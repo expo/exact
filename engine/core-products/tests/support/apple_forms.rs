@@ -337,6 +337,7 @@ fn apple_grouped_cards_retain_the_window_ground_and_authored_fills() {
     const MAC: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-mac.rs"));
     const IOS: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-ios.rs"));
     const DEVELOPMENT: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-mac-development.rs"));
+    const SHARED: Links = exact_core_link::apple_window(true, true);
     let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/apple-form.plan"))).unwrap();
     const THEMED: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-themed.rs"));
     let theme = Plan::decode(include_bytes!(concat!(
@@ -357,6 +358,7 @@ fn apple_grouped_cards_retain_the_window_ground_and_authored_fills() {
         (&plan, Some(IOS), solid, grey),
         (&plan, Some(MAC), overlay, (0, 0, 0.)),
         (&plan, Some(DEVELOPMENT), overlay, (0, 0, 0.)),
+        (&plan, Some(SHARED), overlay, (0, 0, 0.)),
         (&plan, None, overlay, (0, 0, 0.)),
     ] {
         let mut inputs = measured();

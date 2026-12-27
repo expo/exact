@@ -119,19 +119,58 @@ fn development_reads_every_named_value_as_a_release_does() {
                     (fixed, (styles.parse)(&plan, &row, &value))
                 };
                 let (fixed, chosen) = of(release);
+                if *name == "calc(space.xl + 1px)" && id == StyleId::Width {
+                    assert_eq!(chosen, fixed);
+                    let Some(Declaration::Set(width)) = chosen else {
+                        panic!("missing calculated width");
+                    };
+                    assert_eq!(width.length(0).unwrap(), Some(33 * 64));
+                }
                 read += usize::from(fixed.is_some());
-                // A release refuses a chosen name of the scale. Development gives it the same
-                // length as a fixed one.
-                let chosen = chosen.or_else(|| fixed.clone().filter(|_| *written));
+                // For authored scale names the general reader can also report an
+                // invalid declaration, such as a length used as a flex direction.
+                let chosen = chosen.or_else(|| fixed.clone()).or_else(|| {
+                    if !row.written {
+                        return None;
+                    }
+                    let text = style::in_column(&plan, &row, &value, StyleColumn::Web)?;
+                    style::parse_with_roles(&plan, &row, &text, style::Roles::Accent { macos: mac })
+                });
                 for (kind, links) in &development {
                     let shown = of(links.styles.unwrap());
                     assert_eq!(shown.0, fixed, "mac={mac} {kind} fixed {name} {id:?}");
-                    if chosen.is_some() {
-                        assert_eq!(shown.1, chosen, "mac={mac} {kind} chosen {name} {id:?}");
-                    }
+                    assert_eq!(shown.1, chosen, "mac={mac} {kind} chosen {name} {id:?}");
                 }
             }
         }
         assert!(read > names.len(), "mac={mac} read {read} values");
+    }
+}
+
+#[test]
+fn conditional_class_keeps_mac_grouped_row_padding() {
+    let plan = contract::compile(
+        r#"style Tall
+  height=68
+component App
+  state tall = false
+  view
+    list listStyle="inset-grouped"
+      section
+        row class=(tall ? Tall : none) testId="row"
+          text "Title"
+"#,
+    )
+    .unwrap();
+    for links in [apple_window(true, false), apple_development(true, false)] {
+        let session = exact_core_plan::Admitted::<true, { u32::MAX }>::new(&plan, links)
+            .unwrap()
+            .boot(1, Constraints::new(320 * 64, 640 * 64), "/", 0.)
+            .unwrap();
+        let row = session.target("row").unwrap();
+        let padding = session.core().computed_style(row).unwrap().padding;
+        for side in [0, 2] {
+            assert_eq!(padding[side].length(0).unwrap(), Some(10 * 64));
+        }
     }
 }

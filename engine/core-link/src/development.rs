@@ -62,8 +62,8 @@ pub const fn dynamic_window(column: StyleColumn, images: bool) -> Links {
     split_readers(links, false)
 }
 
-/// Use the release readers for each plan the archive opens. Keep the shared parser as a
-/// fallback for values admitted only in development, such as a run-time choice of `space.xl`.
+/// Computed choices bypass the fixed metric lookup. Ask the same release table
+/// before trying the general reader for values the author wrote.
 pub const fn apple_development(mac: bool, images: bool) -> Links {
     const fn release(mac: bool) -> &'static StyleUnit {
         if mac {
@@ -73,7 +73,16 @@ pub const fn apple_development(mac: bool, images: bool) -> Links {
         }
     }
     fn parse<const MAC: bool>(p: &Plan, b: &BindingsRow, v: &Value) -> Option<Declaration> {
-        (release(MAC).parse)(p, b, v).or_else(|| style::parse_in_column(p, b, v, StyleColumn::Web))
+        let styles = release(MAC);
+        (styles.parse)(p, b, v)
+            .or_else(|| styles.metric?(p, b, v, StyleColumn::Web))
+            .or_else(|| {
+                if b.written {
+                    style::parse_in_column(p, b, v, StyleColumn::Web)
+                } else {
+                    None
+                }
+            })
     }
     const fn read<const MAC: bool, const ROWS: u32>(base: Links) -> StyleUnit {
         StyleUnit {
