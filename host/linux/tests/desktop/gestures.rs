@@ -1,6 +1,6 @@
-//! A real pointer on a gesture and a button, one inside the other.
+//! A real pointer on a gesture and a button, one inside the other, and what a photo reports.
 use super::*;
-use exact_motion::gesture::GestureCommitKind::PanRelease;
+use exact_motion::gesture::GestureCommitKind::{PanRelease, TransformRelease};
 
 const SOURCE: &str = r#"component App
   state n = 0
@@ -233,4 +233,85 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
         );
     }
     window.close();
+}
+
+#[test]
+fn seeded_a_photo_hears_its_transform_after_the_frame_of_its_pan() {
+    let pan = PanRelease {
+        vx: 0.,
+        vy: 0.,
+        dx: 40.,
+        dy: 0.,
+        clause: 0,
+    };
+    let transform = |x| TransformRelease {
+        x,
+        y: 0.,
+        scale: 1.,
+        vx: 0.,
+        vy: 0.,
+        vscale: 0.,
+    };
+    // The next page has text alone, a picture to measure, or one that also reports its load.
+    // The first page settles in one frame more for each.
+    for (shown, picture) in [
+        (1, ""),
+        (2, "image `assets/${page}.png`"),
+        (3, "image `assets/${page}.png` load=loaded"),
+    ] {
+        let source = r#"component Viewer:
+  state said = ""
+  state page = 1
+  action turn(vx: number, vy: number, e: PanEvent):
+    said = `${said}pan ${e.clause}, `
+    page = 2
+  action place(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    said = `${said}photo ${x}, `
+  action loaded:
+    said = `${said}loaded ${page}, `
+  view:
+    column testId="photo" panrelease=turn transformrelease=place:
+      gesture="pan(x, pointers=1..2); pan(y, pointers=1..2); photo-transform; pinch(min-delta=0); simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exclusive(3, 1)"
+      text said
+      IMAGE
+"#;
+        let picture = picture.replace(
+            "`assets/${page}.png`",
+            r#"(page == 1 ? "assets/1.png" : "assets/2.png")"#,
+        );
+        let plan = contract::compile(&source.replace("IMAGE", &picture)).unwrap();
+        let host: Host = Host::boot(plan, "/", (), (), (320, 96)).unwrap();
+        let photo = target(&host, "photo");
+        let mut images = api::Images::default();
+        if !picture.is_empty() {
+            for side in [1, 2] {
+                let mut bytes = Vec::new();
+                let encoder = png::Encoder::new(&mut bytes, side, side);
+                let mut writer = encoder.write_header().unwrap();
+                writer
+                    .write_image_data(&vec![0; (side * side) as usize])
+                    .unwrap();
+                writer.finish().unwrap();
+                images.files.insert(format!("assets/{side}.png"), bytes);
+            }
+        }
+        let mut actions = Vec::from_iter((1..=shown).map(Action::Presented));
+        actions.extend([
+            Action::Gesture(photo, shown, pan.clone()),
+            Action::Gesture(photo, shown, transform(40.)),
+            // Another picture is ready before the frame of the pan is on the display.
+            Action::Image("other".into(), 0, raster::Loaded::Small((1, 1))),
+        ]);
+        actions.extend((shown + 1..shown + 4).map(Action::Presented));
+        // Without its pan, a transform of an earlier frame is stale.
+        actions.push(Action::Gesture(photo, shown, transform(80.)));
+        actions.extend([Action::Presented(shown + 4), Action::End]);
+        let frames = replies_showing::<true>(host, actions, Options::default(), images);
+        let last = frames.last().unwrap();
+        let said = Vec::from_iter(last.controls.iter().map(|c| &c.title));
+        let has = |text| said.iter().any(|title| title.contains(text));
+        assert!(has("pan 0") && has("photo 40,"), "{picture}: {said:?}");
+        assert!(!has("80"), "{picture}: {said:?}");
+        assert_eq!(has("loaded 2"), picture.contains("load="), "{said:?}");
+    }
 }

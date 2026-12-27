@@ -960,21 +960,23 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
-                    if MOTION
-                        && live(*t)
-                        && !changed
-                        && !host.stale()
-                        && receipt.accepts(*t, *frame) =>
+                    if MOTION && live(*t) && receipt.accepts(*t, *frame) =>
                 {
                     use exact_motion::gesture::GestureCommitKind::{
                         LongPress, PanRelease, TransformRelease,
                     };
-                    let second = matches!(kind, PanRelease { .. } | TransformRelease { .. });
-                    if *frame != receipt.id && !second {
-                        continue;
-                    }
                     // A pan can follow the hold, and a photo's transform its pan. The first
                     // action stages a frame that the second must outlive.
+                    let still = !changed && !host.stale();
+                    let admitted = match kind {
+                        // Pictures that the pan's action shows can ask for a frame of their own.
+                        TransformRelease { .. } if *frame != receipt.id => true,
+                        PanRelease { .. } => still,
+                        _ => still && *frame == receipt.id,
+                    };
+                    if !admitted {
+                        continue;
+                    }
                     if matches!(kind, LongPress | PanRelease { .. }) {
                         hold = Some((*t, *frame));
                     }

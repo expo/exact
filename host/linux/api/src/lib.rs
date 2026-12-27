@@ -429,24 +429,35 @@ fn pages_and_dismisses(clauses: &[exact_motion::gesture::GestureClause]) -> bool
         PanAxes,
         ScrollPolicy::{BlockScroll, DirectionalLock},
     };
-    let along = |axis: PanAxes| {
-        let pan = |c: &&_| matches!(c, Recognizer { spec: Pan { axes, .. }, scroll: DirectionalLock } if *axes == axis);
-        clauses.iter().filter(pan).count()
-    };
-    let beside = |c: &&_| match c {
-        Program(TransformPair(pair)) => pair.scroll == BlockScroll,
-        Recognizer { spec, .. } => matches!(
-            spec,
-            Pinch { .. }
-                | Tap {
-                    required_taps: 2,
-                    ..
-                }
-        ),
-        _ => false,
-    };
-    (along(PanAxes::Horizontal), along(PanAxes::Vertical)) == (1, 1)
-        && clauses.iter().filter(beside).count() + 2 == clauses.len()
+    let mut seen = [0; 5];
+    for clause in clauses {
+        let kind = match clause {
+            // A third finger ends the gesture here.
+            Recognizer {
+                spec:
+                    Pan {
+                        axes,
+                        min_pointers: ..=2,
+                        ..
+                    },
+                scroll: DirectionalLock,
+            } if *axes != PanAxes::Any => usize::from(*axes == PanAxes::Vertical),
+            Program(TransformPair(pair)) if pair.scroll == BlockScroll => 2,
+            Recognizer {
+                spec: Pinch { .. },
+                scroll: BlockScroll,
+            } => 3,
+            Recognizer {
+                spec: Tap {
+                    required_taps: 2, ..
+                },
+                scroll: DirectionalLock,
+            } => 4,
+            _ => return false,
+        };
+        seen[kind] += 1;
+    }
+    seen[..2] == [1, 1] && seen[2..].iter().all(|&n| n <= 1)
 }
 
 fn gesture_kind(text: &str) -> Option<Gesture> {

@@ -101,7 +101,7 @@ fn seeded_an_image_shows_the_file_that_a_module_saved() {
     let calls = Services::start(&plan, vec![package], grants, folder, Target::Linux).unwrap();
     let packed = api::providers::describe(app.path(), &plan, false, [0; 32]).unwrap();
     let mut images = packed.images;
-    images.folder = folder.map(Into::into);
+    images.open_saved(&plan, folder.map(Into::into));
 
     let links = api::providers::links(&plan);
     let mut host = crate::Host::boot_product(plan, "/", calls, (), (320, 240), links).unwrap();
@@ -174,4 +174,55 @@ fn seeded_only_an_app_with_a_module_names_its_own_file() {
         refused.contains("app:/data/modules/still/red.png"),
         "{refused}"
     );
+}
+
+/// The address can come from a server. Without a module of its own the app shows no file for it.
+#[test]
+fn seeded_only_an_app_with_a_module_opens_its_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let text = "component App:\n  view:\n    text \"No module\"\n";
+    for (page, opens) in [(PAGE, true), (text, false)] {
+        let root = tempfile::tempdir().unwrap();
+        let mut images = api::Images::default();
+        images.open_saved(&compile(root.path(), page), Some(folder.path().into()));
+        let cache = Cache::new(images, mpsc::channel().0);
+        assert_eq!(cache.permits("app:/data/red.png"), opens);
+    }
+}
+
+/// A saved picture can be larger than one from the web, in the page and beside the clock.
+#[test]
+fn seeded_a_saved_picture_above_4_megapixels_loads() {
+    let folder = tempfile::tempdir().unwrap();
+    let (w, h) = (2100, 2000);
+    let mut encoder = png::Encoder::new(
+        std::fs::File::create(folder.path().join("big.png")).unwrap(),
+        w,
+        h,
+    );
+    encoder.set_color(png::ColorType::Grayscale);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&vec![90; (w * h) as usize])
+        .unwrap();
+    writer.finish().unwrap();
+    let mut images = api::Images::default();
+    images.folder = Some(folder.path().into());
+    let (send, events) = mpsc::channel();
+    let mut cache = Cache::new(images, send);
+    let tray = cfg!(feature = "tray").then(|| format!("{ICON}app:/data/big.png"));
+    for key in [Some("app:/data/big.png".to_owned()), tray]
+        .into_iter()
+        .flatten()
+    {
+        cache.start(&(), &key, (8, 8), &mut None);
+        let Ok(Action::Image(url, serial, image)) = events.recv_timeout(LIMIT) else {
+            panic!("{key:?} is not read")
+        };
+        cache.finish(url, serial, image);
+        let State::Ready(Asset::Pixels(image)) = &cache.current[&key] else {
+            panic!("{key:?} shows no picture")
+        };
+        assert_eq!((image.width, image.height), (w, h));
+    }
 }

@@ -273,6 +273,12 @@ impl Images {
         Ok(body)
     }
 
+    /// Let an app with a module of its own show what the module saves in `folder`.
+    #[cfg(feature = "providers")]
+    pub fn open_saved(&mut self, plan: &Plan, folder: Option<std::path::PathBuf>) {
+        self.folder = folder.filter(|_| saves_files(plan));
+    }
+
     pub fn remote(&self) -> bool {
         !self.urls.is_empty() || !self.origins.is_empty()
     }

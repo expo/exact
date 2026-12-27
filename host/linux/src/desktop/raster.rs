@@ -220,7 +220,7 @@ type Name<'a> = std::borrow::Cow<'a, str>;
 type Name<'a> = &'a str;
 
 /// No source starts with this.
-const ICON: char = '\0';
+pub(super) const ICON: char = '\0';
 
 // Alias only the stored pixels. Nodes and results keep the source from the plan.
 fn raster_key<'a>(aliases: &'a HashMap<String, String>, source: &'a str) -> &'a str {

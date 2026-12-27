@@ -78,7 +78,7 @@ pub fn run_providers(
         return Ok(());
     };
     let (mut app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
-    app.images.folder = data_dir(&app).ok();
+    app.images.open_saved(&plan, data_dir(&app).ok());
     entry.check(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());

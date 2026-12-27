@@ -81,7 +81,7 @@ impl Load {
             },
             Some(bytes) => {
                 #[cfg(feature = "providers")]
-                let still = match api::own_file(&self.source) {
+                let still = match api::own_file(self.source.trim_start_matches(raster::ICON)) {
                     true => api::own_still(&bytes, self.cover),
                     false => api::still(&bytes, self.cover),
                 };
