@@ -4,7 +4,8 @@ use crate::hybrid_verify::{
 use std::fs;
 
 /// The lines about the banner that `aapt2 dump badging` prints.
-const BADGE: &str = "application: label='TV' icon='' banner='res/drawable-xhdpi-v4/exact_tv_banner.png'
+const BADGE: &str =
+    "application: label='TV' icon='' banner='res/drawable-xhdpi-v4/exact_tv_banner.png'
 leanback-launchable-activity: name='exact.android.ExactActivity'  label='' icon='' banner=''
 ";
 
