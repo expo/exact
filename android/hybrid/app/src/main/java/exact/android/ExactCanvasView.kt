@@ -149,7 +149,8 @@ class ExactCanvasView(
 
     private val scroller = OverScroller(context)
     private val drags = if (SCROLL_DRAGS) scrollDrags(this, scene) else null
-    private val pointers = if (POINTER_EVENTS) pointerHold(this) else null
+    // Without a getter, which a host with no pointer events would keep.
+    @JvmField internal val pointers = if (POINTER_EVENTS) pointerHold(this) else null
     internal val edges = ScrollEdges(context)
     private var velocityTracker: VelocityTracker? = null
 

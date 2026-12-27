@@ -1,5 +1,6 @@
 package exact.android
 
+import android.text.StaticLayout
 import android.view.MotionEvent
 
 private const val PAGE = 1
@@ -9,11 +10,14 @@ private const val DONE = 4
 private const val LOCKED = 5
 private const val PAD = 6
 private const val LEVEL = 7
+private const val NOTE = 8
+private const val MORE = 9
 
 private const val DOWN = 25
 private const val MOVE = 26
 private const val UP = 27
 private const val CANCEL = 68
+private const val CONTEXTMENU = 18
 private const val INPUT = 19
 private const val CHANGE = 20
 
@@ -31,11 +35,11 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
     }
 
     val canvas = create(scene, { told += "press $it" }) { id, kind, value ->
-        if (kind in listOf(DOWN, MOVE, UP, CANCEL, INPUT, CHANGE)) told += "$id $kind $value"
+        if (kind in listOf(DOWN, MOVE, UP, CANCEL, CONTEXTMENU, INPUT, CHANGE)) told += "$id $kind $value"
     }
 
     fun show(talk: Int = FLAG_PRESSABLE, card: Boolean = true) {
-        val cards = if (card) listOf(CARD, PAD, LEVEL) else listOf(PAD, LEVEL)
+        val cards = listOfNotNull(CARD.takeIf { card }, PAD, LEVEL, NOTE, MORE)
         scene.publish(++revision, true, listOfNotNull(
             ToggleBox(PAGE, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS, cards),
             ToggleBox(CARD, PAGE, listOf(0f, 100f, 400f, 100f), children = listOf(TALK, DONE, LOCKED), pointer = false).takeIf { card },
@@ -44,9 +48,17 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
             ToggleBox(LOCKED, CARD, listOf(310f, 10f, 70f, 80f), KIND_BUTTON, FLAG_DISABLED, pointer = true).takeIf { card },
             ToggleBox(PAD, PAGE, listOf(20f, 300f, 200f, 80f), pointer = true),
             ToggleBox(LEVEL, PAGE, listOf(20f, 400f, 104f, 48f), KIND_RANGE, pointer = false, range = listOf(2f, 0f, 10f, 1f)),
+            ToggleBox(NOTE, PAGE, listOf(20f, 500f, 200f, 20f), KIND_TEXT, FLAG_SELECTABLE, pointer = true),
+            ToggleBox(MORE, PAGE, listOf(20f, 560f, 200f, 40f), KIND_BUTTON, FLAG_PRESSABLE, context = true to 0, pointer = true),
         ))
         scene.nodes.getValue(PAGE).contentHeight = 2000f
         scene.nodes.getValue(PAD).motion = CanvasMotion(0, 0, 1, 0f, 0f, 1f, null)
+        scene.nodes.getValue(NOTE).run {
+            text = "Copy this note"
+            singleLineState = 2
+            cachedLayout = StaticLayout.Builder.obtain(text, 0, text.length, LabelPaint(0), 400).build()
+            cachedLayoutWidthPx = 400
+        }
     }
 
     /** The app published while a finger was down. */
@@ -82,6 +94,14 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
     fun move(x: Int, y: Int) = touch(MotionEvent.ACTION_MOVE, x, y)
     fun up(x: Int, y: Int) = touch(MotionEvent.ACTION_UP, x, y)
 
+    /** Let the time of a long press pass. */
+    fun rest() {
+        val waiting = canvas.javaClass.getField("waitingForTest").get(canvas) as MutableList<*>
+        val hold = checkNotNull(waiting.firstOrNull { it is ContextHold || it is TextSelection }) { "nothing waits for a long press" }
+        waiting.remove(hold)
+        (hold as Runnable).run()
+    }
+
     fun expect(name: String, vararg events: String) {
         requireHybridEquals(events.asList(), told.toList(), name)
         told.clear()
@@ -96,6 +116,7 @@ internal fun testPointerInput(create: (SceneState, (Int) -> Unit, PointerReport)
     holds(held)
     fingers(held)
     interruptions(held, taken)
+    longPresses()
     targets()
     tools()
 }
@@ -175,6 +196,33 @@ private fun PointerRig.interruptions(held: String, taken: String) {
     interrupt("an element that leaves", held) { update(card = false) }
     show()
     interrupt("an update that changes nothing", held, "$TALK $UP 20.0,20.0,40.0,130.0,0,0,16", "press $TALK") { update() }
+    val moved = "$TALK $MOVE 21.0,20.0,41.0,130.0,0.5,1,16"
+    interrupt("a move after a whole scene", held, moved, "$TALK $UP 20.0,20.0,40.0,130.0,0,0,16", "press $TALK") {
+        update()
+        move(41, 130)
+    }
+}
+
+/** The hold ends when the long press takes the touch, not when the finger next moves or lifts. */
+private fun PointerRig.longPresses() {
+    down(40, 510)
+    rest()
+    expect("a long press that selects text", "$NOTE $DOWN 20.0,10.0,40.0,510.0,0.5,1,16", "$NOTE $CANCEL 20.0,10.0,40.0,510.0,0,0,16")
+    requireHybridEquals("Copy", scene.selection?.range?.toString(), "the selected word")
+    move(60, 510)
+    up(60, 510)
+    expect("the rest of that touch")
+    scene.endSelection(canvas)
+
+    down(40, 580)
+    rest()
+    expect(
+        "a long press that asks for a menu", "$MORE $DOWN 20.0,20.0,40.0,580.0,0.5,1,16",
+        "$MORE $CANCEL 20.0,20.0,40.0,580.0,0,0,16", "$MORE $CONTEXTMENU 20.0,20.0,40.0,580.0,0,0,16",
+    )
+    move(60, 580)
+    up(60, 580)
+    expect("the rest of that press")
 }
 
 private fun PointerRig.targets() {

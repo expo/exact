@@ -36,9 +36,8 @@ internal fun pointerHold(canvas: ExactCanvasView) = PointerHold(canvas)
 
 /** Tells an element about the finger, pen or mouse button that went down on it, up to its one end. */
 internal class PointerHold(private val canvas: ExactCanvasView) {
-    private class Press(val node: SceneNode, val document: Int, val pointer: Int, val type: Int) {
-        val id = node.id
-        val generation = node.generation
+    /** A whole scene uses its nodes again for other elements, so a press keeps none of them. */
+    private class Press(val id: Int, val generation: Int, val document: Int, val pointer: Int, val type: Int) {
         var place = ""
         var keys = 0
     }
@@ -49,7 +48,7 @@ internal class PointerHold(private val canvas: ExactCanvasView) {
     fun began(id: Int, event: MotionEvent) {
         val node = scene.nodes[id] ?: return
         if (event.buttonState and MotionEvent.BUTTON_PRIMARY.inv() != 0) return
-        val held = Press(node, scene.generation, event.getPointerId(0), event.pointerType(0))
+        val held = Press(id, node.generation, scene.generation, event.getPointerId(0), event.pointerType(0))
         held.locate(event, 0)
         press = held
         send(held, POINTER_DOWN, event.contactPressure(0))
@@ -69,7 +68,7 @@ internal class PointerHold(private val canvas: ExactCanvasView) {
         if (lifts) {
             press = null
             send(held, POINTER_UP)
-        } else if (moved && held.node.hearsMoves) {
+        } else if (moved && scene.nodes[held.id]?.hearsMoves == true) {
             send(held, POINTER_MOVE, event.contactPressure(index))
         }
     }
