@@ -147,7 +147,7 @@ mod watch;
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
 pub use publication::{build_app_with_launch_audit, outcome};
-use publication::{development_sites, launch_link, worlds, write_pretty};
+use publication::{launch_link, worlds, write_pretty};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
 use swift_flags::*;
@@ -657,7 +657,7 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json = delivery::record_ios_needs(delivery_json, &plan)?;
+        delivery_json = delivery::record_ios_needs(delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
