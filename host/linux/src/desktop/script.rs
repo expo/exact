@@ -12,7 +12,7 @@ pub(super) use crate::worker::Worker;
 use crate::worker::QUEUE_CAPACITY;
 #[cfg(feature = "origin")]
 use crate::Answer;
-#[cfg(feature = "script")]
+#[cfg(any(feature = "script", feature = "origin"))]
 use exact_plan::Plan;
 #[cfg(feature = "script")]
 use std::path::PathBuf;
@@ -187,6 +187,8 @@ impl<C> CollectionCalls<C> {
                 Some(kind) => answer.issued_for(call.target, kind),
                 None => answer,
             };
+            #[cfg(not(feature = "script-worker"))]
+            let _ = kind;
             match &mut self.worker {
                 #[cfg(feature = "script")]
                 Destination::Script(worker) => worker.enqueue(Request {
