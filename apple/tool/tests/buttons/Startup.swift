@@ -32,6 +32,7 @@ func checkButtonStartup() {
       precondition(error.domain == expected, "Unexpected startup error: \(error.domain)")
     }
     precondition(startup.reads == (accepts ? 0 : 1))
+    precondition((startup.measurement != nil) == accepts, "unexpected snapshot after publication")
   }
   check("plan rejected", accepts: false, expected: "plan rejected")
   check(
@@ -96,8 +97,12 @@ func publishButtonMetrics<Symbol>(
   _ release: @escaping (UnsafeMutableRawPointer?) -> Void
 ) -> Bool {
   let startup = Startup.from(raw)
+  guard startup.acceptsMetrics else {
+    release(context)
+    return false
+  }
   startup.measurement = PublishedButtons(context, measure, release)
-  return startup.acceptsMetrics
+  return true
 }
 
 func exact_session_open(_ raw: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ count: Int)

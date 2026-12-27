@@ -8,6 +8,15 @@ final class ButtonTextSizes {
 
   @MainActor
   init?(faces: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage]) {
+    var traits = traits
+    if traits.preferredContentSizeCategory == .unspecified {
+      // UIKit orders an unspecified category below extra small but draws at the system size.
+      let system = UIScreen.main.traitCollection.preferredContentSizeCategory
+      traits = UITraitCollection(traitsFrom: [
+        traits,
+        UITraitCollection(preferredContentSizeCategory: system == .unspecified ? .large : system),
+      ])
+    }
     guard let reader = ButtonSnapshot(faces: faces, traits: traits, symbols: symbols) else {
       return nil
     }
@@ -38,6 +47,7 @@ final class ButtonTextSizes {
   }
 
   func symbolSize(_ role: UnsafeBufferPointer<UInt8>) -> CGSize? {
+    // The source dimensions identify the image. UIKit fits it at each snapshot's category.
     reader.symbolSize(role)
   }
 
