@@ -723,118 +723,8 @@ test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 }
 
 #[cfg(unix)]
-#[test]
-fn packaged_host_classes_reject_stale_or_damaged_products() {
-    let script = include_str!("../host-products.sh");
-    let start = script
-        .find("host_product() {")
-        .expect("host archive boundary");
-    let end = script[start..].find("\n}\n").unwrap();
-    let cache = &script[start..start + end + 2];
-    let tmp = std::env::temp_dir().join(format!("exact-host-classes-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
-    // Use the real shell function with stand-in files. No SDK or compiler runs in this test.
-    let probe = format!(
-        r#"set -eu
-root=$PWD
-stage="$root/with space"
-nv_stage="$root/modules"
-mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
-export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh
-chmod +x jdk/bin/java jdk/bin/javac
-world_game=""
-kotlin_compiler_cp="$root/compiler.jar"
-kotlinc=""
-android_jar="$root/android.jar"
-kotlin_stdlib="$root/kotlin.jar"
-r8_jar="$root/r8.jar"
-api_level=29
-touch Host.kt compiler.jar android.jar kotlin.jar
-printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
-printf host > "$stage/app-classes.jar"
-printf api > "$nv_stage/exact-native-api.jar"
-{cache}
-miss() {{
-    if host_product classes load; then echo "unexpected reuse for $1" >&2; exit 1; fi
-}}
-miss cold
-host_product classes save
-mkdir -p "$stage/dex" android/hybrid/app
-touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro
-printf dex > "$stage/dex/classes.dex"
-if host_product dex load; then exit 1; fi
-host_product dex save
-host_product dex load
-if api_level=30 host_product dex load; then echo "reused API 29 DEX" >&2; exit 1; fi
-api_level=30 host_product classes load
-printf modified > "$nv_stage/provider.kt"
-printf shifted > "$nv_stage/R.jar"
-printf old > "$stage/app-classes.jar"
-printf old > "$nv_stage/exact-native-api.jar"
-host_product classes load
-test "$(cat "$stage/app-classes.jar")" = host
-test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh; do
-    printf changed > "$file"
-    miss "$file"
-    : > "$file"
-    host_product classes load
-done
-(JAVA_TOOL_OPTIONS=-Xmx256m miss untracked)
-KOTLINC="$root/kotlinc" host_product classes load
-printf session > "$stage/SoundSession.kt"
-printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
-miss generated-added
-host_product classes save
-mv "$stage" "$root/next stage"
-stage="$root/next stage"
-printf '%s\0' "$root/Host.kt" "$stage/SoundSession.kt" > "$stage/kt-sources.list"
-host_product classes load
-printf changed > "$stage/SoundSession.kt"
-miss generated-source
-printf '%s\0' "$root/Host.kt" > "$stage/kt-sources.list"
-touch World.java
-printf '%s\0' "$root/World.java" > "$stage/java-sources.list"
-miss java-added
-host_product classes save
-host_product classes load
-printf changed > World.java
-miss java-source
-: > World.java
-for home in kotlin brew/libexec; do
-    mkdir -p "$home/bin" "$home/lib" brew/bin
-    touch "$home/bin/kotlinc" "$home/lib/kotlin-compiler.jar" brew/bin/kotlinc
-    kotlin_compiler_cp="" kotlinc="$root/${{home%/libexec}}/bin/kotlinc"
-    miss "$home"
-    host_product classes save
-    host_product classes load
-    printf changed > "$home/lib/kotlin-compiler.jar"
-    miss "compiler in $home"
-done
-host_product classes save
-printf damaged >> target/android/host.classes
-miss damaged
-printf changed > Host.kt
-if host_product classes save; then exit 1; fi
-miss concurrent
-"#
-    );
-    let result = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
-        .current_dir(&tmp)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(tmp);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
+#[path = "build_script/host_products.rs"]
+mod host_products;
 
 #[cfg(unix)]
 #[test]
@@ -1126,6 +1016,11 @@ echo "$f"
             "scroll/ScrollDrags.kt",
         ),
         (
+            "TileReorderStub.kt",
+            "has_tile_reorder",
+            "gestures/TileReorder.kt",
+        ),
+        (
             "SnapChangesStub.kt",
             "has_snap_changes",
             "scroll/SnapChanges.kt",
@@ -1179,8 +1074,9 @@ echo "$f"
 #[test]
 fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_calls() {
     let script = include_str!("../build.sh");
-    let from =
-        script.find("if [ \"$has_native_views$has_local_calls\" != \"00\" ]; then\n    cargo_");
+    let from = script.find(
+        "if [ \"$has_native_views$has_local_calls$has_event_streams\" != 000 ]; then\n    cargo_",
+    );
     let block = &script[from.unwrap()..];
     let block = &block[..block.find("\nfi\n").unwrap() + 4];
     let probe = format!("set -eu\ncargo_feature_flags= rustflags=\n{block}echo \"$rustflags\"\n");
@@ -1194,6 +1090,7 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &probe])
             .envs([("has_native_views", "1"), ("has_local_calls", "1")])
+            .env("has_event_streams", "0")
             .envs([("profile", profile), ("shared_streams", shares)])
             .output()
             .unwrap();
@@ -1284,7 +1181,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_audio_level=0
+rustflags= app_dir=app has_audio_level=0 has_event_streams=0
 {questions}
 {flags}
 done

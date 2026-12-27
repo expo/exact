@@ -293,8 +293,19 @@ fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
+# The rows of `event_streams` in `app.json`, which the engine links. Cargo compiles it again for others.
+EXACT_EVENT_STREAMS=$(host_tool exact-android-tool event-streams "$stage/assets/app.plan" "$app_dir")
+export EXACT_EVENT_STREAMS
+has_event_streams=0
+if [ -n "$EXACT_EVENT_STREAMS" ]; then
+    has_event_streams=1
+    if [ "$installed$export_kit" != 0 ]; then
+        echo "event_streams needs an Android host of its own. Build this app from an Exact checkout without EXACT_ANDROID_EXPORT." >&2
+        exit 2
+    fi
+fi
 host_tool exact-android-tool \
-    gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" >/dev/null
+    gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" "$EXACT_EVENT_STREAMS" >/dev/null
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
@@ -504,6 +515,7 @@ fi
 for option in \
     "$has_catalogs:--cfg exact_localized" \
     "$has_wall_clock:--cfg exact_wall_clock" \
+    "$has_event_streams:--cfg exact_event_streams" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_resize:--cfg exact_geometry_observers" \
@@ -526,6 +538,7 @@ for option in \
     "$has_access_sets:--cfg exact_access_sets" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
+    "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_select:--cfg exact_select_control" \
@@ -640,7 +653,7 @@ cargo_feature_flags=""
 if [ "$back_to_first_tab" = "1" ]; then
     cargo_feature_flags="--features back-to-first-tab"
 fi
-if [ "$has_native_views$has_local_calls" != "00" ]; then
+if [ "$has_native_views$has_local_calls$has_event_streams" != 000 ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
     if [ "$profile" != host-dev ] && [ "$shared_streams" = 0 ]; then
         rustflags="--cfg exact_no_shared_streams $rustflags"
@@ -697,6 +710,7 @@ for option in \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
+    "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
@@ -971,6 +985,7 @@ for f in "$host_dir"/*.kt; do
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
         ScrollDragsStub.kt) [ "$has_scroll_drags" = 0 ] || f="$host_dir/scroll/ScrollDrags.kt" ;;
+        TileReorderStub.kt) [ "$has_tile_reorder" = 0 ] || f="$host_dir/gestures/TileReorder.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
@@ -1098,6 +1113,7 @@ for f in "$host_dir"/*.kt; do
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_app_http:ibex/AppHttp.kt" \
+        "$has_event_streams:streams/EventStreams.kt" \
         "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \
@@ -1283,52 +1299,7 @@ compile_host() {
             rm "$stage/classes/exact/android/ExactProtocolKt.class"
         fi
     fi
-    if [ "$has_image_sizes" = 0 ]; then
-        rm -f "$stage/classes/exact/android/images/ImageSizesStubKt.class" "$stage/classes/exact/android/images/ImageSizesStub.class"
-    fi
-    # These hold only constants, inlined functions or type aliases: no DEX needs them.
-    (
-        cd "$stage/classes/exact/android"
-        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class images/ImageDataStubKt.class LayoutPanStubKt.class \
-            LinkRoleStubKt.class ExactProtocolStubKt.class \
-            SettingsStubKt.class ScrollSnapStubKt.class PullRefreshStubKt.class orientation/ScreenActivityStubKt.class orientation/OrientationActivityStubKt.class \
-            HapticsStubKt.class ShareStubKt.class SoundsStubKt.class \
-            power/WakeActivityStubKt.class StatusBarStubKt.class BorderPatternStubKt.class BoxShadowStubKt.class ImageBlurStubKt.class \
-            PopoverAnchorStubKt.class PopoverStubKt.class RouteSheetsStubKt.class RouteZoomStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
-            InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class AtomsStubKt.class \
-            ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
-            TextBoxStubKt.class TextSelectionStubKt.class ShapedSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class TextLanguageStubKt.class ScrollClipStubKt.class CaretStubKt.class \
-            TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class DisclosureStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
-            SelectMenuStubKt.class TimePickerStubKt.class \
-            ExactLocalCallsStubKt.class ExactAudioHostStubKt.class PlaybackLevelStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
-            RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class AppDownloadStubKt.class \
-            ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class VideoAlphaStubKt.class MotionTransactionStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
-            ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
-            MaterialBackdropStubKt.class BoundShapesStubKt.class BoundDashesStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
-            ScrollDragsStubKt.class SnapChangesStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
-            InputEditTextStubKt.class GrowingFieldStubKt.class VerticalInputStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
-            WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
-            PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
-            HitSlopStubKt.class HoverLookStubKt.class KeyframesStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class AccessSetsStubKt.class NodeViewsStubKt.class \
-            SharedElementsStubKt.class SharedElementsStub.class ExitMotionStubKt.class ExitMotionStub.class
-    )
-    if [ "$has_frames" = 0 ]; then
-        rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \
-            "$stage/classes/exact/android/ExactFrameHost.class"
-    fi
-    if [ "$has_field_commands$has_list_reveals" = "00" ]; then
-        rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
-    fi
-    if [ "$has_placement" = 0 ]; then
-        rm -f "$stage/classes/exact/android/PlacementStubKt.class" \
-            "$stage/classes/exact/android/PlacementStub.class" \
-            "$stage/classes/exact/android/PlacementNative.class"
-    fi
-    if [ "$has_native_views" = "0" ]; then
-        # All stub helpers in ExactNativeViewHostStub.kt are inline; remove the unreferenced
-        # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
-        rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
-    fi
+    omit_compile_only
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 }
 

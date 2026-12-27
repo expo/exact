@@ -1018,7 +1018,19 @@ fn check_report(
                     Default::default(),
                 );
             }
-            if request.args.get("host-pack").is_some_and(Option::is_some) {
+            let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            let streams = (map.admitted_manifest())
+                .map_or(Ok(String::new()), |(m, _)| m.native_streams(&plan, !pack));
+            let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+            let streams = streams.and_then(|rows| match rows.is_empty() || !installed {
+                true => Ok(()),
+                false => Err("An installed toolchain has no Android host that reads event_streams. Build this app from an Exact checkout on macOS or Linux.".into()),
+            });
+            if let Err(message) = streams {
+                let key = Some("event_streams".into());
+                refuse(message, key, None, Default::default());
+            }
+            if pack {
                 let mut unsupported = |feature: &str| {
                     refuse(
                         format!("Android host packs do not support {feature}."),
@@ -1128,12 +1140,11 @@ fn check_report(
             let modules = host == "ios" && plan.package_extensions().values().any(own);
             let refusal = modules.then(|| super::dev::module_refusal(app_dir, false));
             if let Some(Err((message, setting))) = refusal {
-                let entry = app_dir.join("app.contract").display().to_string();
-                let build = "cargo run --locked -p exact-apple-tool -- build simulator core --app";
+                // Built from a checkout, `exact dev ios` links the whole app instead.
                 let fix = Fix::command(
-                    "Build a standalone app from the root of an Exact checkout",
+                    "On a Mac, a CLI built from an Exact checkout links this app whole and opens it",
                     Applicability::None,
-                    build.split(' ').chain([entry.as_str()]),
+                    ["exact", "dev", "ios"],
                 );
                 let finding = Diagnostic::new(ids::CHECK_WARNING, message);
                 findings.push(finding.actual(setting.unwrap_or("modules".into())).fix(fix));
