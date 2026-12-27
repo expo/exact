@@ -5,7 +5,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
       const raw=windowItemKey(key??'');
       return raw&&raw.slice(0,raw.lastIndexOf(':'))===expected;
     };
-    const state=typeof windowLists==='undefined'?null:windowLists.get(node);
+    const state=/*windows{*/windowLists.get(node)/*}else{*/null/*}windows*/;
     if(!state){
       const row=node.dataset.exactList==='true'&&[...node.children].find(child=>match(child.dataset.k));
       if(!row)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;

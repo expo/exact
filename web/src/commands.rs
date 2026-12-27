@@ -1074,6 +1074,7 @@ pub(crate) fn wire(
     development: bool,
     popovers: bool,
     data_module: bool,
+    windows: bool,
 ) -> Result<String, String> {
     let selection = selected(plan);
     let scoped = plan.facts.scoped_dialog.get();
@@ -1181,6 +1182,7 @@ pub(crate) fn wire(
                 select_template(include_str!("reveal-row.js"), "development", development);
             // `glides` contains the others.
             for (choice, taken) in [
+                ("windows", windows),
                 ("holds-end", holds),
                 ("padded", crate::list_window::padded(plan)),
                 ("glides", crate::list_window::glides(plan)),
@@ -1211,6 +1213,7 @@ pub(crate) fn wire(
         if selection.metrics {
             let metrics = include_str!("scroll-metrics.js");
             let metrics = crate::page_scroll::select(plan, "page", metrics);
+            let metrics = select_template(&metrics, "windows", windows);
             script.push_str(&crate::events::compact_script(&metrics));
         }
         if selection.lang {
