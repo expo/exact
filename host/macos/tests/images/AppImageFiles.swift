@@ -1,3 +1,5 @@
+let macosIsCanonical = false
+@MainActor func giveMacCanonical(_ host: SessionView, _ source: String, _ image: CGImage) {}
 func macTemplateIcon(_ name: String, _ points: CGFloat, tint: NSColor? = nil) -> NSImage? { nil }
 
 extension MacImageLoader {

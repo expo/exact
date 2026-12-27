@@ -249,6 +249,12 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     {
         return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
     }
+    if package == local::background::PACKAGE_ID
+        && local::background::CALLS.contains(&operation)
+        && matches!(target, "macos" | "android" | "linux" | "windows")
+    {
+        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on iOS. Put the part of the page that calls it in `if page.platform == \"ios\":`."));
+    }
     if package != CLIPBOARD {
         return None;
     }
