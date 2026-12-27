@@ -2057,6 +2057,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-canonical"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+ "exact-painted",
+ "exact-scene",
+]
+
+[[package]]
 name = "exact-canvas"
 version = "0.1.0"
 dependencies = [
