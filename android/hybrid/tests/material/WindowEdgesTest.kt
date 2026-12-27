@@ -188,7 +188,7 @@ class WindowEdgesTest {
     }
 
     @Config(application = ExactApplication::class)
-    @Test fun aModeThatChangesInAPauseShowsAfterIt() {
+    @Test fun aModeThatChangesInAPauseWaitsForItsScene() {
         val app = Robolectric.buildActivity(ExactActivity::class.java)
         val shown = app.get().apply { setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar) }
         // This window has no native engine. Keep the owner from opening a plan or loading JNI.
@@ -201,12 +201,10 @@ class WindowEdgesTest {
         assertEquals(false, shown.canvasView.isDarkMode)
         app.resume()
         if (VIEWPORT_SCHEME) {
-            // The window has sampled the new mode but must wait for the scene that uses it.
             shown.canvasView.primitives.themeState.sampleScheme(true, false) { error("Resume missed night mode") }
-            assertEquals(false, shown.canvasView.isDarkMode)
-        } else {
-            assertEquals(true, shown.canvasView.isDarkMode)
         }
+        // No scene has the new mode's colours yet.
+        assertEquals(false, shown.canvasView.isDarkMode)
         app.pause().stop().destroy()
     }
 }
