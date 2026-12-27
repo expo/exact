@@ -117,7 +117,7 @@ pub use app_bytecode::admit_kept;
 pub mod actor;
 
 mod drag_files;
-pub use drag_files::{drag_reads, emit_drag_files};
+pub use drag_files::{drag_reads, emit_drag_files, stage_drag_reads};
 mod http_links;
 pub use http_links::{
     app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
@@ -432,7 +432,7 @@ fn build_at(
             &own,
         )?;
         hooks.images = images;
-        hooks.drag_reads = drag_reads(&plan, &map).map_err(Failure::check)?;
+        stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);

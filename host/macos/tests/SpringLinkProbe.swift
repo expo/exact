@@ -99,10 +99,12 @@ class SceneControlView: SceneBoxView {
   func enclosingSessionView() -> SessionView? { superview as? SessionView }
   var pressed = false
   var lifts: [NSRect] = []
+  var lastWriter: NSPasteboardWriting?
   func setPressed(_ value: Bool) { pressed = value }
 
   private func recordLift(_ items: [NSDraggingItem], _ source: NSDraggingSource) {
     precondition(!pressed && items.count == 1 && !items[0].draggingFrame.isEmpty)
+    lastWriter = items[0].item as? NSPasteboardWriting
     precondition(source is LinkSource)
     lifts.append(convert(items[0].draggingFrame, to: nil))
   }
@@ -133,12 +135,11 @@ func followAppHref(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) -> Bool
   return true
 }
 
-func savedLinkFile(_ path: String, _ name: String, _ resources: URL?, _ remaining: Int)
-  -> LinkPhoto?
-{
-  LinkPhoto.saved(
-    path, name, ExactAppFiles(home: resources!.path, mac: ("test.app", resources!.path)),
-    [Array("app:/data/mail".utf8)], remaining)
+let dragHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+func namedLinkFiles(_ paths: [String], _ names: [String], _ resources: URL?) -> [LinkPhoto]? {
+  let storage = ExactAppFiles(home: dragHome.path, mac: ("test.app", dragHome.path))
+  return LinkPhoto.collection(paths, names, dragHome, storage)
 }
 
 if CommandLine.arguments.count == 2 {
@@ -153,7 +154,7 @@ if CommandLine.arguments.count == 2 {
 
 MainActor.assumeIsolated {
   _ = NSApplication.shared
-  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let folder = dragHome
   let assets = folder.appendingPathComponent("assets")
   try! FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: folder) }
@@ -193,6 +194,8 @@ MainActor.assumeIsolated {
   precondition(album("assets%2F..%2Fother.jpg\n", "X\n") == nil)
   precondition(album("assets%2Fescape.jpg\n", "X\n") == nil)
   precondition(album("", "") == nil)
+  let grants = folder.appendingPathComponent("ExactDragReads.json")
+  try! JSONEncoder().encode(["app:/data/mail"]).write(to: grants)
   let mail = folder.appendingPathComponent("Library/Application Support/test.app/data/mail")
   try! FileManager.default.createDirectory(at: mail, withIntermediateDirectories: true)
   let pdf = mail.appendingPathComponent("a81f.pdf")
@@ -205,26 +208,6 @@ MainActor.assumeIsolated {
   precondition(album("app:/data/mailbox/b.pdf\n", name) == nil)
   precondition(album(path, "..%2Fbad\n") == nil)
   precondition(album(String(repeating: path, count: 21), String(repeating: name, count: 21)) == nil)
-  let saved = album(path, name)
-  precondition(saved != nil, "no saved file offer")
-  let source = LinkSource(saved!, lift: nil)!
-  defer {
-    try? FileManager.default.removeItem(at: saved!.photos[0].url.deletingLastPathComponent())
-  }
-  try! FileManager.default.removeItem(at: pdf)
-  precondition(album(path, name) == nil)
-  try! FileManager.default.createSymbolicLink(
-    at: pdf, withDestinationURL: folder.appendingPathComponent("other.jpg"))
-  precondition(album(path, name) == nil)
-  let board = NSPasteboard.withUniqueName()
-  defer { board.releaseGlobally() }
-  precondition(board.writeObjects(source.writers))
-  let reader = Process()
-  reader.executableURL = Bundle.main.executableURL!
-  reader.arguments = [board.name.rawValue]
-  try! reader.run()
-  reader.waitUntilExit()
-  precondition(reader.terminationStatus == 0)
   let fileOffer = album(pair, titles)!
   precondition(fileOffer.files && fileOffer.photos.map(\.name) == ["山.jpg", "A%.png"])
   @MainActor func missing(_ title: String, _ body: String) -> LinkOffer? {
@@ -406,10 +389,41 @@ MainActor.assumeIsolated {
     _ = NSApp.nextEvent(
       matching: .leftMouseDragged, until: .distantPast, inMode: .default, dequeue: true)
   }
+  let originalBytes = scene.bytes
+  let originalOffer = scene.offer
+  scene.bytes = Data((path + name).utf8) as NSData
+  scene.offer = ExactSceneDragOffer(
+    plain_end: 0, html_end: 0, type_end: 0, data_end: 0, assets_end: UInt32(path.utf8.count))
+  press(initial, at: point)
+  initial.beginLift()
+  precondition(link.lifts.count == 1 && host.ends == 1)
+  initial.reset()
+  press(initial, at: point)
+  try! FileManager.default.removeItem(at: pdf)
+  initial.beginLift()
+  precondition(link.lifts.count == 1 && host.ends == 1)
+  try! FileManager.default.createSymbolicLink(
+    at: pdf, withDestinationURL: folder.appendingPathComponent("other.jpg"))
+  precondition(initial.source(at: point) == nil)
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  precondition(board.writeObjects([link.lastWriter!]))
+  let reader = Process()
+  reader.executableURL = Bundle.main.executableURL!
+  reader.arguments = [board.name.rawValue]
+  try! reader.run()
+  reader.waitUntilExit()
+  precondition(reader.terminationStatus == 0)
+  let staged = link.lastWriter as! NSURL
+  try! FileManager.default.removeItem(at: (staged as URL).deletingLastPathComponent())
+  link.lifts.removeAll()
+  scene.bytes = originalBytes
+  scene.offer = originalOffer
+  initial.reset()
   press(initial, at: point)
   initial.beginLift()
   initial.beginLift()
-  precondition(host.ends == 1)
+  precondition(host.ends == 2)
   precondition(link.lifts.count == 1, "expected one AppKit drag")
   precondition(link.lifts[0] == link.convert(link.bounds, to: nil))
   let retained = initial.source(at: point)!

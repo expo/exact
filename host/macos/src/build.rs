@@ -483,6 +483,7 @@ impl PresentedApp {
         manifest.omit_assets(app, "macos", &dir, &self.plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
+        exact_apple_tool::build::stage_drag_reads(&dir, &self.plan, &self.map)?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;
@@ -658,8 +659,6 @@ fn build_compiled(
         && options.release
         && app_dir.join("delivery.json").is_file();
     let mut selected = compiled.select(&mut config, options.release);
-    selected.drag_reads =
-        exact_apple_tool::build::drag_reads(plan, &compiled.map).map_err(BuildError::Admission)?;
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
@@ -750,8 +749,7 @@ fn build_compiled(
         selected.archive_plan.worker_haptics = false;
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
-    let local_dev = selected.drag_reads.is_empty()
-        && !options.release
+    let local_dev = !options.release
         && ordinary_core
         && manifest.data_actor().is_empty()
         && selected.archive_plan.event_streams.is_empty();
@@ -1092,6 +1090,8 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
     for source in [
         "swift/Clock.c",
         "swift/FittingWidth.swift",
+        "swift/LinkOffer.swift",
+        "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
         "scene/Suggestions.swift",
         "include/Clock.h",

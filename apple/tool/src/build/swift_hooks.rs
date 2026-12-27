@@ -424,7 +424,6 @@ pub(super) struct SwiftHooks {
     pub shared_elements: bool,
     pub drag_links: bool,
     pub drag_files: bool,
-    pub drag_reads: Vec<String>,
     pub local_drops: bool,
     pub file_drops: bool,
     pub images: bool,

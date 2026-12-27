@@ -847,7 +847,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let detail = hooks.header_search && policy.search_detail;
     let drag = hooks.hrefs && hooks.drag_links;
     if drag {
-        super::super::emit_drag_files(out, hooks.drag_files, &hooks.drag_reads, false);
+        super::super::emit_drag_files(out, hooks.drag_files, false);
     }
     swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];

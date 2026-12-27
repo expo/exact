@@ -42,13 +42,13 @@ struct LinkPhoto: Sendable {
   let size: Int
   let name: String
   let type: UTType
-
 }
 
 extension LinkPhoto {
   static func visible(_ name: String) -> Bool {
-    !name.hasPrefix(".") && !name.isEmpty
-      && !name.utf8.contains(where: { [47, 58, 92].contains($0) })
+    !name.utf8.starts(with: ".".utf8)
+      && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !name.utf8.contains(where: { "/:\\".utf8.contains($0) })
       && name.rangeOfCharacter(from: .controlCharacters) == nil
   }
 
@@ -75,8 +75,7 @@ extension LinkPhoto {
     self.size = size
     self.path = path
     if let title {
-      guard Self.visible(title)
-      else { return nil }
+      guard Self.visible(title) else { return nil }
       let suffix = (title as NSString).pathExtension.lowercased()
       let matches = suffix == ext || (type == .jpeg && ["jpg", "jpeg"].contains(suffix))
       name = matches ? title : title + "." + ext
@@ -236,22 +235,15 @@ struct LinkOffer {
       paths.isEmpty || !names.isEmpty || offer.has_pictures == 1
     else { return nil }
     files = !names.isEmpty
-    guard !files || names.count <= 20 else { return nil }
-    var remaining = 512 << 20
-    var images = [LinkPhoto]()
-    for (index, path) in paths.enumerated() {
-      if let resources,
-        let photo = LinkPhoto(path, named: files ? names[index] : nil, resources: resources)
-      {
-        images.append(photo)
-      } else if files {
-        guard let file = savedLinkFile(path, names[index], resources, remaining) else {
-          NSLog("Cannot drag %@. Check the file, name, fs.read grant and size.", path)
-          return nil
-        }
-        remaining -= file.size
-        images.append(file)
-      }
+    let images: [LinkPhoto]
+    if files {
+      guard let collection = namedLinkFiles(paths, names, resources) else { return nil }
+      images = collection
+    } else {
+      images =
+        resources.map { root in
+          paths.compactMap { LinkPhoto($0, named: nil, resources: root) }
+        } ?? []
     }
     guard b > 0 || (files && !images.isEmpty) else { return nil }
     photos = images

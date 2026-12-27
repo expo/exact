@@ -58,9 +58,24 @@ pub fn drag_reads(
     Ok(reads)
 }
 
-pub fn emit_drag_files(out: &mut String, enabled: bool, reads: &[String], mac: bool) {
+/// Shared development hosts use the same executable for apps with different grants.
+pub fn stage_drag_reads(
+    bundle: &std::path::Path,
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> Result<(), String> {
+    if crate::selection::drag_files(plan) {
+        let reads = drag_reads(plan, map)?;
+        let data = serde_json::to_vec(&reads).map_err(|e| e.to_string())?;
+        std::fs::write(bundle.join("ExactDragReads.json"), data).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn emit_drag_files(out: &mut String, enabled: bool, mac: bool) {
+    const SIGNATURE: &str = "func namedLinkFiles(_ paths: [String], _ names: [String], _ resources: URL?) -> [LinkPhoto]?";
     if !enabled {
-        out.push_str("\n@inline(__always) func savedLinkFile(_ path: String, _ name: String, _ resources: URL?, _ remaining: Int) -> LinkPhoto? { nil }\n");
+        out.push_str(&format!("\n@inline(__always) {SIGNATURE} {{ nil }}\n"));
         return;
     }
     out.push_str(include_str!("../../../motion/SavedLinkFile.swift"));
@@ -69,6 +84,12 @@ pub fn emit_drag_files(out: &mut String, enabled: bool, reads: &[String], mac: b
     } else {
         "nil"
     };
-    let prefixes: Vec<_> = reads.iter().map(String::as_bytes).collect();
-    out.push_str(&format!("\nfunc savedLinkFile(_ path: String, _ name: String, _ resources: URL?, _ remaining: Int) -> LinkPhoto? {{\n  LinkPhoto.saved(path, name, ExactAppFiles(home: NSHomeDirectory(), mac: {mac}), {prefixes:?}, remaining)\n}}\n"));
+    out.push_str(&format!(
+        "
+{SIGNATURE} {{
+  let storage = ExactAppFiles(home: NSHomeDirectory(), mac: {mac})
+  return LinkPhoto.collection(paths, names, resources, storage)
+}}
+"
+    ));
 }

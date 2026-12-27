@@ -214,9 +214,11 @@ fn link_files_require_a_possible_read_grant_before_lift() {
         )
         .unwrap();
         let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
-        let reads = crate::build::drag_reads(&plan, &map);
+        let reads = crate::build::stage_drag_reads(&root, &plan, &map);
         if allowed {
-            assert_eq!(reads.unwrap(), ["app:/data/mail"]);
+            reads.unwrap();
+            let staged = std::fs::read_to_string(root.join("ExactDragReads.json")).unwrap();
+            assert_eq!(staged, r#"["app:/data/mail"]"#);
         } else {
             assert!(reads.unwrap_err().contains("fs.read app:/data"));
         }

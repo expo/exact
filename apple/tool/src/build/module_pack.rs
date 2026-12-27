@@ -263,6 +263,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
+    super::stage_drag_reads(bundle, plan, map)?;
     if let Some(code) = app_bytecode::resolve(app, plan, map, true, false)? {
         fs::write(bundle.join("app.ibc"), code)?;
     }

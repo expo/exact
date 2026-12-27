@@ -50,7 +50,6 @@ macro_rules! selection_flags {
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
             pub(crate) workspace_columns: Vec<String>,
             pub(crate) sound_files: Vec<String>,
-            pub drag_reads: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
             pub route_dividers: Vec<(u32, u32, u32, u32)>,
