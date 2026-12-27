@@ -29,6 +29,10 @@ mod language {
 mod sliders {
     include!(concat!(env!("OUT_DIR"), "/sliders.rs"));
 }
+#[cfg(all(exact_native, exact_suggestions))]
+mod suggestions {
+    include!(concat!(env!("OUT_DIR"), "/suggestions.rs"));
+}
 use captured::run_captured;
 use std::collections::{BTreeSet, VecDeque};
 

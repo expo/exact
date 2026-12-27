@@ -133,6 +133,7 @@ fn launch(
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
+            edges: 0.,
             slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
@@ -1262,6 +1263,7 @@ impl Shown {
         let (app, envelope) = compiled(root, CHANGING_MENUS);
         let font = text::Font {
             row: 20.,
+            edges: 0.,
             slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
