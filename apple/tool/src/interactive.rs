@@ -195,7 +195,7 @@ pub fn select_simulator(
             .collect();
         if sub.is_empty() {
             return Selection::NotFound(format!(
-                "no available iOS 16+ simulator matches `{raw}`; run `xcrun simctl list devices available`"
+                "no available iOS 16+ simulator matches `{raw}`. These are available:"
             ));
         }
         sub.sort_by(|a, b| cmp_human(a, b, remembered));
