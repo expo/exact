@@ -14,7 +14,7 @@ extension ExactNotificationsModule {
       case .authorized: "authorized"
       case .provisional: "provisional"
       #if os(iOS)
-      case .ephemeral: "ephemeral"
+        case .ephemeral: "ephemeral"
       #endif
       @unknown default: "unknown"
       }
