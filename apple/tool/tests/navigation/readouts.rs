@@ -1,3 +1,4 @@
+use super::applier_helpers::extract_applier_order_methods;
 use exact_apple_tool::simulator::{simctl, Simulator};
 use exact_apple_tool::{root, run_swift, sdk_tool, strings, Result};
 use std::fs;
@@ -35,16 +36,22 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
     )?;
     let r = root();
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let order = tmp.path().join("SiblingOrder.swift");
+    let applier = fs::read_to_string(r.join("apple/swift/Applier.swift")).unwrap();
+    fs::write(&order, extract_applier_order_methods(&applier)).unwrap();
     let files = [
         r.join("apple/swift/ApplierApply.swift"),
         r.join("apple/swift/Chrome.swift"),
         r.join("apple/swift/ChromeReadout.swift"),
-        r.join("apple/swift/Accessibility.swift"),
+        r.join("apple/accessibility/Accessibility.swift"),
+        r.join("apple/swift/ApplierMount.swift"),
         r.join("apple/swift/ChromeBadge.swift"),
         r.join("apple/swift/NoTestIdentifiers.swift"),
         r.join("apple/tool/tests/navigation/ReadoutApplierProbe.swift"),
+        order,
+        r.join("apple/tool/tests/navigation/BarStandIns.swift"),
     ];
-    let sources: Vec<String> = files[..4]
+    let sources: Vec<String> = files[..5]
         .iter()
         .map(|p| fs::read_to_string(p).unwrap())
         .collect();
@@ -116,7 +123,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         ),
         (
             "reparent-owned-readout",
-            0,
+            4,
             0,
             "if let snapshot, chromeOwnsReadoutView(self, id, object),\n        chromeReadoutRoute(self, id, snapshot) != nil\n      {\n        return target\n      }",
             "if let snapshot { let _ = chromeOwnsReadoutView(self, id, object) }",
@@ -244,7 +251,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         ),
         (
             "pool-bar-readout",
-            0,
+            4,
             0,
             "chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view)",
             "!poolRemovedView(id, view)",

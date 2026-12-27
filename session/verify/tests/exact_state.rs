@@ -55,7 +55,7 @@ fn exact_options(seed: Option<Seed>) -> Options {
 fn walk_of(r: &Receipt, fact: Fact) -> &Walked {
     let ev = match r.claim(fact).outcome() {
         Outcome::Held { evidence } | Outcome::False { evidence, .. } => evidence,
-        Outcome::Unknown { obligation } => panic!("{fact:?} is unknown: {obligation}"),
+        other => panic!("{fact:?} has no evidence: {other:?}"),
     };
     match ev {
         Evidence::Exhaustive(w) | Evidence::Tested(w) => w,
@@ -66,7 +66,7 @@ fn walk_of(r: &Receipt, fact: Fact) -> &Walked {
 fn evidence_kind(r: &Receipt, fact: Fact) -> &'static str {
     match r.claim(fact).outcome() {
         Outcome::Held { evidence } | Outcome::False { evidence, .. } => evidence.kind(),
-        Outcome::Unknown { .. } => "unknown",
+        _ => r.claim(fact).verdict(),
     }
 }
 
@@ -221,6 +221,34 @@ fn an_after_property_is_read_at_an_input_that_leads_back_to_a_known_state() {
                 "{merge:?}: {property}"
             );
         }
+    }
+}
+
+#[test]
+fn an_after_property_checks_both_actions_of_a_radio_press() {
+    let _case = hostless_case();
+    let app = TempApp::new(
+        "after-radio",
+        r#"component App:
+  state color = ""
+  after "preview" "preview rejects blue":
+    expect color != "blue"
+  after "commit" "commit rejects blue":
+    expect color != "blue"
+  action preview(value: string):
+    color = value
+  action commit(value: string):
+    color = value
+  view:
+    column:
+      input type="radio" name="color" value="blue" input=preview change=commit aria-label="Blue" testId="blue"
+      input type="radio" name="color" value="red" change=commit aria-label="Red" testId="red"
+"#,
+    );
+    let r = verify(app.path(), &exact_options(None), exact_session::built_carrier(), None).unwrap();
+    assert_eq!(r.properties().len(), 2);
+    for property in r.properties() {
+        assert_eq!(property.verdict(), "false", "{property}");
     }
 }
 
@@ -670,7 +698,7 @@ fn served_cli_merge_exact_state_earns_exhaustive_and_rejects_unknown_mode() {
     let run = |merge: &str| {
         let request =
             exact_session::api::VerifyRequest { merge: Some(merge.into()), ..Default::default() };
-        exact_session_verify::served(&hello, request)
+        exact_session_verify::served(&hello, request, Default::default())
     };
     let v = run("exact-state");
     assert!(v.findings.is_empty(), "hello exact-state should pass: {:?}", v.findings);

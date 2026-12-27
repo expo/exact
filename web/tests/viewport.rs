@@ -86,14 +86,12 @@ component Badge:
     for path in ["fragment/index.html", "embed/index.js"] {
         let bytes = std::fs::read_to_string(temp.path().join(path)).unwrap();
         assert!(bytes.contains("windowAdopt"), "{path}");
-        for helper in [
-            "persistHydrate",
-            "publishedView",
-            "filter(n=>n.dataset.k",
-            "_bakedSlots",
-        ] {
+        for helper in ["persistHydrate", "publishedView", "_bakedSlots"] {
             assert!(!bytes.contains(helper), "{path} contains {helper}");
         }
+        // A fragment skips its stylesheet and scripts, which stand beside its rows.
+        let skips = bytes.contains("filter(n=>n.dataset.k");
+        assert_eq!(skips, path.starts_with("fragment"), "{path}");
     }
 }
 
@@ -120,18 +118,21 @@ component App:
 }
 
 #[test]
-fn arrangement_availability_is_false_in_browser_documents() {
-    let source = r#"type Window = { arrangementAvailable: bool }
+fn facts_that_no_browser_reports_are_false_in_documents() {
+    let fields = exact_plan_analysis::viewport::NOT_IN_A_BROWSER;
+    for (field, development) in fields.map(|f| [(f, false), (f, true)]).concat() {
+        let source = &format!(
+            r#"type Window = {{ {field}: bool }}
 component App:
   resource viewport = exactViewport() as shape Window
   view:
-    text (viewport.arrangementAvailable ? "Native panes" : "Authored panes")
-"#;
-    for development in [false, true] {
+    text (viewport.{field} ? "Native" : "Authored")
+"#
+        );
         let (temp, result) = publish("panes", source, false, development);
-        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(result.exit_code, 0, "{field}: {:?}", result.findings);
         let html = std::fs::read_to_string(temp.path().join("panes/index.html")).unwrap();
-        assert!(html.contains(">Authored panes<"));
+        assert!(html.contains(">Authored<"), "{field}");
         let wrong = source.replace(": bool", ": number");
         let (_, refusal) = publish("invalid", &wrong, false, development);
         assert_ne!(refusal.exit_code, 0);
@@ -147,19 +148,27 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             "height",
             "devicePixelRatio",
             "pointer",
+            "hover",
+            "anyPointer",
+            "anyHover",
+            "visualViewport",
             "accessibilityTextSize",
             "arrangementAvailable",
+            "differentiateWithoutColor",
+            "showBorders",
             "screenReader",
             "prefersColorScheme",
             "prefersContrast",
             "prefersReducedMotion",
             "prefersReducedTransparency",
             "displayMode",
+            "fullscreen",
             "keyboardHeight",
             "safeAreaTop",
             "safeAreaRight",
             "safeAreaBottom",
             "safeAreaLeft",
+            "segments",
         ]
         .contains(f)
             && !TOPOLOGY_FIELDS.iter().any(|(field, ..)| field == *f)
@@ -213,6 +222,33 @@ fn viewport_unprovided_fields_and_embedded_mounts_are_refused() {
             "{diagnostic}"
         );
         assert!(diagnostic.contains("standalone document"), "{diagnostic}");
+    }
+}
+
+#[test]
+fn page_facts_with_another_shape_are_refused() {
+    for (field, remedy) in [
+        ("hover: bool", "declare viewport.hover as string"),
+        ("anyHover: bool", "declare viewport.anyHover as string"),
+        (
+            "anyPointer: string",
+            "declare viewport.anyPointer as string[]",
+        ),
+        (
+            "visualViewport: number",
+            "Declare viewport.visualViewport as a record",
+        ),
+        (
+            "visualViewport: Seen",
+            "Invalid viewport.visualViewport field `scale`",
+        ),
+    ] {
+        let name = field.split(':').next().unwrap();
+        let source = format!("type Seen = {{ scale: string }}\ntype Window = {{ {field} }}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text (viewport.{name} == viewport.{name} ? \"Probe\" : \"Missing\")\n");
+        let (_, result) = publish("shape", &source, false, false);
+        let found = format!("{:?}", result.findings);
+        assert_ne!(result.exit_code, 0, "{field}");
+        assert!(found.contains(remedy), "{field}: {found}");
     }
 }
 
@@ -423,6 +459,11 @@ component App:
     emit("ratio", ratio, false);
     emit("ratio-dev", ratio, true);
     let header = "type Window = {\n  width: number,\n  height: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n";
+    let fields = format!(
+        "{header}  view:\n    column:\n      text `Width ${{viewport.width}}`\n      text `Height ${{viewport.height}}` testId=\"height\"\n{}",
+        "      text \"Row\"\n".repeat(45)
+    );
+    emit("field-readers", &fields, false);
     let cases = [
         ("paint-fields", format!("{header}  view:\n    column testId=\"content\":\n      text `${{viewport.height}}`\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n")),
         ("paint-document", format!("{header}  state count = 0\n  action add:\n    count = count + 1\n  view:\n    column testId=\"content\":\n      if top(nav).name == \"home\":\n        text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      else:\n        text `${{viewport.width}}`\n      button press=add:\n        text \"Add\"\n")),
@@ -512,12 +553,23 @@ fn emit(name: &str, source: &str, development: bool) {
             result.findings
         );
         if let Some(out) = std::env::var_os("EXACT_VIEWPORT_OUTPUT") {
-            std::fs::create_dir_all(&out).unwrap();
-            std::fs::write(
-                Path::new(&out).join(format!("{name}{}.html", if two { "-two" } else { "" })),
-                std::fs::read(temp.path().join("site/index.html")).unwrap(),
-            )
-            .unwrap();
+            let out = Path::new(&out);
+            let name = format!("{name}{}", if two { "-two" } else { "" });
+            std::fs::create_dir_all(out).unwrap();
+            let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+            // Scripts that the pages of a site share are files of their own.
+            for file in std::fs::read_dir(temp.path().join("site/regions"))
+                .into_iter()
+                .flatten()
+            {
+                let file = file.unwrap();
+                if html.contains(file.file_name().to_str().unwrap()) {
+                    let regions = out.join(&name).join("regions");
+                    std::fs::create_dir_all(&regions).unwrap();
+                    std::fs::copy(file.path(), regions.join(file.file_name())).unwrap();
+                }
+            }
+            std::fs::write(out.join(format!("{name}.html")), html).unwrap();
         }
     }
 }
@@ -1075,6 +1127,69 @@ fn viewport_topology_publication() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn viewport_topology_segments_follow_the_declared_record() {
+    let source = r#"type Segment = { width: number, x: number, height: number }
+type Window = { segments: Segment[] }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column:
+      text `${viewport.segments.length}` testId="count"
+      text viewport.segments.map(s => `${s.width} at ${s.x}`).join(", ") testId="frames"
+"#;
+    for development in [false, true] {
+        let (temp, result) = publish("site", source, false, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        assert!(html.contains("data-testid=\"count\">0</"));
+        if let Some(out) = std::env::var_os("EXACT_VIEWPORT_TOPOLOGY_OUTPUT") {
+            let mode = if development { "dev" } else { "release" };
+            let path = Path::new(&out).join(format!("segments-{mode}.html"));
+            std::fs::write(path, &html).unwrap();
+        }
+        let unread = source.replace(
+            "{ segments: Segment[] }",
+            "{ width: number, segments: Segment[] }",
+        );
+        let (view, _) = unread.split_once("      text `").unwrap();
+        let unread = format!("{view}      text `${{viewport.width}}`\n");
+        let (temp, result) = publish("site", &unread, false, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        assert!(!html.contains("platformSegmentFrames"));
+        assert!(!html.contains("watchViewportSegments"));
+    }
+}
+
+#[test]
+fn viewport_segment_records_name_invalid_fields_and_refuse_empty_shapes() {
+    for (fields, detail) in [
+        ("", "at least one"),
+        ("width: number, left: number", "`left`"),
+        ("height: string", "`height`"),
+    ] {
+        let source = format!(
+            r#"type Segment = {{ {fields} }}
+type Window = {{ segments: Segment[] }}
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    text `${{viewport.segments.length}}`
+"#
+        );
+        let (_, result) = publish("site", &source, false, false);
+        assert!(
+            result.findings.iter().any(|finding| finding.range.is_some()
+                && finding.message.contains("viewport.segments")
+                && finding.message.contains(detail)
+                && finding.message.contains("x, y, width or height")),
+            "{fields}: {:?}",
+            result.findings
+        );
+    }
 }
 
 #[test]

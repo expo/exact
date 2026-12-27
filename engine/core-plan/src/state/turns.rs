@@ -22,17 +22,18 @@ impl State {
         &mut self,
         plan: &'p Plan,
         mut facts: Option<HostFacts>,
+        #[cfg(exact_localized)] pending: Option<&super::locale::Device>,
     ) -> (Option<(SlotsId, &'p str)>, Option<HostFacts>) {
+        #[cfg(exact_localized)]
         let locale = plan.locale.and_then(|slot| {
-            let requested = facts.as_ref().map_or("", |f| f.locale.as_str());
-            #[cfg(exact_localized)]
-            let requested = if self.locale.as_ref().is_some_and(|d| d.overridden) {
-                self.graph.slots[slot.0 as usize].value.as_str()?
-            } else {
-                requested
-            };
-            Some((slot, plan.resolve_locale(requested)?))
+            let device = pending.or(self.locale.as_deref())?;
+            Some((slot, plan.str(device.table())))
         });
+        #[cfg(not(exact_localized))]
+        let locale: Option<(SlotsId, &str)> = {
+            debug_assert!(plan.locale.is_none());
+            None
+        };
         let previous = self.data.as_mut().filter(|_| DATA).and_then(|data| {
             if let Some((_, table)) = locale {
                 data.host_facts()?;
@@ -46,7 +47,7 @@ impl State {
 
 pub(super) fn refresh_rows(rows: &[usize]) -> ActionIntents {
     ActionIntents {
-        demands: rows.iter().map(|&i| (i, Demand::Refresh)).collect(),
+        demands: exact_core::small_map(rows.iter().map(|&i| (i, Demand::Refresh))),
         ..Default::default()
     }
 }
@@ -85,6 +86,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     pub fn core(&self) -> &CoreSession {
         &self.core
+    }
+
+    /// The mode of the window, as the tuple that a token's slices count.
+    pub fn mode(&self) -> u32 {
+        #[cfg(exact_theme_modes)]
+        {
+            crate::modes::tuple(&self.plan, self.core.modes().window)
+        }
+        #[cfg(not(exact_theme_modes))]
+        {
+            0
+        }
     }
 
     /// The mounted ancestor a height handle can resize, checked again
@@ -134,6 +147,35 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     pub fn present_height(&mut self, id: SlotId, height: Option<f32>) -> Result<(), CoreVerdict> {
         self.core.turn(|turn| turn.present_height(id, height))
+    }
+
+    /// Commit a drag and both pane allocations together.
+    pub fn set_split_width(&mut self, index: usize, width: u32) -> Result<bool, CoreVerdict> {
+        let Some(state) = self.state.as_mut() else {
+            return Ok(false);
+        };
+        let Some(routes) = state.routes_mut() else {
+            return Ok(false);
+        };
+        let Some(split) = routes.splits().get(index) else {
+            return Ok(false);
+        };
+        let old = split.width;
+        if width == old {
+            return Ok(false);
+        }
+        routes.choose_width(index, width);
+        let snapshot = state.split_saved_styles.clone();
+        let geom = state.split_geometry.unwrap_or_default();
+        if let Err(error) = self
+            .core
+            .turn(|turn| super::splits::apply_column_styles(&self.plan, state, None, turn, geom))
+        {
+            state.split_saved_styles = snapshot;
+            state.routes_mut().unwrap().choose_width(index, old);
+            return Err(error);
+        }
+        Ok(true)
     }
 
     /// Set or clear host-reported container bounds (in points) for a presented modal group
@@ -406,6 +448,27 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.settle(&Default::default(), |_, _| Ok(intents), |_, _| Ok(()))
     }
 
+    /// Requests what the guards wait for after a `reset`, when no mutation runs any more. The turn
+    /// before has `asked` for some of it.
+    pub(super) fn ask_guards(&mut self, reset: bool, asked: &[usize]) {
+        let sending = self.data().is_some_and(|data| data.sending());
+        let Some(state) = self.state.as_mut().filter(|s| s.guards_ask && !sending) else {
+            return;
+        };
+        state.guards_ask = false;
+        let mut intents = ActionIntents::default();
+        let needed = state.route_guards.iter().flat_map(|g| &g.resources);
+        let known = |r: &usize| asked.contains(r) || state.settled.resources.contains(r);
+        for &resource in needed.filter(|r| !known(r)) {
+            intents.demands.insert(resource, Demand::Refresh);
+        }
+        if !intents.demands.is_empty() {
+            // The turn that called `reset` has committed, so it does not fail with this one.
+            let _ = self.settle_intents(intents);
+            self.state.as_mut().unwrap().last_turn_reset = reset;
+        }
+    }
+
     /// Force-refresh all mounted resources backed by `sources` (or all non-runner-owned
     /// resources when `sources` is empty) without requiring a dummy `terminal.seq` argument
     /// (`ibex3` LLP 0016.001 §3.3).
@@ -483,7 +546,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(exact_localized)]
         let device =
             super::locale::Device::sample(&self.plan, Some(&next), state.locale.as_deref());
-        let (locale, previous) = state.stage_host_facts::<DATA>(&self.plan, Some(next));
+        let (locale, previous) = state.stage_host_facts::<DATA>(
+            &self.plan,
+            Some(next),
+            #[cfg(exact_localized)]
+            device.as_deref(),
+        );
         let mut intents = match &state.data {
             Some(data) if previous.is_some() => refresh_rows(data.host_fact_rows()),
             _ => ActionIntents::default(),

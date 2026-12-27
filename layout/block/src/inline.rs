@@ -8,7 +8,7 @@ use core::task::Poll as Ready;
 use exact_layout::no_std_collections::HashMap;
 use exact_text::{
     items::{ItemKind, Items},
-    lines::{BalancedLines, BreakFilter, LineJob, Preparation, Prepared, Settings},
+    lines::{BalancedLines, BreakFilter, LineJob, LineStart, Preparation, Prepared, Settings},
 };
 
 struct Span {
@@ -21,6 +21,8 @@ pub(crate) struct Paragraph {
     minimum_items: Option<Box<Items>>,
     root_style: TextStyle,
     styles: Option<alloc::rc::Rc<Vec<TextStyle>>>,
+    /// The styles on their way to the larger place `styles` has taken for them.
+    moving: Option<Box<alloc::vec::IntoIter<TextStyle>>>,
     stack: Vec<Span>,
     atomic: Option<(NodeKey, usize)>,
     shrink: Option<(NodeKey, usize)>,
@@ -58,8 +60,8 @@ pub(crate) struct Paragraph {
     configured: usize,
     source: usize,
     committed: usize,
-    replay: usize,
-    /// The gaps kept from the boxes before the paragraph, which a replay starts from.
+    /// Where the line in hand begins, and the gaps kept from what stands before it.
+    line_start: LineStart,
     bands_before: Option<U>,
     start: LayoutPoint,
     initialized: bool,
@@ -163,10 +165,18 @@ impl InlinePhase for ClampedParagraph {
         scan: &mut ScanText<'_>,
     ) -> InlineStep {
         let paragraph = &mut self.0;
-        if paragraph.emit.is_none() && paragraph.committed == self.1.get() as usize {
+        // A word of a hidden line counts for the least width, up to the widest line shown.
+        let least = frame.intrinsic() && paragraph.min_pass;
+        let last = !least && paragraph.committed == self.1.get() as usize;
+        if last && paragraph.emit.is_none() {
             return paragraph.finish_pass(frame, ctx);
         }
-        paragraph.step(frame, ctx, budget, scan)
+        let step = paragraph.step(frame, ctx, budget, scan);
+        if least {
+            let sizes = &mut frame.intrinsics;
+            sizes.min_content = sizes.min_content.min(sizes.max_content);
+        }
+        step
     }
 }
 
@@ -196,6 +206,7 @@ impl Paragraph {
                 .then(|| Box::new(Preparation::<BatchShaper>::collect_items(ctx.arena.clone()))),
             root_style: baseline(ctx.tree.text_style(ctx.node)),
             styles: None,
+            moving: None,
             stack: vec![],
             atomic: None,
             shrink: None,
@@ -220,7 +231,7 @@ impl Paragraph {
             configured: 0,
             source: 0,
             committed: 0,
-            replay: 0,
+            line_start: LineStart::default(),
             bands_before: None,
             start,
             initialized: false,
@@ -269,6 +280,29 @@ impl Paragraph {
             self.styles
                 .get_or_insert_with(|| alloc::rc::Rc::new(vec![root.clone()])),
         )
+    }
+    /// Whether a long list of styles has no room for the two that a step of `collect`
+    /// can add, or is on its way to a larger place.
+    #[inline]
+    fn styles_full(&self) -> bool {
+        let full = |styles: &alloc::rc::Rc<Vec<TextStyle>>| {
+            styles.len() >= 1024 && styles.capacity() - styles.len() < 2
+        };
+        self.moving.is_some() || self.styles.as_ref().is_some_and(full)
+    }
+    /// Moves 256 of the styles.
+    #[cold]
+    fn move_styles(&mut self) {
+        let moving = self.moving.take();
+        let styles = self.styles_mut();
+        let mut moving = moving.unwrap_or_else(|| {
+            let room = Vec::with_capacity(2 * styles.len());
+            Box::new(core::mem::replace(styles, room).into_iter())
+        });
+        styles.extend(moving.by_ref().take(256));
+        if moving.len() > 0 {
+            self.moving = Some(moving);
+        }
     }
     fn text(&mut self, s: &str, style: usize) {
         self.items.push_text(s, self.source, style);
@@ -384,6 +418,10 @@ impl Paragraph {
         ctx: &StepContext<'_>,
         scan: &mut ScanText<'_>,
     ) -> Result<Option<FrameStep>, UnitDiagnostic> {
+        if self.styles_full() {
+            self.move_styles();
+            return Ok(Some(FrameStep::Continue));
+        }
         if let Some((n, at, style)) = self.text_cursor.take() {
             let s = ctx.tree.text(n);
             let end = s.floor_char_boundary((at + 1024).min(s.len()));
@@ -587,7 +625,7 @@ impl Paragraph {
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
                 }
                 let parallel = !logical::is_orthogonal(parent_writing, s.writing);
-                if parallel && s.size[0] == LengthValue::Auto && !s.leaf_sizing.is_replaced() {
+                if parallel && s.size[0].is_auto() && !s.leaf_sizing.is_replaced() {
                     self.shrink = Some((n, style));
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
                 }
@@ -705,13 +743,10 @@ impl Paragraph {
             if matches!(f.phase, Phase::Children) {
                 f.phase = Phase::Inline;
                 if restart {
-                    // Break again from the paragraph start, replaying the
-                    // committed lines, with the float in the exclusions.
-                    if let Some(p) = &self.prepared {
-                        self.job = p.job();
-                    }
-                    self.balanced = None;
-                    self.replay = self.committed;
+                    // Break the line in hand again, with the float in the
+                    // exclusions. The lines before it stay: one without height
+                    // shares the float's top, but was there first.
+                    self.job = LineJob::from_line(self.line_start);
                     let ex = f.extras();
                     ex.dirty_exclusions |= ex.bands_from != self.bands_before;
                     ex.bands_from = self.bands_before;
@@ -974,7 +1009,11 @@ impl Paragraph {
             .and_then(|held| held.downcast_ref::<Held>())
             .and_then(|held| held.balance)
             .filter(|_| {
+                // Balanced lines are chosen together, which a float after the first ones
+                // would undo.
                 !f.intrinsic()
+                    && self.deferred.is_empty()
+                    && (self.committed == 0 || self.balanced.is_some())
                     && self.styles_slice()[0].text_wrap == TextWrap::Balance
                     && rects.is_empty()
             });
@@ -1016,7 +1055,7 @@ impl Paragraph {
                 let bottom = top + line.height.max(U::from_raw(1));
                 // The gaps outlast a line only if it took the first of them. Each gap is wider
                 // than the one before, so the line's offer tells which it took.
-                let indent = if self.committed == self.replay {
+                let indent = if self.committed == 0 {
                     p.settings.indent
                 } else {
                     Z
@@ -1030,12 +1069,7 @@ impl Paragraph {
                                 (gap.1 - gap.0).max(Z) == offer && first(bottom) == Some(gap)
                             })
                     });
-                if self.replay > 0 {
-                    self.replay -= 1;
-                    if !kept {
-                        f.extras().bands_from = None;
-                    }
-                } else if let Some(&(_, node)) = self.deferred.front().filter(|&&(at, _)| {
+                if let Some(&(_, node)) = self.deferred.front().filter(|&&(at, _)| {
                     !f.intrinsic()
                         && at >= line.source.start
                         && (at < line.source.end || at == line.source.end && !line.forced)
@@ -1048,28 +1082,19 @@ impl Paragraph {
                 } else {
                     self.committed += 1;
                     if f.intrinsic() {
-                        let width = if self.min_pass {
-                            p.minimum_line_width(&line)
-                        } else {
-                            line.max_content_used
-                        };
                         let indent = if self.committed == 1 {
                             p.settings.indent
                         } else {
                             Z
                         };
-                        if !self.min_pass {
-                            let float_width = self.inline_line_float_width(
-                                ctx,
-                                line.source.start,
-                                line.source.end,
-                                !line.forced,
-                            );
-                            self.intrinsic_width =
-                                self.intrinsic_width.max(indent + width + float_width);
+                        let width = if self.min_pass {
+                            p.minimum_line_width(&line)
                         } else {
-                            self.intrinsic_width = self.intrinsic_width.max(indent + width);
-                        }
+                            let [from, to] = [line.source.start, line.source.end];
+                            line.max_content_used
+                                + self.inline_line_float_width(ctx, from, to, !line.forced)
+                        };
+                        self.intrinsic_width = self.intrinsic_width.max(indent + width);
                     } else {
                         #[cfg(debug_assertions)]
                         {
@@ -1107,6 +1132,8 @@ impl Paragraph {
                             let ex = f.extras();
                             ex.dirty_exclusions |= ex.bands_from.take().is_some();
                         }
+                        self.line_start = self.job.line_start();
+                        self.bands_before = f.extras.as_deref().and_then(|ex| ex.bands_from);
                         self.emit = Some(crate::line_output::LineOutput::new(
                             f,
                             line,
@@ -1175,15 +1202,13 @@ impl Paragraph {
         include_end: bool,
     ) -> U {
         let dir = ctx.tree.style(ctx.node).writing.direction;
-        let mut run = if self.committed <= 1 {
-            core::mem::take(&mut self.leading_float_run)
+        let (mut run, mut peak) = if self.committed <= 1 {
+            (
+                core::mem::take(&mut self.leading_float_run),
+                core::mem::take(&mut self.leading_float_peak),
+            )
         } else {
-            [Z; 2]
-        };
-        let mut peak = if self.committed <= 1 {
-            core::mem::take(&mut self.leading_float_peak)
-        } else {
-            Z
+            ([Z; 2], Z)
         };
         peak = peak.max(run[0] + run[1]);
         let mut next = 0usize;
@@ -1226,12 +1251,8 @@ impl Paragraph {
 
     fn finish_pass(&mut self, f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>) -> InlineStep {
         if f.intrinsic() && !self.min_pass {
-            if self.committed == 0 {
-                // Paragraph produced no lines (e.g. only floats or collapsible space):
-                // flush any leading + inline floats without text.
-                let float_width = self.inline_line_float_width(ctx, 0, usize::MAX, true);
-                self.intrinsic_width = self.intrinsic_width.max(float_width);
-            } else if !self.inline_floats.is_empty() {
+            // Floats after the last line, or all floats of a paragraph without lines.
+            if self.committed == 0 || !self.inline_floats.is_empty() {
                 let float_width = self.inline_line_float_width(ctx, 0, usize::MAX, true);
                 self.intrinsic_width = self.intrinsic_width.max(float_width);
             }
@@ -1309,6 +1330,9 @@ impl Drop for Paragraph {
     fn drop(&mut self) {
         self.preparing = None;
         self.prepared = None;
+        if let Some(styles) = self.moving.take() {
+            self.arena.retire_values(*styles);
+        }
         if let Some(styles) = self.styles.take() {
             if styles.len() > 8 {
                 if let Ok(styles) = alloc::rc::Rc::try_unwrap(styles) {

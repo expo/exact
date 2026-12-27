@@ -116,6 +116,99 @@ fn bitmask_cascade_and_mount_memo_match_fresh_styles_and_invalidate() {
 }
 
 #[test]
+fn linked_styles_keep_separate_wire_slots() {
+    use StylePropId as P;
+    assert_eq!(
+        (
+            P::ORDER.0,
+            P::OVERSCROLL_BEHAVIOR_Y.0,
+            P::TEXT_FIT.0,
+            P::LANGUAGE.0,
+            P::MODE.0,
+            P::FONT_VARIANT_CAPS.0,
+            P::SYMBOL_VARIANT.0,
+            P::ALLOWS_TIGHTENING.0
+        ),
+        (101, 102, 103, 104, 105, 106, 107, 108)
+    );
+    for (prop, value, enabled) in [
+        (P::ORDER, StyleValue::Integer(1), cfg!(exact_item_order)),
+        (
+            P::OVERSCROLL_BEHAVIOR_Y,
+            StyleValue::Keyword(2),
+            cfg!(any(not(exact_core_product), exact_host_appkit)),
+        ),
+        (
+            P::TEXT_FIT,
+            StyleValue::Factor(90_f32.to_bits()),
+            cfg!(exact_text_fit),
+        ),
+        (
+            P::LANGUAGE,
+            StyleValue::Language(Language::new(*b"zh-Hans\0\0\0\0")),
+            TEXT_LANGUAGE,
+        ),
+        (
+            P::ALLOWS_TIGHTENING,
+            StyleValue::Keyword(2),
+            cfg!(exact_face_options),
+        ),
+    ] {
+        let ir = StyleIr::compile(&[rule(prop, value)]);
+        assert_eq!(ir.is_ok(), enabled);
+        if let Ok(ir) = ir {
+            assert_eq!(
+                StyleIr::decode(&ir.encode().unwrap()).unwrap().rules,
+                ir.rules
+            );
+        }
+    }
+}
+
+#[cfg(exact_text_language)]
+#[test]
+fn removing_a_language_restores_the_inherited_one() {
+    use crate::layout_seam::{Constraints, LayoutKind};
+    let language = |tag: &[u8; 11]| StyleValue::Language(Language::new(*tag));
+    let (ja, zh) = (
+        language(b"ja\0\0\0\0\0\0\0\0\0"),
+        language(b"zh-Hans\0\0\0\0"),
+    );
+    let none = StyleValue::Language(Language::default());
+    let site = StyleSite::default();
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let node = |t: &mut crate::Turn<'_>, parent, kind| {
+        t.layout_node("a", parent, kind, Constraints::default(), site.clone())
+    };
+    let (outer, inner, text, beside) = s
+        .turn(|t| {
+            let root = node(t, None, LayoutKind::Container)?;
+            let outer = node(t, Some(root), LayoutKind::Container)?;
+            let inner = node(t, Some(outer), LayoutKind::Container)?;
+            let text = node(t, Some(inner), LayoutKind::Text)?;
+            Ok((outer, inner, text, node(t, Some(root), LayoutKind::Text)?))
+        })
+        .unwrap();
+    for (id, value, read) in [
+        (outer, Some(ja), ja),
+        (inner, Some(zh), zh),
+        (inner, None, ja),
+        (inner, Some(none), none),
+        (inner, None, ja),
+        (outer, None, none),
+    ] {
+        let value = value.map(StyleOperand::Value);
+        s.turn(|t| t.set_style_value(id, StylePropId::LANGUAGE, value))
+            .unwrap();
+        let shown = |id| StyleValue::Language(s.computed_style(id).unwrap().typography().language);
+        assert_eq!((shown(text), shown(beside)), (read, none));
+    }
+}
+
+#[test]
 fn length_ramp_wire_checks_the_row_and_property() {
     let value = StyleValue::LengthRamp(0);
     let ir = StyleIr::compile(&[rule(StylePropId::WIDTH, value)]).unwrap();
@@ -301,4 +394,36 @@ fn custom_tokens_share_across_children_cow_on_extension_and_memoize_mounts() {
         Some(StyleValue::Keyword(7))
     );
     assert_eq!(s.layout.mount_cascades, 3);
+}
+
+#[test]
+fn a_text_control_takes_only_its_own_letter_spacing() {
+    use crate::layout_seam::LayoutKind;
+    let spacing = |n: f32| {
+        let ir = StyleIr::compile(&[rule(
+            StylePropId::LETTER_SPACING,
+            StyleValue::Points(n.to_bits()),
+        )]);
+        StyleSite::new(ir.unwrap())
+    };
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let size = Constraints::new(1000 * 64, 1000 * 64);
+    let nodes = s
+        .turn(|t| {
+            let root = t.layout_node("", None, LayoutKind::Container, size, spacing(2.))?;
+            let mut child = |kind, site| t.layout_node("", Some(root), kind, size, site);
+            Ok([
+                child(LayoutKind::Text, Default::default())?,
+                child(LayoutKind::Field, Default::default())?,
+                child(LayoutKind::TextArea, Default::default())?,
+                child(LayoutKind::Field, spacing(3.))?,
+            ])
+        })
+        .unwrap();
+    let spacings =
+        nodes.map(|node| f32::from_bits(s.computed_style(node).unwrap().typography().spacing));
+    assert_eq!(spacings, [2., 0., 0., 3.]);
 }

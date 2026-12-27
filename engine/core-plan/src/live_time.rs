@@ -3,6 +3,7 @@ use crate::vocab::{float, PropId};
 use alloc::borrow::{Cow, ToOwned};
 use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
 use exact_core::scene_delta::StringProperty;
+use exact_core::SmallSort;
 use exact_core::{CoreFault, Ordered, SlotId, TimeWrite, Turn};
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
 use exact_schema::bars::TIME_FORMATS;
@@ -348,6 +349,15 @@ impl LiveTimes {
         self.nodes.get(&id).is_some_and(|v| v.text.is_some())
     }
 
+    /// The instant and the format of a `time`.
+    pub(crate) fn shown(&self, id: SlotId) -> Option<(f64, &'static str)> {
+        let node = self.nodes.get(&id).filter(|node| node.is_time)?;
+        let format = node
+            .format
+            .map_or(Some(&"date-medium"), |i| TIME_FORMATS.get(i as usize));
+        Some((node.datetime?, format?))
+    }
+
     pub(crate) fn stage(
         &self,
         turn: &mut Turn<'_>,
@@ -428,7 +438,7 @@ impl LiveTimes {
                 }
             }
         }
-        dirty.sort_unstable();
+        dirty.small_sort();
         dirty.dedup();
         let now = context.epoch_at_zero + now_ms;
         for id in dirty {

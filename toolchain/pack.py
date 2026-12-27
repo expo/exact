@@ -356,18 +356,26 @@ def stage_module_guide(core, tracked):
     # Keep the example paths relative to the guide, including its widget links.
     guides = {
         "modules/AUTHORING.md", "apps/shop/app.contract",
+        "modules/schema/src/local/install/audio/practice.contract",
+        "modules/schema/src/local/install/documents/editor.contract",
+        "modules/schema/src/local/install/maps/metro.contract",
+        "modules/schema/src/local/install/microphone/clap-along.contract",
+        "modules/schema/src/local/install/microphone/clap-along.ts",
+        "modules/schema/src/local/install/midi/play-along.contract",
+        "modules/schema/src/local/install/reading-text/sentence.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
         "android/hybrid/tests/jvm/SupabaseTest.kt",
         "llp/1172.008.002-reusing-the-native-host.rfc.md",
     }
     examples = (
-        "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
+        "apps/live-video/", "apps/process-identity/", "apps/shop/modules/", "apps/stocktake/",
         "android/hybrid/tests/fixtures/scanner/",
         "android/hybrid/tests/fixtures/camera-scanner/",
         "android/hybrid/tests/fixtures/native-calls-demo/",
         "android/hybrid/tests/fixtures/supabase/",
         "apple/tool/tests/fixtures/track-probe/",
+        "apple/tool/tests/fixtures/sleep-probe/",
     )
     for name in sorted(tracked):
         if name in guides or name.startswith(examples):
@@ -381,15 +389,30 @@ def stage_mac_sources(core):
         "host/macos/swift/*.swift", "apple/include/*.h", "apple/swift/Clock.c",
         "apple/native-views/*.swift", "modules/apple-runtime/*.swift",
         "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
+        "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
         "apple/image-pipeline/ExactAppFiles.swift",
-        "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
+        "apple/vectors/swift/VectorDashes.swift", "apple/vectors/swift/VectorLoops.swift",
+        "apple/vectors/swift/VectorRecord.swift",
+        "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
-        "modules/packages/maps/swift/MapProvider.swift",
+        "modules/packages/webview/swift/BrowserProvider.swift",
+        "modules/packages/barcode-scanner/swift/*.swift",
+        "modules/packages/maps/swift/*.swift",
+        "modules/packages/clipboard/swift/Module.swift",
+        "modules/packages/clipboard/swift/ReadText.swift",
+        "modules/packages/clipboard/swift/WebURL.swift",
+        "modules/packages/contacts/swift/Contacts.swift",
+        "modules/packages/device/swift/*.swift",
+        "modules/packages/dictionary/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/local-auth/swift/*.swift",
+        "modules/packages/local-network/swift/LocalNetwork.swift",
+        "modules/packages/location/swift/Location.swift",
         "modules/packages/media/swift/ExactMedia.swift",
         "modules/packages/media/swift/RecordingProvider.swift",
         "modules/packages/media/swift/RecordingLevel.swift",
         "modules/packages/notifications/swift/*.swift",
+        "modules/packages/passkeys/swift/*.swift",
         "modules/packages/translation/swift/*.swift",
     ):
         for source in ROOT.glob(pattern):
@@ -485,7 +508,13 @@ def stage_android(core, directory, commit):
             raise SystemExit("toolchain.android-recipe: invalid or duplicate host recipe")
         dest.mkdir(parents=True)
         shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
-    for name in ("android/hybrid/build.sh", "android/hybrid/compile/ExactProtocol.kt",
+    for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
+                 "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
+                 "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
+                 "android/hybrid/consumer_rules.py",
+                 "android/hybrid/rust-modules.sh", "android/hybrid/sounds.sh",
+                 "android/hybrid/compile/compile-only.txt",
+                 "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
                  "modules/packages/clipboard/android/ClipboardText.kt"):
         dest = core / name

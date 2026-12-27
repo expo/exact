@@ -2,6 +2,8 @@
 //! @ref LLP 1017.000 P8; LLP 1035.005 D2/D3; LLP 1091 (module scope).
 
 mod data;
+#[cfg(feature = "ts-imports")]
+pub(crate) use data::line_span;
 mod entry_file;
 mod helpers;
 mod home;
@@ -17,8 +19,11 @@ pub(crate) use preflight::{
     load_admitted, load_snapshot_entries, load_snapshot_entry, preflight_entries, preflight_saved,
 };
 pub(crate) mod packages;
+mod platform;
 mod refused;
 mod settings;
+pub use settings::environment_settings;
+pub(crate) use settings::resolve_test_addresses;
 mod static_data;
 pub(crate) use static_data::check_text_inputs;
 mod tail;
@@ -31,7 +36,7 @@ pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, 
 pub(crate) use refused::Refused;
 
 use crate::cx::CompileCx;
-use crate::resolve::{resolve_reading_in, Origin, ResolveInputs};
+use crate::resolve::Origin;
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope, STATUS_CALLS};
 use contract_syntax::{File, NameSpans, Span, UseDecl};
@@ -55,6 +60,8 @@ thread_local! {
 #[derive(Clone)]
 pub(crate) struct Sources {
     pub(crate) allow_web_options: bool,
+    /// Compiled for a session that has neither a host nor a target.
+    pub(crate) hostless: bool,
     /// Watch plans share GUI lowering but have their own root and tools.
     pub(crate) watch_entry: bool,
     paths: Vec<PathBuf>,
@@ -62,6 +69,8 @@ pub(crate) struct Sources {
     pub(crate) origins: Vec<Origin>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
+    /// The name in each `members` header and its component's resolved name.
+    pub(crate) member_owners: Vec<(Span, String)>,
     /// Every package a `use` reached, by each name it was reached by (one
     /// directory installed under two names is two), in order.
     pub(crate) packages: Vec<Package>,
@@ -84,11 +93,17 @@ pub(crate) struct Sources {
     pub(crate) api_bases: std::collections::BTreeMap<String, String>,
     pub(crate) package_admission: Vec<crate::module_targets::SavedPackage>,
     pub(crate) linked_locals: std::collections::BTreeSet<String>,
+    /// The listed packages that only the files of other targets use.
+    pub(crate) used_elsewhere: std::collections::BTreeSet<String>,
+    /// The target that a `use … by platform` line chose a file for.
+    pub(crate) platform: Option<String>,
     pub(crate) absent_package_designs: HashSet<PathBuf>,
     pub(crate) endorsed: HashMap<usize, Vec<crate::declaration::Endorsed>>,
     pub(crate) admission_importer: PathBuf,
     pub(crate) admission_root: PathBuf,
     pub(crate) admitted_watch: Option<Box<preflight::Loaded>>,
+    /// The program without the arms that the page's target never shows, if it has such arms.
+    pub(crate) selected: Option<Box<File>>,
     entry_names: HashMap<(Kind, String), String>,
     pub(crate) views: std::collections::BTreeMap<String, crate::package_views::PackageView>,
     #[cfg(test)]
@@ -179,9 +194,12 @@ impl Sources {
         &self.paths[span.source_id as usize]
     }
     pub(crate) fn resolve(&self, mut error: CompileError) -> CompileError {
-        error.file = Some(self.path(error.span).into());
+        // An error or a related location that already names its file is in no source of this
+        // graph, such as a TypeScript module.
+        error
+            .file
+            .get_or_insert_with(|| self.path(error.span).into());
         for related in error.related.iter_mut() {
-            // A related location that already names its file is no source of this graph.
             related
                 .file
                 .get_or_insert_with(|| self.path(related.span).to_path_buf());
@@ -214,7 +232,6 @@ pub(crate) fn check_source_types(
     contract_syntax::inline::or_shared(file, |file| {
         contract_types::check_all(file, false, contract_lower::tags::style, strings.clone())
             .map(|checked| (checked.types, Some(checked.expanded)))
-            .map_err(|errors| errors.into_iter().take(crate::MAX_DIAGNOSTICS).collect())
     })
 }
 
@@ -348,7 +365,7 @@ impl Loader<'_, '_> {
             .iter()
             .flat_map(|u| contract_lower::params::identities(&u.file))
             .collect();
-        let (motion, vars) = contract_lower::motion::tokens_and_var_tokens(
+        let (motion, mut vars) = contract_lower::motion::tokens_and_var_tokens(
             design.as_ref().map(|d| d.text.as_str()),
             &package_designs,
             &params,
@@ -356,23 +373,75 @@ impl Loader<'_, '_> {
             self.units.first().and_then(|u| u.file.theme.as_ref()),
         );
         self.motion = motion;
+        for unit in &self.units {
+            vars.declare_elements(&unit.file);
+        }
         self.vars = Some(vars);
         let library = library::read(&self.sources, self.app_root);
-        match self.scope() {
+        match self.scope(crate::dials::runtime(design.as_ref().map(|d| &*d.text))) {
             Ok((mut file, mut scopes)) => {
-                contract_syntax::normalize_merged(&mut file)
-                    .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
-                let escaped = contract_lower::params::escaped(&file, &owned);
-                if !escaped.is_empty() {
-                    let all = escaped.into_iter().map(CompileError::from).collect();
-                    return Err(resolve(&self.sources, all));
+                if let Some(tokens) = &self.vars {
+                    let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
+                    if !inputs.refused.is_empty() {
+                        let errors = inputs.refused.into_iter().map(CompileError::from).collect();
+                        return Err(resolve(&self.sources, errors));
+                    }
+                    self.sources.var_fallbacks.extend(inputs.fallbacks);
                 }
                 file.library = library.components;
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                crate::modules::desugar(&mut file, &scopes)
-                    .map_err(|all| resolve(&self.sources, all))?;
+                // A test without a target answers `exactPage().platform` as the web.
+                let tested = self.cx.authored_test.then_some("web");
+                let manifest = self.sources.manifest.as_ref();
+                let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
+                let mut selected = self
+                    .cx
+                    .page_target
+                    .as_deref()
+                    .or(tested)
+                    .and_then(|target| {
+                        contract_syntax::select_platform(
+                            &file,
+                            target,
+                            &exact_plan::page::PLATFORMS,
+                            &started,
+                        )
+                    });
+                let dial_words = crate::dials::named(&self.sources.texts);
+                // The children of a map become lists, in which an arm can no longer be left out.
+                if let Some(map) = self.sources.map_view() {
+                    let lists = |file: &mut File| crate::package_views::map_children(map, file);
+                    lists(&mut file).map_err(|e| resolve(&self.sources, vec![e]))?;
+                    selected = selected.and_then(|mut file| lists(&mut file).ok().map(|()| file));
+                }
+                let manifest = manifest.map(|m| &m.json);
+                let target = self.cx.page_target.as_deref();
+                let provider = !self.cx.authored_test && target == Some("android");
+                let finish =
+                    |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
+                        normalized.map_err(|e| vec![e.into()])?;
+                        let escaped = contract_lower::params::escaped(file, &owned);
+                        if !escaped.is_empty() {
+                            return Err(escaped.into_iter().map(CompileError::from).collect());
+                        }
+                        crate::dials::expand(file, &scopes, dial_words)?;
+                        crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
+                        crate::modules::desugar(file, &scopes, provider)?;
+                        crate::modules::service_types(file, manifest)?;
+                        crate::modules::programs(file, manifest, target)
+                    };
+                let normalized = contract_syntax::normalize_merged(&mut file);
+                finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
+                let selected = selected.and_then(|mut file| {
+                    let normalized = contract_syntax::normalize_selected(&mut file);
+                    finish(&mut file, normalized).ok()?;
+                    Some(Box::new(file))
+                });
+                self.sources
+                    .select_map_layers(selected.as_deref().unwrap_or(&file));
+                self.sources.selected = selected;
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
             }
@@ -436,6 +505,7 @@ fn design(
     sources: &mut Sources,
     bindable: bool,
 ) -> Result<Option<contract_syntax::DesignSource>, CompileError> {
+    let root = cx.design_app.as_deref().unwrap_or(root);
     let path = sources.manifest.as_ref().map_or_else(
         || design_path_in(cx, root),
         |manifest| design_path_from(cx, root, Some(&manifest.json)),
@@ -588,7 +658,8 @@ pub(crate) fn graph_base_in(
     let errors = match loaded {
         Err(all) => all,
         Ok(()) if loader.refused.errors.is_empty() => loader
-            .scope()
+            // Without the design, a run-time dial can be what `dial` reads.
+            .scope(true)
             .map(|(file, _)| {
                 images = contract_lower::SvgImages::collect(&file);
             })
@@ -675,6 +746,9 @@ struct Loader<'a, 'b> {
     edge_errors: Vec<CompileError>,
     declaration_diagnostics: Vec<crate::PreflightDiagnostic>,
     declaration_files: crate::declaration::DeclarationFiles,
+    /// Whether another target can make other package calls: a condition on the platform left out
+    /// one of them, or a file is chosen for the platform.
+    leaves_out_calls: bool,
     package_metadata:
         std::collections::BTreeMap<usize, Option<crate::preflight::PackageRequirements>>,
     imports: Option<uses::ImportScopes>,
@@ -694,6 +768,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             .cache
             .as_deref()
             .map_or_else(Default::default, |cache| cache.file_load());
+        let hostless = cx.hostless && cx.page_target.is_none();
         Loader {
             cx,
             file_load,
@@ -702,6 +777,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             root_given: path.to_path_buf(),
             sources: Sources {
                 allow_web_options: false,
+                hostless,
                 watch_entry: false,
                 paths: vec![first],
                 origins: vec![Origin::App],
@@ -714,17 +790,21 @@ impl<'a, 'b> Loader<'a, 'b> {
                 api_bases: Default::default(),
                 package_admission: Vec::new(),
                 linked_locals: Default::default(),
+                used_elsewhere: Default::default(),
+                platform: None,
                 absent_package_designs: HashSet::new(),
                 endorsed: HashMap::new(),
                 admission_importer: PathBuf::new(),
                 admission_root: PathBuf::new(),
                 admitted_watch: None,
+                selected: None,
                 entry_names: HashMap::new(),
                 views: Default::default(),
                 #[cfg(test)]
                 declaration_opens: 0,
                 app_design_source: None,
                 imports: Vec::new(),
+                member_owners: Vec::new(),
                 packages: Vec::new(),
                 consulted: Vec::new(),
                 motion: Vec::new(),
@@ -743,6 +823,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             edge_errors: Vec::new(),
             declaration_diagnostics: Vec::new(),
             declaration_files: Default::default(),
+            leaves_out_calls: false,
             package_metadata: Default::default(),
             imports: None,
             package_paths: HashMap::new(),
@@ -902,25 +983,11 @@ impl Loader<'_, '_> {
         from: &Origin,
         index: usize,
     ) -> Result<(), Vec<CompileError>> {
-        let (root, consulted, mut unreadable) = (self.app_root, &mut self.sources.consulted, None);
-        let bounded = self.declaration_files.boundary.is_some();
-        let resolved = resolve_reading_in(
-            ResolveInputs {
-                policy: self.cx.policy.as_mut(),
-                contract_overlays: Some(&self.cx.contract_overlays),
-            },
-            &u.path,
-            dir,
-            from,
-            root,
-            consulted,
-            bounded,
-            &mut unreadable,
-        )
-        .map_err(|(id, message)| {
-            let error = use_error(id, format!("{}: {message}", described(u)), u);
-            self.reference_error(error, from, unreadable)
-        })?;
+        let platform::Selected {
+            resolved,
+            specifier,
+            interface,
+        } = self.select(u, dir, from)?;
         if let Origin::Package { name, .. } = &resolved.origin {
             if named_home(
                 &resolved.key,
@@ -958,8 +1025,9 @@ impl Loader<'_, '_> {
                 return Ok(());
             }
         }
-        let step = crate::module_targets::PackageStep::source(&u.path);
+        let step = crate::module_targets::PackageStep::source(&specifier);
         let used = self.load_resolved(resolved, step, &described(u), u.span)?;
+        self.check_selected(u, index, used, interface)?;
         if !self.declaration_shapes(index, used, u) {
             for m in &mut self.units[used].file.modules {
                 m.view_only = false;
@@ -975,7 +1043,7 @@ impl Loader<'_, '_> {
     /// syntax's refusals, and dropped.
     fn vars(&mut self, file: &mut File) {
         let Some(tokens) = &self.vars else { return };
-        let found = contract_lower::var_tokens::rewrite(file, tokens);
+        let found = contract_lower::var_tokens::rewrite_rows(file, tokens);
         let sources = &self.sources;
         let refused = found.refused.into_iter();
         (self.refused.errors).extend(refused.map(|e| sources.resolve(e.into())));
@@ -985,7 +1053,8 @@ impl Loader<'_, '_> {
     /// Give every declaration its program-unique name (D4), rewrite each
     /// file through its own scope (D1, D5), and merge the files into the one
     /// `File` every later pass reads. Keep the scopes for module event attributes.
-    fn scope(&mut self) -> Result<(File, Vec<Scope>), Vec<CompileError>> {
+    /// `dial` says that `dial(…)` in a file that declares none reads the design.
+    fn scope(&mut self, dial: bool) -> Result<(File, Vec<Scope>), Vec<CompileError>> {
         if self.imports.is_none() {
             self.prepare_members()?;
         }
@@ -998,6 +1067,8 @@ impl Loader<'_, '_> {
             file.uses.clear();
             return Ok((file, vec![Scope::default()]));
         }
+        let files: Vec<&File> = self.units.iter().map(|unit| &unit.file).collect();
+        contract_syntax::check_style_name(&files).map_err(|e| vec![e.into()])?;
         let (unique, mut scopes) = match self.imports.take() {
             Some(imports) if imports.0.len() == self.units.len() => imports,
             _ => self.import_scopes()?,
@@ -1084,6 +1155,7 @@ impl Loader<'_, '_> {
                 })
                 .collect(),
         );
+        let sized = Arc::new(uses::sized_components(&self.units, &unique));
         let builtin_types = Arc::new(builtin_types());
         // @ref LLP 1121 D3 — the design's duration and easing tokens are
         // written into each motion row before scoping reads an animation's
@@ -1105,6 +1177,7 @@ impl Loader<'_, '_> {
             scope.shapes = Arc::clone(&shapes);
             scope.modules = Arc::clone(&modules);
             scope.data_bindings = Arc::clone(&data_bindings);
+            scope.sized = Arc::clone(&sized);
             scope.builtin_types = Arc::clone(&builtin_types);
             let mut aliases: Vec<_> = scope
                 .names
@@ -1122,10 +1195,19 @@ impl Loader<'_, '_> {
                 .collect();
             atoms.sort();
             unit.file.atom_scopes.insert(index as u32, atoms);
+            let mut calls: Vec<_> = scope
+                .names
+                .iter()
+                .filter(|((kind, local), target)| *kind == Kind::Call && local != *target)
+                .map(|((_, local), target)| (local.clone(), target.clone()))
+                .collect();
+            calls.sort();
+            unit.file.call_scopes.insert(index as u32, calls);
             rescope(&mut unit.file, scope).map_err(|e| vec![e.into()])?;
             // Refusals that are no `use` line's to fix, reported with the rest.
             refused.extend(scope.refused.take().into_iter().map(CompileError::from));
-            let misses = scope.missing.take();
+            let mut misses = scope.missing.take();
+            misses.retain(|m| !(dial && m.kind == Kind::Call && m.name == "dial"));
             if !misses.is_empty() {
                 let found: Vec<_> = misses
                     .into_iter()
@@ -1178,11 +1260,39 @@ impl Loader<'_, '_> {
                 .collect());
         }
         if let Some(s) = (self.units.iter().skip(1)).find_map(|u| u.file.sources.first()) {
-            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are (LLP 1162.001 D1)", s.name);
+            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are", s.name);
             return Err(vec![name_error("contract-source-root", why, s.span)]);
         }
         let mut shared = HashSet::new();
+        // Leave records for optional map layers out of plans that never name them.
+        let map = self.sources.map_view();
+        let used = |child: &str, prop: &str, types: &[&str]| {
+            let uses_layer = |node: &contract_syntax::Node| {
+                matches!(node, contract_syntax::Node::Element { tag, attrs, .. } if tag == child
+                    || map.is_some_and(|m| m.tag == *tag) && attrs.iter().any(|a| a.name == prop))
+            };
+            (self.units.iter().zip(&self.sources.origins))
+                .zip(&self.sources.texts)
+                .filter(|((_, origin), _)| !matches!(origin, Origin::Pinned(_)))
+                .any(|((unit, _), text)| {
+                    let mut components = unit.file.components.iter();
+                    types.iter().any(|name| text.contains(name))
+                        || components.any(|c| contract_syntax::Node::walk(&c.view).any(uses_layer))
+                })
+        };
+        let imports_maps = self.sources.origins.iter().any(
+            |origin| matches!(origin, Origin::Pinned(id) if id == exact_module_schema::local::MAPS),
+        );
+        let points = imports_maps && used("map-points", "points", &["MapPoints", "MapFilter"]);
+        let user = imports_maps && used("map-user", "users", &["MapUser"]);
         for (unit, origin) in self.units.iter_mut().zip(&self.sources.origins) {
+            if matches!(origin, Origin::Pinned(id) if id == exact_module_schema::local::MAPS) {
+                unit.file.shapes.retain(|s| match s.name.as_str() {
+                    "MapPoints" | "MapFilter" => points,
+                    "MapUser" => user,
+                    _ => true,
+                });
+            }
             if matches!(origin, Origin::Pinned(id) if id.starts_with("local/")) {
                 unit.file.shapes.retain(|s| shared.insert(s.name.clone()));
             }
@@ -1262,6 +1372,10 @@ impl Loader<'_, '_> {
             atom_scopes: files
                 .iter_mut()
                 .flat_map(|file| std::mem::take(&mut file.atom_scopes))
+                .collect(),
+            call_scopes: files
+                .iter_mut()
+                .flat_map(|file| std::mem::take(&mut file.call_scopes))
                 .collect(),
             keyframes: all!(keyframes),
             timelines: all!(timelines),

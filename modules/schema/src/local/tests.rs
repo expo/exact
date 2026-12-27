@@ -1,6 +1,18 @@
 use super::*;
 use std::fs;
 
+mod arguments;
+mod grants;
+mod info_keys;
+#[cfg(unix)]
+mod linked;
+mod linux;
+mod names;
+mod rust;
+#[cfg(unix)]
+mod rust_build;
+mod window_capture;
+
 struct App(PathBuf);
 impl App {
     fn new() -> Self {
@@ -90,57 +102,6 @@ fn type_only_import_shares_the_contract_without_pulling_in_a_provider() {
 }
 
 #[test]
-fn swift_escapes_operation_keywords_without_renaming_exports() {
-    let source = "module:
-  async import(label: string) -> string
-  present precedencegroup() -> unit
-  async importFile() -> string
-";
-    let (module, _) = parse::read(source, "local/meter").unwrap();
-    let schema = &module.schema;
-    let swift = codegen::generate_swift6(schema, "core", "ExactModules").unwrap();
-    assert_eq!(schema.operations[0].name, "import");
-    assert!(swift
-        .content
-        .contains("func `import`(context: CallContext, args: LocalMeter_ImportArgs)"));
-    assert!(swift.content.contains("func `precedencegroup`("));
-    assert!(swift.content.contains("func importFile("));
-}
-
-#[test]
-fn swift_escapes_keyword_fields_but_reports_the_declared_names() {
-    let source = "type Reading = { class: string, Protocol: string }
-module:
-  async read(default: string) -> string
-  async measure(await: number, self: number, switch: number, _self: number) -> Reading
-";
-    let (mut module, _) = parse::read(source, "local/meter").unwrap();
-    module.schema.operations[1].args[2].optional = true;
-    let swift = codegen::generate_swift6(&module.schema, "core", "ExactModules").unwrap();
-    for expected in [
-        "public let `default`: String",
-        "public init(`default`: String)",
-        "self.`default` = `default`",
-        "public let `class`: String",
-        "self.`class` = `class`",
-        "public let `Protocol`: String",
-        "`self` _self_: Double",
-        "self.`self` = _self_",
-        "`switch`: Double? = nil, _self: Double",
-        "!`await`.isFinite",
-        "!self.`self`.isFinite",
-        "if let v = `switch`",
-        "invalidArgument(field: \"switch\"",
-    ] {
-        assert!(
-            swift.content.contains(expected),
-            "missing {expected} in {}",
-            swift.content
-        );
-    }
-}
-
-#[test]
 fn seeded_ambiguous_identity_invalid_member_and_cycles_fail_at_the_source() {
     let app = App::new();
     for id in [
@@ -155,6 +116,9 @@ fn seeded_ambiguous_identity_invalid_member_and_cycles_fail_at_the_source() {
         "async read(value: Unknown) -> string",
         "async read() -> string\n  async read() -> string",
         "stream scans: string lossless(0)",
+        "stream scans(): string latest-value",
+        "stream scans(key: string, key: number): string lossless(2)",
+        "stream scans(key: string)more: string latest-value",
         "view wrong:\n    command focus() twice",
         "unknown read()",
     ] {
@@ -258,6 +222,23 @@ fn unused_implementations_stay_out_of_the_target_record_and_changed_libraries_re
     let mut extension = first.clone();
     extension.surface.artifact_id = "widget".into();
     assert!(first.check(&extension).is_err());
+}
+
+#[test]
+fn a_changed_shader_or_header_requires_a_new_binary() {
+    let app = App::new();
+    for name in ["apple/Wave.metal", "ios/Dots.h"] {
+        let file = format!("modules/scanner/{name}");
+        let record = |text: &str| {
+            app.file(&file, text);
+            release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).unwrap()
+        };
+        let first = record("// first");
+        assert!(first.check(&record("// first")).is_ok());
+        assert!(first.check(&record("// second")).is_err(), "{name}");
+    }
+    fs::create_dir(app.0.join("modules/scanner/ios/Blur.metal")).unwrap();
+    assert!(release_for(&app.0, Target::Ios, "shop", &["local/scanner"]).is_err());
 }
 
 #[test]
@@ -496,568 +477,171 @@ fn shared_swift_sources_bind_both_apple_receipts_and_neither_other_host() {
 }
 
 #[test]
-fn seeded_linux_provider_needs_its_own_clipboard_grant() {
+fn seeded_a_refused_operation_says_what_would_work() {
     let app = App::new();
-    let id = "local/board";
-    let source = "module:\n  requires clipboard.write\n  present copy(text: string) -> bool\n";
-    app.file("modules/board/module.contract", source);
-    app.file("modules/board/linux/lib.rs", "");
-    app.file("modules/other/linux/lib.rs", "");
+    app.file("app.json", r#"{"packages":["local/board"]}"#);
+    app.file("modules/board/windows/lib.rs", "");
     app.file(
-        "modules/other/module.contract",
-        "module:\n  present pick() -> bool\n",
+        "modules/board/module.contract",
+        "module:\n  requires clipboard.write\n  async copy(text: string) -> bool\n  async names() -> bytes\n",
     );
-    let release = || release_for(&app.0, Target::Linux, "test.app", &[id, "local/other"]);
-    app.file("app.json", r#"{"packages":["local/board","local/other"]}"#);
-    assert!(release().unwrap_err().contains("clipboard.write"));
-    app.file(
-        "app.json",
-        r#"{"packages":["local/board","local/other"],"grants":["clipboard.write","media.camera"]}"#,
-    );
-    let receipt = release().unwrap();
-    assert_eq!(receipt.grants.len(), 1);
-    let load_board = || load(&app.0, id, Target::Linux).unwrap();
-    let mut board = load_board();
-    let mut other = load(&app.0, "local/other", Target::Linux).unwrap();
-    assert!(crate::codegen::generate_linux(&board)
-        .unwrap()
-        .contains("WriteText"));
-    let granted = receipt.linux_capabilities(&[&board, &other]).unwrap();
-    assert_eq!(granted, ["clipboard.write".to_string()].into());
-    let mut missing = receipt.clone();
-    missing.grants.clear();
-    assert!(missing.linux_capabilities(&[&board, &other]).is_err());
-    let mut foreign = receipt.clone();
-    let mut extra = foreign.surface.entries.first().unwrap().clone();
-    extra.package_id = "local/foreign".into();
-    foreign.surface.entries.insert(extra);
-    assert!(foreign.linux_capabilities(&[&board, &other]).is_err());
-    std::mem::swap(&mut board.slices[0].grants, &mut other.slices[0].grants);
-    assert!(receipt.linux_capabilities(&[&board, &other]).is_err());
-    for bad in [
-        source.replace("clipboard.write", "clipboard.read"),
-        source.replace("present copy", "async copy"),
-        source.replace("-> bool", "-> string"),
-    ] {
-        app.file("modules/board/module.contract", &bad);
-        assert!(
-            crate::codegen::generate_linux(&load_board()).is_err(),
-            "{bad}"
-        );
-    }
+    let mut board = load(&app.0, "local/board", Target::Windows).unwrap();
+    let error = crate::codegen::generate_windows(&board).unwrap_err();
+    assert!(error.contains("names. Return a scalar"), "{error}");
+    assert!(!error.contains("grants"), "{error}");
+    board.operations.retain(|op| op.name == "copy");
+    crate::codegen::generate_windows(&board).unwrap();
+    board.operations[0].grants = board.slices[0].grants.clone();
+    let error = crate::codegen::generate_windows(&board).unwrap_err();
+    assert!(error.contains("whole module"), "{error}");
 }
 
 #[test]
-fn seeded_linux_view_command_requires_a_single_delivery_and_typed_fields() {
+fn seeded_streams_take_arguments_except_on_tvos() {
     let app = App::new();
-    app.file("app.json", r#"{"packages":["local/lens"]}"#);
-    app.file("modules/lens/linux/lib.rs", "");
-    app.file(
-        "modules/lens/module.contract",
-        "module:\n  view lens-finder:\n    command focus(delay: boolean) once\n    command reset() once\n",
-    );
-    let mut schema = load(&app.0, "local/lens", Target::Linux).unwrap();
-    let generated = crate::codegen::generate_linux(&schema).unwrap();
-    assert!(generated.contains("fn command(&mut self, command: Command)"));
-    assert!(generated.contains("delay: bool"));
-    assert!(generated.contains("Command::Reset"));
-    schema.views[0].commands[0].replay = ViewReplayPolicy::ReplaySafe;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-    schema.views[0].commands[0].replay = ViewReplayPolicy::Once;
-    schema.views[0].commands[0].args[0].optional = true;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-}
-
-#[test]
-fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
-    let app = App::new();
-    let id = "local/lens";
-    let source = "module:\n  requires media.camera\n  present allow() -> bool\n  view lens-finder:\n    event scanned(value: string)\n";
-    app.file("modules/lens/module.contract", source);
-    app.file("modules/lens/linux/lib.rs", "");
-    let release = || release_for(&app.0, Target::Linux, "test.lens", &[id]);
-    app.file(
-        "app.json",
-        r#"{"packages":["local/lens"],"grants":["clipboard.write"]}"#,
-    );
-    assert!(release().is_err());
-    app.file(
-        "app.json",
-        r#"{"packages":["local/lens"],"grants":["media.camera"]}"#,
-    );
-    let receipt = release().unwrap();
-    let mut schema = load(&app.0, id, Target::Linux).unwrap();
-    assert_eq!(
-        receipt.linux_capabilities(&[&schema]).unwrap(),
-        ["media.camera".to_string()].into()
-    );
-    let binding = crate::codegen::generate_linux(&schema).unwrap();
-    assert!(binding.contains("RequestCamera<bool>"));
-    assert!(binding.contains("pub fn camera("));
-    schema.operations[0].requires_user_activation = false;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-    schema.operations[0].requires_user_activation = true;
-    schema.operations[0].requires_foreground = false;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-    schema.operations[0].requires_foreground = true;
-    let mut missing = schema.clone();
-    missing.views.clear();
-    assert!(crate::codegen::generate_linux(&missing).is_err());
-    schema.operations[0].affinity = ExecutionAffinity::Pool;
-    assert!(crate::codegen::generate_linux(&schema).is_err());
-}
-
-#[test]
-fn seeded_linux_provider_result_must_be_a_closed_scalar_record() {
-    let app = App::new();
-    app.file("modules/barcode/linux/lib.rs", "");
-    let generate = |field: &str| {
-        app.file("modules/barcode/module.contract", &format!(
-            "type Code = {{\n  value: string,\n  index: {field},\n}}\nmodule:\n  async read() -> Code\n"
-        ));
-        crate::codegen::generate_linux(&load(&app.0, "local/barcode", Target::Linux)?)
+    app.file("app.json", r#"{"packages":["local/board"]}"#);
+    app.file("modules/board/windows/lib.rs", "");
+    let declare = |members: &str| {
+        let text = format!("module:\n{members}");
+        app.file("modules/board/module.contract", &text);
+        load(&app.0, "local/board", Target::Windows)
     };
-    generate("number").unwrap();
-    assert!(generate("bytes").is_err());
-    app.file(
-        "modules/barcode/module.contract",
-        "module:\n  present pick() -> string\n",
-    );
-    let schema = load(&app.0, "local/barcode", Target::Linux).unwrap();
-    crate::codegen::generate_linux(&schema).unwrap();
-}
-
-#[test]
-fn seeded_linux_provider_is_one_rooted_source_bound_to_the_release() {
-    let app = App::new();
-    let id = "local/barcode";
-    let linux = || load(&app.0, id, Target::Linux);
-    let record = || release_for(&app.0, Target::Linux, "shop", &[id]).unwrap();
-    assert!(linux().is_err());
-    let file = "modules/barcode/linux/lib.rs";
-    app.file(file, "pub struct First;");
-    let schema = linux().unwrap();
-    let binding = schema.providers[0]
-        .targets
-        .iter()
-        .find(|t| t.target == Target::Linux)
-        .unwrap();
-    assert_eq!(binding.binding.as_deref(), Some("linux/lib.rs"));
-    assert!(inputs(&app.0, id)
-        .unwrap()
-        .contains(&app.0.join(file).canonicalize().unwrap()));
-    let original = record();
-    app.file("modules/barcode/web/index.mjs", "// unrelated");
-    assert_eq!(record(), original);
-    app.file(file, "pub struct Second;");
-    assert!(original.check(&record()).is_err());
-
-    let dir = app.0.join("modules/barcode/linux");
-    for extra in ["Cargo.toml", "build.rs", "other.rs", "extra/file"] {
-        app.file(&format!("modules/barcode/linux/{extra}"), "");
-        assert!(linux().is_err(), "{extra}");
-        assert!(load(&app.0, id, Target::Web).is_ok());
-        fs::remove_file(dir.join(extra)).unwrap();
-    }
-    assert!(linux().is_err());
-    fs::remove_dir(dir.join("extra")).unwrap();
-    fs::remove_file(dir.join("lib.rs")).unwrap();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink("../module.contract", dir.join("lib.rs")).unwrap();
-        assert!(linux().is_err());
-    }
-}
-
-const RECORDING: &str = "geolocation.background-updates";
-const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
-const BOTH: &str = "geolocation\n  requires geolocation.background-updates";
-
-fn location_release(app: &App, requires: &str, doc: &Value) -> Result<Release, String> {
-    app.file(
-        "modules/scanner/module.contract",
-        &format!("module:\n  requires {requires}\n  present start() -> bool\n"),
-    );
-    app.file("app.json", &doc.to_string());
-    release_for(&app.0, Target::Ios, "map", &["local/scanner"])
-}
-
-fn location_manifest() -> Value {
-    serde_json::json!({
-        "packages":["local/scanner"], "grants":["geolocation", RECORDING],
-        "apple":{"permissions":{(PURPOSE):"Record the route while locked."}}
-    })
-}
-
-#[test]
-fn seeded_ios_location_rejects_unpaired_or_unused_grants() {
-    let app = App::new();
-    let mut doc = location_manifest();
-    for (requires, missing) in [
-        (RECORDING, "requires geolocation"),
-        ("geolocation", RECORDING),
+    let board = declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
+    let api = crate::codegen::generate_windows(&board).unwrap();
+    let opens = "fn presses(&mut self, context: &Context, args: PressesArgs, sender: Sender<f64>) -> Result<(), String>;";
+    assert!(api.contains(opens), "{api}");
+    let linux = crate::codegen::generate_linux(&board).unwrap();
+    assert!(linux.contains(opens) && linux.contains("providers::Sender;"));
+    let value = declare("  value ready: bool\n").unwrap();
+    for api in [
+        crate::codegen::generate_windows(&value),
+        crate::codegen::generate_linux(&value),
     ] {
-        let error = location_release(&app, requires, &doc).unwrap_err();
-        assert!(error.contains(missing), "{error}");
+        assert!(api.unwrap_err().contains("`latest-value` stream"));
     }
-    for (only, missing) in [(RECORDING, "geolocation"), ("geolocation", RECORDING)] {
-        doc["grants"] = serde_json::json!([only]);
-        assert!(location_release(&app, BOTH, &doc)
-            .unwrap_err()
-            .contains(&format!("Add {missing} ")));
-    }
-}
+    let error =
+        crate::codegen::generate_windows(&declare("  stream rows: bytes latest-value\n").unwrap());
+    assert!(error.unwrap_err().contains("Return a scalar"));
 
-#[test]
-fn seeded_ios_location_recording_is_ios_only() {
-    let app = App::new();
-    location_release(&app, BOTH, &location_manifest()).unwrap();
-    for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
-        app.file(&format!("modules/scanner/{path}"), "");
-    }
-    for target in [Target::Macos, Target::Android, Target::Web] {
-        let error = load(&app.0, "local/scanner", target).unwrap_err();
-        assert!(
-            error.contains(RECORDING) && error.contains("iOS"),
-            "{error}"
-        );
-    }
-}
-
-#[test]
-fn seeded_ios_location_refusals_explain_both_safe_configurations() {
-    let app = App::new();
-    for requires in ["geolocation", BOTH] {
-        let mut doc = location_manifest();
-        if requires == "geolocation" {
-            doc["grants"] = serde_json::json!(["geolocation"]);
-        }
-        for field in [
-            "NSLocationAlwaysUsageDescription",
-            "NSLocationAlwaysAndWhenInUseUsageDescription",
-            "host.ios.backgroundModes",
-        ] {
-            let mut other = doc.clone();
-            if field == "host.ios.backgroundModes" {
-                other["host"]["ios"]["backgroundModes"] = serde_json::json!(["location"]);
-            } else {
-                other["apple"]["permissions"][field] = "Track visits.".into();
-            }
-            let error = location_release(&app, requires, &other).unwrap_err();
-            for hint in [
-                field,
-                "When In Use",
-                RECORDING,
-                "allowsBackgroundLocationUpdates",
-                "terminates",
-                PURPOSE,
-            ] {
-                assert!(error.contains(hint), "{error}");
-            }
-        }
-        for blank in [Value::Null, "   ".into()] {
-            doc["apple"]["permissions"][PURPOSE] = blank;
-            assert!(location_release(&app, requires, &doc)
-                .unwrap_err()
-                .contains(PURPOSE));
-        }
-    }
-    for grant in ["geolocation-background", "geolocation.always"] {
-        let mut doc = location_manifest();
-        doc["grants"] = serde_json::json!([grant]);
-        assert!(location_release(&app, grant, &doc)
-            .unwrap_err()
-            .contains("When In Use"));
-    }
-}
-
-#[test]
-fn seeded_ios_location_pins_recording_and_purpose_to_the_binary() {
-    let mut doc = location_manifest();
-    let app = App::new();
-    let reject = |binary: &Release, update: &Release| {
-        assert!(binary.check(update).is_err());
-        assert!(!update
-            .delivery_capabilities()
-            .is_subset(&binary.delivery_capabilities()));
-    };
-    let linked = location_release(&app, BOTH, &doc).unwrap();
-    let mut missing = linked.clone();
-    assert!(missing.grants.remove(&GrantSpec::Capability {
-        name: RECORDING.into()
-    }));
-    reject(&missing, &linked);
-    doc["apple"]["permissions"][PURPOSE] = "Another purpose.".into();
-    let changed = location_release(&app, BOTH, &doc).unwrap();
-    reject(&linked, &changed);
-    doc["grants"] = serde_json::json!(["geolocation"]);
-    let foreground = location_release(&app, "geolocation", &doc).unwrap();
-    reject(&foreground, &changed);
-    doc["apple"]["permissions"][PURPOSE] = "Center the map.".into();
-    reject(
-        &foreground,
-        &location_release(&app, "geolocation", &doc).unwrap(),
-    );
-}
-
-#[test]
-fn ios_device_grants_select_only_the_approved_purpose() {
-    let app = App::new();
-    for (name, key) in [
-        ("device.health-read", "NSHealthShareUsageDescription"),
-        ("device.health-write", "NSHealthUpdateUsageDescription"),
-        ("device.photos-add", "NSPhotoLibraryAddUsageDescription"),
+    // The adapter of tvOS reads no arguments. The build says so.
+    declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
+    for target in [
+        Target::Android,
+        Target::Linux,
+        Target::Tvos,
+        Target::Web,
+        Target::Ios,
+        Target::Macos,
     ] {
-        let required = [GrantSpec::Capability { name: name.into() }];
-        let access = |target| apple_access(&app.0, "local/scanner", target, &required);
-        let mut doc = serde_json::json!({
-            "grants": [name],
-            "apple": {"permissions": {
-                (key): "  ",
-                "NSPhotoLibraryUsageDescription": "Browse albums."
-            }}
-        });
-        app.file("app.json", &doc.to_string());
-        let Err(error) = access(Target::Ios) else {
-            panic!("accepted a blank purpose for {name}");
+        let (path, reads) = match target {
+            Target::Web => ("web/index.js", true),
+            Target::Android => ("android/Board.kt", true),
+            Target::Linux => ("linux/lib.rs", true),
+            Target::Tvos => ("tvos/Board.swift", false),
+            _ => ("apple/Board.swift", true),
         };
-        assert_eq!(error.missing_purpose, Some(key));
-        assert!(error.message.contains(name));
-        assert!(access(Target::Macos).unwrap().purposes.is_empty());
-
-        doc["apple"]["permissions"][key] = "  Track a workout.  ".into();
-        app.file("app.json", &doc.to_string());
-        assert_eq!(
-            access(Target::Ios).unwrap().purposes,
-            BTreeMap::from([(key.into(), "Track a workout.".into())])
-        );
-    }
-}
-
-#[test]
-fn apple_photo_reader_needs_a_declared_purpose_and_tracks_changes() {
-    let app = App::new();
-    app.file(
-        "modules/scanner/module.contract",
-        "module:\n  requires photos.library\n  present scan() -> string\n",
-    );
-    let record = |purpose: &str| {
-        let doc = serde_json::json!({
-            "packages":["local/scanner"],"grants":["photos.library"],
-            "apple":{"permissions":{"NSPhotoLibraryUsageDescription":purpose}}
-        });
-        app.file("app.json", &doc.to_string());
-        release_for(&app.0, Target::Ios, "shop", &["local/scanner"])
-    };
-    let reader = record("Read test album").unwrap();
-    assert!(reader
-        .check(&record("Read a different album").unwrap())
-        .is_err());
-    assert!(record("  ")
-        .unwrap_err()
-        .contains("NSPhotoLibraryUsageDescription"));
-}
-
-fn cards_schema() -> ModuleSchema {
-    meter_schema(
-        "type Moved = { card: Id<Card>, deck: Id<Deck> }
-module:
-  async move(card: Id<Card>, destination: Id<Deck>) -> Moved
-",
-    )
-}
-
-#[test]
-fn string_ids_reach_swift_arguments_and_result_fields() {
-    let schema = cards_schema();
-    let export = export::export_declaration_json(&schema).unwrap();
-    let doc: Value = serde_json::from_str(&export).unwrap();
-    assert_eq!(doc["operations"][0]["options"]["card"]["type"], "Id<Card>");
-    assert_eq!(doc["shapes"]["Moved"]["deck"]["type"], "Id<Deck>");
-    let swift = codegen::generate_swift6(&schema, "core", "ExactModules")
-        .unwrap()
-        .content;
-    for entity in ["Card", "Deck"] {
-        assert_eq!(
-            swift.matches(&format!("struct ExactId_{entity}:")).count(),
-            1
-        );
-    }
-    assert!(swift.contains("card: ExactId_Card"));
-    assert!(swift.contains("destination: ExactId_Deck"));
-    assert!(swift.contains("deck: ExactId_Deck"));
-}
-
-#[test]
-fn only_swift_needs_declarations_for_string_ids() {
-    let schema = meter_schema(
-        "type Unused = { key: Id<Book> }\nmodule:\n  async read() -> option<Id<Card>[]>\n",
-    );
-    let kotlin = codegen::generate_kotlin_package(&schema, &["core"]).unwrap();
-    assert_eq!(kotlin.len(), 1);
-    assert!(kotlin[0].content.contains("List<String>?"));
-    let swift = codegen::generate_swift6_package(&schema, &["core"], "ExactModules").unwrap();
-    assert!(swift[0].content.contains("struct ExactId_Card:"));
-    assert!(!swift[0].content.contains("ExactId_Book"));
-    assert!(swift[1].content.contains("[ExactId_Card]?"));
-    let schema = cards_schema();
-    assert!(codegen::generate_typescript_dts(&schema)
-        .content
-        .contains("card: string"));
-    assert!(codegen::generate_linux(&schema)
-        .unwrap()
-        .contains("pub card: String"));
-}
-
-#[test]
-fn invalid_ids_and_swift_name_collisions_have_a_fix() {
-    let numeric = "module:\n  async read() -> Id<Card, number>\n";
-    let error = parse::read(numeric, "local/meter").err().unwrap();
-    assert!(error.contains("Use `Id<Card>`"), "{error}");
-    let mut schema = meter_schema(
-        "type ExactId_Card = { card: Id<Card> }\nmodule:\n  async read() -> ExactId_Card\n",
-    );
-    let errors = schema.validate().unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("Swift")
-        && e.message.contains("Id<Card>")
-        && e.message.contains("ExactId_Card")));
-    schema.shapes[0].fields[0].ty = TypeRef::Id {
-        entity: "bad-name".into(),
-    };
-    let errors = schema.validate().unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.code == "module.schema.invalid-id" && !e.fix.is_empty()));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn swift_rejects_swapped_ids_and_round_trips_record_fields_as_strings() {
-    use std::process::Command;
-
-    let swift = codegen::generate_swift6(&cards_schema(), "core", "Foundation")
-        .unwrap()
-        .content;
-    let source = swift
-        + r#"
-public protocol ExactModuleSlice {}
-public struct CallContext {}
-public struct Hashable {}
-public struct RawRepresentable {}
-extension Moved: Codable {}
-let card = ExactId_Card(rawValue: "01")
-let deck = ExactId_Deck(rawValue: "d1")
-let args = LocalMeter_MoveArgs(card: card, destination: deck)
-let moved = Moved(card: args.card, deck: args.destination)
-let data = try JSONEncoder().encode(moved)
-let wire = try JSONDecoder().decode([String: String].self, from: data)
-precondition(wire == ["card": "01", "deck": "d1"])
-let decoded = try JSONDecoder().decode(Moved.self, from: data)
-precondition(decoded == moved)
-"#;
-    let app = App::new();
-    let path = app.0.join("main.swift");
-    fs::write(&path, &source).unwrap();
-    let run = Command::new("swift").arg(&path).output().unwrap();
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    fs::write(
-        &path,
-        source.replace(
-            "card: card, destination: deck",
-            "card: deck, destination: card",
-        ),
-    )
-    .unwrap();
-    let bad = Command::new("swiftc")
-        .arg("-typecheck")
-        .arg(path)
-        .output()
-        .unwrap();
-    let reason = String::from_utf8_lossy(&bad.stderr);
-    assert!(
-        !bad.status.success() && reason.contains("ExactId_Card") && reason.contains("ExactId_Deck"),
-        "{reason}"
-    );
-}
-
-#[test]
-fn bindings_preserve_wire_names_and_refuse_ambiguous_fields() {
-    let app = App::new();
-    let file = "modules/barcode/module.contract";
-    for (decl, key) in [
-        ("async read(_: number) -> string", "_"),
-        ("async read(__: string) -> string", "__"),
-        (
-            "async read(ModuleCallError: string, n: number) -> string",
-            "ModuleCallError",
-        ),
-        ("async read(foo-bar: string) -> string", "foo-bar"),
-        ("async read(validate: string) -> string", "validate"),
-        (
-            "async read(ModuleCallError: number) -> string",
-            "ModuleCallError",
-        ),
-        ("view bar-code:\n    prop CodingKeys: string", "CodingKeys"),
-        (
-            "view bar-code:\n    command set(CodingKeys: string) once",
-            "CodingKeys",
-        ),
-    ] {
-        app.file(file, &format!("module:\n  {decl}\n"));
-        let error = declaration(&app.0, "local/barcode").unwrap_err();
-        assert!(
-            error.contains("module.contract") && error.contains(key) && error.contains("fix:"),
-            "{error}"
-        );
-    }
-    for (decl, left, right) in [
-        (
-            "async read(fooBar: string, foo_bar: string) -> string",
-            "fooBar",
-            "foo_bar",
-        ),
-        (
-            "async read(self: string, __self: string) -> string",
-            "self",
-            "__self",
-        ),
-        (
-            "view bar-code:\n    prop fooBar: string\n    prop foo_bar: string",
-            "fooBar",
-            "foo_bar",
-        ),
-        (
-            "view bar-code:\n    command set(self: number, __self: number) once",
-            "self",
-            "__self",
-        ),
-    ] {
-        app.file(file, &format!("module:\n  {decl}\n"));
-        let error = declaration(&app.0, "local/barcode").unwrap_err();
-        for key in [left, right] {
-            assert!(
-                error.contains(&format!("`{key}`")) && error.contains("Rust"),
-                "{error}"
-            );
+        app.file(&format!("modules/board/{path}"), "");
+        let refusal = format!("cannot take stream arguments on {}", target.as_str());
+        match load(&app.0, "local/board", target) {
+            Ok(_) => assert!(reads, "{refusal}"),
+            Err(error) => assert!(!reads && error.contains(&refusal), "{error}"),
         }
     }
-    app.file(
-        file,
-        "type default = { in: number }\nmodule:\n  async read(default: number) -> default\n",
+}
+
+#[test]
+fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/ink"]}"#);
+    for path in [
+        "web/index.js",
+        "android/Ink.kt",
+        "linux/lib.rs",
+        "apple/Ink.swift",
+        "tvos/Ink.swift",
+    ] {
+        app.file(&format!("modules/ink/{path}"), "");
+    }
+    let declare = |command: &str| {
+        let text = format!(
+            "type UndoResult = {{ changed: boolean, remaining: number }}\nmodule:\n  view ink-canvas:\n    {command}\n"
+        );
+        app.file("modules/ink/module.contract", &text);
+    };
+    let slice = |schema: &ModuleSchema| {
+        crate::digest::target_schema_digest(schema, "default", "core", Target::Web).unwrap()
+    };
+    declare("command undo() once");
+    let unit = load(&app.0, "local/ink", Target::Web).unwrap();
+    // An answer adds nothing to the declaration of a command without one.
+    let exported = serde_json::to_value(&unit.views[0].commands[0]).unwrap();
+    assert_eq!(
+        exported,
+        serde_json::json!({"name":"undo","args":[],"replay":"once","doc":""})
     );
-    let schema = interface(&app.0, "local/barcode").unwrap();
-    let swift = codegen::generate_swift6(&schema, "core", "ExactModules")
-        .unwrap()
-        .content;
-    assert!(swift.contains("struct `default`:") && swift.contains("throws -> `default`"));
-    let kt = codegen::generate_kotlin(&schema, "core").unwrap().content;
-    assert!(kt.contains("val `in`: Double"));
-    let ts = codegen::generate_typescript_dts(&schema).content;
-    assert!(ts.contains("read($default: number): Promise<$default>"));
+    load(&app.0, "local/ink", Target::Ios).unwrap();
+
+    declare("command undo() -> UndoResult once");
+    let ink = load(&app.0, "local/ink", Target::Web).unwrap();
+    assert_eq!(
+        ink.views[0].commands[0].result,
+        TypeRef::Named {
+            name: "UndoResult".into()
+        }
+    );
+    assert_ne!(slice(&unit), slice(&ink));
+    let types = crate::codegen::reachable_types(&ink, &["core"]);
+    assert_eq!(types.shapes[0].name, "UndoResult");
+    for target in [Target::Web, Target::Android, Target::Linux] {
+        load(&app.0, "local/ink", target).unwrap();
+    }
+    for target in [Target::Ios, Target::Macos, Target::Tvos] {
+        let error = load(&app.0, "local/ink", target).unwrap_err();
+        let refusal = format!(
+            "`ink-canvas.undo` cannot answer its caller on {}",
+            target.as_str()
+        );
+        assert!(error.contains(&refusal), "{error}");
+    }
+
+    for (wrong, message) in [
+        ("command undo() -> UndoResult replay-safe", "runs once"),
+        ("command undo() -> UndoResult", "runs once"),
+        ("command undo() -> unit once", "omit `-> unit`"),
+        ("command undo() -> unit  once", "omit `-> unit`"),
+        ("command undo() -> Missing once", "Missing"),
+    ] {
+        declare(wrong);
+        let error = load(&app.0, "local/ink", Target::Web).unwrap_err();
+        assert!(error.contains(message), "{wrong}: {error}");
+    }
+    // A package that states its schema in Rust meets the same rule.
+    let mut replayed = ink;
+    replayed.views[0].commands[0].replay = ViewReplayPolicy::ReplaySafe;
+    let errors = replayed.validate().unwrap_err();
+    assert_eq!(errors[0].code, "module.schema.view-command-answer");
+}
+
+#[test]
+fn seeded_the_answer_of_a_view_command_reserves_names_as_a_result_does() {
+    let refusal = |name: &str, answer: &str| {
+        meter_schema(&format!(
+            "type {name} = {{ text: string }}\nmodule:\n  view ink-canvas:\n    command undo() -> {answer} once\n"
+        ))
+        .validate()
+        .err()
+        .map(|errors| errors[0].path.clone())
+    };
+    for (name, answer) in [
+        ("Option", "Option?"),
+        ("Vec", "Vec[]"),
+        ("Default", "Default"),
+    ] {
+        assert_eq!(refusal(name, answer), Some(format!("shapes.{name}")));
+    }
+    // The generated code does not name these types here.
+    assert_eq!(refusal("Option", "Option"), None);
+    assert_eq!(refusal("Vec", "Vec"), None);
 }
 
 fn meter_schema(source: &str) -> ModuleSchema {
@@ -1067,191 +651,106 @@ fn meter_schema(source: &str) -> ModuleSchema {
 }
 
 #[test]
-fn result_names_only_conflict_with_types_the_bindings_use() {
-    for name in [
-        "Option",
-        "Vec",
-        "List",
-        "ExactNativeInstance",
-        "Some",
-        "Ok",
-        "Err",
-        "Array",
-        "Uint8Array",
-        "ExactHandle",
-        "Task",
-        "AsyncStream",
-        "CaseIterable",
-        "CodingKeys",
-        "UI",
-        "VIEWS",
-        "WriteText",
-        "Editor",
-        "Presentations",
-        "Presenter",
-        "Double",
-    ] {
-        let schema = meter_schema(&format!(
-            "type {name} = {{ label: string }}\nmodule:\n  async read() -> {name}\n"
-        ));
-        let export = export::export_declaration_json(&schema).unwrap();
-        let doc: Value = serde_json::from_str(&export).unwrap();
-        assert_eq!(doc["operations"][0]["answers"], name);
-        assert_eq!(doc["shapes"][name]["label"]["type"], "string");
-    }
-}
-
-#[test]
-fn working_identifiers_keep_their_exported_names() {
-    for (words, declaration, key) in [
-        (
-            "receiver get TypeError tailrec fileprivate bool",
-            "module:\n  async read($: string) -> string",
-            "/operations/0/options/$",
-        ),
-        (
-            "then JSONEncoder JSONDecoder target",
-            "module:\n  async read($: number) -> string",
-            "/operations/0/options/$",
-        ),
-        (
-            "Copy later Error Json",
-            "type Reading = { $: string }\nmodule:\n  async read(x: string) -> Reading",
-            "/shapes/Reading/$",
-        ),
-        (
-            "unavailable deinit Bool default_ __owned sliceName",
-            "module:\n  view test-box:\n    command focus($: string) once",
-            "/views/test-box/commands/0/args/0/name",
-        ),
-        (
-            "extern noncopyable noDerivative fields derivative",
-            "module:\n  view test-box:\n    command $(label: string) once",
-            "/views/test-box/commands/0/name",
-        ),
-        (
-            "nonsending setparam static tag number names",
-            "module:\n  view test-box:\n    event $(payload: string)",
-            "/views/test-box/events/0/name",
-        ),
-        (
-            "objc reverse require Operations v companion",
-            "module:\n  async $() -> string",
-            "/operations/0/name",
-        ),
-        (
-            "declare addressWithOwner func Editor LocalMeterCoreSlice dynamicType",
-            "module:\n  view test-box:\n    prop $: number",
-            "/views/test-box/props/0/name",
-        ),
-        (
-            "RawValue Class Key Hashable NaN",
-            "type $ = { label: string }\nmodule:\n  async read(x: string) -> $",
-            "/operations/0/answers",
-        ),
-        (
-            "dependsOn XCTest Option debugger this namespace",
-            "module:\n  view test-box:\n    command $() once",
-            "/views/test-box/commands/0/name",
-        ),
-    ] {
-        for name in words.split_whitespace() {
-            let schema = meter_schema(&declaration.replace('$', name));
-            let export = export::export_declaration_json(&schema).unwrap();
-            let doc: Value = serde_json::from_str(&export).unwrap();
-            let value = doc.pointer(&key.replace('$', name)).expect(name);
-            if key.ends_with('$') {
-                assert!(value.is_object(), "{name}");
-            } else {
-                assert_eq!(value, name);
-            }
-        }
-    }
-}
-
-#[test]
-fn typescript_accepts_symbol_as_a_parameter() {
-    let schema = meter_schema("module:\n  async read(symbol: string) -> string\n");
-    let ts = codegen::generate_typescript_dts(&schema).content;
-    assert!(
-        ts.contains("export function read(symbol: string): Promise<string>;"),
-        "{ts}"
-    );
-}
-
-#[test]
-fn linux_preserves_property_diagnostics_for_unescaped_fields() {
-    let schema = meter_schema("module:\n  view test-box:\n    prop Editor: number\n");
-    let linux = codegen::generate_linux(&schema).unwrap();
-    assert!(
-        linux.contains(
-            r#"props.get("Editor").ok_or("missing editor")?.parse().map_err(|_| "invalid editor")"#
-        ),
-        "{linux}"
-    );
-}
-
-#[test]
-fn emitted_type_references_reserve_their_host_names() {
-    for (host, name, member) in [
-        ("Rust", "Vec", "async send(data: bytes) -> string"),
-        ("Rust", "Vec", "async send(data: string[]) -> string"),
-        (
-            "Rust",
-            "Option",
-            "async send(value: option<string>) -> string",
-        ),
-        ("Kotlin", "List", "async send(data: string[]) -> string"),
-        (
-            "TypeScript",
-            "Array",
-            "async send(data: string[]) -> string",
-        ),
-        (
-            "TypeScript",
-            "Uint8Array",
-            "async send(data: bytes) -> string",
-        ),
-        ("Swift", "Double", "async send(value: number) -> string"),
-        ("Swift", "Double", "view test-box:\n    prop amount: number"),
-        ("Swift", "Double", "stream values: number lossless(2)"),
-        (
-            "Swift",
-            "CancellationError",
-            "stream values: string latest-value",
-        ),
-        ("Swift", "AsyncStream", "stream values: string lossless(2)"),
-        (
-            "Swift",
-            "ExactNativeInstance",
-            "view test-box:\n    prop name: string",
-        ),
-        ("Rust", "Editor", "present show() -> string"),
-        ("Rust", "Presenter", "present show() -> string"),
-        ("Rust", "Presentations", "present show() -> string"),
-    ] {
-        let schema = meter_schema(&format!(
-            "type {name} = {{ label: string }}\nmodule:\n  async read() -> {name}\n  {member}\n"
-        ));
-        let errors = schema.validate().expect_err(member);
-        assert!(
-            errors.iter().any(|e| e.path == format!("shapes.{name}")
-                && e.message.contains(host)
-                && e.message.contains(name)
-                && !e.fix.is_empty()),
-            "{member}: {errors:?}"
-        );
-    }
-}
-
-#[test]
-fn web_speech_ranges_follow_the_active_utterance() {
+fn installed_web_players_follow_the_active_take_or_utterance() {
     let output = std::process::Command::new("bun")
         .args([
             "test",
             "./src/local/install/speech-synthesis/range.test.mjs",
+            "./src/local/install/audio/transport.test.mjs",
+            "./src/local/install/midi/input.test.mjs",
+            "./src/local/install/microphone/tap.test.mjs",
         ])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn switching_to_a_read_changes_both_digests_but_keeps_the_provider_signature() {
+    let app = App::new();
+    let projection = |kind: &str| {
+        app.file(
+            "modules/barcode/module.contract",
+            &format!(
+                "type Code = {{ text: string }}\nmodule:\n  {kind} decode(image: string) -> Code\n"
+            ),
+        );
+        let schema = load(&app.0, "local/barcode", Target::Web).unwrap();
+        (
+            declaration(&app.0, "local/barcode").unwrap(),
+            crate::digest::target_schema_digest(&schema, "default", "core", Target::Web).unwrap(),
+            codegen::generate_swift6(&schema, "core", "ExactModules").unwrap(),
+        )
+    };
+    let send = projection("async");
+    let read = projection("read");
+    assert_ne!(send.0, read.0);
+    assert_ne!(send.1, read.1);
+    assert_eq!(send.2, read.2);
+    let schema = interface(&app.0, "local/barcode").unwrap();
+    assert_eq!(codegen::generate_vocab_and_docs(&schema).0[0].kind, "read");
+    assert!(!codegen::generate_typescript_dts(&schema)
+        .content
+        .contains("function decode"));
+    app.file(
+        "modules/barcode/module.contract",
+        "module:\n  read erase() -> unit\n",
+    );
+    let error = interface(&app.0, "local/barcode").unwrap_err();
+    assert!(error.contains("erase") && error.contains("unit"), "{error}");
+}
+
+#[test]
+fn stream_keys_reach_their_types_and_change_the_provider_digest() {
+    let source = "type Filter = { text: string }
+module:
+  stream samples(query: option<Filter>): number latest-value";
+    let schema = meter_schema(source);
+    schema.validate().unwrap();
+    let reached = codegen::reachable_types(&schema, &["core"]);
+    assert_eq!(reached.shapes[0].name, "Filter");
+    let digest = |s: &ModuleSchema| {
+        crate::digest::target_schema_digest(s, "default", "core", Target::Ios).unwrap()
+    };
+    for change in [
+        source.replace("text: string", "text: number"),
+        source.replace("query:", "search:"),
+        source.replace("option<Filter>", "Filter"),
+    ] {
+        assert_ne!(digest(&schema), digest(&meter_schema(&change)));
+    }
+    let invalid = meter_schema(&source.replace("option<Filter>", "Missing"));
+    assert!(invalid
+        .validate()
+        .unwrap_err()
+        .iter()
+        .any(|e| e.path == "streams.samples.args.query"));
+}
+
+#[test]
+fn parameterless_streams_keep_their_wire_format() {
+    for (mode, policy) in [
+        ("latest-value", r#"{"kind":"latest-value","window_ms":16}"#),
+        ("lossless(2)", r#"{"kind":"lossless","capacity":2}"#),
+        (
+            "loss-tolerant(3)",
+            r#"{"kind":"loss-tolerant","capacity":3}"#,
+        ),
+    ] {
+        let schema = meter_schema(&format!("module:\n  stream samples: string {mode}"));
+        let old = format!(
+            r#"{{"name":"samples","slice":"core","item":{{"kind":"string","max_bytes":null}},"contract":{policy},"grants":[],"doc":""}}"#
+        );
+        assert_eq!(serde_json::to_string(&schema.streams[0]).unwrap(), old);
+        let export = export::export_declaration_json(&schema).unwrap();
+        let doc: Value = serde_json::from_str(&export).unwrap();
+        assert_eq!(
+            doc["streams"]["samples"],
+            serde_json::from_str::<Value>(&old).unwrap()
+        );
+        assert_eq!(
+            serde_json::from_str::<StreamDecl>(&old).unwrap(),
+            schema.streams[0]
+        );
+    }
 }

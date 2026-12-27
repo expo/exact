@@ -202,9 +202,15 @@ fn witness_work(seed: Option<Seed>) -> Result<(), String> {
             "{releases} releases: {actual:?} (deliveries, candidates, prefix replays), {:?}",
             timer.elapsed()
         );
+        let report = claim.to_string();
+        if report.contains("fixture.example")
+            || (0..releases).any(|n| report.matches(&format!("item{n}")).count() != 1)
+        {
+            errors.push(format!("expected each target once without request URLs: {report}"));
+        }
         if actual != expected
             || claim.verdict() != "unknown"
-            || !claim.to_string().contains("fixture refuses the prefix replay")
+            || !report.contains("fixture refuses the prefix replay")
         {
             errors.push(format!("expected {expected:?}; counted {actual:?}; {claim}"));
         }
@@ -624,4 +630,49 @@ fn verify_walks_isolated_origin_and_account_collections() {
         assert!(receipt.world().iter().any(|line| line.contains("isolated")));
         assert!(!dir.0.join(".exact/data").exists());
     }
+}
+
+#[test]
+fn verify_delivers_authored_events_and_limits_its_walk_claim() {
+    let dir = replay::Dir(replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"dev.exact.chat","name":"Chat"},"event_streams":{"message":{"on_event":"received"}}}"#,
+    ).unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"source chat() -> string:
+  url "https://chat.example/messages"
+component Chat:
+  state history = ""
+  resource message = chat() as shape string else empty()
+  action received:
+    history = history + message
+  view:
+    text history
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"answer events "message" with [at 99 "Hi", at 100 "!"]
+test "both":
+  clock +100
+  expect state history == "Hi!"
+test "too soon":
+  clock +99
+  expect state history == "Hi!"
+"#,
+    )
+    .unwrap();
+    let receipt = crate::verify(
+        &dir.0,
+        &Options { depth: 0, ..Options::default() },
+        exact_session::built_carrier(),
+        None,
+    )
+    .unwrap();
+    assert!(receipt.world().iter().any(|s| s.contains("omits stream events")));
+    assert_eq!(receipt.properties()[0].verdict(), "held", "{receipt:?}");
+    assert_eq!(receipt.properties()[1].verdict(), "false", "{receipt:?}");
 }

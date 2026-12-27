@@ -13,8 +13,12 @@ impl DataSource for NoData {
 }
 
 fn boot(src: &str) -> Runner<NoData> {
+    run(contract::compile(src).unwrap_or_else(|e| panic!("{e}")))
+}
+
+fn run(plan: exact_plan::Plan) -> Runner<NoData> {
     Runner::boot(
-        contract::compile(src).unwrap_or_else(|e| panic!("{e}")),
+        plan,
         NoData,
         Kernel::with_monospace(),
         Default::default(),
@@ -287,14 +291,14 @@ fn an_unknown_aria_name_lists_the_carried_ones() {
         .unwrap_err()
         .to_string()
     };
-    let count = refused("aria-rowcount");
+    let flow = refused("aria-flowto");
     assert!(
-        count.contains("`aria-rowcount` is ARIA's, and Contract does not carry it yet; Contract carries aria-activedescendant, aria-atomic, aria-busy, aria-checked, "),
-        "{count}"
+        flow.contains("`aria-flowto` is ARIA's, and Contract does not carry it yet; Contract carries aria-actions, aria-activedescendant, aria-atomic, aria-busy, aria-checked, "),
+        "{flow}"
     );
     assert!(
-        count.contains("aria-current") && count.contains("aria-sort"),
-        "{count}"
+        flow.contains("aria-current") && flow.contains("aria-sort"),
+        "{flow}"
     );
     let typo = refused("aria-curent");
     assert!(
@@ -335,6 +339,76 @@ fn tabindex_and_labelledby_bind_by_their_html_names() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("`tabIndex` is spelled `tabindex` here"), "{e}");
+}
+
+/// Android, UIKit and AppKit take a description as text, so the compiler reads the texts that
+/// `aria-describedby` names. The other hosts resolve the ids themselves.
+#[test]
+fn a_described_control_carries_the_text_where_the_host_resolves_no_id() {
+    let source = r#"component App:
+  state note = "Sent  daily"
+  action clear:
+    note = ""
+  view:
+    column:
+      button "Clear" press=clear testId="clear"
+      input aria-label="One" aria-describedby="note" testId="one"
+      input aria-label="Two" aria-describedby="note missing more" testId="two"
+      input aria-label="Own" aria-describedby="note" aria-description="Own words" testId="own"
+      input aria-label="Lost" aria-describedby="missing" aria-description="Kept" testId="lost"
+      text "Guide" href="https://example.com/" aria-describedby="more" testId="link"
+      Field(by="note")
+      text note id="note"
+      text "Free" id="more"
+component Field(by: string):
+  view:
+    input aria-label="Part" aria-describedby=by testId="part"
+"#;
+    let path = std::path::Path::new("described.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source.to_owned());
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let bound = matches!(host, "ios" | "macos" | "android");
+        let app = session.check_target(path, Some(host), &mut Default::default());
+        let Ok(contract::PortCompiled::Ordinary(plan, _)) = app else {
+            panic!("{host} refuses the page");
+        };
+        let mut r = run(plan);
+        let says = |r: &Runner<NoData>, id| prop(r, id, PropId::AccessibilityHint);
+        let check = |r: &Runner<NoData>, texts: [Option<&str>; 6]| {
+            for (id, text) in ["one", "two", "own", "lost", "link", "part"]
+                .iter()
+                .zip(texts)
+            {
+                assert_eq!(says(r, id).as_deref(), text, "{id} on {host}");
+            }
+        };
+        let own = [None, None, Some("Own words"), Some("Kept"), None, None];
+        let texts = [
+            Some("Sent daily"),
+            Some("Sent daily Free"),
+            Some("Sent daily"),
+            Some("Kept"),
+            Some("Free"),
+            Some("Sent daily"),
+        ];
+        check(&r, if bound { texts } else { own });
+        let clear = view_of(&r, "clear");
+        r.dispatch(clear, Event::Press).unwrap();
+        let texts = [
+            None,
+            Some("Free"),
+            Some("Own words"),
+            Some("Kept"),
+            Some("Free"),
+            None,
+        ];
+        check(&r, if bound { texts } else { own });
+        assert_eq!(
+            prop(&r, "one", PropId::AccessibilityDescribedBy).as_deref(),
+            Some("note")
+        );
+    }
 }
 
 /// LLP 1116 D8: ARIA's range values on a drawn bar (`role="progressbar"`),
@@ -476,4 +550,96 @@ fn an_active_descendant_is_carried_on_any_element_and_follows_state() {
     let clear = view_of(&r, "clear");
     r.dispatch(clear, Event::Press).unwrap();
     assert_eq!(prop(&r, "field", id).as_deref(), Some(""));
+}
+
+#[test]
+fn composite_attributes_check_the_role_and_literal_bounds() {
+    let compile = |line: &str| {
+        contract::compile(&format!(
+            "component App:\n  state many = true\n  view:\n    {line}\n"
+        ))
+    };
+    for (line, remedy) in [
+        (
+            r#"row role="option" aria-label="Item" aria-posinset=(many ? 0 : 2)"#,
+            "whole number",
+        ),
+        (
+            r#"row role="option" aria-label="Item" aria-setsize=some(many ? 5 : -2)"#,
+            "whole number",
+        ),
+        (
+            r#"row role="option" aria-label="Item" aria-posinset=(match some(1) { case some(n) => n, case none => 0 })"#,
+            "whole number",
+        ),
+        (
+            r#"box role="grid" aria-roledescription=(many ? "  " : "x")"#,
+            "nonempty",
+        ),
+        (
+            r#"select role="group" aria-readonly=true aria-label="Name""#,
+            "combobox",
+        ),
+        (
+            r#"input type="radio" aria-readonly=true aria-label="Choice""#,
+            "radiogroup",
+        ),
+        (r#"row role="option" aria-posinset=0"#, "1 to 2147483647"),
+        (r#"box role="treeitem" aria-setsize=-2"#, "-1 to 2147483647"),
+        (r#"box role="row" aria-rowindex=1.5"#, "whole number"),
+        (r#"box role="grid" aria-colcount=2147483648"#, "2147483647"),
+        (
+            r#"box role="radiogroup" aria-multiselectable=true"#,
+            "listbox",
+        ),
+        (
+            r#"box role=(many ? "grid" : "table") aria-colindex=1"#,
+            "gridcell",
+        ),
+        (r#"box role="tab option" aria-readonly=true"#, "textbox"),
+        (
+            r#"input role="textbox" aria-readonly=false aria-label="Text""#,
+            "`readonly`",
+        ),
+        (r#"box aria-roledescription="carousel""#, "role="),
+        (r#"box role="region" aria-roledescription="  ""#, "nonempty"),
+        (r#"box role="listbox" aria-multiselectable=1"#, "bool"),
+    ] {
+        let error = compile(line).unwrap_err().to_string();
+        assert!(error.contains(remedy), "{line}: {error}");
+    }
+    for line in [
+        r#"box role=(many ? "grid" : "group") aria-multiselectable=some(false) aria-rowcount=-1 aria-colcount=0"#,
+        r#"box role="unknown TREEITEM" aria-label="Folder" aria-posinset=2147483647 aria-setsize=0"#,
+        r#"button "Next" aria-roledescription="slide control""#,
+        r#"table aria-rowcount=0"#,
+        r#"box role="listbox" aria-multiselectable=some("true")"#,
+        r#"select aria-readonly=false aria-label="Name""#,
+        r#"input type="checkbox" aria-label="Choice" aria-readonly=true"#,
+        r#"input type="checkbox" switch aria-label="Toggle" aria-readonly=true"#,
+        r#"input type="range" aria-label="Level" aria-readonly=false"#,
+        r#"input type="radio" aria-label="Choice" aria-posinset=2 aria-setsize=3"#,
+        r#"box role="grid" aria-readonly=none aria-rowcount=none aria-roledescription=none"#,
+    ] {
+        compile(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+    }
+}
+
+#[test]
+fn omitted_widget_values_leave_the_snapshot_journal_clear() {
+    let r = boot(
+        r#"component App:
+  state pos = 0
+  view:
+    row role="option" aria-label="Item" aria-posinset=pos aria-setsize=none testId="item"
+"#,
+    );
+    let node = r.kernel().node(view_of(&r, "item")).unwrap();
+    assert!(!node.props.contains(PropId::AccessibilityPosInSet));
+    assert!(!node.props.contains(PropId::AccessibilitySetSize));
+    assert!(
+        r.journal().all(|l| !l.contains("invalid")),
+        "{:?}",
+        r.journal().collect::<Vec<_>>()
+    );
 }

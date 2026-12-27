@@ -2,7 +2,9 @@ package exact.android
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.icu.text.BreakIterator
 import android.text.Layout
+import android.text.Spannable
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
@@ -88,7 +90,8 @@ object Native {
     @JvmStatic external fun invalidateTier2Env(handle: Long): Long
     @JvmStatic external fun setSurfaceRecord(handle: Long, name: String, json: String): Boolean
     @JvmStatic external fun takeSurfaceMessage(handle: Long): Array<String>?
-    @JvmStatic external fun nextDeadline(handle: Long, out2: DoubleArray): Long
+    @JvmStatic external fun nextDeadline(handle: Long, out3: DoubleArray): Long
+    @JvmStatic external fun presentFrames(handle: Long, intervalMs: Double)
     @JvmStatic external fun wakeDeadline(handle: Long, token: Long, loaderNowMs: Long): Int
     @JvmStatic external fun setClockPaused(handle: Long, paused: Boolean)
     @JvmStatic external fun lastError(handle: Long): String
@@ -97,6 +100,8 @@ object Native {
     @JvmStatic external fun gestureCreate(scaledTouchSlopDp: Double): Long
     @JvmStatic external fun gestureDestroy(handle: Long)
     @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String, heightHandle: Boolean): Int
+    @JvmStatic external fun gestureRetune(handle: Long, nodeId: Long, from: String, to: String): Boolean
+    @JvmStatic external fun gestureMeasure(handle: Long, nodeId: Long, width: Double)
     @JvmStatic external fun gestureSetBoxStyle(
         handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, z: Double, w: Double,
         width: Double, height: Double, curve: Int, duration: Double,
@@ -113,15 +118,21 @@ object Native {
         leadingEdge: Double,
         trailingEdge: Double,
         hitNodes: LongArray,
+        still: Boolean,
     ): Int
-    @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double): Int
+    @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double, still: Boolean): Int
     @JvmStatic external fun gestureNextDeadline(handle: Long): Double
     @JvmStatic external fun gestureDetachNode(handle: Long, nodeId: Long)
-    @JvmStatic external fun gestureSampleTransform(handle: Long, nodeId: Long, nowS: Double, out8: DoubleArray): Boolean
+    @JvmStatic external fun gestureSampleTransform(handle: Long, nodeId: Long, nowS: Double, out9: DoubleArray): Boolean
     @JvmStatic external fun gestureHandoffBounds(handle: Long, nodeId: Long, out2: DoubleArray): Boolean
     @JvmStatic external fun gestureTakeHaptics(handle: Long): IntArray?
     @JvmStatic external fun gestureTakeCommits(handle: Long): Array<String>?
-    @JvmStatic external fun gestureObserveStyle(handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, nowS: Double): Boolean
+    @JvmStatic external fun gestureSetStill(handle: Long, still: Boolean)
+    @JvmStatic external fun gestureSetClocks(handle: Long, nodeId: Long, rows: DoubleArray?, nowS: Double): Boolean
+    @JvmStatic external fun gestureObserveStyle(
+        handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, z: Double, w: Double,
+        width: Double, height: Double, nowS: Double,
+    ): Boolean
     @JvmStatic external fun gestureSyncReorder(handle: Long, data: ByteArray, nowS: Double): Boolean
     @JvmStatic external fun gestureReorderStepPointer(
         handle: Long,
@@ -168,7 +179,7 @@ object Native {
     @JvmStatic external fun open(handle: Long, url: String, nowMs: Long): Boolean
     @JvmStatic external fun exportNav(handle: Long): ByteArray?
     @JvmStatic external fun restoreNav(handle: Long, bytes: ByteArray): Boolean
-    @JvmStatic external fun syncAuthFence(handle: Long): Boolean
+    @JvmStatic external fun syncAuthFence(handle: Long, loaderNowMs: Long): Boolean
     @JvmStatic external fun takeWindowIntents(handle: Long): Array<String>?
     @JvmStatic external fun setFoldGeometry(
         handle: Long,
@@ -224,10 +235,10 @@ internal inline fun SceneNode.syncFieldTypeface(previous: Long, apply: (Int, Int
  * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
  */
 open class TextMeasurer(
-    protected val density: Float,
-    private val fonts: ExactFontRegistry? = null,
+    @JvmField internal val density: Float,
+    @JvmField internal val fonts: ExactFontRegistry? = null,
     @JvmField val tier2Shaper: Any? = null,
-) {
+) : LanguageMeasurer() {
     // Separate caches per thread: owner thread calls measure()/paintFor(); UI thread calls drawPaintFor().
     private val typefaces = HashMap<Long, Typeface>(16)
     private class MeasuredPaint(val key: Long, val spacing: Float, val paint: LabelPaint) {
@@ -236,6 +247,7 @@ open class TextMeasurer(
 
     private val paints = HashMap<Long, MeasuredPaint>(32)
     private var lastPaint: MeasuredPaint? = null
+    private val lineBreaks by lazy { BreakIterator.getLineInstance() }
     private val shortLine = CharArray(64)
     private val drawTypefaces = HashMap<Long, Typeface>(16)
     private val drawPaints = HashMap<Long, LabelPaint>(64)
@@ -267,6 +279,7 @@ open class TextMeasurer(
             it.typeface = face
             if (tabularNums) it.fontFeatureSettings = "tnum"
             if (spacing != 0f) it.letterSpacing = spacing
+            if (TEXT_LANGUAGE) speak(it)
         }
 
     fun paintFor(
@@ -301,6 +314,10 @@ open class TextMeasurer(
     }
 
     fun drawPaintFor(node: SceneNode, argb: Int): LabelPaint {
+        if (TEXT_LANGUAGE) {
+            val measurer = inLanguage(node.language)
+            if (measurer !== this) return measurer.drawPaintFor(node, argb)
+        }
         val size = if (node.fontSize > 0f) node.fontSize else 14f
         val weight = if (node.fontWeight > 0) node.fontWeight else 400
         val spacing = node.letterSpacing / size
@@ -316,6 +333,8 @@ open class TextMeasurer(
             created.isStrikeThruText = node.textFlags and 8 != 0
         }
         created.color = argb
+        // A colour that a person slides through its range leaves a paint at every step. A layout keeps its own.
+        if (MAX_DIAL_PAINTS > 0 && drawPaints.size == MAX_DIAL_PAINTS) drawPaints.clear()
         drawPaints[fullKey] = created
         return created
     }
@@ -337,10 +356,13 @@ open class TextMeasurer(
         val entry = measuredPaint(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val paint = entry.paint
         val pitch = if (FONT_LINES && lineHeight == 0f) paint.normalLine(density) else lineHeight
-        val width = if (maxWidth.isFinite() && maxWidth <= 1e6f) ceil(maxWidth.coerceAtLeast(0f) * density).toInt() else Int.MAX_VALUE
+        val width = offerPx(maxWidth, text, paint)
         if (text.indexOf('\n') < 0) {
-            val natural = plainLineWidth(text, shortLine, paint::measureText) { chars, n ->
-                paint.getRunAdvance(chars, 0, n, 0, n, false, n)
+            // From API 35 a line has no letter spacing at its two ends. Only measureText leaves it out, as drawing does.
+            val natural = if (spacingDp != 0f) paint.measureText(text) else {
+                plainLineWidth(text, shortLine, paint::measureText) { chars, n ->
+                    paint.getRunAdvance(chars, 0, n, 0, n, false, n)
+                }
             }
             if (natural <= width) {
                 val fm = entry.metrics
@@ -352,27 +374,57 @@ open class TextMeasurer(
                 return
             }
         }
-        measureLines(text, paint, width, pitch, maxLines, out)
+        measureLines(text, paint, width, pitch, maxLines, out, hang = isMinContent(maxWidth))
     }
 
-    /** The paint whose normal line every line of the text takes, or null for each run's own metrics. */
-    internal open fun linePaint(text: CharSequence, paint: LabelPaint): LabelPaint? = paint
+    protected fun offerPx(maxWidth: Float, text: CharSequence, paint: TextPaint): Int = when {
+        isMinContent(maxWidth) -> longestWordPx(text, paint)
+        maxWidth.isFinite() && maxWidth <= 1e6f -> ceil(maxWidth.coerceAtLeast(0f) * density).toInt()
+        else -> Int.MAX_VALUE
+    }
+
+    /** The narrowest line in which StaticLayout breaks no word. In a narrower one it breaks between any two letters. */
+    private fun longestWordPx(text: CharSequence, paint: TextPaint): Int {
+        if (!TEXT_LANGUAGE) lineBreaks.setText(text)
+        var widest = 0f
+        var start = 0
+        var end = if (TEXT_LANGUAGE) breakAfter(text, paint, 0) else lineBreaks.next()
+        while (end != BreakIterator.DONE) {
+            // After other text StaticLayout moves a whole URL to the next line, and keeps its scheme with its host.
+            if (end == text.length || text[end - 1] !in HYPHENS && !text.startsWith("//", end - 2)) {
+                val ink = (end downTo start + 1).firstOrNull { !Character.isWhitespace(text[it - 1]) } ?: start
+                widest = maxOf(widest, Layout.getDesiredWidth(text, start, ink, paint))
+                start = end
+            }
+            end = if (TEXT_LANGUAGE) breakAfter(text, paint, end) else lineBreaks.next()
+        }
+        return ceil(widest).toInt()
+    }
 
     internal fun layout(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
-        linePaint: TextPaint = paint,
+        cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END,
     ): StaticLayout {
+        if (INLINE_PARAGRAPHS && FONT_LINES && lineHeight == 0f && text is Spannable) {
+            placeLines(text, paint, density) {
+                // An ellipsis puts all of the text that is left in the last line. Only the words that wrap into it
+                // make its height.
+                if (maxLines < 2 || !ellipsize) return@placeLines text.length
+                val lines = layout(text, paint, widthPx, -1f, maxLines, align, ellipsize = false)
+                lines.getLineEnd(minOf(maxLines, lines.lineCount) - 1)
+            }
+        }
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
             .setIncludePad(false)
         if (maxLines > 0) {
             builder.setMaxLines(maxLines)
-            if (ellipsize) builder.setEllipsize(TextUtils.TruncateAt.END)
+            if (ellipsize) builder.setEllipsize(cut)
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
             val pitch = (lineHeight * density).roundToInt()
-            val natural = linePaint.layoutAdvancePx(pitch)
+            val natural = paint.layoutAdvancePx(pitch)
             if (natural > 0) builder.setLineSpacing((pitch - natural).toFloat(), 1f)
         }
         return builder.build()
@@ -380,16 +432,15 @@ open class TextMeasurer(
 
     protected fun measureLines(
         content: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int, out: FloatArray,
-        linePaint: TextPaint = paint,
+        hang: Boolean = false,
     ) {
         val fm = paint.fontMetrics
         // JNI uses the sign bit of the line limit to request an alphabetic end edge.
         val limit = if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines
-        val layout = layout(content, paint, widthPx, lineHeight, limit, linePaint = linePaint)
+        val layout = layout(content, paint, widthPx, lineHeight, limit)
         var widest = 0f
         for (i in 0 until layout.lineCount) {
-            val lw = layout.getLineWidth(i)
-            if (lw > widest) widest = lw
+            widest = maxOf(widest, if (hang) layout.getLineMax(i) else layout.getLineWidth(i))
         }
         val firstBaseline = if (layout.lineCount > 0) layout.getLineBaseline(0) else 0
         multilineMetrics(
@@ -413,6 +464,12 @@ open class TextMeasurer(
         }
     }
 }
+
+/** The core asks for min-content as negative zero. */
+internal fun isMinContent(maxWidth: Float) = maxWidth.toRawBits() == Int.MIN_VALUE
+
+/** StaticLayout takes the break after one of these for hyphenation, which is off. */
+private const val HYPHENS = "-\u00AD\u058A\u05BE\u1400\u2010\u2013\u2027\u2E17\u2E40"
 
 internal fun TextPaint.layoutAdvancePx(pitch: Int): Int {
     val metrics = Paint.FontMetricsInt()

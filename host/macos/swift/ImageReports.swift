@@ -4,7 +4,21 @@ func macSymbolWeight(_ snapshot: Snapshot, _ id: UInt32) -> NSFont.Weight {
   return weight == 0 ? .regular : macTextWeight(weight)
 }
 
-func configureMacButtonSymbol(
+/// A cell does not tell its image the direction, so a chevron would point the wrong way.
+private func macRightToLeft(_ symbol: NSImage) -> NSImage {
+  let turned = NSImage(size: symbol.size, flipped: false) { rect in
+    symbol.draw(
+      in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+      hints: [
+        .userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection.rightToLeft.rawValue
+      ])
+    return true
+  }
+  (turned.isTemplate, turned.alignmentRect) = (symbol.isTemplate, symbol.alignmentRect)
+  return turned
+}
+
+@MainActor func configureMacButtonSymbol(
   _ view: MacButtonFace, _ id: UInt32?, leading: Bool, _ snapshot: Snapshot, _ host: SessionView
 ) {
   let cell = view.cell
@@ -12,6 +26,7 @@ func configureMacButtonSymbol(
   let hadImage = cell.image != nil
   if id != nil || hadImage { view.invalidateDisplay() }
   guard let id, let node = snapshot.node(id) else {
+    _ = macButtonSpinner(view, "")
     cell.image = nil
     cell.imagePosition = .noImage
     if hadImage { view.fitBezel() }
@@ -31,12 +46,14 @@ func configureMacButtonSymbol(
   } else if let tint {
     config = config.applying(.init(paletteColors: [tint]))
   }
+  let spinner = macButtonSpinner(view, source)
+  defer { placeMacButtonSpinner(view) }
   cell.image =
     source.isEmpty
     ? nil
-    : macTemplateIcon(source, points, tint: tint)
-      ?? NSImage(systemSymbolName: source, accessibilityDescription: nil)?
-      .withSymbolConfiguration(config)
+    : spinner ?? macTemplateIcon(source, points, tint: tint)
+      ?? symbolNamed(source) { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+      .withSymbolConfiguration(config).map { view.isRtl ? macRightToLeft($0) : $0 }
   if cell.image == nil {
     cell.imagePosition = .noImage
   } else if cell.title.isEmpty {
@@ -45,19 +62,35 @@ func configureMacButtonSymbol(
     switch view.faceSpec.imagePlacement {
     case 1: cell.imagePosition = .imageLeading
     case 2: cell.imagePosition = .imageTrailing
-    case 3: cell.imagePosition = .imageAbove
-    case 4: cell.imagePosition = .imageBelow
+    // The face is not flipped, so AppKit's "above" is under the title.
+    case 3: cell.imagePosition = .imageBelow
+    case 4: cell.imagePosition = .imageAbove
     default: cell.imagePosition = leading ? .imageLeading : .imageTrailing
     }
   }
 
-  view.fitBezel()
+  // A chosen button draws its own fill in the room of the bezel that it replaces.
+  let bordered = cell.isBordered
+  if view.selectedBezel { cell.isBordered = true }
+  defer { cell.isBordered = bordered }
+  if view.faceSpec.circle {
+    // The push bezel gives the control height. The circular bezel measures the glyph.
+    cell.isBordered = true
+    cell.bezelStyle = .push
+  } else {
+    view.fitBezel()
+  }
   // The symbol belongs to the cell. Its intrinsic box includes the title and
   // platform spacing, independent of the frame that Core eventually assigns.
   // Keep the requested name even if AppKit has no glyph. A late clear
   // must never erase a newer symbol's measurement.
   var size = cell.image == nil ? .zero : cell.cellSize
-  if let image = cell.image, cell.bezelStyle == .flexiblePush {
+  if let difference = view.faceSpec.circlePaddingDifference, cell.image != nil {
+    // Layout adds the padding on each axis. Reserve the difference on the shorter axis.
+    size.width = size.height + CGFloat(max(0, -difference))
+    size.height += CGFloat(max(0, difference))
+    cell.bezelStyle = .circular
+  } else if let image = cell.image, cell.bezelStyle == .flexiblePush {
     // AppKit sizes a symbol by its alignment rect. Keep the cell's padding
     // around the full image unless the title already reserves that height.
     let title = cell.titleRect(forBounds: NSRect(origin: .zero, size: size))
@@ -130,7 +163,18 @@ final class MacWindowImages {
     if caption && !flushingCaptions {
       captionPending = true
     } else if schedule {
-      DispatchQueue.main.async { [weak self, weak host] in self?.flushSizes(host) }
+      DispatchQueue.main.async { [weak self, weak host] in self?.flushImages(host) }
+    }
+  }
+
+  private func flushImages(_ host: SessionView?) {
+    if let host, !reportAppLists(host, above: pendingSizes.keys) { return retry(host) }
+    flushSizes(host)
+  }
+
+  private func retry(_ host: SessionView?) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self, weak host] in
+      self?.flushImages(host)
     }
   }
 
@@ -158,12 +202,7 @@ final class MacWindowImages {
     let result = records.withUnsafeBufferPointer { rows in
       arena.withUnsafeBufferPointer { postMacImageSizes(session, rows, $0) }
     }
-    if result < 0 {
-      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self, weak host] in
-        self?.flushSizes(host)
-      }
-      return
-    }
+    if result < 0 { return retry(host) }
     pendingSizes.removeAll(keepingCapacity: true)
     if result == 0 {
       host.presentRefusal(host.sessionError())

@@ -2,8 +2,7 @@
 
 use crate::NodeType;
 
-/// Which platform control a `Control` node is, by its `type` prop (and a
-/// checkbox's role).
+/// Which platform control a node is, by its `type` prop (and a checkbox's role).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlKind {
     /// `input type="checkbox"`.
@@ -18,12 +17,16 @@ pub enum ControlKind {
     Select,
     /// `input type="range"`.
     Range,
+    /// `input type="range" appearance="-exact-stepper"`: plus and minus buttons.
+    Stepper,
     /// `input type="date"`: `yyyy-mm-dd`.
     Date,
     /// `input type="time"`: `hh:mm`, or with seconds.
     Time,
     /// `input type="datetime-local"`: a date, `T`, a time; no zone.
     DateTimeLocal,
+    /// `input type="color"`: `#rrggbb`. Its node is a `TextInput`.
+    Color,
     /// `button appearance="auto"`: the platform's button (LLP 1069.011).
     Button,
     /// `progress` with no `value`: indeterminate activity indicator.
@@ -41,7 +44,8 @@ impl ControlKind {
         has_value_or_start: bool,
     ) -> Option<Self> {
         if node_type != NodeType::Control {
-            return None;
+            let color = node_type == NodeType::TextInput && control_type == Some("color");
+            return color.then_some(Self::Color);
         }
         Some(match control_type {
             Some("button") => Self::Button,
@@ -49,6 +53,7 @@ impl ControlKind {
             Some("progress") => Self::Progress,
             Some("file") => Self::File,
             Some("select") => Self::Select,
+            Some("range") if role == Some("spinbutton") => Self::Stepper,
             Some("range") => Self::Range,
             Some("date") => Self::Date,
             Some("time") => Self::Time,

@@ -1,23 +1,43 @@
 use super::verify;
 
 #[test]
-fn wake_needs_both_sides_of_the_reader_only_when_selected() {
-    for held in [false, true] {
-        let prop = if held { " wakelock=\"screen\"" } else { "" };
-        let plan =
-            contract::compile(&format!("component App:\n  view:\n    column{prop}\n")).unwrap();
-        for class in [false, true] {
-            let classes = class
-                .then(|| "exact.android.power.WakeNative".to_owned())
-                .into_iter()
-                .collect();
-            for kind in ["T", "U"] {
-                let symbol =
-                    format!("00000100 {kind} Java_exact_android_power_WakeNative_takeDelta");
-                assert_eq!(
-                    verify(&plan, false, &classes, &symbol).is_ok(),
-                    held == class && held == (kind == "T")
-                );
+fn a_signed_update_host_needs_the_release_bridge_even_when_the_apk_never_reads_seq() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let mut dex = [super::super::delivery::APPLICATION.to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_ExactDelivery_bindRelease";
+    assert!(verify(&plan, false, &dex, symbol).is_err());
+    dex.insert("exact.android.ExactDelivery".to_owned());
+    assert!(verify(&plan, false, &dex, "").is_err());
+    verify(&plan, false, &dex, symbol).unwrap();
+    dex.clear();
+    assert!(verify(&plan, false, &dex, symbol).is_err());
+}
+
+#[test]
+fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
+    for (request, class, method) in [
+        ("wakelock=\"screen\"", "power.WakeNative", "takeDelta"),
+        (
+            "orientationlock=\"current\"",
+            "orientation.OrientationNative",
+            "observe",
+        ),
+    ] {
+        let name = format!("exact.android.{class}");
+        let export = format!("Java_{}_{method}", name.replace('.', "_"));
+        for (prop, held) in [("", false), (request, true)] {
+            let source = format!("component App:\n  view:\n    column {prop}\n");
+            let plan = contract::compile(&source).unwrap();
+            for linked in [false, true] {
+                let classes = linked.then(|| name.clone()).into_iter().collect();
+                for kind in ["T", "U"] {
+                    let symbol = format!("00000100 {kind} {export}");
+                    assert_eq!(
+                        verify(&plan, false, &classes, &symbol).is_ok(),
+                        held == linked && held == (kind == "T"),
+                        "{prop} class={linked} symbol={kind}"
+                    );
+                }
             }
         }
     }
@@ -40,14 +60,69 @@ fn only_progress_apps_ship_the_canvas_indicator() {
 }
 
 #[test]
+fn only_apps_with_a_drawn_control_ship_its_drawing() {
+    for (control, toggle, slider) in [
+        (r#"input type="checkbox" aria-label="Sync""#, true, false),
+        (
+            r#"input type="checkbox" switch aria-label="Sync""#,
+            true,
+            false,
+        ),
+        (r#"input type="range" aria-label="Level""#, false, true),
+        (
+            r#"input type="radio" value="a" aria-label="A""#,
+            false,
+            false,
+        ),
+        (r#"input aria-label="Name""#, false, false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+        for (class, ships) in [
+            ("TogglesKt", toggle),
+            ("SliderKt", slider),
+            ("TextKt", !toggle && !slider),
+            ("TogglesStubKt", false),
+            ("SliderStubKt", false),
+        ] {
+            let mut dex = std::collections::HashSet::from([format!("exact.android.{class}")]);
+            // A control that is on or off ships the words for its state too.
+            let words = toggle || control.contains("radio");
+            dex.extend(words.then(|| "exact.android.StateWordsKt".to_owned()));
+            let verdict = verify(&plan, false, &dex, "");
+            assert_eq!(verdict.is_ok(), ships, "{control}, {class}: {verdict:?}");
+        }
+    }
+}
+
+/// The verifier finds a control by its class name, which R8 would otherwise merge into another.
+#[test]
+fn a_release_build_keeps_the_class_of_each_drawn_control() {
+    let rules = include_str!("../../../hybrid/app/proguard-rules.pro");
+    for class in [
+        "ProgressKt",
+        "TogglesKt",
+        "SliderKt",
+        "SpinbuttonKt",
+        "StateWordsKt",
+        "DescriptionKt",
+        "TimePickerKt",
+    ] {
+        let rule = format!("-keep class exact.android.{class}");
+        assert!(rules.lines().any(|line| line == rule), "{class}");
+    }
+}
+
+#[test]
 fn only_apps_with_a_date_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
-    let (date, menu) = (Some("ExactPickerHost"), Some("SelectHost"));
+    let (none, date): (&[_], &[_]) = (&[], &["ExactPickerHost"]);
+    let (time, menu): (&[_], &[_]) = (&["ExactPickerHost", "TimePickerKt"], &["SelectHost"]);
     for (control, picker) in [
-        ("text \"Hello\"", None),
-        ("input type=\"text\" aria-label=\"Name\"", None),
+        ("text \"Hello\"", none),
+        ("input type=\"text\" aria-label=\"Name\"", none),
         ("input type=\"date\" aria-label=\"Date\"", date),
-        ("input type=\"time\" aria-label=\"Time\"", None),
+        ("input type=\"time\" aria-label=\"Time\"", time),
+        ("input type=\"datetime-local\" aria-label=\"At\"", time),
         (select, menu),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
@@ -55,12 +130,15 @@ fn only_apps_with_a_date_or_a_select_ship_its_picker() {
             let dex = classes.iter().map(|c| format!("exact.android.{c}"));
             verify(&plan, false, &dex.collect(), "").is_ok()
         };
-        for present in [None, date, menu] {
-            let classes = present.as_slice();
-            assert_eq!(ships(classes), picker == present, "{control}, {present:?}");
+        for present in [none, date, time, menu] {
+            assert_eq!(ships(present), picker == present, "{control}, {present:?}");
         }
-        for stub in ["ExactPickerHostStubKt", "SelectMenuStubKt"] {
-            let classes: Vec<_> = picker.into_iter().chain([stub]).collect();
+        for stub in [
+            "ExactPickerHostStubKt",
+            "TimePickerStubKt",
+            "SelectMenuStubKt",
+        ] {
+            let classes: Vec<_> = picker.iter().copied().chain([stub]).collect();
             assert!(!ships(&classes), "{control}, {stub}");
         }
     }
@@ -104,6 +182,7 @@ fn launch_facts_need_both_sides_for_time_or_installed_version() {
     for (reads, source) in [
         (false, "component App:\n  view:\n    text \"Hello\"\n"),
         (true, "component App:\n  resource wall = exactTime()\n  view:\n    text wall.timeZone\n"),
+        (true, "component App:\n  view:\n    time datetime=0 format=\"time-short\"\n"),
         (true, "type Build = { buildNumber: string }\ncomponent App:\n  resource release = exactDelivery() as shape Build\n  view:\n    text release.buildNumber\n"),
     ] {
         let plan = contract::compile(source).unwrap();
@@ -169,6 +248,40 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
 }
 
 #[test]
+fn the_share_sheet_must_match_the_plan() {
+    for (command, shares) in [
+        (r#"openURL("app-settings:")"#, false),
+        (r#"share(text="Hi")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        for sheet in [false, true] {
+            for exported in [false, true] {
+                let classes = ["OpenUrlNative", "ShareKt"][..1 + usize::from(sheet)]
+                    .iter()
+                    .map(|class| format!("exact.android.{class}"))
+                    .collect();
+                let kind = if exported { "T" } else { "U" };
+                let symbol = format!("00000100 {kind} Java_exact_android_OpenUrlNative_take");
+                assert_eq!(
+                    verify(&plan, false, &classes, &symbol).is_ok(),
+                    sheet == shares && exported,
+                    "{command} sheet={sheet} exported={exported}"
+                );
+            }
+        }
+        let mut classes = vec!["OpenUrlNative", "ShareStubKt"];
+        classes.extend(shares.then_some("ShareKt"));
+        let classes = classes.iter().map(|class| format!("exact.android.{class}"));
+        let symbol = "00000100 T Java_exact_android_OpenUrlNative_take";
+        let left = verify(&plan, false, &classes.collect(), symbol);
+        assert!(left.is_err(), "{command} with a leftover stub");
+    }
+}
+
+#[test]
 fn root_settings_require_both_the_class_and_export_only_for_persisted_slots() {
     for persist in [false, true] {
         let marker = if persist { " persist" } else { "" };
@@ -222,6 +335,28 @@ fn seeded_page_bridge_must_match_the_fields_android_publishes() {
 }
 
 #[test]
+fn seeded_player_bridge_must_match_the_handlers_of_a_player() {
+    let dex = ["exact.android.PlayerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_PlayerNative_report";
+    for (element, required) in [
+        ("video \"assets/clip.mp4\"", false),
+        ("video \"assets/clip.mp4\" pause=stop", true),
+        ("audio \"assets/song.mp3\" ended=stop", true),
+        ("button \"Stop\" press=stop", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = true\n  action stop:\n    on = false\n  view:\n    {element}\n"
+        ))
+        .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
 fn seeded_motion_bridge_matches_the_viewport_fields() {
     let dex = ["exact.android.MotionNative".to_owned()].into();
     let symbol = "00000100 T Java_exact_android_MotionNative_set";
@@ -238,5 +373,94 @@ fn seeded_motion_bridge_matches_the_viewport_fields() {
         assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
         assert!(verify(&plan, false, &dex, "").is_err());
         assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
+fn corner_bridge_must_match_a_style_that_reads_the_display() {
+    let dex = ["exact.android.CornerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_CornerNative_set";
+    for (style, required) in [
+        ("border-radius=8", false),
+        // The name as the text of an app reads nothing.
+        (r#"aria-label="env(-exact-display-corner-radius)""#, false),
+        (
+            r#"border-radius="max(8px, env(-exact-display-corner-radius, 0px))""#,
+            true,
+        ),
+        (r#"padding="env(-exact-display-corner-radius, 0px)""#, true),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    column {style}:\n      text \"Hello\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
+fn app_scheme_bridge_must_match_the_set_scheme_command() {
+    // Other host commands link their own bridge and none of this one.
+    for (body, required, own) in [
+        ("setScheme(\"dark\")", true, None),
+        ("focus(\"note\")", false, None),
+        (
+            "openURL(\"https://example.com\")",
+            false,
+            Some("OpenUrlNative"),
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {body}\n  view:\n    button press=go:\n      text \"Go\"\n"
+        ))
+        .unwrap();
+        for class in [false, true] {
+            let dex = own
+                .into_iter()
+                .chain(class.then_some("SchemeNative"))
+                .map(|name| format!("exact.android.{name}"))
+                .collect();
+            for kind in ["T", "U"] {
+                let mut symbols = format!("00000100 {kind} Java_exact_android_SchemeNative_take\n");
+                if let Some(own) = own {
+                    symbols += &format!("00000200 T Java_exact_android_{own}_take\n");
+                }
+                assert_eq!(
+                    verify(&plan, false, &dex, &symbols).is_ok(),
+                    required == class && required == (kind == "T"),
+                    "{body}, class={class}, symbol={kind}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn html_keeps_only_the_two_clipboard_methods_that_the_app_calls() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/sensitive/app.contract");
+    let plan = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .unwrap()
+        .0;
+    let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
+    let methods = "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer";
+    let classes = [class.to_owned()].into_iter().collect();
+    let html = format!("00000100 T {methods}_sanitizeHtml");
+    let both = format!("{html}\n00000110 T {methods}_plainText");
+    verify(&plan, false, &classes, &both).unwrap();
+    assert!(verify(&plan, false, &classes, &html).is_err());
+    assert!(verify(&plan, false, &Default::default(), &both).is_err());
+    for extra in [
+        format!("{methods}_sanitizePng"),
+        "exact_clipboard_buffer_free".into(),
+    ] {
+        let symbols = format!("{both}\n00000120 T {extra}");
+        assert!(verify(&plan, false, &classes, &symbols).is_err());
     }
 }

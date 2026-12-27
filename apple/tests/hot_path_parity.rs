@@ -45,6 +45,7 @@ fn command_words_fit_inline_or_in_one_string_buffer() {
                 mode: RangeMode::Backward,
                 generation: 17,
                 revision: (2_u64 << 32) | 4,
+                ticket: 0,
             }),
         ),
         &[
@@ -182,7 +183,9 @@ private func checkThumbnail() {
   precondition(p[0] > 240 && p[2] < 15 && p[4] < 15 && p[6] > 240)
 }
 
+struct MotionLinearStop: Equatable { let input, output: Float }
 enum MotionEasingSpec: Equatable {
+  case piecewiseLinear([MotionLinearStop])
   case linear, ease, easeIn, easeOut, easeInOut
   case cubicBezier(Float, Float, Float, Float)
 }
@@ -190,6 +193,7 @@ struct MotionStopSpec: Equatable {
   let offset: Float
   let easing: MotionEasingSpec?
   let opacity: Float?
+  var scale: SIMD2<Float>?
 }
 struct MotionAnimSpec: Equatable {
   let name: String
@@ -216,6 +220,7 @@ private func refEval(_ easing: MotionEasingSpec, _ input: Double) -> Double {
   let x = min(max(input, 0.0), 1.0)
   let pts: (Double, Double, Double, Double)
   switch easing {
+  case .piecewiseLinear: preconditionFailure("expected a cubic timing function")
   case .linear: return x
   case .ease: pts = (0.25, 0.1, 0.25, 1.0)
   case .easeIn: pts = (0.42, 0.0, 1.0, 1.0)
@@ -275,7 +280,32 @@ struct ParityMain {
     checkThumbnail()
     // 1. KeyframeTracks parity across edge cases (empty, implicit endpoints, duplicate offsets,
     //    custom overshoot cubic-bezier, p < 0, p == 0, p == 1, p > 1).
+    let jump = MotionEasingSpec.piecewiseLinear([
+      MotionLinearStop(input: 0, output: 0), MotionLinearStop(input: 0.5, output: 0.25),
+      MotionLinearStop(input: 0.5, output: 0.75), MotionLinearStop(input: 1, output: 1),
+    ])
+    precondition(jump.evaluate(at: 0.25) == 0.125 && jump.evaluate(at: 0.5) == 0.75)
+    precondition(jump.reversed().evaluate(at: 0.75) == 0.875)
     let host = TrackHost()
+    let partial = MotionEasingSpec.piecewiseLinear([
+      MotionLinearStop(input: 0, output: 0.25), MotionLinearStop(input: 1, output: 0.75),
+    ])
+    let multi = MotionAnimSpec(
+      name: "segments", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+      direction: 0, fillMode: 0, easing: partial, stops: [
+        MotionStopSpec(offset: 0, easing: nil, opacity: 0),
+        MotionStopSpec(offset: 0.25, easing: nil, opacity: 0.5),
+        MotionStopSpec(offset: 0.5, easing: jump, opacity: 1),
+        MotionStopSpec(offset: 1, easing: nil, opacity: 0),
+      ])
+    for reverse in [false, true] {
+      let track = host.buildTrack(spec: multi, reverse: reverse, resting: Float(1)) { $0.opacity }!
+      let times: [Double] = [0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1]
+      let values: [Float] = [0.125, 0.375, 0.625, 0.875, 1, 0.75, 0.25, 0]
+      precondition(track.times.map(\.doubleValue) == times)
+      precondition(track.values == (reverse ? Array(values.reversed()) : values))
+      precondition(track.timings.count == times.count - 1)
+    }
     let specs: [MotionAnimSpec] = [
       MotionAnimSpec(
         name: "empty", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
@@ -459,10 +489,10 @@ fn idle_height_sampling_allocates_nothing_and_tracks_live_programs() {
     let dsl = "height-drag(min=0, max=160, detents=0 64 160)";
     let id = session.register_dsl(23, dsl).unwrap()[0];
     let height = Value::new(64., 0.);
-    assert!(session.observe_when_idle(23, Property::Height, height, 0.));
+    assert!(session.observe_authored(23, Property::Height, height, 0.));
     session.sample_transform(23, 1.);
     let ((changed, sample), count, ..) = allocations::measure(|| {
-        let changed = session.observe_when_idle(23, Property::Height, height, 2.);
+        let changed = session.observe_authored(23, Property::Height, height, 2.);
         (changed, session.sample_transform(23, 2.).0[5])
     });
     assert!(!changed);
@@ -473,7 +503,7 @@ fn idle_height_sampling_allocates_nothing_and_tracks_live_programs() {
     assert!(session.sample_transform(23, 3.).0[5].is_nan());
     session.register_dsl(23, dsl).unwrap();
     session.detach_node(23);
-    assert!(!session.observe_when_idle(23, Property::Height, height, 4.));
+    assert!(!session.observe_authored(23, Property::Height, height, 4.));
 }
 
 #[cfg(feature = "gestures")]

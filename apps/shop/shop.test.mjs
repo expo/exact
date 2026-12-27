@@ -89,7 +89,7 @@ describe('shop publication', () => {
         fetch(request) {
           const path = new URL(request.url).pathname;
           if (/^\/regions\/[\w-]+\.js$/.test(path)) return new Response(Bun.file(join(site, path)));
-          if (path === '/exact-modules.mjs' || /^\/exact-pkg\/local\/[a-z-]+\/[a-f0-9]{64}\.mjs$/.test(path)) {
+          if (/^\/exact-modules\.[0-9a-f]{12}\.mjs$/.test(path) || /^\/exact-pkg\/local\/[a-z-]+\/[a-f0-9]{64}\.mjs$/.test(path)) {
             return new Response(Bun.file(join(site, path)));
           }
           const row = documentFor(routes, path);
@@ -368,12 +368,12 @@ describe('shop publication', () => {
       });
     }, 20_000);
 
-    test(`${mode}: Start shopping resets Home tab to root from a deep collection stack`, async () => {
+    test(`${mode}: Start shopping returns the Home tab from a collection to its root`, async () => {
       await visit(mode, '/', (name, variables) => {
         if (name === 'Home') return {json: {data: read('home')}};
         if (name === 'CollectionProducts') return {json: {data: read('collection-1')}};
         return {json: {data: read('product-breakwater')}};
-      }, async page => {
+      }, async (page, requests) => {
         await shown(page, 'best-seller-0', 'Breakwater Jacket');
         await page.getByTestId('collection-chip-0').click();
         await shown(page, 'product-card-0', 'Hearthline Jacket');
@@ -383,6 +383,8 @@ describe('shop publication', () => {
         await page.getByTestId('start-shopping').click();
         await shown(page, 'best-seller-0', 'Breakwater Jacket');
         expect(new URL(page.url()).pathname).toBe('/');
+        expect(await page.getByTestId('tab-home').getAttribute('aria-selected')).toBe('true');
+        expect(requests.filter(row => row.operationName === 'Home')).toHaveLength(1);
       });
     }, 20_000);
   }

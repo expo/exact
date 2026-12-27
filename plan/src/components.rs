@@ -6,8 +6,9 @@ use super::{
     ComponentUsesId, ComponentUsesRow, NodesId, NodesRow, Plan, PlanError, RegionsId,
     MAX_SITE_DEPTH,
 };
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{vec, vec::Vec};
+use exact_sort::SmallSort;
 
 const EMPTY_REGION: u32 = u32::MAX;
 
@@ -36,7 +37,7 @@ impl RegionMap {
         if let Self::Sparse(pairs) = &mut self {
             // Keep the last owner of a repeated region, as the dense map does.
             pairs.reverse();
-            pairs.sort_by_key(|&(k, _)| k);
+            pairs.small_sort_by_key(|&(k, _)| k);
             pairs.dedup_by_key(|pair| pair.0);
         }
         self
@@ -145,6 +146,53 @@ impl Plan {
         })
     }
 
+    /// Arms that enclose a component timer, through nested calls and slot fills.
+    /// Each row on these paths contributes its position to the mount order.
+    pub fn timed_arms(&self) -> BTreeSet<ArmsId> {
+        let mut arms = BTreeSet::new();
+        if self.component_def_timers.is_empty() {
+            return arms;
+        }
+        let mut callers = BTreeMap::<_, Vec<_>>::new();
+        let mut link = |body, site: &ComponentUsesRow| {
+            if let Some(outer) = site
+                .arm
+                .or_else(|| site.parent.and_then(|id| self.node(id).arm))
+            {
+                callers.entry(body).or_default().push(outer);
+            }
+        };
+        for site in &self.component_uses {
+            link(self.component_def(site.def).arm, site);
+        }
+        for frame in &self.component_use_frames {
+            if let Some(fill) = frame.slot_arm {
+                link(fill, self.component_use(frame.use_id));
+            }
+        }
+        let mut pending: Vec<_> = self
+            .component_def_timers
+            .iter()
+            .map(|r| self.component_def(r.def).arm)
+            .collect();
+        while let Some(arm) = pending.pop() {
+            if arms.insert(arm) {
+                pending.extend(self.region(self.arm(arm).region).arm);
+                if let Some(sites) = callers.remove(&arm) {
+                    pending.extend(sites);
+                }
+            }
+        }
+        arms
+    }
+
+    /// The name for diagnostics omits the lowering context of the definition.
+    pub fn component_name(&self, def: ComponentDefsId) -> &str {
+        self.str(self.component_def(def).name)
+            .trim_end_matches("$a11y")
+            .trim_end_matches("$pop")
+    }
+
     /// Timer rows before the first component range belong to the root.
     pub fn root_timers(&self) -> usize {
         self.component_def_timers
@@ -157,6 +205,70 @@ impl Plan {
         self.takes_event_record(super::EventKind::Press, 0)
     }
 
+    /// A direct projection only needs the fields it reads. Any other use can
+    /// forward the whole record to another action.
+    fn reads_field(&self, id: ActionsId, field: impl Fn(u32) -> bool) -> bool {
+        let action = self.action(id);
+        let event = action.params.len - 1;
+        let mut code = crate::bytecode::instructions_of(self.code_at(action.body))
+            .flatten()
+            .peekable();
+        while let Some(op) = code.next() {
+            if op.op == crate::Opcode::LoadParam
+                && op.args[0] as u32 == event
+                && !code.peek().is_some_and(|next| {
+                    next.op == crate::Opcode::Field && !field(next.args[0] as u32)
+                })
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether a native press must supply a pointer sample.
+    pub fn reads_mouse_record(&self) -> bool {
+        let presses = self
+            .handlers
+            .iter()
+            .filter(|h| h.event == super::EventKind::Press);
+        self.takes_record(presses, 0, |id| self.reads_field(id, |_| true))
+    }
+
+    /// Whether this handler uses the local point or forwards the whole record.
+    pub fn reads_mouse_offsets(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Press
+            && self.takes_record(core::iter::once(handler), 0, |id| {
+                self.reads_field(id, |field| field >= 7)
+            })
+    }
+
+    /// Whether this handler uses the files of a paste or forwards the whole record.
+    pub fn reads_paste_files(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Paste
+            && self.takes_record(core::iter::once(handler), 0, |id| {
+                self.reads_field(id, |field| field == 1)
+            })
+    }
+
+    /// Whether an `input` handler uses `isComposing` or forwards the whole record.
+    pub fn reads_composing(&self) -> bool {
+        let inputs = self
+            .handlers
+            .iter()
+            .filter(|h| h.event == super::EventKind::Input);
+        self.takes_record(inputs, 1, |id| self.reads_field(id, |field| field == 8))
+    }
+
+    /// Whether a focus handler uses `relatedTarget` or `within`, or forwards the whole record.
+    pub fn reads_focus_pairs(&self) -> bool {
+        use super::EventKind::{Blur, Focus, Focusin, Focusout};
+        let focus = |h: &&super::HandlersRow| matches!(h.event, Focus | Blur | Focusin | Focusout);
+        self.takes_record(self.handlers.iter().filter(focus), 0, |id| {
+            self.reads_field(id, |field| field >= 1)
+        })
+    }
+
     /// Whether the host needs to project recognized taps into local coordinates.
     pub fn uses_tap_positions(&self) -> bool {
         self.takes_event_record(super::EventKind::Dblclick, 0)
@@ -165,20 +277,44 @@ impl Plan {
     /// Whether this handler needs the position after its callers bind their arguments.
     pub fn takes_tap_position(&self, handler: &super::HandlersRow) -> bool {
         handler.event == super::EventKind::Dblclick
-            && self.takes_record(core::iter::once(handler), 0)
+            && self.takes_record(core::iter::once(handler), 0, |_| true)
+    }
+
+    /// Whether pointer events have `characterRange`: only an app that reads the field has it.
+    pub fn names_character(&self) -> bool {
+        self.pointer_has("characterRange")
+    }
+
+    /// Whether pointer events have `isPrimary`: only an app that reads the field has it.
+    pub fn names_primary(&self) -> bool {
+        self.pointer_has("isPrimary")
+    }
+
+    fn pointer_has(&self, field: &str) -> bool {
+        self.types.iter().any(|ty| {
+            self.str(ty.name) == "PointerEvent"
+                && ty
+                    .fields
+                    .iter()
+                    .any(|f| self.str(self.field(f).name) == field)
+        })
     }
 
     /// Follow action props through component uses, counting the event's scalar arguments.
     /// Only the shortest bound prefix for each action can expose a trailing parameter.
     pub fn takes_event_record(&self, event: super::EventKind, scalars: u32) -> bool {
-        self.takes_record(self.handlers.iter().filter(|h| h.event == event), scalars)
+        let handlers = self.handlers.iter().filter(|h| h.event == event);
+        self.takes_record(handlers, scalars, |_| true)
     }
 
-    fn takes_record<'a>(
+    /// Whether one of these handlers supplies a trailing record to a selected action.
+    pub fn takes_record<'a>(
         &self,
         mut handlers: impl Iterator<Item = &'a super::HandlersRow>,
         scalars: u32,
+        selected: impl Fn(super::ActionsId) -> bool,
     ) -> bool {
+        let takes = |action, bound| self.action(action).params.len > bound && selected(action);
         let mut min_prop = u32::MAX;
         let mut max_prop = 0u32;
         for df in self.component_def_frames.iter() {
@@ -188,8 +324,7 @@ impl Plan {
             }
         }
         if min_prop >= max_prop {
-            return handlers
-                .any(|h| self.action(h.action).params.len > h.args.len.saturating_add(scalars));
+            return handlers.any(|h| takes(h.action, h.args.len.saturating_add(scalars)));
         }
         const INLINE: usize = 32;
         let mut pending: SmallStack<(u32, u32, u32, u32), INLINE> = SmallStack::default();
@@ -202,7 +337,7 @@ impl Plan {
             let bound = h.args.len.saturating_add(scalars);
             if let Some((def, slot)) = prop_of(h.action) {
                 pending.push((h.action.0, def.0, slot, bound));
-            } else if self.action(h.action).params.len > bound {
+            } else if takes(h.action, bound) {
                 return true;
             }
         }
@@ -240,7 +375,7 @@ impl Plan {
                         let next_bound = bound.saturating_add(arg.curried.len);
                         if let Some((next_def, next_slot)) = prop_of(arg.target) {
                             pending.push((arg.target.0, next_def.0, next_slot, next_bound));
-                        } else if self.action(arg.target).params.len > next_bound {
+                        } else if takes(arg.target, next_bound) {
                             return true;
                         }
                     }
@@ -304,7 +439,50 @@ impl Plan {
         Err(())
     }
 
+    /// Whether this plan needs visit-owned route result dispatch.
+    pub fn has_route_results(&self) -> bool {
+        #[cfg(exact_route_results)]
+        {
+            !self.route_results.is_empty()
+        }
+        #[cfg(not(exact_route_results))]
+        {
+            false
+        }
+    }
+
     pub(crate) fn validate_components(&self) -> Result<(), PlanError> {
+        #[cfg(exact_route_results)]
+        for (i, row) in self.route_results.iter().enumerate() {
+            let navigation = self.action(row.action);
+            let valid = navigation.writes.len == 1
+                && navigation
+                    .writes
+                    .iter()
+                    .all(|w| Some(self.write(w).slot) == self.router)
+                && i.checked_sub(1)
+                    .is_none_or(|j| self.route_results[j].action.0 < row.action.0)
+                && match row.receiver {
+                    None => row.args.len == 1,
+                    Some(id) => {
+                        let receiver = self.action(id);
+                        row.args.is_empty()
+                            && receiver.params.len == 1
+                            && !receiver.writes.is_empty()
+                            && receiver
+                                .writes
+                                .iter()
+                                .all(|w| self.slot(self.write(w).slot).owner.is_some())
+                    }
+                };
+            if !valid {
+                return Err(PlanError::BadReference {
+                    table: "route_results",
+                    row: i as u32,
+                    field: "action",
+                });
+            }
+        }
         for (i, input) in self.visit_inputs.iter().enumerate() {
             let owner = self.slot(input.slot).owner;
             let previous = i.checked_sub(1).map(|j| &self.visit_inputs[j]);

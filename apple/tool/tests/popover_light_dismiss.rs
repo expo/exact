@@ -210,6 +210,7 @@ func exact_session_native_decision(
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
 
 @MainActor var publishedStacks: [[UInt32]] = []
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 @MainActor func publishDialogStack(
   _ session: UnsafeMutableRawPointer, _ ids: UnsafePointer<UInt32>?, _ count: Int
 ) {
@@ -280,6 +281,7 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -637,6 +639,7 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
     let sim = Simulator::fresh_named("popover-light-dismiss")?;
     let root = repo_root();
     let dialogs_src = fs::read_to_string(root.join("apple/swift/Dialogs.swift")).unwrap();
+    let update_path = root.join("apple/swift/AlertUpdate.swift");
     let applier_src = fs::read_to_string(root.join("apple/swift/Applier.swift")).unwrap();
     let helpers_src = applier_helpers::extract_applier_animation_helpers(&applier_src);
     let tmp = tempfile::tempdir().unwrap();
@@ -653,7 +656,7 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
             tmp.path(),
             name,
             &bundle_id,
-            &[&helpers_path, &dialogs_path, &harness_path],
+            &[&helpers_path, &dialogs_path, &update_path, &harness_path],
         );
         run_app_probe(&sim.id, &app_dir, &bundle_id)
     };
@@ -700,8 +703,8 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
         ),
         (
             "any_closedby",
-            "enabled ? configuredSheet?.containerView : nil",
-            "configuredSheet?.containerView",
+            "enabled ? backdrop : nil",
+            "backdrop",
             "a closedby=closerequest pageSheet must not watch outside taps",
         ),
         (
@@ -718,7 +721,7 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
         ),
         (
             "every_touch",
-            "touch.view?.isDescendant(of: sheet) == false",
+            "!touched.isDescendant(of: sheet)",
             "sheet.window != nil",
             "a touch in the pageSheet must not count as a tap outside",
         ),

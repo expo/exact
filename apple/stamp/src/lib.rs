@@ -9,6 +9,8 @@ pub mod classify;
 pub mod fs_confined;
 pub mod gesture;
 pub mod host_manifest;
+pub mod icons;
+mod ipa;
 #[path = "../../kinds.rs"]
 pub mod kinds;
 pub mod manifest_impact;

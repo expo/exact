@@ -8,7 +8,6 @@ use std::sync::{
     Arc, Mutex,
 };
 use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings};
-use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 
 /// The person changed the text size.
 pub(super) const RESCALE: u32 = WM_APP + 45;
@@ -19,6 +18,14 @@ pub(crate) struct Look {
     text: AtomicU32,
     contrast: Mutex<Option<Contrast>>,
     active: AtomicBool,
+    #[cfg(feature = "resident")]
+    pub(super) kept: resident::Kept,
+    /// The size of the page while the window fills its monitor.
+    #[cfg(feature = "resident")]
+    full: Mutex<Option<(u32, u32)>>,
+    /// Escape left the full screen and is still down.
+    #[cfg(feature = "resident")]
+    left: AtomicBool,
     /// The date, zone or locale may have changed.
     #[cfg(feature = "place")]
     moved: AtomicBool,
@@ -39,13 +46,7 @@ fn system(index: SYS_COLOR_INDEX) -> u32 {
 }
 
 fn contrast() -> Option<Contrast> {
-    let mut state = HIGHCONTRASTW {
-        cbSize: size_of::<HIGHCONTRASTW>() as u32,
-        ..Default::default()
-    };
-    let target = (&raw mut state).cast();
-    let read = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, state.cbSize, target, 0) };
-    (read != 0 && state.dwFlags & HCF_HIGHCONTRASTON != 0).then(|| Contrast {
+    high_contrast().then(|| Contrast {
         window: system(COLOR_WINDOW),
         text: system(COLOR_WINDOWTEXT),
         link: system(COLOR_HOTLIGHT),
@@ -62,6 +63,34 @@ impl Look {
     /// out for larger text and everything on it stays in proportion.
     pub(super) fn dpi(&self, hwnd: HWND) -> u32 {
         unsafe { GetDpiForWindow(hwnd) * self.percent() / 100 }
+    }
+
+    /// The person works in this window.
+    #[cfg(feature = "hints")]
+    pub(super) fn active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    #[cfg(feature = "resident")]
+    pub(super) fn fill(&self, size: Option<(u32, u32)>) {
+        *self.full.lock().unwrap() = size;
+    }
+
+    /// Whether a page of `size` pixels fills the monitor. The size and the state come from
+    /// another thread, one after the other.
+    #[cfg(feature = "resident")]
+    pub(super) fn fills(&self, size: (u32, u32)) -> bool {
+        *self.full.lock().unwrap() == Some(size)
+    }
+
+    /// Whether this press of Escape leaves the full screen, or repeats the one that did.
+    #[cfg(feature = "resident")]
+    pub(super) fn leaves(&self, repeat: bool) -> bool {
+        if !repeat {
+            let full = self.full.lock().unwrap().is_some();
+            self.left.store(full, Ordering::Release);
+        }
+        self.left.load(Ordering::Acquire)
     }
 
     fn percent(&self) -> u32 {
@@ -135,6 +164,12 @@ impl Look {
             let told = self.moved.swap(false, Ordering::AcqRel);
             display.host.follow_place(told)?;
             let active = self.active.load(Ordering::Acquire);
+            #[cfg(feature = "resident")]
+            let (kept, restores) = self.kept.now();
+            #[cfg(feature = "resident")]
+            if kept || !minimized {
+                return display.host.follow_kept(active, kept, restores);
+            }
             display.host.follow_window(active, minimized)?;
         }
         #[cfg(not(feature = "place"))]

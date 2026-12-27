@@ -1,6 +1,27 @@
 //! Authored tests: a `test` block and its steps (LLP 1017 P7).
 use crate::{Expr, Span, TapForm};
 
+/// A synthetic credential. Diagnostic dumps must omit the literal.
+#[derive(Clone, PartialEq)]
+pub struct SecretValue(pub String);
+
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<secret>")
+    }
+}
+
+/// A delivery to one subscription in an authored test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// JSON checked by the issuing source when the event arrives.
+    Value(String),
+    /// The provider finished normally.
+    Close,
+    /// The connection failed.
+    Error,
+}
+
 /// An assertion on HTTP releases since the first launch of a test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchAssertion {
@@ -63,7 +84,16 @@ macro_rules! concat_words {
 }
 
 failure_words!(FetchFailure { Timeout => "timeout", Refused => "refused", Status => "status", Decode => "decode" });
-failure_words!(CallFailure { UnknownSource => "unknown-source", BadArguments => "bad-arguments", Unavailable => "unavailable" });
+failure_words!(CallFailureKind { UnknownSource => "unknown-source", BadArguments => "bad-arguments", Unavailable => "unavailable" });
+
+/// A failed app call, either a protocol failure or an application error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallFailure {
+    /// A failure with no application code.
+    Kind(CallFailureKind),
+    /// The code of a thrown Error.
+    Error(String),
+}
 
 /// `test "name"` with steps: the agent API's own operations (LLP 1012) and
 /// `expect` lines that read their replies — compiled to a script the agent
@@ -95,10 +125,72 @@ macro_rules! steps {
 }
 
 impl Step {
+    /// The hostless step and declared name, safe to show in a refusal.
+    pub fn secret_step(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::StoredSecret { name, .. } => Some(("stored secret", name)),
+            Self::ExpectStoredSecret { name, .. } => Some(("expect stored secret", name)),
+            Self::FailSecret { name, .. } => Some(("fail secret", name)),
+            _ => None,
+        }
+    }
+
+    /// Why a hostless fixture cannot run on `host`. Never quote a stored secret.
+    pub fn host_refusal(&self, host: &str) -> Option<String> {
+        let word = match self {
+            Self::Burst { .. } if host == "web" => return None,
+            Self::Burst { .. } => return Some(format!(
+                "{host} tests do not support `burst`. To hold replies between inputs, remove any `on` list and run `exact test` without a host."
+            )),
+            Self::FailCall { .. } if host != "web" => "fail call",
+            _ => self.secret_step()?.0,
+        };
+        Some(format!(
+            "{host} tests do not support `{word}`. Run this case with `exact test` without a host."
+        ))
+    }
+
     /// Separate the launch lines from later steps, including faults changed mid-test.
     pub fn split_launch(steps: &[Step]) -> (&[Step], &[Step]) {
         let leading = steps.iter().take_while(|s| crate::is_launch(s)).count();
         steps.split_at(leading)
+    }
+
+    /// The URL, or the start of one, that a fetch or request step matches.
+    pub fn address_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Step::AnswerFetch { prefix, .. }
+            | Step::FailFetch { prefix, .. }
+            | Step::PassFetch { prefix, .. }
+            | Step::DeferFetch { prefix, .. }
+            | Step::ReleaseFetch { prefix, .. } => Some(prefix),
+            Step::ExpectFetch { assertion, .. } => Some(&mut assertion.prefix),
+            Step::ExpectRequest { url, .. } => Some(url),
+            _ => None,
+        }
+    }
+}
+
+/// The measures of a layout box. The last one needs a text baseline.
+pub const LAYOUT_MEASURES: [&str; 11] = [
+    "width", "height", "x", "y", "left", "right", "top", "bottom", "centerX", "centerY", "baseline",
+];
+
+/// The box that a layout check measures.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutBox {
+    /// The node with this testId, as it is laid out now.
+    Live(String),
+    /// The box that an earlier `remember layout … as NAME` kept.
+    Remembered(String),
+}
+
+impl std::fmt::Display for LayoutBox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Live(target) => write!(f, "{target:?}"),
+            Self::Remembered(name) => write!(f, "the remembered `{name}`"),
+        }
     }
 }
 
@@ -107,10 +199,10 @@ impl Step {
 pub enum LayoutOperand {
     /// A viewport coordinate or length.
     Points(f64),
-    /// A measurement on another node, optionally moved by a signed offset in points.
+    /// A measurement of another box, optionally moved by a signed offset in points.
     BoxMeasure {
-        /// The other node's testId.
-        target: String,
+        /// The other box.
+        target: LayoutBox,
         /// The coordinate or size to measure.
         dimension: String,
         /// Signed offset in viewport points (`+ <points>` or `- <points>`).
@@ -206,6 +298,22 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Seed the case's secret store before launch.
+    StoredSecret {
+        /// Kept name.
+        name: String,
+        /// Synthetic credential.
+        value: SecretValue,
+        /// Where.
+        span: Span,
+    },
+    /// Check that the store no longer holds a credential.
+    ExpectStoredSecret {
+        /// Kept name.
+        name: String,
+        /// Where.
+        span: Span,
+    },
     /// `epoch "2026-09-21T12:00:00Z"` (or Unix milliseconds, or `now`): the
     /// date at the session clock's zero, the driver's `--epoch`.
     Epoch {
@@ -249,6 +357,15 @@ pub enum Step {
     /// `before data` skips the initial `clock data` wait. A native app runs
     /// on real time before the driver connects; the web uses the agent's.
     BeforeData {
+        /// Where.
+        span: Span,
+    },
+    /// One schedule per subscription to a declared stream.
+    AnswerEvents {
+        /// Resource selected by the app.
+        resource: String,
+        /// Milliseconds after opening, in delivery order.
+        events: Vec<(u32, StreamEvent)>,
         /// Where.
         span: Span,
     },
@@ -302,6 +419,14 @@ pub enum Step {
         /// Where.
         span: Span,
     },
+    /// Fail the next admitted `exact:secrets` operation on a declared name without changing
+    /// its value.
+    FailSecret {
+        /// The declared secret name.
+        name: String,
+        /// Where.
+        span: Span,
+    },
     /// Keep a mutation's replies pending until `release send`.
     DeferSend {
         /// The mutation name in the app.
@@ -313,6 +438,67 @@ pub enum Step {
     ReleaseSend {
         /// The mutation name in the app.
         slot: String,
+        /// Where.
+        span: Span,
+    },
+    /// `emit "testId" event with JSON`: the native view sends one of its declared events.
+    /// `defer emit … as name` keeps the event for the mount that exists at this step.
+    Emit {
+        /// The view, by `testId`.
+        target: String,
+        /// The event its module declares.
+        event: String,
+        /// The payload as JSON text. None for an event without one.
+        payload: Option<String>,
+        /// The name `release emit` takes. None sends the event now.
+        held: Option<String>,
+        /// `expect refusal`: the event must be refused or dropped.
+        refused: bool,
+        /// Where.
+        span: Span,
+    },
+    /// `release emit name`: the mount of the `defer emit` sends its event.
+    ReleaseEmit {
+        /// The name in the `defer emit`.
+        name: String,
+        /// `expect refusal`: the event must be refused or dropped.
+        refused: bool,
+        /// Where.
+        span: Span,
+    },
+    /// Keep replies to matching requests pending until `release fetch`.
+    DeferFetch {
+        /// Prefix of the released request URL.
+        prefix: String,
+        /// Optional method restriction.
+        method: Option<String>,
+        /// Where.
+        span: Span,
+    },
+    /// Land the live replies that the same selector deferred, in readiness order.
+    ReleaseFetch {
+        /// The prefix of the `defer fetch`.
+        prefix: String,
+        /// The method of the `defer fetch`.
+        method: Option<String>,
+        /// How many of the oldest replies land while the deferral stays; `None` ends it.
+        times: Option<u32>,
+        /// Where.
+        span: Span,
+    },
+    /// Keep replies to calls of an app source or package operation pending until `release call`.
+    DeferCall {
+        /// The declared name.
+        source: String,
+        /// Where.
+        span: Span,
+    },
+    /// Land the live replies that `defer call` holds under this name, in readiness order.
+    ReleaseCall {
+        /// The declared name.
+        source: String,
+        /// How many of the oldest replies land while the deferral stays; `None` ends it.
+        times: Option<u32>,
         /// Where.
         span: Span,
     },
@@ -332,7 +518,7 @@ pub enum Step {
         path: String,
         /// The body, as JSON text.
         body: Option<String>,
-        /// Whose bearer token it carries.
+        /// Whose cookies and bearer token it carries.
         persona: Option<String>,
         /// `expect 409` (LLP 1116.010 D3): the refusal's status; `None`: any 2xx.
         status: Option<u16>,
@@ -527,10 +713,19 @@ pub enum Step {
         /// Where.
         span: Span,
     },
-    /// A comparison between measurements of presented boxes in viewport points (LLP 1012).
-    ExpectLayout {
+    /// `remember layout "testId" as NAME`: keep the node's box for the rest of the test.
+    RememberLayout {
         /// The node, by `testId`.
         target: String,
+        /// The name that later checks give in place of a testId.
+        name: String,
+        /// Where.
+        span: Span,
+    },
+    /// A comparison between measurements of presented boxes in viewport points (LLP 1012).
+    ExpectLayout {
+        /// The box to measure.
+        target: LayoutBox,
         /// The measurement to read from the box.
         dimension: String,
         /// `Equal`, `AtLeast` or `AtMost`.
@@ -788,8 +983,14 @@ impl Step {
             } => Some(format!(
                 "fail call {} as {} times {times}",
                 quote(source),
-                kind.word()
+                match kind {
+                    CallFailure::Kind(kind) => kind.word().to_owned(),
+                    CallFailure::Error(code) => format!("error {}", quote(code)),
+                }
             )),
+            Self::FailSecret { name, .. } => {
+                Some(format!("fail secret {} as unavailable", quote(name)))
+            }
             _ => None,
         }
     }

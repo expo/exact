@@ -1,6 +1,13 @@
 component App:
   state rows = range(20)
   state expanded = false
+  state keys = 0
+  state hovered = ""
+  action point(name: string, inside: bool):
+    hovered = inside ? name : ""
+  action navigate(key: string):
+    if key == "ArrowDown":
+      keys = keys + 1
   action toggle:
     let next = !expanded
     expanded = next
@@ -22,10 +29,10 @@ component App:
         text "Panel"
       button popovertarget="panel" align-self="flex-start" width=80 testId="ordinary":
         text "Details"
-      column id="panel" popover="auto" width=240 height=(expanded ? 180 : 100) testId="panel":
-        button appearance="none" press=toggle testId="resize":
+      column id="panel" keydown=navigate popover="auto" width=240 height=(expanded ? 180 : 100) testId="panel":
+        button appearance="none" press=toggle testId="resize" margin-top=(expanded ? 40 : 0) hover=point("resize") background-color=(hovered == "resize" ? "light-dark(#c1dcff, #195994)" : "transparent"):
           text (expanded ? "Less" : "More")
-        button appearance="none" press=zoom testId="zoom":
+        button appearance="none" press=zoom testId="zoom" hover=point("zoom") background-color=(hovered == "zoom" ? "light-dark(#c1dcff, #195994)" : "transparent"):
           text "Zoom in"
         button press=closing commandfor="panel" command="hide-popover" testId="close":
           text "Close"
@@ -33,6 +40,8 @@ component App:
           text "Dismiss"
         button press=reopen testId="reopen":
           text "Reopen"
+      text keys testId="keys"
+      text hovered testId="hovered"
       list virtualized=true listStyle="none" width=200 height=100 estimated-item-height=40:
         for i in rows key=i:
           row height=40:

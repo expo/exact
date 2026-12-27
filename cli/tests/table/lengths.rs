@@ -4,18 +4,23 @@ use super::{finding, finding_sites, run};
 fn native_checks_locate_unlinked_box_calculations_and_accept_the_repair() {
     for (property, expression, repair, hint) in [
         ("width", "min(${n}px, 0)", "min(${n}px, 0px)", "0px"),
-        ("left", "calc(${a}% - ${n}px)", "calc(50% - ${n}px)", "one"),
+        (
+            "left",
+            "calc(${a}% - ${n}px)",
+            "calc(50% - ${n}px)",
+            "one live number",
+        ),
         (
             "top",
             "calc(50% - ${n == 2}px)",
             "calc(50% - ${n}px)",
-            "numeric",
+            "calc(50% - ${gap}px)",
         ),
         (
             "height",
             "calc(${a}% - ${(n == 2 ? 8 : 10)}px)",
             "calc(50% - ${(n == 2 ? 8 : 10)}px)",
-            "one",
+            "one live number",
         ),
         ("max-height", "max(1rem, ${n}em)", "max(1rem, ${n}px)", "px"),
     ] {
@@ -32,7 +37,11 @@ fn native_checks_locate_unlinked_box_calculations_and_accept_the_repair() {
             assert!(problem
                 .message
                 .contains(expression.split_once('(').unwrap().0));
-            assert!(problem.expected.as_deref().unwrap().contains(hint));
+            let repair_hint = problem.expected.as_deref().unwrap();
+            assert!(
+                repair_hint.contains(hint),
+                "{host} {property}={expression} expected {hint:?}, got {repair_hint:?}"
+            );
             let fixed = check(&source.replace(expression, repair));
             assert_eq!(fixed.exit_code, 0, "{:?}", fixed.findings);
         }
@@ -227,5 +236,111 @@ fn native_checks_locate_one_length_error_per_authored_property() {
             [(7, "padding"), (8, "width"), (10, "width"), (10, "height")],
             "{command}"
         );
+    }
+}
+
+#[test]
+fn writing_mode_requires_a_vertical_text_presenter() {
+    let source = r#"style Vertical:
+  writing-mode="vertical-rl"
+style Plain:
+  font-size=20
+component App:
+  state book = true
+  view:
+    column:
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl"
+      text "Font size" writing-mode="horizontal-tb"
+      text "First" class=Vertical
+      text "Second" class=Vertical
+      text "Sample" class=(book ? Vertical : Plain)
+"#;
+    let files = [
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"name":"Preview","app":{"name":"Preview","id":"example.preview"}}"#,
+        ),
+    ];
+    let (web, _) = run("exact check web", &files);
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let sites: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|f| f.message.contains("writing-mode") && f.message.contains("horizontal"))
+            .map(|f| {
+                let uses: Vec<_> = f.related.iter().map(|r| r.range.line).collect();
+                (f.range.as_ref().unwrap().line, uses)
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [(2, vec![11, 12, 13]), (9, vec![]), (10, vec![])],
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn writing_mode_preview_names_the_property_and_repair() {
+    let source = b"component App:\n  view:\n    text \"A\" writing-mode=\"horizontal-tb\"\n";
+    let (out, _) = run("exact check --strict", &[("app.contract", source)]);
+    let error = finding(&out, "style.writing_mode").unwrap();
+    assert!(error
+        .expected
+        .as_deref()
+        .unwrap()
+        .contains("Remove `writing-mode`"));
+}
+
+#[test]
+fn a_refused_text_fit_names_the_styles_that_cut_a_line_off() {
+    for (text, refused) in [
+        (r#""A""#, true),
+        (r#""A" line-clamp=2"#, true),
+        (r#""A" white-space="nowrap""#, false),
+        (r#""*A*" markup="markdown" white-space="nowrap""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    text {text} text-fit=\"shrink 90%\"\n");
+        let (out, _) = run(
+            "exact check --strict",
+            &[("app.contract", source.as_bytes())],
+        );
+        let error = finding(&out, "value.style.fit");
+        assert_eq!(error.is_some(), refused, "{text}");
+        if let Some(error) = error {
+            let repair = error.expected.as_deref().unwrap();
+            assert!(repair.contains(r#"text-overflow="ellipsis""#), "{repair}");
+        }
+    }
+}
+
+#[test]
+fn ios_and_macos_shrink_a_text_that_wraps_and_the_other_hosts_refuse_it() {
+    let source =
+        "component App:\n  view:\n    text \"A sentence\" line-clamp=2 text-fit=\"shrink 50%\"\n";
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        );
+        let repair = out
+            .findings
+            .iter()
+            .find(|finding| {
+                finding.message.contains("text-fit") || finding.message.contains("style.fit")
+            })
+            .map(|finding| format!("{} {:?}", finding.message, finding.expected));
+        assert_eq!(repair.is_none(), matches!(host, "ios" | "macos"), "{host}");
+        if let Some(repair) = repair {
+            assert!(
+                repair.contains("has a literal `white-space="),
+                "{host}: {repair}"
+            );
+        }
     }
 }

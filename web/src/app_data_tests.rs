@@ -3,15 +3,6 @@ use crate::diagnostic::Refused;
 use exact_engine_api::{Calls as _, Engine as _, Reply};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
-struct Mono;
-impl exact_engine_api::StyledPlatform for Mono {
-    fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {
-        let len: usize = r.runs.iter().map(|run| run.text.len()).sum();
-        let size = r.runs[0].style.font_size;
-        exact_engine_api::Metrics::new(len as f32 * size / 2., size, size * 0.8)
-    }
-}
-
 const SCRIPT: &[u8] = include_bytes!("../../apps/web-fixture/data/app.ts");
 
 #[derive(Clone, Default)]
@@ -43,17 +34,8 @@ fn open(plan: exact_plan::Plan, mut data: Count, url: &str) -> exact_core_engine
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
         | exact_core_plan::tabs(&plan)
         | exact_core_plan::IMAGES;
-    let mut engine = exact_core_engine::CoreEngine::selected(
-        plan,
-        1,
-        exact_core_engine::HostInputs {
-            viewport: exact_engine_api::DEFAULT_VIEWPORT,
-            platform: Box::new(Mono),
-            column,
-        },
-        links,
-    )
-    .unwrap();
+    let mut engine =
+        exact_core_engine::CoreEngine::selected(plan, 1, crate::tests::host(), links).unwrap();
     engine.open(url).unwrap();
     let mut store = exact_data_seam::Store::new(data.grants(), []);
     for call in engine.take_calls() {
@@ -118,6 +100,47 @@ fn opposite_baked_guards_resolve_in_cold_route_evaluation() {
             let actual = crate::regions::evaluate(&plan, &runner, plan.region(id).subject);
             assert_eq!(actual, Ok(Value::Bool(arm == 0)), "{route}, region {id:?}");
         }
+    }
+}
+
+#[test]
+fn a_guard_keeps_its_source_when_a_fixed_answer_leaves() {
+    for (condition, before, after) in [
+        (
+            r#"build.version == "1" && session.signedIn"#,
+            &[0, 1][..],
+            &[0][..],
+        ),
+        (r#"build.version == "1""#, &[0], &[]),
+    ] {
+        let source = format!(
+            r#"type Build = {{ version: string }}
+type Session = {{ signedIn: bool }}
+source load() -> Session:
+  url "https://session.example/now"
+routes nav:
+  home "/"
+    when {condition} else redirect login
+  login "/login"
+component App:
+  resource build = exactDelivery() as shape Build
+  resource session = load() as shape Session else empty()
+  view:
+    text `${{top(nav).name}} ${{build.version}} ${{session.signedIn}}`
+"#
+        );
+        let mut builder = PlanBuilder::from_plan(contract::compile(&source).unwrap());
+        let answer = Value::record(vec![Value::from("1")]);
+        builder.set_resource_initial(exact_plan::ResourcesId(0), &answer);
+        builder.set_resource_initial_args(exact_plan::ResourcesId(0), &[]);
+        let guard = |plan: &exact_plan::Plan| plan.route_guard_resources(&plan.route_guards[0]);
+        assert_eq!(guard(builder.plan()), before);
+        let reads = resource_steps(builder.plan()).unwrap();
+        let folded = fold(builder, &reads, &[true, false]).unwrap();
+        assert_eq!(folded.resources.len(), 1);
+        assert_eq!(guard(&folded), after);
+        let waits = crate::resource::sources::guards_wait(&crate::plan::Plan::new(&folded));
+        assert_eq!(waits, !after.is_empty());
     }
 }
 
@@ -296,7 +319,8 @@ fn stream_and_pages(
     let entry = app.path().join("app.contract");
     std::fs::write(&entry, STREAM_AND_PAGES).unwrap();
     let (compiled, map) = contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
-    let replies = crate::live_replies::Replies::read(&manifest, &Plan::new(&compiled), &map)?;
+    let replies =
+        crate::live_replies::Replies::read(&manifest, &Plan::new(&compiled), &map, false)?;
     Ok((compiled, replies))
 }
 
@@ -318,8 +342,10 @@ fn rust_bake_keeps_the_event_reader_off_the_adjacent_page_chain() {
     plan.facts.replies = replies;
     assert_eq!(plan.str(plan.resources[0].name), "event");
     assert!(plan.pagination(exact_plan::ResourcesId(1)).is_some());
+    let callbacks =
+        crate::live_replies::stream_callbacks(&plan, &mut crate::census::Census::default());
     let mut js = String::new();
-    crate::live_replies::emit(&plan, &mut crate::census::Census::default(), &mut js);
+    crate::live_replies::emit(&plan, false, &callbacks, false, &mut js);
     assert!(
         js.starts_with("const eventStreams={0:"),
         "{}",
@@ -338,9 +364,8 @@ component App:
   resource title = localTitle() as shape string
   resource feed = catalog(cursor)
     pages cursor: string
-    next page => page.token
+    next page => pending(title) || failed(title) ? none : page.token
     limit 3
-    when !pending(title) && !failed(title)
   action advance:
     more feed
   view:
@@ -358,15 +383,17 @@ component App:
     let page = folded.pagination(exact_plan::ResourcesId(0)).unwrap();
     assert_eq!(page.max_pages, 3);
     // Both title status reads fold to the same constant.
-    let mut key = instructions(folded.code(page.query_key_expr));
+    let mut key = exact_plan::bytecode::instructions(folded.code(page.query_key_expr));
     assert_eq!(key.next().unwrap().unwrap().op, Opcode::LoadDerive);
     assert_eq!(key.next().unwrap().unwrap().op, Opcode::List);
 
     let varying = source
-        .replace("    when !pending(title) && !failed(title)\n", "")
         .replace("localTitle()", "localTitle(hasMore(feed))")
         .replace("catalog(cursor)", "catalog(some(\"fixed\"))")
-        .replace("page => page.token", "page => some(\"next\")");
+        .replace(
+            "page => pending(title) || failed(title) ? none : page.token",
+            "page => some(\"next\")",
+        );
     let compiled = contract::compile(&varying).unwrap();
     let refusal = rust_plan::Entry::new(&compiled).err().unwrap();
     assert_eq!(refusal.id, "web.rust-bake-carrier");

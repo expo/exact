@@ -46,19 +46,11 @@ fn run_bun(script: &str) {
     );
 }
 
+#[path = "../sdui/src/node.rs"]
+mod node;
+
 fn run_node_esm(script: &str) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let out = Command::new("node")
-        .args(["--input-type=module", "-e", script])
-        .current_dir(&root)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "node failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    node::run_at(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), script);
 }
 
 #[test]
@@ -69,9 +61,9 @@ import path from "node:path";
 
 const dir = fs.mkdtempSync("/tmp/exact-p2-sh-");
 try {
-  const src = fs.readFileSync("./web/src/sdui/surface-host.mjs", "utf8")
-    .replace('"exact-sdui/host-core"', JSON.stringify(path.resolve("./web/src/sdui/host-core.mjs")))
-    .replace('"exact-sdui/cell-graph"', JSON.stringify(path.resolve("./web/src/sdui/cell-graph.mjs")))
+  const src = fs.readFileSync("./web/sdui/src/surface-host.mjs", "utf8")
+    .replace('"exact-sdui/host-core"', JSON.stringify(path.resolve("./web/sdui/src/host-core.mjs")))
+    .replace('"exact-sdui/cell-graph"', JSON.stringify(path.resolve("./web/sdui/src/cell-graph.mjs")))
     .replace('"exact-sdui/chart"', JSON.stringify(path.resolve("./web/src/sdui/chart.mjs")));
   const modPath = path.join(dir, "surface-host.mjs");
   fs.writeFileSync(modPath, src);
@@ -183,7 +175,7 @@ try {
 #[test]
 fn p2_sdui_exact_stream_replays_slot_cold_log_to_descendant_island() {
     let script = r#"
-import { startStream } from "./web/src/sdui/exact-stream.mjs";
+import { startStream } from "./web/sdui/src/exact-stream.mjs";
 
 const templates = [];
 const slots = new Map();
@@ -261,8 +253,8 @@ if (mounted[0].log.length !== 2 || mounted[0].log[0][1] !== "hello-early" || mou
 #[test]
 fn p2_sdui_ime_compositionend_large_number_format_and_decode_frame_parity() {
     let script = r#"
-import { decodeFrame, patchWidgetDom, MAGIC_X3RS, MAGIC_X3WD } from "./web/src/sdui/host-core.mjs";
-import { WidgetCellGraph, formatNumber } from "./web/src/sdui/cell-graph.mjs";
+import { decodeFrame, patchWidgetDom, MAGIC_X3RS, MAGIC_X3WD } from "./web/sdui/src/host-core.mjs";
+import { WidgetCellGraph, formatNumber } from "./web/sdui/src/cell-graph.mjs";
 
 // 1. IME compositionend commits composed text so subsequent re-render keeps it.
 function makeEl(tag) {
@@ -458,7 +450,7 @@ component NotFound
     }
     let guard_start = js.find("const routeGuards=").expect("routeGuards emitted");
     let guard_end = js[guard_start..]
-        .find("function routeGuardEnforce()")
+        .find("function routeGuardEnforce(")
         .expect("routeGuardEnforce emitted");
     let enforce_rest = &js[guard_start + guard_end..];
     // Extract routeGuards + routeAdmit + routeGuardEnforce by matching braces of routeGuardEnforce.
@@ -616,10 +608,14 @@ const r = {
 };
 let inertActive = false;
 const events = [];
-const control = (act, closest = () => null) => ({
+const control = (act, inert = () => false) => ({
   connected: true,
   disabled: false,
-  closest,
+  // The replay asks for both states in one selector.
+  closest(sel) {
+    const states = { "[inert]": inert(), ":disabled:not(fieldset)": this.disabled };
+    return sel.split(",").some(part => states[part]) ? {} : null;
+  },
   _press: true,
   _door() { throw new Error("Calling the action directly skips the browser's button command"); },
   click() { if (held === 0) act(); },
@@ -632,10 +628,7 @@ const btnA = control(() => {
   btnD.connected = false;
 });
 const btnB = control(() => events.push("B-LEAKED"));
-const btnC = control(
-  () => events.push("C-LEAKED"),
-  (sel) => (sel === "[inert]" && inertActive ? {} : null),
-);
+const btnC = control(() => events.push("C-LEAKED"), () => inertActive);
 const btnD = control(() => events.push("D-LEAKED"));
 const field = (type, value, checked, model) => ({
   type, value, checked, model,
@@ -933,7 +926,7 @@ function makeAuth({ turnResult = "Accepted", seed = [] } = {}) {
     async () => { fetchCount++; return { ok: true, json: async () => ({ state: "signed-out", subject: "", error: "" }) }; },
     MockBC,
     () => {},
-    { randomUUID: () => "tab-self", subtle: { digest: async () => new ArrayBuffer(32) } },
+    { subtle: { digest: async () => new ArrayBuffer(32) } },
     setTimer,
     clearTimer,
   );
@@ -1009,7 +1002,7 @@ const yielded = async (seed) => {
 if (await yielded([]) !== "1,0,true,error") throw new Error("a refused fence kept its lock or its requests: " + await yielded([]));
 for (const seed of [
   ["if(result!=='CommitRefused')return result;", "return result;"],
-  ["    accountFenceTurn();\n    accountRelease();", "    if(accountFenceTurn()==='Accepted')accountRelease();"],
+  ["accountFenceTurn();\naccountRelease();", "if(accountFenceTurn()==='Accepted')accountRelease();"],
 ]) {
   if (await yielded(seed) === "1,0,true,error") throw new Error("seed not refused: " + seed[0]);
 }
@@ -1320,7 +1313,7 @@ component Far:
     for own in [
         "node.scrollTo({top:offset,",
         "node.scrollTo({left,top,",
-        "n.scrollTo({top,",
+        "n.scrollTo({top:",
         "(port===node?node:{scrollTo:__noop}).scrollTo(",
         "__noop(left,top)",
     ] {

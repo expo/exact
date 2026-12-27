@@ -19,6 +19,9 @@ struct InjectCache<'a> {
     /// their `slot` fills are checked directly in the caller's scope without exponential
     /// re-traversal of multi-yield `slot` wrappers.
     unexpanded: &'a std::collections::BTreeSet<String>,
+    /// With an unexpanded component, those that draw their children. Children passed to
+    /// another are drawn nowhere and need no provider.
+    drawing: std::collections::BTreeSet<&'a str>,
 }
 
 /// Incremental provider scope: O(1) lookup by name and O(1) signature hash,
@@ -101,6 +104,10 @@ impl<'a> InjectCache<'a> {
             scopes: HashMap::new(),
             checked: HashMap::new(),
             unexpanded,
+            drawing: match unexpanded.is_empty() {
+                true => Default::default(),
+                false => file.child_renderers(),
+            },
         }
     }
 
@@ -377,7 +384,14 @@ fn check_inject_use<'a>(
     let target_c = &file.components[target];
     let target_t = &types.components[target];
     for (j, inject) in target_c.injects.iter().enumerate() {
-        let Some(provider) = provides.get(&inject.name) else {
+        let want = &target_t.props[target_c.props.len() + j];
+        let action = matches!(want, Ty::Action(_));
+        let provider = provides
+            .get(&inject.name)
+            .filter(|p| action || !file.is_preview_fallback(p.binding));
+        let Some(provider) = provider else {
+            // Defaults are checked once at their declarations. Expansion
+            // reports missing required providers across all paths to a use.
             continue;
         };
         let Provider {
@@ -386,8 +400,7 @@ fn check_inject_use<'a>(
             computed_action,
             ..
         } = provider;
-        let want = &target_t.props[target_c.props.len() + j];
-        if matches!(want, Ty::Action(_)) {
+        if action {
             super::uses::check_action_binding(
                 &binding.name,
                 &binding.expr,
@@ -419,7 +432,7 @@ fn check_inject_use<'a>(
     // directly in the caller's environment without exponentially re-walking
     // multi-yield `slot` wrappers (`LLP 1243.002` D4 / Wave 4).
     if cache.unexpanded.contains(name) {
-        if !children.is_empty() {
+        if !children.is_empty() && cache.drawing.contains(name) {
             check_inject_nodes(
                 children,
                 scope,
@@ -670,7 +683,7 @@ fn check_inject_let<'a>(
     next_site_depth: usize,
     cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
-    let ty = infer(value, scope, &types.shapes).unwrap_or(Ty::Unknown);
+    let ty = scope.probe(value, &types.shapes).unwrap_or(Ty::Unknown);
     let mut inner = scope.clone();
     inner.push(vec![(name.to_owned(), Ref::Local(0), ty)]);
     check_inject_nodes(

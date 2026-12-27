@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "paste_tests.rs"]
+mod paste;
+
 fn emit(growing_textarea: bool, markdown: bool) -> String {
     let mut hooks = String::new();
     SwiftHooks {
@@ -26,6 +29,32 @@ fn only_a_textarea_with_a_dismissal_mode_selects_the_adapter() {
         ))
         .unwrap();
         assert_eq!(crate::selection::textarea_dismissal(&plan), selected);
+    }
+}
+
+#[test]
+fn only_a_scroller_that_can_drag_the_keyboard_selects_its_follower() {
+    for (attr, selected) in [
+        ("", false),
+        (r#"keyboardDismissMode="none""#, false),
+        (r#"keyboardDismissMode="on-drag""#, false),
+        (r#"keyboardDismissMode="on-drag-with-accessory""#, false),
+        (r#"keyboardDismissMode="interactive""#, true),
+        (r#"keyboardDismissMode="interactive-with-accessory""#, true),
+        ("keyboardDismissMode=mode", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state mode = "on-drag"
+  view:
+    column:
+      list {attr}:
+        text "Row"
+      input aria-label="Message"
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::keyboard_drag(&plan), selected, "{attr}");
     }
 }
 
@@ -67,7 +96,7 @@ fn markdown_menu_links_only_for_source_editors() {
         assert!(markdown_source(&plan, textarea, true));
         assert!(!markdown_source(&plan, false, true));
         let (mut sources, mut header) = (Vec::new(), String::new());
-        link_markdown(selected, &mut sources, &mut header);
+        link_markdown(selected, false, &mut sources, &mut header);
         for (growing, base) in [(false, "SceneTextArea"), (true, "GrowingTextArea")] {
             let hooks = emit(growing, selected);
             assert_eq!(hooks.contains("MarkdownTextArea.self"), expected);
@@ -83,6 +112,86 @@ fn markdown_menu_links_only_for_source_editors() {
             );
         }
         assert_eq!(header.contains("exact_mac_markdown("), expected);
+        assert!(!sources.iter().any(|p| p.ends_with("BlockMove.swift")));
+    }
+}
+
+#[test]
+fn block_moves_link_only_for_an_action_that_names_one() {
+    let source = |command: &str, handles: &str| {
+        let plan = contract::compile(&format!(
+            "component App\n  state body = \"moveBlock\"\n  action apply\n    {command}\n  view\n    column\n      textarea id=\"note\" markup=\"markdown\" bind=body aria-label=\"Body\"{handles}\n      button \"Apply\" press=apply\n"
+        ))
+        .unwrap();
+        let (mut sources, mut header) = (Vec::new(), String::new());
+        let moves = crate::selection::block_moves(&plan);
+        link_markdown(true, moves, &mut sources, &mut header);
+        sources
+    };
+    for (command, expected) in [
+        (r#"format("note", "bold")"#, false),
+        (r#"setRangeText("note", "moveBlockUp")"#, false),
+        (r#"format("note", "moveBlockUp")"#, true),
+        (r#"format("note", "moveBlockDown")"#, true),
+    ] {
+        let sources = source(command, "");
+        let handled = source(command, " -exact-block-handles=true");
+        assert_eq!(source(command, " -exact-block-handles=false"), sources);
+        for file in [
+            "apple/selection/BlockMove.swift",
+            "apple/swift/BlockMoves.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(file)),
+                expected,
+                "{command}"
+            );
+            assert!(handled.iter().any(|p| p.ends_with(file)), "{command}");
+        }
+        // The scene has this member only for a plan that sets `maxlength`.
+        for path in handled {
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(!text.contains("max_length_plus_one"), "{path:?}");
+        }
+    }
+}
+
+#[test]
+fn only_a_focus_listener_links_the_accessibility_observer() {
+    for listens in [false, true] {
+        let binding = if listens {
+            "accessibilityfocuschange=hold"
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state active = false
+  action hold(within: bool):
+    active = within
+  view:
+    column {binding}:
+      text (active ? "Reading" : "Ready")
+"#
+        ))
+        .unwrap();
+        crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
+        assert_eq!(crate::selection::native_hints(&plan), listens);
+        let hooks = SwiftHooks {
+            accessibility: crate::selection::accessibility(&plan),
+            ..Default::default()
+        };
+        let out = tempfile::tempdir().unwrap();
+        let mut sources = Vec::new();
+        hooks
+            .attach_accessibility(out.path(), &plan, (false, false), &mut sources)
+            .unwrap();
+        crate::build::captured_inputs::add_event_sources(&mut sources, &plan, false, false, false);
+        for name in ["AccessFocus.swift", "NativeInput.swift"] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(name)), listens, "{name}");
+        }
+        let inputs = crate::build::CapturedInputs::for_plan(&plan, false, false, false, false);
+        assert_eq!(inputs.is_some_and(|i| i.shown), listens);
     }
 }
 
@@ -100,7 +209,15 @@ fn a_control_description_links_just_the_hint_reader() {
         hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
-        source.contains(".accessibilityHint =")
+        let names = source.contains("applyAccessAdvice(");
+        let options = [
+            "-exact-input-labels",
+            "-exact-accessibility-value",
+            "-exact-accessibility-activation-point",
+        ];
+        let used = options.iter().any(|option| element.contains(option));
+        assert_eq!(names, reloadable || used);
+        names || source.contains(".accessibilityHint =")
     };
     let toggle = r#"input type="checkbox" switch aria-label="Daily reminder""#;
     assert!(reader(
@@ -114,6 +231,18 @@ fn a_control_description_links_just_the_hint_reader() {
     ));
     assert!(reader(r#"button "Favorites""#, true));
     assert!(!reader(r#"button "Favorites""#, false));
+    assert!(reader(
+        r#"button "Favorites" -exact-accessibility-value="Three""#,
+        false
+    ));
+    assert!(reader(
+        r#"button "Favorites" -exact-input-labels=["Starred"]"#,
+        false
+    ));
+    assert!(reader(
+        r#"button "Favorites" -exact-accessibility-activation-point="80% 50%""#,
+        false
+    ));
     assert!(!reader(r#"button "Favorites" title="Favorites""#, false));
 }
 
@@ -140,5 +269,114 @@ fn hint_hooks_require_both_descriptions_and_the_corresponding_host() {
                 "{name} at {mask}"
             );
         }
+    }
+}
+
+#[test]
+fn a_label_alone_selects_the_native_form_table() {
+    for field in ["input", "textarea"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    label:\n      text \"Name\"\n      {field}\n"
+        ))
+        .unwrap();
+        assert!(crate::selection::control_label(&plan));
+        assert!(crate::selection::native_hints(&plan), "{field}");
+    }
+}
+
+#[test]
+fn grouped_labels_choose_switches_and_accept_time_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let compile = |setting: &str| {
+        let source = format!("component App:\n  view:\n    list listStyle=\"grouped\":\n      section:\n        {setting}\n");
+        std::fs::write(&entry, source).unwrap();
+        contract::compile_path_ported_for_target(&entry, "ios")
+    };
+    for setting in [
+        "label:\n          text \"Reminder\"\n          input type=\"checkbox\" role=\"checkbox\"",
+        "row:\n          label:\n            text \"Reminder\"\n            input type=\"checkbox\"",
+    ] {
+        let contract::PortCompiled::Ordinary(plan, _) = compile(setting).unwrap() else {
+            unreachable!()
+        };
+        assert!(
+            crate::selection::switch_control(&plan, false, false),
+            "{setting}"
+        );
+    }
+    compile("label:\n          text \"Time\"\n          input type=\"time\"").unwrap();
+}
+
+#[test]
+fn a_selection_action_selects_no_other_menu() {
+    for (menu, action, command) in [
+        ("none", false, false),
+        ("status", false, false),
+        ("selection", true, false),
+        ("selection only", true, false),
+        ("app", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  state n = 0\n  action act\n    n = 1\n  view\n    column\n      input id=\"word\" aria-label=\"Word\"\n      button \"Act\" aria-controls=\"word\" -exact-menu=\"{menu}\" press=act\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::selection_actions(&plan), action, "{menu}");
+        assert_eq!(crate::selection::menu_commands(&plan), command, "{menu}");
+    }
+}
+
+#[test]
+fn writing_suggestions_link_only_where_a_field_sets_them() {
+    for (attribute, linked) in [
+        ("spellcheck=false", false),
+        ("writingsuggestions=false", true),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    textarea aria-label=\"Answer\" {attribute}\n");
+        let plan = contract::compile(&source).unwrap();
+        let writing_suggestions = crate::selection::writing_suggestions(&plan);
+        assert_eq!(writing_suggestions, linked, "{attribute}");
+        assert!(crate::selection::native_hints(&plan), "{attribute}");
+        let mut links = String::new();
+        let hooks = SwiftHooks {
+            field: true,
+            native_hints: true,
+            writing_suggestions,
+            ..Default::default()
+        };
+        hooks.emit(&mut links);
+        let call = "applyWritingSuggestions(";
+        assert_eq!(links.contains(call), linked, "{attribute}");
+    }
+}
+
+#[test]
+fn smart_typing_links_only_for_quotes_and_dashes() {
+    for (attribute, linked) in [
+        ("", false),
+        ("-exact-text-replacement=false", false),
+        ("-exact-smart-quotes=curly", true),
+        ("-exact-smart-dashes=false", true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state curly = false
+  view:
+    textarea aria-label="Draft" {attribute}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let smart_typing = crate::selection::smart_typing(&plan);
+        assert_eq!(smart_typing, linked, "{attribute}");
+        let mut links = String::new();
+        let hooks = SwiftHooks {
+            field: true,
+            native_hints: true,
+            smart_typing,
+            ..Default::default()
+        };
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("applySmartTyping("), linked, "{attribute}");
     }
 }

@@ -27,6 +27,7 @@ mod colours;
 pub mod cst;
 mod cst_build;
 mod dependencies;
+pub mod flex;
 pub mod fmt;
 pub mod fmt_slate;
 pub mod grammar_table;
@@ -34,6 +35,7 @@ pub mod idioms;
 pub mod inline;
 pub mod lex_raw;
 pub mod lexer;
+pub mod media;
 pub mod members;
 mod midi;
 pub mod migrate;
@@ -43,6 +45,7 @@ mod notfound;
 pub mod params;
 pub mod parser;
 mod part;
+mod platform_arms;
 pub mod scope;
 pub mod sequence;
 mod share;
@@ -68,16 +71,25 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
-pub use normalize_vnext::{normalize_merged, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_SHORTHANDS};
+pub use normalize_vnext::sizing::{check_style_name, sized_components};
+pub use normalize_vnext::{
+    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, BOUND_DIALOG_VALUE,
+    COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
+};
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     parse_source_partial_raw, same_launch, Partial, SyntaxError,
 };
+pub use platform_arms::{
+    compares_platform, platform_closes, platform_view, select_platform, select_platform_files,
+};
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
-pub use test_steps::{CallFailure, FetchFailure};
+pub use test_steps::{
+    CallFailure, CallFailureKind, FetchFailure, SecretValue, StreamEvent, LAYOUT_MEASURES,
+};
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 
 /// A token range in one source file. Lines and byte columns are 1-based.
@@ -186,8 +198,15 @@ pub const HOST_COMMANDS: &[&str] = &[
     "format",
     // @ref LLP 1077 D14 — `haptic("success" | "warning" | "error" | …)`.
     "haptic",
+    // `motion(transition="none")`: the update that this action makes shows its new
+    // values without playing a transition.
+    "motion",
     "openURL",
     "openWindow",
+    // `showPane("library")`, `hidePane("library")`: the list of a declared
+    // split, as its `minPane` and `maxPane` name it.
+    "showPane",
+    "hidePane",
     "load",
     // The browser reports entry and exit on the requested element through
     // `fullscreenchange`, including when the user leaves with Escape.
@@ -215,12 +234,16 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
+    "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:
     // a picture of the frame's guest into an `app:/` file, answered by `capture=`.
     "captureScreenshot",
     // @ref LLP 1020.002 D11 — `<webview>.openDevTools()`: the platform's inspector for the
     // frame's guest, in a window of its own.
     "openDevTools",
+    // `openFind(id)`: the system's Find bar over the frame's document (LLP 1253.002 D7).
+    "openFind",
     "relaunch",
     "removeAllRanges",
     "selectText",
@@ -306,7 +329,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // as `BrowserWindow.hide`. The Mac's; a host or an app that cannot keep running refuses
     // it.
     "hideWindow",
-    // @ref LLP 1096 D2, D14 — `playSound(src, at=, gain=, group=, playbackRate=, pan=)`,
+    // @ref LLP 1096 D2, D14 — `playSound(src, at=, gain=, group=, playbackRate=, pan=, loop=)`,
     // `playSounds(hits)`, `stopSounds(group=)` and `setSounds(group=, gain=,
     // playbackRate=, pan=, ramp=)`: the runner keeps the voice table, so
     // every host skips them as the runner's own.
@@ -320,6 +343,16 @@ pub const HOST_COMMANDS: &[&str] = &[
     "requestMIDIAccess",
     "sendMIDI",
 ];
+
+/// `name`, `name2`, `name3`, … without the names that are `taken`.
+pub fn free_names<'a>(
+    name: &'a str,
+    taken: impl Fn(&str) -> bool + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    std::iter::once(name.to_owned())
+        .chain((2..).map(move |i| format!("{name}{i}")))
+        .filter(move |name| !taken(name))
+}
 
 /// A written type as the author writes it: `Item[]`, `option<number>`.
 impl std::fmt::Display for TypeExpr {
@@ -358,14 +391,45 @@ impl std::fmt::Display for TypeExpr {
 }
 
 /// The event a handler's payload and record are typed by, on a node whose
-/// [`ast::payload_control`] is `control`: a text field's `selectionchange` is
-/// its `beforeinput`'s (an `InputEvent`), and an iframe's `navigate` is
-/// `framenavigate`, a `FrameNavigation` with no location (LLP 1020.002 D2).
+/// [`ast::payload_control`] is `control`: a text field's `selectionchange` and
+/// the `press` of a button in a field's selection menu can carry a `TextRange`,
+/// and an iframe's `navigate` is `framenavigate`, a `FrameNavigation` with no
+/// location (LLP 1020.002 D2). An image's `load` is `imageload`, which carries an
+/// `ImageLoadEvent`.
 /// Every other event is itself.
 pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
-        "selectionchange" if ast::edits_text(control) => "beforeinput",
-        "navigate" if control == Some("iframe") => "framenavigate",
+        "selectionchange" if ast::edits_text(control) => "fieldselection",
+        "press" if control == Some("selection") => "selectionpress",
+        "navigate" if matches!(control, Some("iframe" | "iframe origins")) => "framenavigate",
+        "message" if control == Some("iframe origins") => "framemessage",
+        "load" if control == Some("image") => "imageload",
         _ => event,
     }
+}
+
+/// The action of the handler `name=value`, and the condition that turns it on and off.
+///
+/// `pan=(drawing ? none : move)` is `move` with [`HandlerSwitch`]. Every other handler is its
+/// own value (LLP 1215.003 D1).
+pub fn switched_handler<'a>(name: &str, value: &'a Expr) -> (&'a Expr, Option<HandlerSwitch<'a>>) {
+    let ("pan", Expr::Ternary(condition, yes, no, _)) = (name, value) else {
+        return (value, None);
+    };
+    let (action, off) = match (&**yes, &**no) {
+        (Expr::None(_), Expr::None(_)) => return (value, None),
+        (Expr::None(_), action) => (action, true),
+        (action, Expr::None(_)) => (action, false),
+        _ => return (value, None),
+    };
+    (action, Some(HandlerSwitch { condition, off }))
+}
+
+/// What turns a handler on and off.
+#[derive(Clone, Copy)]
+pub struct HandlerSwitch<'a> {
+    /// The boolean that the author wrote.
+    pub condition: &'a Expr,
+    /// The value of `condition` that turns the handler off.
+    pub off: bool,
 }

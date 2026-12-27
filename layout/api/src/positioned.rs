@@ -121,25 +121,28 @@ impl BoxStyle {
     /// Block and flex can fill the space between opposing insets directly
     /// only when neither axis needs a content fit or an alignment offset.
     pub fn has_simple_absolute_sizing(&self) -> bool {
+        self.is_simple_absolute_but_for_alignment()
+            && [0, 1]
+                .into_iter()
+                .all(|axis| match abspos_self_alignment(self, axis) {
+                    GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal) => true,
+                    // Between two insets, a stretched box can overflow and move.
+                    GridAlignment::Standard(AlignSelf::Stretch) => {
+                        let [low, high] = [[3, 1], [0, 2]][axis];
+                        self.inset[low].is_auto() || self.inset[high].is_auto()
+                    }
+                    _ => false,
+                })
+    }
+
+    /// A ratio beside two given sizes still widens the box to its content (as in Chromium), but an
+    /// image has none.
+    pub fn is_simple_absolute_but_for_alignment(&self) -> bool {
         self.position == Position::Absolute
             && self.writing == Writing::default()
-            && self.aspect_ratio.is_none()
+            && (self.aspect_ratio.is_none() || self.leaf_sizing.is_replaced() && !self.uses_ratio())
             && self.block.is_none()
-            && !self.margin.contains(&LengthValue::Auto)
-            && [0, 1].into_iter().all(|axis| {
-                !self.uses_stretch(axis)
-                    && !self.uses_intrinsic_keyword(axis)
-                    && match abspos_self_alignment(self, axis) {
-                        GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal) => true,
-                        // Between two insets, a stretched box can overflow and move.
-                        GridAlignment::Standard(AlignSelf::Stretch) => {
-                            let [low, high] = [[3, 1], [0, 2]][axis];
-                            self.inset[low] == LengthValue::Auto
-                                || self.inset[high] == LengthValue::Auto
-                        }
-                        _ => false,
-                    }
-            })
+            && (0..2).all(|axis| !self.uses_stretch(axis) && !self.uses_intrinsic_keyword(axis))
     }
 
     /// Resolve insets against the cleared padding box. Subtract clearance
@@ -375,7 +378,7 @@ impl ConstraintSpace {
                 // Its inline limits can depend on the resolved block size.
                 continue;
             }
-            let aligned = style.size[axis] == LengthValue::Auto
+            let aligned = style.size[axis].is_auto()
                 && (a.auto == AutoSize::Stretch
                     || (a.auto == AutoSize::Normal && !replaced && ratio.is_none()));
             if replaced {
@@ -419,9 +422,8 @@ impl ConstraintSpace {
         let inline = if let Some(ratio) = ratio {
             self.positioned_ratio_fit(style, axes, ratio, block_fit, calc)?
         } else {
-            let shrink = style.size[0] == LengthValue::Auto
-                && !replaced
-                && axes[0].auto == AutoSize::FitContent;
+            let shrink =
+                style.size[0].is_auto() && !replaced && axes[0].auto == AutoSize::FitContent;
             if shrink && style.display.is_grid_like() {
                 self.auto_inline = AutoInline::FitContent;
             }
@@ -444,8 +446,8 @@ impl ConstraintSpace {
         block_fit: Option<BlockFit>,
         calc: &CalcTable,
     ) -> Result<Option<InlineFit>, UnitDiagnostic> {
-        let auto_inline = style.size[0] == LengthValue::Auto;
-        let auto_block = style.size[1] == LengthValue::Auto;
+        let auto_inline = style.size[0].is_auto();
+        let auto_block = style.size[1].is_auto();
         let fill = match inline.auto {
             AutoSize::Stretch => true,
             AutoSize::Normal if auto_block => block.auto != AutoSize::Stretch,

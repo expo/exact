@@ -1,7 +1,7 @@
 //! Captured Return and shown inputs address the published field and its live mount.
 use super::*;
 #[cfg(exact_native)]
-use exact_plan::{BindingKind, NodesId};
+use exact_plan::{BindingKind, NodesId, StrId};
 #[cfg(exact_native)]
 use exact_scene::{flag, NativeEvent, Text};
 
@@ -11,6 +11,13 @@ pub(super) fn focus_events(entering: bool) -> (EventKind, EventKind) {
     } else {
         (EventKind::Blur, EventKind::Focusout)
     }
+}
+
+/// The other element of a native focus event, as `node generation`.
+#[cfg(exact_native)]
+pub(super) fn focus_wire(value: &str) -> Option<(u32, u32)> {
+    let (node, generation) = value.split_once(' ').filter(|_| FOCUS_PAIRS)?;
+    Some((node.parse().ok()?, generation.parse().ok()?))
 }
 
 /// Classification of a shown press target against live session state for external `href` dispatch.
@@ -27,9 +34,22 @@ pub enum ExternalHrefOutcome {
 
 type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
 
+/// Whether the host names the other element of a focus move. A host that never does links no code for it.
+const FOCUS_PAIRS: bool = cfg!(any(
+    not(exact_core_product),
+    exact_host_appkit,
+    exact_focus_pairs
+));
+
+/// Whether an app can read `within`, which AppKit refuses.
+const FOCUS_WITHIN: bool = cfg!(any(not(exact_core_product), exact_focus_pairs));
+
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
     focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
+    /// The listeners around the element that VoiceOver reads, from the outermost.
+    #[cfg(all(exact_native, exact_access_focus))]
+    pub access_focus: Box<[exact_core::SlotId]>,
     #[cfg(exact_geometry_observers)]
     pub readings: input::observations::Readings,
     pub(super) epoch: reply_authority::ReplyEpoch,
@@ -38,6 +58,9 @@ pub(super) struct Receiver {
     pub dispatched: Verdict,
     #[cfg(all(exact_native, exact_canvas_pans))]
     pub pan: Option<(Target, exact_core::SlotId)>,
+    /// The node and generation of the scroller that a finger drags.
+    #[cfg(all(exact_native, exact_scroll_drags))]
+    pub scroll_drag: Option<(u32, u32)>,
     #[cfg(exact_native)]
     pub refused: Vec<u64>,
     #[cfg(all(test, debug_assertions, exact_native))]
@@ -56,10 +79,14 @@ impl Receiver {
             captured: false,
             #[cfg(exact_mac_focus)]
             focus_out: None,
+            #[cfg(all(exact_native, exact_access_focus))]
+            access_focus: Box::default(),
             #[cfg(exact_dispatch_receipt)]
             dispatched: Verdict::Idle,
             #[cfg(all(exact_native, exact_canvas_pans))]
             pan: None,
+            #[cfg(all(exact_native, exact_scroll_drags))]
+            scroll_drag: None,
             #[cfg(exact_native)]
             refused: Vec::new(),
             #[cfg(all(test, debug_assertions, exact_native))]
@@ -110,20 +137,48 @@ impl Receiver {
 }
 
 #[cfg(exact_native)]
+fn selectable<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
+    site: exact_core_plan::Site,
+) -> u32 {
+    let id = NodesId(site.declaration);
+    if !sites.selectable_paragraphs
+        || site.node_type != NodeType::Text as u8
+        || site.declaration == exact_core_plan::lists::VIEW
+        || !exact_core_plan::selectable_text::<SELECT>(
+            &sites.plan,
+            id,
+            exact_core_plan::AdmissionHost::CURRENT,
+        )
+    {
+        return 0;
+    }
+    let vetoes = cfg!(exact_host_appkit)
+        && exact_core_plan::PARAGRAPH_MENUS
+        && exact_core_plan::paragraph_menu_veto(&sites.plan, &sites.plan.node(id))
+            .expect("conditional context menu veto refused at admission");
+    1 + vetoes as u32
+}
+
+#[cfg(exact_native)]
 pub(super) fn text_record<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     site: exact_core_plan::Site,
     mut text: Text,
 ) -> Text {
-    if sites.selectable_paragraphs
-        && site.node_type == NodeType::Text as u8
-        && site.declaration != exact_core_plan::lists::VIEW
-    {
-        text.selectable =
-            exact_core_plan::selectable_text::<SELECT>(&sites.plan, NodesId(site.declaration))
-                as u32;
-    }
+    text.selectable = selectable(sites, site);
     text
+}
+
+/// Whether AppKit or Android reads the runs of this paragraph as one selectable text. Its record
+/// then tells the host so, although the paragraph has no text of its own.
+#[cfg(all(exact_native, any(exact_host_appkit, exact_android_canvas)))]
+pub(super) fn selects_runs<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
+    site: exact_core_plan::Site,
+) -> bool {
+    selectable(sites, site) != 0
+        && exact_core_plan::reads_runs(&sites.plan, NodesId(site.declaration))
 }
 
 #[cfg(exact_native)]
@@ -175,6 +230,8 @@ pub(super) fn native_flags<const SELECT: u32>(
         if exact_core_plan::suppress_focus_ring::<SELECT>(&sites.plan, &node) {
             flags |= flag::SUPPRESSFOCUSRING;
         }
+        #[cfg(any(exact_host_appkit, exact_key_routes))]
+        let mut release = false;
         // Emit `FIELDKEY`, `FIELDFOCUS`, and `FIELDBLUR` for any node declaring those handlers
         // (not only `EDITABLE` fields) so desktop/native hosts can dispatch shortcuts and
         // focus/blur on buttons, controls, and containers (`LLP 1258.001` D3).
@@ -187,18 +244,41 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Dragenter => preview[0] = 1,
                 EventKind::Dragover => preview[1] = 1,
                 EventKind::Dragleave => preview[2] = 1,
-                #[cfg(exact_host_appkit)]
+                #[cfg(any(exact_host_appkit, exact_context_events))]
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,
+                #[cfg(any(exact_host_appkit, exact_key_routes))]
+                EventKind::Keyup => release = true,
                 EventKind::Key => flags |= flag::FIELDKEY,
                 EventKind::Focus => flags |= flag::FIELDFOCUS,
                 EventKind::Blur => flags |= flag::FIELDBLUR,
                 _ => {}
             }
         }
+        // `KEYCAPTURE` alone marks an element that hears a release and no press.
+        #[cfg(any(exact_host_appkit, exact_key_routes))]
+        if release && flags & flag::FIELDKEY == 0 {
+            flags |= flag::KEYCAPTURE;
+        }
+        #[cfg(any(not(exact_core_product), exact_key_routes))]
+        if site.node_type == NodeType::Canvas as u8
+            && [EventKind::Key, EventKind::Keyup]
+                .into_iter()
+                .any(|event| exact_core_plan::handles(&sites.plan, &node, event))
+            && opens_keyboard(&row.properties)
+        {
+            flags |= flag::FIELDEDITABLE;
+        }
     }
     (flags, preview)
+}
+
+/// A focused canvas asks for the software keyboard with `inputmode="text"`.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_key_routes)))]
+fn opens_keyboard(props: &exact_core::scene_delta::Properties) -> bool {
+    crate::carried::owned_text(props, PropId::InputMode)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("text"))
 }
 
 #[cfg(exact_native)]
@@ -246,8 +326,6 @@ pub(super) fn field_flags(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> ShownInputs
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn shown_identity(&mut self) -> ShownIdentity {
         self.receiver.captured = true;
@@ -267,8 +345,6 @@ where
 }
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     // A disabled or covered native view still contributes to layout. Its
     // measurement belongs to this mount, independently of input eligibility.
@@ -282,10 +358,13 @@ where
         if request != 0 || value.len() > 64 {
             return Verdict::AppRefused;
         }
-        let Some((width, height)) = value
-            .split_once(',')
-            .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
-        else {
+        let mut numbers = value.split(',').map(|part| part.parse::<f32>().ok());
+        let (Some(Some(width)), Some(Some(height)), baseline @ (None | Some(Some(_))), None) = (
+            numbers.next(),
+            numbers.next(),
+            numbers.next(),
+            numbers.next(),
+        ) else {
             return Verdict::AppRefused;
         };
         let size = if width == 0. && height == 0. {
@@ -295,7 +374,7 @@ where
         } else {
             return Verdict::AppRefused;
         };
-        self.apply_native_size(target, size)
+        self.apply_native_size(target, size, baseline.flatten())
     }
 
     #[cfg(exact_native)]
@@ -303,6 +382,7 @@ where
         &mut self,
         target: Target,
         size: Option<(f32, f32)>,
+        baseline: Option<f32>,
     ) -> Verdict {
         let refused = &self.receiver.refused;
         let Some(id) = self.displayed(target, |scene, t| {
@@ -319,10 +399,14 @@ where
         if size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0. && h > 0.)) {
             return Verdict::AppRefused;
         }
+        // A baseline belongs to the size it was reported with.
+        if baseline.is_some_and(|b| !size.is_some_and(|(_, h)| (0. ..=h).contains(&b))) {
+            return Verdict::AppRefused;
+        }
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
-        if session.set_intrinsic_size(id, size).is_err() {
+        if session.set_native_measurement(id, size, baseline).is_err() {
             return Verdict::AppRefused;
         }
         self.view.status.changed(false);
@@ -330,7 +414,12 @@ where
     }
 
     /// Live node slot for native callback dispatch after target validation (or in legacy mode).
-    #[cfg(any(exact_native, feature = "typed-drag", feature = "form-controls"))]
+    #[cfg(any(
+        exact_native,
+        exact_engine_development,
+        feature = "typed-drag",
+        feature = "form-controls"
+    ))]
     pub(super) fn live_native_slot(
         &self,
         target: Target,
@@ -342,10 +431,55 @@ where
         if check_disabled && self.view.slot_disabled(&reader, id) {
             return None;
         }
-        if self.view.slot_inert(&reader, id) {
+        if self.slot_inert(&reader, id) {
             return None;
         }
         Some(id)
+    }
+
+    /// The node of an input that follows a person's press, key or choice, as the web counts user
+    /// activation (https://html.spec.whatwg.org/multipage/interaction.html#tracking-user-activation).
+    #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+    pub fn person_behind(&self, input: &Event) -> Option<exact_engine_api::ContentOwnerId> {
+        let (node, generation) = match *input {
+            Event::Press { node } | Event::Text { node, .. } => (node, self.node_generation(node)?),
+            #[cfg(exact_native)]
+            Event::Submit { target } => (target.node, target.generation),
+            #[cfg(exact_native)]
+            Event::Native { target, kind, .. } if self.follows_a_person(target, kind) => {
+                (target.node, target.generation)
+            }
+            _ => return None,
+        };
+        Some(exact_engine_api::ContentOwnerId { node, generation })
+    }
+
+    /// A range sends input all along a drag, and change when the person lets go.
+    #[cfg(all(exact_native, feature = "app-modules", not(exact_core_no_std)))]
+    fn follows_a_person(&self, target: Target, kind: NativeEvent) -> bool {
+        use NativeEvent::*;
+        match kind {
+            Activate | Submit | ControlChange | DoubleTap | SwipeLeft | SwipeRight => true,
+            #[cfg(exact_atom_press)]
+            AtomPress => true,
+            ControlInput => self.live_native_slot(target, true).is_some_and(|id| {
+                let core = self.session.as_ref().expect("live target").core();
+                !matches!(self.view.sites.site(core, id), Some((Kind::Range, _)))
+            }),
+            _ => false,
+        }
+    }
+
+    /// The name of the action that a native event runs.
+    #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+    pub(super) fn issuing_action(&self, input: &Event) -> Option<StrId> {
+        let Event::Native { target, kind, .. } = input else {
+            return None;
+        };
+        let id = self.live_native_slot(*target, true)?;
+        let session = self.session.as_ref()?;
+        let action = session.handler(id, crate::input::native_kind(*kind)?)?;
+        Some(self.plan.action(action).name)
     }
 
     // A native responder can report an unobserved transition. A shown
@@ -354,10 +488,11 @@ where
         &mut self,
         id: exact_core::SlotId,
         entering: bool,
+        related: Option<exact_core::SlotId>,
         writes: &mut Vec<Write>,
         verdict: Verdict,
     ) -> Verdict {
-        let route = match self.focus_route(id, entering) {
+        let route = match self.focus_route(id, entering, related) {
             Ok(route) => route,
             Err(verdict) => return verdict,
         };
@@ -376,6 +511,14 @@ where
             }
             verdict = self.deliver_action(slot, kind, payload, writes);
             if verdict != Verdict::Accepted {
+                return verdict;
+            }
+            // `focus` and `blur` do not bubble, so only their bubbling pair can stop here.
+            #[cfg(not(exact_core_product))]
+            if matches!(kind, EventKind::Focusin | EventKind::Focusout)
+                && self.authored_test()
+                && self.session.as_ref().is_some_and(|s| s.stopped_key())
+            {
                 return verdict;
             }
         }
@@ -402,7 +545,7 @@ where
         entering: bool,
     ) -> Result<(), Verdict> {
         if entering {
-            let route = self.focus_route(id, false)?.collect();
+            let route = self.focus_route(id, false, None)?.collect();
             self.receiver.focus_out = Some((id, route));
         } else if self
             .receiver
@@ -434,6 +577,17 @@ where
         verdict
     }
 
+    /// The other element of a focus move, or none if it is gone. A loss names no element that
+    /// is now disabled or inert, because its gain would be dropped.
+    pub(super) fn focus_other(&self, other: Option<(u32, u32)>, entering: bool) -> Option<SlotId> {
+        let (node, generation) = other.filter(|_| FOCUS_PAIRS)?;
+        let (session, id) = self.shown_node(node, generation)?;
+        let reader = session.reader();
+        let takes =
+            entering || !(self.view.slot_disabled(&reader, id) || self.slot_inert(&reader, id));
+        takes.then_some(id)
+    }
+
     pub(super) fn focus_listener_live(&self, slot: exact_core::SlotId) -> bool {
         self.session
             .as_ref()
@@ -444,40 +598,63 @@ where
         &self,
         id: exact_core::SlotId,
         entering: bool,
+        related: Option<exact_core::SlotId>,
     ) -> Result<impl Iterator<Item = FocusListener>, Verdict> {
+        // The action of a loss can remove either element before the gain.
+        let related =
+            related.filter(|&other| FOCUS_PAIRS && other != id && self.focus_listener_live(other));
         let (direct, bubble) = focus_events(entering);
         let session = self.session.as_ref().expect("mounted focus target");
+        let listener = |slot, kind| {
+            let handler = session.handler_row(slot, kind)?;
+            let wants = handler.args.len < self.plan.action(handler.action).params.len;
+            Some((slot, kind, wants))
+        };
+        let first = listener(id, direct);
         let mut route = Vec::new();
         // Capture the original path and id before a direct handler can edit the tree.
         if self.view.sites.focus_bubbles {
             session.reader().ancestor(id, |slot| {
-                if let Some(handler) = session.handler_row(slot, bubble) {
-                    route.push((
-                        slot,
-                        handler.args.len < self.plan.action(handler.action).params.len,
-                    ));
-                }
+                route.extend(listener(slot, bubble));
                 false
             });
         }
-        let mut record = None;
-        if route.iter().any(|(_, wants)| *wants) {
-            let Some(row) = session.reader().get(id) else {
-                return Err(Verdict::Dropped);
+        let mut names = None;
+        let mut around = Vec::new();
+        if first.iter().chain(&route).any(|(_, _, wants)| *wants) {
+            let name = |slot| {
+                session
+                    .reader()
+                    .get(slot)
+                    .ok_or(Verdict::Dropped)?
+                    .properties
+                    .owned(StringProperty::Id)
+                    .map_err(|_| Verdict::AppRefused)
             };
-            let Ok(name) = row.properties.owned(StringProperty::Id) else {
-                return Err(Verdict::AppRefused);
-            };
-            let target = Value::str(name.as_deref().unwrap_or(""));
-            record = Some(Value::record(vec![target, Value::Option(None)]));
+            let target = Value::str(name(id)?.as_deref().unwrap_or(""));
+            let other = related
+                .map(name)
+                .transpose()?
+                .flatten()
+                .filter(|id| !id.is_empty())
+                .map_or(Value::NONE, |id| Value::some(Value::str(&id)));
+            names = Some((target, other));
+            if let Some(other) = related.filter(|_| FOCUS_WITHIN) {
+                session.reader().ancestor(other, |slot| {
+                    around.push(slot);
+                    false
+                });
+            }
         }
-        let first = session.handler(id, direct).map(|_| (id, direct, None));
         Ok(first
             .into_iter()
-            .chain(route.into_iter().map(move |(slot, wants)| {
-                let payload = if wants { record.clone() } else { None };
-                (slot, bubble, payload)
-            })))
+            .chain(route)
+            .map(move |(slot, kind, wants)| {
+                let payload = names.clone().filter(|_| wants).map(|(target, other)| {
+                    Value::record(vec![target, other, Value::Bool(around.contains(&slot))])
+                });
+                (slot, kind, payload)
+            }))
     }
 
     // A single shown event keeps password masking and worker completion tied to
@@ -487,25 +664,28 @@ where
         &mut self,
         target: Target,
         id: exact_core::SlotId,
+        up: bool,
         event: (String, Value),
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted key target");
         let reader = session.reader();
+        let heard = if up { EventKind::Keyup } else { EventKind::Key };
         let mut capture = Vec::new();
         let mut bubble = Vec::new();
         let mut listen = true;
         reader.ancestor(id, |slot| {
             if self.view.sites.key_capture
+                && !up
                 && session.handler(slot, EventKind::Keycapture).is_some()
                 && !self.view.slot_disabled(&reader, slot)
             {
                 capture.push((slot, EventKind::Keycapture));
             }
             if listen {
-                if let Some(action) = session.handler(slot, EventKind::Key) {
-                    if !self.view.slot_disabled(&reader, slot) {
-                        bubble.push((slot, EventKind::Key));
+                if let Some(action) = session.handler(slot, heard) {
+                    if up || !self.view.slot_disabled(&reader, slot) {
+                        bubble.push((slot, heard));
                         listen = self.view.sites.bubbling_keys.contains(&action);
                         if !listen && !self.view.sites.key_capture {
                             return true;
@@ -524,7 +704,10 @@ where
             }
             self.view.is_active_modal_slot(&reader, slot)
         });
-        if capture.is_empty() && bubble.first().map(|entry| entry.0) != Some(id) {
+        let own = bubble.first().map(|entry| entry.0) == Some(id);
+        // An element that listens only for the release leaves the press to its parents.
+        let passes = up || session.handler(id, EventKind::Keyup).is_some();
+        if capture.is_empty() && !own && (!passes || bubble.is_empty()) {
             return Verdict::Dropped;
         }
         let mut route = capture.into_iter().rev().chain(bubble).peekable();
@@ -537,7 +720,7 @@ where
                 return verdict;
             }
             // Closing a palette can retire or disable the original field.
-            if self.live_native_slot(target, true) != Some(id)
+            if self.key_slot(target, up) != Some(id)
                 || self.session.as_ref().is_some_and(|s| s.stopped_key())
             {
                 return Verdict::Accepted;
@@ -562,7 +745,7 @@ where
         };
         let reader = session.reader();
         if self.view.slot_disabled(&reader, id)
-            || self.view.slot_inert(&reader, id)
+            || self.slot_inert(&reader, id)
             || reader
                 .extended(id)
                 .is_some_and(|ext| ext.interactive == Some(false))
@@ -607,6 +790,11 @@ where
         if kind == NativeEvent::MarkedInput && request > 1 {
             return Some(Verdict::AppRefused);
         }
+        if kind == NativeEvent::AccessibilityFocus
+            && (!cfg!(exact_access_focus) || request != 0 || !matches!(value, "" | "none"))
+        {
+            return Some(Verdict::AppRefused);
+        }
         if kind == NativeEvent::Key && value.len() > MAX_NATIVE_KEY_BYTES {
             return Some(Verdict::AppRefused);
         }
@@ -647,10 +835,29 @@ where
                 .sites
                 .site(s.core(), id)
                 .is_some_and(|(k, _)| k == Kind::Scroll)
-                && s.handler(id, event).is_some()
+                && (s.handler(id, event).is_some()
+                    || cfg!(exact_scroll_drags)
+                        && event == EventKind::Scrolldragstart
+                        && s.handler(id, EventKind::Scrolldragend).is_some())
         });
         if !accepts {
             return Verdict::Dropped;
+        }
+        // The app can have become busy after the revision that was pulled.
+        if event == EventKind::Refresh
+            && self.session.as_ref().is_some_and(|s| {
+                let row = s.reader().get(id);
+                row.is_some_and(|r| r.properties.flag(PropId::Refreshing as u16) == Some(true))
+            })
+        {
+            return Verdict::Dropped;
+        }
+        #[cfg(exact_scroll_drags)]
+        if event == EventKind::Scrolldragstart {
+            self.receiver.scroll_drag = Some((target.node, target.generation));
+            if self.session.as_ref().unwrap().handler(id, event).is_none() {
+                return Verdict::Accepted;
+            }
         }
         self.deliver_action(id, event, None, writes)
     }
@@ -777,6 +984,40 @@ where
         )
     }
 
+    /// Whether the event reports that a person left or closed a control that takes input now.
+    /// The app hears it even if earlier work then disables or covers the control.
+    #[cfg(exact_native)]
+    pub(super) fn finishes_live_control(&self, event: &Event) -> bool {
+        let Event::Shown {
+            revision,
+            generation,
+            input,
+        } = event
+        else {
+            return false;
+        };
+        let Event::Native { target, kind, .. } = **input else {
+            return false;
+        };
+        let field = |scene: &exact_scene::Snapshot| {
+            let item = scene.item(target.node);
+            item.is_some_and(|item| item.node.kind == Kind::Field as u32)
+        };
+        (*revision, *generation) == (target.revision, target.generation)
+            && (matches!(kind, NativeEvent::Blur | NativeEvent::Close)
+                || kind == NativeEvent::RequestClose && field(&self.view.scene.snapshot()))
+            && self
+                .displayed(target, |scene, t| self.reachable(scene, t, kind))
+                .is_some()
+    }
+
+    /// Whether an event that `finishes_live_control` accepted still names a shown control.
+    #[cfg(exact_native)]
+    pub(super) fn finishes_use(&self, input: &Event) -> bool {
+        matches!(*input, Event::Native { target, kind, .. }
+            if self.admitted(target, kind, true).is_some())
+    }
+
     pub(super) fn admit_shown_input(
         &mut self,
         event: Event,
@@ -846,6 +1087,7 @@ where
             Event::Native {
                 target,
                 ref mut kind,
+                value: ref _value,
                 request: _request,
                 ..
             } if captured => {
@@ -856,8 +1098,18 @@ where
                     return Err(Verdict::Dropped);
                 }
                 // Only handler events require an interactive target. Intrinsic size
-                // validates the displayed native view at delivery.
-                if *kind == NativeEvent::IntrinsicSize {
+                // validates the displayed native view at delivery. A ticket names the
+                // reveal that ended or the text range that was committed. VoiceOver also reads a
+                // disabled control.
+                if matches!(
+                    *kind,
+                    NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit
+                ) || (cfg!(exact_access_focus) && *kind == NativeEvent::AccessibilityFocus)
+                {
+                    return Ok(*input);
+                }
+                #[cfg(any(exact_host_appkit, exact_key_routes))]
+                if *kind == NativeEvent::Key && self.admits_release(target, _value) {
                     return Ok(*input);
                 }
                 if self.navigable(target, *kind).is_some() {
@@ -887,15 +1139,16 @@ where
         }
     }
     #[cfg(all(exact_native, any(not(exact_core_product), exact_composition)))]
-    pub(super) fn composition_end(
+    pub(super) fn composition(
         &mut self,
         id: SlotId,
+        kind: EventKind,
         request: u64,
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         // The low bit marks secure text. The rest counts the UTF-8 bytes before the whole value.
-        let Some((data, settled)) = usize::try_from(request >> 1)
+        let Some((data, whole)) = usize::try_from(request >> 1)
             .ok()
             .and_then(|n| value.split_at_checked(n))
         else {
@@ -903,8 +1156,8 @@ where
         };
         self.deliver_action_args(
             id,
-            EventKind::Compositionend,
-            &[Value::str(settled), Value::record(vec![Value::str(data)])],
+            kind,
+            &[Value::str(whole), Value::record(vec![Value::str(data)])],
             writes,
         )
     }

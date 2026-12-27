@@ -457,3 +457,300 @@ fn an_image_over_rows_with_a_fixed_maximum_leaves_their_heights() {
         ],
     );
 }
+
+/// Repeated columns are counted against the width that a height limit gives through the ratio,
+/// also where a flex column fits the grid's own width. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_height_limit_counts_repeated_columns_through_a_ratio() {
+    let auto = LengthValue::Auto;
+    for (min, max, width) in [
+        (auto, px(50.), 80.),
+        (px(50.), auto, 120.),
+        (px(30.), px(50.), 80.),
+    ] {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.align_items = AlignItems::FlexStart;
+        let mut grid = style(Display::Grid);
+        grid.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        grid.min_size[1] = min;
+        grid.max_size[1] = max;
+        grid.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::Length(px(40.))],
+            fit: false,
+        });
+        assert_boxes(
+            node(column, vec![node(grid, vec![])]),
+            &[[0., 0., 320., width / 2.], [0., 0., width, width / 2.]],
+        );
+    }
+}
+
+/// An image that a flex row stretches takes its width from the row's height, which a percentage
+/// changes once the grid's rows are sized. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_column_holds_an_image_at_the_height_its_row_has_in_the_end() {
+    let percent = LengthValue::Percent;
+    for (grid_height, [height, min, max], used) in [
+        (
+            LengthValue::Auto,
+            [px(200.), LengthValue::Auto, percent(0.25)],
+            [320., 50.],
+        ),
+        (
+            px(200.),
+            [px(10.), percent(0.875), LengthValue::Auto],
+            [350., 175.],
+        ),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[1] = grid_height;
+        let mut row = style(Display::Flex);
+        row.size[1] = height;
+        row.min_size[1] = min;
+        row.max_size[1] = max;
+        let mut picture = image(style(Display::Block));
+        // Only the image's own size has the ratio, as in an app.
+        picture.0.aspect_ratio = None;
+        assert_boxes(
+            node(grid, vec![node(row, vec![picture])]),
+            &[
+                [0., 0., 320., 200.],
+                [0., 0., used[0], used[1]],
+                [0., 0., used[1] * 2., used[1]],
+            ],
+        );
+    }
+}
+
+/// A box around one with a ratio is as wide as its row's height makes it. A row of a fixed size
+/// gives that height when the columns are sized first (CSS Grid 2 §12.1), as it does in Chromium.
+#[test]
+fn a_fixed_row_counts_when_the_columns_are_sized_first() {
+    let ratio = |ratio| {
+        let mut s = style(Display::Block);
+        s.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+        node(s, vec![])
+    };
+    let rows = |height| {
+        let mut s = style(Display::Grid);
+        s.grid.rows = vec![GridTrackSize::Length(px(height))];
+        s
+    };
+    let from = |display, line| {
+        let mut s = style(display);
+        s.grid_item.placement[0][0] = line;
+        s
+    };
+    let around = node(from(Display::Flex, GridLine::Line(3)), vec![ratio(0.5)]);
+    assert_boxes(
+        node(rows(47.), vec![around, ratio(0.5)]),
+        &[
+            [0., 0., 320., 244.65625],
+            [230.60938, 0., 89.390625, 47.],
+            [0., 0., 23.5, 47.],
+            [0., 47., 164.71875, 329.4375],
+        ],
+    );
+    let first = node(style(Display::Flex), vec![ratio(1.)]);
+    let empty = node(from(Display::Block, GridLine::Line(-3)), vec![]);
+    assert_boxes(
+        node(rows(35.), vec![first, empty, ratio(1.5)]),
+        &[
+            [0., 0., 320., 130.],
+            [0., 0., 106.25, 35.],
+            [0., 0., 35., 35.],
+            [0., 35., 106.25, 142.5],
+            [106.25, 35., 213.75, 142.5],
+        ],
+    );
+    // A row with only a fixed maximum can be lower in the end.
+    let mut low = style(Display::Grid);
+    low.size[1] = px(12.);
+    low.grid.rows = vec![GridTrackSize::MinMax(Box::new((
+        GridTrackSize::MinContent,
+        GridTrackSize::Length(px(51.)),
+    )))];
+    let mut full = style(Display::Block);
+    full.size[1] = LengthValue::Percent(1.);
+    assert_boxes(
+        node(style(Display::Flex), vec![node(low, vec![image(full)])]),
+        &[[0., 0., 320., 12.], [0., 0., 40., 12.], [0., 0., 40., 20.]],
+    );
+}
+
+/// A grid that its flex container fits to its content counts its repeats from the width that
+/// its own percentage gives, as it does from pixels (CSS Grid 2 §7.2.3.2).
+#[test]
+fn a_percentage_limit_counts_the_repeats_of_a_fitted_grid() {
+    let (auto, half) = (LengthValue::Auto, LengthValue::Percent(0.5));
+    for direction in [FlexDirection::Column, FlexDirection::Row] {
+        for (fit, size, max, [width, column]) in [
+            (true, &auto, &half, [60., 30.]),
+            (true, &auto, &px(120.), [60., 30.]),
+            (true, &half, &auto, [120., 60.]),
+            (false, &auto, &half, [120., 30.]),
+            (false, &auto, &px(120.), [120., 30.]),
+            (false, &half, &auto, [120., 30.]),
+        ] {
+            let mut outer = style(Display::Flex);
+            outer.size[0] = px(240.);
+            outer.flex_direction = direction;
+            outer.align_items = AlignItems::FlexEnd;
+            let mut grid = style(Display::Grid);
+            grid.size[0] = size.clone();
+            grid.max_size[0] = max.clone();
+            let track = (GridTrackSize::Length(px(30.)), GridTrackSize::Fr(1.));
+            grid.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+                at: 0,
+                tracks: vec![GridTrackSize::MinMax(Box::new(track))],
+                fit,
+            });
+            let mut filled = style(Display::Block);
+            filled.size[1] = px(10.);
+            let items = vec![node(style(Display::Block), vec![]), node(filled, vec![])];
+            let left = match direction {
+                FlexDirection::Column => 240. - width,
+                _ => 0.,
+            };
+            assert_boxes(
+                node(outer, vec![node(grid, items)]),
+                &[
+                    [0., 0., 240., 10.],
+                    [left, 0., width, 10.],
+                    [0., 0., column, 10.],
+                    [column, 0., column, 10.],
+                ],
+            );
+        }
+    }
+}
+
+/// The height of a grid counts its repeated rows, and items that flow by columns fill as many
+/// columns as that needs. The boxes are Chromium's.
+#[test]
+fn a_rows_height_counts_the_repeated_rows_of_a_grid_as_wide_as_its_content() {
+    for (height, width, last) in [(50., 60., [30., 0.]), (70., 30., [0., 40.])] {
+        for fit in [false, true] {
+            // Given to the grid itself, to the row that stretches it, or to the row around that.
+            for given in 0..3 {
+                let mut item = style(Display::Block);
+                item.size[0] = px(30.);
+                let mut grid = style(Display::Grid);
+                grid.grid_container.auto_flow.axis = GridFlowAxis::Column;
+                grid.grid_container.auto_repeat[1] = Some(GridAutoRepeat {
+                    at: 0,
+                    tracks: vec![GridTrackSize::Length(px(20.))],
+                    fit,
+                });
+                let mut row = style(Display::Flex);
+                let mut outer = style(Display::Flex);
+                [&mut grid, &mut row, &mut outer][given].size[1] = px(height);
+                let grid = node(grid, (0..3).map(|_| node(item.clone(), vec![])).collect());
+                let [x, y] = last;
+                assert_boxes(
+                    node(outer, vec![node(row, vec![grid])]),
+                    &[
+                        [0., 0., 320., height],
+                        [0., 0., width, height],
+                        [0., 0., width, height],
+                        [0., 0., 30., 20.],
+                        [0., 20., 30., 20.],
+                        [x, y, 30., 20.],
+                    ],
+                );
+            }
+        }
+    }
+}
+
+/// The `1fr` has a share of 42.99px, and is 43px wide with what the rounded track before it
+/// leaves. An item that needs 43px holds it at that width, and the other tracks share the rest
+/// (CSS Grid 2 §12.7.1), as in Chromium.
+#[test]
+fn a_minimum_over_an_exact_share_holds_its_track() {
+    for display in [Display::Grid, Display::GridLanes] {
+        let mut grid = style(display);
+        grid.grid.columns = [2., 1., 2.].map(GridTrackSize::Fr).to_vec();
+        grid.gap[0] = px(2.);
+        grid.size[0] = px(14013. / 64.);
+        let mut item = style(Display::Block);
+        item.padding[1] = px(3.);
+        let empty = || node(style(Display::Block), vec![]);
+        let last = |path: &str, tree: &CanonicalTree| {
+            let boxes = boxes(tree);
+            assert_eq!(boxes[3][2], 5503. / 64., "{display:?} {path} {boxes:?}");
+        };
+        let root = node(grid, vec![empty(), text(item), empty()]);
+        last("general", &solve(&root, 1));
+        last("cold", &solve(&root, u32::MAX));
+    }
+}
+
+/// The second column of 156px needs its exact share, 40px, so the first has 56px. The grid is as
+/// wide as CSS Grid 2 §12.7.1 makes it at an indefinite width, as in Chromium; Firefox makes it
+/// 180px wide.
+#[test]
+fn a_minimum_of_an_exact_share_leaves_a_fractional_track() {
+    let box_of = |width: f32, height| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), height];
+        node(s, vec![])
+    };
+    let mut wrapping = style(Display::Flex);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let line = || box_of(40., px(16.));
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![
+        GridTrackSize::Fr(0.7),
+        GridTrackSize::Fr(0.5),
+        GridTrackSize::Length(px(60.)),
+    ];
+    let items = vec![
+        node(wrapping, vec![line(), line()]),
+        box_of(40., LengthValue::Auto),
+    ];
+    assert_boxes(
+        node(style(Display::Flex), vec![node(grid, items)]),
+        &[
+            [0., 0., 320., 32.],
+            [0., 0., 156., 32.],
+            [0., 0., 56., 32.],
+            [0., 0., 40., 16.],
+            [0., 16., 40., 16.],
+            [56., 0., 40., 32.],
+        ],
+    );
+}
+
+/// The first item needs the exact share of its track. Whether that holds the track depends on
+/// how Chromium's binary32 products round, and it changes what the other track has. Firefox
+/// holds none of these.
+#[test]
+fn an_exact_share_holds_its_track_where_it_does_in_chromium() {
+    for (factors, width, minimum, last) in [
+        ([0.5, 0.7], 96., 40., 56.),
+        ([0.7, 0.5], 96., 56., 20.),
+        ([0.9, 0.3], 96., 72., 7.1875),
+        ([0.6, 0.7], 104., 48., 56.),
+        ([0.7, 0.6], 104., 56., 48.),
+        ([0.8, 0.7], 120., 64., 56.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(width);
+        grid.grid.columns = factors.map(GridTrackSize::Fr).to_vec();
+        let mut item = style(Display::Block);
+        item.min_size[0] = px(minimum);
+        item.size[1] = px(5.);
+        let items = vec![node(item, vec![]), node(style(Display::Block), vec![])];
+        assert_boxes(
+            node(grid, items),
+            &[
+                [0., 0., width, 5.],
+                [0., 0., minimum, 5.],
+                [minimum, 0., last, 5.],
+            ],
+        );
+    }
+}

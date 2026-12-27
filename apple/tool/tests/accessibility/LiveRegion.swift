@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 
 typealias PlatformBox = UIView
+typealias SeparatorBase = PlatformBox
 
 enum SceneTable: UInt32 {
   case authored = 1
@@ -45,7 +46,10 @@ enum SceneRole: UInt32 {
   case alert = 4
   case separator = 5
   case image = 6
-  var control: Bool { self == .button }
+  case spinbutton = 7
+  case list = 8
+  case listitem = 9
+  var control: Bool { self == .button || self == .spinbutton }
   func traits(for kind: @autoclosure () -> UInt32?) -> UIAccessibilityTraits {
     self == .button ? .button : .staticText
   }
@@ -117,14 +121,19 @@ func coveredSearchRoots(_ host: SessionView) -> Set<UInt32>? { host.covered }
 final class SessionView: UIView {
   var covered: Set<UInt32>?
   var keys: [String] = []
-  func nativeInput(_ id: UInt32, _ event: SceneNativeEvent, value: String) {
+  func postNativeInput(_ id: UInt32, _ event: SceneNativeEvent, value: String) -> Bool {
     if id == 7 && event == .key { keys.append(value) }
+    return true
+  }
+  func runPosted(shown: Bool, immediately: Bool) {
+    precondition(immediately, "VoiceOver would read the old value")
   }
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var accessObjects: [UInt32: (UInt32, UIAccessibilityElement)] = [:]
   var presentedStates: [UInt32: UInt32] = [:]
   var liveRegionCadence: [UInt32: (TimeInterval, String)] = [:]
+  var liveRegionHeld: Set<UInt32> = []
   var containerAccess = Set<ObjectIdentifier>()
   var openModal: UInt32?
   var announcements: [[String: Any]] = []
@@ -135,6 +144,7 @@ final class SessionView: UIView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     placements[id].map { (self, $0) }
   }
+  func isStructure(_ id: UInt32) -> Bool { false }
   func observeStatusProjection(_ observation: String) {}
   func observeStatusArgument(
     _ observation: String?, _ text: String, _ attributes: [NSAttributedString.Key: Any]
@@ -166,9 +176,10 @@ struct AccessObsMain {
     let scene = host.snapshot!
     let flags = SceneFlag.focusable | SceneFlag.fieldKey
     let valued = SceneState.valued | SceneState.vertical
-    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3, flags: flags)
-    check(separatorViewType(host, 7, UILabel.self) == UILabel.self, "replaced native label")
+    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3)
     check(separatorViewType(host, 7, PlatformBox.self) == PlatformBox.self, "replaced ordinary box")
+    scene.nodes[7]?.flags = flags
+    check(separatorViewType(host, 7, UILabel.self) == UILabel.self, "replaced native label")
     scene.roles[7] = .separator
     let view = separatorViewType(host, 7, PlatformBox.self).init()
     scene.texts[7] = "Resize sidebar"
@@ -248,6 +259,53 @@ struct AccessObsMain {
         && !view.accessibilityTraits.contains(.adjustable), "adjustment survived recycling")
   }
 
+  @available(iOS 17.0, *)
+  static func checkSpinbutton() {
+    let host = SessionView()
+    let scene = host.snapshot!
+    let flags = SceneFlag.focusable | SceneFlag.fieldKey
+    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3, flags: flags)
+    scene.roles[7] = .spinbutton
+    scene.texts[7] = "2 boxes"
+    let view = separatorViewType(host, 7, PlatformBox.self).init()
+    view.isAccessibilityElement = true
+    host.views[7] = view
+    // A spinbutton without a number can still be adjusted.
+    host.presentAccess(view, 7)
+    check(view.accessibilityTraits.contains(.adjustable), "spinbutton is not adjustable")
+    check(
+      view.accessibilityValue == "2 boxes", "spinbutton reads \(view.accessibilityValue ?? "-")")
+    view.accessibilityIncrement()
+    view.accessibilityDecrement()
+    let sent = ["ArrowUp", "ArrowDown"].map { "\($0)\n\($0)\nfalse\nfalse" }
+    check(host.keys == sent, "spinbutton sent \(host.keys)")
+    // VoiceOver reads the value again before the next presentation.
+    scene.texts[7] = "3 boxes"
+    check(view.accessibilityValue == "3 boxes", "spinbutton kept its old value")
+    scene.nodes[7]?.flags = flags | SceneFlag.disabled
+    host.presentAccess(view, 7)
+    view.accessibilityIncrement()
+    check(host.keys == sent, "disabled spinbutton sent a key")
+    check(
+      !view.accessibilityTraits.contains(.adjustable) && view.accessibilityValue == "3 boxes",
+      "disabled spinbutton must read its value and refuse adjustment")
+    scene.nodes[7]?.flags = flags
+    scene.roles[7] = .text
+    host.presentAccess(view, 7)
+    view.accessibilityIncrement()
+    check(
+      separatorViewType(host, 7, PlatformBox.self) == Swift.type(of: view),
+      "a role change replaced the view")
+    check(
+      host.keys == sent && view.accessibilityValue == nil
+        && !view.accessibilityTraits.contains(.adjustable), "a text is still adjustable")
+    scene.roles[7] = .spinbutton
+    host.presentAccess(view, 7)
+    check(view.accessibilityValue == "3 boxes", "the role came back without its value")
+    host.resetRecycledPresentation(7, view)
+    check(view.accessibilityValue == nil, "spinbutton value survived recycling")
+  }
+
   static func checkButtonSelection() {
     let host = SessionView()
     let scene = host.snapshot!
@@ -285,9 +343,103 @@ struct AccessObsMain {
     check(button.isSelected, "overwrote native selection")
   }
 
+  /// The last of several quick updates is heard once, if its region still shows it.
+  static func checkHeldText(_ host: SessionView, _ applyToken: (String, UInt32) -> Void) {
+    let scene = host.snapshot!
+    func settle() {
+      let deadline = Date(timeIntervalSinceNow: 10)
+      while !host.liveRegionHeld.isEmpty, Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(host.liveRegionHeld.isEmpty, "a held update must end its wait")
+    }
+    func posts(_ update: () -> Void) -> [String] {
+      host.liveRegionCadence[1] = nil
+      applyToken("", 2)
+      host.postedStatuses = []
+      applyToken("Saving", 2)
+      update()
+      settle()
+      return host.postedStatuses
+    }
+    func expect(_ expected: [String], _ message: String, _ update: () -> Void) {
+      let actual = posts(update)
+      check(actual == expected, "\(message); got \(actual)")
+    }
+    expect(["Saving", "Saved"], "the last quick update must be heard once") {
+      applyToken("Almost saved", 2)
+      applyToken("Saved", 2)
+    }
+    expect(["Saving"], "a return to the announced text must stay silent") {
+      applyToken("Saved", 2)
+      applyToken("Saving", 2)
+    }
+    expect(["Saving", "Saving"], "a message must be heard again after a blank") {
+      applyToken("", 2)
+      applyToken("Saving", 2)
+    }
+    expect(["Saving", "Done.", "Closing"], "an update after a sentence waits its own interval") {
+      // The wait that starts here ends before the interval of the next sentence does.
+      host.liveRegionCadence[1]!.0 -= 0.1
+      applyToken("Sav", 2)
+      applyToken("Done.", 2)
+      let sentence = host.liveRegionCadence[1]!.0
+      applyToken("Closing", 2)
+      settle()
+      check(
+        host.liveRegionCadence[1]!.0 - sentence >= 0.35, "the interval must restart at a sentence")
+    }
+    expect(["Saving", "Failed"], "a status that turned assertive must be heard once") {
+      applyToken("Failed", 2)
+      scene.authoredRows[1] = ExactSceneAuthored(
+        node: 1, role: SceneRole.status.rawValue, state: SceneState.liveAssertive)
+    }
+    check(host.urgent.last == true, "a status that turned assertive must interrupt")
+    scene.authoredRows[1] = nil
+    expect(["Saving"], "a covered status must stay silent") {
+      applyToken("Saved", 2)
+      host.covered = [1]
+    }
+    host.covered = nil
+    expect(["Saving"], "a status turned off must stay silent") {
+      applyToken("Saved", 2)
+      scene.authoredRows[1] = ExactSceneAuthored(
+        node: 1, role: SceneRole.status.rawValue, state: SceneState.liveOff)
+    }
+    scene.authoredRows[1] = nil
+    expect(["Saving"], "a removed status must stay silent") {
+      applyToken("Saved", 2)
+      host.retireAccess(1)
+      scene.nodes[1] = nil
+    }
+    expect(["Saving", "Ready"], "a replaced status must not speak for the old one") {
+      applyToken("Saved", 2)
+      host.retireAccess(1)
+      applyToken("Ready", 3)
+    }
+    // Unicode names the marks that end a sentence. A comma does not.
+    expect(["Saving", "読みました。"], "a Japanese sentence must be heard at once and only once") {
+      applyToken("読みました、", 2)
+      check(host.postedStatuses == ["Saving"], "a Japanese comma ended a sentence")
+      applyToken("読みました。", 2)
+      check(host.postedStatuses == ["Saving", "読みました。"], "a Japanese full stop waited")
+      applyToken("読みました。", 2)
+    }
+    expect(["Saving"], "a closed session must stay silent") {
+      applyToken("Saved", 2)
+      disposeAccess(host)
+      var ended = false
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ended = true }
+      while !ended { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 1)) }
+    }
+  }
+
   static func main() {
     checkButtonSelection()
-    if #available(iOS 17.0, *) { checkSeparator() }
+    if #available(iOS 17.0, *) {
+      checkSeparator()
+      checkSpinbutton()
+    }
     // 1. Non-finite CGRect values MUST produce valid JSON without NSInvalidArgumentException.
     let nanRect = CGRect(x: CGFloat.nan, y: 12, width: CGFloat.infinity, height: 42)
     let encoded = rect(nanRect)
@@ -377,6 +529,8 @@ struct AccessObsMain {
     )
 
     check(host.urgent == [false, false, false], "status must queue")
+    checkHeldText(host, applyToken)
+    host.postedStatuses = ["", "", ""]
     s.roles[1] = .alert
     s.authoredRows[1] = ExactSceneAuthored(node: 1, role: SceneRole.alert.rawValue)
     applyToken("Offline", generation: 3)
@@ -490,6 +644,17 @@ struct AccessObsMain {
     s.authoredRows[1]?.state = SceneState.hidden
     applyToken("Invisible", generation: 7)
     check(host.postedStatuses.last == "Load failed", "hidden alert interrupted")
+
+    s.roles[2] = .status
+    s.roles[4] = .status
+    s.all = [6, 1, 4, 2, 5]
+    host.postedStatuses = []
+    announceBanner(host, 1)
+    check(host.postedStatuses.isEmpty, "a hidden banner spoke")
+    s.authoredRows[1]?.state = 0
+    s.roles[1] = SceneRole.none
+    announceBanner(host, 1)
+    check(host.postedStatuses == ["Retry", "Load failed"], "banner announcements out of order")
 
     print("OBSERVATION_AND_LIVE_REGION_PASSED")
     exit(0)

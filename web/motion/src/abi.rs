@@ -132,6 +132,22 @@ pub extern "C" fn m_set_still(still: u32) {
     state().set_still(still != 0);
 }
 
+/// The inline translation beneath a released gesture's optional playback.
+#[no_mangle]
+pub extern "C" fn m_gp_translate_target(node: f64) -> u32 {
+    let engine = &state().engine;
+    let node = node as u64;
+    let prop = exact_motion::Property::Translate;
+    if engine.is_held(node, prop) {
+        return 0;
+    }
+    let Some(v) = engine.target(node, prop) else {
+        return 0;
+    };
+    unsafe { SCRATCH = [v.x, v.y, v.z, v.w] };
+    1
+}
+
 /// The height owner's numeric height at `now`.
 #[no_mangle]
 pub extern "C" fn m_height(node: f64, height: f64, now: f64) -> u32 {
@@ -598,15 +614,13 @@ pub extern "C" fn m_order_list(
         list_id: id.to_string(),
         group: (group != 0).then(|| group.to_string()),
         document_x: x,
-        top_clip: 0.,
         viewport_origin: [x, y],
         viewport_size: [width, height],
         scroll_y: scroll,
         max_scroll_y: (extent - height).max(0.),
         content_extent: extent,
         total_count: count as usize,
-        first_y: 0.,
-        slots: Vec::new(),
+        ..Default::default()
     });
 }
 
@@ -623,6 +637,7 @@ pub extern "C" fn m_order_row(node: u32, index: u32, key: u32, y: f64, height: f
         logical_index: index as usize,
         y,
         height,
+        selected: false,
     });
     if active != 0 {
         state.handles.push(ReorderHandleDesc {

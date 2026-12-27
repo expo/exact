@@ -43,6 +43,14 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(any(
+    exact_text_language,
+    all(
+        target_os = "macos",
+        not(any(exact_core_product, exact_no_scene_colours))
+    )
+))]
+mod language;
 #[cfg(not(exact_core_product))]
 #[doc(hidden)]
 pub mod links;
@@ -53,7 +61,30 @@ mod revision;
     not(exact_core_no_std)
 ))]
 mod settings;
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
+#[doc(hidden)]
+pub use settings::store as root_settings;
+#[cfg(all(exact_native, exact_slider_limits))]
+mod sliders;
 mod snapshot;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod watch_clock;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod watch_state;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_product),
+    any(test, not(feature = "captured-archive"))
+))]
+mod widget;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
 pub use exact_core_plan::NativeBand;
@@ -63,6 +94,13 @@ pub use snapshot::*;
 pub use {drive::*, window::*};
 pub const BODY_CEILING: usize = 1_048_576;
 pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
+
+/// The milliseconds the source of request `x` allows, or 0.
+pub fn request_limit(loaded: &SessionLoader<CoreEngine>, x: &exact_loader::Exchange) -> u32 {
+    let asker = loaded.loader.asker(x);
+    let limit = asker.and_then(|cap| loaded.engine.request_limit(cap));
+    limit.unwrap_or(0)
+}
 #[derive(Clone, Copy)]
 enum TurnRetention {
     Forgetting,
@@ -103,6 +141,9 @@ pub mod app_modules;
 pub struct SessionState<E: Engine> {
     #[cfg(feature = "app-modules")]
     modules: Option<app_modules::Pending<E::Capability>>,
+    /// The sends that ActivityKit has not answered.
+    #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+    activity_sends: Vec<(u64, E::Capability)>,
     engine: Option<SessionLoader<E>>,
     error: String,
     // What a driver step holds of an exchange until a later step answers it.
@@ -112,8 +153,9 @@ pub struct SessionState<E: Engine> {
     pub(crate) window_io: window::WindowIo,
     #[cfg(not(exact_core_no_std))]
     clock_origin: Option<std::time::Instant>,
-    #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
     uptime_at_zero: Option<f64>,
+    #[cfg(any(exact_sounds, not(exact_core_product)))]
+    sounds: sounds::Voices,
     output: String,
     settle: fn(&mut SessionLoader<E>),
     turns: TurnRetention,
@@ -173,12 +215,15 @@ impl<E: Engine> SessionState<E> {
             carried: BTreeMap::new(),
             #[cfg(feature = "app-modules")]
             modules: None,
+            #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+            activity_sends: Vec::new(),
             #[cfg(not(exact_core_no_std))]
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]
             clock_origin,
-            #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
             uptime_at_zero: None,
+            #[cfg(any(exact_sounds, not(exact_core_product)))]
+            sounds: Default::default(),
             output: String::new(),
             settle: |_| {},
             turns: TurnRetention::Forgetting,
@@ -252,60 +297,61 @@ impl<E: Engine> SessionState<E> {
         }
     }
 
-    /// Apple schedules timers against uptime. Bundled app time starts near zero
-    /// because its wall clock already includes all time before launch.
+    /// Apple schedules timers against uptime, which counts from the device's start. The
+    /// session's clock counts from the launch, as `performanceNow()` does on every host: from
+    /// the session's creation where that was recorded, or else from the first clock lent.
     #[inline]
     pub fn resolve_uptime_anchor(
         &self,
-        _sample: impl FnOnce() -> f64,
-        _engine_now: f64,
+        sample: impl FnOnce() -> f64,
+        engine_now: f64,
     ) -> Result<f64, String> {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            let sample = validate_live_clock_sample(_sample())?;
-            if let Some(base) = self.uptime_at_zero {
-                return Ok(base);
-            }
-            let elapsed = self
-                .clock_origin
-                .map_or(0., |origin| origin.elapsed().as_secs_f64() * 1000.)
-                .max(if _engine_now.is_finite() {
-                    _engine_now
-                } else {
-                    0.
-                });
-            Ok(sample - elapsed)
+        let sample = validate_live_clock_sample(sample())?;
+        if let Some(base) = self.uptime_at_zero {
+            return Ok(base);
         }
-        #[cfg(not(all(feature = "ibex-carrier", not(exact_core_no_std))))]
-        {
-            Ok(0.)
-        }
+        let elapsed = if engine_now.is_finite() {
+            engine_now
+        } else {
+            0.
+        };
+        #[cfg(not(exact_core_no_std))]
+        let elapsed = self.clock_origin.map_or(elapsed, |origin| {
+            elapsed.max(origin.elapsed().as_secs_f64() * 1000.)
+        });
+        Ok(sample - elapsed)
     }
 
     #[inline]
-    pub fn commit_uptime_anchor(&mut self, _base: f64) {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            self.clock_origin
-                .get_or_insert_with(std::time::Instant::now);
-            self.uptime_at_zero.get_or_insert(_base);
-        }
+    pub fn commit_uptime_anchor(&mut self, base: f64) {
+        #[cfg(not(exact_core_no_std))]
+        self.clock_origin
+            .get_or_insert_with(std::time::Instant::now);
+        self.uptime_at_zero.get_or_insert(base);
     }
 
     #[inline]
     pub fn uptime_at_zero(&self) -> f64 {
-        #[cfg(all(feature = "ibex-carrier", not(exact_core_no_std)))]
-        {
-            self.uptime_at_zero.unwrap_or(0.)
-        }
-        #[cfg(not(all(feature = "ibex-carrier", not(exact_core_no_std))))]
-        {
-            0.
-        }
+        self.uptime_at_zero.unwrap_or(0.)
     }
 
     /// Borrow the session engine exclusively for one platform turn.
     pub fn engine(&mut self) -> Result<&mut SessionLoader<E>, String> {
+        // The host's next call after a refused reply comes here. `exact dev macos` shows stderr.
+        #[cfg(all(target_os = "macos", any(exact_names_issuers, exact_core_development)))]
+        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
+            eprintln!("exact-macos refusal: {why}");
+        }
+        // `exact dev ios` shows this log.
+        #[cfg(exact_ios_development)]
+        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
+            unsafe extern "C" {
+                fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
+            }
+            let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
+            // SAFETY: Both strings end in a zero byte and outlive the call.
+            unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+        }
         self.engine.as_mut().ok_or_else(|| {
             if self.error.is_empty() {
                 "session did not boot; recreate it with a valid plan".into()
@@ -444,13 +490,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[doc(hidden)]
-    pub fn dismiss_modal(&mut self, modal_root_visit: u64, count: u32) -> bool {
-        #[cfg(not(exact_core_product))]
-        if count > 1 {
-            return (0..count).all(|_| self.post(Event::Back));
-        }
-        #[cfg(exact_core_product)]
-        let _ = count;
+    pub fn dismiss_modal(&mut self, modal_root_visit: u64, _count: u32) -> bool {
         self.post(Event::DismissModal { modal_root_visit })
     }
 
@@ -796,6 +836,16 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     true
 }
 
+#[cfg(any(exact_event_streams, test))]
+mod streams;
+#[cfg(any(exact_event_streams, test))]
+pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
+#[cfg(any(exact_sounds, not(exact_core_product)))]
+#[path = "sounds.rs"]
+pub mod sounds;
+#[cfg(all(any(exact_sounds, not(exact_core_product)), not(exact_apple_canvas)))]
+pub use sounds::exact_session_take_sounds;
+
 /// A synchronous receiver for indices into `exact_plan::HAPTIC_KINDS`.
 pub type HapticEmit = Option<extern "C" fn(*mut c_void, u8)>;
 
@@ -857,6 +907,9 @@ macro_rules! session_entries {
             exact_session_open(url: *const u8, len: usize) -> bool => "open", open_bytes(url, len);
             /// Call only after a completed platform pop.
             exact_session_back() -> bool => "back", post(Event::Back);
+            #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+            exact_session_traverse(shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool
+                => "traverse", post(Event::Traverse { shown, outlet, source, destination });
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);
@@ -991,19 +1044,29 @@ pub mod inset_readers;
 mod mac_markdown;
 #[cfg(exact_native)]
 mod native;
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+mod ranges;
 mod viewport;
 pub use exact_engine_api::{
     ContentOwnerId, ControllerMargins, LayoutRegions, NavigationClearance, OwnerSample,
     ScrollClearance, ScrollMeasurement, ScrollTerms, ViewportSample,
 };
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+#[doc(hidden)]
+pub use ranges::*;
 pub use viewport::*;
 
 #[cfg(exact_button_metrics)]
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+#[doc(hidden)]
+pub mod display;
 #[cfg(not(exact_apple_canvas))]
 use core_product as exact_engine_selected;
+#[cfg(all(target_vendor = "apple", exact_bundle_version))]
+pub use core_product::bundle_delivery;
 #[cfg(all(target_os = "macos", not(exact_core_product)))]
 pub use core_product::clock_place::{collection_place, device as device_place};
 #[cfg(exact_apple_canvas)]
@@ -1042,6 +1105,15 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
+#[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+mod activities;
+#[cfg(any(exact_page, all(test, not(exact_core_product))))]
+mod page;
+#[cfg(all(
+    target_vendor = "apple",
+    any(exact_widget_values, all(test, not(exact_core_product)))
+))]
+mod widget_values;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
 
@@ -1070,12 +1142,16 @@ pub unsafe extern "C" fn exact_mac_text_scale(raw: *mut c_void, scale: f32) -> i
 pub unsafe extern "C" fn exact_mac_window_page(
     raw: *mut c_void,
     focused: bool,
+    hidden: bool,
     kept: bool,
     restores: u16,
 ) -> i32 {
     let session = &mut *raw.cast::<SessionState<CoreEngine>>();
     let result = session.engine().and_then(|loaded| {
-        match loaded.engine.set_window_page(focused, kept, restores) {
+        match loaded
+            .engine
+            .set_window_page(focused, hidden, kept, restores)
+        {
             Verdict::Accepted => Ok(()),
             v => Err(format!("window page refused ({v:?})")),
         }
@@ -1201,8 +1277,12 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
+#[cfg(all(feature = "ibex-carrier", exact_app_secrets))]
+mod kept_secrets;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
+#[cfg(any(test, feature = "share-handler"))]
+mod share_handler;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]

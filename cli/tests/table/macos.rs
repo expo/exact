@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run, Files, Verdict};
+use super::{android::run_app, finding, finding_sites, run, Files, Verdict};
 
 #[test]
 fn text_export_grant_locates_only_callable_text_saves() {
@@ -135,7 +135,161 @@ component App:
 }
 
 #[test]
-fn frame_sizing_is_specific_to_web_previews() {
+fn macos_passkey_plans_require_an_external_profile() {
+    let files = super::ios::ACCOUNT;
+    let (plan, _) = run("exact build macos --plan --release", files);
+    assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+    let why = plan.result["blockers"][0].as_str().unwrap();
+    assert!(
+        why.contains("passkeys") && why.contains("--unsigned"),
+        "{why}"
+    );
+    let (plan, _) = run("exact build macos --plan --unsigned", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    assert!(plan.result["steps"][0]
+        .as_str()
+        .unwrap()
+        .contains("every entitlement"));
+    let xml = plan.result["entitlements"].as_str().unwrap();
+    assert_eq!(xml.matches("<key>").count(), 1);
+    assert!(xml.contains("<key>com.apple.developer.associated-domains</key><array><string>webcredentials:example.org</string></array>"));
+}
+
+#[test]
+fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
+    let app = r#"component App:
+  state suppress = false
+  action archive:
+    suppress = false
+  view:
+    dialog id="ask" role="alertdialog" aria-label="Archive?":
+      input type="checkbox" bind=suppress aria-label="Do not ask again"
+      button "Archive" press=archive command="close" commandfor="ask"
+      button "Cancel" command="close" commandfor="ask"
+"#;
+    let manifest = br#"{"name":"Archive","app":{"id":"org.example.archive","name":"Archive"}}"#;
+    for host in ["macos", "web", "ios", "android", "windows", "linux"] {
+        let check = |source: &str| {
+            let files: Files = &[("app.json", manifest), ("app.contract", source.as_bytes())];
+            run(&format!("exact check {host}"), files).0
+        };
+        let out = check(app);
+        if matches!(host, "macos" | "web") {
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+        } else {
+            let error = finding(&out, "[lower-alertdialog]").unwrap();
+            assert_eq!(error.range.as_ref().unwrap().line, 7);
+            assert!(error.message.contains("checkbox") && error.message.contains("plain `dialog`"));
+            let mut plain = app.replace(" role=\"alertdialog\"", "");
+            if host == "ios" {
+                assert!(error.message.contains("`switch`"));
+                plain = plain.replace(" bind=", " switch bind=");
+            }
+            let repaired = check(&plain);
+            assert_eq!(
+                repaired.verdict,
+                Verdict::Pass,
+                "{host} {:?}",
+                repaired.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn ios_refuses_find_without_a_document() {
+    let source = br#"component App:
+  state target = "chapter"
+  action search:
+    openFind(target)
+  view:
+    button "Find" press=search
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", source)]);
+    assert_eq!(out.exit_code, 1);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("`openFind` needs an `iframe`")),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
+fn ios_and_macos_open_find_in_a_document() {
+    let source = r#"component App:
+  action search():
+    openFind("chapter")
+  view:
+    column:
+      button "Find" press=search
+      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    for host in ["ios", "macos"] {
+        let (out, _) = run(&format!("exact check {host} --strict"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    // The web takes no `data:` address.
+    let page = source.replace("data:text/html,Hello", "https://example.org/chapter");
+    let files: Files = &[("app.contract", page.as_bytes()), files[1]];
+    for host in ["web", "android", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let named = out.findings.iter().any(|f| f.message.contains("openFind"));
+        assert!(named, "{host}: {:?}", out.findings);
+        if matches!(host, "android" | "linux") {
+            let refusal = finding(&out, "command.openFind").unwrap();
+            assert!(refusal.message.contains("iOS and macOS"), "{refusal:?}");
+        }
+    }
+}
+
+#[test]
+fn ios_and_macos_open_a_document_at_a_place_and_report_the_next() {
+    let source = r#"component App:
+  state place = 0
+  action moved(left: number, top: number):
+    place = top
+  view:
+    column:
+      text `${place}`
+      iframe "data:text/html,Hello" sandbox="" PLACE height=300
+"#;
+    let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
+    for (place, word) in [("scrollTop=place", "scrolltop"), ("scroll=moved", "scroll")] {
+        let app = source.replace("PLACE", place);
+        let page = app.replace("data:text/html,Hello", "https://example.org/chapter");
+        for host in ["ios", "macos"] {
+            let (out, _) = run(
+                &format!("exact check {host} --strict"),
+                &[("app.contract", app.as_bytes()), ("app.json", manifest)],
+            );
+            assert_eq!(out.exit_code, 0, "{host}: {place}: {:?}", out.findings);
+        }
+        for host in ["web", "ios", "android", "linux", "windows"] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[("app.contract", page.as_bytes()), ("app.json", manifest)],
+            );
+            assert_eq!(out.exit_code, 1, "{host}: {place}");
+            // No web page works on iOS yet.
+            let word = if host == "ios" { "iframe" } else { word };
+            let named = |f: &exact_diag::Diagnostic| f.message.to_lowercase().contains(word);
+            assert!(out.findings.iter().any(named), "{host}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn frame_sizing_names_the_targets_that_take_it() {
     let source = r#"component App:
   state count = 0
   action pick(e: MouseEvent):
@@ -158,28 +312,45 @@ fn frame_sizing_is_specific_to_web_previews() {
     ];
     let (web, _) = run("exact check web --strict", files);
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in ["macos", "ios", "android", "linux"] {
+    for host in ["macos", "ios", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 1, "{host}");
         let mut lines = Vec::new();
         for error in &out.findings {
-            if error.message.contains("Omit `frame-sizing` or target web") {
+            if error.message.contains("`frame-sizing`") {
+                assert!(error
+                    .message
+                    .contains("Omit `frame-sizing` or target web or Android."));
+                let own = error.message.contains("a document of the app");
+                assert!(own, "{host}");
                 assert_eq!(error.actual.as_deref(), Some("[lower-attr-tag]"));
                 let range = error.range.as_ref().unwrap();
                 assert_eq!(&source[range.start..range.end], "frame-sizing");
                 lines.push(range.line);
             }
         }
-        assert_eq!(lines, [7, 8], "{host} {:?}", out.findings);
+        let refused: &[usize] = if host == "android" { &[] } else { &[7, 8] };
+        assert_eq!(lines, refused, "{host} {:?}", out.findings);
         assert!(out
             .findings
             .iter()
             .any(|e| e.message.contains("::backdrop")));
-        assert_eq!(
-            finding(&out, "[mouse-detail-target]").is_some(),
-            host != "macos"
-        );
+        assert!(finding(&out, "[mouse-detail-target]").is_none());
     }
+}
+
+fn check_focus(host: &str, source: &str) -> super::Envelope {
+    run(
+        &format!("exact check {host}"),
+        &[
+            ("app.contract", source.as_bytes()),
+            (
+                "app.json",
+                br#"{"app":{"id":"org.example.panes","name":"Panes"}}"#,
+            ),
+        ],
+    )
+    .0
 }
 
 #[test]
@@ -199,21 +370,8 @@ component Pane(paneId: string, enter: action(string)):
     column focusin=enter(paneId):
       button "Open" tabindex=0
 "#;
-    let check = |host: &str, source: &str| {
-        run(
-            &format!("exact check {host}"),
-            &[
-                ("app.contract", source.as_bytes()),
-                (
-                    "app.json",
-                    br#"{"app":{"id":"org.example.panes","name":"Panes"}}"#,
-                ),
-            ],
-        )
-        .0
-    };
     for host in ["web", "macos"] {
-        let out = check(host, app);
+        let out = check_focus(host, app);
         assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
     }
     let field = app.replace("button \"Open\" tabindex=0", "input aria-label=\"Filter\"");
@@ -222,7 +380,7 @@ component Pane(paneId: string, enter: action(string)):
         "input aria-label=\"Filter\"\n      button \"Submit\"",
     );
     for host in ["ios", "android", "linux", "windows"] {
-        let out = check(host, app);
+        let out = check_focus(host, app);
         assert!(
             out.findings.iter().any(|f| f.message.contains("focusin")
                 && f.message.contains("press")
@@ -232,7 +390,7 @@ component Pane(paneId: string, enter: action(string)):
         );
         if host != "windows" {
             for form in [&field, &mixed] {
-                let out = check(host, form);
+                let out = check_focus(host, form);
                 assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
             }
         }
@@ -240,37 +398,304 @@ component Pane(paneId: string, enter: action(string)):
 }
 
 #[test]
-fn press_detail_requires_a_host_that_counts_clicks() {
-    let app = br#"component App:
+fn focus_within_requires_a_host_that_knows_both_elements() {
+    let source = r#"component App
+  state open = true
+  action left(e: FocusEvent)
+    if !e.within
+      open = false
+  view
+    column focusout=left
+      input aria-label="Search"
+"#;
+    let compare = source
+        .replace("state open = true", "state last: FocusEvent? = none")
+        .replace("!e.within", "last != some(e)")
+        .replace("open = false", "last = some(e)");
+    for host in ["web", "android", "linux"] {
+        for source in [source, &compare] {
+            let out = check_focus(host, source);
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+        }
+    }
+    for host in ["ios", "macos", "windows"] {
+        let out = check_focus(host, source);
+        let error = finding(&out, "[focus-within-target]").unwrap();
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "within");
+        assert!(error.message.contains("Target web, Android or Linux"));
+        if host != "windows" {
+            let out = check_focus(host, &compare);
+            assert!(finding(&out, "[focus-within-target]").is_some());
+            let presence = check_focus(host, &compare.replace("last != some(e)", "last == none"));
+            assert_eq!(
+                presence.verdict,
+                Verdict::Pass,
+                "{host} {:?}",
+                presence.findings
+            );
+            let ids = source.replace("!e.within", "e.relatedTarget == none");
+            let out = check_focus(host, &ids);
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn a_character_range_requires_a_host_that_measures_text() {
+    let source = r#"component App
+  state start = 0
+  action inspect(e: PointerEvent)
+    start = e.characterRange?.start ?? -1
+  view
+    text "Some text" contextmenu=inspect
+"#;
+    for host in ["web", "macos", "ios"] {
+        let out = check_focus(host, source);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    }
+    let plain = source.replace("e.characterRange?.start ?? -1", "e.offsetX");
+    for host in ["android", "linux", "windows"] {
+        let out = check_focus(host, source);
+        let error = finding(&out, "[character-range-target]").unwrap();
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "characterRange");
+        let out = check_focus(host, &plain);
+        assert!(finding(&out, "[character-range-target]").is_none());
+    }
+}
+
+#[test]
+fn an_image_load_event_requires_the_web() {
+    let source = r#"component App
+  state width = 0
+  action loaded(e: ImageLoadEvent)
+    width = e.naturalWidth
+  view
+    column
+      image "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Dot" load=loaded
+      text `${width}`
+"#;
+    let out = check_focus("web", source);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let plain = source
+        .replace("(e: ImageLoadEvent)", "")
+        .replace("e.naturalWidth", "1");
+    for host in ["macos", "ios", "android", "linux", "windows"] {
+        let out = check_focus(host, source);
+        let error = finding(&out, "[image-load-target]").unwrap();
+        assert!(error.range.is_some(), "{host} {error:?}");
+        let out = check_focus(host, &plain);
+        assert!(finding(&out, "[image-load-target]").is_none());
+    }
+}
+
+#[test]
+fn press_points_and_counts_are_available_on_ordinary_buttons() {
+    let app = r#"component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.offsetX + e.offsetY + e.clientX + e.clientY + e.detail
+  view:
+    button "Talk" press=pick
+"#;
+    for host in ["web", "macos", "ios", "android", "linux", "windows"] {
+        let out = check_focus(host, app);
+        assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
+    }
+    let switch = br#"component App:
+  state enabled = true
+  state x = 0
+  action pick(e: MouseEvent):
+    x = e.offsetX + e.offsetY + e.detail
+  view:
+    input type="checkbox" switch bind=enabled press=pick aria-label="Sound"
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", switch)]);
+    for field in ["offsetX", "offsetY", "detail"] {
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(field)
+                && f.message.contains("switch")
+                && f.message.contains("ordinary button")),
+            "{field} {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn press_detail_requires_a_pointer_event_on_mobile() {
+    let alert = r#"dialog id="prompt" role="alertdialog" aria-label="Prompt":
+            button "Confirm" press=pick commandfor="prompt" command="close""#;
+    let menu = r#"button "Open" popovertarget="options"
+          column id="options" popover="auto" role="menu":
+            button "Item" press=pick popovertarget="options" popovertargetaction="hide""#;
+    let header = "header:\n            button \"Header\" press=pick";
+    let toolbar = r#"row role="toolbar" toolbarPlacement="bottom":
+            button "Toolbar" press=pick"#;
+    let glass = r#"button "Glass" appearance="none" backgroundMaterial="glass" press=pick"#;
+    let radio = r#"row role="radiogroup" aria-label="Mode":
+            for item in ["A", "B"] key=item:
+              button role="radio" aria-checked=(item == "A") press=pick:
+                text item"#;
+    let check = |host, bar, content| {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail + e.offsetX
+  action coordinate(e: MouseEvent):
+    count = e.clientX
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${{entry.id}}` navigationBar="{bar}":
+          {content}
+          button "Talk" press=pick
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", app.as_bytes())],
+        )
+        .0
+    };
+    for (host, content, kind) in [
+        ("ios", alert, "alert action"),
+        ("android", alert, "alert action"),
+        ("ios", menu, "menu action"),
+        ("ios", header, "navigation item"),
+        ("ios", toolbar, "toolbar item"),
+        ("ios", glass, "interactive glass button"),
+        ("ios", radio, "segmented radio button"),
+    ] {
+        let out = check(host, "auto", content);
+        for id in ["mouse-detail-target", "mouse-offset-target"] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(id)
+                    && f.message.contains(kind)
+                    && f.message.contains("ordinary button")),
+                "{host} {content}: {:?}",
+                out.findings
+            );
+        }
+    }
+    for (bar, content) in [
+        ("none", header),
+        ("auto", &format!("{glass} glassInteractive=false")),
+        (
+            "auto",
+            &radio.replace("row role", r#"row appearance="none" role"#),
+        ),
+        ("auto", &alert.replace("press=pick", "press=coordinate")),
+    ] {
+        let out = check("ios", bar, content);
+        assert_eq!(out.verdict, Verdict::Pass, "{content}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn press_detail_requires_a_touch_on_a_native_tab_bar() {
+    let tabs = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  state clicks = 0
+  action pick(name: string, e: MouseEvent):
+    clicks = e.detail
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="":
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=`panel-${t.name}`:
+          for e in t.stack key=e.id:
+            column navigationKey=`${e.id}`:
+              text e.name
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+          image "symbol:star"
+          text "Home"
+        button role="tab" aria-controls="panel-saved" aria-selected=(nav.tab == "saved") press=pick("saved"):
+          image "symbol:heart"
+          text "Saved"
+"#;
+    let check = |app: &str| run("exact check ios", &[("app.contract", app.as_bytes())]).0;
+    let native = check(tabs);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("mouse-detail-target")
+                && f.message.contains("tab bar item")
+                && f.message.contains("ordinary button")),
+        "{:?}",
+        native.findings
+    );
+    let local = check(&tabs.replace("e.detail", "e.offsetX"));
+    assert!(local
+        .findings
+        .iter()
+        .any(|f| f.message.contains("MouseEvent.offsetX")
+            && f.message.contains("tab bar item")
+            && f.message.contains("ordinary button")));
+    let coordinates = tabs.replace("e.detail", "e.clientX");
+    let text_tabs = r#"      row role="tablist":
+        button "One" role="tab" aria-selected=true press=read
+        button "Two" role="tab" aria-selected=false press=read
+"#;
+    for app in [
+        tabs.replace("row role", r#"row appearance="none" role"#),
+        tabs.replace("row role", r#"row aria-orientation="vertical" role"#),
+        coordinates.replace(
+            "  view:",
+            "  action read(e: MouseEvent):\n    clicks = e.detail\n  view:",
+        ) + text_tabs,
+        coordinates,
+    ] {
+        let out = check(&app);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    }
+}
+
+#[test]
+fn press_detail_follows_a_forwarded_event_at_each_header() {
+    let source = r#"routes nav:
+  home "/"
+component App:
   state count = 0
   action pick(e: MouseEvent):
     count = e.detail
   view:
-    button "Talk" press=pick
+    main navigationKey=`${top(nav).id}` navigationBack="":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` navigationBar="auto":
+          header:
+            Control(send=pick)
+        column navigationKey=`${entry.name}` navigationBar="none":
+          header:
+            Control(send=pick)
+
+component Control(send: action(MouseEvent)):
+  action forward(e: MouseEvent):
+    send(e)
+  view:
+    button "Select" press=forward
 "#;
-    let files: Files = &[
-        (
-            "app.json",
-            br#"{"name":"Talk","app":{"name":"Talk","id":"org.example.talk"}}"#,
-        ),
-        ("app.contract", app),
-    ];
-    for cmd in ["exact check web", "exact check macos"] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
-    }
-    for cmd in ["exact check ios", "exact check android"] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(
-            finding_sites(&out, "[mouse-detail-target]"),
-            [("app.contract", 4)]
-        );
-        let point = std::str::from_utf8(app)
-            .unwrap()
-            .replace("e.detail", "e.clientX");
-        let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
-    }
+    let check = |app: &str| run("exact check ios", &[("app.contract", app.as_bytes())]).0;
+    let inline = check(&source.replace("\"auto\"", "\"none\""));
+    assert_eq!(inline.verdict, Verdict::Pass, "{:?}", inline.findings);
+    let native = check(source);
+    assert!(
+        native
+            .findings
+            .iter()
+            .any(|f| f.message.contains("mouse-detail-target")
+                && f.message.contains("navigation item")),
+        "{:?}",
+        native.findings
+    );
 }
 
 #[test]
@@ -281,23 +706,26 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
     hex = next
   view:
     column role="marquee" aria-label="Steps":
-      input type="color" value=hex aria-label="Text color" change=picked
+      input type="month" value=hex aria-label="Text color" change=picked
       column role=(hex == "" ? "group" : "marquee"):
         text hex
       input type="file" aria-label="Upload"
       input type="radio" aria-label="Pick"
-      input type="datetime-local" aria-label="Start"
+      input type="datetime-local" min="2027" step="90" aria-label="Start"
       if hex == "":
         input type="file" role="marquee" aria-label="Conditional upload"
+      input type="date" min="2026-12-07" step="7" aria-label="Week starting"
+      input type="time" min="08:00" step="900" aria-label="Reminder"
 "##;
     let files: Files = &[("app.contract", source.as_bytes())];
     let (check, _) = run("exact check macos --strict", files);
     let keys = [
         ("host.macos.unpresented-role.marquee", &[6, 8, 14][..]),
-        ("host.macos.unpresented-field.color", &[7][..]),
-        ("host.macos.unpresented-control.file", &[10, 14][..]),
+        ("host.macos.unpresented-field.month", &[7][..]),
         ("host.macos.unpresented-control.radio", &[11][..]),
-        ("host.macos.unpresented-control.datetime-local", &[12][..]),
+        ("host.macos.time-precision", &[12][..]),
+        ("host.macos.time-step", &[12][..]),
+        ("host.macos.date-step", &[15][..]),
     ];
     assert_eq!(check.exit_code, 1, "{check:?}");
     for (key, lines) in keys {
@@ -325,13 +753,14 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
         }
         assert!(!scratch.0.join(".exact/build/macos").exists());
     }
+    assert!(finding(&check, "host.macos.unpresented-control.file").is_none());
     let shown = source
         .replace("marquee", "group")
-        .replace("type=\"file\"", "type=\"checkbox\"")
         .replace("type=\"radio\"", "type=\"date\"")
-        .replace("type=\"datetime-local\"", "type=\"time\"");
-    for ty in ["text", "email", "password"] {
-        let app = shown.replace("type=\"color\"", &format!("type=\"{ty}\""));
+        .replace(" min=\"2027\" step=\"90\"", "")
+        .replace(" step=\"7\"", "");
+    for ty in ["text", "email", "password", "color"] {
+        let app = shown.replace("type=\"month\"", &format!("type=\"{ty}\""));
         let (out, _) = run(
             "exact check macos --strict",
             &[("app.contract", app.as_bytes())],
@@ -573,4 +1002,153 @@ fn macos_helper_plans_require_a_signed_direct_release() {
             assert_eq!(check.result["errors"], 1);
         }
     }
+}
+
+#[test]
+fn selectable_paragraph_context_menu_is_a_secondary_click_on_macos() {
+    let app = r#"component App:
+  state target = ""
+  state saved = ""
+  action aim(id: string):
+    target = id
+  action save:
+    saved = target
+  view:
+    column:
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
+      text saved
+"#;
+    let files: Files = &[("app.contract", app.as_bytes())];
+    let mac = run("exact check macos", files).0;
+    assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
+    let ios = run("exact check ios", files).0;
+    let error = finding(&ios, "value.style.user_select").unwrap();
+    assert_eq!(error.range.as_ref().unwrap().line, 10);
+    for word in ["user-select", "contextmenu", "long press", "macOS", "web"] {
+        assert!(error.message.contains(word), "{error:?}");
+    }
+}
+
+#[test]
+fn native_check_warns_when_nothing_scrolls_a_page_of_repeated_rows() {
+    let page = |body: &str| {
+        format!(
+            r#"component App:
+  state dishes = ["Soup"]
+  action add:
+    dishes = dishes.concat(["Pie"])
+  view:
+    main width="100%" height="100%":
+      button "Add" press=add
+{body}
+"#
+        )
+    };
+    let rows = |open: &str| {
+        page(&format!(
+            "      {open}:\n        for dish in dishes key=dish:\n          text dish"
+        ))
+    };
+    let warned = |host: &str, source: &str| {
+        let out = run_app(&format!("exact check {host}"), source);
+        assert_eq!(out.exit_code, 0, "{source}\n{:?}", out.findings);
+        let found = out.findings.iter().find(|f| {
+            f.id == "check.warning"
+                && f.message
+                    .contains(r#"`scroll width="100%" height="100%":`"#)
+        });
+        found.map(|f| f.range.as_ref().unwrap().line)
+    };
+    for host in ["android", "ios", "macos"] {
+        assert_eq!(warned(host, &rows("column gap=8")), Some(8), "{host}");
+    }
+    assert_eq!(warned("web", &rows("column gap=8")), None);
+    let grid = r#"column display="grid" grid-template-columns="1fr 1fr""#;
+    assert_eq!(warned("macos", &rows(grid)), Some(8));
+    for reached in [
+        r#"scroll width="100%" height="100%""#,
+        r#"column height=200 overflow="auto""#,
+        r#"dialog id="all" aria-label="All dishes""#,
+        "row gap=8",
+    ] {
+        assert_eq!(warned("macos", &rows(reached)), None, "{reached}");
+    }
+    let constant =
+        "      column:\n        for dish in [\"Soup\", \"Pie\"] key=dish:\n          text dish";
+    assert_eq!(warned("macos", &page(constant)), None);
+    let named = page("      column:\n        for dish in NAMES key=dish:\n          text dish");
+    let named = format!("data NAMES: string[] = [\"Soup\", \"Pie\"]\n{named}");
+    assert_eq!(warned("macos", &named), None);
+    let first =
+        |count: u32| rows("column").replace("in dishes", &format!("in dishes.slice(0, {count})"));
+    assert_eq!(warned("macos", &first(5)), None);
+    assert_eq!(warned("macos", &first(50)), Some(8));
+    let layers = "      column:\n        for dish in dishes key=dish:\n          column position=\"absolute\" inset=0:\n            text dish";
+    assert_eq!(warned("macos", &page(layers)), None);
+    // A row that a component draws is in the page of its caller.
+    let through = |open: &str| {
+        let calls = format!("      {open}:\n        Dishes(dishes=dishes)");
+        let part = "\ncomponent Dishes(dishes: string[]):\n  view:\n    column:\n      for dish in dishes key=dish:\n        text dish\n";
+        page(&calls) + part
+    };
+    assert_eq!(warned("macos", &through("column")), Some(13));
+    let scroller = r#"scroll width="100%" height="100%""#;
+    assert_eq!(warned("macos", &through(scroller)), None);
+}
+
+#[test]
+fn native_checks_and_builds_refuse_an_icon_that_cannot_be_decoded() {
+    // A 1 by 1 grey PNG whose row starts with `filter`. Its lengths and checksums are right.
+    let icon = |filter: u8| {
+        let mut file = Vec::new();
+        let encoder = png::Encoder::new(&mut file, 1, 1);
+        let sum = u16::from(filter) + 1;
+        let row = [0x78, 1, 1, 2, 0, 0xfd, 0xff, filter, 0];
+        let data = [&row[..], &(2 * sum).to_be_bytes(), &sum.to_be_bytes()].concat();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_chunk(png::chunk::IDAT, &data).unwrap();
+        drop(writer);
+        file
+    };
+    let icons = r#""icons":[{"src":"assets/icon.png","sizes":"1024x1024"}]"#;
+    let findings = |command: &str, icons: &str, png: &[u8]| {
+        let manifest = format!(r#"{{"app":{{"id":"org.example.kiln","name":"Kiln"}},{icons}}}"#);
+        let files: Files = &[
+            (
+                "app.contract",
+                b"component App\n  view\n    text \"Kiln\"\n",
+            ),
+            ("app.json", manifest.as_bytes()),
+            ("assets/icon.png", png),
+        ];
+        run(command, files).0.findings
+    };
+    for host in ["android", "ios", "macos", "web"] {
+        for command in [
+            format!("exact check {host}"),
+            format!("exact build {host} --plan"),
+        ] {
+            let refused = |png: &[u8]| {
+                let mut found = findings(&command, icons, png);
+                found.retain(|f| f.message.contains("icon"));
+                found
+            };
+            assert!(refused(&icon(0)).is_empty(), "{command}");
+            let found = refused(&icon(253));
+            assert_eq!(found.len(), 1, "{command}: {found:?}");
+            let id = match command.as_str() {
+                "exact check web" => "web.input-invalid",
+                _ => "check.finding",
+            };
+            assert_eq!(found[0].id, id);
+            for word in ["app.json", "assets/icon.png", "filter method"] {
+                assert!(found[0].message.contains(word), "{command}: {found:?}");
+            }
+        }
+    }
+    let alternate = format!(r#""alternate_icons":[{{"name":"Alt",{icons}}}]"#);
+    let found = findings("exact build ios --plan", &alternate, &icon(253));
+    assert!(found[0].message.contains("filter method"), "{found:?}");
 }

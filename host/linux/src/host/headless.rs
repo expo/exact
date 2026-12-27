@@ -27,22 +27,22 @@
 //! Use boxes, ASCII text in the built-in bitmap font and images with explicit
 //! sizes. Supply decoded images with [Session::set_image]. The CPU painter
 //! rounds edges to whole pixels, scales the font in whole steps and applies
-//! opacity to each paint. Use `if` to omit a node. Dialogs, `display="none"`,
+//! opacity to each paint. Use `display="none"` to hide a subtree. Dialogs,
 //! scrolling, justified text and borders other than solid or none are unsupported.
 //! Keep state local to the session. It has no router, storage or running clock.
 //! Derive time and dimensions from the template or frame number. The session
-//! cannot answer `performanceNow()`, `frame()` or `measure()`.
+//! cannot answer `performanceNow()`, `frame()`, `measure()` or `langOf()`.
 //! Each side of a frame or image takes 1 to 16,384 pixels, up to 16,777,216
 //! pixels in total.
 
-use super::Host;
+use super::{admit, Host};
 use crate::font;
 pub use crate::Picture;
 use exact_core_plan::BindingKey;
 pub use exact_painted::Accessible;
-use exact_plan::{bytecode, Opcode, Plan, Stdlib, Value};
+use exact_plan::{Opcode, Plan, Stdlib, Value};
 pub use exact_scene::Role;
-use exact_schema::{NodeType, PropId, StyleId};
+use exact_schema::{NodeType, PropId};
 
 /// A compiled Contract with its own app state and pictures.
 pub struct Session {
@@ -64,7 +64,18 @@ pub struct Frame<'a> {
 impl Frame<'_> {
     /// Build this revision's accessibility tree only when requested.
     pub fn tree(&self) -> Result<Vec<Accessible>, String> {
-        exact_painted::read_accessibility(self.scene)
+        fn visible(scene: &exact_scene::Snapshot, nodes: &mut Vec<Accessible>) {
+            nodes.retain_mut(|node| {
+                if scene.display_none(node.node) {
+                    return false;
+                }
+                visible(scene, &mut node.children);
+                true
+            });
+        }
+        let mut tree = exact_painted::read_accessibility(self.scene)?;
+        visible(self.scene, &mut tree);
+        Ok(tree)
     }
 }
 
@@ -80,7 +91,10 @@ fn area((width, height): (u32, u32)) -> Result<usize, String> {
 
 fn admit(plan: &Plan) -> Result<(), String> {
     if plan.router.is_some() || !plan.routes.is_empty() || plan.root_settings_required() {
-        return Err("remove routes and persist from the headless template. Use local state".into());
+        return Err(
+            "remove routes, persist and setLocale from the headless template. Use local state"
+                .into(),
+        );
     }
     if exact_core_plan::needs_dialogs(plan) {
         return Err("replace the dialog with a conditional box in the headless template".into());
@@ -95,7 +109,6 @@ fn admit(plan: &Plan) -> Result<(), String> {
         }
     }
     for binding in plan.bindings.iter() {
-        use StyleId::*;
         let Some(style) = binding.style_id() else {
             use PropId::*;
             let prop = PropId::from_wire(binding.id).ok_or("unknown headless property")?;
@@ -114,75 +127,29 @@ fn admit(plan: &Plan) -> Result<(), String> {
             }
             continue;
         };
-        let allow = |choices: &[&str], property: &str| {
-            exact_core_plan::binding_closed_values(plan, &binding, |value| {
-                choices.contains(&value.as_str()?).then_some(())
-            })
-            .ok_or_else(|| format!("headless {property} accepts only {}", choices.join(", ")))
-        };
-        match style {
-            BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft => {
-                allow(&["solid", "none"], "border-style")?
-            }
-            Display => allow(&["block", "flex", "grid"], "display")?,
-            TextAlign => allow(&["start", "end", "left", "center", "right"], "text-align")?,
-            OverflowX | OverflowY => {
-                allow(&["visible", "hidden", "clip"], "overflow-x or overflow-y")?
-            }
-            PositionType => allow(&["static", "relative", "absolute"], "position")?,
-            Width | Height | MinWidth | MinHeight | MaxWidth | MaxHeight | AspectRatio
-            | BoxSizing | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft | MarginTop
-            | MarginRight | MarginBottom | MarginLeft | Top | Right | Bottom | Left => continue,
-            FlexDirection | FlexWrap | FlexGrow | FlexShrink | FlexBasis | JustifyContent
-            | JustifyItems | AlignItems | AlignSelf | AlignContent | Order | RowGap | ColumnGap
-            | GridAutoFlow | GridTemplateColumns | GridTemplateRows | GridColumn | GridRow => {
-                continue
-            }
-            BorderWidthTop
-            | BorderWidthRight
-            | BorderWidthBottom
-            | BorderWidthLeft
-            | BorderColorTop
-            | BorderColorRight
-            | BorderColorBottom
-            | BorderColorLeft
-            | BorderRadiusTopLeft
-            | BorderRadiusTopRight
-            | BorderRadiusBottomLeft
-            | BorderRadiusBottomRight => continue,
-            BackgroundColor | Opacity | ZIndex | ObjectFit | FontSize | TextColor | WhiteSpace
-            | OverflowWrap => continue,
-            _ => {
-                return Err(format!(
-                    "remove {} from the headless template",
-                    style.name().replace('_', "-")
-                ))
-            }
-        }
+        admit::style(
+            plan,
+            &binding,
+            style,
+            ("headless", "the headless template"),
+            &[],
+        )?;
     }
     if !plan.sources.is_empty() || !plan.keyframes.is_empty() || !exact_core_plan::never_wakes(plan)
     {
         return Err("replace timers, animations and data sources with local state and a headless frame action".into());
     }
-    let mut service = None;
-    plan.each_code(&mut |code| {
-        if service.is_none() {
-            service = bytecode::instructions_of(plan.code_at(code)).find_map(|step| {
-                let ins = step.expect("validated Contract instruction");
-                match ins.op {
-                    Opcode::Command => Some("commands"),
-                    Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {
-                        Stdlib::Frame => Some("frame()"),
-                        Stdlib::Measure => Some("measure()"),
-                        Stdlib::PerformanceNow => Some("performanceNow()"),
-                        _ => None,
-                    },
-                    _ => None,
-                }
-            });
-        }
-    });
-    if let Some(name) = service {
+    if let Some(name) = admit::instruction(plan, |ins| match ins.op {
+        Opcode::Command => Some("commands"),
+        Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {
+            Stdlib::Frame => Some("frame()"),
+            Stdlib::Measure => Some("measure()"),
+            Stdlib::LangOf => Some("langOf()"),
+            Stdlib::PerformanceNow => Some("performanceNow()"),
+            _ => None,
+        },
+        _ => None,
+    }) {
         return Err(format!("headless templates cannot use {name}. Derive values from local state and the frame number"));
     }
     Ok(())
@@ -227,11 +194,11 @@ impl Session {
     }
 
     fn sources(&self) -> impl Iterator<Item = &str> {
-        self.host
-            .companion
-            .nodes
-            .values()
-            .filter_map(|m| m.image_source.as_deref())
+        self.host.companion.nodes.iter().filter_map(|(&id, m)| {
+            m.image_source
+                .as_deref()
+                .filter(|_| self.host.displayed(id))
+        })
     }
 
     fn validate_frame(&self) -> Result<(), String> {
@@ -246,6 +213,9 @@ impl Session {
         }
         let text = self.host.snapshot().rows::<exact_scene::Text>();
         for (row, label) in text.values() {
+            if !self.host.displayed(row.node) {
+                continue;
+            }
             let meta = self.host.companion.node(row.node);
             let (space, _) = font::ParagraphFacts::wrapping(meta);
             if let Some(c) = font::ParagraphFacts::lines(label, space).find_map(|line| {

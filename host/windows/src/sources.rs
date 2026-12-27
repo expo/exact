@@ -6,6 +6,12 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// Reserve PrintScreen or Control+Shift+PrintScreen for one presented command.
     #[cfg(feature = "global-shortcuts")]
     const GLOBAL_SHORTCUT: Option<&'static str> = None;
+    /// Runs once the shortcut is registered, before the page starts. A refusal
+    /// releases the shortcut and closes the window.
+    #[cfg(feature = "global-shortcuts")]
+    fn shortcut_registered(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     /// Let F11 toggle the window frame and Escape restore it.
     #[cfg(feature = "full-screen")]
     const FULL_SCREEN: bool = false;
@@ -51,6 +57,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     fn answers(&self, name: &str) -> bool {
         Self::NAMES.contains(&name)
     }
+    /// Whether this provider has linked every module call in the plan.
+    #[cfg(feature = "modules")]
+    fn modules(&self) -> bool {
+        false
+    }
     /// Root state for consent and root derive for successful completion.
     #[cfg(feature = "post-attention")]
     const POST_ATTENTION: Option<(&'static str, &'static str)> = None;
@@ -71,6 +82,16 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// The pictures and drawings packed with the plan.
     #[cfg(feature = "artwork")]
     fn artwork(&self) -> Option<&Arc<Artwork>> {
+        None
+    }
+    /// The font files packed with the plan.
+    #[cfg(feature = "forms")]
+    fn fonts(&self) -> Option<&Arc<Fonts>> {
+        None
+    }
+    /// The documents that this app shows in an `iframe`.
+    #[cfg(feature = "web")]
+    fn web(&self) -> Option<&Arc<crate::frames::Web>> {
         None
     }
     /// The embedding presents one permanent native input or textarea.

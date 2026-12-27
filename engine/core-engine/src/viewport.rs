@@ -6,7 +6,7 @@ use core::any::Any;
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
 use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
 use exact_core::CoreFault;
-use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport};
+use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport, ViewSample};
 use exact_engine_api::{
     ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
 };
@@ -69,8 +69,6 @@ pub(super) fn from_core_env(env: &LayoutEnv, font: f32) -> ViewportSample {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Install the launch sample before opening, or consume it with the next resize.
     #[cfg(exact_material_type)]
@@ -119,6 +117,16 @@ where
         }
         self.host.buttons = Some(next);
         Verdict::Accepted
+    }
+
+    /// The display's pixels to a point, for the distances of `-exact-system`. Set it before
+    /// the first open. An iPhone's display does not change.
+    #[cfg(all(
+        target_vendor = "apple",
+        not(any(exact_host_appkit, exact_no_system_spacing))
+    ))]
+    pub fn set_display_scale(&mut self, scale: f32) {
+        self.host.display_scale = scale;
     }
 
     /// Install the display scale before opening or reflow the mounted window.
@@ -395,8 +403,10 @@ where
 
     fn resize_error(&mut self, error: ActionError) -> Verdict {
         let ActionError::Core(e) = error else {
+            self.explain_measure(error);
             return Verdict::AppRefused;
         };
+        self.explain_measure(ActionError::Core(e));
         if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e {
             self.log.resize_refused = Some(key);
         }
@@ -456,7 +466,8 @@ where
             None
         };
         let linked = self
-            .links
+            .admitted
+            .links()
             .styles
             .is_some_and(|style| style.insets.is_some());
         if !viewport_changed && insets.is_none() && recorded.is_none() {
@@ -472,15 +483,14 @@ where
             Some(at) => Some(at.ms()),
             None => self.read_live_now(),
         };
-        let width_changed = ROUTES
+        let mut width_changed = ROUTES
             && (routing::width_class(next) != routing::width_class(self.window.viewport)
                 || routing::split_thresholds_crossed(&self.plan, self.window.viewport, next));
         // An inspector uses the column rectangle even within one width class.
         #[cfg(exact_host_appkit)]
-        let width_changed = width_changed
-            || (ROUTES
-                && next.width != self.window.viewport.width
-                && self.inspector_column().is_some());
+        if ROUTES && next.width != self.window.viewport.width && self.inspector_column().is_some() {
+            width_changed = true;
+        }
         if let Some(session) = &mut self.session {
             #[cfg(not(exact_core_no_std))]
             if let Some(now) = live_now {
@@ -510,6 +520,7 @@ where
             }
             published = epoch != session.reader().epoch()
                 || (insets.is_some() && session.reads_safe_geometry());
+            width_changed |= self.requests_changed();
             if width_changed {
                 self.reproject(self.window.split_geometry_at(next));
             }
@@ -625,6 +636,7 @@ where
             return Verdict::AppRefused;
         };
         let prev_env = self.window.layout_env();
+        core_env.display_corner = prev_env.display_corner;
         if let Some(window) = window {
             core_env.window_content = window.content.map(inset_edges);
             core_env.screen = window.screen.map(inset_edges);
@@ -675,7 +687,7 @@ where
         let next_split_geom =
             routing::viewport_geometry_from_fold(next, &core_env.fold, sample_in.preferences);
         let prev_split_geom = self.window.split_geometry();
-        let split_changed = ROUTES
+        let mut split_changed = ROUTES
             && (next_split_geom != prev_split_geom
                 || routing::width_class(next) != routing::width_class(self.window.viewport)
                 || routing::split_thresholds_crossed(&self.plan, self.window.viewport, next));
@@ -707,7 +719,8 @@ where
             self.drain();
         }
         let linked_env = self
-            .links
+            .admitted
+            .links()
             .styles
             .is_some_and(|style| style.insets.is_some());
         let mut published = false;
@@ -743,6 +756,7 @@ where
                 || ((core_env.safe_area != prev_env.safe_area
                     || core_env.regions != prev_env.regions)
                     && session.reads_safe_geometry());
+            split_changed |= self.requests_changed();
             if split_changed {
                 self.reproject(next_split_geom);
             }
@@ -871,8 +885,6 @@ where
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> EnvViewport
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn resize_with_sample(&mut self, sample: ViewportSample) -> Verdict {
         CoreEngine::resize_with_sample(self, sample)
@@ -928,6 +940,12 @@ pub(super) fn text_white_space(
     }
 }
 
+/// The capitals that a face carries above its numeric bit.
+#[cfg(not(exact_core_no_std))]
+fn caps(numeric: u8) -> exact_schema::FontVariantCaps {
+    exact_schema::FontVariantCaps::from_wire(numeric >> 1 & 3).unwrap_or_default()
+}
+
 /// The kernel's request for one run of resolved text: the size, effective weight and line
 /// height the core resolved, on the default style.
 #[cfg(not(exact_core_no_std))]
@@ -935,8 +953,8 @@ pub(super) fn measure_points<const SELECT: u32>(
     platform: Box<dyn StyledPlatform>,
 ) -> MeasurePoints {
     use exact_schema::{
-        AxisOffer, Direction, FontStyle, OverflowWrap, Paragraph, TextAlign, TextMeasureRequest,
-        TextOverflow, TextRun, TextStyle, TextWrapStyle, WhiteSpace,
+        AxisOffer, Direction, FontStyle, Language, OverflowWrap, Paragraph, TextAlign,
+        TextMeasureRequest, TextOverflow, TextRun, TextStyle, TextWrapStyle, WhiteSpace,
     };
     let base = measure_style();
     let plain = measure_paragraph(base);
@@ -946,9 +964,16 @@ pub(super) fn measure_points<const SELECT: u32>(
             font_weight: r.weight,
             font_style: FontStyle::from_wire(r.face.slant).unwrap_or_default(),
             font_family: r.face.family,
-            font_variant_numeric: r.face.numeric,
+            font_variant_numeric: r.face.numeric & 1,
+            font_variant_caps: caps(r.face.numeric),
             line_height: r.leading,
             letter_spacing: f32::from_bits(r.typography.spacing),
+            // An editor draws what a person types in the system's language.
+            language: if r.field {
+                Language::default()
+            } else {
+                Language::from_bytes(r.typography.language.bytes())
+            },
             ..base
         };
         let direction = match r.direction {
@@ -985,9 +1010,11 @@ pub(super) fn measure_points<const SELECT: u32>(
                         font_weight: run.weight,
                         font_style: FontStyle::from_wire(run.face.slant).unwrap_or_default(),
                         font_family: run.face.family,
-                        font_variant_numeric: run.face.numeric,
+                        font_variant_numeric: run.face.numeric & 1,
+                        font_variant_caps: caps(run.face.numeric),
                         line_height: run.leading.or(r.leading),
                         letter_spacing: run.letter_spacing,
+                        language: Language::from_bytes(run.language.bytes()),
                         ..base
                     };
                     let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(run.text));
@@ -1016,6 +1043,8 @@ pub(super) fn measure_points<const SELECT: u32>(
                     .unwrap_or_default(),
                 text_box_edge: exact_schema::TextBoxEdge::from_wire(r.typography.text_box_edge())
                     .unwrap_or_default(),
+                writing_mode: exact_schema::WritingMode::from_wire(r.typography.writing_mode())
+                    .unwrap_or_default(),
                 text_wrap_style: TextWrapStyle::from_wire(r.typography.text_wrap_style)
                     .unwrap_or_default(),
                 hyphens,
@@ -1043,6 +1072,8 @@ pub(super) fn measure_points<const SELECT: u32>(
         };
         let m = if r.single_line_field {
             platform.measure_single_line_field(&request)
+        } else if r.bare_field {
+            platform.measure_bare_field(&request)
         } else if r.field {
             platform.measure_field(&request)
         } else {
@@ -1223,7 +1254,7 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     sides: &mut Sides,
     host: &exact_core::scene_names::HostRow,
     clips: bool,
-    drag_start: bool,
+    drags: bool,
     extended: Option<exact_core::layout_seam::Extended>,
     item: &exact_scene::Node,
     style: Option<&exact_core::style_ir::ComputedStyle>,
@@ -1288,12 +1319,21 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     } else {
         2
     };
+    // A scrollport without travel can still stop a gesture from reaching its parent.
+    let overscroll_y = extended.map_or(0, |e| e.overscroll_y());
     let publish = |sides: &mut Sides, width, height| {
-        if dismissal != 0 || report_axis != 0 || drag_start || width > 0. || height > 0. {
+        if dismissal != 0
+            || report_axis != 0
+            || drags
+            || overscroll_y != 0
+            || width > 0.
+            || height > 0.
+        {
             let row = ScrollExtent::new(node, width, height, dismissal, report_axis);
             #[cfg(exact_native)]
             let row = ScrollExtent {
-                drag_start: drag_start.into(),
+                drag_start: drags.into(),
+                overscroll_y: overscroll_y.into(),
                 ..row
             };
             side(sides, row);
@@ -1308,6 +1348,26 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         .ok_or("missing scrollport layout")?
         .scroll_port(extended);
     side(sides, ClipRect::new(node, p.left, p.top, p.width, p.height));
+    #[cfg(any(
+        exact_scroll_clip,
+        not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+    ))]
+    if SELECT & exact_core_plan::CARRIED != 0 {
+        let margin = row.properties.carried().and_then(|set| {
+            crate::carried::number(
+                set.as_ref(),
+                exact_core_plan::vocab::PropId::ScrollClipMargin,
+            )
+        });
+        if let Some(margin) = margin.map(|m| m as f32).filter(|m| *m > 0.) {
+            let (x, y) = if extended.is_some_and(|e| e.horizontal_scroll()) {
+                (0., margin)
+            } else {
+                (margin, 0.)
+            };
+            side(sides, exact_scene::ScrollClip::new(node, x, y));
+        }
+    }
     // A short document can be smaller than the owner. Filling the port
     // there would turn UIKit's adjusted insets into extra travel.
     let span = |owner, travel: f64| {
@@ -1331,5 +1391,18 @@ pub(super) fn publish_overflow<const SELECT: u32>(
         span(height, p.maximum)
     };
     publish(sides, content_width, content_height);
+    // The host clamps the offset to its trailing edge. The request goes out once there is
+    // something to scroll and then stays the same, so later content leaves the reader in place.
+    #[cfg(exact_native)]
+    if SELECT & exact_core_plan::CARRIED != 0
+        && content_width > width
+        && exact_core_plan::lists::scroll_opens_at_end(&row.properties)
+        && (SELECT & exact_core_plan::WINDOWS == 0 || core.list_total_count(row.id).is_none())
+    {
+        let left = style.is_some_and(|s| s.scrolls_left());
+        let end = if left { f32::MIN } else { f32::MAX };
+        let end = exact_scene::ScrollPosition::new(node, 1, end, 0.);
+        side(sides, end);
+    }
     Ok(())
 }

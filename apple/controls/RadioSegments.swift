@@ -52,7 +52,7 @@ import UIKit
         && scene.row(id, .cliprect) as ExactSceneClipRect? == nil
     }
     guard scene.role(id) == .radiogroup, plain(id),
-      host.accessState(id) & (SceneState.customRadioGroup | SceneState.vertical) == 0
+      host.accessState(id) & (SceneState.customSegments | SceneState.vertical) == 0
     else { return [] }
 
     var items: [SceneButton] = []
@@ -106,7 +106,7 @@ import UIKit
   }
 }
 
-final class RadioSegments: UISegmentedControl {
+final class RadioSegments: RepeatTapSegments {
   private let group: UInt32
   private let buttons: [SceneButton]
   private let ids: [Int]

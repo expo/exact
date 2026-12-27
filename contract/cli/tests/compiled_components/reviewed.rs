@@ -9,6 +9,11 @@ pub const PROGRAMS: &[(&str, &str)] = &[
     ("local-action-calls-an-action-prop", super::STEPPER),
     ("uses-read-an-inject", injects::BADGES),
     ("injected-action-through-wrappers", injects::CHOICES),
+    ("uses-omit-a-callback", super::OPTIONAL),
+    (
+        "merged-button-names-its-children",
+        super::repeated_children::MERGED,
+    ),
     (
         "uses-set-aria-state-from-a-bool-prop",
         r#"component App:
@@ -31,6 +36,37 @@ component Disclosure:
 test "flip":
   tap "flip"
   tap "flip"
+"#,
+    ),
+    (
+        "uses-size-their-component",
+        r#"style Fill:
+  flex=1  min-width=0
+style Fixed:
+  width=120
+style Wide(w: number):
+  width=w
+component App:
+  state n = 20
+  action grow:
+    n = n + 10
+  view:
+    column:
+      button "grow" press=grow testId="grow"
+      Tile(label="a", style=[Fill])
+      Tile(label="b", style=[Wide(n * 2)])
+      Tile(label="c", style=[n > 20 ? Fixed : none])
+      Tile(label="d")
+component Tile:
+  props:
+    label: string
+    style: sizing?
+  view:
+    row style=[style] testId=label:
+      text label
+test "grow":
+  tap "grow"
+  tap "grow"
 "#,
     ),
     (

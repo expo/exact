@@ -26,7 +26,7 @@ impl ClassError {
     /// The same repair applies during type checking, lowering and host admission.
     pub fn message(self) -> String {
         match self {
-            Self::Invalid(_) => "Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`".into(),
+            Self::Invalid(_) => "Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`. A style with parameters goes in `style`, as in `style=[Chip(active)]`".into(),
             Self::TooManyLeaves(count, _) => format!(
                 "`class=` has {count} arms. Use at most {MAX_CLASS_LEAVES}, including `none`"
             ),
@@ -219,6 +219,11 @@ fn binary_bool(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<bool> {
                 eval_const_scalar_in(lhs, env)?,
                 eval_const_scalar_in(rhs, env)?,
             );
+            // The type checker refuses a comparison of a number with a text.
+            let none = [&a, &b].contains(&&ConstScalar::None);
+            if !none && std::mem::discriminant(&a) != std::mem::discriminant(&b) {
+                return None;
+            }
             Some((a == b) == (*op == BinOp::Eq))
         }
         Expr::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), lhs, rhs, _) => {

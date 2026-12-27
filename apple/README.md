@@ -38,10 +38,14 @@ apply the measured layout to that frame. The destination can show new data
 and run field commands while its bar moves.
 For a noninteractive sheet presentation UIKit targets the navigation
 controller. Apply its top page’s measured layout on the same path. The
-presenting bar can move with that sheet during the update.
+presenting bar can move with that sheet during the update. A layout that
+changes the size, safe area or margins of the window, a page or a pane
+acknowledges the waiting revision and takes the next one inside that layout.
 
 The observer acknowledges Back once the outgoing bar items disappear, which
-can happen after UIKit calls `didShow`. Other visible bars must also settle.
+can happen after UIKit calls `didShow`. Other bars in a transition must also
+settle. Outside a transition, only a fade or a transform delays it. A bar
+that moves because the window resized does not delay it.
 `barsMoving()` skips refresh controls and live session views hosted in the bar,
 even during finite fades. For other layers, an animation that repeats forever
 exempts only that layer. The observer still checks its children.
@@ -57,10 +61,13 @@ places content in their safe area and resizes the engine to that content rectang
 ## Styles and handles shared with web
 
 In a standalone iOS app, `overflow-wrap="anywhere"` selects Tier 2 for text
-measurement and drawing. On a standalone selectable label, UIKit uses
-each run’s measured font. An emoji can use a fallback font without
-changing the text beside it. Copy preserves the displayed text after
-whitespace processing and adds no line breaks where the label wraps.
+measurement and drawing. The development host measures and wraps it with the
+native label, so write a literal value on the outermost `text`.
+
+On a standalone selectable label, UIKit uses each run’s measured font. An
+emoji can use a fallback font without changing the text beside it. Copy
+preserves the displayed text after whitespace processing and adds no line
+breaks where the label wraps.
 
 ```contract
 text "Copy this" user-select="text" font-family="monospace" overflow-wrap="anywhere"
@@ -138,7 +145,7 @@ An iOS app can bind haptic cues to custom AHAP files under `apple.haptics` in
 ## Two-finger game input
 
 A world surface can read two independent contacts in one UIKit view. See
-[Two-finger input on iOS](../game/guide/TWO-FINGER.md).
+[Two-finger and multi-touch input](../game/guide/TWO-FINGER.md).
 
 ## Build and checks
 
@@ -301,16 +308,14 @@ captures also wait up to 30 seconds for two identical consecutive external image
 animation can continue beyond the app's own display callbacks. The unchanged
 pixel check still refuses an incorrect settled image.
 
-See `pieces.toml` for Apple source ceilings and `apple/ratchets.toml` for
-the measured product limits.
+See `pieces.toml` for Apple source ceilings, `apple/ratchets.toml` for the limits on
+Swift lines and `apple/ledger.toml` for the measured product limits.
 Release builds retain unwind information and omit unused Swift reflection metadata
 and the function-start debug index. Development builds retain those indices.
 A route-free plan omits the navigation source, entry-work scopes and common hooks at build time.
 The build derives this selection from the same engine admission as the link selection.
 Authored appearance is selected from the plan bindings and kernel style table.
 Heading projection is selected for a role binding or the router's not-found page.
-`applier-measurements.toml` records the common instrument: selection counts 58 and 156
-choose A. Its applier is retained in `swift/`; there is one production implementation.
 Hello omits its source; native paths and layers project backgrounds, borders,
 radii, clips and paint ranks without allocating full-size paint bitmaps.
 The release device build strips the executable, leaves it unsigned and retains the
@@ -351,6 +356,9 @@ node ID. Zero and `UInt32.max` remain node IDs. Reading order for
 text queries includes covered entries, while the accessibility order excludes them.
 `exact_session_error` consumes a reported refusal and lends its bytes until the
 next output, so a later quiet take cannot report it as a failed apply.
+Look for `Exact refused` in the app log. A development host also shows the
+diagnostic on screen. A release app keeps the current page visible. If the
+first page fails to open, it asks the user to open the app again.
 
 ## Interface gaps and later passes
 

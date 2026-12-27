@@ -35,6 +35,8 @@ const INPUTS: &[(&str, &[&str])] = &[
             "Submit",
             "Text",
             "Touch",
+            "Traverse",
+            "View",
         ],
     ),
     (
@@ -234,6 +236,10 @@ const MAPPING: &[(&str, Coverage)] = &[
         "Engine::resize_recorded",
         Awaited("session journal replay tests drive this entry"),
     ),
+    (
+        "Engine::take_measure_error",
+        Awaited("the Apple session tests read the reason for a refused measurement"),
+    ),
     ("Engine::acknowledge", Step(AcknowledgeRevision)),
     (
         "Engine::refuse",
@@ -248,6 +254,7 @@ const MAPPING: &[(&str, Coverage)] = &[
     ("Engine::turns", Step(ReadTurns)),
     ("Engine::next_turn_index", Awaited("record tests")),
     ("Engine::forget_turns", Awaited("record tests")),
+    ("Engine::next_limit", Awaited("development log tests")),
     (
         "Engine::retire_step",
         Awaited("session retirement step driven at engine teardown"),
@@ -263,6 +270,10 @@ const MAPPING: &[(&str, Coverage)] = &[
     ("ShownInputs::shown_identity", Step(CaptureShown)),
     ("ShownInputs::post_shown", Step(ShownAdmission)),
     ("Deadlines::live_clock", Step(InstallLiveClock)),
+    (
+        "Deadlines::present_frames",
+        Awaited("display pacing is exercised by the completion tests"),
+    ),
     ("Deadlines::deadline", Step(ReadDeadline)),
     ("Deadlines::armed_deadline", Step(CaptureArm)),
     ("Deadlines::post_deadline", Step(PostWake)),

@@ -3,10 +3,16 @@ use serde_json::Value;
 use std::fmt::Write;
 
 pub(super) fn select_keyboard_text(table: &mut Value) {
-    if std::env::var_os("CARGO_CFG_EXACT_MAC_TYPE_SELECT").is_some() {
+    for (cfg, key) in
+        [("MAC_TYPE_SELECT", "type_select_fields"), ("BACKGROUND_LAYERS", "layer_fields")]
+    {
+        if std::env::var_os(format!("CARGO_CFG_EXACT_{cfg}")).is_none() {
+            continue;
+        }
         for row in table["tables"].as_array_mut().unwrap() {
-            if let Value::Array(fields) = row["type_select_fields"].take() {
-                row["fields"].as_array_mut().unwrap().extend(fields);
+            if let Value::Array(fields) = row[key].take() {
+                row["fields"].as_array_mut().unwrap().extend_from_slice(&fields);
+                row["default_fields"] = Value::Array(fields);
             }
         }
     }
@@ -17,6 +23,10 @@ pub(super) fn optional_record(c: &mut String, table: &Value, r: &Value, extra: &
         ("EXACT_GEOMETRY_OBSERVERS", fields)
     } else if let Some(fields) = r["type_select_fields"].as_array() {
         ("EXACT_MAC_TYPE_SELECT", fields)
+    } else if let Some(fields) = r["layer_fields"].as_array() {
+        ("EXACT_BACKGROUND_LAYERS", fields)
+    } else if let Some(fields) = r["popover_side_fields"].as_array() {
+        ("EXACT_POPOVER_SIDE", fields)
     } else if let Some(fields) = r["interest_fields"].as_array() {
         ("EXACT_INTEREST", fields)
     } else {
@@ -209,9 +219,14 @@ pub(super) fn image_projection(rust: &mut String, table: &Value, layouts: &[Layo
     for row in list(&table["tables"]).iter().filter(|row| s(row) != "Node") {
         let field = s(&row["rows"]);
         let record = convert(layouts, s(row), "row");
+        // The tables that few scenes fill are shared, so their rows are copied.
+        let (field, mode) = match row["sparse_extension"] == true {
+            true => (format!("sparse.{field}"), ", borrow"),
+            false => (field.into(), "$(, $mode)?"),
+        };
         w!(
             sides,
-            "for (key, (row, text)) in $crate::project_image_tables!(@rows core.sides.{field} $(, $mode)?) {{
+            "for (key, (row, text)) in $crate::project_image_tables!(@rows core.sides.{field} {mode}) {{
             sides.{field}.insert(key, ({record}, text));
         }}\n"
         );

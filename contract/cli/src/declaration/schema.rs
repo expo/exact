@@ -1,6 +1,8 @@
 //! Compiler input exported from a module schema.
 
-use contract_syntax::{File, Span};
+use contract_syntax::ast::vnext::EnumVocab;
+use contract_syntax::{FieldDefault, FieldLiteral, File, ModuleKind, Span};
+use exact_module_schema::local::{shader, webview, BROWSER_PROVIDER};
 use serde_json::{json, Value};
 
 pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> Result<(), String> {
@@ -9,12 +11,42 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
     }
     let package = json["name"].as_str().ok_or("declaration missing `name`")?;
     let local = package.starts_with("local/");
+    // A caller can leave an optional field of a record out.
+    for (shape, fields) in super::object(&json["shapes"]) {
+        for (field, _) in super::object(fields)
+            .iter()
+            .filter(|(_, f)| f["optional"] == true)
+        {
+            let absent = FieldDefault {
+                literal: FieldLiteral::None,
+                optional: true,
+                span,
+            };
+            let defaults = &mut file.names.vnext_mut().field_defaults;
+            defaults.insert((shape.clone(), field.clone()), absent);
+        }
+    }
+    for (name, members) in super::object(&json["enums"]) {
+        let values = serde_json::from_value(members.clone()).map_err(|e| e.to_string())?;
+        let vocab = EnumVocab {
+            values,
+            default: None,
+            span,
+        };
+        let enums = &mut file.names.vnext_mut().enum_vocabs;
+        enums.insert(name.clone(), vocab);
+    }
     let mut add = |entry: &Value, slice: &str| -> Result<(), String> {
         let mut module = super::module(entry, package, json, span)?;
         if local {
             module.extension = package.to_owned();
         }
         module.request = format!("schema:{slice}:{digest}");
+        let command = &entry["substitute"]["viewCommand"];
+        module.command_view = command["tag"].as_str().map(str::to_owned);
+        if package == webview::PACKAGE_ID && slice == webview::BROWSER {
+            module.extension.clone_from(&module.request);
+        }
         file.modules.push(module);
         Ok(())
     };
@@ -22,21 +54,39 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         let name = op["name"].as_str().ok_or("operation missing `name`")?;
         let slice = op["slice"].as_str().ok_or("operation missing `slice`")?;
         let options = &op["options"];
+        let kind = if op["readOnly"] == true {
+            "source"
+        } else {
+            "send"
+        };
         let entry = json!({
-            "send": name, "options": options, "answers": op["answers"],
+            (kind): name, "options": options, "answers": op["answers"],
             "substitute": { "schemaWire": options, "schemaShapes": json["shapes"] },
         });
         add(&entry, slice)?;
     }
-    if local {
+    if package == shader::PACKAGE_ID {
+        let slice = json["views"][shader::SURFACE]["slice"].as_str();
+        let slice = slice.ok_or("view missing `slice`")?;
+        let entry = json!({ "send": shader::SURFACE, "options": {}, "answers": null });
+        add(&entry, slice)?;
+        file.modules.last_mut().expect("just added").kind = ModuleKind::Surface;
+        return Ok(());
+    }
+    let browser = package == webview::PACKAGE_ID;
+    if local || browser {
         for (view, value) in super::object(&json["views"]) {
             let slice = value["slice"].as_str().ok_or("view missing `slice`")?;
-            let tag = exact_module_schema::local::view_tag(package, view);
+            if !crate::preflight::admits_source(package, "views", view) {
+                continue;
+            }
+            let provider = if browser { BROWSER_PROVIDER } else { package };
+            let tag = exact_module_schema::local::view_tag(provider, view);
             for command in value["commands"].as_array().into_iter().flatten() {
                 let cmd: exact_module_schema::ViewCommandDecl =
                     serde_json::from_value(command.clone()).map_err(|e| e.to_string())?;
                 let mut options = json!({"target": {"type":"string", "wire":{"kind":"string"}, "optional":false}});
-                for field in cmd.args {
+                for field in &cmd.args {
                     if field.name == "target" {
                         return Err(format!(
                             "`{view}.{}` reserves `target` for the view id",
@@ -48,8 +98,15 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
                     options[&field.name] =
                         json!({"type": ty, "wire": field.ty, "optional":field.optional});
                 }
+                let answers = match cmd.answers() {
+                    true => {
+                        exact_module_schema::export::type_string(&cmd.result, &Default::default())?
+                            .into()
+                    }
+                    false => Value::Null,
+                };
                 let entry = json!({
-                    "send": format!("{view}.{}",cmd.name), "options": options, "answers": null,
+                    "send": format!("{view}.{}",cmd.name), "options": options, "answers": answers,
                     "substitute": {
                         "schemaWire": options, "schemaShapes": json["shapes"],
                         "viewCommand": {"tag": tag, "command": cmd.name, "replay": cmd.replay}
@@ -67,7 +124,8 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             let wire = serde_json::from_value(export[field].clone()).map_err(|e| e.to_string())?;
             let ty = exact_module_schema::export::type_string(&wire, &Default::default())?;
             let slice = export["slice"].as_str().ok_or("source missing `slice`")?;
-            let mut descriptor = json!({"schemaWire": {}, "schemaShapes":json["shapes"]});
+            let options = export.get("options").cloned().unwrap_or_else(|| json!({}));
+            let mut descriptor = json!({"schemaWire": options, "schemaShapes":json["shapes"]});
             if group == "streams" {
                 descriptor["stream"] = export["contract"].clone();
                 if !local {
@@ -78,7 +136,7 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             }
             let entry = json!({
                 "source": name, "answers": ty, "live": group == "streams",
-                "substitute": descriptor,
+                "options": options, "substitute": descriptor,
             });
             add(&entry, slice)?;
         }

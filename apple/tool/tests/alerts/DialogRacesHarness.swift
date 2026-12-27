@@ -45,6 +45,7 @@ func takeDialogCommands(
   return true
 }
 
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(
   _ session: UnsafeMutableRawPointer, _ ptr: UnsafePointer<UInt32>?, _ count: Int
 ) {
@@ -68,6 +69,9 @@ final class Snapshot {
   var invocations: [UInt32: ExactSceneInvocation] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
   var names: [UInt32: String] = [:]
+  var parents: [UInt32: Int64] = [:]
+  var paint: [UInt32: ExactScenePaint] = [:]
+  func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func name(_ id: UInt32) -> String { names[id] ?? "Sheet" }
@@ -84,7 +88,8 @@ final class Snapshot {
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
-    case .paint, .paintorder: return nil
+    case .paint: return paint[id] as? T
+    case .paintorder: return nil
     }
   }
 }
@@ -95,6 +100,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var departingLayers = Set<CALayer>()
   var events: [(UInt32, SceneNativeEvent)] = []
+  var lastClose: ExactSceneTarget?
   lazy var dialogues = DialogHost(self)
   func worked(_ kind: String, _ id: UInt32) {}
   func refuse(_ msg: String) {}
@@ -102,12 +108,16 @@ final class SessionView: UIView {
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
   ) -> Bool {
+    if kind == .close { lastClose = input.target }
     events.append((input.target.node, kind))
     return true
   }
 }
 
 extension DialogHost {
+  func installDefault(
+    _ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController
+  ) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -195,6 +205,33 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         _ = await waitUntil { rootVC.presentedViewController == nil }
       }
       await drain()
+    }
+
+    if shouldRun("banner_owner") {
+      registerSheet(1)
+      registerSheet(2, kind: 3)
+      registerSheet(3)
+      s.dialogs[2]?.closedby = 0
+      s.paint[2] = ExactScenePaint(background_light: 255)
+      d.refresh(replaced: [], animated: false)
+
+      s.parents = [2: 1, 3: 1]
+      d.show(1, animated: false)
+      await waitShown(1)
+      d.show(3, animated: false)
+      await waitShown(3)
+      check(d.presentedChain() == [1, 3], "missing nested sheet")
+      d.show(2, animated: false)
+      check(d.banners(over: 1) == [2], "a nested sheet displaced the outer banner")
+      check(!d.exposesLiveText(2), "a banner under a nested sheet could speak")
+      check(!d.hearsShortcuts(2), "a banner under a nested sheet heard a shortcut")
+      d.close(3)
+      check(await waitUntil { d.hearsShortcuts(2) }, "outer banner lost its shortcut")
+      d.close(1)
+      d.show(2, animated: false)
+      check(await waitUntil { d.settled }, "dialog never finished closing")
+      check(d.presentedChain().isEmpty, "closed sheet kept its banner")
+      check(!d.hearsShortcuts(2), "closed banner kept its shortcut")
     }
 
     if shouldRun("commanded_popover_follows_its_source") {
@@ -1413,6 +1450,46 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       )
       s.all.removeAll { $0 == 74 || $0 == 75 }
       d.refresh(replaced: [], animated: false)
+    }
+
+    if shouldRun("posted_close") {
+      let cases: [(rebound: Bool, secondClose: AlertClose?)] = [
+        (false, nil), (true, nil), (false, .immediate), (false, .afterPostedTurn),
+      ]
+      for (rebound, secondClose) in cases {
+        let id: UInt32 = 76
+        await presentTriple([id])
+        rootVC.dismiss(animated: false)
+        let closed = await waitUntil { rootVC.presentedViewController == nil }
+        d.close(id, timing: .afterPostedTurn)
+        let revision = s.header.revision
+        s.header.revision += 1
+        if rebound {
+          s.nodes[id]!.generation += 1
+          d.refresh(replaced: [id], animated: false)
+        }
+        d.show(id, animated: false)
+        check(closed && d.presentedChain() == [id], "sheet did not reopen")
+        if let secondClose {
+          UIView.performWithoutAnimation { d.close(id, timing: secondClose) }
+        }
+        await drain()
+        if secondClose != nil {
+          check(
+            host.events.count == 1 && host.lastClose?.revision == s.header.revision,
+            "reopening then closing in one turn delivered a stale Close")
+        } else if !rebound {
+          check(host.events.isEmpty, "delayed close reached reopened sheet")
+        } else {
+          check(
+            host.events.count == 1 && host.lastClose?.node == id
+              && host.lastClose?.generation == 1 && host.lastClose?.revision == revision,
+            "reusing a node lost the original Close target")
+        }
+        d.dispose()
+        s.all.removeAll()
+        await clearRoot()
+      }
     }
 
     _ = window

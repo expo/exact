@@ -1,5 +1,5 @@
 {
- "$runtime": "function patch(parent,rows){const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;} for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);} else patch(node,row.children);node.onclick=row.press||null;if(node!==cursor)parent.insertBefore(node,cursor);else cursor=cursor.nextElementSibling;} for(const node of old.values())node.remove();/*head.patch-end*/}\n",
+ "$runtime": "function patch(parent,rows){const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;}for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);}else patch(node,row.children);node.onclick=row.press||null;if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);}/*head.patch-end*/}\n",
  "$refused": [
   {
    "kind": "NativeView",
@@ -35,31 +35,27 @@
   },
   {
    "property": "draggable",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferText",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferHtml",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferType",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferData",
-   "reason": "link transfers require browser drag delivery"
-  },
-  {
-   "property": "dropAccept",
-   "reason": "local drops require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "dropReject",
-   "reason": "local drops require browser drag delivery"
+   "reason": "the web starts no drags inside the app, so no item can be refused"
   },
   {
    "property": "liftInset",
@@ -75,15 +71,15 @@
   },
   {
    "property": "transferPictures",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferFiles",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferNames",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "scrollInsetAdjustment",
@@ -187,7 +183,7 @@
   },
   {
    "property": "scrollFollowEnd",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a list's window or a scroll's own script reads it, and admission refuses it elsewhere"
   },
   {
    "property": "keyboardDismissMode",
@@ -239,7 +235,7 @@
   },
   {
    "property": "navigationSource",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a browser opens the page without growing it out of its source"
   },
   {
    "property": "toolbarPlacement",
@@ -259,7 +255,7 @@
   },
   {
    "property": "estimatedItemWidth",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "each row that the browser skips in a row list takes it as its width"
   },
   {
    "property": "initialItemCount",
@@ -283,11 +279,11 @@
   },
   {
    "property": "scrollRestoration",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the session of a site with routes reads it"
   },
   {
    "property": "scrollStart",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a list's window or a scroll's own script reads it, and admission refuses it elsewhere"
   },
   {
    "property": "volume",
@@ -386,10 +382,6 @@
    "reason": "document metadata needs its supported head field projection"
   },
   {
-   "property": "scrollDocument",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "headStatus",
    "reason": "document metadata needs its supported head field projection"
   },
@@ -419,7 +411,7 @@
   },
   {
    "property": "sharedElement",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"
   },
   {
    "property": "headEdited",
@@ -435,19 +427,19 @@
   },
   {
    "property": "mediaTitle",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaArtist",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaAlbum",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaArtwork",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "seekbackwardOffset",
@@ -487,11 +479,11 @@
   },
   {
    "property": "listRows",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a browser has no list cell; the rows are drawn as authored"
   },
   {
    "property": "disabledStyled",
-   "reason": "authored CSS owns disabled paint; the web adds no native dimming overlay"
+   "reason": "a plain button without this mark takes a dimming rule while it is disabled"
   },
   {
    "property": "navigationGrabber",
@@ -522,16 +514,12 @@
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
   {
-   "property": "textReservation",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "decorations",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text"
   },
   {
    "property": "decorationStyles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text"
   },
   {
    "property": "alertPart",
@@ -563,15 +551,15 @@
   },
   {
    "property": "atoms",
-   "reason": "the editor projects atoms over source ranges"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "atomStyles",
-   "reason": "the editor projects atoms over source ranges"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "atomFaces",
-   "reason": "the editor projects atoms over source ranges"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "reachMargin",
@@ -592,14 +580,6 @@
   {
    "property": "paragraphDirs",
    "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
-   "property": "colSpan",
-   "reason": "this element or compound value needs its browser cases"
-  },
-  {
-   "property": "rowSpan",
-   "reason": "this element or compound value needs its browser cases"
   },
   {
    "property": "navigationHistory",
@@ -660,6 +640,74 @@
   {
    "property": "typeSelect",
    "reason": "remove `-exact-type-select` and use visible search text outside macOS workspace tables"
+  },
+  {
+   "property": "audiovisualBackgroundPlaybackPolicy",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "accessibilityDefaultFocus",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "buttonRole",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "neutralValue",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "searchScopeActivation",
+   "reason": "the page shows the authored control"
+  },
+  {
+   "property": "searchBarPlacement",
+   "reason": "the page shows the authored control"
+  },
+  {
+   "property": "messageOrigins",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "severity",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "scrollClipMargin",
+   "reason": "the page's own rule widens the clip of the scroll it names"
+  },
+  {
+   "property": "textAxis",
+   "reason": "only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"
+  },
+  {
+   "property": "accessibilityInputLabels",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "accessibilityActivationPoint",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "alpha",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "startTime",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "endTime",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "transferEffect",
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
+  },
+  {
+   "property": "accessibilityValue",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],
  "View": {
@@ -675,9 +723,9 @@
   "same": true
  },
  "Image": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" title=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{title:\"sample\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" title=\"sample\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" title=\"sample\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{title:\"sample\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" title=\"sample\"></div>",
   "same": true
  },
  "ScrollView": {
@@ -873,57 +921,69 @@
   "same": true
  },
  "decoding=\"sync\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"sync\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"sync\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"sync\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"sync\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"sync\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"sync\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
   "same": true
  },
  "decoding=\"async\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"async\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"async\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"async\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"async\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
   "same": true
  },
  "decoding=\"auto\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"auto\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"auto\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"auto\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"auto\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"auto\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"auto\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "same": true
+ },
+ "dropAccept=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-drop=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-drop':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-drop=\"sample\"></div></div>",
+  "same": true
+ },
+ "dropAccept=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-drop=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-drop':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-drop=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "loading=\"lazy\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"lazy\",decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img loading=\"lazy\" alt=\"\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"lazy\",alt:'',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img loading=\"lazy\" alt=\"\" src=\"/image.svg\" decoding=\"async\"></div>",
   "same": true
  },
  "loading=\"eager\"": {
-  "generated": "<div id=\"target\"><img loading=\"eager\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"eager\",decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img loading=\"eager\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img loading=\"eager\" alt=\"\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"eager\",alt:'',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img loading=\"eager\" alt=\"\" src=\"/image.svg\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"high\"": {
-  "generated": "<div id=\"target\"><img loading=\"eager\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"high\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"high\",loading:'eager',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"high\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"eager\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"high\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"high\",alt:'',loading:'eager',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"high\" alt=\"\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"low\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"low\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"low\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"low\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"low\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"low\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"low\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"auto\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"auto\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"auto\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"auto\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"auto\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"auto\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"auto\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "imageSource=\"/image.svg\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img src=\"/image.svg\" alt=\"\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "placeholder=\"sample\"": {
@@ -1323,9 +1383,9 @@
   "same": true
  },
  "closedby=\"any\"": {
-  "generated": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\",style:\"position:absolute;\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><dialog closedby=\"any\" style=\"position:absolute;\"></dialog></div>",
+  "generated": "<div id=\"target\"><dialog closedby=\"any\"></dialog></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'dialog',key:'n1'+k,attrs:{closedby:\"any\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><dialog closedby=\"any\"></dialog></div>",
   "same": true
  },
  "spellcheck=\"sample\"": {
@@ -1460,10 +1520,10 @@
   "reference": "<div id=\"target\"><div aria-posinset=\"2\"></div></div>",
   "same": true
  },
- "accessibilityPosInSet=0": {
-  "generated": "<div id=\"target\"><div aria-posinset=\"0\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-posinset':0},children:[]}]}]",
-  "reference": "<div id=\"target\"><div aria-posinset=\"0\"></div></div>",
+ "accessibilityPosInSet=1": {
+  "generated": "<div id=\"target\"><div aria-posinset=\"1\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-posinset':1},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-posinset=\"1\"></div></div>",
   "same": true
  },
  "accessibilitySetSize=2": {
@@ -1611,6 +1671,18 @@
   "same": true
  },
  "autofocus=false": {
+  "generated": "<div id=\"target\"><div></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
+  "reference": "<div id=\"target\"><div></div></div>",
+  "same": true
+ },
+ "scrollDocument=true": {
+  "generated": "<div id=\"target\"><div data-exact-scroll-document></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-scroll-document':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-scroll-document></div></div>",
+  "same": true
+ },
+ "scrollDocument=false": {
   "generated": "<div id=\"target\"><div></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{},children:[]}]}]",
   "reference": "<div id=\"target\"><div></div></div>",
@@ -2888,6 +2960,18 @@
   "reference": "<div id=\"target\"><time data-exact-time=\"date-short\" data-exact-epoch=\"0\"></time></div>",
   "same": true
  },
+ "textReservation=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-titles=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-titles':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-titles=\"sample\"></div></div>",
+  "same": true
+ },
+ "textReservation=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-titles=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-titles':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-titles=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
  "accessibilitySort=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-sort=\"sample\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"sample\"},children:[]}]}]",
@@ -2898,6 +2982,30 @@
   "generated": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-sort':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-sort=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "colSpan=2": {
+  "generated": "<table id=\"target\"><tbody><tr><th colspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{colspan:2,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th colspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "colSpan=1000": {
+  "generated": "<table id=\"target\"><tbody><tr><th colspan=\"1000\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{colspan:1000,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th colspan=\"1000\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rowSpan=2": {
+  "generated": "<table id=\"target\"><tbody><tr><th rowspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{rowspan:2,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th rowspan=\"2\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "same": true
+ },
+ "rowSpan=0": {
+  "generated": "<table id=\"target\"><tbody><tr><th rowspan=\"0\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
+  "live": "[{tag:'table',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'tbody',key:'n1'+k,attrs:{},children:[{tag:'tr',key:'n2'+k,attrs:{},children:[{tag:'th',key:'n3'+k,attrs:{rowspan:0,style:\"font-weight:700;text-align:center;\"},children:[]}]}]}]}]",
+  "reference": "<table id=\"target\"><tbody><tr><th rowspan=\"0\" style=\"font-weight:700;text-align:center;\"></th></tr></tbody></table>",
   "same": true
  },
  "scope=\"row\"": {
@@ -2937,15 +3045,207 @@
   "same": true
  },
  "interestfor=\"target\"": {
-  "generated": "<div id=\"target\"><div data-exact-interestfor=\"target\"></div></div><script>{\n  const root = document.currentScript.parentElement;\n  let current, timer;\n  const observer = new MutationObserver(() => {\n    if (current && !valid(current)) dismiss();\n  });\n  function tooltipFor(anchor) {\n    const id = anchor.getAttribute('data-exact-interestfor');\n    if (id) {\n      const tip = document.getElementById(id);\n      if (tip?.matches('[popover=hint],[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      return;\n    }\n    for (const attribute of ['aria-controls', 'aria-describedby']) {\n      for (const id of anchor.getAttribute(attribute)?.split(/\\s+/) ?? []) {\n        const tip = document.getElementById(id);\n        if (tip?.matches('[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      }\n    }\n  }\n  \n  function hasContent(tip) {\n    return tip.textContent.trim() || tip.querySelector('img,svg,math,canvas,video,audio[controls],[role=img]');\n  }\n  function valid({anchor, tip, dialog}) {\n    return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&\n      anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);\n  }\n  function restoreLimits(entry) {\n    for (const [property, previous, limit] of entry?.limits ?? []) {\n      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;\n    }\n    if (entry) entry.limits = undefined;\n  }\n  function dismiss() {\n    clearTimeout(timer);\n    observer.disconnect();\n    if (current?.tip.matches(':popover-open')) current.tip.hidePopover();\n    \n    current?.tip.removeAttribute('data-exact-hint');\n    restoreLimits(current);\n    \n    current = undefined;\n  }\n  function position(entry) {\n    const {anchor, tip} = entry;\n    const rect = anchor.getBoundingClientRect();\n    \n    const viewport = window.visualViewport;\n    const width = viewport?.width ?? document.documentElement.clientWidth;\n    const height = viewport?.height ?? document.documentElement.clientHeight;\n    const inset = Math.min(0, width / 2, height / 2);\n    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;\n    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;\n    let size = tip.getBoundingClientRect();\n    for (const [dimension, property, available] of [\n      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],\n    ]) {\n      if (size[dimension] <= available) continue;\n      const limit = available + 'px';\n      (entry.limits ??= []).push([property, tip.style[property], limit]);\n      tip.style[property] = limit;\n      size = tip.getBoundingClientRect();\n    }\n    const above = rect.top - size.height - 6, below = rect.bottom + 6;\n    const y = above >= top ? above : below;\n    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (entry.fraction) * rect.width - size.width / 2)) + 'px';\n    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';\n  }\n  \n  function arm(event, keyboard) {\n    const anchor = event.target.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]');\n    \n    if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;\n    if (current?.anchor === anchor && current.keyboard === keyboard) return;\n    if (!keyboard && !current && event.relatedTarget?.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]') === anchor) return;\n    dismiss();\n    const tip = tooltipFor(anchor);\n    if (!tip || typeof tip.showPopover !== 'function' || tip.matches(':popover-open')) return;\n    const rect = anchor.getBoundingClientRect();\n    const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));\n    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};\n    current = entry;\n    timer = setTimeout(() => {\n      if (!valid(entry)) return dismiss();\n      \n      entry.showing = true;\n      if (tip.popover === 'hint') tip.setAttribute('data-exact-hint', '');\n      tip.showPopover();\n      position(entry);\n      \n      observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-exact-interestfor','aria-controls','aria-describedby','id','open','popover','role','hidden']});\n    }, keyboard ? 180 : 380);\n  }\n  function leave(event, keyboard) {\n    if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&\n        !current.anchor.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) dismiss();\n  }\n  let pointerX, pointerY;\n  function hover(event) {\n    if (event.pointerType === 'touch') return;\n    const moved = event.clientX !== pointerX || event.clientY !== pointerY;\n    pointerX = event.clientX;\n    pointerY = event.clientY;\n    // Layout can fire pointerover under a still pointer. After dismissal, wait for a new entry.\n    \n    if (current?.keyboard ? moved && !event.buttons : event.type === 'pointerover') arm(event, false);\n  }\n  root.addEventListener('pointerover', hover);\n  root.addEventListener('pointermove', hover);\n  root.addEventListener('pointerout', event => leave(event, false));\n  root.addEventListener('focusin', event => arm(event, true));\n  root.addEventListener('focusout', event => leave(event, true));\n  for (const type of ['pointerdown', 'pointercancel', 'scroll', 'close'])\n    root.addEventListener(type, dismiss, true);\n  root.addEventListener('beforetoggle', event => {\n    // An explicit opening during the delay belongs to the press, even after the pointer leaves.\n    if (current && event.target === current.tip && !current.showing && event.newState === 'open') dismiss();\n    if (current && event.target === current.tip && event.newState === 'closed') {\n      queueMicrotask(() => { if (current?.tip === event.target && !event.target.matches(':popover-open')) dismiss(); });\n    }\n    if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();\n  }, true);\n  root.addEventListener('keydown', event => {\n    if (event.key !== 'Escape' || !current) return;\n    if (current.tip.matches(':popover-open')) event.preventDefault();\n    dismiss();\n  }, true);\n  for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);\n  window.addEventListener('resize', dismiss);\n  \n}\n</script>",
+  "generated": "<div id=\"target\"><div data-exact-interestfor=\"target\"></div></div><script>{\n  const root = document.currentScript.parentElement;\n  let current, timer;\n  const observer = new MutationObserver(() => {\n    if (current && !valid(current)) dismiss();\n  });\n  function tooltipFor(anchor) {\n    const id = anchor.getAttribute('data-exact-interestfor');\n    if (id) {\n      const tip = document.getElementById(id);\n      if (tip?.matches('[popover=hint],[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      return;\n    }\n    for (const attribute of ['aria-controls', 'aria-describedby']) {\n      for (const id of anchor.getAttribute(attribute)?.split(/\\s+/) ?? []) {\n        const tip = document.getElementById(id);\n        if (tip?.matches('[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      }\n    }\n  }\n  \n  function hasContent(tip) {\n    return tip.textContent.trim() || tip.querySelector('img,svg,math,canvas,video,audio[controls],[role=img]');\n  }\n  function valid({anchor, tip, dialog}) {\n    return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&\n      anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);\n  }\n  function restoreLimits(entry) {\n    for (const [property, previous, limit] of entry?.limits ?? []) {\n      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;\n    }\n    if (entry) entry.limits = undefined;\n  }\n  function dismiss() {\n    clearTimeout(timer);\n    observer.disconnect();\n    if (current?.tip.matches(':popover-open')) current.tip.hidePopover();\n    \n    current?.tip.removeAttribute('data-exact-hint');\n    restoreLimits(current);\n    \n    current = undefined;\n  }\n  function position(entry) {\n    const {anchor, tip} = entry;\n    const rect = anchor.getBoundingClientRect();\n    \n    const viewport = window.visualViewport;\n    const width = viewport?.width ?? document.documentElement.clientWidth;\n    const height = viewport?.height ?? document.documentElement.clientHeight;\n    const inset = Math.min(0, width / 2, height / 2);\n    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;\n    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;\n    let size = tip.getBoundingClientRect();\n    for (const [dimension, property, available] of [\n      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],\n    ]) {\n      if (size[dimension] <= available) continue;\n      const limit = available + 'px';\n      (entry.limits ??= []).push([property, tip.style[property], limit]);\n      tip.style[property] = limit;\n      size = tip.getBoundingClientRect();\n    }\n    const above = rect.top - size.height - 6, below = rect.bottom + 6;\n    const y = above >= top ? above : below;\n    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (entry.fraction) * rect.width - size.width / 2)) + 'px';\n    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';\n  }\n  \n  function arm(event, keyboard) {\n    const anchor = event.target.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]');\n    \n    if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;\n    if (current?.anchor === anchor && current.keyboard === keyboard) return;\n    if (!keyboard && !current && event.relatedTarget?.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]') === anchor) return;\n    dismiss();\n    const tip = tooltipFor(anchor);\n    if (!tip || typeof tip.showPopover !== 'function' || tip.matches(':popover-open')) return;\n    const rect = anchor.getBoundingClientRect();\n    const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));\n    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};\n    current = entry;\n    timer = setTimeout(() => {\n      if (!valid(entry)) return dismiss();\n      \n      entry.showing = true;\n      if (tip.matches('[popover=hint]')) tip.setAttribute('data-exact-hint', '');\n      tip.showPopover();\n      position(entry);\n      \n      observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-exact-interestfor','aria-controls','aria-describedby','id','open','popover','role','hidden']});\n    }, keyboard ? 180 : 380);\n  }\n  function leave(event, keyboard) {\n    if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&\n        !current.anchor.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) dismiss();\n  }\n  let pointerX, pointerY;\n  function hover(event) {\n    if (event.pointerType === 'touch') return;\n    const moved = event.clientX !== pointerX || event.clientY !== pointerY;\n    pointerX = event.clientX;\n    pointerY = event.clientY;\n    // Layout can fire pointerover under a still pointer. After dismissal, wait for a new entry.\n    \n    if (current?.keyboard ? moved && !event.buttons : event.type === 'pointerover') arm(event, false);\n  }\n  root.addEventListener('pointerover', hover);\n  root.addEventListener('pointermove', hover);\n  root.addEventListener('pointerout', event => leave(event, false));\n  root.addEventListener('focusin', event => arm(event, true));\n  root.addEventListener('focusout', event => leave(event, true));\n  for (const type of ['pointerdown', 'pointercancel', 'scroll', 'close'])\n    root.addEventListener(type, dismiss, true);\n  root.addEventListener('beforetoggle', event => {\n    // An explicit opening during the delay belongs to the press, even after the pointer leaves.\n    if (current && event.target === current.tip && !current.showing && event.newState === 'open') dismiss();\n    if (current && event.target === current.tip && event.newState === 'closed') {\n      queueMicrotask(() => { if (current?.tip === event.target && !event.target.matches(':popover-open')) dismiss(); });\n    }\n    if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();\n  }, true);\n  root.addEventListener('keydown', event => {\n    if (!current) return;\n    if ((event.key === 'Enter' || event.key === ' ') && current.anchor.contains(event.target)) return dismiss();\n    if (event.key !== 'Escape') return;\n    if (current.tip.matches(':popover-open')) event.preventDefault();\n    dismiss();\n  }, true);\n  for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);\n  window.addEventListener('resize', dismiss);\n  \n}\n</script>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-interestfor':\"target\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-exact-interestfor=\"target\"></div></div>",
   "same": true
  },
  "interestfor=\"\"": {
-  "generated": "<div id=\"target\"><div data-exact-interestfor=\"\"></div></div><script>{\n  const root = document.currentScript.parentElement;\n  let current, timer;\n  const observer = new MutationObserver(() => {\n    if (current && !valid(current)) dismiss();\n  });\n  function tooltipFor(anchor) {\n    const id = anchor.getAttribute('data-exact-interestfor');\n    if (id) {\n      const tip = document.getElementById(id);\n      if (tip?.matches('[popover=hint],[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      return;\n    }\n    for (const attribute of ['aria-controls', 'aria-describedby']) {\n      for (const id of anchor.getAttribute(attribute)?.split(/\\s+/) ?? []) {\n        const tip = document.getElementById(id);\n        if (tip?.matches('[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      }\n    }\n  }\n  \n  function hasContent(tip) {\n    return tip.textContent.trim() || tip.querySelector('img,svg,math,canvas,video,audio[controls],[role=img]');\n  }\n  function valid({anchor, tip, dialog}) {\n    return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&\n      anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);\n  }\n  function restoreLimits(entry) {\n    for (const [property, previous, limit] of entry?.limits ?? []) {\n      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;\n    }\n    if (entry) entry.limits = undefined;\n  }\n  function dismiss() {\n    clearTimeout(timer);\n    observer.disconnect();\n    if (current?.tip.matches(':popover-open')) current.tip.hidePopover();\n    \n    current?.tip.removeAttribute('data-exact-hint');\n    restoreLimits(current);\n    \n    current = undefined;\n  }\n  function position(entry) {\n    const {anchor, tip} = entry;\n    const rect = anchor.getBoundingClientRect();\n    \n    const viewport = window.visualViewport;\n    const width = viewport?.width ?? document.documentElement.clientWidth;\n    const height = viewport?.height ?? document.documentElement.clientHeight;\n    const inset = Math.min(0, width / 2, height / 2);\n    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;\n    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;\n    let size = tip.getBoundingClientRect();\n    for (const [dimension, property, available] of [\n      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],\n    ]) {\n      if (size[dimension] <= available) continue;\n      const limit = available + 'px';\n      (entry.limits ??= []).push([property, tip.style[property], limit]);\n      tip.style[property] = limit;\n      size = tip.getBoundingClientRect();\n    }\n    const above = rect.top - size.height - 6, below = rect.bottom + 6;\n    const y = above >= top ? above : below;\n    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (entry.fraction) * rect.width - size.width / 2)) + 'px';\n    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';\n  }\n  \n  function arm(event, keyboard) {\n    const anchor = event.target.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]');\n    \n    if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;\n    if (current?.anchor === anchor && current.keyboard === keyboard) return;\n    if (!keyboard && !current && event.relatedTarget?.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]') === anchor) return;\n    dismiss();\n    const tip = tooltipFor(anchor);\n    if (!tip || typeof tip.showPopover !== 'function' || tip.matches(':popover-open')) return;\n    const rect = anchor.getBoundingClientRect();\n    const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));\n    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};\n    current = entry;\n    timer = setTimeout(() => {\n      if (!valid(entry)) return dismiss();\n      \n      entry.showing = true;\n      if (tip.popover === 'hint') tip.setAttribute('data-exact-hint', '');\n      tip.showPopover();\n      position(entry);\n      \n      observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-exact-interestfor','aria-controls','aria-describedby','id','open','popover','role','hidden']});\n    }, keyboard ? 180 : 380);\n  }\n  function leave(event, keyboard) {\n    if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&\n        !current.anchor.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) dismiss();\n  }\n  let pointerX, pointerY;\n  function hover(event) {\n    if (event.pointerType === 'touch') return;\n    const moved = event.clientX !== pointerX || event.clientY !== pointerY;\n    pointerX = event.clientX;\n    pointerY = event.clientY;\n    // Layout can fire pointerover under a still pointer. After dismissal, wait for a new entry.\n    \n    if (current?.keyboard ? moved && !event.buttons : event.type === 'pointerover') arm(event, false);\n  }\n  root.addEventListener('pointerover', hover);\n  root.addEventListener('pointermove', hover);\n  root.addEventListener('pointerout', event => leave(event, false));\n  root.addEventListener('focusin', event => arm(event, true));\n  root.addEventListener('focusout', event => leave(event, true));\n  for (const type of ['pointerdown', 'pointercancel', 'scroll', 'close'])\n    root.addEventListener(type, dismiss, true);\n  root.addEventListener('beforetoggle', event => {\n    // An explicit opening during the delay belongs to the press, even after the pointer leaves.\n    if (current && event.target === current.tip && !current.showing && event.newState === 'open') dismiss();\n    if (current && event.target === current.tip && event.newState === 'closed') {\n      queueMicrotask(() => { if (current?.tip === event.target && !event.target.matches(':popover-open')) dismiss(); });\n    }\n    if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();\n  }, true);\n  root.addEventListener('keydown', event => {\n    if (event.key !== 'Escape' || !current) return;\n    if (current.tip.matches(':popover-open')) event.preventDefault();\n    dismiss();\n  }, true);\n  for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);\n  window.addEventListener('resize', dismiss);\n  \n}\n</script>",
+  "generated": "<div id=\"target\"><div data-exact-interestfor=\"\"></div></div><script>{\n  const root = document.currentScript.parentElement;\n  let current, timer;\n  const observer = new MutationObserver(() => {\n    if (current && !valid(current)) dismiss();\n  });\n  function tooltipFor(anchor) {\n    const id = anchor.getAttribute('data-exact-interestfor');\n    if (id) {\n      const tip = document.getElementById(id);\n      if (tip?.matches('[popover=hint],[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      return;\n    }\n    for (const attribute of ['aria-controls', 'aria-describedby']) {\n      for (const id of anchor.getAttribute(attribute)?.split(/\\s+/) ?? []) {\n        const tip = document.getElementById(id);\n        if (tip?.matches('[role=tooltip][popover=manual]') && root.contains(tip)) return tip;\n      }\n    }\n  }\n  \n  function hasContent(tip) {\n    return tip.textContent.trim() || tip.querySelector('img,svg,math,canvas,video,audio[controls],[role=img]');\n  }\n  function valid({anchor, tip, dialog}) {\n    return root.contains(anchor) && tooltipFor(anchor) === tip && anchor.getClientRects().length &&\n      anchor.closest('dialog') === dialog && (!dialog || dialog.open && dialog.contains(tip)) && hasContent(tip);\n  }\n  function restoreLimits(entry) {\n    for (const [property, previous, limit] of entry?.limits ?? []) {\n      if (entry.tip.style[property] === limit) entry.tip.style[property] = previous;\n    }\n    if (entry) entry.limits = undefined;\n  }\n  function dismiss() {\n    clearTimeout(timer);\n    observer.disconnect();\n    if (current?.tip.matches(':popover-open')) current.tip.hidePopover();\n    \n    current?.tip.removeAttribute('data-exact-hint');\n    restoreLimits(current);\n    \n    current = undefined;\n  }\n  function position(entry) {\n    const {anchor, tip} = entry;\n    const rect = anchor.getBoundingClientRect();\n    \n    const viewport = window.visualViewport;\n    const width = viewport?.width ?? document.documentElement.clientWidth;\n    const height = viewport?.height ?? document.documentElement.clientHeight;\n    const inset = Math.min(0, width / 2, height / 2);\n    const left = (viewport?.offsetLeft ?? 0) + inset, top = (viewport?.offsetTop ?? 0) + inset;\n    const right = left + width - 2 * inset, bottom = top + height - 2 * inset;\n    let size = tip.getBoundingClientRect();\n    for (const [dimension, property, available] of [\n      ['width', 'maxWidth', right - left], ['height', 'maxHeight', bottom - top],\n    ]) {\n      if (size[dimension] <= available) continue;\n      const limit = available + 'px';\n      (entry.limits ??= []).push([property, tip.style[property], limit]);\n      tip.style[property] = limit;\n      size = tip.getBoundingClientRect();\n    }\n    const above = rect.top - size.height - 6, below = rect.bottom + 6;\n    const y = above >= top ? above : below;\n    tip.style.left = Math.max(left, Math.min(right - size.width, rect.left + (entry.fraction) * rect.width - size.width / 2)) + 'px';\n    tip.style.top = Math.max(top, Math.min(bottom - size.height, y)) + 'px';\n  }\n  \n  function arm(event, keyboard) {\n    const anchor = event.target.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]');\n    \n    if (!anchor || keyboard && !anchor.matches(':focus-visible')) return;\n    if (current?.anchor === anchor && current.keyboard === keyboard) return;\n    if (!keyboard && !current && event.relatedTarget?.closest?.('[aria-controls],[aria-describedby],[data-exact-interestfor]') === anchor) return;\n    dismiss();\n    const tip = tooltipFor(anchor);\n    if (!tip || typeof tip.showPopover !== 'function' || tip.matches(':popover-open')) return;\n    const rect = anchor.getBoundingClientRect();\n    const fraction = keyboard || !rect.width ? 0.5 : Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));\n    const entry = {anchor, tip, keyboard, fraction, dialog: anchor.closest('dialog')};\n    current = entry;\n    timer = setTimeout(() => {\n      if (!valid(entry)) return dismiss();\n      \n      entry.showing = true;\n      if (tip.matches('[popover=hint]')) tip.setAttribute('data-exact-hint', '');\n      tip.showPopover();\n      position(entry);\n      \n      observer.observe(root, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-exact-interestfor','aria-controls','aria-describedby','id','open','popover','role','hidden']});\n    }, keyboard ? 180 : 380);\n  }\n  function leave(event, keyboard) {\n    if (current?.keyboard === keyboard && current.anchor.contains(event.target) &&\n        !current.anchor.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) dismiss();\n  }\n  let pointerX, pointerY;\n  function hover(event) {\n    if (event.pointerType === 'touch') return;\n    const moved = event.clientX !== pointerX || event.clientY !== pointerY;\n    pointerX = event.clientX;\n    pointerY = event.clientY;\n    // Layout can fire pointerover under a still pointer. After dismissal, wait for a new entry.\n    \n    if (current?.keyboard ? moved && !event.buttons : event.type === 'pointerover') arm(event, false);\n  }\n  root.addEventListener('pointerover', hover);\n  root.addEventListener('pointermove', hover);\n  root.addEventListener('pointerout', event => leave(event, false));\n  root.addEventListener('focusin', event => arm(event, true));\n  root.addEventListener('focusout', event => leave(event, true));\n  for (const type of ['pointerdown', 'pointercancel', 'scroll', 'close'])\n    root.addEventListener(type, dismiss, true);\n  root.addEventListener('beforetoggle', event => {\n    // An explicit opening during the delay belongs to the press, even after the pointer leaves.\n    if (current && event.target === current.tip && !current.showing && event.newState === 'open') dismiss();\n    if (current && event.target === current.tip && event.newState === 'closed') {\n      queueMicrotask(() => { if (current?.tip === event.target && !event.target.matches(':popover-open')) dismiss(); });\n    }\n    if (current && event.newState === 'open' && event.target !== current.tip && event.target.popover === 'auto') dismiss();\n  }, true);\n  root.addEventListener('keydown', event => {\n    if (!current) return;\n    if ((event.key === 'Enter' || event.key === ' ') && current.anchor.contains(event.target)) return dismiss();\n    if (event.key !== 'Escape') return;\n    if (current.tip.matches(':popover-open')) event.preventDefault();\n    dismiss();\n  }, true);\n  for (const type of ['blur', 'pagehide', 'scroll']) window.addEventListener(type, dismiss);\n  window.addEventListener('resize', dismiss);\n  \n}\n</script>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-interestfor':\"\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div data-exact-interestfor=\"\"></div></div>",
+  "same": true
+ },
+ "accessibilityMultiSelectable=true": {
+  "generated": "<div id=\"target\"><div aria-multiselectable=\"true\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-multiselectable':true},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-multiselectable=\"true\"></div></div>",
+  "same": true
+ },
+ "accessibilityMultiSelectable=false": {
+  "generated": "<div id=\"target\"><div aria-multiselectable=\"false\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-multiselectable':false},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-multiselectable=\"false\"></div></div>",
+  "same": true
+ },
+ "accessibilityReadOnly=true": {
+  "generated": "<div id=\"target\"><div aria-readonly=\"true\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-readonly':true},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-readonly=\"true\"></div></div>",
+  "same": true
+ },
+ "accessibilityReadOnly=false": {
+  "generated": "<div id=\"target\"><div aria-readonly=\"false\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-readonly':false},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-readonly=\"false\"></div></div>",
+  "same": true
+ },
+ "accessibilityRowCount=2": {
+  "generated": "<div id=\"target\"><div aria-rowcount=\"2\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-rowcount':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-rowcount=\"2\"></div></div>",
+  "same": true
+ },
+ "accessibilityRowCount=0": {
+  "generated": "<div id=\"target\"><div aria-rowcount=\"0\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-rowcount':0},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-rowcount=\"0\"></div></div>",
+  "same": true
+ },
+ "accessibilityColCount=2": {
+  "generated": "<div id=\"target\"><div aria-colcount=\"2\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-colcount':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-colcount=\"2\"></div></div>",
+  "same": true
+ },
+ "accessibilityColCount=0": {
+  "generated": "<div id=\"target\"><div aria-colcount=\"0\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-colcount':0},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-colcount=\"0\"></div></div>",
+  "same": true
+ },
+ "accessibilityRowIndex=2": {
+  "generated": "<div id=\"target\"><div aria-rowindex=\"2\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-rowindex':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-rowindex=\"2\"></div></div>",
+  "same": true
+ },
+ "accessibilityRowIndex=1": {
+  "generated": "<div id=\"target\"><div aria-rowindex=\"1\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-rowindex':1},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-rowindex=\"1\"></div></div>",
+  "same": true
+ },
+ "accessibilityColIndex=2": {
+  "generated": "<div id=\"target\"><div aria-colindex=\"2\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-colindex':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-colindex=\"2\"></div></div>",
+  "same": true
+ },
+ "accessibilityColIndex=1": {
+  "generated": "<div id=\"target\"><div aria-colindex=\"1\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-colindex':1},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-colindex=\"1\"></div></div>",
+  "same": true
+ },
+ "accessibilityRoleDescription=\"sample\"": {
+  "generated": "<div id=\"target\"><div aria-roledescription=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-roledescription=\"sample\"></div></div>",
+  "same": true
+ },
+ "accessibilityRoleDescription=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "anchorName=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-anchor=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-anchor':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-anchor=\"sample\"></div></div>",
+  "same": true
+ },
+ "anchorName=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-anchor=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-anchor':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-anchor=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "positionAnchor=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-position=\"sample\"></div></div><script>{const root = document.currentScript.parentElement, row = '[data-exact-anchor-row]', restore = new WeakMap();const native = CSS.supports('anchor-name: --field') && CSS.supports('position-area: bottom');root.addEventListener('beforetoggle', event => {const node = event.target, name = node.dataset?.exactPosition;if (!name || event.newState !== 'open') return;restore.get(node)?.();const anchors = [...root.querySelectorAll('[data-exact-anchor]')].filter(a => a.dataset.exactAnchor === name);const own = node.closest(row);let scope = own, anchor;while (true) {anchor = anchors.findLast(a => a.closest(row) === scope);if (anchor || !scope) break;scope = scope.parentElement?.closest(row) ?? null;}const box = anchor?.getBoundingClientRect();if (!box || box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight ||!anchor.getClientRects().length || getComputedStyle(anchor).visibility !== 'visible') {anchor = event.source ?? [...root.querySelectorAll('[popovertarget]')].find(button => button.popoverTargetElement === node);node.style.setProperty('position-anchor', 'auto');} else node.style.removeProperty('position-anchor');if (!anchor || (native && scope === own && (!own || CSS.supports('anchor-scope: all')))) return;requestAnimationFrame(() => {if (!node.matches(':popover-open')) return;const rect = anchor.getBoundingClientRect(), css = getComputedStyle(node);const rtl = getComputedStyle(document.documentElement).direction === 'rtl';const [side, cross = ''] = css.getPropertyValue('--exact-area').trim().replace('block-start', 'top').replace('block-end', 'bottom').replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');if (!side || side === 'none') return;const saved = ['position', 'position-area', 'top', 'right', 'bottom', 'left'].map(key => [key, node.style.getPropertyValue(key)]);restore.set(node, () => {for (const [key, value] of saved) node.style.setProperty(key, value);restore.delete(node);});Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto'});const outer = (size, ...sides) => sides.reduce((sum, side) => sum + parseFloat(css.getPropertyValue('margin-' + side)), size);const axis = (start, end, size, before, after) => {if (side === before || cross === before) return start - size;if (side === after || cross === after) return end;if (cross === 'span-' + before) return end - size;if (cross === 'span-' + after) return start;return (start + end - size) / 2;};node.style.left = axis(rect.left, rect.right, outer(node.offsetWidth, 'left', 'right'), 'left', 'right') + 'px';node.style.top = axis(rect.top, rect.bottom, outer(node.offsetHeight, 'top', 'bottom'), 'top', 'bottom') + 'px';});}, true);}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-position':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-position=\"sample\"></div></div>",
+  "same": true
+ },
+ "positionAnchor=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-position=\"a &amp; &lt; b\"></div></div><script>{const root = document.currentScript.parentElement, row = '[data-exact-anchor-row]', restore = new WeakMap();const native = CSS.supports('anchor-name: --field') && CSS.supports('position-area: bottom');root.addEventListener('beforetoggle', event => {const node = event.target, name = node.dataset?.exactPosition;if (!name || event.newState !== 'open') return;restore.get(node)?.();const anchors = [...root.querySelectorAll('[data-exact-anchor]')].filter(a => a.dataset.exactAnchor === name);const own = node.closest(row);let scope = own, anchor;while (true) {anchor = anchors.findLast(a => a.closest(row) === scope);if (anchor || !scope) break;scope = scope.parentElement?.closest(row) ?? null;}const box = anchor?.getBoundingClientRect();if (!box || box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight ||!anchor.getClientRects().length || getComputedStyle(anchor).visibility !== 'visible') {anchor = event.source ?? [...root.querySelectorAll('[popovertarget]')].find(button => button.popoverTargetElement === node);node.style.setProperty('position-anchor', 'auto');} else node.style.removeProperty('position-anchor');if (!anchor || (native && scope === own && (!own || CSS.supports('anchor-scope: all')))) return;requestAnimationFrame(() => {if (!node.matches(':popover-open')) return;const rect = anchor.getBoundingClientRect(), css = getComputedStyle(node);const rtl = getComputedStyle(document.documentElement).direction === 'rtl';const [side, cross = ''] = css.getPropertyValue('--exact-area').trim().replace('block-start', 'top').replace('block-end', 'bottom').replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');if (!side || side === 'none') return;const saved = ['position', 'position-area', 'top', 'right', 'bottom', 'left'].map(key => [key, node.style.getPropertyValue(key)]);restore.set(node, () => {for (const [key, value] of saved) node.style.setProperty(key, value);restore.delete(node);});Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto'});const outer = (size, ...sides) => sides.reduce((sum, side) => sum + parseFloat(css.getPropertyValue('margin-' + side)), size);const axis = (start, end, size, before, after) => {if (side === before || cross === before) return start - size;if (side === after || cross === after) return end;if (cross === 'span-' + before) return end - size;if (cross === 'span-' + after) return start;return (start + end - size) / 2;};node.style.left = axis(rect.left, rect.right, outer(node.offsetWidth, 'left', 'right'), 'left', 'right') + 'px';node.style.top = axis(rect.top, rect.bottom, outer(node.offsetHeight, 'top', 'bottom'), 'top', 'bottom') + 'px';});}, true);}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-position':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-position=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "accessibilityActions=\"target\"": {
+  "generated": "<div id=\"target\"><div aria-actions=\"target\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-actions':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-actions=\"target\"></div></div>",
+  "same": true
+ },
+ "accessibilityActions=\"\"": {
+  "generated": "<div id=\"target\"><div aria-actions=\"\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-actions':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-actions=\"\"></div></div>",
+  "same": true
+ },
+ "writingSuggestions=\"sample\"": {
+  "generated": "<div id=\"target\"><input writingsuggestions=\"sample\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{writingsuggestions:\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input writingsuggestions=\"sample\"></div>",
+  "same": true
+ },
+ "writingSuggestions=\"a & < b\"": {
+  "generated": "<div id=\"target\"><input writingsuggestions=\"a &amp; &lt; b\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{writingsuggestions:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input writingsuggestions=\"a &amp; &lt; b\"></div>",
+  "same": true
+ },
+ "accessibilitySpeakAs=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-speak-as=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-speak-as':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-speak-as=\"sample\"></div></div>",
+  "same": true
+ },
+ "accessibilitySpeakAs=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-speak-as=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-speak-as':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-speak-as=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "accessibilityDetails=\"target\"": {
+  "generated": "<div id=\"target\"><div aria-details=\"target\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-details':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-details=\"target\"></div></div>",
+  "same": true
+ },
+ "accessibilityDetails=\"\"": {
+  "generated": "<div id=\"target\"><div aria-details=\"\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-details':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-details=\"\"></div></div>",
+  "same": true
+ },
+ "appRegion=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-app-region=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-app-region':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-app-region=\"sample\"></div></div>",
+  "same": true
+ },
+ "appRegion=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-app-region=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-app-region':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-app-region=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "list=\"target\"": {
+  "generated": "<div id=\"target\"><input list=\"target\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{list:\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input list=\"target\"></div>",
+  "same": true
+ },
+ "list=\"\"": {
+  "generated": "<div id=\"target\"><input list=\"\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{list:\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input list=\"\"></div>",
+  "same": true
+ },
+ "maxZoom=2": {
+  "generated": "<div id=\"target\"><div data-exact-max-zoom=\"2\"></div></div><script>{const root=document.currentScript.parentElement,zooms=new Map(),sizes=new ResizeObserver(rows=>{for(const row of rows){const box=zooms.has(row.target)?row.target:row.target.parentElement;if(zooms.has(box))draw(box,zooms.get(box));}});let watch=()=>{};const CONTROL='a[href],button,input,select,textarea,summary,video,audio,[contenteditable],[role=button],[role=link],[role=checkbox],[role=switch],[role=slider],[role=tab]';const most=box=>Math.max(1,+box.dataset.exactMaxZoom||1);const inside=(value,most)=>Math.min(Math.max(value,1),most);function measure(box,state){const outer=box.getBoundingClientRect(),inner=state.child.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;const at=(edge,from,scroll,moved)=>(edge-from)/around+scroll-moved;const port=[box.clientWidth,box.clientHeight],size=[inner.width/around/state.z,inner.height/around/state.z];const start=[at(inner.left,outer.left,box.scrollLeft-box.clientLeft,state.moved[0]),at(inner.top,outer.top,box.scrollTop-box.clientTop,state.moved[1])];return {port,size,start};}function place(m,z,rtl){return [0,1].map(i=>{const size=m.size[i]*z,room=m.port[i]-size;if(room>=0)return room/2;const back=i===0&&rtl,lead=back?m.port[i]-m.start[i]-m.size[i]:m.start[i],kept=m.size[i]>m.port[i]?lead:0;return back?room-kept:kept;});}function dress(box,{child,look,block,touch}){child.style.transformOrigin='0 0';child.style.transform=look;if(block)child.style.display='block';if(touch)box.style.touchAction=touch;}function draw(box,state,z=state.z){z=inside(z,most(box));const m=measure(box,state);if(!m.port[0]||!m.size[0])return null;const to=place(m,z,state.rtl),moved=to.map((value,i)=>value-m.start[i]);const still=z===1&&moved.every(value=>Math.abs(value)<.5);state.z=z;state.moved=still?[0,0]:moved;state.look=still?'':`translate(${moved[0]}px,${moved[1]}px) scale(${z})`;dress(box,state);return {to,size:m.size};}function under(box,state,at){const m=measure(box,state),from=place(m,state.z,state.rtl);return [box.scrollLeft,box.scrollTop].map((offset,i)=>(offset+at[i]-from[i])/(m.size[i]*state.z));}function zoom(box,state,z,point,at){const shown=draw(box,state,z);if(!shown)return;const [left,top]=[0,1].map(i=>shown.to[i]+point[i]*shown.size[i]*state.z-at[i]);box.scrollTo({left,top,behavior:'instant'});}function glide(box,state,z,at){const point=under(box,state,at),from=state.z,start=performance.now();stop(state);if(matchMedia('(prefers-reduced-motion:reduce)').matches)return zoom(box,state,z,point,at);const step=now=>{const t=Math.min(1,Math.max(0,now-start)/300);zoom(box,state,from*(z/from)**(1-(1-t)**3),point,at);state.frame=t<1?requestAnimationFrame(step):0;};state.frame=requestAnimationFrame(step);}function stop(state){cancelAnimationFrame(state.frame);state.frame=0;}function listen(box,state,signal){const active={passive:false,signal};const spot=e=>{const outer=box.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;return [(e.clientX-outer.left)/around-box.clientLeft,(e.clientY-outer.top)/around-box.clientTop];};box.addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();stop(state);const turn=e.deltaY*(e.deltaMode===1?16:1),at=spot(e);zoom(box,state,state.z*Math.exp(-Math.min(25,Math.max(-25,turn))/100),under(box,state,at),at);},active);let pinch=null,fingers=0;const pair=({touches:[a,b]})=>({apart:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)),at:spot({clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2})});const count=e=>{fingers=e.touches.length;if(fingers!==2)pinch=null;if(fingers>1)last=null;};for(const name of ['touchstart','touchend','touchcancel'])box.addEventListener(name,count,{passive:true,signal});box.addEventListener('touchmove',e=>{if(e.touches.length!==2||!pinch&&!e.cancelable)return;e.preventDefault();const now=pair(e);if(!pinch){stop(state);pinch={apart:now.apart,z:state.z,point:under(box,state,now.at)};}zoom(box,state,pinch.z*now.apart/pinch.apart,pinch.point,now.at);},active);let from=1;box.addEventListener('gesturestart',e=>{e.preventDefault();stop(state);from=state.z;},active);box.addEventListener('gesturechange',e=>{e.preventDefault();if(fingers)return;const at=spot(e);zoom(box,state,from*e.scale,under(box,state,at),at);},active);let last=null,down=null;box.addEventListener('pointerdown',e=>{stop(state);down=e.isPrimary?e:null;},{signal});box.addEventListener('pointerup',e=>{const near=other=>other&&Math.hypot(e.clientX-other.clientX,e.clientY-other.clientY)<30;const tap=state.taps&&e.pointerType==='touch'&&near(down)&&!e.target.closest(CONTROL);const second=tap&&near(last)&&e.timeStamp-last.timeStamp<300;last=tap&&!second?e:null;if(second)glide(box,state,state.z>1?1:Math.min(2,most(box)),spot(e));},{signal});}function find(records){for(const {type,target,attributeName} of records??[]){if(type!=='attributes')continue;const box=zooms.has(target)?target:target.parentElement,state=zooms.get(box);if(!state?.child)continue;const kept=state.child.style.transformOrigin&&(!state.touch||box.style.touchAction===state.touch);if(!kept)dress(box,state);else if(attributeName==='style')continue;if(attributeName!=='style')stop(state);draw(box,state,attributeName==='src'?1:state.z);}for(const [box,state] of zooms)if(!root.contains(box)){state.end.abort();sizes.unobserve(box);zooms.delete(box);}for(const box of root.querySelectorAll('[data-exact-max-zoom]')){const child=[...box.children].find(node=>node.tagName!=='SCRIPT');let state=zooms.get(box);if(!state){const {touchAction,direction}=getComputedStyle(box);state={z:1,moved:[0,0],frame:0,rtl:direction==='rtl',taps:touchAction==='auto',end:new AbortController()};zooms.set(box,state);sizes.observe(box);if(/auto|manipulation|pinch-zoom/.test(touchAction)){state.touch=/pan/.test(touchAction)?touchAction.replace('pinch-zoom','').trim():touchAction==='pinch-zoom'?'none':'pan-x pan-y';listen(box,state,state.end.signal);}}if(state.child===child)continue;if(state.child)sizes.unobserve(state.child);stop(state);Object.assign(state,{child,z:1,moved:[0,0],look:''});if(!child)continue;state.block=getComputedStyle(child).display==='inline';dress(box,state);watch(box);watch(child);sizes.observe(child);draw(box,state);}}find();}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-max-zoom':2},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-max-zoom=\"2\"></div></div>",
+  "same": true
+ },
+ "maxZoom=0": {
+  "generated": "<div id=\"target\"><div data-exact-max-zoom=\"0\"></div></div><script>{const root=document.currentScript.parentElement,zooms=new Map(),sizes=new ResizeObserver(rows=>{for(const row of rows){const box=zooms.has(row.target)?row.target:row.target.parentElement;if(zooms.has(box))draw(box,zooms.get(box));}});let watch=()=>{};const CONTROL='a[href],button,input,select,textarea,summary,video,audio,[contenteditable],[role=button],[role=link],[role=checkbox],[role=switch],[role=slider],[role=tab]';const most=box=>Math.max(1,+box.dataset.exactMaxZoom||1);const inside=(value,most)=>Math.min(Math.max(value,1),most);function measure(box,state){const outer=box.getBoundingClientRect(),inner=state.child.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;const at=(edge,from,scroll,moved)=>(edge-from)/around+scroll-moved;const port=[box.clientWidth,box.clientHeight],size=[inner.width/around/state.z,inner.height/around/state.z];const start=[at(inner.left,outer.left,box.scrollLeft-box.clientLeft,state.moved[0]),at(inner.top,outer.top,box.scrollTop-box.clientTop,state.moved[1])];return {port,size,start};}function place(m,z,rtl){return [0,1].map(i=>{const size=m.size[i]*z,room=m.port[i]-size;if(room>=0)return room/2;const back=i===0&&rtl,lead=back?m.port[i]-m.start[i]-m.size[i]:m.start[i],kept=m.size[i]>m.port[i]?lead:0;return back?room-kept:kept;});}function dress(box,{child,look,block,touch}){child.style.transformOrigin='0 0';child.style.transform=look;if(block)child.style.display='block';if(touch)box.style.touchAction=touch;}function draw(box,state,z=state.z){z=inside(z,most(box));const m=measure(box,state);if(!m.port[0]||!m.size[0])return null;const to=place(m,z,state.rtl),moved=to.map((value,i)=>value-m.start[i]);const still=z===1&&moved.every(value=>Math.abs(value)<.5);state.z=z;state.moved=still?[0,0]:moved;state.look=still?'':`translate(${moved[0]}px,${moved[1]}px) scale(${z})`;dress(box,state);return {to,size:m.size};}function under(box,state,at){const m=measure(box,state),from=place(m,state.z,state.rtl);return [box.scrollLeft,box.scrollTop].map((offset,i)=>(offset+at[i]-from[i])/(m.size[i]*state.z));}function zoom(box,state,z,point,at){const shown=draw(box,state,z);if(!shown)return;const [left,top]=[0,1].map(i=>shown.to[i]+point[i]*shown.size[i]*state.z-at[i]);box.scrollTo({left,top,behavior:'instant'});}function glide(box,state,z,at){const point=under(box,state,at),from=state.z,start=performance.now();stop(state);if(matchMedia('(prefers-reduced-motion:reduce)').matches)return zoom(box,state,z,point,at);const step=now=>{const t=Math.min(1,Math.max(0,now-start)/300);zoom(box,state,from*(z/from)**(1-(1-t)**3),point,at);state.frame=t<1?requestAnimationFrame(step):0;};state.frame=requestAnimationFrame(step);}function stop(state){cancelAnimationFrame(state.frame);state.frame=0;}function listen(box,state,signal){const active={passive:false,signal};const spot=e=>{const outer=box.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;return [(e.clientX-outer.left)/around-box.clientLeft,(e.clientY-outer.top)/around-box.clientTop];};box.addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();stop(state);const turn=e.deltaY*(e.deltaMode===1?16:1),at=spot(e);zoom(box,state,state.z*Math.exp(-Math.min(25,Math.max(-25,turn))/100),under(box,state,at),at);},active);let pinch=null,fingers=0;const pair=({touches:[a,b]})=>({apart:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)),at:spot({clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2})});const count=e=>{fingers=e.touches.length;if(fingers!==2)pinch=null;if(fingers>1)last=null;};for(const name of ['touchstart','touchend','touchcancel'])box.addEventListener(name,count,{passive:true,signal});box.addEventListener('touchmove',e=>{if(e.touches.length!==2||!pinch&&!e.cancelable)return;e.preventDefault();const now=pair(e);if(!pinch){stop(state);pinch={apart:now.apart,z:state.z,point:under(box,state,now.at)};}zoom(box,state,pinch.z*now.apart/pinch.apart,pinch.point,now.at);},active);let from=1;box.addEventListener('gesturestart',e=>{e.preventDefault();stop(state);from=state.z;},active);box.addEventListener('gesturechange',e=>{e.preventDefault();if(fingers)return;const at=spot(e);zoom(box,state,from*e.scale,under(box,state,at),at);},active);let last=null,down=null;box.addEventListener('pointerdown',e=>{stop(state);down=e.isPrimary?e:null;},{signal});box.addEventListener('pointerup',e=>{const near=other=>other&&Math.hypot(e.clientX-other.clientX,e.clientY-other.clientY)<30;const tap=state.taps&&e.pointerType==='touch'&&near(down)&&!e.target.closest(CONTROL);const second=tap&&near(last)&&e.timeStamp-last.timeStamp<300;last=tap&&!second?e:null;if(second)glide(box,state,state.z>1?1:Math.min(2,most(box)),spot(e));},{signal});}function find(records){for(const {type,target,attributeName} of records??[]){if(type!=='attributes')continue;const box=zooms.has(target)?target:target.parentElement,state=zooms.get(box);if(!state?.child)continue;const kept=state.child.style.transformOrigin&&(!state.touch||box.style.touchAction===state.touch);if(!kept)dress(box,state);else if(attributeName==='style')continue;if(attributeName!=='style')stop(state);draw(box,state,attributeName==='src'?1:state.z);}for(const [box,state] of zooms)if(!root.contains(box)){state.end.abort();sizes.unobserve(box);zooms.delete(box);}for(const box of root.querySelectorAll('[data-exact-max-zoom]')){const child=[...box.children].find(node=>node.tagName!=='SCRIPT');let state=zooms.get(box);if(!state){const {touchAction,direction}=getComputedStyle(box);state={z:1,moved:[0,0],frame:0,rtl:direction==='rtl',taps:touchAction==='auto',end:new AbortController()};zooms.set(box,state);sizes.observe(box);if(/auto|manipulation|pinch-zoom/.test(touchAction)){state.touch=/pan/.test(touchAction)?touchAction.replace('pinch-zoom','').trim():touchAction==='pinch-zoom'?'none':'pan-x pan-y';listen(box,state,state.end.signal);}}if(state.child===child)continue;if(state.child)sizes.unobserve(state.child);stop(state);Object.assign(state,{child,z:1,moved:[0,0],look:''});if(!child)continue;state.block=getComputedStyle(child).display==='inline';dress(box,state);watch(box);watch(child);sizes.observe(child);draw(box,state);}}find();}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-max-zoom':0},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-max-zoom=\"0\"></div></div>",
   "same": true
  }
 }

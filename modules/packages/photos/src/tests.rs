@@ -311,6 +311,50 @@ fn seeded_disallowed_mime_bypass_is_refused() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn the_native_host_refuses_a_library_query_and_names_the_picker() {
+    use crate::native::{NativePhotosHost, PickPolicy};
+    use exact_module_door::lease::HostCoordinatorRegistry;
+    use exact_module_door::{
+        Binding, CallOrigin, DoorError, ModuleDoor, PermissionState, SessionGrants,
+    };
+
+    let grants = SessionGrants {
+        capabilities: BTreeSet::from(["photos.library".into()]),
+        ..Default::default()
+    };
+    let mut door = ModuleDoor::new(1, 1, Target::Ios, vec![schema()], grants, false).unwrap();
+    door.bind_package(
+        PACKAGE_ID,
+        "default",
+        Binding::Real,
+        BTreeSet::from(["library".into()]),
+        true,
+        PermissionState::Granted,
+    )
+    .unwrap();
+    let mut coords = HostCoordinatorRegistry::default();
+    let root = temp_dir("library");
+    let mut host = NativePhotosHost::new(1, 1, &root, PickPolicy::default());
+    let refused = host.call_through_door(
+        &mut door,
+        &mut coords,
+        "queryLibrary",
+        BTreeMap::new(),
+        1,
+        CallOrigin::App,
+        true,
+        true,
+    );
+    assert!(
+        matches!(&refused, Err(DoorError::Custom { code, message })
+            if code == "UnsupportedOperation" && message.contains("`pickMedia`")),
+        "{refused:?}"
+    );
+    host.destroy();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The text of `src` from the first `start` up to the next `end` after it.
 fn section<'a>(src: &'a str, start: &str, end: &str) -> &'a str {
     let Some(from) = src.find(start) else {
@@ -329,7 +373,8 @@ fn swift_picks_are_bound_to_their_request(src: &str) -> Result<(), &'static str>
     if src.contains("pendingCompletion") || src.contains("picker.delegate = self") {
         return Err("controllers report to a session-wide completion");
     }
-    if !src.contains("final class PickerDelegate: NSObject, PHPickerViewControllerDelegate")
+    if !src
+        .contains("final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate")
         || !src.contains("picker.delegate = delegate")
     {
         return Err("controllers have no per-pick delegate");
@@ -567,6 +612,10 @@ fn queued_pick_runs_once_when_holder_settles_and_cancelled_pick_never_runs() {
     let woken = door
         .deliver_reply(&mut coords, holder, &Ok(json!([])))
         .unwrap();
+    // A stale grant with the right request ID must leave the queued pick untouched.
+    let stale = vec![(waiter, exact_module_door::lease::LeaseId(woken[0].1 .0 + 1))];
+    assert!(host.drain_woken(&mut door, &mut coords, stale).is_empty());
+    assert!(host.take_resumed().is_empty());
     assert!(host.drain_woken(&mut door, &mut coords, woken).is_empty());
     let resumed = host.take_resumed();
     assert_eq!(resumed.len(), 1);

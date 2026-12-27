@@ -61,6 +61,13 @@ fn other_output_errors_still_fail() {
 }
 
 #[test]
+fn a_buttons_other_titles_are_a_list_of_strings() {
+    let json: Value =
+        serde_json::from_str(&stdout(&vocab(&["--json", "-exact-sizing-titles"]))).unwrap();
+    assert!(json.to_string().contains("\"list<string>\""), "{json}");
+}
+
+#[test]
 fn time_names_numeric_instant_sources() {
     let out = stdout(&vocab(&["time"]));
     let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "time"]))).unwrap();
@@ -85,15 +92,21 @@ fn event_records_and_recipe_words_answer_in_one_lookup() {
     let out = stdout(&vocab(&[
         "ScrollEvent",
         "TapEvent",
+        "PanEvent",
+        "HoverEvent",
+        "ImageLoadEvent",
         "sequence",
         "keyframes",
     ]));
     for expected in [
         "TapEvent: an event record, its fields offsetX: number, offsetY: number",
+        "PanEvent: an event record, its fields dx: number, dy: number, clause: number",
+        "HoverEvent: an event record, its fields x: number, y: number, width: number, height: number, pointerType: string",
         "ScrollEvent: an event record, its fields scrollLeft: number, scrollTop: number",
         "\n  `scroll=act` calls `action act(scrollLeft: number, scrollTop: number)`",
-        "sequence: the recipe docs/recipes/sequencer.md",
-        "keyframes: the recipe docs/recipes/motion.md",
+        "ImageLoadEvent: an event record, its fields naturalWidth: number, naturalHeight: number",
+        "sequence: the recipe contract/reference/docs/recipes/sequencer.md",
+        "keyframes: the recipe contract/reference/docs/recipes/motion.md",
     ] {
         assert!(out.contains(expected), "missing {expected:?} in {out}");
     }
@@ -281,22 +294,24 @@ fn navigation_detent_vocab_names_its_validated_forms() {
 }
 
 /// LLP 1116.001 D1.4: a name Exact invents starts with a dash, and is still
-/// a name (`vocab -exact-fit`), not a flag; the platforms' spellings point at it.
+/// a name (`vocab -exact-mode`), not a flag. The platforms' spellings, and an old one of
+/// Exact's, point at CSS's.
 #[test]
 fn an_exact_name_is_looked_up_and_the_platforms_spellings_name_it() {
-    let out = stdout(&vocab(&["-exact-fit"]));
-    assert!(out.contains("-exact-fit: style attribute"), "{out}");
-    assert!(out.contains("enum none|shrink, default none"), "{out}");
-    let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "-exact-fit"]))).unwrap();
+    let out = stdout(&vocab(&["-exact-mode"]));
+    assert!(out.contains("-exact-mode: style attribute"), "{out}");
+    let out = stdout(&vocab(&["text-fit"]));
+    assert!(out.contains("default none"), "{out}");
+    let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "text-fit"]))).unwrap();
     let note = json["attribute"]["note"].as_str().expect("host support");
     assert!(out.contains(note), "{out}");
-    assert!(note.contains("No app target"), "{note}");
+    assert!(note.contains(r#"text-fit="shrink 90%""#), "{note}");
     assert!(note.contains(r#"text-overflow="ellipsis""#), "{note}");
-    for old in ["adjustsFontSizeToFit", "minimumScaleFactor"] {
+    for old in ["-exact-fit", "adjustsFontSizeToFit", "minimumScaleFactor"] {
         let output = vocab(&[old]);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let err = String::from_utf8(output.stderr).unwrap();
-        assert!(err.contains("`-exact-fit`"), "{err}");
+        assert!(err.contains("`text-fit`"), "{err}");
     }
     assert_eq!(
         vocab(&["-x"]).status.code(),
@@ -407,7 +422,6 @@ fn text_path_refusal_names_the_supported_svg_text() {
             String::from_utf8(output.stderr).unwrap()
         };
         assert!(refusal.contains("`textPath` (text on a path)"), "{refusal}");
-        assert!(refusal.contains("LLP 1055.000 §4, stage 11"), "{refusal}");
         assert!(
             refusal.contains("use `text` with `x` and `y` inside `svg`, with `tspan` for runs"),
             "{refusal}"
@@ -457,6 +471,8 @@ fn link_transfer_reports_a_record_and_its_public_fields() {
 /// case here, and a restriction the compiler drops fails this test.
 #[test]
 fn contextual_attributes_are_refused_elsewhere() {
+    let policy = "audiovisualBackgroundPlaybackPolicy";
+    let pauses = format!(r#"{policy}="pauses""#);
     let cases = [
         (
             "keyboardgeometrychange",
@@ -475,13 +491,20 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("historyswipe", "view", "historyswipe=done"),
         ("reachstart", "view", "reachstart=done"),
         ("reachend", "view", "reachend=done"),
+        ("scrollsnapchange", "view", "scrollsnapchange=done"),
         ("text-transform", "input", "text-transform=\"uppercase\""),
-        ("transform", "view", "transform=\"skewX(10deg)\""),
         ("selectionchange", "view", "selectionchange=done"),
         ("beforeinput", "view", "beforeinput=done"),
+        ("compositionstart", "view", "compositionstart=got"),
         ("compositionend", "view", "compositionend=got"),
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
+        (
+            "-exact-fallback-title",
+            "view",
+            r#"-exact-fallback-title="Close""#,
+        ),
+        ("-exact-max-zoom", "view", "-exact-max-zoom=4"),
         (
             "-exact-lift-shape",
             "view",
@@ -500,6 +523,10 @@ fn contextual_attributes_are_refused_elsewhere() {
         ),
         ("dragstart", "view", "dragstart=done"),
         ("dragend", "view", "dragend=done"),
+        (policy, "view", pauses.as_str()),
+        ("alpha", "view", "alpha=\"stacked\""),
+        ("startTime", "view", "startTime=1"),
+        ("endTime", "view", "endTime=1"),
         (
             "metadata",
             "view",
@@ -517,6 +544,11 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("rowspan", "view", "rowspan=2"),
         ("scope", "view", "scope=\"col\""),
         ("partition", "view", "partition=\"persist:work\""),
+        (
+            "messageOrigins",
+            "view",
+            r#"messageOrigins="https://pay.example.com""#,
+        ),
         ("zoom", "view", "zoom=1.5"),
         ("currententrychange", "view", "currententrychange=done"),
         ("navigatesuccess", "view", "navigatesuccess=done"),
@@ -685,7 +717,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
     assert!(card.len() <= 12 * 1024, "the card is {} bytes", card.len());
     for want in [
         "functions: call -> result",
-        "parseNumber(text) -> option<number>",
+        "parseNumber(text) -> number?",
         "formatNumber(n,",
         "tags: attributes; on events",
         "input: value type inputmode min max step",
@@ -698,7 +730,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
         "persist",
         "negative `min` adds ± to `inputmode=\"decimal\"`",
         "symbol roles: back close",
-        "idioms with code",
+        "idioms (vocab)",
     ] {
         assert!(card.contains(want), "{want} missing:\n{card}");
     }
@@ -708,6 +740,7 @@ fn no_name_prints_the_card_and_all_prints_every_table() {
     assert!(all.len() > 20 * 1024, "{} bytes", all.len());
     assert!(all.contains("feGaussianBlur"), "{all}");
     assert!(all.contains("tags ("), "{all}");
+    assert!(all.contains("  requires "), "{all}");
     // The usage names both.
     let help = stdout(&vocab(&["--help"]));
     assert!(
@@ -749,7 +782,7 @@ fn every_content_part_ends_with_one_working_call() {
         .filter_map(|l| l.strip_prefix("component "))
         .map(|name| name.trim_end_matches(':').trim_end_matches('{').trim())
         .collect();
-    assert_eq!(parts.len(), 9, "{parts:?}");
+    assert_eq!(parts.len(), 10, "{parts:?}");
     let dir = std::env::temp_dir().join(format!("exact-parts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");
@@ -799,9 +832,15 @@ fn every_content_part_ends_with_one_working_call() {
                 );
             }
         }
+        // `Count` goes in a link's row.
+        let place = if *part == "Count" {
+            "list listStyle=\"inset-grouped\"\n        section\n          link href=\"/\"\n            text \"Notes\"\n            "
+        } else {
+            ""
+        };
         // `press=toggle` and `press=pick(…)` name the author's own actions.
         let app = format!(
-            "use {part} from \"exact:content\"\n\ncomponent App\n  state running = false\n  state picked = \"\"\n  action toggle\n    running = !running\n  action pick(a: string)\n    picked = a\n  view\n    column\n      {call}\n"
+            "use {part} from \"exact:content\"\n\ncomponent App\n  state running = false\n  state picked = \"\"\n  action toggle\n    running = !running\n  action pick(a: string)\n    picked = a\n  view\n    column\n      {place}{call}\n"
         );
         std::fs::write(&path, &app).unwrap();
         let (compiled, warnings) = contract::compile_path_all_warned(&path, false);
@@ -873,8 +912,27 @@ fn concepts_answer_together_after_the_tags_of_their_name() {
 #[test]
 fn the_grammars_words_each_answer_in_under_a_kilobyte() {
     for word in [
-        "task", "every", "after", "send", "match", "for", "if", "let", "fn", "shape", "persist",
-        "props", "inject", "derive", "action", "resource", "mutation", "stepper", "notfound",
+        "task",
+        "every",
+        "after",
+        "send",
+        "match",
+        "for",
+        "if",
+        "let",
+        "fn",
+        "shape",
+        "persist",
+        "props",
+        "inject",
+        "derive",
+        "action",
+        "resource",
+        "mutation",
+        "stepper",
+        "native-stepper",
+        "color-picker",
+        "notfound",
         "members",
     ] {
         let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", word]))).unwrap();
@@ -925,7 +983,10 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
     let mut failures = Vec::new();
     for name in [
         "scroll",
+        "snap",
+        "rich-text",
         "loading",
+        "aria",
         "plural",
         "choice",
         "select",
@@ -951,6 +1012,7 @@ fn every_concepts_code_compiles_and_its_names_are_its_own() {
         "stepper",
         "menu",
         "search",
+        "keyboard",
         "menubar",
         "::placeholder",
         "glass",
@@ -1015,22 +1077,16 @@ fn placeholder_answers_with_its_block() {
 }
 
 #[test]
-fn transform_vocab_names_the_box_refusal_and_individual_properties() {
+fn transform_vocab_names_the_functions_and_the_individual_properties() {
     let text = stdout(&vocab(&["transform"]));
     let json: Value = serde_json::from_str(&stdout(&vocab(&["--json", "transform"]))).unwrap();
-    assert!(text.contains("only on SVG elements"), "{text}");
-    assert!(json["attribute"]["only"]
-        .as_str()
-        .unwrap()
-        .contains("SVG elements"));
     for note in [text.as_str(), json["attribute"]["note"].as_str().unwrap()] {
         for expected in [
             "`transform`",
-            "deferred",
-            "LLP 1055.000 D5",
-            "`rotate`",
+            "at most 8 2D functions",
+            "`skewX`",
             "translate=\"0px 25px\"",
-            "scale=0.8",
+            "The web alone draws",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }
@@ -1305,4 +1361,23 @@ fn safe_area_concepts_are_names_and_unknown_switches_are_errors() {
         assert!(answer.contains("safe-area-inset"), "{answer}");
     }
     assert_eq!(vocab(&["--no-such-concept"]).status.code(), Some(2));
+}
+
+#[test]
+fn an_image_stands_among_the_runs_of_a_paragraph_or_of_an_element_in_it() {
+    let compile = |attributes: &str, inside: &str| {
+        contract::compile(&format!(
+            "component App\n  view\n    text{attributes}\n      text \"Uses \"\n      text\n        {inside}\n        text \"chip\"\n"
+        ))
+    };
+    compile("", "image \"symbol:star\" width=12 height=12").unwrap();
+    for (attributes, inside) in [
+        (" columns=2", "image \"symbol:star\" width=12 height=12"),
+        ("", "view"),
+    ] {
+        assert!(
+            compile(attributes, inside).is_err(),
+            "{attributes} {inside}"
+        );
+    }
 }

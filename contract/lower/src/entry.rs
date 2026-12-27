@@ -1,7 +1,7 @@
 use crate::cx::{LowerCapture, LowerCx, LowerOptions};
 use crate::{
     bundled, check_collection_port, lower_with_sites, origin::Origin, termination, theme, warnings,
-    CaptureSites, LowerError, Profile, Sites, MAX_REFUSALS,
+    CaptureSites, LowerError, Profile, Sites,
 };
 use contract_analyze::Analysis;
 use contract_types::Checked;
@@ -89,15 +89,14 @@ fn check_no_typed_holes(file: &contract_syntax::File) -> Result<(), Vec<LowerErr
         .iter()
         .map(|&span| LowerError {
             id: "lower-typed-hole",
-            message: "typed hole `?` cannot be lowered into a plan: replace `?` with a concrete expression before release build (`P13`)".into(),
+            message: "typed hole `?` cannot be lowered into a plan: replace `?` with a concrete expression before release build".into(),
             span,
         })
         .collect())
 }
 
 /// Lower, reporting every independent refusal: each element and each of its
-/// attributes is lowered whatever its siblings' fate (at most
-/// [`MAX_REFUSALS`]). `capture` selects the source sites to return;
+/// attributes is lowered whatever its siblings' fate. `capture` selects the source sites to return;
 /// `profile` is the surface the plan is for. `warned` collects diagnostics using
 /// the same control appearance decisions as the plan.
 pub fn lower_all(
@@ -341,29 +340,36 @@ fn lower_for_port_tier(
     let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
-    let full = lower_expanded(checked, assets, args, warned, origin, options, captured)?;
-    let Some(next) = full.pruned else {
+    let none = Default::default();
+    let full = lower_expanded(
+        checked, assets, args, warned, origin, options, captured, &none,
+    )?;
+    let Some(mut next) = full.pruned else {
         return Ok(full.output);
     };
     // Only the full expansion can supply all diagnostics and their sites.
-    let args = (capture, profile, next.tier);
-    let mut own = LowerCapture::default();
-    let captured = Some(&mut own);
-    let Ok(lowered) = lower_expanded(
-        &next.checked,
-        assets,
-        args,
-        None,
-        None,
-        next.options,
-        captured,
-    ) else {
-        return Ok(full.output);
+    let (plan, mut sites) = loop {
+        let args = (capture, profile, next.tier);
+        let mut own = LowerCapture::default();
+        let captured = Some(&mut own);
+        let options = next.options;
+        let checked = &next.checked;
+        let Ok(lowered) =
+            lower_expanded(checked, assets, args, None, None, options, captured, &none)
+        else {
+            return Ok(full.output);
+        };
+        // With fewer calls left, no body may be worth sharing. Lowering then checked the file
+        // inline, with both arms, which can be pruned in turn.
+        if let Some(inline) = lowered.pruned {
+            next = inline;
+            continue;
+        }
+        if let Some(captured) = capture_out {
+            captured.delays = own.delays;
+        }
+        break lowered.output;
     };
-    if let Some(captured) = capture_out {
-        captured.delays = own.delays;
-    }
-    let (plan, mut sites) = lowered.output;
     if let Some(sites) = &mut sites {
         let (full_plan, full_sites) = full.output;
         sites.unpruned = full_sites.map(|full| Box::new((full_plan, full)));
@@ -382,6 +388,8 @@ struct Pruned<'a> {
     options: LowerOptions,
 }
 
+/// Lower with every component in `apart` expanded.
+#[allow(clippy::too_many_arguments)]
 fn lower_expanded<'a>(
     checked_ref: &Checked<'a>,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
@@ -390,6 +398,7 @@ fn lower_expanded<'a>(
     origin: Option<&mut Origin>,
     options: LowerOptions,
     capture_out: Option<&mut LowerCapture>,
+    apart: &std::collections::BTreeSet<String>,
 ) -> Result<Lowered<'a>, Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     let mut var_tokens = crate::var_tokens::FileTokens::new(checked_ref.file);
@@ -413,17 +422,37 @@ fn lower_expanded<'a>(
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
         .then(|| crate::FramingCensus::new(checked.file));
-    let mut selective = if compile_components && origin.is_none() {
+    let admit = |checked: &Checked<'_>,
+                 expanded: &contract_syntax::Expanded,
+                 census: Option<&mut crate::FramingCensus>,
+                 apart: &mut std::collections::BTreeSet<String>| {
         crate::components::prepare_with_expanded_tier(
             checked.file,
             &checked.types,
-            full_ex,
+            expanded,
             capture != CaptureSites::Verification,
             tier.compiles_frames(),
-            census.as_mut(),
+            census,
+            apart,
+            &options,
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
         )
+    };
+    let mut expands = apart.clone();
+    let admits = compile_components && origin.is_none();
+    let describes = crate::labelled_by::describes(options.shortcut_platform);
+    let hidden = admits
+        && crate::native_scene(profile, capture)
+        && crate::labelled_by::is_hidden(checked.file, full_ex, describes);
+    let whole = hidden
+        .then(|| check_inline(checked, capture).ok())
+        .flatten();
+    let labelled = whole.is_some();
+    let mut selective = if labelled {
+        None
+    } else if admits {
+        admit(checked, full_ex, census.as_mut(), &mut expands)
     } else {
         if let Some(c) = &mut census {
             c.reject_all_unset(if !compile_components {
@@ -439,7 +468,7 @@ fn lower_expanded<'a>(
     let used_fallback = selective.is_none() && !full_ex.unexpanded.is_empty();
     let mut fallback;
     let (checked, full_ex) = if used_fallback {
-        fallback = check_inline(checked, capture)?;
+        fallback = whole.map_or_else(|| check_inline(checked, capture), Ok)?;
         let view = &mut fallback.expanded.root.view;
         if !var_tokens.carried_rows().is_empty() {
             crate::var_tokens::carry_view(view, &var_tokens);
@@ -457,6 +486,10 @@ fn lower_expanded<'a>(
     } else {
         (checked, full_ex)
     };
+    // This page has every component expanded, so its admission is that of any other page.
+    if expands.len() > apart.len() || labelled || used_fallback && !apart.is_empty() {
+        selective = admit(checked, full_ex, census.as_mut(), &mut expands);
+    }
     if let Some(prep) = &mut selective {
         if !var_tokens.carried_rows().is_empty() {
             crate::var_tokens::carry_view(&mut prep.expanded.root.view, &var_tokens);
@@ -474,9 +507,30 @@ fn lower_expanded<'a>(
     // The full check can expose a literal guard even when the initial
     // expansion kept its component shared. Collection origins keep both arms.
     let ordinary = origin.is_none();
-    let retry = (ordinary && full_ex.decided_arms && full_ex.unexpanded.is_empty())
-        .then(|| options.clone());
+    let excluded = full_ex.folded_arms || full_ex.decided_arms && full_ex.unexpanded.is_empty();
+    let retry = (ordinary && excluded).then(|| options.clone());
+    let undecided =
+        |c: &contract_syntax::Component| crate::buttons::undecided(&c.view).next().is_some();
+    let refers = crate::labelled_by::has_reference(&full_ex.root.view, describes);
+    let again = (selective.as_ref())
+        .filter(|p| refers || p.called.iter().skip(1).any(undecided))
+        .map(|_| options.clone());
     let mut cx = LowerCx::from_options(options);
+    if let Some(entries) = manifest.and_then(|m| m["live_activities"].as_array()) {
+        cx.activity_states = entries
+            .iter()
+            .filter_map(|entry| {
+                Some((
+                    entry["kind"].as_str()?.into(),
+                    entry["state"].as_str()?.into(),
+                ))
+            })
+            .collect();
+    }
+    cx.page_language = manifest
+        .and_then(|manifest| manifest.get("lang")?.as_str())
+        .filter(|lang| !lang.is_empty())
+        .map(Into::into);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
         reads.targets = targets.clone();
@@ -510,6 +564,23 @@ fn lower_expanded<'a>(
         #[cfg(test)]
         None,
     );
+    let expand = |o: &LowerOptions| !cx.apart.is_empty() || cx.in_canvas.len() > o.in_canvas.len();
+    if let Some(mut options) = again.filter(expand) {
+        options.in_canvas.append(&mut cx.in_canvas);
+        cx.apart.extend(apart.iter().cloned());
+        let args = (capture, profile, tier);
+        let assets = (asset_root, manifest);
+        return lower_expanded(
+            checked_ref,
+            assets,
+            args,
+            warned,
+            None,
+            options,
+            capture_out,
+            &cx.apart,
+        );
+    }
     if let Some(c) = &mut census {
         if let Ok((ref plan, _)) = result {
             c.finalize(plan, full_ex, selective.as_ref(), used_fallback);
@@ -521,11 +592,30 @@ fn lower_expanded<'a>(
             cx.framing_census = census;
         }
     }
+    let (mut unnamed, described) =
+        warnings::refusals_view(checked.file, full_ex, cx.shortcut_platform);
+    let described = described.into_iter().filter(|(error, _)| {
+        error.id != warnings::described::DIALOG
+            || result.is_ok() && !cx.titled_alerts.contains(&error.span)
+    });
+    let (described, calls): (Vec<_>, _) = described
+        .map(|(error, calls)| (error.clone(), (error.span, calls)))
+        .unzip();
+    cx.unnamed_calls = calls;
     if let Some(cap) = capture_out {
         *cap = cx.take_capture();
     }
-    let unnamed = if let Some(out) = warned {
-        let mut extra_warnings = asset_warnings;
+    let mut extra_warnings = asset_warnings;
+    if warnings::described::refuses(cx.shortcut_platform) {
+        unnamed.extend(described);
+    } else {
+        extra_warnings.extend(described);
+    }
+    if let Some(out) = warned {
+        extra_warnings.extend(warnings::roles::unsupplied(
+            &full_ex.root.view,
+            cx.shortcut_platform,
+        ));
         if let Some(w) = crate::var_tokens::fallback_warning(&carried_fallbacks) {
             extra_warnings.push(w);
         }
@@ -544,11 +634,11 @@ fn lower_expanded<'a>(
             extra_warnings,
         ));
         termination::append_warnings(&result, warn_ref, out);
-        warnings::refusals_view(&warn_ref.expanded.root.view)
-    } else {
-        warnings::refusals_view(&full_ex.root.view)
-    };
+    }
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
+    if let Some(sites) = &mut sites {
+        sites.connect_saved_focus(&plan);
+    }
     // Check every declaration before dropping private entries. Collection
     // envelopes also refer to actions by id outside the ordinary plan.
     if ordinary {
@@ -557,9 +647,12 @@ fn lower_expanded<'a>(
             .map_or(&checked.expanded, |p| &p.expanded);
         crate::action_bodies::prune(&mut plan, sites.as_mut(), &ex.action_instances);
     }
+    if let Some(sites) = &mut sites {
+        crate::action_bodies::event_readers(&mut plan, sites);
+    }
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture)?;
-        let tier = if used_fallback {
+        let tier = if used_fallback && selective.is_none() {
             ComponentTier::Inline
         } else {
             tier
@@ -579,12 +672,13 @@ fn lower_expanded<'a>(
 /// Preserve the checked type of each remaining slot or keep the full plan.
 fn pruned<'a>(checked: &Checked<'a>, capture: CaptureSites) -> Option<Checked<'a>> {
     let full = &checked.expanded;
-    let (expanded, errors) =
-        contract_syntax::inline::expand_pruned(checked.file, capture != CaptureSites::Verification);
+    let callers = capture != CaptureSites::Verification;
+    let (expanded, errors) = contract_syntax::inline::expand_pruned(checked.file, callers, full);
     if !errors.is_empty() {
         return None;
     }
-    let types = crate::components_frames::project_types(full, &checked.types, &expanded).ok()?;
+    let types =
+        crate::components_frames::project_types(full, &checked.types, &expanded, true).ok()?;
     Some(Checked {
         file: checked.file,
         types: types.unwrap_or_else(|| checked.types.clone()),
@@ -628,11 +722,7 @@ fn finish_lower_result(
         Err(errors) => Err(errors),
     }
     .map_err(|errors| {
-        crate::error::merge_refusals(
-            asset_errors,
-            errors.into_iter().chain(unnamed).collect(),
-            MAX_REFUSALS,
-        )
+        crate::error::merge_refusals(asset_errors, errors.into_iter().chain(unnamed).collect())
     });
     result.map_err(|errors| theme::shown_errors(cx, errors))
 }

@@ -19,7 +19,16 @@ fn literal_auto_and_zero_flex_are_not_vertical_bounds() {
     for attrs in [
         "height=\"auto\"",
         "max-height=\"auto\"",
+        "min-height=0 max-height=\"max-content\"",
+        "max-height=\" Auto \"",
+        "height=\"max-content\"",
+        "height=\" Fit-Content \"",
         "flex=0",
+        "flex-grow=0",
+        "flex-basis=\"max-content\"",
+        "flex-basis=\" Auto \"",
+        "flex-basis=\"0%\"",
+        "flex=\"0 0 Max-Content\"",
         "height=\"auto\" max-height=\"auto\" flex=0",
     ] {
         let error = contract::compile(&source(&format!("virtualized=true {attrs}"))).unwrap_err();
@@ -30,7 +39,12 @@ fn literal_auto_and_zero_flex_are_not_vertical_bounds() {
         "max-height=0",
         "height=200",
         "max-height=200",
+        // On the web, such a list scrolls with the page.
+        "max-height=\"none\"",
         "flex=1",
+        "flex-grow=1",
+        "flex-basis=200",
+        "flex-basis=\"200px\"",
         "height=\"auto\" max-height=200",
         "height=200 flex=0",
         "height=bound",
@@ -346,8 +360,17 @@ fn a_scroll_bounded_by_its_parent_or_its_own_longhands_compiles() {
     }
     for (parent, scroll) in [
         ("view height=300", ""),
+        ("column", "max-height=\"min-content\""),
+        ("column max-height=\"fit-content\"", ""),
+        ("column", "max-height=\"none\""),
+        ("column", "max-height=\" Auto \""),
+        ("column", "height=\"auto\""),
+        ("column", "height=\"max-content\""),
+        ("column max-height=\"none\"", ""),
+        ("column height=\"fit-content\"", ""),
         ("view display=\"flex\" flex-direction=\"column\"", ""),
         ("column", "flex-grow=0 flex-basis=\"auto\""),
+        ("column", "flex-basis=\" Max-Content \""),
         ("column height=300", "flex-shrink=0"),
         ("column height=300", "min-height=100"),
         ("column", "flex=1 flex-grow=0 flex-basis=\"0%\""),
@@ -360,4 +383,23 @@ fn a_scroll_bounded_by_its_parent_or_its_own_longhands_compiles() {
         let e = contract::compile(&app(parent, scroll)).unwrap_err();
         assert_eq!(e.id, "lower-scroll-unbounded", "{parent} / {scroll}: {e}");
     }
+}
+
+#[test]
+fn horizontal_virtual_lists_require_resolvable_inline_padding() {
+    let list = |attrs| {
+        source(&format!(
+            r#"virtualized=true width=200 height=40 display="flex" {attrs}"#
+        ))
+    };
+    for attrs in [
+        r#"padding-inline-start="10%""#,
+        r#"padding-inline-end="10%""#,
+        r#"padding-inline="8px 10%""#,
+        r#"padding-inline="10%""#,
+    ] {
+        let err = contract::compile(&list(attrs)).unwrap_err();
+        assert_eq!(err.id, "lower-collection-flow", "{err}");
+    }
+    contract::compile(&list(r#"padding-inline="8px 16px""#)).unwrap();
 }

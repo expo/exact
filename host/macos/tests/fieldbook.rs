@@ -907,10 +907,37 @@ component App:
         .replace("FIELD", field)
         .replace("TYPE", ty);
         let plan = contract::compile(&source).unwrap();
-        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
         let (header, links) = exact_macos::links::emit_links(&selected);
         assert_eq!(header.contains("exact_mac_window_page("), expected);
         assert_eq!(links.contains("exact_mac_window_page("), expected);
+        assert_eq!(links.contains("class MacWindowPage"), expected);
+        selected.origin = true;
+        let (header, links) = exact_macos::links::emit_links(&selected);
+        assert!(!header.contains("window_page(") && links.contains("struct MacWindowPage"));
+    }
+}
+
+#[test]
+fn a_live_read_links_the_page_that_says_when_the_window_is_away() {
+    let config = exact_macos::MacosAppConfig::defaults_for("Room");
+    let live = r#"
+source title() -> string:
+  url "https://rooms.example/title"
+  live
+component App:
+  resource room = title()
+  view:
+    text room
+"#;
+    for (source, expected) in [
+        (live.to_owned(), true),
+        (live.replace("  live\n", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (header, _) = exact_macos::links::emit_links(&selected);
+        assert_eq!(header.contains("exact_mac_window_page("), expected);
     }
 }
 
@@ -981,6 +1008,31 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
 "#
         ));
         check_accent(&links, accent, style);
+    }
+    for (around, style, tints) in [
+        ("accent-color=\"#0b6b3a\"", "filled", true),
+        ("accent-color=\"#0b6b3a\"", "prominent-glass", true),
+        ("accent-color=\"#0b6b3a\"", "bordered", false),
+        ("gap=8", "filled", false),
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    column {around}:\n      button \"Go\" buttonStyle=\"{style}\"\n"
+        ));
+        assert_eq!(
+            links.contains("ExactAccentColor"),
+            tints,
+            "{around} {style}"
+        );
+    }
+    for (direction, stacks) in [("column", true), ("row", false)] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button flex-direction=\"{direction}\":\n      text \"Good\"\n      text \"2 days\"\n"
+        ));
+        assert_eq!(
+            links.contains("cell.attributedTitle = lines"),
+            stacks,
+            "{direction}"
+        );
     }
     let dialog = r#"component App:
   action show:

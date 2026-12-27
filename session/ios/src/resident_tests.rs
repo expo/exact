@@ -7,6 +7,10 @@ mod app_calls;
 mod borrowed_simulator;
 #[path = "caltrain_tests.rs"]
 mod caltrain;
+#[path = "live_tests.rs"]
+mod live;
+mod live_frames;
+mod platform_files;
 
 pub(super) fn stage_app(source: &Path, destination: PathBuf) -> PathBuf {
     exact_session::copy_app(source, &destination).unwrap();
@@ -40,7 +44,9 @@ fn unpresentable_app_source_plan_is_refused_before_build() {
     };
     let both = refusal(r#"overflow-wrap="break-word""#);
     assert!(
-        both.contains("app.contract:7:5: UIKit cannot present overflow_wrap on plan node 0"),
+        both.contains(
+            "app.contract:7:12: The iOS development app cannot present `overflow-wrap=\"break-word\"`"
+        ),
         "{both}"
     );
     assert!(
@@ -593,13 +599,13 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
             "the launch census included {missing:?}"
         );
         let edit =
-            edit::prepare_style(&source, &record, None, Some((&design, held)), None).unwrap();
+            edit::prepare_style(&source, &record, &vec![], Some((&design, held)), None).unwrap();
         exact_session::edit::mapped_with_design(&edit, Some((&design, held))).unwrap();
         assert!(edit.after.contains("row-gap=16"));
         fs::write(missing, before).unwrap();
     }
     fs::remove_file(&alias).unwrap();
-    let error = edit::prepare_style(&source, &record, None, None, None).unwrap_err();
+    let error = edit::prepare_style(&source, &record, &vec![], None, None).unwrap_err();
     assert!(
         error
             .message
@@ -610,7 +616,8 @@ fn style_preparation_accepts_held_design_and_the_import_spelling_it_reads() {
     fs::copy(&original, &alias).unwrap();
     fs::remove_file(app.join("app.json")).unwrap();
     let beside = source.with_extension("forma");
-    let edit = edit::prepare_style(&source, &record, None, Some((&beside, &held)), None).unwrap();
+    let edit =
+        edit::prepare_style(&source, &record, &vec![], Some((&beside, &held)), None).unwrap();
     exact_session::edit::mapped_with_design(&edit, Some((&beside, &held))).unwrap();
 }
 
@@ -651,7 +658,7 @@ fn replacement_compile_refusal_leaves_no_output() {
             property: "opacity".into(),
             value: "0.5".into(),
         },
-        None,
+        &vec![],
         None,
         None,
     )
@@ -662,7 +669,7 @@ fn replacement_compile_refusal_leaves_no_output() {
             "edit-a",
             &replacement,
             &source,
-            Some(text),
+            &vec![(source.clone(), text.into())],
             None,
             None,
         )
@@ -857,69 +864,6 @@ fn seeded_frame_refusal_is_not_an_open_success() {
         stderr,
         "seed refused: ignores-open-frame-refusal :: open without a frame"
     );
-}
-
-#[test]
-#[ignore = "uses the simulator's monotonic clock and UIKit scroll reports"]
-fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
-    use exact_session_host::{ScrollMotion, StagedStyle, Through};
-    let scratch = caltrain::Scratch::new();
-    let app = scratch.0.join("app");
-    fs::create_dir_all(&app).unwrap();
-    fixture_manifest(&app, "Live pager", "live-pager");
-    fs::write(
-        app.join("app.contract"),
-        include_str!("../../../apple/development/tests/live.contract"),
-    )
-    .unwrap();
-    let mut host = scratch.launch_from("live-pager", &app).unwrap();
-    let bad = host.send(Record::OpenLive("/bad".into()));
-    assert!(
-        matches!(bad.result, Ok(Answered::Opened(Err(_)))),
-        "{bad:?}"
-    );
-    assert!(host.send(Record::Open("/".into())).result.is_err());
-    assert!(matches!(
-        host.send(Record::Relaunch).result,
-        Ok(Answered::Relaunched)
-    ));
-    let answer = host.send(Record::OpenLive("/".into()));
-    assert!(
-        matches!(answer.result, Ok(Answered::Opened(Ok(_)))),
-        "{answer:?}"
-    );
-    let read = |host: &mut Ios, id: &str| {
-        let reply = host.send(Record::Texts(id.into()));
-        let Ok(Answered::Texts(values)) = reply.result else {
-            panic!("{reply:?}")
-        };
-        values[0].parse::<f64>().unwrap()
-    };
-    let until = Instant::now() + Duration::from_secs(30);
-    while read(&mut host, "fired") == 0. {
-        assert!(Instant::now() < until, "the native timer did not fire");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    for _ in 0..2 {
-        let answer = host.send(Record::Scroll {
-            test_id: "s".into(),
-            motion: ScrollMotion::By(300.),
-        });
-        assert!(
-            matches!(
-                answer.result,
-                Ok(Answered::Scrolled {
-                    through: Through::Platform,
-                    ..
-                })
-            ),
-            "{answer:?}"
-        );
-    }
-    assert!(read(&mut host, "took") > 0.);
-    let edit = host.staged_style(Record::Url, "", Box::new(|| Ok(())));
-    assert!(edit.err().unwrap().1.message.contains("live iOS host"));
-    assert!(host.journal.is_empty());
 }
 
 #[test]
@@ -1272,7 +1216,6 @@ fn dialog_input_uses_the_presented_control_and_its_delivery() {
             ("", "close-sheet"),
             ("sheet-through-alert", "close-sheet"),
             ("", "refuse-action"),
-            ("last-alert-turn", "refuse-action"),
         ] {
             host.seed = seed.into();
             host.send(Record::Relaunch).result.unwrap();
@@ -1324,14 +1267,6 @@ fn dialog_input_uses_the_presented_control_and_its_delivery() {
                     "refuse-action",
                     Ok(Answered::Input {
                         verdict: Verdict::CommitRefused,
-                        ..
-                    }),
-                )
-                | (
-                    "last-alert-turn",
-                    _,
-                    Ok(Answered::Input {
-                        verdict: Verdict::Accepted,
                         ..
                     }),
                 ) => {

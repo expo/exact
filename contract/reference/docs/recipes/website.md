@@ -22,7 +22,7 @@ makes a parameterized route's pages at build time only from a `pages=` list.
 
 `exact --static-web build . --out dist` (or `exact build web --out dist`) writes the site to
 `dist/`, and `exact dev` serves it locally on loopback with live reload. From a checkout,
-`exact --static-web build . --out dist --json > dist.json` followed by
+either command with `--json > dist.json` followed by
 `bun web/serve/serve.mjs --publication dist` serves the built publication with its recorded
 per-document Content Security Policy (see `web/AUTHORING.md`). Add
 `--page-data https://example.com`, with the origin visitors open, to send the JSON a page asks for
@@ -39,8 +39,14 @@ aria-labelledby` (a region), `h1`–`h6`, `table` with `caption`, `th scope` and
 role. A field's label is a `text id=` the field names with `aria-labelledby`.
 For an inline link in a `text` paragraph, put `href` on the `text` run.
 Inspect the built HTML directly under `dist/`.
-An analytics script or site-wide JSON-LD goes in `app.json`'s `host.web.head`, which every
-page's `<head>` carries (see `web/AUTHORING.md`).
+
+For verification, feeds, analytics and JSON-LD, put one tag per entry in
+`app.json` under `host.web.head`. Every web page gets the entries in order.
+Use `{"meta":{"name":"google-site-verification","content":"abc"}}` for verification.
+Give a JSON-LD script its object as `text`. For analytics requests, add the receiving
+origin to `host.web.csp.connect-src`. On server-driven screens, omit `host.web.csp`
+and keep only metadata and discovery links in `host.web.head`.
+See [the complete example](../../APP-JSON.md#add-tags-to-every-page).
 
 ## A setting
 

@@ -1,7 +1,7 @@
 //! End-to-end Web publication, P9 zero-cost, cross-tab auth-fence, foldable CSS,
 //! `openWindow`, `<a target rel>`, and embedded history-mode checks for `LLP 1212.000`.
 
-use exact_static_web::route_embed::{embed_adapter, shadow_css, HistoryMode};
+use exact_static_web::route_embed::{embed_adapter, light_scope_css, shadow_css, HistoryMode};
 use std::path::PathBuf;
 
 fn build_site(name: &str, src: &str) -> (tempfile::TempDir, String) {
@@ -377,6 +377,7 @@ component NotFound
     assert!(out.contains("routeSplits="));
     assert!(out.contains("routeFoldMedia=matchMedia('(horizontal-viewport-segments:2)')"));
     assert!(out.contains("routeSplitDeclCommit"));
+    assert!(!out.contains("routeSplitOpen"));
     assert!(out.contains(":not([data-route-list])"));
     // P9 (LLP 1212.002 D2): fixed split emits 0 B splitter code.
     assert!(!out.contains("routeSplitSyncRail"));
@@ -399,9 +400,7 @@ component NotFound
     assert!(out_res.contains("[data-route-split-rail]{display:none!important}"));
 }
 
-#[test]
-fn cross_tab_auth_fence_emits_structured_storage_broadcast_and_clear_site_data_fail_closed() {
-    let guarded = r#"
+const GUARDED: &str = r#"
 routes nav
   home "/" Home
     secret "/secret" Secret
@@ -441,7 +440,10 @@ component NotFound
   view
     text url
 "#;
-    let (_d, out) = build_site("guarded-auth-fence", guarded);
+
+#[test]
+fn cross_tab_auth_fence_emits_structured_storage_broadcast_and_clear_site_data_fail_closed() {
+    let (_d, out) = build_site("guarded-auth-fence", GUARDED);
     assert!(out.contains("routeAfKey='exact:af:"));
     assert!(!out.contains("routeAfKey='exact:af:'+scopeKey"));
     assert!(out.contains("routeFenceBump"));
@@ -451,7 +453,7 @@ component NotFound
     assert!(out.contains("routeFencePoll()"));
     assert!(out.contains("typeof curRec.authGen!=='string'||curRec.authGen!==routeAuthGen"));
 
-    // W1 (LLP 1212.001 D4): reset(...) without route guards emits zero auth-fence bytes.
+    // W1 (LLP 1212.001 D4): reset(...) without route guards marks the reset, but tells no other tab.
     let unguarded_reset = r#"
 routes nav
   home "/" Home
@@ -501,9 +503,28 @@ component NotFound
     text url
 "#;
     let (_d2, out2) = build_site("unguarded-reset", unguarded_reset);
-    assert!(!out2.contains("routeAfKey"));
-    assert!(!out2.contains("routeFenceBump"));
-    assert!(!out2.contains("routeAuthGen"));
+    for part in [
+        "BroadcastChannel",
+        "visibilitychange",
+        "routeTabNonce",
+        "routeFenceBusy",
+        "routeAfBc",
+    ] {
+        assert!(!out2.contains(part), "{part}");
+    }
+    assert!(out2.contains("routeFenceBump"));
+    // A turn that is refused takes its mark back.
+    assert!(out2.contains("fence:routeFenceNext"));
+    // Every document compares its mark, also one whose route never calls `reset`.
+    let documents = out2.matches("<!doctype html>").count();
+    assert!(documents > 1);
+    assert_eq!(out2.matches("<plaintext hidden>").count(), documents);
+    let (_d3, out3) = build_site(
+        "unguarded-go",
+        &unguarded_reset.replace("reset(nav,", "go(nav,"),
+    );
+    assert!(!out3.contains("routeAfKey") && !out3.contains("routeFence"));
+    assert!(!out3.contains("<plaintext"));
 }
 
 #[test]
@@ -533,6 +554,11 @@ fn embedded_memory_and_hash_history_adapters_and_shadow_css_isolate_host_page() 
     assert!(css.contains(":host{margin:0}"));
     assert!(css.contains("@container (min-width:600px)"));
     assert!(!css.contains(":root"));
+
+    let fixed = "html{color-scheme:dark}";
+    assert!(shadow_css(fixed).contains(":host{color-scheme:dark;color:CanvasText}"));
+    assert!(light_scope_css("app", fixed).contains(":scope{color-scheme:dark;color:CanvasText}"));
+    assert!(!shadow_css("html{color-scheme:light dark}").contains(":host{color-scheme"));
 }
 
 #[test]
@@ -557,6 +583,7 @@ component Folders
     goFolder: action
   view
     column
+      text (splitCollapsed(nav, "folders") ? "List" : "Shortcuts")
       link href="/folders/7"
         text "Folder 7"
       button press=goFolder
@@ -578,7 +605,7 @@ component NotFound
   view
     text url
 "#;
-    let build_embed_site = |embed: exact_static_web::EmbedBuild| {
+    let build_embed_site = |source: &str, embed: exact_static_web::EmbedBuild| {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         std::fs::copy(
@@ -586,7 +613,7 @@ component NotFound
             dir.path().join("app.json"),
         )
         .expect("copy app.json");
-        std::fs::write(dir.path().join("app.contract"), split_app).expect("write contract");
+        std::fs::write(dir.path().join("app.contract"), source).expect("write contract");
         let out = dir.path().join("dist");
         let env = exact_static_web::build_embed(
             &exact_static_web::Build {
@@ -619,13 +646,17 @@ component NotFound
         module
     };
 
-    let mem_js = build_embed_site(exact_static_web::EmbedBuild {
-        history: HistoryMode::Memory,
-        custom_element: Some("x-notes-embed".into()),
-    });
+    let mem_js = build_embed_site(
+        split_app,
+        exact_static_web::EmbedBuild {
+            history: HistoryMode::Memory,
+            custom_element: Some("x-notes-embed".into()),
+        },
+    );
     assert!(mem_js.contains("export function mount(host,opts={})"));
     assert!(mem_js.contains("customElements.define(\"x-notes-embed\""));
     assert!(mem_js.contains("@container exact-split (min-width:600px)"));
+    assert!(mem_js.contains("routeSplitOpen"));
     assert!(mem_js.contains("@scope ([data-exact-app="));
     assert!(mem_js.contains("const doc=r.getRootNode()"));
     assert!(mem_js.contains("a&&r.contains(a)"));
@@ -663,10 +694,23 @@ component NotFound
         "memory mode leaked history.pushState"
     );
 
-    let hash_js = build_embed_site(exact_static_web::EmbedBuild {
-        history: HistoryMode::Hash,
-        custom_element: None,
-    });
+    // An embed has no head script that reads the tab's mark.
+    let guarded_js = build_embed_site(
+        GUARDED,
+        exact_static_web::EmbedBuild {
+            history: HistoryMode::Hash,
+            custom_element: None,
+        },
+    );
+    assert!(guarded_js.contains("routeFenceBump") && !guarded_js.contains("exact:tab:"));
+
+    let hash_js = build_embed_site(
+        split_app,
+        exact_static_web::EmbedBuild {
+            history: HistoryMode::Hash,
+            custom_element: None,
+        },
+    );
     assert!(hash_js.contains("Symbol.for('exact.hash')"));
     assert!(hash_js.contains("routeLastStampedHash"));
     assert!(!hash_js.contains("history.replaceState"));
@@ -741,7 +785,7 @@ component NotFound
     let start = script
         .find("const routeSplitMedia=")
         .expect("routeSplitMedia in emitted script");
-    let marker = "routeFoldMedia.addEventListener('change',routeSplitDeclCommit);";
+    let marker = "routeFoldMedia.addEventListener('change',routeSplitChanged);";
     let end = script
         .find(marker)
         .expect("routeFoldMedia listener in emitted script")
@@ -796,6 +840,7 @@ component NotFound
               for (const fn of [...(listeners.get(type) || [])]) fn(ev);
             }},
             appendChild(child) {{
+              child.remove();
               child.parentElement = this;
               this.children.push(child);
               return child;
@@ -812,7 +857,7 @@ component NotFound
           return el;
         }};
         globalThis.document = {{ createElement: makeEl, activeElement: null }};
-        const host = makeEl('div');
+        let host = makeEl('div');
         const r = host;
         const routeRows = [
           {{ name: 'folders', anc: [] }},
@@ -858,9 +903,10 @@ component NotFound
         if (max0 !== Math.min(600, 1000 - w1 - 240)) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{Math.min(600, 1000 - w1 - 240)}}`);
         if (max1 !== Math.min(600, 1000 - w0 - 240)) throw Error(`sep1 aria-valuemax=${{max1}}, expected ${{Math.min(600, 1000 - w0 - 240)}}`);
 
-        // 2. Container shrinks to 920 px: detail retains 240 px without overwriting saved preferences.
-        host.clientWidth = 920;
-        roCallback([{{ contentBoxSize: [{{ inlineSize: 920 }}] }}]);
+        // 2. The last measurement excludes 40 px of padding from the host width.
+        host.clientWidth = 960;
+        const measurement = inlineSize => ({{ target: host, contentBoxSize: [{{ inlineSize }}] }});
+        roCallback([measurement(1000), measurement(920)]);
         w0 = px(fNode, '--exact-col-width');
         w1 = px(nNode, '--exact-col-width');
         detailOffset = px(dNode, '--exact-detail-offset');
@@ -875,36 +921,37 @@ component NotFound
 
         // 3. Expand to 1,200 px and drag/keyboard-resize both separators aggressively.
         host.clientWidth = 1200;
-        roCallback([{{ contentBoxSize: [{{ inlineSize: 1200 }}] }}]);
-        const sep1 = sepFor('notes');
-        const w0BeforeDrag = px(fNode, '--exact-col-width');
-        const w1BeforeDrag = px(nNode, '--exact-col-width');
-        sep1.dispatch('pointerdown', {{ button: 0, pointerId: 1, clientX: w0BeforeDrag + w1BeforeDrag, preventDefault() {{}} }});
-        sep1.dispatch('pointermove', {{ pointerId: 1, clientX: 2000 }});
-        sep1.dispatch('pointerup', {{ pointerId: 1 }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`drag of sep1 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
-        const sep0 = sepFor('folders');
-        sep0.dispatch('pointerdown', {{ button: 0, pointerId: 2, clientX: w0, preventDefault() {{}} }});
-        sep0.dispatch('pointermove', {{ pointerId: 2, clientX: 2000 }});
-        sep0.dispatch('pointerup', {{ pointerId: 2 }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`drag of sep0 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
-        sep1.dispatch('keydown', {{ key: 'End', preventDefault() {{}} }});
-        w0 = px(fNode, '--exact-col-width');
-        w1 = px(nNode, '--exact-col-width');
-        detailOffset = px(dNode, '--exact-detail-offset');
-        if (1200 - detailOffset < 240) {{
-          throw Error(`keyboard End on sep1 starved detail: w0=${{w0}}, w1=${{w1}}, detail=${{1200 - detailOffset}}`);
-        }}
+        roCallback([]);
+        if (px(fNode, '--exact-col-width') !== 500) throw Error('empty delivery missed the host width');
+        roCallback([measurement(1200)]);
+        const checkDetail = action => {{
+          const width = host.clientWidth - px(dNode, '--exact-detail-offset');
+          if (!(width >= 240)) throw Error(`${{action}} left only ${{width}}px for detail`);
+        }};
+        const gripX = sep => parseFloat(sep.style.insetInlineStart);
+        const dragRight = (name, pointerId) => {{
+          const sep = sepFor(name);
+          sep.dispatch('pointerdown', {{ button: 0, pointerId, clientX: gripX(sep), preventDefault() {{}} }});
+          sep.dispatch('pointermove', {{ pointerId, clientX: 2000, buttons: 1 }});
+          checkDetail(`drag ${{name}}`);
+        }};
+        dragRight('notes', 1);
+        sepFor('notes').dispatch('pointerup', {{ pointerId: 1 }});
+        dragRight('folders', 2);
+
+        // Replace the panel mid-drag, release over the note, then hover on the new divider.
+        host = makeEl('div');
+        host.clientWidth = 1200;
+        for (const pane of [fNode, nNode, dNode]) host.appendChild(pane);
+        api.routeSplitDeclCommit();
+        dNode.dispatch('pointerup', {{ pointerId: 2, buttons: 0 }});
+        const key = api.routeSplitKeyPrefix + 'folders';
+        const released = store.get(key);
+        const next = sepFor('folders');
+        next.dispatch('pointermove', {{ pointerId: 2, buttons: 0, clientX: gripX(next) - 1 }});
+        if (store.get(key) !== released) throw Error(`Hover resized folders from ${{released}} to ${{store.get(key)}}`);
+        sepFor('notes').dispatch('keydown', {{ key: 'End', preventDefault() {{}} }});
+        checkDetail('End on notes');
         "#,
         rt = serde_json::to_string(split_runtime).unwrap(),
     );

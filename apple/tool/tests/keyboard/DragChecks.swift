@@ -1,0 +1,199 @@
+// Calls its targets as UIKit does, after the finger has moved.
+private final class Finger: UIPanGestureRecognizer {
+  private var targets: [(target: AnyObject, action: Selector)] = []
+  private var phase = UIGestureRecognizer.State.possible
+  override var state: UIGestureRecognizer.State {
+    get { phase }
+    set { phase = newValue }
+  }
+  weak var scroll: UIView?
+  override var view: UIView? { scroll }
+  override func addTarget(_ target: Any, action: Selector) {
+    targets.append((target as AnyObject, action))
+  }
+  override func removeTarget(_ target: Any?, action: Selector?) {
+    targets.removeAll { $0.target === target as AnyObject && $0.action == action }
+  }
+  func report(_ state: UIGestureRecognizer.State) {
+    phase = state
+    for (target, action) in targets { _ = target.perform(action, with: self) }
+  }
+}
+
+private final class DraggedList: UIScrollView {
+  let finger = Finger()
+  override var panGestureRecognizer: UIPanGestureRecognizer { finger }
+}
+
+// A sheet as UIKit presents it, with a resting place of its own.
+private final class Sheet: UIViewController {
+  static let rest = CGRect(x: 0, y: 62, width: 390, height: 782)
+  private final class Presentation: UIPresentationController {
+    override var presentedView: UIView? { presentedViewController.view }
+    override var frameOfPresentedViewInContainerView: CGRect { Sheet.rest }
+  }
+  private lazy var presentation = Presentation(presentedViewController: self, presenting: nil)
+  override var presentationController: UIPresentationController? { presentation }
+  private final class Presenter: UIViewController {
+    weak var sheet: UIViewController?
+    override var presentedViewController: UIViewController? { sheet }
+  }
+  private let presenter = Presenter()
+  override var presentingViewController: UIViewController? {
+    presenter.sheet = self
+    return presenter
+  }
+}
+
+extension KeyboardResizeMain {
+  static func checkDrag(_ root: FakeRootView, _ page: SessionView, _ shown: CGRect) {
+    let list = DraggedList()
+    list.translatesAutoresizingMaskIntoConstraints = false
+    list.contentInsetAdjustmentBehavior = .never
+    list.contentSize.height = 200
+    list.finger.scroll = list
+    page.addSubview(list)
+    NSLayoutConstraint.activate([
+      list.topAnchor.constraint(equalTo: page.topAnchor),
+      list.bottomAnchor.constraint(equalTo: page.bottomAnchor),
+      list.widthAnchor.constraint(equalTo: page.widthAnchor),
+    ])
+    let prior = root.fakeKeyboard.overrideFrame
+    defer {
+      root.fakeKeyboard.overrideFrame = prior
+      list.removeFromSuperview()
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+    }
+    func hold(_ top: CGFloat, _ state: UIGestureRecognizer.State = .changed) {
+      root.fakeKeyboard.overrideFrame = CGRect(
+        x: 0, y: top, width: root.bounds.width, height: root.bounds.maxY - top)
+      list.finger.report(state)
+    }
+    func ends(_ y: CGFloat) -> Bool {
+      page.lastResize.maxY == y
+        && FoldHost.sampleKeyboardHeight(of: page) == Float(root.bounds.maxY - y)
+        && KeyboardHost.keyboardGuide(in: root)?.1.minY == (y < root.bounds.maxY ? y : 0)
+    }
+    func open() {
+      root.fakeKeyboard.overrideFrame = shown
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: shown)
+      check(ends(shown.minY), "the page opened away from the keyboard")
+    }
+    func mode(_ next: UIScrollView.KeyboardDismissMode) {
+      list.keyboardDismissMode = next
+      followKeyboardDrag(list)
+    }
+
+    open()
+    for (next, top): (UIScrollView.KeyboardDismissMode, CGFloat) in [
+      (.interactive, 620), (.interactiveWithAccessory, 700),
+    ] {
+      mode(next)
+      hold(top)
+      check(ends(top), "the page stayed behind the finger")
+    }
+    let sheet = GuideSheet(frame: root.bounds)
+    root.addSubview(sheet)
+    let (layouts, publications) = (page.resizeCount, page.publications)
+    for (top, moves) in [(CGFloat(700), 0), (620, 1)] {
+      hold(top)
+      check(
+        page.resizeCount == layouts + moves && page.publications == publications + moves
+          && sheet.reports.count == moves,
+        "a resting finger caused work, or one move caused it twice")
+    }
+    sheet.removeFromSuperview()
+    list.contentOffset.y = -50
+    hold(660)
+    check(list.contentOffset.y == -50, "the list left the finger as it grew")
+    hold(300)
+    check(ends(shown.minY), "the page rose above the docked keyboard")
+    hold(700)
+
+    // UIKit moves the guide to its rest before it reports the motion there.
+    hold(root.bounds.maxY - root.safeAreaInsets.bottom, .ended)
+    check(ends(700), "the page left the finger without the keyboard's motion")
+    page.animatedHeights.removeAll()
+    postKeyboard(
+      UIResponder.keyboardWillShowNotification, screenRect: shown, duration: 0.25, curve: 7)
+    check(
+      ends(shown.minY) && page.animatedHeights == [shown.minY],
+      "the page jumped back with the returning keyboard")
+    check(list.contentOffset.y == -50, "the list left its bounce when the finger lifted")
+    postKeyboard(
+      UIResponder.keyboardWillHideNotification, screenRect: nil, duration: 0.25, curve: 7)
+    check(list.contentOffset.y == 0, "a drag that had ended still held the list")
+
+    open()
+    hold(620)
+    list.contentSize.height = 1000
+    list.contentOffset.y = 380
+    postKeyboard(
+      UIResponder.keyboardWillHideNotification, screenRect: nil, duration: 0.25, curve: 7)
+    check(
+      list.contentOffset.y == 1000 - root.bounds.maxY, "the list stayed past its end as it grew")
+    list.contentOffset.y = 0
+    open()
+
+    // A drag can catch the keyboard while it still opens.
+    let clock = root.window!.layer
+    postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+    CATransaction.flush()
+    clock.timeOffset = clock.convertTime(CACurrentMediaTime(), from: nil)
+    clock.speed = 0
+    root.fakeKeyboard.overrideFrame = shown
+    postKeyboard(
+      UIResponder.keyboardWillChangeFrameNotification, screenRect: shown, duration: 1, curve: 7)
+    hold(620)
+    CATransaction.flush()
+    let height = page.layer.presentation()?.bounds.height
+    clock.speed = 1
+    clock.timeOffset = 0
+    check(height == 620, "the opening motion went on under the finger")
+
+    page.animatedHeights.removeAll()
+    postKeyboard(
+      UIResponder.keyboardWillHideNotification, screenRect: nil, duration: 0.25, curve: 7)
+    check(
+      ends(root.bounds.maxY) && page.animatedHeights == [root.bounds.maxY],
+      "the page jumped away with the leaving keyboard")
+    hold(700)
+    check(ends(root.bounds.maxY), "a scroll without a keyboard moved the page")
+
+    // A floating keyboard covers the page without taking room.
+    let floating = CGRect(x: 60, y: 400, width: 270, height: 200)
+    root.fakeKeyboard.overrideFrame = floating
+    postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: floating)
+    root.fakeKeyboard.overrideFrame = floating.offsetBy(dx: 0, dy: 30)
+    list.finger.report(.changed)
+    check(page.lastResize == root.bounds, "a scroll under a floating keyboard moved the page")
+
+    // Undocking narrows the guide before UIKit reports a frame.
+    open()
+    root.fakeKeyboard.overrideFrame = CGRect(x: 60, y: 620, width: 270, height: 200)
+    list.finger.report(.changed)
+    check(ends(shown.minY), "a scroll moved the page to an undocking keyboard")
+
+    for next: UIScrollView.KeyboardDismissMode in [.onDrag, .none] {
+      open()
+      mode(.interactive)
+      mode(next)
+      hold(700)
+      check(ends(shown.minY), "a list without interactive dismissal followed the guide")
+    }
+
+    // A drag from the top of a list takes the sheet along, or resizes it between detents.
+    open()
+    mode(.interactive)
+    let card = Sheet()
+    card.view.frame = Sheet.rest.offsetBy(dx: 0, dy: 100)
+    root.addSubview(card.view)
+    card.view.addSubview(list)
+    hold(700)
+    check(ends(shown.minY), "the page moved in a sheet that slides as a whole")
+    card.view.frame.size.height -= 100
+    hold(700)
+    check(ends(700), "the page stayed behind the finger in a sheet that changes its height")
+    card.view.removeFromSuperview()
+  }
+}

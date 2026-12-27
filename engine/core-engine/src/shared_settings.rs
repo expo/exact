@@ -3,11 +3,11 @@
 //! `ExactApp` orders the saves and tells the other windows which slots to read again.
 
 use crate::app::ExactApp;
-use exact_core_plan::RootSettings;
+use exact_core_plan::{ActionError, RootSettings};
 use exact_engine_api::{Cause, Verdict};
 use exact_plan::{Plan, SlotsId, Value};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The saves of one app's windows, in the order the store took them.
@@ -27,6 +27,8 @@ pub(crate) struct Shared {
     seen: AtomicU64,
     /// Slots this window is taking from the store. Their turn saves nothing.
     adopting: Mutex<Vec<SlotsId>>,
+    /// This window took a value, and its host has not heard of it yet.
+    pub(crate) adopted: AtomicBool,
 }
 
 impl RootSettings for Shared {
@@ -53,12 +55,18 @@ impl RootSettings for Shared {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
-    /// Route this window's saves through the app it attached to. The store is
-    /// installed first, and the session opens afterwards.
-    pub(crate) fn share_root_settings(&mut self) {
+    /// Share the root settings in `store` with the other windows of `app`, before the first
+    /// open. This is for a host that registers its windows with `app` and ends their login by
+    /// itself: unlike [`Self::attach_app`], it does not join the app's navigation fence.
+    pub fn share_settings(&mut self, app: Arc<ExactApp>, store: Arc<dyn RootSettings>) {
+        self.admitted.set_root_settings(store);
+        self.share_root_settings(app);
+    }
+
+    /// Route this window's saves through `app`. The store is installed first, and the
+    /// session opens afterwards.
+    pub(crate) fn share_root_settings(&mut self, app: Arc<ExactApp>) {
         let store = match self.shared_settings.take() {
             Some(previous) => previous.store.clone(),
             None => match self.admitted.root_settings() {
@@ -66,15 +74,13 @@ where
                 None => return,
             },
         };
-        let Some(app) = self.window.app.clone() else {
-            return;
-        };
         let shared = Arc::new(Shared {
             store,
             seen: AtomicU64::new(app.saves.epoch.load(Ordering::Acquire)),
             app,
             session: self.view.scene.session(),
             adopting: Mutex::default(),
+            adopted: AtomicBool::default(),
         });
         self.admitted.set_root_settings(shared.clone());
         self.shared_settings = Some(shared);
@@ -104,7 +110,7 @@ where
                 .collect()
         };
         // A session that has not opened reads the store when it boots.
-        let Some(session) = self.session.as_mut() else {
+        let Some(session) = self.session.as_ref() else {
             return;
         };
         let plan = &self.plan;
@@ -112,8 +118,9 @@ where
             .into_iter()
             .filter_map(|id| {
                 let value = shared.store.load(plan, id)?;
-                (value.conforms(plan, plan.slot(id).ty) && session.slot(id) != Some(&value))
-                    .then_some((id, value))
+                // A chosen language holds when the system's changes, even if both name one table.
+                let differs = session.slot(id) != Some(&value) || plan.locale == Some(id);
+                (value.conforms(plan, plan.slot(id).ty) && differs).then_some((id, value))
             })
             .collect();
         if writes.is_empty() {
@@ -121,11 +128,43 @@ where
         }
         let shared = shared.clone();
         *shared.adopting.lock().unwrap() = writes.iter().map(|(id, _)| *id).collect();
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
+        let session = self.session.as_mut().expect("open session");
         let settled = session.write_slots(writes, Vec::new());
         shared.adopting.lock().unwrap().clear();
+        if self.record_root_state(settled) == Verdict::Accepted {
+            shared.adopted.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Settle the `writes` that differ in one turn. A refused turn leaves every slot alone.
+    pub fn settle_root_state(&mut self, mut writes: Vec<(SlotsId, Value)>) -> Verdict {
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::Dropped;
+        };
+        writes.retain(|(id, value)| session.slot(*id) != Some(value));
+        if writes.is_empty() {
+            return Verdict::Idle;
+        }
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
+        let now = self.read_live_now();
+        let session = self.session.as_mut().expect("open session");
+        // A timer that this turn starts counts from the live time.
+        if let Some(now) = now {
+            crate::clock_arm::advance_to(session, now);
+        }
+        let settled = session.write_slots(writes, Vec::new());
+        self.record_root_state(settled)
+    }
+
+    fn record_root_state(&mut self, settled: Result<Vec<SlotsId>, ActionError>) -> Verdict {
         let cause = Cause::Open(self.url.clone());
         match settled {
             Ok(changed) => {
+                #[cfg(any(exact_native, exact_engine_development))]
+                self.sample_passwords();
                 let windows = self.project_changes(&changed, false);
                 let session = self.session.as_ref().expect("committed session");
                 let recorded = changed
@@ -134,12 +173,14 @@ where
                     .collect();
                 self.record(cause, Verdict::Accepted, recorded);
                 self.apply_changes(windows);
+                Verdict::Accepted
             }
             Err(error) => {
                 let index = self.log.next_index();
                 let (reason, verdict) = crate::refusal::Reason::delivery(None, error);
                 self.log.refused.push((index, reason));
                 self.record(cause, verdict, Vec::new());
+                verdict
             }
         }
     }

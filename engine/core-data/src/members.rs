@@ -2,6 +2,9 @@
 use super::*;
 use alloc::rc::Rc;
 use core::cell::{OnceCell, RefCell};
+use exact_core::SmallSort;
+#[cfg(exact_shared_answers)]
+pub(super) mod shared;
 mod sweeps;
 #[cfg(test)]
 mod tests;
@@ -159,18 +162,25 @@ struct Update {
     value: Option<Value>,
     failure: Option<Failure>,
     answered: bool,
+    #[cfg(exact_rereads)]
+    next: Option<Capability>,
 }
 
 fn apply_question(
     member: &mut Member,
     id: usize,
     question: Question,
+    context: usize,
     calls: &mut BTreeMap<usize, Work>,
     cancel: &mut Vec<Capability>,
 ) {
     if let Question::Reuse { args } = question {
-        member.asked.asked = Some(args);
+        member.asked.reuse(args, context);
         return;
+    }
+    #[cfg(exact_rereads)]
+    {
+        member.asked.reread = false;
     }
     if let Some(old) = member.asked.active.take() {
         cancel.push(old);
@@ -187,7 +197,7 @@ fn apply_question(
             member.failure = Some(cause);
             Some(args)
         }
-        Question::Ask { args, work } => {
+        Question::Ask { args, work, .. } => {
             if let Work::Http(http) = &work {
                 member.asked.in_flight_http = Some(http.request.clone());
             }
@@ -254,6 +264,8 @@ impl Live {
             };
             out.push(1);
             out.push(u8::from(member.asked.closed));
+            #[cfg(exact_rereads)]
+            out.push(u8::from(member.asked.reread));
             if !omit_cached {
                 push_bytes(out, &member.value.to_bytes());
                 push_opt_bytes(
@@ -296,8 +308,18 @@ impl Live {
             }
             if update.answered {
                 member.asked.answered = member.asked.asked.clone();
+                #[cfg(exact_shared_answers)]
+                if let Some(cap) = member.asked.active {
+                    member.asked.by = cap.ticket;
+                }
             }
             member.failure = update.failure;
+            #[cfg(exact_rereads)]
+            if let Some(next) = update.next {
+                member.asked.active = Some(next);
+                member.asked.reread = false;
+                continue;
+            }
             member.asked.active = None;
             member.asked.in_flight_http = None;
         }
@@ -506,7 +528,7 @@ impl Family {
                 plan,
                 run,
                 &mut Parameters(scope, core::slice::from_ref(item)),
-                force,
+                force || (asked_ref.owes_read() && asked_ref.active.is_none()),
                 None,
                 seal,
             )?;
@@ -520,7 +542,14 @@ impl Family {
                 let was_pending = member.asked.active.is_some();
                 let was_stale = !member.asked.is_current_asked(resource.context);
                 let had_failure = member.failure.is_some();
-                apply_question(member, id, question, &mut calls, &mut cancel);
+                apply_question(
+                    member,
+                    id,
+                    question,
+                    resource.context,
+                    &mut calls,
+                    &mut cancel,
+                );
                 if same_order {
                     draft.pending = draft.pending - usize::from(was_pending)
                         + usize::from(member.asked.active.is_some() || calls.contains_key(&id));
@@ -584,7 +613,7 @@ impl Family {
                 } else {
                     Rc::make_mut(&mut live.keys).retain(|_, &mut id| keep(id));
                 }
-                dropped.sort_unstable_by_key(|(id, _)| *id);
+                dropped.small_sort_by_key(|(id, _)| *id);
                 cancel.extend(dropped.into_iter().map(|(_, cap)| cap));
             }
             // Keep the stable ordinals, but do not copy vacant trailing rows on each edit.
@@ -657,7 +686,35 @@ impl Edit {
         for (index, change) in changes {
             match change.downcast::<Edit>() {
                 Ok(edit) => edits.push((index, edit)),
-                Err(reply) => prepared.lists.push((index, reply)),
+                Err(reply) => {
+                    #[cfg(exact_rereads)]
+                    let mut reply = reply;
+                    // A reply need only revisit the members it updates.
+                    #[cfg(exact_rereads)]
+                    if data.resources[index].context != 0 {
+                        let row = &data.resources[index];
+                        let live = &row.family().ok_or(CoreFault::InvalidPlan)?.live;
+                        let land = reply.downcast_mut::<Land>().ok_or(CoreFault::InvalidPlan)?;
+                        for (&id, update) in &mut land.updates {
+                            let held = &live.member(id).asked;
+                            if !held.reread {
+                                continue;
+                            }
+                            let (_, work) = data
+                                .reread(
+                                    plan,
+                                    index,
+                                    held.asked.clone().ok_or(CoreFault::InvalidPlan)?,
+                                )
+                                .ok_or(CoreFault::InvalidPlan)?;
+                            let cap = prepared.issue(turn)?;
+                            update.next = Some(cap);
+                            let target = Target::Member { family: index, id };
+                            prepared.sends.push((cap, target, work));
+                        }
+                    }
+                    prepared.lists.push((index, reply));
+                }
             }
         }
         sweeps::order(data, plan, &mut edits, reads);
@@ -679,7 +736,7 @@ impl Edit {
                 issuing.push((edit.live.ordinals[id], at, *family, id, work));
             }
         }
-        issuing.sort_unstable_by_key(|row| row.0);
+        issuing.small_sort_by_key(|row| row.0);
         for (_, at, family, id, work) in issuing {
             let target = Target::Member { family, id };
             for _ in 1..repeats.get(&family).copied().unwrap_or(0) {
@@ -764,20 +821,21 @@ impl Land {
     pub(super) fn add(&mut self, live: &Live, id: usize, answer: Answer, context: usize) {
         let member = live.member(id);
         let was_stale = !member.asked.is_current_asked(context);
+        let reread = member.asked.owes_read();
         let (value, failure, answered) = match answer {
             Ok(value) => (
                 (!exact_core_eval::equivalent(&member.value, &value)).then_some(value),
                 None,
                 true,
             ),
-            Err(cause) => (None, Some(cause), false),
+            Err(cause) => (None, (!reread).then_some(cause), false),
         };
         let now_stale = if answered {
             member.asked.closed || member.asked.asked.is_none()
         } else {
             was_stale
         };
-        self.pending -= usize::from(member.asked.active.is_some());
+        self.pending -= usize::from(member.asked.active.is_some() && !reread);
         self.stale = self.stale - usize::from(was_stale) + usize::from(now_stale);
         self.failed =
             self.failed - usize::from(member.failure.is_some()) + usize::from(failure.is_some());
@@ -788,6 +846,8 @@ impl Land {
                 value,
                 failure,
                 answered,
+                #[cfg(exact_rereads)]
+                next: None,
             },
         );
         debug_assert!(old.is_none(), "a live member concludes once per settlement");

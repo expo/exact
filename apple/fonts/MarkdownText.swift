@@ -19,9 +19,14 @@ func markdownText(
     let font = StyledTextMeasurer.shared.font(style, UnsafeBufferPointer(start: nil, count: 0))
     let line = lineAttributes(
       font, height, label.textAlignment, label.lineBreakMode, spacing, direction,
-      hyphenate: hyphenate)
+      hyphenate: hyphenate,
+      tightening: label.allowsDefaultTighteningForTruncation)
     content?.addAttributes(line, range: range)
     content?.addAttributes(textDecoration(span.decoration), range: range)
   }
+  placeAtoms(host, id, content, label)
   return valid ? content : nil
 }
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func placeAtoms<T>(_: some UIView, _: UInt32, _: T, _: UIView) {}

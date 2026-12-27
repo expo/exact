@@ -121,7 +121,6 @@ extension SessionView {
     var detached: MacRecycledViews = []
     detached.reserveCapacity(plan.count)
     for (old, new) in plan {
-      if hoveredNode == old { hoveredNode = nil }
       if fieldFocus?.node == old { fieldFocus = nil }
       guard let view = views.removeValue(forKey: old) else { continue }
       resetRecycledMacView(view, oldId: old, newId: new)
@@ -191,7 +190,9 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
         || list.contentView.bounds.intersects(view.convert(view.bounds, to: list.contentView)), draw
     )
   }
-  guard let host = view.window?.contentView as? SessionView else { return draw() }
+  guard let window = view.window,
+    let host = window.contentView as? SessionView ?? pageBesideSidebar(window)
+  else { return draw() }
   let reports = host.scrollReports
   let images =
     reports.textImages
@@ -200,3 +201,6 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
   if reports.textImages == nil { reports.textImages = images }
   return images.image(for: makeKey(), draw)
 }
+
+// An app whose tabs can be a sidebar links the concrete overload.
+@inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }

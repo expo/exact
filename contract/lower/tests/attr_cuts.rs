@@ -1,3 +1,5 @@
+#[path = "../../../plan/tests/support/digests.rs"]
+mod digests;
 #[path = "attr_cuts/legacy.rs"]
 mod legacy;
 #[path = "attr_cuts/press.rs"]
@@ -85,7 +87,10 @@ fn digest(view: &str, mapped: bool) -> String {
 }
 
 fn sha(plan: &Plan) -> String {
-    format!("{:x}", Sha256::digest(plan.encode()))
+    format!(
+        "{:x}",
+        Sha256::digest(digests::without_digests(plan.encode()))
+    )
 }
 
 fn refused(view: &str, hint: &str, mapped: bool) {
@@ -100,18 +105,18 @@ fn refused(view: &str, hint: &str, mapped: bool) {
 
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
-    "56bd8cd7df62b9d1e34e756f3645e8dea7e03a810a06b0e1a4fb303d536de199",
-    "ca43c3b51a5be2d55f5461de9f0694f2b4ec88de7cf80574ad9eb1800b169e89",
-    "15f759af782f56af624a344bfde81dbdf93dc1613a9af842e8c6b421c1dcd125",
-    "b7e7691d9c15f6d8e123809976b8102fdecb604d881fc6ffb2f801b31ca0fdf5",
-    "eda8fe92d6518fb5e5b9301e99d3647a5c188eb344f02b98f3126e25242af551",
-    "2e69e4436d6033417125fc39ffb8f8db69677d86b32a0cc4f37c9edd039f397b",
-    "67b5b0a47f0bf3b4e9bd02040d61d3648e71c2c2af91fe89702e7b30ccfb3d66",
-    "5cbbcc0354291df6deb6d02ec3ed64443033195f20e1248e256d2fd911019acb",
-    "fb12812288b0e8f049473e701c0b4bef21dc2f1ce6cb4520373bd8c40a951c42",
-    "253a398322df2336804d384d841309d563f185f6af55db94b26e05882817ec69",
-    "32b5ad93d1e98e8d1a9f8826adf1af801020032bc6f0e561bb54dfe44e62b446",
-    "42f72083da7931f28a980b3325a2b91cb0d838efcecd1ec1aea905232c50e38b",
+    "277fac6382a6bdb200046e77064cfef8d7116f68553bd284acd0a47de0704fac",
+    "7a3534cac544f7ca35df1c8705c42d7fa7d7ad3f7c1861d01f3f68ed2d6fe7bb",
+    "441c79700ac5aaf4cadf22cba259fcf02bfc9e50dc78edc20a8fd356e826b14d",
+    "0c916724d7c11184b0e42b35b11ca0d1fe8a85a99bb9423f95221c4b0dab6172",
+    "c3d3b6a13f811d4fde84c6e43b99e335f935d4b6a9621d96af9993b1769a82e8",
+    "9edefc50e4c57b118f43aa90fe108c3704702d069769ccb879cacf34dcd4edb7",
+    "90a11cb468e1915f77bf3292393c0a35422865bed5af922f851748d6fe85fdb0",
+    "b8c43b8006ffe476afe4a0a6afa3e3637505dad1b2125efd51cf7d408787f7a6",
+    "fa7517e9e9a6d42f996d270a0adfe86aa800dad18e78c81cbbfa4ab11947fc03",
+    "5e4fe1c9322db88d16a57ae6c4309b23df3f747c1e6dc8824e5c9cb7e2bc4334",
+    "ecb370fe3c617ae588b54abcbc981db126d15ea655b0a889497ae5abb5258365",
+    "39f4b0ba9122f15e98134e2cd1e45061a7577fe991163bc7f5ec33ff5223b252",
 ];
 
 #[test]
@@ -144,7 +149,7 @@ component App
         let (plan, sites) = compile_with_sites(source, mapped).unwrap();
         assert_eq!(
             sha(&plan),
-            "751f22eb8a0375b72c86448718b8be97917b1f0d585f2a62706a588a304ea9d4",
+            "6a0b7adec9089a097eaf77bdf75f77d57199c753b08815664034ae7dd66395c5",
         );
         if mapped {
             let sites = sites.unwrap();
@@ -378,7 +383,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
 
 /// The plan `list appearance="none"` lowered to before `listStyle` held the
 /// projection choice (the base control's build of the same view).
-const OWN_ROWS_DIGEST: &str = "abfb7db4813e830113f2b185193d4c2ab56c1b1bdaeac2e15c87f1ca0359986d";
+const OWN_ROWS_DIGEST: &str = "c6307f0f12992dff2a104b59554b34d89f52dbd33c459236043804c13d9226ba";
 
 #[test]
 fn a_lists_projection_is_its_list_style() {
@@ -436,6 +441,26 @@ fn a_lists_projection_is_its_list_style() {
 }
 
 #[test]
+fn a_virtualized_grouped_list_has_one_vertical_section_loop() {
+    let view = r#"list listStyle="grouped" height=400 virtualized=true
+      for s in range(8) key=s
+        section
+          row
+            text s.toString()"#;
+    lower(view, false).unwrap();
+    refused(
+        &view.replace("height=400", r#"height=400 display="flex""#),
+        "stack sections vertically",
+        false,
+    );
+    refused(
+        &format!("{view}\n      section\n        text \"Extra\""),
+        "one direct `for`",
+        false,
+    );
+}
+
+#[test]
 fn grouped_reorder_has_one_keyed_card_and_one_matching_grip() {
     let source = include_str!("../../tests/fixtures/section-reorder.contract");
     let start = source.find("        section:\n          header:").unwrap();
@@ -443,7 +468,42 @@ fn grouped_reorder_has_one_keyed_card_and_one_matching_grip() {
     let section = &source[start..end];
     for mapped in [true, false] {
         compile(source, mapped).unwrap();
+        let records = |key: &str| {
+            let source = source
+                .replace(
+                    "component App:",
+                    "type Agent = { id: string, rank: number }\n\nfn agents(rows: string[]) -> Agent[] = rows.map(r => Agent(id=r, rank=1))\n\ncomponent App:",
+                )
+                .replace("name, i in rows key=name", &format!("a, i in agents(rows) key={key}"))
+                .replace("${name}", "${a.id}");
+            source.replace("text name", "text a.id")
+        };
+        compile(&records("a.id"), mapped).unwrap();
+        let row = "          for name, i in rows key=name:\n";
+        let title = "              text name\n";
+        let still = "          row:\n            text \"Still\"\n";
+        let beside = |before: &str, after: &str| {
+            source
+                .replace(row, &format!("{before}{row}"))
+                .replace(title, &format!("{title}{after}"))
+        };
+        let add = "          if rows.length < 9:\n            button \"Add\"\n";
+        let others = format!("          for name in rows key=name:\n            row:\n{title}");
+        for (before, after) in [(still, ""), ("", still), ("", add), (add, &others)] {
+            let source = beside(before, after);
+            compile(&source, mapped).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        }
+        let keyed = &section[section.find(row).unwrap()..];
         for bad in [
+            // A row between rows that move has no place that a drop could name.
+            beside("", &format!("{still}{keyed}")),
+            beside("", "          row:\n            box reorderFor=\"items\"\n"),
+            // A component inside a list is read in place, so its grip counts.
+            beside(
+                "",
+                "          row:\n            Grip()\n            text \"Still\"\n",
+            ) + "\ncomponent Grip:\n  view:\n    column reorderFor=\"items\" width=44 height=44\n",
+            records("a.rank"),
             format!("{source}{section}"),
             source.replace("key=name", "key=i"),
             source.replace("reorderFor=\"items\"", "reorderFor=\"elsewhere\""),
@@ -511,22 +571,22 @@ const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
         include_str!("fixtures/press.contract"),
-        "9c58359e78aab97fb61e6cfd57603dd283e97951b9b47a65a47db78ade101a64",
+        "87482ca6484e2e75818d09783da767367e8ffa717b784b2c42d59314922f4340",
     ),
     (
         "press-paint",
         include_str!("fixtures/press-paint.contract"),
-        "74d51f9fb8e31ea436edce8d76f61dfe9a9ee5025680dabc0257dede7f886a65",
+        "0fb5c31cdf1201a0f7cddc88299c4d16e26b511d23c292ec33fca9fb331ecd5c",
     ),
     (
         "rowsmore",
         include_str!("fixtures/rowsmore.contract"),
-        "1bca284894789e43660dff4a8ff4a447f940f098c8d77eafd402aa9700776199",
+        "943ff28c62444fec22c73a85fae4d157d58eb83a6ed03bb85bbf30f1016f39be",
     ),
     (
         "motion-feel",
         include_str!("../../corpus/motion-feel.contract"),
-        "5612a98e0ee57d2d8e50f6d49953b1b6e6f6924f49f3ff86fa34b9f15cb1de3f",
+        "9fe6a0dbcae919c9f0831cee400c936be0a29ad90883671803e2ee4d784f1999",
     ),
 ];
 
@@ -624,6 +684,174 @@ fn detail_search_requires_a_header_search_and_a_named_result_root() {
             assert!(
                 errs.iter()
                     .any(|e| e.message.contains("searchResultsPlacement")),
+                "{errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_stacked_search_field_belongs_to_a_header() {
+    let source = r#"column:
+      header:
+        input type="search" aria-label="Find" searchBarPlacement="stacked""#;
+    let choice = source.replace("\"stacked\"", "(1 > 0 ? \"stacked\" : \"automatic\")");
+    for mapped in [false, true] {
+        lower(source, mapped).unwrap();
+        lower(&choice, mapped).unwrap();
+        lower(
+            &source.replace("        input", "        row:\n          input"),
+            mapped,
+        )
+        .unwrap();
+        for bad in [
+            source.replace("header:", "row:"),
+            source.replace("\"search\"", "\"text\""),
+            source.replace("stacked", "drawer"),
+        ] {
+            let errs = lower(&bad, mapped).err().expect("invalid placement");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("searchBarPlacement")),
+                "{errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn writing_suggestions_belong_to_a_text_field() {
+    for mapped in [false, true] {
+        for value in ["false", "true", "\"false\"", "(1 > 0)"] {
+            for tag in ["input", "textarea"] {
+                let source = format!("{tag} aria-label=\"Answer\" writingsuggestions={value}");
+                lower(&source, mapped).unwrap();
+            }
+        }
+        for bad in [
+            "input type=\"checkbox\" aria-label=\"On\" writingsuggestions=false",
+            "text \"Answer\" writingsuggestions=false",
+            "input aria-label=\"Answer\" writingsuggestions=\"off\"",
+            "input aria-label=\"Answer\" writingsuggestions=0",
+        ] {
+            let errs = lower(bad, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("writingsuggestions")),
+                "{bad}: {errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_vertical_axis_belongs_to_a_text_input_that_grows() {
+    let axis = "aria-label=\"Address\" -exact-text-axis=\"vertical\"";
+    let grows = "field-sizing=\"content\"";
+    for mapped in [false, true] {
+        for kind in ["", "type=\"text\"", "type=\"url\"", "type=\"email\""] {
+            lower(&format!("input {kind} {axis} {grows}"), mapped).unwrap();
+        }
+        let mut bad = vec![
+            (format!("textarea {axis} {grows}"), "belongs to an `input`"),
+            (format!("text \"Address\" {axis}"), "belongs to an `input`"),
+            (format!("input {axis}"), "`field-sizing=\"content\"`"),
+            (format!("input {axis} field-sizing=\"fixed\""), "`field-sizing=\"content\"`"),
+            (format!("input {axis} field-sizing=\"Content\""), "`field-sizing=\"content\"`"),
+            (
+                format!("input aria-label=\"Address\" -exact-text-axis=\"Vertical\" {grows}"),
+                "the literal \"vertical\"",
+            ),
+            (
+                format!("input aria-label=\"Address\" -exact-text-axis=\"horizontal\" {grows}"),
+                "the literal \"vertical\"",
+            ),
+            (
+                format!("input aria-label=\"Address\" -exact-text-axis=(1 > 0 ? \"vertical\" : \"\") {grows}"),
+                "the literal \"vertical\"",
+            ),
+        ];
+        for kind in [
+            "password", "search", "number", "tel", "date", "file", "checkbox",
+        ] {
+            bad.push((
+                format!("input type=\"{kind}\" {axis} {grows}"),
+                "the literal `type`",
+            ));
+        }
+        for (source, needle) in bad {
+            let errs = lower(&source, mapped).err().expect("invalid use");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("-exact-text-axis") && e.message.contains(needle)),
+                "{source}: {errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_zooming_scroll_holds_one_child_that_it_places() {
+    let photo = r#"image "photo.png" alt="Photo""#;
+    let scroll = |zoom: &str, children: &str| {
+        format!("scroll height=200 -exact-max-zoom={zoom}:\n      {children}")
+    };
+    let either = format!("if 1 > 0:\n        {photo}\n      else:\n        text \"None\"");
+    for mapped in [false, true] {
+        for (zoom, children) in [
+            ("4", photo),
+            ("1", photo),
+            ("(1 > 0 ? 4 : 1)", photo),
+            ("4", &either),
+            ("4", "column:\n        text \"One\"\n        text \"Two\""),
+        ] {
+            lower(&scroll(zoom, children), mapped).unwrap();
+        }
+        let two = format!("{photo}\n      text \"Caption\"");
+        let many = "for i in range(2) key=i:\n        text `${i}`";
+        let turned = format!("{photo} rotate=\"90deg\"");
+        for (source, part) in [
+            (scroll("4", &two), "Put the photo alone in the `scroll`"),
+            (scroll("4", many), "Put the photo alone in the `scroll`"),
+            (
+                "scroll height=200 -exact-max-zoom=4".into(),
+                "Put the photo alone in the `scroll`",
+            ),
+            (scroll("4", &turned), "`rotate` cannot be on it"),
+            (scroll("0.5", photo), "a number of at least 1"),
+            (scroll("\"4\"", photo), "without quotes"),
+            (scroll("(1 > 0 ? 4 : 0)", photo), "a number of at least 1"),
+            ("column -exact-max-zoom=4".into(), "belongs on a `scroll`"),
+        ] {
+            let errors = lower(&source, mapped).err().expect("invalid use");
+            assert!(
+                errors.iter().any(|e| e.message.contains(part)),
+                "{source}: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn late_scopes_need_a_scope_selector_in_a_header() {
+    let source = r#"column:
+      header:
+        row:
+          input id="q" type="search" aria-label="Find"
+          select value="one" aria-controls="q" aria-label="Search in" toolbarPlacement="search" searchScopeActivation="text-entry":
+            option "One" value="one""#;
+    for mapped in [false, true] {
+        lower(source, mapped).unwrap();
+        for bad in [
+            source.replace("header:", "column:"),
+            source.replace("toolbarPlacement=\"search\"", ""),
+            source.replace("text-entry", "typing"),
+            source.replace("\"text-entry\"", "(1 > 0 ? \"text-entry\" : \"\")"),
+        ] {
+            let errs = lower(&bad, mapped).err().expect("invalid activation");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("searchScopeActivation")),
                 "{errs:?}"
             );
         }

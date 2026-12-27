@@ -1,5 +1,6 @@
-use crate::plan::Plan;
+use crate::{control_emission::optional, plan::Plan};
 use exact_kernel_style::PropId;
+use std::collections::BTreeSet;
 
 pub(crate) fn surface_paint(
     plan: &Plan,
@@ -21,7 +22,7 @@ pub(crate) fn surface_paint(
     for part in parts {
         let (leaf, _) =
             crate::mode::leaf(plan, &color, &exact_plan::Value::str(part), &tuples, census)?;
-        census.paired_paint |= leaf.paired;
+        census.sides |= leaf.sides;
         let css = leaf
             .text
             .strip_prefix("color:")
@@ -63,7 +64,12 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
     if !contract_lower::dataset::part_value(property, value) {
         return Err(format!("invalid {part}"));
     }
-    if property == contract_lower::dataset::FRAME_SIZING {
+    if matches!(
+        property,
+        contract_lower::dataset::FRAME_SIZING
+            | contract_lower::dataset::BLOCK_HANDLES
+            | contract_lower::dataset::PAN_START
+    ) {
         // The preview head includes the rules for frames first mounted on another route.
         return Ok(());
     }
@@ -90,7 +96,15 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
             "input[{name}=\"{value}\"]{{--{}:{scalar}}}",
             &name[5..]
         ));
-        rules.insert(include_str!("slider.css").trim().to_owned());
+        let css = plan.facts.slider_css.get_or_init(|| {
+            let css = include_str!("slider.css").trim();
+            if crate::expr::dataset::has_custom_properties(plan) {
+                css.to_owned()
+            } else {
+                css.replace("--exact-range-", "--")
+            }
+        });
+        rules.insert(css.clone());
     } else if part.starts_with("::color-swatch ") {
         let input = format!("input[type=color][{name}=\"{value}\"]");
         let size = value.strip_suffix("px").unwrap_or(value);
@@ -139,7 +153,8 @@ pub(super) fn material_attribute(
 
 /// The tag a material is checked against. A layer inside a box that scrolls moves with its content.
 pub(super) fn layer_tag<'a>(plan: &Plan, site: usize, id: PropId, tag: &'a str) -> &'a str {
-    let scrolls = || crate::route_scroll::scroll_kinds(plan).contains(&site);
+    let node = || plan.node(exact_plan::NodesId(site as u32));
+    let scrolls = || crate::route_scroll::is_scroller(plan, site, &node());
     if id == PropId::BackgroundMaterial && scrolls() {
         return "scroll";
     }
@@ -185,8 +200,13 @@ fn material(plan: Option<&Plan>, name: Option<&str>, tag: &str) -> Result<bool, 
         }
         // One element cannot fade its blur without fading its content, so the blur has a layer under
         // every child. It ends at the centre of the last row of pixels.
-        material = format!(":where({marked}){{position:relative;isolation:isolate;--exact-blur:{}px}}{marked}{{backdrop-filter:none!important}}{marked}::after{{content:\"\";position:absolute;inset:0;z-index:-2147483648;border-radius:inherit;pointer-events:none;backdrop-filter:blur(var(--exact-blur));mask-image:linear-gradient(#000,#0000 calc(100% - .5px))}}", row.blur);
-        opaque.push_str(&format!("{marked}::after{{display:none}}"));
+        let layer = format!("{marked}::after");
+        material = format!(":where({marked}){{position:relative;isolation:isolate;--exact-blur:{}px}}{marked}{{backdrop-filter:none!important}}{layer}{{content:\"\";position:absolute;inset:0;z-index:-2147483648;border-radius:inherit;pointer-events:none;backdrop-filter:blur(var(--exact-blur));mask-image:linear-gradient(#000,#0000 calc(100% - .5px))}}", row.blur);
+        opaque.push_str(&format!("{layer}{{display:none}}"));
+        if tag == "dialog" {
+            // The browser places a dialog, and a class can still place it another way.
+            material.push_str(&format!("dialog:where({marked}){{position:revert}}"));
+        }
     }
     let query = "@media (prefers-reduced-transparency:reduce),(forced-colors:active)";
     let rule = format!("{material}{query}{{{opaque}}}");
@@ -243,12 +263,31 @@ pub(super) fn live_material(
     })
 }
 
-/// A route template brings the material rules that the opening document may lack.
-pub(crate) fn install_materials(plan: &Plan) -> String {
-    let rules: String = plan.facts.materials.take().into_iter().collect();
-    crate::control_emission::optional(!rules.is_empty(), || {
+pub(crate) fn fills_slider(rules: &BTreeSet<String>) -> bool {
+    let fill = |rule: &String| rule.starts_with("input[data-exact-slider-fill=");
+    rules.iter().any(fill)
+}
+
+pub(crate) const SCRIPT_ROOT: &str = "document.currentScript.parentElement";
+
+/// The code that keeps a slider's fill at its value, under the element that `root` names.
+pub(crate) fn slider_paint(root: &str) -> String {
+    include_str!("slider.js").replacen(SCRIPT_ROOT, root, 1)
+}
+
+/// A route template brings the rules that the opening document may lack.
+pub(crate) fn install_rules(plan: &Plan) -> String {
+    let parts = plan.facts.part_rules.take();
+    let fill = optional(fills_slider(&parts), || {
+        format!("if(!r._rangePaint){}", slider_paint("r"))
+    });
+    let rules: String = parts
+        .into_iter()
+        .chain(plan.facts.materials.take())
+        .collect();
+    optional(!rules.is_empty(), || {
         format!(
-            "document.head.append(Object.assign(document.createElement('style'),{{textContent:{}}}));",
+            "document.head.append(Object.assign(document.createElement('style'),{{textContent:{}}}));{fill}",
             crate::resource::quote(&rules)
         )
     })

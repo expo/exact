@@ -5,7 +5,10 @@ use crate::{plan::Plan, projection::styles, viewport_pointer};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
 
 /// A shared body and each slot fill have their own root arm. Cross those
 /// roots at their callers, just as a region crosses at its parent.
@@ -17,7 +20,7 @@ pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
             .filter_map(|(_, n)| {
                 crate::plan::bindings(plan, &n)
                     .any(|b| exact_core_plan::fixed_position(plan, &b))
-                    .then_some((n.parent, n.arm))
+                    .then_some((n.parent, n.arm, false))
             })
             .collect();
         if pending.is_empty() {
@@ -32,28 +35,29 @@ pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
             callers
                 .entry(plan.component_def(call.def).arm)
                 .or_insert_with(Vec::new)
-                .push((call.parent, call.arm));
+                .push((call.parent, call.arm, false));
         }
         let mut seen = BTreeSet::new();
-        while let Some((parent, arm)) = pending.pop() {
+        while let Some((parent, arm, outlet)) = pending.pop() {
             if let Some(id) = parent {
-                if ancestors.insert(id) {
+                ancestors.insert(id);
+                if seen.insert((id.0, true, outlet)) {
                     let n = plan.node(id);
-                    pending.push((n.parent, n.arm));
+                    pending.push((n.parent, n.arm, outlet));
                 }
-            } else if let Some(id) = arm.filter(|id| seen.insert(*id)) {
+            } else if let Some(id) = arm.filter(|id| seen.insert((id.0, false, outlet))) {
                 if let Some(call) = plan.fill_call(id) {
-                    // A fill belongs only to its caller. Include the path to
-                    // each outlet without crossing into other calls of the body.
-                    pending.push((call.parent, call.arm));
-                    for slot in plan.component_slots.iter().filter(|s| s.def == call.def) {
-                        let parent = crate::mode::dom_parent(plan, slot.parent, slot.arm);
-                        ancestors.extend(crate::mode::ancestry(plan, parent));
-                    }
+                    // A fill belongs only to its caller. Include the path to each outlet,
+                    // also through the bodies that hand it on, but no other call of a body.
+                    pending.push((call.parent, call.arm, outlet));
+                    let outlets = plan.component_slots.iter().filter(|s| s.def == call.def);
+                    pending.extend(outlets.map(|s| (s.parent, s.arm, true)));
                 }
                 let region = plan.region(plan.arm(id).region);
-                pending.push((region.parent, region.arm));
-                pending.extend(callers.remove(&id).unwrap_or_default());
+                pending.push((region.parent, region.arm, outlet));
+                if !outlet {
+                    pending.extend(callers.remove(&id).unwrap_or_default());
+                }
             }
         }
         ancestors
@@ -68,6 +72,17 @@ pub(crate) fn fixed_context(plan: &Plan, site: NodesId) -> &'static str {
     } else {
         ""
     }
+}
+
+/// Whether a pane around a fixed box is presented on some visits only. Those visits
+/// carry an attribute, so a rule marks the pane there and leaves the others alone.
+pub(crate) fn fixed_in_presented(plan: &Plan) -> bool {
+    let property = exact_kernel_style::PropId::NavigationPresentation;
+    fixed_ancestors(plan).iter().any(|id| {
+        let site = id.0 as usize;
+        crate::routes::split::owns_modal_presentation(plan, site)
+            && crate::projection::props::literal(plan, site, property).is_none()
+    })
 }
 
 /// Format a CSS numeric value without `f32 -> f64` widening noise or `-0`.
@@ -113,7 +128,9 @@ fn style_expression(parts: Vec<String>, mut pending: Option<String>) -> String {
 /// A split template can remount a row in a document without the original page's class rule.
 pub(crate) fn can_share_class(plan: &Plan, site: NodesId, census: &crate::census::Census) -> bool {
     census.css_sheet.enabled
+        && !crate::output::holds_size(plan, site)
         && census.inline_ground != Some(site)
+        && !crate::mode::boundary(plan, site)
         && !(census.split_regions && plan.node(site).arm.is_some())
 }
 
@@ -153,9 +170,11 @@ pub(crate) fn class_split(
         let Some(style) = StyleId::from_bit(b.id.into()) else {
             continue;
         };
-        let separate = pointer.binding(id.0) || crate::resource::link_color(plan, &b, tag);
-        if !separate
-            && exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+        if pointer.binding(id.0) {
+            excluded.insert(style);
+            continue;
+        }
+        if exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
             && !follows_animation(plan, site, style)
         {
             continue;
@@ -164,16 +183,11 @@ pub(crate) fn class_split(
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             continue;
         }
-        if separate {
+        if !b.written && crate::resource::link_color(plan, &b, tag) {
             hoist = Hoist::None;
         } else if hoist == Hoist::Site {
             hoist = Hoist::Prefix;
         }
-    }
-    if hoist == Hoist::Prefix
-        && (crate::mode::retained(plan) || exact_plan_kernel_helpers::bridge::tuples(plan) > 1)
-    {
-        hoist = Hoist::None;
     }
     (excluded, hoist)
 }
@@ -288,7 +302,12 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
         let [Some(t), Some(r), Some(b), Some(l)] = keys.map(|key| last(&decls, key)) else {
             continue;
         };
-        if name == "border-radius" && [t, r, b, l].iter().any(|v| v.contains('/')) {
+        // A CSS-wide keyword must be the shorthand's only value.
+        let edges = [t, r, b, l];
+        if edges != [t; 4] && edges.iter().any(|v| styles::CSS_WIDE_KEYWORDS.contains(v)) {
+            continue;
+        }
+        if name == "border-radius" && edges.iter().any(|v| v.contains('/')) {
             continue;
         }
         decls.retain(|(k, _)| !keys.contains(k));
@@ -336,10 +355,14 @@ struct Entry {
     class_name: Option<String>,
 }
 
+/// The name and the declarations of a shared class.
+pub(crate) type Class = (String, Arc<str>);
+
 /// Publication-wide static CSS class table.
 #[derive(Default)]
 pub(crate) struct Sheet {
     pub(crate) enabled: bool,
+    pub(crate) inline_direction: bool,
     mark: String,
     slot: String,
     finalized: bool,
@@ -348,8 +371,9 @@ pub(crate) struct Sheet {
     index: BTreeMap<Arc<str>, usize>,
     entries: Vec<Entry>,
     /// Token ids from sheets projected on other threads (`merge`).
-    base: usize,
-    aliases: BTreeMap<usize, usize>,
+    workers: Arc<AtomicUsize>,
+    base: u128,
+    aliases: BTreeMap<u128, usize>,
 }
 
 impl Sheet {
@@ -368,6 +392,7 @@ impl Sheet {
         let eligible = !options.development
             && options.fragment.is_none()
             && !embed
+            && !crate::expr::dataset::has_custom_properties(plan)
             && !crate::grouped::selected(plan)
             && !crate::routes::split::selected(plan)
             && !edit_only
@@ -402,18 +427,44 @@ impl Sheet {
         }
     }
 
+    /// The classes that a published document declares.
+    pub(crate) fn classes_in(&self, head: &str) -> Vec<Class> {
+        let class = |e: &Entry| Some((e.class_name.clone()?, e.css.clone()));
+        let classes = self.entries.iter().filter_map(class);
+        classes
+            .filter(|(name, _)| head.contains(&format!(".{name}{{")))
+            .collect()
+    }
+
+    /// A finished table, for markup that joins a published document.
+    pub(crate) fn of(classes: &[Class]) -> Self {
+        let mut sheet = Self {
+            enabled: !classes.is_empty(),
+            finalized: true,
+            named: true,
+            ..Self::default()
+        };
+        for (name, css) in classes {
+            let id = sheet.record(css, 0, []);
+            sheet.entries[id].class_name = Some(name.clone());
+        }
+        sheet
+    }
+
     pub(crate) fn next_doc(&mut self) {
         self.current_doc += 1;
     }
 
-    /// Reserve four high bits for up to eight workers and the publication.
-    /// A vector of entries spans fewer than the remaining bits can address.
-    pub(crate) fn for_thread(&self, index: usize) -> Self {
+    /// A publication shares one counter across all levels of projection.
+    /// Leave a full word for the entry index, even on a 32-bit builder.
+    pub(crate) fn for_thread(&self) -> Self {
+        let worker = self.workers.fetch_add(1, Ordering::Relaxed) + 1;
         Self {
             enabled: self.enabled,
             mark: self.mark.clone(),
             slot: self.slot.clone(),
-            base: (index + 1) << (usize::BITS - 4),
+            workers: self.workers.clone(),
+            base: (worker as u128) << usize::BITS,
             ..Self::default()
         }
     }
@@ -421,20 +472,25 @@ impl Sheet {
     /// Adds the entries of a sheet projected on another thread, whose documents
     /// follow `doc_offset` documents, so its tokens resolve without rewriting.
     pub(crate) fn merge(&mut self, other: Self, doc_offset: usize) {
+        self.inline_direction |= other.inline_direction;
         self.enabled &= other.enabled;
         for (local, entry) in other.entries.into_iter().enumerate() {
             let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
             let id = self.record(&entry.css, entry.uses, docs);
-            self.aliases.insert(other.base + local, id);
+            self.aliases.insert(other.base + local as u128, id);
+        }
+        for (token, local_id) in other.aliases {
+            let id = self.aliases[&(other.base + local_id as u128)];
+            self.aliases.insert(token, id);
         }
         self.current_doc = self.current_doc.max(doc_offset + other.current_doc);
     }
 
-    fn entry_id(&self, token: usize) -> usize {
-        self.aliases.get(&token).copied().unwrap_or(token)
+    fn entry_id(&self, token: u128) -> usize {
+        usize::try_from(token).unwrap_or_else(|_| self.aliases[&token])
     }
 
-    fn intern(&mut self, css: &str) -> Option<usize> {
+    fn intern(&mut self, css: &str) -> Option<u128> {
         if !self.enabled
             || css.is_empty()
             || css.contains("revert-layer")
@@ -443,7 +499,7 @@ impl Sheet {
             return None;
         }
         let id = self.record(css, 1, [self.current_doc]);
-        Some(self.base + id)
+        Some(self.base + id as u128)
     }
 
     fn record(&mut self, css: &str, uses: usize, docs: impl IntoIterator<Item = usize>) -> usize {
@@ -547,6 +603,13 @@ impl Sheet {
             let normalized = normalize_css(&prefix, &body, &excluded);
             styles.clear();
             if !normalized.is_empty() {
+                // A plain row can precede the first property or replace a row that had one.
+                if census.sdui_document && crate::expr::dataset::has_custom_properties(plan) {
+                    attrs.push(format!(
+                        "[$staticLength]:{}",
+                        normalized.encode_utf16().count()
+                    ));
+                }
                 let share = can_share_class(plan, NodesId(id as u32), census);
                 let mut attr = |kind| {
                     census
@@ -554,7 +617,7 @@ impl Sheet {
                         .attr(kind, &normalized, census.css_sheet_used.as_mut())
                 };
                 match (share, hoist, live_styles.is_empty()) {
-                    (true, Hoist::Site, true) => {
+                    (true, Hoist::Site | Hoist::Prefix, true) => {
                         attrs.push(attr(b'J'));
                         return;
                     }
@@ -566,6 +629,8 @@ impl Sheet {
         styles.extend(live_styles);
         if pending.is_some() || !styles.is_empty() {
             attrs.push(attribute + &style_expression(styles, pending));
+        } else if crate::output::holds_size(plan, NodesId(id as u32)) {
+            attrs.push("style:''".into());
         }
     }
 
@@ -584,6 +649,10 @@ impl Sheet {
             .iter()
             .enumerate()
             .filter(|(_, e)| e.uses > e.docs.len())
+            .filter(|(_, e)| {
+                !self.inline_direction
+                    || !(e.css.starts_with("direction:") || e.css.contains(";direction:"))
+            })
             .map(|(id, e)| (id, (e.uses - e.docs.len()) * e.css.len()))
             .collect();
         candidates.sort_by(|(a_id, a_save), (b_id, b_save)| {
@@ -623,6 +692,21 @@ impl Sheet {
         })
     }
 
+    /// `script` with an empty style for each mark, so that it parses before the table is final.
+    pub(crate) fn parseable(&self, script: &str) -> String {
+        if self.mark.is_empty() {
+            return script.to_owned();
+        }
+        let parts = script.split(&self.mark).enumerate();
+        parts
+            .map(|(i, part)| match part.as_bytes().first() {
+                _ if i % 2 == 0 => part,
+                Some(b'Q') => "style:''+",
+                _ => "style:''",
+            })
+            .collect()
+    }
+
     pub(crate) fn snapshot_uses(&self) -> Vec<usize> {
         if !self.enabled || self.finalized {
             return Vec::new();
@@ -630,7 +714,7 @@ impl Sheet {
         self.entries.iter().map(|e| e.uses).collect()
     }
 
-    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(usize, usize)> {
+    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(Arc<str>, usize)> {
         if !self.enabled || self.finalized {
             return Vec::new();
         }
@@ -639,19 +723,30 @@ impl Sheet {
             .enumerate()
             .filter_map(|(id, e)| {
                 let before = prev.get(id).copied().unwrap_or(0);
-                (e.uses > before).then_some((id, e.uses - before))
+                (e.uses > before).then(|| (e.css.clone(), e.uses - before))
             })
             .collect()
     }
 
-    pub(crate) fn replay_uses(&mut self, deltas: &[(usize, usize)]) {
+    pub(crate) fn replay_uses(&mut self, deltas: &[(Arc<str>, usize)]) {
         if !self.enabled || self.finalized {
             return;
         }
-        for &(id, count) in deltas {
-            if let Some(entry) = self.entries.get_mut(id) {
-                entry.uses += count;
-                entry.docs.insert(self.current_doc);
+        for (css, count) in deltas {
+            if let Some(&id) = self.index.get(css.as_ref()) {
+                self.entries[id].uses += count;
+                self.entries[id].docs.insert(self.current_doc);
+            } else if *count > 0 {
+                let id = self.entries.len();
+                let mut docs = BTreeSet::new();
+                docs.insert(self.current_doc);
+                self.entries.push(Entry {
+                    css: css.clone(),
+                    uses: *count,
+                    docs,
+                    class_name: None,
+                });
+                self.index.insert(css.clone(), id);
             }
         }
     }
@@ -850,150 +945,101 @@ impl Sheet {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::regressions_tests::fixture;
+#[path = "css_sheet_tests.rs"]
+mod tests;
 
-    #[test]
-    fn only_completely_static_groups_consume_duplicates() {
-        let body = "margin-top:1px;margin-right:2px;margin-bottom:3px;margin-left:2px;\
-                    margin-top:3px;row-gap:1px;column-gap:2px;row-gap:2px;";
-        let folded = normalize_css("display:flex;", body, &BTreeSet::new());
-        assert!(folded.starts_with("display:flex;"));
-        assert!(folded.contains("margin:3px 2px;"));
-        assert!(folded.contains("gap:2px;"));
-        assert!(!folded.contains("margin-") && !folded.contains("-gap"));
-        let kept = normalize_css(
-            "",
-            body,
-            &BTreeSet::from([StyleId::MarginLeft, StyleId::RowGap]),
-        );
-        assert!(kept.contains("margin-top:1px;margin-top:3px;"));
-        assert!(kept.contains("row-gap:1px;row-gap:2px;"));
+/// The repeated rows that hold an `anchor-name`, when a popover uses `position-anchor`.
+fn anchor_rows<'a>(plan: &'a Plan) -> Option<&'a BTreeSet<exact_plan::ArmsId>> {
+    use exact_kernel_style::PropId;
+    let rows = plan.facts.anchor_rows.get_or_init(|| {
+        crate::plan::has_prop(plan.view_bindings(), PropId::PositionAnchor).then(|| {
+            plan.view_nodes()
+                .filter(|(site, _)| {
+                    crate::projection::props::has_prop(plan, *site, PropId::AnchorName)
+                })
+                .flat_map(|(_, node)| plan.arm_path(node.arm))
+                .filter(|(_, region)| plan.region(*region).kind == exact_plan::RegionKind::Each)
+                .map(|(arm, _)| arm)
+                .collect()
+        })
+    });
+    rows.as_ref()
+}
 
-        let corners = "border-top-left-radius:1px;border-top-right-radius:1px;\
-                       border-bottom-right-radius:1px;border-bottom-left-radius:1px/2px;";
-        let kept = normalize_css("", corners, &BTreeSet::new());
-        assert!(kept.contains("border-bottom-left-radius:1px/2px;"));
-        assert!(!kept.contains("border-radius:"));
-    }
+pub(crate) fn named_positions(plan: &Plan) -> bool {
+    anchor_rows(plan).is_some()
+}
 
-    #[test]
-    fn seeded_css_placeholders_in_text_preserve_classes_and_content() {
-        let publish = |key: &str| {
-            let source = format!(
-                "component App:\n  view:\n    column:\n      text \"{key}\"\n{}",
-                "      text \"Card\" padding=12 font-size=16 color=\"#1c1917\"\n".repeat(8)
-            );
-            let (_temp, mut request) = fixture(&source);
-            request.development = false;
-            let mut site = crate::prepare(&request).unwrap();
-            String::from_utf8(site.files.remove("index.html").unwrap()).unwrap()
-        };
-        let plain = publish("key|value");
-        assert_eq!(plain.matches("class=\"e0\"").count(), 8);
-        let key = "key\x1dS\x1d\x1dH0\x1d\u{e000}value";
-        assert_eq!(publish(key), plain.replace("key|value", key));
-        let all = format!("{key}{}", Sheet::MARKS);
-        let inline = publish(&all);
-        assert!(inline.contains(&all));
-        assert_eq!(inline.matches("padding:12px;").count(), 8);
-    }
-
-    #[test]
-    fn seeded_css_placeholders_in_an_app_module_survive_publication() {
-        let (_temp, mut request) = fixture(
-            "component App:\n  resource label = read() as shape string\n  view:\n    column:\n      text \"key\x1dvalue\"\n      text label\n",
-        );
-        request.development = false;
-        let source = "export function read() { return 'left\x1eS\x1eright' }";
-        std::fs::write(request.app.join("app.ts"), source).unwrap();
-        let site = crate::prepare(&request).unwrap();
-        let (_, module) = site
-            .files
-            .iter()
-            .find(|(name, _)| name.ends_with(".mjs"))
-            .unwrap();
-        assert!(std::str::from_utf8(module)
-            .unwrap()
-            .contains("left\x1eS\x1eright"));
-    }
-
-    #[test]
-    fn seeded_tx_css_dedup_shorthands_clean_floats_and_compact_rows() {
-        // 1. Clean f32->f64 float formatting & -0 normalization.
-        assert_eq!(fmt_css_num(-0.0_f64), "0");
-        assert_eq!(fmt_css_num(f64::from(-0.3_f32)), "-0.3");
-        assert_eq!(fmt_css_num(f64::from(0.1_f32)), "0.1");
-
-        // 2. Dynamic longhand blocks 4-edge shorthand collapse.
-        let mut excluded = BTreeSet::new();
-        excluded.insert(StyleId::PaddingTop);
-        let body = "padding-top:8px;padding-right:8px;padding-bottom:8px;padding-left:8px;";
-        let kept = normalize_css("", body, &excluded);
-        assert!(kept.contains("padding-top:8px;"), "{kept}");
-        assert!(!kept.contains("padding:8px;"), "{kept}");
-
-        let collapsed = normalize_css("", body, &BTreeSet::new());
-        assert_eq!(collapsed, "padding:8px;");
-
-        // 3. Repeated 20-card list hoists `.e0{...}` and shrinks raw HTML by >= 40%,
-        // while fragment builds keep static styles inline (0 `.e` classes).
-        let mut cards = String::from(
-            "component App\n  view\n    column padding=24 gap=16\n      text \"Catalog\" letter-spacing=-0.3\n",
-        );
-        for i in 0..20 {
-            cards.push_str(&format!(
-                "      column padding=20 gap=8 background-color=\"#ffffff\" border-radius=12 border-width=1 border-color=\"#e7e5e4\"\n        text \"Card {i}\" font-size=16 font-weight=700 color=\"#1c1917\"\n"
-            ));
+/// Whether the node is the root of a row that holds an anchor. `anchor-scope` hides the names
+/// outside it, so a row without an anchor of its own has no scope.
+pub(crate) fn anchor_scope(plan: &Plan, id: NodesId) -> bool {
+    let node = plan.node(id);
+    let Some(rows) = anchor_rows(plan).filter(|_| node.parent.is_none()) else {
+        return false;
+    };
+    for (arm, region) in plan.arm_path(node.arm) {
+        let region = plan.region(region);
+        if region.kind == exact_plan::RegionKind::Each {
+            return rows.contains(&arm);
         }
-        let (_temp, mut request) = fixture(&cards);
-        request.development = false;
-        let res = crate::build(&request);
-        assert_eq!(res.exit_code, 0, "{:?}", res.findings);
-        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert!(!html.contains('\x1d'));
-        assert!(html.contains(".e0{"), "hoisted class emitted: {html}");
-        assert!(
-            html.contains("letter-spacing:-0.3px;"),
-            "clean f32 float emitted: {html}"
-        );
-        assert!(!html.contains("-0.300000"), "no f32 widening noise: {html}");
-        assert!(
-            html.contains("padding:20px;") && html.contains("border-radius:12px;"),
-            "4-edge shorthands collapsed: {html}"
-        );
+        if region.parent.is_some() {
+            break;
+        }
+    }
+    false
+}
 
-        request.out = request.out.with_file_name("fragment");
-        request.fragment = Some("mount".into());
-        let res_frag = crate::build(&request);
-        assert_eq!(res_frag.exit_code, 0, "{:?}", res_frag.findings);
-        let frag = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert!(
-            !frag.contains(".e0{"),
-            "fragment builds must not hoist .e<id> classes: {frag}"
-        );
-        assert!(
-            html.len() * 100 <= frag.len() * 65,
-            "hoisted HTML ({}) must shrink significantly vs inline ({})",
-            html.len(),
-            frag.len()
-        );
-
-        // 4. Live transactional page folds adjacent static JS CSS literals and omits ,press:null.
-        let live_src = "routes nav\n  home \"/\" render=build\n  notfound render=build\ncomponent App\n  state items = [\"A\", \"B\"]\n  action follow(url: string)\n    nav = go(nav, url)\n  action add\n    items = items.concat([\"C\"])\n  view\n    column navigationKey=`${top(nav).id}` navigate=follow padding=16 gap=8\n      for it in items key=it\n        column padding=12 background-color=\"#fafaf9\" border-radius=8\n          text it color=\"#1c1917\" font-size=15\n      button press=add\n        text \"Add\"\n";
-        let (_live_temp, mut live) = fixture(live_src);
-        live.development = false;
-        let res2 = crate::build(&live);
-        assert_eq!(res2.exit_code, 0, "{:?}", res2.findings);
-        let live_html = std::fs::read_to_string(live.out.join("index.html")).unwrap();
-        assert!(
-            !live_html.contains(",press:null"),
-            "non-interactive rows must omit ,press:null"
-        );
-        assert!(
-            !live_html.contains(";\"+\""),
-            "adjacent static JS style literals must be folded"
+/// CSS has no HTML attribute for `speak-as`, so a rule reads the one that carries the word.
+pub(crate) fn speech(plan: &Plan) {
+    use exact_kernel_style::PropId;
+    if crate::plan::has_prop(plan.view_bindings(), PropId::AccessibilitySpeakAs) {
+        let mut rules = plan.facts.part_rules.borrow_mut();
+        rules.extend(
+            ["normal", "spell-out", "literal-punctuation"]
+                .map(|word| format!("[data-exact-speak-as={word}]{{speak-as:{word}}}")),
         );
     }
+}
+
+/// A browser gives everything in a drag region to the window. The controls in one stay controls,
+/// as on macOS.
+pub(crate) fn window_regions(plan: &Plan) {
+    use exact_kernel_style::PropId;
+    if crate::plan::has_prop(plan.view_bindings(), PropId::AppRegion) {
+        const CONTROLS: &str =
+            "a,button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]";
+        plan.facts.part_rules.borrow_mut().extend([
+            "[data-exact-app-region=drag]{app-region:drag}".to_owned(),
+            format!("[data-exact-app-region=no-drag],[data-exact-app-region] :is({CONTROLS}):not([data-exact-app-region]){{app-region:no-drag}}"),
+        ]);
+    }
+}
+
+pub(crate) fn anchors(plan: &Plan, root: &str) -> Option<String> {
+    use exact_kernel_style::PropId;
+    if !named_positions(plan) && !crate::plan::has_prop(plan.view_bindings(), PropId::AnchorName) {
+        return None;
+    }
+    let mut rules = plan.facts.part_rules.borrow_mut();
+    for (site, _) in plan.view_nodes() {
+        for (id, attr, css) in [
+            (PropId::AnchorName, "anchor", "anchor-name"),
+            (PropId::PositionAnchor, "position", "position-anchor"),
+        ] {
+            if let Some(name) = crate::projection::props::direct(plan, site, id) {
+                let mut ident = String::new();
+                cssparser::serialize_identifier(name, &mut ident).unwrap();
+                rules.insert(format!("[data-exact-{attr}={ident}]{{{css}:{ident}}}"));
+            }
+        }
+    }
+    if !named_positions(plan) {
+        return None;
+    }
+    rules.insert("[data-exact-anchor-row]{anchor-scope:all}".into());
+    let source =
+        crate::routes::select_template(include_str!("anchors.js"), "dev", plan.facts.development);
+    Some(crate::events::compact_script(
+        &source.replace("/*root*/null", root),
+    ))
 }

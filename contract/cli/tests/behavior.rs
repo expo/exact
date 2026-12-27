@@ -7,6 +7,9 @@ pub(crate) mod exact_runner;
 #[path = "it/corpus.rs"]
 mod corpus;
 
+#[path = "it/messages.rs"]
+mod messages;
+
 #[path = "it/rejects.rs"]
 mod rejects;
 
@@ -76,6 +79,14 @@ component App:
     let blocks = "        view align-items=\"center\":\n          text \"Block\"\n"
         .repeat(contract_lower::MAX_WARNINGS);
     let crowded = check(&format!("{reader}{blocks}"));
+    // The one that did not fit is counted, by its id.
+    let (left, crowded) = crowded.split_last().unwrap();
+    assert_eq!(left.id, "lower-more-warnings");
+    assert!(
+        left.message
+            .starts_with("1 more warning is not listed (1 `lower-flex-on-block`)"),
+        "{left}"
+    );
     assert_eq!(crowded.len(), contract_lower::MAX_WARNINGS);
     assert_eq!(crowded[0].id, warning.id);
     assert!(crowded[1..].iter().all(|w| w.id == "lower-flex-on-block"));
@@ -206,7 +217,7 @@ component App:
 "#
         );
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for target in ["web", "windows", "macos", "linux"] {
+        for target in ["web", "windows", "macos", "android", "linux"] {
             match contract::check_plan_target(&plan, target, Some(&map), path) {
                 Ok(()) => admitted.push((target, imports)),
                 Err(errors) => {
@@ -214,9 +225,13 @@ component App:
                     let error = &errors[0];
                     assert_eq!(error.id, "contract-module-target-unsupported");
                     assert!(error.message.contains(target), "{error}");
-                    if target == "web" {
-                        assert!(error.message.contains("Remote push"), "{error}");
-                        assert!(error.message.contains("scheduleLocal"), "{error}");
+                    if target == "linux" {
+                        assert!(
+                            error
+                                .message
+                                .contains("Linux supports scheduleLocal and cancelLocal"),
+                            "{error}"
+                        );
                     }
                 }
             }
@@ -224,8 +239,107 @@ component App:
     }
     assert_eq!(
         admitted,
-        [("web", "scheduleLocal"), ("macos", "scheduleLocal")]
+        [
+            ("web", "scheduleLocal"),
+            ("macos", "scheduleLocal"),
+            ("android", "scheduleLocal"),
+            ("linux", "scheduleLocal"),
+            ("web", "PushSubscription, subscribePush"),
+            ("android", "PushSubscription, subscribePush"),
+            ("web", "unsubscribePush"),
+            ("android", "unsubscribePush"),
+        ]
     );
+}
+
+#[test]
+fn a_number_on_the_icon_needs_a_host_that_can_set_one() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use setAppBadge, clearAppBadge from "@exact/notifications"
+component App:
+  action show:
+    setAppBadge(count=3)
+  action clear:
+    clearAppBadge()
+  view:
+    row:
+      button "Show" press=show
+      button "Clear" press=clear
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "web"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    for (host, why) in [
+        ("android", "a launcher counts the notifications"),
+        ("linux", "setAppBadge() and clearAppBadge()"),
+        ("windows", "windows"),
+    ] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(errors[0].message.contains(why), "{host}: {errors:?}");
+    }
+    let refused = |source: &str| {
+        let compiled = contract::compile_path_source_mapped(path, source);
+        compiled.err().expect("a refusal").message
+    };
+    let negative = refused(&source.replace("count=3", "count=-1"));
+    assert!(negative.contains("count"), "{negative}");
+    let unnamed = refused(source.split_once('\n').unwrap().1);
+    let fix = "`use setAppBadge from \"@exact/notifications\"`";
+    assert!(unnamed.contains(fix), "{unnamed}");
+}
+
+#[test]
+fn routed_reminders_require_a_host_that_delivers_clicks() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  action remind(url: string):
+    post(id="one", title="Review", tapUrl=url)
+  view:
+    button "Remind" press=remind("/notes/1")
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["android", "linux"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    for host in ["ios", "macos", "web"] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
+    }
+}
+
+#[test]
+fn reminders_at_a_set_time_need_an_apple_host() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    for (option, value) in [("at", "due"), ("daily", "time")] {
+        let source = format!(
+            r#"use scheduleLocal as post from "@exact/notifications"
+component App:
+  state due = 1800000000000
+  state time = "08:30"
+  action remind:
+    post(id="one", title="Review", {option}={value})
+  view:
+    button "Remind" press=remind
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        for host in ["ios", "macos"] {
+            contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+        }
+        for host in ["android", "linux", "web"] {
+            let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+            let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
+            assert!(errors[0].message.starts_with(&expected), "{errors:?}");
+        }
+        let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
+        let message = &errors[0].message;
+        assert!(
+            message.contains("windows") && !message.contains("call runs"),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -254,44 +368,48 @@ fn the_scene_runner_needs_a_presenter_for_computed_outlines() {
 }
 
 #[test]
-fn apple_shares_refuse_literal_paths_at_the_file_entry() {
+fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     let path = std::path::Path::new("app.contract");
     let source = r##"component App:
   state file = "app:/data/notes.txt"
+  state cards = ["#card"]
   action send:
     share(text="Notes", files=["app:/data/notes.txt"])
     share(files=["#card", file, "app:/cache/export.txt"])
     share(files=[`app:/data/notes.txt`])
+    share(files=cards)
   view:
     button "Share" id="card" press=send
 "##;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
-    for host in ["ios", "macos"] {
+    let paths = ["\"app:/data/", "\"app:/cache/", "`app:/data/"];
+    let apple = ["cannot share files yet", "canShareFiles", "`text=`"];
+    let android = [
+        "cannot share pictures or files yet",
+        "canShareFiles",
+        "`url=`",
+    ];
+    for (host, words, starts) in [
+        ("ios", apple, &paths[..]),
+        ("macos", apple, &paths),
+        // A list's span is its opening bracket.
+        ("android", android, &["[", "[", "[", "cards"]),
+    ] {
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
             .err()
-            .expect("a share with a literal file path cannot run");
+            .expect("a share with files that the host cannot read");
         let build = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert_eq!(errors, build);
-        assert_eq!(errors.len(), 3);
-        for (error, line) in errors.iter().zip(4..=6) {
+        assert_eq!(errors.len(), starts.len(), "{errors:?}");
+        for ((error, start), line) in errors.iter().zip(starts).zip(5..) {
             assert_eq!(error.span.line, line);
             let text = source.lines().nth(line as usize - 1).unwrap();
-            let start = error.span.col as usize - 1;
-            let entry = &text[start..error.span.end_col as usize - 1];
-            assert!(
-                entry.starts_with("\"app:/") || entry.starts_with("`app:/"),
-                "{entry}"
-            );
-            for word in [
-                host,
-                "cannot share files yet",
-                "canShareFiles",
-                "text",
-                "picture",
-            ] {
+            let entry = &text[error.span.col as usize - 1..error.span.end_col as usize - 1];
+            assert!(entry.starts_with(start), "{entry}");
+            for word in [host].iter().chain(&words) {
                 assert!(error.message.contains(word), "{error}");
             }
         }
@@ -306,6 +424,61 @@ fn apple_shares_refuse_literal_paths_at_the_file_entry() {
             .check_target(path, Some(host), &mut Default::default())
             .unwrap();
     }
+    let mut android = |test: &str| {
+        let source = r##"type Page = { canSharePictures: bool, platform: string }
+component App:
+  view:
+    column:
+      Idle()
+      Card()
+component Idle:
+  action unused:
+    copyText("Hello")
+  view:
+    text "Idle"
+component Card:
+  resource page = exactPage() as shape Page
+  action send:
+    if TEST:
+      share(files=["#card"])
+    else:
+      share(title="Notes", text="Hello", url="https://example.com/")
+  view:
+    button "Share" id="card" press=send
+"##;
+        session.set_contract_overlay(path, source.replace("TEST", test));
+        session.check_target(path, Some("android"), &mut Default::default())
+    };
+    for test in ["page.canSharePictures", r#"page.platform == "ios""#] {
+        android(test).unwrap();
+    }
+    for test in ["!page.canSharePictures", r#"page.platform == "android""#] {
+        let errors = android(test).err().expect("a picture that Android shares");
+        assert_eq!((errors.len(), errors[0].span.line), (1, 16), "{errors:?}");
+    }
+    // Only the web shares a file by its path, so a guarded call is for the web alone.
+    for host in ["ios", "macos", "android"] {
+        for (test, admitted) in [
+            ("page.canShareFiles", true),
+            (r#"page.platform == "web""#, true),
+            ("!page.canShareFiles", false),
+        ] {
+            let source = r##"type Page = { canShareFiles: bool, platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if TEST:
+      share(files=["app:/data/notes.txt"])
+    else:
+      share(text="Notes")
+  view:
+    button "Share" press=send
+"##;
+            session.set_contract_overlay(path, source.replace("TEST", test));
+            let checked = session.check_target(path, Some(host), &mut Default::default());
+            assert_eq!(checked.is_ok(), admitted, "{host} {test}");
+        }
+    }
 }
 
 #[test]
@@ -316,7 +489,7 @@ fn backdrop_requires_a_dialog_and_a_host_that_paints_it() {
     background-color="light-dark(#00000066, #00000099)"
 component App:
   view:
-    dialog class=Editor:
+    dialog class=Editor aria-label="Editor":
       input aria-label="Draft"
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
@@ -447,7 +620,7 @@ fn labelled_controls_follow_their_row_titles() {
 }
 
 #[test]
-fn textarea_keyboard_dismissal_requires_ios() {
+fn textarea_keyboard_dismissal_is_for_ios_and_ignored_on_the_web() {
     let path = std::path::Path::new("app.contract");
     let source = r#"component App:
   state definition = "Acorn"
@@ -458,7 +631,7 @@ fn textarea_keyboard_dismissal_requires_ios() {
     session.set_contract_overlay(path, source);
     for &host in contract::MODULE_TARGETS {
         let result = session.check_target(path, Some(host), &mut Default::default());
-        if host == "ios" {
+        if matches!(host, "ios" | "web") {
             result.unwrap();
         } else {
             let errors = result.err().expect(host);
@@ -563,4 +736,88 @@ component Item(id: number):
     press(&mut engine, "reopen");
     assert_eq!(engine.take_work().len(), 1);
     assert_eq!(text(&mut engine, "item-1"), "");
+}
+
+#[test]
+fn cancel_local_requires_a_host_that_removes_reminders() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let source = r#"use cancelLocal as dismiss from "@exact/notifications"
+component App:
+  action clear:
+    dismiss(id="one")
+  view:
+    button "Clear" press=clear
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in ["ios", "macos", "android", "linux"] {
+        contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
+    }
+    let errors = contract::check_plan_target(&plan, "web", Some(&map), path).unwrap_err();
+    assert!(errors[0].message.contains("cancelLocal"), "{errors:?}");
+}
+
+#[test]
+fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
+    let path = std::path::Path::new("grade.contract");
+    let check = |button: &str| {
+        let source = format!(
+            "component App:\n  state next = \"10 minutes\"\n  action grade:\n    next = \"\"\n  view:\n{button}\ncomponent Line:\n  props:\n    value: string\n  view:\n    text value\n"
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let refusals = ["web", "ios", "macos", "android", "linux", "windows"].map(|host| {
+            let errors = contract::check_plan_target(&plan, host, Some(&map), path)
+                .err()
+                .unwrap_or_default();
+            assert!(errors
+                .iter()
+                .all(|e| e.message.contains("cannot stack them")));
+            errors.len()
+        });
+        (exact_core_plan::button_subtitles(&plan), refusals)
+    };
+    let stacks = (true, [0, 0, 0, 1, 1, 1]);
+    for button in [
+        "    button press=grade flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
+        "    button press=grade flex-direction=(next == \"\" ? \"row\" : \"column\"):\n      text \"Good\"\n      if next != \"\":\n        text next\n",
+        "    button press=grade flex-direction=\"column\":\n      Line(value=\"Good\")\n      Line(value=next)\n",
+    ] {
+        assert_eq!(check(button), stacks, "{button}");
+    }
+    for button in [
+        "    button press=grade:\n      text \"Good\"\n      text next\n",
+        "    button press=grade flex-direction=\"column\":\n      image \"symbol:close\"\n      text \"Good\"\n",
+        "    button press=grade appearance=\"none\" flex-direction=\"column\":\n      text \"Good\"\n      text next\n",
+    ] {
+        assert_eq!(check(button), (false, [0; 6]), "{button}");
+    }
+    // What the hosts would stack in another way is no native button's face.
+    for (direction, second, refused) in [
+        (
+            "(next == \"\" ? \"column\" : \"column-reverse\")",
+            "",
+            "`flex-direction` is `row` or `column`",
+        ),
+        (
+            "\"column\"",
+            " display=\"none\"",
+            "`text` takes no `display`",
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state next = \"10 minutes\"\n  action grade:\n    next = \"\"\n  view:\n    button press=grade buttonStyle=\"bordered\" flex-direction={direction}:\n      text \"Good\"\n      text next{second}\n"
+        );
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(error.contains(refused), "{error}");
+    }
+    let menu = "    column:\n      button \"More\" popovertarget=\"more\"\n      column id=\"more\" popover=\"auto\" role=\"menu\":\n        button press=grade flex-direction=\"column\":\n          text \"Good\"\n          text next\n";
+    assert_eq!(
+        check(&menu.replace(" role=\"menu\"", "")),
+        stacks,
+        "a panel"
+    );
+    assert_eq!(
+        check(menu).1,
+        [0; 6],
+        "a menu shows it as the row's subtitle"
+    );
 }

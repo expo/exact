@@ -130,13 +130,17 @@ fn intrinsic_sizes_work_outside_flex_items() {
     }
 }
 
-fn label_sizes(src: &str) -> [(f32, f32); 2] {
+fn open_words(src: &str) -> (CoreEngine, Snapshot) {
     // At 8 points per character, the longest word takes 40 points and
     // "Alpha beta" fits on one line at 80 points.
     struct Words;
     impl exact_engine_api::StyledPlatform for Words {
         fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
             use exact_scene::text::AxisOffer;
+            let text = &r.runs[0].text;
+            if text != "Alpha beta gamma" {
+                return exact_engine_api::Metrics::new(text.len() as f32 * 8., 16., 12.);
+            }
             let (width, lines) = match r.width {
                 AxisOffer::MinContent => (40., 3.),
                 AxisOffer::Definite(w) if w < 80. => (40., 3.),
@@ -150,13 +154,106 @@ fn label_sizes(src: &str) -> [(f32, f32); 2] {
     inputs.platform = Box::new(Words);
     let plan = compile(src);
     let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.set_native_button_sizing(true);
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
+    (engine, scene)
+}
+
+fn label_sizes(src: &str) -> [(f32, f32); 2] {
+    let (mut engine, scene) = open_words(src);
     ["parent", "label"].map(|id| {
         let (_, _, w, h) = node_frame(&mut engine, &scene, id);
         (w, h)
     })
+}
+
+#[test]
+fn intrinsic_bounds_match_chrome_and_follow_state() {
+    let (mut engine, mut scene) = open_words(include_str!("../fixtures/intrinsic-bounds.contract"));
+    let frames: std::collections::BTreeMap<String, (f32, f32, f32, f32)> =
+        serde_json::from_str(include_str!("../fixtures/intrinsic-bounds.json")).unwrap();
+    for (id, rect) in frames {
+        assert_eq!(node_frame(&mut engine, &scene, &id), rect, "{id}");
+    }
+    let node = node_id(&mut engine, "toggle");
+    for width in [200., 128.] {
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "live").2, width);
+    }
+}
+
+#[test]
+fn intrinsic_maxima_keep_automatic_top_layer_boxes_in_the_viewport() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column:
+      button "Show" popovertarget="panel"
+      column id="panel" popover="manual" max-width="min-content" testId="panel":
+        row flex-wrap="wrap" gap=8:
+          view width=80 height=37
+          view width=120 height=37
+      button "Wide" popovertarget="wide"
+      column id="wide" popover="manual" max-width="max-content" max-height="fit-content" testId="wide":
+        row flex-wrap="wrap":
+          for i in range(5) key=i:
+            view width=120 height=200 flex-shrink=0
+      button "Solid" popovertarget="solid"
+      column id="solid" popover="manual" max-width="min-content" max-height="max-content" testId="solid":
+        view width=500 height=920 flex-shrink=0
+      button "Padded" popovertarget="padded"
+      column id="padded" popover="manual" padding=16 max-width="min-content" max-height="max-content" testId="padded":
+        view width=500 height=920 flex-shrink=0
+      button "Open" command="show-modal" commandfor="sheet"
+      dialog id="sheet" aria-label="Details" width=200 max-height="min-content" testId="sheet":
+        column height=920
+"#,
+    );
+    let mut engine = grouped::uikit(&plan, host(sample_at(390., 844.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (id, size) in [
+        ("panel", (120., 82.)),
+        ("wide", (390., 400.)),
+        ("solid", (390., 844.)),
+        ("padded", (390., 844.)),
+        ("sheet", (200., 844.)),
+    ] {
+        let (_, _, width, height) = node_frame(&mut engine, &scene, id);
+        assert_eq!((width, height), size, "{id}");
+    }
+}
+
+#[test]
+fn intrinsic_bounds_refuse_other_sizing_keywords_with_the_supported_words() {
+    for value in ["stretch", "fit-content(10px)", "-webkit-max-content"] {
+        let err = contract::compile(&format!(
+            "component App:\n  view:\n    row min-width=\"{value}\"\n"
+        ))
+        .unwrap_err();
+        assert_eq!(err.id, "lower-attr-value");
+        for word in [
+            "min-width",
+            "min-content",
+            "max-content",
+            "fit-content",
+            "env(",
+            "calc(",
+            "clamp(",
+            "vw",
+            "cqw",
+        ] {
+            assert!(err.message.contains(word), "{err:?}");
+        }
+    }
 }
 
 #[test]
@@ -221,6 +318,7 @@ fn dialog_sheet_uses_its_own_safe_rectangle_and_preserves_authored_sizes() {
         column width="100%" height=40 testId="row"
         column height="var(--exact-safe-area-inset-top, 0px)" testId="local"
         column height="env(safe-area-inset-top)" testId="window"
+        column id="saved" popover="manual" position="absolute" left=20 bottom=60 width=100 height=40 background-color="white" testId="banner"
 "#;
         let plan = compile(&if fixed {
             source.replace("width=\"100%\" height=\"100%\"", "width=230 height=160")
@@ -252,7 +350,7 @@ fn dialog_sheet_uses_its_own_safe_rectangle_and_preserves_authored_sizes() {
         };
         assert_eq!(
             engine.update_controller(stale, sample, None, [16., 16.]),
-            Verdict::AppRefused
+            Verdict::StaleGeneration
         );
         for (index, (width, height)) in [(420., 360.), (352., 610.), (400., 300.)]
             .into_iter()
@@ -277,6 +375,10 @@ fn dialog_sheet_uses_its_own_safe_rectangle_and_preserves_authored_sizes() {
             assert_eq!(node_frame(&mut engine, &scene, "local").3, 0.);
             assert_eq!(node_frame(&mut engine, &scene, "window").3, 47.);
             assert_eq!(
+                node_frame(&mut engine, &scene, "banner"),
+                (20., 900., 100., 40.)
+            );
+            assert_eq!(
                 engine.update_controller(owner, sample, None, [16., 16.]),
                 Verdict::Idle
             );
@@ -300,6 +402,10 @@ fn dialog_sheet_uses_its_own_safe_rectangle_and_preserves_authored_sizes() {
         engine.resize_with_sample(resized);
         sync_snapshot(&mut engine, &mut scene);
         assert_eq!(node_frame(&mut engine, &scene, "sheet"), frame);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "banner"),
+            (20., 700., 100., 40.)
+        );
         assert_eq!(engine.update_owner(owner, None), Verdict::Accepted);
         sync_snapshot(&mut engine, &mut scene);
         let original = node_frame(&mut engine, &scene, "sheet");
@@ -433,6 +539,49 @@ fn dialog_sheet_uses_intrinsic_height_even_when_the_old_detent_is_shorter() {
             node_frame(&mut engine, &scene, "sheet"),
             (0., 0., 360., 220.)
         );
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn dialog_sheet_bounds_its_scroll_and_fits_short_content() {
+    for body in [
+        r#"scroll height="100%" testId="port":
+          column height=tall"#,
+        r#"scroll flex=1 min-height=0 testId="port":
+          column height=tall"#,
+        r#"if tall > 0:
+          scroll height="100%" testId="port":
+            column height=tall"#,
+    ] {
+        let plan = compile(&format!(
+            r#"component App:
+  state tall = 1200
+  action shorten:
+    tall = 300
+  view:
+    column:
+      button "Open" command="show-modal" commandfor="sheet"
+      button "Shorten" press=shorten testId="shorten"
+      dialog id="sheet" width="100%" testId="sheet":
+        {body}
+"#
+        ));
+        let mut engine = grouped::uikit(&plan, host(sample_at(820., 778.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        for name in ["sheet", "port"] {
+            assert_eq!(node_frame(&mut engine, &scene, name).3, 778., "{body}");
+        }
+        // The keyboard takes the lower part of the screen.
+        engine.resize_with_sample(sample_at(820., 443.));
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "port").3, 443., "{body}");
+        inspector::press(&mut engine, &mut scene, "shorten");
+        for name in ["sheet", "port"] {
+            assert_eq!(node_frame(&mut engine, &scene, name).3, 300., "{body}");
+        }
     }
 }
 
@@ -685,5 +834,54 @@ component App
         let mut width = |id| node_frame(&mut engine, &scene, id).2;
         assert_eq!(width("min"), width("full"));
         assert_eq!(width("max"), width("full"));
+    }
+}
+
+// With native dialogs the sheet takes the size that its host reports.
+#[cfg(not(all(exact_native, exact_dialogs)))]
+#[test]
+fn modal_content_fits_after_padding_and_reservations() {
+    // Chromium, with the same 4px reservation inside a 600px border box.
+    let full = [600.; 3];
+    for (padding, max, edges, heights) in [
+        ("calc(8px + 2vw)", "", [18.390625, 24., 30.], full),
+        ("calc(8px + 2%)", "", [18.390625, 24., 30.], full),
+        ("max(12px, 2%)", "", [16., 16., 22.], full),
+        (
+            "max(12px, 2%)",
+            "max-height=\"calc(100% - 200px)\"",
+            [16., 16., 22.],
+            [432., 432., 444.],
+        ),
+    ] {
+        let plan = compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" command="show-modal" commandfor="sheet"
+      dialog id="sheet" aria-label="Details" testId="sheet" box-sizing="content-box" border-width=0 padding="{padding}" {max} -exact-safe-area-padding="4px":
+        scroll flex=1 min-height=0 testId="port":
+          column width=180 height=1200
+"#
+        ));
+        let mut engine = grouped::uikit(&plan, host(sample_at(320., 600.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for ((width, edge), height) in [320., 600., 900.].into_iter().zip(edges).zip(heights) {
+            engine.resize_with_sample(sample_at(width, 600.));
+            sync_snapshot(&mut engine, &mut scene);
+            let sheet = node_frame(&mut engine, &scene, "sheet");
+            let port = node_frame(&mut engine, &scene, "port");
+            assert_eq!(
+                sheet,
+                (0., 0., 180. + 2. * edge, height),
+                "{padding} {max} at {width}"
+            );
+            assert_eq!(
+                port,
+                (edge, edge, 180., height - 2. * edge),
+                "{padding} at {width}"
+            );
+        }
     }
 }

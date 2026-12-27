@@ -13,11 +13,11 @@ Verbs:
   help             Print help for exact or for one verb.
   version          Print exact's version.
   ops              Print the operation table and each operation's schemas.
-  explain          Explain a diagnostic id, with a failing and a repaired example.
+  explain          List diagnostic ids or explain one.
   fix              Apply the machine-applicable fixes in a file of records.
   cache            Inspect and prune native development products.
   governs          Print the LLPs, properties, decisions and checks that govern a path.
-  open             Open a URL in the app's session, starting the session if none runs.
+  open             Open a URL. Start a session if needed.
   press            Press the node with a test id, as one turn.
   type             Set a field's text, as one turn.
   back             Go Back, as the platform's Back does.
@@ -36,9 +36,9 @@ Verbs:
   reopen           Reopen a checkpoint: a fresh engine replayed to it.
   style            Print the value a style property has on a node.
   close            End the session, or close one of its hosts.
-  record           Print what turns did, from the session's record.
+  record           Read turns or record live iOS frames.
   why              Explain a request, state, node, style or build target from its record.
-  scroll           Scroll a container to an edge or by pixels.
+  scroll           Scroll a container.
   clock            Advance the session clock.
   studio declare   Declare scenarios from a JSON file without launching them.
   studio select    Make a declared scenario live.
@@ -55,6 +55,7 @@ Verbs:
   update           Move the app's toolchain pin to the qualified release.
   dev              Preview the app with live reload and platform shortcuts.
   fmt              Format a Contract source file without changing literal spelling.
+  lsp              Serve Contract editors over standard input and output.
   check            Check Contract files and host admission or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
@@ -65,7 +66,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Manage app-owned native modules.
+  module           Manage app-owned modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -116,7 +117,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [w
 
 - [Help and feedback](#help-and-feedback): [`help`](#help), [`version`](#version), [`ops`](#ops), [`explain`](#explain), [`governs`](#governs), [`feedback`](#feedback)
 - [Set up and develop](#set-up-and-develop): [`setup`](#setup), [`update`](#update), [`dev`](#dev), [`module`](#module), [`migrate`](#migrate)
-- [Check, format and fix](#check-format-and-fix): [`check`](#check), [`fmt`](#fmt), [`fix`](#fix)
+- [Check, format and fix](#check-format-and-fix): [`check`](#check), [`fmt`](#fmt), [`fix`](#fix), [`lsp`](#lsp)
 - [Drive a session](#drive-a-session): [`open`](#open), [`press`](#press), [`type`](#type), [`back`](#back), [`scroll`](#scroll), [`clock`](#clock), [`wait`](#wait), [`show`](#show), [`close`](#close)
 - [Inspect and edit](#inspect-and-edit): [`select`](#select), [`deselect`](#deselect), [`provenance`](#provenance), [`lookup`](#lookup), [`inspect`](#inspect), [`style`](#style), [`set-token`](#set-token), [`set-style`](#set-style), [`undo`](#undo)
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
@@ -402,6 +403,9 @@ Its result, when it passes:
                   "help": {
                     "type": "string"
                   },
+                  "many": {
+                    "type": "boolean"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -412,6 +416,7 @@ Its result, when it passes:
                 "required": [
                   "name",
                   "required",
+                  "many",
                   "help"
                 ],
                 "type": "object"
@@ -463,17 +468,16 @@ Its result, when it passes:
 ### `explain`
 
 ```text
-exact explain: Explain a diagnostic id, with a failing and a repaired example.
+exact explain: List diagnostic ids or explain one.
 
 Usage: exact explain [id]
 
-Without a target, lists every diagnostic id with its class and title. With an
-id, prints its rule, the failing input of its fixture, the record that input
-produces and, when the record has a machine-applicable fix, the repaired
-input.
+With no id, list all ids. For a compiler id, show its reference entry
+with an example or messages when available. Other ids show the rule,
+failing input, report and any automatic repair.
 
 Hosts: none; it takes no host.
-Target: <id>, optional. A diagnostic id, such as cli.unknown-verb.
+Target: <id>, optional. For example, cli.unknown-verb or type-unknown-name.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -511,6 +515,23 @@ Its result, when it passes:
     "entries": {
       "items": {
         "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "severity"
+            ]
+          },
+          {
+            "properties": {
+              "layer": {
+                "const": "contract"
+              }
+            },
+            "required": [
+              "doc"
+            ]
+          }
+        ],
         "properties": {
           "class": {
             "enum": [
@@ -520,6 +541,12 @@ Its result, when it passes:
               "internal"
             ]
           },
+          "doc": {
+            "type": "string"
+          },
+          "example": {
+            "$ref": "#/$defs/files"
+          },
           "failing": {
             "$ref": "#/$defs/files"
           },
@@ -527,6 +554,15 @@ Its result, when it passes:
             "type": "string"
           },
           "layer": {
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "note": {
             "type": "string"
           },
           "record": {
@@ -559,7 +595,6 @@ Its result, when it passes:
           "id",
           "layer",
           "class",
-          "severity",
           "title"
         ],
         "type": "object"
@@ -847,7 +882,7 @@ disallow-source-disclosure, cohort, reset-id, clear.
 in a terminal.
 
 Hosts: none; it takes no host.
-Target: <action>, optional. Feedback subcommand (defaults to `status`).
+Target: <action>, optional. Feedback subcommand (default status).
 Arguments:
   --kind <string>  optional. Note kind: workaround | rough | win.
   --area <string>  optional. Feature area or checkpoint stage.
@@ -975,7 +1010,7 @@ Arguments:
   --trust-root <path>  optional. Root trust file or enrolled directory for read-only --releases verification.
 Flags:
   --check      Report the qualified pin without changing app.json.
-  --releases   Verify and list qualified releases from the signed release catalog (read-only; requires --check).
+  --releases   With --check, verify and list the releases of the signed catalog.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1264,23 +1299,23 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Manage app-owned native modules.
+exact module: Manage app-owned modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`exact module new barcode` adds local/barcode to app.json and writes
-module.contract and web, iOS, Android and macOS providers in modules/barcode.
-`exact module install NAME` adds camera, contacts, reminders, scanner, speech
-or storage on Apple, camera or maps on web, storage on Android, or
-speech-synthesis on all four.
-`exact module inspect ios` lists public members and grants.
-Use --receipt FILE to export a push candidate.
+`new NAME` creates modules/NAME and updates app.json.
+`install NAME` adds Apple camera, contacts, reminders, scanner or speech,
+Apple/Android storage, Android documents, web camera, maps or reading-text,
+Windows global-shortcuts or screen-capture, Linux process, Mac/Windows
+desktop-window or window-capture, Android/web microphone, audio or midi
+there and on standalone iOS, or speech-synthesis also on macOS.
+`inspect ios` lists members and grants.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
   <name>  required. Module name, or ios, android, macos or web for inspect.
-  --receipt <string>  optional. Write the candidate to a new file.
+  --receipt <string>  optional. New file for inspect's push candidate.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1393,11 +1428,11 @@ Checks the entry and imports. Omit the host to check configured hosts and
 add --strict for preview. Use --stdin with --stdin-as for editor buffers.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
-Target: <path>, optional. Contract file to check (default app.contract).
+Target: <path>, optional. Contract file or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
-  --host-pack <string>  optional. Host pack for dataActor.
+  --host-pack <string>  optional. Host pack that has to hold the app.
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
   --release             Check dataActor release eligibility.
@@ -1430,6 +1465,10 @@ Its result, when it passes:
       ]
     },
     "grammar": {},
+    "highlights": {
+      "description": "Tree-sitter highlights.scm.",
+      "type": "string"
+    },
     "holes": {
       "type": "array"
     },
@@ -1469,7 +1508,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
-Refusals: fmt.unformatted, and the parser's.
+Refusals: fmt.unformatted, fix.io-failed, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1675,24 +1714,58 @@ Its result, when it passes:
 }
 ```
 
+### `lsp`
+
+```text
+exact lsp: Serve Contract editors over standard input and output.
+
+Usage: exact lsp
+
+Speaks the Language Server Protocol. Use --json for capabilities.
+
+Hosts: none; it takes no host.
+Target: none.
+Global flags: --json, --strict, --help.
+Side effects: none.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "properties": {
+    "capabilities": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "capabilities"
+  ],
+  "type": "object"
+}
+```
+
 ## Drive a session
 
 ### `open`
 
 ```text
-exact open: Open a URL in the app's session, starting the session if none runs.
+exact open: Open a URL. Start a session if needed.
 
 Usage: exact open [host] <url> [--handle] [--live]
 
-Later opens navigate on the same clock.
 Web opens the development publication. The engine starts on demand.
-With --live, checkpoints read "live". Run exact close ios to switch clocks.
+Later opens keep the clock.
+Live checkpoints read "live". Switch clocks with exact close ios.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <url>, required. A URL the app's routes declare, such as /notes/2.
+Target: <url>, required. App URL, e.g. /notes/2.
 Flags:
-  --handle  Return a handle. Read the verdict with exact wait.
-  --live    Use device time for iOS Simulator timers and performanceNow(). Disables clock, edits and replay.
+  --handle  Read the handle with exact wait.
+  --live    Use device time on iOS Simulator. Disables clock, edits and replay.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -2080,19 +2153,20 @@ Its result, when it passes:
 ### `scroll`
 
 ```text
-exact scroll: Scroll a container to an edge or by pixels.
+exact scroll: Scroll a container.
 
-Usage: exact scroll [host] <test-id> [--to <string>] [--by <string>]
+Usage: exact scroll [host] <test-id> [--to <string>] [--by <string>] [--drag-ms <integer>]
 
-Set the scroll offset and report edge observations. On iOS this moves the scroll view without a touch gesture.
+Set the offset. With --drag-ms, XCTest drags opposite --by on live iOS.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, required. The scroll container test id.
 Arguments:
   --to <string>  optional. start, end or px.
   --by <string>  optional. Signed logical pixels.
+  --drag-ms <integer>  optional. Target drag duration.
 Global flags: --json, --strict, --help.
-Side effects: none.
+Side effects: device, spawns, writes-files.
 Progress: none. Cancellation: instant.
 Refusals: session.no-app, session.not-running, session.no-target, session.conflicting-arguments, session.refused, and the parser's.
 `exact explain <id>` explains a refusal.
@@ -2203,7 +2277,7 @@ exact clock: Advance the session clock.
 
 Usage: exact clock [host] <advance>
 
-Advance virtual time by +<ms> or settle to the next deadline. Unavailable with open ios --live.
+Advance by +<ms> or settle to the next deadline. Web also keeps real time. Not with ios --live.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <advance>, required. +<ms> or settle.
@@ -2330,7 +2404,7 @@ Arguments:
   --settled <integer>  optional. A ticket, answered or cancelled.
   --within <integer>  required. The bound, in milliseconds.
 Flags:
-  --presented  Wait for presentation (default: latest revision).
+  --presented  Wait for presentation (default latest revision).
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -2376,11 +2450,16 @@ Its result, when it passes:
           "description": "What would decide an unknown fact.",
           "type": "string"
         },
+        "reason": {
+          "description": "Why the analysis cannot prove the fact, which no edit of the app can change.",
+          "type": "string"
+        },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -2457,17 +2536,21 @@ Its result, when it passes:
           "$ref": "#/$defs/evidence"
         },
         "fact": {
-          "description": "The authored test name.",
+          "description": "The authored test name, or the name of a check such as `native-calls`.",
           "type": "string"
         },
         "obligation": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -2493,7 +2576,7 @@ Its result, when it passes:
           "type": "array"
         },
         "coverage": {
-          "description": "Whether every in-scope claim has evidence.",
+          "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`.",
           "enum": [
             "complete",
             "incomplete"
@@ -2518,7 +2601,7 @@ Its result, when it passes:
           ]
         },
         "verdict": {
-          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`, with the counts.",
+          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`. It ends with the number of claims for each outcome.",
           "type": "string"
         },
         "world": {
@@ -2644,21 +2727,19 @@ Its result, when it passes:
 ```text
 exact close: End the session, or close one of its hosts.
 
-Usage: exact close [host]
+Usage: exact close [host] [device]
 
-With no host, closes every host, each releasing what it holds, and ends the
-session, removing its socket and directory. With a host, closes it alone; the
-next verb aimed at it launches it fresh. An app with an origin collection waits
-up to 10 s for its writer to answer the edits it took. Each edit not saved as
-the session ends is a finding: refused by the writer, not confirmed by it, or
-unanswered, which the writer may still have saved as it stopped.
+A named host restarts on next use. Omit it to close all hosts and remove the
+session socket and directory. Origin collections wait up to 10 s for writes.
+Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
+edit may still have been saved.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: none.
+Target: <device>, optional. One device, such as ios#2.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, device.
 Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.not-running, session.refused, and the parser's.
+Refusals: session.conflicting-arguments, session.no-app, session.not-running, session.refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -3371,6 +3452,71 @@ Its result, when it passes:
       ],
       "type": "object"
     },
+    "presentation": {
+      "additionalProperties": false,
+      "description": "Grouped row, header or list layout, its presenter and the first incompatible declaration.",
+      "properties": {
+        "accessibility_size": {
+          "type": "boolean"
+        },
+        "disclosure": {
+          "enum": [
+            "automatic",
+            "authored",
+            "none"
+          ]
+        },
+        "incompatible": {
+          "additionalProperties": false,
+          "properties": {
+            "child": {
+              "type": "string"
+            },
+            "col": {
+              "type": "integer"
+            },
+            "file": {
+              "type": "string"
+            },
+            "line": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "child",
+            "file",
+            "line",
+            "col"
+          ],
+          "type": "object"
+        },
+        "labels": {
+          "type": "integer"
+        },
+        "layout": {
+          "enum": [
+            "value-row",
+            "navigation-bar",
+            "inset-grouped compact",
+            "grouped compact",
+            "plain readable",
+            "custom"
+          ]
+        },
+        "presenter": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layout",
+        "presenter",
+        "reason"
+      ],
+      "type": "object"
+    },
     "styles": {
       "items": {
         "additionalProperties": false,
@@ -3796,8 +3942,8 @@ exact requests: List the work the app released that is not yet answered.
 
 Usage: exact requests [host]
 
-Each request the session holds for an answer, by ticket. Nothing goes to a
-network; `exact answer` gives each its reply. Then each app call, settled or not.
+Each request the session holds, by ticket; one from app.ts has its call's. None
+is sent: `exact answer` replies to each. Then each app call, settled or not.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: none.
@@ -4029,22 +4175,26 @@ Its result, when it passes:
 ### `record`
 
 ```text
-exact record: Print what turns did, from the session's record.
+exact record: Read turns or record live iOS frames.
 
-Usage: exact record [checkpoint] [--since]
+Usage: exact record [host] [checkpoint-or-span] [--frames <string>] [--scroll <string>] [--since]
 
-The last turn, the turn a checkpoint ends at, or with `--since` each turn
-after it (or every turn): input, handler, writes, requests, commit, URL and
-revisions. Moves no checkpoint.
+Read the last turn or a checkpoint's turn. After open ios / --live, use
+record ios <span> --frames start, then --frames stop --json. A gap over
+1.5 times the display link budget is late. scroll_late_share covers only
+drag and deceleration intervals.
 
-Hosts: the session's engine.
-Target: <checkpoint>, optional. The checkpoint whose turn to print.
+Hosts: ios; or none, for the session's engine.
+Target: <checkpoint-or-span>, optional. Checkpoint or span name.
+Arguments:
+  --frames <string>  optional. start or stop on live iOS.
+  --scroll <string>  optional. Scroll test id to track from start.
 Flags:
-  --since  Print every turn after the checkpoint.
+  --since  Print turns after the checkpoint.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.not-running, session.unknown-checkpoint, and the parser's.
+Refusals: session.no-app, session.not-running, session.unknown-checkpoint, session.conflicting-arguments, session.refused, session.no-target, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4053,13 +4203,130 @@ Its result, when it passes:
 ```json
 {
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "checkpoint",
+        "session",
+        "text",
+        "turns"
+      ]
+    },
+    {
+      "properties": {
+        "recording": {
+          "const": true
+        }
+      },
+      "required": [
+        "checkpoint",
+        "span",
+        "recording"
+      ]
+    },
+    {
+      "required": [
+        "checkpoint",
+        "span",
+        "duration_ms",
+        "observer_ms",
+        "worst_ms",
+        "late_share",
+        "scroll",
+        "scroll_frames",
+        "scroll_worst_ms",
+        "scroll_late_share",
+        "frames"
+      ]
+    }
+  ],
   "properties": {
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "A replay checkpoint or live.",
       "type": "string"
+    },
+    "duration_ms": {
+      "type": "number"
+    },
+    "frames": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "decelerating": {
+            "type": "boolean"
+          },
+          "dragging": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": "number"
+          },
+          "hitch_ms": {
+            "type": "number"
+          },
+          "offset": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "target_ms": {
+            "type": "number"
+          },
+          "timestamp_ms": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "timestamp_ms",
+          "target_ms",
+          "duration_ms",
+          "hitch_ms",
+          "offset",
+          "dragging",
+          "decelerating"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "late_share": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    },
+    "observer_ms": {
+      "type": "number"
+    },
+    "recording": {
+      "type": "boolean"
+    },
+    "scroll": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "scroll_frames": {
+      "type": "integer"
+    },
+    "scroll_late_share": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "scroll_worst_ms": {
+      "type": [
+        "number",
+        "null"
+      ]
     },
     "session": {
       "description": "The session's name, which qualifies its tickets.",
+      "type": "string"
+    },
+    "span": {
       "type": "string"
     },
     "text": {
@@ -4072,14 +4339,11 @@ Its result, when it passes:
         "type": "object"
       },
       "type": "array"
+    },
+    "worst_ms": {
+      "type": "number"
     }
   },
-  "required": [
-    "checkpoint",
-    "session",
-    "text",
-    "turns"
-  ],
   "type": "object"
 }
 ```
@@ -4634,16 +4898,18 @@ Its result, when it passes:
 ```text
 exact test: Run Contract tests in fresh sessions.
 
-Usage: exact test [host] [file]
+Usage: exact test [host] [file]... [--target <string>]...
 
-Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals.
+Reports failures, replies and checkpoints.
 
 Hosts: web; optional (with none, runs hostless).
-Target: <file>, optional. Test file or standalone component file.
+Target: <file>, optional. Test or component files or folders (default app.test.contract).
+Arguments:
+  --target <string>  optional. Run as ios, macos, tvos, android, web, linux or windows. Repeatable.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.refused, verify.false, verify.incomplete, and the parser's.
+Refusals: check.finding, session.no-app, session.refused, verify.false, verify.incomplete, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4672,6 +4938,9 @@ Its result, when it passes:
             },
             "type": "array"
           },
+          "file": {
+            "type": "string"
+          },
           "held_sends": {
             "additionalProperties": {
               "additionalProperties": {
@@ -4697,12 +4966,17 @@ Its result, when it passes:
           "name": {
             "type": "string"
           },
+          "platform": {
+            "description": "The platform that --target names.",
+            "type": "string"
+          },
           "unknown": {
             "description": "Why the test could not run.",
             "type": "string"
           }
         },
         "required": [
+          "file",
           "name",
           "failures",
           "injected",
@@ -4727,26 +5001,26 @@ Its result, when it passes:
 ```text
 exact verify: Check hostless app facts and print a receipt.
 
-Usage: exact verify [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
+Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
 
-Walks check errors, controls, reachability, URLs and reply order.
+Stops this app's previous walk and waits for a verdict.
+Checks errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
 with `times == N` or `has header "name"`. Failures replay in fresh sessions.
-Long walks return a handle.
 
 Hosts: none; it takes no host.
-Target: none.
+Target: <folder>, optional. App folder (default .).
 Arguments:
-  --depth <integer>  optional. Inputs after an open, at most (default 6).
-  --states <integer>  optional. States visited, at most (default 400).
-  --merge <string>  optional. State merge: key (default), exact-state, or path.
+  --depth <integer>  optional. Max inputs after open (default 6).
+  --states <integer>  optional. Max states (default 400).
+  --merge <string>  optional. key (default), exact-state or path.
 Flags:
-  --handle  Return the walk's handle immediately; take its receipt with exact wait.
+  --handle  Return a handle now. Get the verdict with exact wait.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
-Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.refused, verify.false, verify.incomplete, and the parser's.
+Progress: events. Cancellation: instant.
+Refusals: check.finding, session.no-app, session.not-running, session.refused, verify.false, verify.incomplete, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4788,11 +5062,16 @@ Its result, when it passes:
           "description": "What would decide an unknown fact.",
           "type": "string"
         },
+        "reason": {
+          "description": "Why the analysis cannot prove the fact, which no edit of the app can change.",
+          "type": "string"
+        },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -4869,17 +5148,21 @@ Its result, when it passes:
           "$ref": "#/$defs/evidence"
         },
         "fact": {
-          "description": "The authored test name.",
+          "description": "The authored test name, or the name of a check such as `native-calls`.",
           "type": "string"
         },
         "obligation": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -4905,7 +5188,7 @@ Its result, when it passes:
           "type": "array"
         },
         "coverage": {
-          "description": "Whether every in-scope claim has evidence.",
+          "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`.",
           "enum": [
             "complete",
             "incomplete"
@@ -4930,7 +5213,7 @@ Its result, when it passes:
           ]
         },
         "verdict": {
-          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`, with the counts.",
+          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`. It ends with the number of claims for each outcome.",
           "type": "string"
         },
         "world": {
@@ -4990,7 +5273,7 @@ For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
 Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
 with --version. Windows emits an x64 folder. --release adds a zip of it.
-Xcode links Swift modules. For IPA or APK use --profile app-drop.
+Xcode links Swift modules. Share IPA or APK: --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
@@ -5138,6 +5421,26 @@ Its result, when it passes:
         "null"
       ]
     },
+    "largest_page": {
+      "additionalProperties": false,
+      "properties": {
+        "compressed": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "raw": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "raw",
+        "compressed"
+      ],
+      "type": "object"
+    },
     "macos_host_pack": {
       "type": [
         "string",
@@ -5179,6 +5482,9 @@ Its result, when it passes:
     },
     "release": {
       "type": "boolean"
+    },
+    "route_loading": {
+      "type": "object"
     },
     "sdk": {
       "enum": [

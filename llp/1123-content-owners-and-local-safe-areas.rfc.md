@@ -11,6 +11,7 @@
 | Id | Statement | Check | Status |
 |---|---|---|---|
 | `1123/owner` | D2 and D3 clear the route and sheet once and retain the document allocation. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::caltrain_cover_and_sheet_clear_once` | holds |
+| `1123/page-end` | D2 ends a page with the box around it when the controller reaches further. | `cargo test -p exact-core-engine --test all layout_env_1245::reserved::a_page_ends_with_the_box_around_the_outlet` | holds |
 | `1123/edge` | D4 lets a descendant take an adjacent edge without displacing its siblings. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::descendants_take_only_adjacent_edges_without_displacing_siblings` | holds |
 | `1123/keyboard` | D7 accounts for host placement once while preserving the reported keyboard height. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::host_placement_clears_the_keyboard_once_without_changing_its_reported_height` | holds |
 | `1123/stationary-reader` | D9 keeps map badges clear while the hero reads the window. | `cargo test -p exact-core-engine --test all layout_env_1245::owners::landmarks_badges_clear_the_controller_while_the_hero_reads_the_window` | holds |
@@ -58,7 +59,9 @@ cannot select root fit.
 
 A route, tab page, sheet or arranged pane gets its allocation from the
 mounted view. Sample bounds, insets and keyboard overlap together in
-its coordinates. Identify a report by node and generation. Coalesce
+its coordinates. A page that the app positions with a `bottom` also ends
+with the box around it, since the controller can reach under a tab bar
+that the app draws. Identify a report by node and generation. Coalesce
 pending callbacks, resample after cancellation and discard detached
 reports. Withdrawing one owner must leave its neighbours intact.
 
@@ -122,11 +125,29 @@ instead. Use the same rule for descendants of the box.
 
 In UIKit, a nontransparent background color on the dialog itself at
 mount gives the author its surface. Present it over the document and
-keep modal focus and dismissal. To center a box, set
+keep modal focus and dismissal. Place it where the document starts.
+That is inside the safe area, below a navigation bar if one takes
+height from the document. It is the window’s edge under
+`viewport-fit="cover"`, and in an app whose pages read their own
+insets. To center a box, set
 `position="absolute" inset=0 margin="auto"` with a width and
 `height="fit-content"`. A manual popover with its own background
 and no light dismissal can draw a banner. Set `top=0 left=0 right=0`
 on the absolute box. Leave controls outside the banner reachable.
+A banner belongs to the page, route sheet or dialog that contains it.
+UIKit scales and clips a partial sheet, so place a dialog’s banner
+above the sheet. Convert the document’s content rectangle into the
+presentation container’s coordinates when the banner opens and when
+the viewport moves. A tap on the banner counts as a tap inside the
+dialog. Closing the dialog closes its banners and cancels pending
+requests to show them.
+VoiceOver reaches a banner after the controls of its owner. A modal
+dialog above hides both. A covering sheet silences banner updates.
+Opening a banner leaves focus in place and announces each live region
+once. A banner with `role="status"` or `role="alert"` groups its texts
+into one announcement. Its children remain separate VoiceOver stops.
+With only an `aria-label`, the banner itself is one stop. Check
+`a_banner_is_reachable_beside_what_it_covers` on the iOS simulator.
 An explicit sheet height or grabber takes precedence over paint.
 A background on a child leaves the presentation alone.
 
@@ -237,6 +258,11 @@ result with each reader. A scroll view consumes the incoming band.
 A reservation inside its document still reaches the children there.
 Keep keyboard and region readings in their original coordinate space.
 
+When fitting a modal dialog, resolve its padding against the viewport
+width, including percentages inside calculations. Limit its content
+height to the space left after padding, reservations and borders.
+A border-box limit already includes those edges.
+
 Accept one to four values in physical CSS order. Each can be a
 nonnegative px length, zero or `auto`. Resolve `auto` on each selected
 edge before layout. For example, `auto 0` reserves the platform default
@@ -313,10 +339,12 @@ On iOS a final direct row with `role="toolbar"` and literal
 `toolbarPlacement="bottom"` supplies the page’s toolbar items. A plain
 empty view between or beside actions denotes flexible space. Use
 `view flex=1` to keep that spacing in the authored layout. Preserve
-the row when any visible child cannot project or there is no action.
-A projected action crosses only its own row’s cover. A disabled item
-and a spacer cannot dispatch. The navigation controller shows the
-destination’s toolbar and restores the source’s on cancellation.
+the row when any visible child cannot project or there is neither an
+action nor a search field. A search field in the row takes its place
+among the items (LLP 1263.002 D1). A projected action crosses only its
+own row’s cover. A disabled item and a spacer cannot dispatch. The
+navigation controller shows the destination’s toolbar and restores the
+source’s on cancellation.
 The scroller uses its automatic inset once.
 
 For an authored overlay, reserve the band once with local safe-area

@@ -1,6 +1,8 @@
 //! Windows builds stamp a prebuilt program with the app's package (LLP 1271.001).
-use super::{dev::watch::InputWatch, stage};
+use super::{dev::watch::InputWatch, providers::Stage, stage};
 use exact_diag::{ids, Diagnostic};
+use exact_js_ts_build::calls;
+use exact_module_schema::local::rust::desktop;
 use exact_op::{Outcome, Request};
 use exact_plan::Plan;
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
@@ -8,11 +10,13 @@ use exact_windows_api as api;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::{Child, Command},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+pub(super) mod providers;
 
 const PACKAGE: &str = "app.exact";
 const UNSIGNED: &str = "Windows can warn about it because it is unsigned.";
@@ -34,6 +38,9 @@ fn probe(runner: api::Runner, release: bool) -> Result<PathBuf, String> {
             api::Runner::Plain => "",
             api::Runner::Standard => " --features standard",
             api::Runner::Script => " --features script",
+            api::Runner::Web => " --features web",
+            api::Runner::Streams => " --features streams",
+            api::Runner::Sockets => " --features sockets",
         };
         format!("In the Exact source, run `cargo build --release -p exact-windows-app --bin {program}{features}` and copy the program to {}.", path.display())
     };
@@ -55,12 +62,18 @@ fn probe(runner: api::Runner, release: bool) -> Result<PathBuf, String> {
     }
 }
 
-/// Every program an app can need is installed.
-pub(super) fn setup() -> Result<(), String> {
+/// Every program an app can need is installed. The answer is what an app with native
+/// modules needs in addition.
+pub(super) fn setup() -> Result<Option<String>, String> {
     for runner in api::Runner::ALL {
         probe(runner, false)?;
     }
-    Ok(())
+    Ok(providers::cargo(api::Runner::Standard).err())
+}
+
+/// The streams that the app declares, as its package holds them.
+fn streams(root: &Path, plan: &Plan, dev: bool) -> Result<String, String> {
+    contract::Manifest::read(root)?.native_streams(plan, true, dev)
 }
 
 pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: &mut Plan) {
@@ -68,33 +81,80 @@ pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: 
     map.select_scroll_views(plan, |plan| api::scrolling(plan, &app));
 }
 
+/// The bytecode of app.ts.
+fn functions(map: &contract::SourceMap, plan: &Plan, release: bool) -> Result<Vec<u8>, String> {
+    super::linux::compile_script(calls::compile_windows, map, plan, &[], release)
+}
+
 /// What the runner would decline, in the order of the plan.
 pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<api::Refusal> {
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
-    let app = described.unwrap_or_default();
+    let mut app = described.unwrap_or_default();
+    let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let mut refusals = match api::admit(plan, &app) {
-        Ok(api::Runner::Script) => {
-            let compiled = super::linux::compile_script(map, plan, &[], false);
-            compiled.err().map(api::Refusal::from).into_iter().collect()
+        Ok(_) => {
+            let script = exact_core_plan::has_app_sources(plan);
+            let script = script.then(|| functions(map, plan, false));
+            let modules = providers::collect(root, plan, &mut app).err();
+            let errors = script.and_then(Result::err).into_iter().chain(modules);
+            errors.map(api::Refusal::from).collect()
         }
-        Ok(_) => Vec::new(),
         Err(refusals) => refusals,
     };
     refusals.extend(api::Art::collect(root, plan).err().unwrap_or_default());
-    refusals.extend(unnamed.map(api::Refusal::from));
+    refusals.extend(unnamed.or(streams.err()).map(api::Refusal::from));
     refusals
 }
 
-struct Package {
-    app: api::App,
-    runner: api::Runner,
+pub(super) struct Package {
+    pub(super) app: api::App,
+    pub(super) runner: api::Runner,
     /// It has a folder, which one process holds at a time.
     keeps: bool,
     bytes: Vec<u8>,
+    /// Native modules, which need a program of their own, and the page that uses them.
+    modules: Option<(Stage, Plan)>,
 }
 
-fn compile(root: &Path, dev: bool) -> Result<Package, String> {
+impl Package {
+    /// What builds the program: Cargo for native modules, or else the program itself.
+    fn tool(&self, release: bool) -> Result<PathBuf, String> {
+        match self.modules {
+            Some(_) => providers::cargo(self.runner),
+            None => probe(self.runner, release),
+        }
+    }
+
+    /// The program that `tool` gives this package. A compiled one is in `dir`.
+    fn host(
+        &self,
+        root: &Path,
+        tool: PathBuf,
+        release: bool,
+        dir: &Path,
+    ) -> Result<PathBuf, String> {
+        let Some((stage, plan)) = &self.modules else {
+            return Ok(tool);
+        };
+        let output = dir.join(self.program());
+        providers::link(
+            root,
+            (stage, plan),
+            (&self.app, self.runner),
+            release,
+            &tool,
+            &output,
+        )?;
+        Ok(output)
+    }
+
+    fn program(&self) -> String {
+        format!("{}{}", self.app.file_name(), std::env::consts::EXE_SUFFIX)
+    }
+}
+
+pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
@@ -107,17 +167,20 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         all.join("\n")
     };
     let mut app = api::describe(root, dev)?;
+    app.streams = streams(root, &plan, dev)?;
     // The check also reads what a literal argument left out of the plan.
     if let Some((full, map)) = map.unpruned() {
         let mut full = full.clone();
         select_scroll_views(root, map, &mut full);
         api::admit(&full, &app).map_err(listed)?;
         api::Art::collect(root, &full).map_err(listed)?;
+        providers::collect(root, &full, &mut app.clone())?;
     }
     let runner = api::admit(&plan, &app).map_err(listed)?;
-    if runner == api::Runner::Script {
-        app.module = super::linux::compile_script(&map, &plan, &[], !dev)?;
+    if exact_core_plan::has_app_sources(&plan) {
+        app.module = functions(&map, &plan, !dev)?;
     }
+    let modules = providers::collect(root, &plan, &mut app)?;
     let art = api::Art::collect(root, &plan).map_err(listed)?;
     let bytes = api::encode(&app, &plan, &art)?;
     let keeps = api::keeps(&app, &plan);
@@ -126,6 +189,7 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         runner,
         keeps,
         bytes,
+        modules: modules.map(|stage| (stage, plan)),
     })
 }
 
@@ -145,7 +209,7 @@ fn pack(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> {
         return Ok(path);
     }
     Err(format!(
-        "the installed program refused this app. {}",
+        "the program refused this app. {}",
         String::from_utf8_lossy(&output.stderr).trim()
     ))
 }
@@ -153,10 +217,25 @@ fn pack(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> {
 /// Write the package, and beside it the program under the app's name.
 fn stamp(package: &Package, host: &Path, dir: &Path) -> Result<PathBuf, String> {
     pack(package, host, dir)?;
-    let name = package.app.file_name();
-    let program = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(host, &program).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let program = dir.join(package.program());
+    if program != host {
+        fs::copy(host, &program).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
     Ok(program)
+}
+
+/// The longest that Windows can read a new program after its first run.
+const SCAN: Duration = Duration::from_secs(60);
+
+/// Move `from`, which the build alone uses. Windows' own services and virus scanners read a
+/// program after its first run. No move succeeds meanwhile, so try again while `wait` allows.
+fn settle(from: &Path, to: &Path, mut wait: impl FnMut() -> bool) -> io::Result<()> {
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied && wait() => (),
+            done => return done,
+        }
+    }
 }
 
 /// Move a finished build and its archive into place, unless the previous build is
@@ -186,19 +265,20 @@ fn publish(
         let ours = |entry: &fs::DirEntry| {
             let name = entry.file_name();
             let file = entry.file_type().is_ok_and(|kind| kind.is_file());
-            file && (name == PACKAGE || name == program)
+            let known = name == PACKAGE || name == program;
+            file && (known || is_library(name.as_encoded_bytes()))
         };
         let entries: Result<Vec<_>, _> = fs::read_dir(dest).and_then(|all| all.collect());
         let entries = entries.map_err(|e| format!("{}: {e}", dest.display()))?;
         let package = || fs::read(dest.join(PACKAGE)).is_ok_and(|bytes| api::is_package(&bytes));
         let other = entries.iter().find(|e| !ours(e));
         // A program or a package without the other beside it is somebody else's.
-        let whole = entries.len() == 2 && package();
+        let whole = package() && entries.iter().any(|e| e.file_name() == program);
         let other = other.or(entries.first().filter(|_| !whole));
         if let Some(other) = other {
             return Err(foreign(&other.path()));
         }
-        let busy = |e: std::io::Error| {
+        let busy = |e: io::Error| {
             format!(
                 "{} is in use. Close {program} and build again. ({e})",
                 dest.display()
@@ -218,12 +298,17 @@ fn publish(
         fs::rename(dest, aside.path().join("app")).map_err(busy)?;
         old = Some(aside);
     }
-    let moved = fs::rename(built, dest).map_err(|e| (e, dest));
+    let end = Instant::now() + SCAN;
+    let mut wait = || {
+        std::thread::sleep(Duration::from_millis(50));
+        Instant::now() < end
+    };
+    let moved = settle(built, dest, &mut wait).map_err(|e| (e, dest));
     let moved = moved.and_then(|()| {
         let Some((made, at)) = archive else {
             return Ok(());
         };
-        fs::rename(made, at).map_err(|e| {
+        settle(made, at, &mut wait).map_err(|e| {
             let _ = fs::rename(dest, built);
             (e, at)
         })
@@ -235,8 +320,16 @@ fn publish(
     })
 }
 
-/// Whether `bytes` is a zip file of one build: `folder` with the package and the program that
-/// has the folder's name.
+/// Whether `file` is the library of a module, which lies beside the program.
+fn is_library(file: &[u8]) -> bool {
+    let name = file.strip_prefix(desktop::PREFIX.as_bytes());
+    let name = name.and_then(|name| name.strip_suffix(b".dll"));
+    let word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    name.is_some_and(|name| !name.is_empty() && name.iter().all(word))
+}
+
+/// Whether `bytes` is a zip file of one build: `folder` with the package, the program that has
+/// the folder's name and the libraries of its modules.
 fn is_archive(bytes: &[u8], folder: &str) -> bool {
     let number = |at: usize, size: usize| {
         let field = bytes.get(at..at + size)?;
@@ -259,10 +352,11 @@ fn is_archive(bytes: &[u8], folder: &str) -> bool {
         Some(entries)
     };
     let mut files = list().unwrap_or_default();
-    files.retain(|(_, file)| !file.is_empty());
+    let one = files.windows(2).all(|pair| pair[0].0 == pair[1].0);
+    files.retain(|(_, file)| !file.is_empty() && !is_library(file));
     files.sort_by_key(|(_, file)| *file != PACKAGE.as_bytes());
-    matches!(files[..], [(home, package), (beside, program)]
-        if home == beside && named(home, folder) && package == PACKAGE.as_bytes()
+    matches!(files[..], [(home, package), (_, program)]
+        if one && named(home, folder) && package == PACKAGE.as_bytes()
             && program.strip_suffix(b".exe") == Some(home))
 }
 
@@ -328,20 +422,24 @@ pub(super) fn build(request: &Request) -> Outcome {
 fn build_inner(request: &Request) -> Result<Outcome, String> {
     let release = request.flag("release");
     let package = compile(&request.cwd, false)?;
+    let (mode, runner) = match package.modules {
+        Some(_) => ("local-cargo", providers::PROGRAM.into()),
+        None => ("local-stamp", package.runner.program()),
+    };
     let mut result = json!({
         "target": "windows",
         "release": release,
         "profile": "direct",
-        "build_mode": "local-stamp",
+        "build_mode": mode,
         "signed": false,
         "permits_native_code_ota": false,
         "privacy_manifest": null,
         "symbol_archive": null,
-        "host": {"runner": package.runner.program(), "protocol": api::protocol(package.runner)},
+        "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
-    let host = platform().and_then(|()| probe(package.runner, release));
+    let tool = platform().and_then(|()| package.tool(release));
     if request.flag("plan") {
-        let blocker = host.err();
+        let blocker = tool.err();
         result["state"] = json!(blocker.as_ref().map_or("prepared", |_| "blocked"));
         result["blockers"] = json!(blocker.as_slice());
         let text = match blocker {
@@ -350,7 +448,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         };
         return Ok(Outcome::new(result, text));
     }
-    let host = host?;
+    let tool = tool?;
     let name = package.app.file_name();
     let output = request.cwd.join(
         request
@@ -362,6 +460,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         .map_err(|e| format!("{}: {e}", output.display()))?;
     let built = staged.path().join(&name);
     fs::create_dir(&built).map_err(|e| e.to_string())?;
+    let host = package.host(&request.cwd, tool, release, &built)?;
     let program = stamp(&package, &host, &built)?;
     let program = program.file_name().unwrap().to_owned();
     let bundle = output.join(&name);
@@ -382,10 +481,19 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
 
 /// The installed program and the package it shows. `dir` holds the package.
 struct Product {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     host: PathBuf,
     package: PathBuf,
     keeps: bool,
+}
+
+impl Product {
+    /// A program compiled for the app lies beside its package, which identifies its providers.
+    fn program(&self) -> &Path {
+        self.host
+            .strip_prefix(self.dir.path())
+            .unwrap_or(&self.host)
+    }
 }
 
 impl stage::Product for Product {
@@ -398,6 +506,11 @@ impl stage::Product for Product {
     /// The old process must let go of the app's folder first.
     fn overlaps(&self) -> bool {
         !self.keeps
+    }
+
+    fn same(&self, next: &Self) -> bool {
+        let bytes = |product: &Self| fs::read(&product.package).ok();
+        self.program() == next.program() && bytes(self).is_some_and(|own| Some(own) == bytes(next))
     }
 }
 
@@ -428,11 +541,12 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
     let root = &request.cwd;
     let compile = || {
         let package = compile(root, true)?;
-        let host = probe(package.runner, false)?;
+        let tool = package.tool(false)?;
         let output = root.join("target/exact-windows/dev");
         let dir = fs::create_dir_all(&output)
             .and_then(|()| tempfile::Builder::new().prefix("app-").tempdir_in(&output))
             .map_err(|e| format!("{}: {e}", output.display()))?;
+        let host = package.host(root, tool, false, dir.path())?;
         Ok::<_, String>((package, host, dir))
     };
     if request.flag("once") {
@@ -445,7 +559,7 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
         let (built, host, dir) = compile()?;
         let package = pack(&built, &host, dir.path())?;
         Ok(Product {
-            _dir: dir,
+            dir,
             host,
             package,
             keeps: built.keeps,
@@ -486,6 +600,27 @@ mod tests {
     }
 
     #[test]
+    fn seeded_equal_packages_keep_the_window() {
+        let built = |host: &str, text: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let package = dir.path().join(PACKAGE);
+            fs::write(&package, text).unwrap();
+            Product {
+                host: dir.path().join(host),
+                dir,
+                package,
+                keeps: true,
+            }
+        };
+        use stage::Product as _;
+        let shown = built("plain", "one");
+        assert!(shown.same(&built("plain", "one")));
+        assert!(!shown.same(&built("plain", "two")));
+        assert!(!shown.same(&built("standard", "one")));
+        assert!(!shown.same(&built("/installed/plain", "one")));
+    }
+
+    #[test]
     fn seeded_a_build_replaces_only_a_folder_it_made() {
         let root = tempfile::tempdir().unwrap();
         let dest = folder(root.path(), "Notes", "old");
@@ -493,6 +628,13 @@ mod tests {
         publish(&next, &dest, "Notes.exe", None).unwrap();
         assert_eq!(program(&dest), "new");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+
+        // The library of a module that the next build no longer has.
+        let library = "exact_module_meter.dll";
+        fs::write(dest.join(library), "").unwrap();
+        let next = folder(root.path(), "next", "new");
+        publish(&next, &dest, "Notes.exe", None).unwrap();
+        assert!(!dest.join(library).exists());
 
         // A running program refuses to be written, as one held this way does.
         #[cfg(windows)]
@@ -509,6 +651,18 @@ mod tests {
             assert!(error.contains("Close Notes.exe"), "{error}");
             assert_eq!(program(&dest), "new");
             drop(held);
+
+            // A service of Windows reads the new program for a moment.
+            let next = folder(root.path(), "scanned", "newer");
+            let read = fs::File::options()
+                .read(true)
+                .share_mode(shared)
+                .open(next.join("Notes.exe"));
+            let mut scan = Some(read.unwrap());
+            let dest = root.path().join("Scanned");
+            settle(&next, &dest, || scan.take().is_some()).unwrap();
+            assert!(scan.is_none());
+            assert_eq!(program(&dest), "newer");
         }
 
         fs::write(dest.join("letter.txt"), "mine").unwrap();
@@ -602,6 +756,11 @@ mod tests {
         assert!(holds_app(&["Été/app.exact", "Été/Été.exe"]));
         assert!(!holds_app(&["Mail/app.exact", "Mail/Mail.exe"]));
         assert!(!holds_app(&["Été/app.exact", "Été/Étés.exe"]));
+        let with = |library| ["Été/app.exact", library, "Été/Été.exe"];
+        assert!(holds_app(&with("Été/exact_module_meter.dll")));
+        assert!(!holds_app(&with("Mail/exact_module_meter.dll")));
+        assert!(!holds_app(&with("Été/meter.dll")));
+        assert!(!holds_app(&with("Été/exact_module_meter/other.dll")));
         // `é` in code page 437, `メモ` in 932, and a quotation mark that became an apostrophe.
         assert!(named(b"Caf\x82", "Café") && named(b"\x83\x81\x83\x82", "メモ"));
         assert!(named(b"Bob's", "Bob’s") && !named(b"Rob's", "Bob’s"));

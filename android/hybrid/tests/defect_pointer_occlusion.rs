@@ -763,6 +763,10 @@ fn sheet_after_press(
     } else {
         format!("  action expire:\n    {command}\n  task expiry mount:\n    after(100, expire)\n")
     };
+    let show = match top.contains("popover=") {
+        true => "show-popover",
+        false => "show-modal",
+    };
     let mut app = App::open(&format!(
         r#"component App:
   state x = 0
@@ -792,16 +796,14 @@ fn sheet_after_press(
         text "Open"
       text `Offset ${{x}}` testId="offset"
       text `Moves ${{moves}}, ends ${{ends}}` testId="counts"
-      column inert=true:
-        dialog id="other" closedby="any" testId="other":
-          text "Unavailable"
-      column inert=blocked:
-        dialog id="dynamic" closedby="any" testId="dynamic":
-          text "Dynamic"
+      dialog id="other" inert=true closedby="any" testId="other":
+        text "Unavailable"
+      dialog id="dynamic" inert=blocked closedby="any" testId="dynamic":
+        text "Dynamic"
       button appearance="none" pan=move testId="behind":
         text "Behind"
       dialog id="lower" closedby="any" testId="lower":
-        button commandfor="top" command="show-modal" testId="next":
+        button commandfor="top" command="{show}" testId="next":
           text "Open next"
       text `Notices ${{notices}}` testId="notices"
       dialog id="top" {top} testId="top":
@@ -1048,6 +1050,7 @@ fn sheet_pan_respects_the_close_request_decision_before_and_during_flight() {
         (r#"closedby="none""#, false, 1),
         (r#"closedby="any" cancel=refuse"#, false, 2),
         (r#"closedby="any" cancel=notify"#, true, 2),
+        (r#"popover="manual""#, false, 1),
     ] {
         for phase in ["pending", "projected", "in flight", "shown"] {
             let mut app = sheet_contact("", "pancancel=abort", attrs, "");

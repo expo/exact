@@ -16,6 +16,7 @@ impl Lowerer<'_> {
         has_account_partition: bool,
     ) -> Result<(), LowerError> {
         for (i, r) in root.resources.iter().enumerate() {
+            self.read_visible_keys(r, &self.types.components[0].resources[i])?;
             if r.keep {
                 let declared = self.b.plan().fetch_named(&r.source).is_some();
                 if !(r.source == "exactSurface" || declared) || r.transient {
@@ -39,7 +40,7 @@ impl Lowerer<'_> {
                     });
                 }
                 let list = self.expr_code(&each.list, scope, 0)?;
-                let item = match contract_types::infer(&each.list, scope, &self.types.shapes) {
+                let item = match scope.probe(&each.list, &self.types.shapes) {
                     Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
                     _ => Ty::Unknown,
                 };
@@ -80,7 +81,11 @@ impl Lowerer<'_> {
             for (ai, a) in r.args.iter().enumerate() {
                 let mut asm = exact_plan::asm::Asm::new();
                 let mut locals = 0u16;
-                let have = crate::expr::compile(self, &mut asm, a, &inner, &mut locals)?;
+                let value = match a {
+                    Expr::NamedArg(_, value, _) if r.source == "exactGeometry" => value,
+                    _ => a,
+                };
+                let have = crate::expr::compile(self, &mut asm, value, &inner, &mut locals)?;
                 if let Some(want) = declared_params.as_ref().and_then(|ps| ps.get(ai)) {
                     crate::tagged_enums::coerce_id(&mut asm, &have, want);
                 }
@@ -92,9 +97,17 @@ impl Lowerer<'_> {
             if let Some(gate) = &r.gate {
                 let gate_scope = if r.pages.is_some() { scope } else { &inner };
                 let code = self.expr_code(gate, gate_scope, 0)?;
+                // @ref LLP 1161.002 D2 — a closed gate drops an answer, so the next question never
+                // reads it. A host's own reading, such as the time, stays, and so does each
+                // element's answer of a list. Pages reset by themselves.
+                let stays = r.each.is_some()
+                    || r.pages.is_some()
+                    || exact_plan::runner_owned_source(&r.source)
+                    || exact_plan::host_owned_source(&r.source);
                 // @ref LLP 1191 S4b — and what mounts its owning instance.
                 let shown = owned.iter().find(|o| o.name == r.name);
                 match shown.and_then(|o| o.shown.as_ref()) {
+                    _ if !stays => self.b.set_resource_mount(self.resources[i], code, code),
                     Some(mounts) => {
                         let mounts = self.expr_code(mounts, gate_scope, 0)?;
                         self.b.set_resource_mount(self.resources[i], code, mounts);
@@ -135,12 +148,15 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         let refuse = |id, why: String| LowerError {
             id,
-            message: format!("`{}` cannot say `keep`: {why}", r.name),
+            message: format!(
+                "`{}` cannot say `keep`: {why}",
+                r.name.split('#').next().unwrap()
+            ),
             span: r.span,
         };
         if let Some(secret) = self.source_secrets.get(&r.source) {
             if !has_account_partition {
-                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying (LLP 1172.009 step 3). Remove `keep`")));
+                return Err(refuse("lower-resource-keep-secret", format!("its request names the secret `{secret}`. This slice keeps only answers any launch of this app may see; an answer fetched with a secret needs account keying. Remove `keep`")));
             }
         }
         if let Some(fetch) = self.b.plan().fetch_named(&r.source) {
@@ -162,7 +178,7 @@ impl Lowerer<'_> {
                 return Err(refuse(
                     "lower-resource-keep-method",
                     format!(
-                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`, LLP 1240.002 D4). Remove `keep`",
+                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`",
                         r.source
                     ),
                 ));
@@ -226,7 +242,7 @@ impl Lowerer<'_> {
 /// The functions a kept request's inputs may call: each a pure function of its arguments, so
 /// what it gives at boot is what the settlement gives. The clock, geometry and structure reads,
 /// locale formats, shared files and the router's moves are not on it.
-const PURE: [&str; 43] = [
+const PURE: [&str; 58] = [
     "length",
     "isEmpty",
     "toString",
@@ -260,16 +276,31 @@ const PURE: [&str; 43] = [
     "ceil",
     "round",
     "calendarDiff",
+    "calendarAdd",
+    "utcOffsetAt",
+    "timestampAt",
     "toFixed",
     "formatDecimal",
     "sin",
     "cos",
+    "sqrt",
+    "cbrt",
+    "atan2",
+    "exp",
+    "log",
+    "pow",
     "sum",
     "sortBy",
     "toUpperCase",
     "range",
     "flat",
     "fragment",
+    "firstGraphemes",
+    "canonicalLocale",
+    "normalize",
+    "foldAccents",
+    "graphemes",
+    "isIdeographic",
 ];
 
 /// The allow list over what a kept request reads: anything not on it is refused by name.
@@ -348,11 +379,7 @@ impl LaunchWalk<'_> {
                 self.within(std::slice::from_ref(name), body)
             }
             Expr::Call(name, args, _) => {
-                if PURE.contains(&name.as_str())
-                    || contract_types::records::is_record_call(name.as_str(), self.shapes)
-                {
-                    args.iter().try_for_each(|e| self.expr(e))
-                } else if let Some((decl, body)) = self.fns.get(name.as_str()).copied() {
+                if let Some((decl, body)) = self.fns.get(name.as_str()).copied() {
                     if self.fn_depth >= 8 {
                         return Err(format!(
                             "its request calls `{name}()` past the pure helper expansion limit"
@@ -364,6 +391,10 @@ impl LaunchWalk<'_> {
                     let walked = self.within(&params, body);
                     self.fn_depth -= 1;
                     walked
+                } else if PURE.contains(&name.as_str())
+                    || contract_types::records::is_record_call(name, self.shapes)
+                {
+                    args.iter().try_for_each(|e| self.expr(e))
                 } else {
                     Err(format!("its request reads `{name}()`, which is not a pure function of literals and the router"))
                 }

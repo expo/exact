@@ -35,7 +35,13 @@ struct ExactSceneTarget {
   var node: UInt32
   var generation: UInt32
 }
-struct NativeTarget { var target: ExactSceneTarget }
+final class Authority {
+  func same(as other: Authority) -> Bool { self === other }
+}
+struct NativeTarget {
+  var target: ExactSceneTarget
+  let authority: Authority
+}
 struct ExactScenePaint {
   var background_light: UInt32 = 0
   var background_dark: UInt32 = 0
@@ -91,6 +97,7 @@ final class Snapshot {
   var raw: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
   var dialogText: NSString = ""
   var header = ExactSceneHeader()
+  var authority: Authority? = Authority()
   var all: [UInt32] = [1, 2, 3, 4]
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
@@ -99,6 +106,8 @@ final class Snapshot {
   var names: [UInt32: String] = [:]
   var texts: [UInt32: String] = [:]
   var inertNodes: Set<UInt32> = []
+  var paint: [UInt32: ExactScenePaint] = [:]
+  func parent(_: UInt32) -> Int64 { -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func name(_ id: UInt32) -> String { names[id] ?? "" }
@@ -107,7 +116,8 @@ final class Snapshot {
   func nativeTarget(_ id: UInt32) -> NativeTarget? {
     nodes[id].map {
       NativeTarget(
-        target: ExactSceneTarget(revision: header.revision, node: id, generation: $0.generation))
+        target: ExactSceneTarget(revision: header.revision, node: id, generation: $0.generation),
+        authority: authority!)
     }
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
@@ -115,7 +125,7 @@ final class Snapshot {
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
-    case .paint: return nil
+    case .paint: return paint[id] as? T
     }
   }
 }
@@ -132,6 +142,8 @@ final class SessionView: UIView {
   func flushReports(finishedOnly: Bool) { fill?() }
   var refusals: [String] = []
   var events: [(UInt32, SceneNativeEvent)] = []
+  var closes: [ExactSceneTarget] = []
+  var allowRetired = false
   lazy var dialogues = DialogHost(self)
   func worked(_ kind: String, _ id: UInt32) {}
   func refuse(_ msg: String) { refusals.append(msg) }
@@ -139,13 +151,17 @@ final class SessionView: UIView {
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
   ) -> Bool {
+    if kind == .close { closes.append(input.target) }
     events.append((input.target.node, kind))
     return true
   }
 }
 
 extension DialogHost {
-  func allowsRetiredAlertHandler() -> Bool { false }
+  func installDefault(
+    _ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController
+  ) {}
+  func allowsRetiredAlertHandler() -> Bool { host?.allowRetired == true }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
   func auditDialogFocus(_ phase: String, _ labels: [String]) {
@@ -158,6 +174,12 @@ final class TransitioningOwner: UIViewController {
   override var isBeingPresented: Bool { fakeMoving }
 }
 
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
+@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {
+  guard let content = host.dialogues.sheetContent(id), let root = host.views[id] else { return }
+  applyFitSheetGround(content, root.frame, root.layer, traits: root.traitCollection)
+}
+
 @main
 @MainActor
 struct DialogsMain {
@@ -168,7 +190,7 @@ struct DialogsMain {
     }
   }
 
-  static func checkSheet() {
+  static func makeSheet() -> SessionView {
     let host = SessionView(frame: .zero)
     let s = host.snapshot!
     s.all = [1]
@@ -177,6 +199,12 @@ struct DialogsMain {
     s.dialogs[1] = ExactSceneDialog(node: 1, kind: 1, commanded: 1, closedby: 1)
     s.dialogText = "Sheet title"
     host.dialogues.refresh(replaced: [])
+    return host
+  }
+
+  static func checkSheet() {
+    let host = makeSheet()
+    let s = host.snapshot!
     guard let sheet = host.dialogues.controllers[1]?.sheetPresentationController else {
       check(false, "expected a sheet controller")
       return
@@ -211,8 +239,129 @@ struct DialogsMain {
     check(host.refusals.isEmpty, "sheet configuration refused")
   }
 
-  static func main() {
-    checkSheet()
+  /// A sheet can be larger than its dialog. The dialog's surface continues through it.
+  static func checkSheetGround() {
+    let host = makeSheet()
+    let content = host.dialogues.sheetContent(1)!
+    let root = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 180))
+    host.views[1] = root
+    content.bounds.size = CGSize(width: 300, height: 400)
+    func ground(_ style: UIUserInterfaceStyle, _ message: String, is expected: UIColor) {
+      host.dialogues.refresh(replaced: [])
+      let traits = UITraitCollection(userInterfaceStyle: style)
+      check(
+        content.backgroundColor?.resolvedColor(with: traits)
+          == expected.resolvedColor(with: traits),
+        "\(message): \(String(describing: content.backgroundColor))")
+    }
+    root.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .blue : .red }
+    ground(.light, "the light surface", is: .red)
+    ground(.dark, "the dark surface", is: .blue)
+    root.overrideUserInterfaceStyle = .dark
+    ground(.light, "the dialog's own color scheme", is: .blue)
+    root.overrideUserInterfaceStyle = .unspecified
+    root.backgroundColor = .green
+    ground(.light, "a changed surface", is: .green)
+    let others: [(String, () -> Void, () -> Void)] = [
+      ("rounded", { root.layer.cornerRadius = 12 }, { root.layer.cornerRadius = 0 }),
+      ("faded", { root.alpha = 0.5 }, { root.alpha = 1 }),
+      ("inset", { root.frame.origin.x = 20 }, { root.frame.origin.x = 0 }),
+      (
+        "translucent", { root.backgroundColor = .red.withAlphaComponent(0.5) },
+        { root.backgroundColor = .green }
+      ),
+    ]
+    for (name, change, restore) in others {
+      change()
+      ground(.light, "a \(name) dialog keeps the system sheet", is: .systemBackground)
+      restore()
+      ground(.light, "after a \(name) dialog", is: .green)
+    }
+    content.bounds.size.width = 390
+    host.dialogues.controllers[1]!.viewDidLayoutSubviews()
+    check(content.backgroundColor == .systemBackground, "a wider sheet than its dialog")
+  }
+
+  static func wait(until ready: () -> Bool) {
+    let deadline = Date().addingTimeInterval(5)
+    while !ready() && Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: deadline)
+    }
+  }
+
+  static func checkBannerFocus() {
+    let host = makeSheet()
+    let scene = host.snapshot!
+    scene.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 0)
+    scene.nodes[2] = scene.nodes[1]
+    scene.nodes[2]?.node = 2
+    scene.paint[2] = ExactScenePaint(background_light: 255)
+    scene.all.append(2)
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let owner = UIViewController()
+    owner.view = host
+    window.rootViewController = owner
+    window.isHidden = false
+    defer { window.isHidden = true }
+    host.dialogues.refresh(replaced: [])
+    host.dialogues.show(2, animated: false)
+    check(host.dialogues.banners(over: nil) == [2], "missing banner")
+    check(host.trace.isEmpty, "opening a banner moved VoiceOver")
+    check(host.dialogues.exposesLiveText(2), "a visible banner could not announce its text")
+    host.dialogues.close(2)
+    check(host.trace.isEmpty, "closing a banner moved VoiceOver")
+    host.dialogues.returnFocus(nil)
+    check(host.trace == [["close"]], "missed the request to return focus")
+    host.dialogues.show(2, animated: false)
+    host.dialogues.show(1, animated: false)
+    check(host.dialogues.coversAccessibility(of: owner), "the sheet did not cover the page")
+    check(!host.dialogues.exposesLiveText(2), "a covered banner could announce its text")
+  }
+
+  static func checkCloseTargets() {
+    enum Change: CaseIterable { case revision, removed, replaced, construction }
+    for retire in [false, true] {
+      for change in Change.allCases {
+        let host = makeSheet()
+        let s = host.snapshot!
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        let owner = UIViewController()
+        owner.view = host
+        window.rootViewController = owner
+        window.isHidden = false
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+        host.dialogues.show(1, animated: false)
+        check(
+          host.dialogues.presentedChain() == [1],
+          "sheet did not open for \(change), retirement \(retire)")
+        s.header.revision += 1
+        switch change {
+        case .revision: break
+        case .removed: s.nodes[1] = nil
+        case .replaced: s.nodes[1]!.generation += 1
+        case .construction: s.authority = Authority()
+        }
+        if retire {
+          s.all = []
+          host.dialogues.refresh(replaced: [], animated: false)
+        } else {
+          UIView.performWithoutAnimation { host.dialogues.close(1) }
+        }
+        if change == .construction || (retire && change != .revision) {
+          check(host.closes.isEmpty, "invalid Close after \(change), retirement \(retire)")
+        } else {
+          let revision: UInt64 = change == .revision ? 2 : 1
+          check(
+            host.closes.count == 1 && host.closes.first?.generation == 1
+              && host.closes.first?.revision == revision,
+            "wrong Close target after \(change), retirement \(retire)")
+        }
+      }
+    }
+  }
+
+  static func checkAlert(replaceAuthority: Bool) {
     let owner = TransitioningOwner()
     owner.view.backgroundColor = .systemBackground
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -252,7 +401,7 @@ struct DialogsMain {
       "should not present while owner is mid-transition")
     // Transition ends -> scheduled retry presents dialog 1 automatically.
     owner.fakeMoving = false
-    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    wait { host.dialogues.controllers[1]?.presentingViewController != nil }
     guard let alert = host.dialogues.controllers[1] as? UIAlertController,
       alert.presentingViewController != nil
     else {
@@ -271,6 +420,26 @@ struct DialogsMain {
       host.dialogues.controllers[1] === alert,
       "open alert controller must stay intact on disabled toggle")
     check(alert.actions[1].isEnabled == true, "Save action.isEnabled must update to true in place")
+    check(
+      host.dialogues.replacing.isEmpty && host.dialogues.waiting.isEmpty,
+      "an enabled action must not show the alert again")
+
+    s.header.revision += 2
+    host.dialogues.refresh(replaced: [])
+    var tapped: ExactSceneTarget?
+    host.dialogues.handlers[4]? { target, _ in
+      tapped = target.target
+      return true
+    }
+    check(
+      tapped?.node == 4 && tapped?.generation == 1 && tapped?.revision == s.header.revision,
+      "a retained alert action must use the current presentation")
+    s.nodes[4]!.generation += 1
+    host.dialogues.handlers[4]? { _, _ in
+      check(false, "a retained alert action reached a replacement button")
+      return true
+    }
+    s.nodes[4]!.generation -= 1
 
     // Toggle back to disabled -> updates to false in place without refusing.
     s.nodes[4]!.flags = SceneFlag.disabled
@@ -279,15 +448,76 @@ struct DialogsMain {
       host.refusals.isEmpty, "re-disabling action on open alert MUST NOT refuse: \(host.refusals)")
     check(alert.actions[1].isEnabled == false, "Save action.isEnabled must update back to false")
 
-    // 3. Structural change (renaming action title) on open alert MUST still refuse.
+    // 3. UIKit cannot rename an action, so the host shows the alert again. A presentation goes first,
+    // and without an app UIKit never ends this one. `alerts.rs` checks the new alert in an app.
     s.names[4] = "Commit"
     host.dialogues.refresh(replaced: [])
     check(
-      host.refusals.last?.contains("open alert action list changed") == true,
-      "structural action title change on open alert MUST still refuse; got \(host.refusals)"
-    )
+      host.refusals.isEmpty && host.dialogues.waiting == [1]
+        && host.dialogues.controllers[1] === alert,
+      "a renamed action must wait for the presentation: \(host.refusals)")
 
-    _ = window
+    host.dialogues.close(1, timing: .afterPostedTurn)
+    s.header.revision += 3
+    if replaceAuthority { s.authority = Authority() }
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    wait { drained }
+    check(drained, "the posted turn did not run")
+    if replaceAuthority {
+      check(host.closes.isEmpty, "a Close crossed into another construction")
+      let retired = host.dialogues.handlers[4]!
+      host.dialogues.dispose()
+      host.allowRetired = true
+      retired { _, _ in
+        check(false, "a retired action crossed into another construction")
+        return true
+      }
+    } else {
+      check(
+        host.closes.count == 1 && host.closes.first?.node == 1
+          && host.closes.first?.generation == 1 && host.closes.first?.revision == s.header.revision,
+        "a deferred close must use the presentation at delivery")
+    }
+    window.isHidden = true
+  }
+
+  /// UIKit has dismissed the alert for an update, and the host leaves before it can show it again.
+  static func checkAbandonedUpdate() {
+    let owner = UIViewController()
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.rootViewController = owner
+    window.isHidden = false
+    let host = SessionView(frame: owner.view.bounds)
+    owner.view.addSubview(host)
+    let s = host.snapshot!
+    s.dialogs[1] = ExactSceneDialog(node: 1, kind: 0, commanded: 1, closedby: 1)
+    s.nodes[1] = ExactSceneNode(
+      node: 1, generation: 1, kind: SceneKind.box.rawValue, flags: 0, width: 300, height: 180)
+    host.dialogues.refresh(replaced: [])
+    host.dialogues.show(1)
+    check(host.dialogues.presented[1] != nil, "the alert to update is missing")
+
+    host.dialogues.replacing = [1]
+    host.dialogues.controllers[1] = UIAlertController()
+    host.removeFromSuperview()
+    host.dialogues.show(1)
+    host.dialogues.reconcilePresented()
+    check(host.closes.count == 1, "an update that cannot show its alert again must close it")
+    host.dialogues.replacing = [1]
+    host.dialogues.dispose()
+    check(host.dialogues.replacing.isEmpty, "a disposed host kept an update")
+    window.isHidden = true
+  }
+
+  static func main() {
+    checkSheet()
+    checkSheetGround()
+    checkAlert(replaceAuthority: false)
+    checkAlert(replaceAuthority: true)
+    checkAbandonedUpdate()
+    checkBannerFocus()
+    checkCloseTargets()
     print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
     exit(0)
   }

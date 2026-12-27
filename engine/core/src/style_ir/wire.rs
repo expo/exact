@@ -70,6 +70,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
     Ok(match tag {
         1 => V::Length(i32_le(input)?),
         30 => V::ControllerMargin(i32_le(input)?),
+        40 => V::ReadableInset(i32_le(input)?),
         33 => V::ControllerPadding(i32_le(input)?, i32_le(input)?),
         2 => V::Percent(i32_le(input)?),
         3 => V::Auto,
@@ -88,7 +89,7 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         19 => V::ColorPair([u32_le(input)?, u32_le(input)?]),
         16 => V::Em(u32_le(input)?),
         17 => V::Points(u32_le(input)?),
-        20 => V::GridColumns(u32_le(input)?),
+        20 => V::GridTracks(u32_le(input)?),
         21 => V::Integer(u32_le(input)?),
         22 => V::Inset(InsetLength {
             edge: byte(input)?,
@@ -105,6 +106,9 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         35 => V::SafePadding(edges(input)?),
         36 => V::SafeAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
         37 => V::ControllerAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
+        38 if TEXT_LANGUAGE => V::Language(Language::new(bytes(input)?)),
+        #[cfg(exact_theme_modes)]
+        39 => V::ModeColor(short(input)?, bytes::<1>(input)? != [0]),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32_le(input)?,
             basis_points: i32_le(input)?,
@@ -175,6 +179,7 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
     match value {
         V::Length(x) => word(out, 1, x as u32),
         V::ControllerMargin(x) => word(out, 30, x as u32),
+        V::ReadableInset(x) => word(out, 40, x as u32),
         V::ControllerPadding(a, b) => pair(out, 33, a as u32, b as u32),
         V::Percent(x) => word(out, 2, x as u32),
         V::Auto => out.push(3),
@@ -200,7 +205,7 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&[22, inset.edge]);
             out.extend_from_slice(&inset.adjustment.to_le_bytes());
         }
-        V::GridColumns(id) => word(out, 20, id),
+        V::GridTracks(id) => word(out, 20, id),
         V::Integer(id) => word(out, 21, id),
         V::Factor(bits) => word(out, 13, bits),
         V::OverlayWidth(x) => word(out, 34, x),
@@ -227,6 +232,15 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         }
         V::Rem(bits) => word(out, 26, bits),
         V::GridPlacement([a, b]) => pair(out, 27, a, b),
+        V::Language(language) => {
+            out.push(38);
+            out.extend_from_slice(&language.bytes());
+        }
+        #[cfg(exact_theme_modes)]
+        V::ModeColor(token, role) => {
+            short_value(out, 39, token);
+            out.push(role.into());
+        }
     }
 }
 // The sorted inverse index follows the declarations. Each entry contains an
@@ -250,24 +264,6 @@ fn subscription(entry: &[u8]) -> Result<(Input, usize), CoreFault> {
         _ => return Err(MalformedStyle),
     };
     Ok((input, u32::from_le_bytes(bytes(&mut cursor)?) as usize))
-}
-fn indexed(index: &[u8], target: (Input, usize)) -> Result<bool, CoreFault> {
-    let (mut low, mut high) = (0, index.len() / 8);
-    while low < high {
-        let mid = low + (high - low) / 2;
-        match subscription(&index[mid * 8..])?.cmp(&target) {
-            core::cmp::Ordering::Less => low = mid + 1,
-            core::cmp::Ordering::Greater => high = mid,
-            core::cmp::Ordering::Equal => return Ok(true),
-        }
-    }
-    Ok(false)
-}
-fn read_selector(input: &mut &[u8]) -> Result<Selector, CoreFault> {
-    let n = short(input)?;
-    let mut r = take(input, usize::from(n))?;
-    let _ = take(&mut r, 8)?;
-    read_selector_body(&mut r)
 }
 impl StyleIr {
     pub fn encode(&self) -> Result<Vec<u8>, CoreFault> {
@@ -335,17 +331,7 @@ impl StyleIr {
         out[8..12].copy_from_slice(&len.to_le_bytes());
         Ok(out)
     }
-    pub(crate) fn validate(input: &[u8]) -> Result<(), CoreFault> {
-        Self::read::<false>(input).map(drop)
-    }
-
-    pub fn decode(input: &[u8]) -> Result<Self, CoreFault> {
-        Self::read::<true>(input)
-    }
-
-    // Plan preflight reads borrowed bytes without allocating. Decode keeps the
-    // rules so it can check each subscription as it arrives.
-    fn read<const DECODE: bool>(mut input: &[u8]) -> Result<Self, CoreFault> {
+    pub fn decode(mut input: &[u8]) -> Result<Self, CoreFault> {
         if take(&mut input, 4)? != b"SIR1" {
             return Err(MalformedStyle);
         }
@@ -356,14 +342,11 @@ impl StyleIr {
             return Err(MalformedStyle);
         }
         let mut rules = Vec::new();
-        if DECODE {
-            rules.try_reserve_exact(count)?;
-        }
-        let mut index = input;
+        rules.try_reserve_exact(count)?;
         let mut expected = 0usize;
         let mut previous = None;
         for _ in 0..count {
-            let rule = read_rule(&mut index)?;
+            let rule = read_rule(&mut input)?;
             let rank = (rule.specificity, rule.order);
             if previous.is_some_and(|p| p > rank) {
                 return Err(MalformedStyle);
@@ -372,41 +355,26 @@ impl StyleIr {
             expected = expected
                 .checked_add(rule.selector.inputs().count())
                 .ok_or(MalformedStyle)?;
-            if DECODE {
-                rules.push(rule);
-            }
+            rules.push(rule);
         }
-        if expected.checked_mul(8) != Some(index.len()) {
+        if expected.checked_mul(8) != Some(input.len()) {
             return Err(MalformedStyle);
         }
         let mut subscriptions = Vec::new();
-        if DECODE {
-            subscriptions.try_reserve_exact(expected)?;
-        }
+        subscriptions.try_reserve_exact(expected)?;
         let mut previous = None;
-        for entry in index.chunks_exact(8) {
+        for entry in input.chunks_exact(8) {
             let sub = subscription(entry)?;
             if previous.is_some_and(|p| p >= sub) || sub.1 >= count {
                 return Err(MalformedStyle);
             }
             previous = Some(sub);
-            if DECODE {
-                // Strict order excludes duplicates. With the exact count, membership
-                // in the named rule proves that no selector input is missing.
-                if !rules[sub.1].selector.inputs().any(|key| key == sub.0) {
-                    return Err(MalformedStyle);
-                }
-                subscriptions.push(sub);
+            // Strict order excludes duplicates. With the exact count, membership
+            // in the named rule proves that no selector input is missing.
+            if !rules[sub.1].selector.inputs().any(|key| key == sub.0) {
+                return Err(MalformedStyle);
             }
-        }
-        if !DECODE && expected != 0 {
-            for i in 0..count {
-                for key in read_selector(&mut input)?.inputs() {
-                    if !indexed(index, (key, i))? {
-                        return Err(MalformedStyle);
-                    }
-                }
-            }
+            subscriptions.push(sub);
         }
         Ok(Self {
             rules,
@@ -441,7 +409,7 @@ impl StyleIr {
 }
 
 #[test]
-fn style_preflight_and_decode_agree_on_each_changed_bit() {
+fn a_changed_bit_is_refused_or_reads_back_as_written() {
     let mut rule = StyleRule::initial_content_box();
     rule.selector.hover = true;
     rule.selector.attribute = Some((7, 3));
@@ -453,21 +421,18 @@ fn style_preflight_and_decode_agree_on_each_changed_bit() {
     second.order = 1;
     let ir = StyleIr::compile(&[rule, second]).unwrap();
     let mut bytes = ir.encode().unwrap();
-    assert_eq!(StyleIr::validate(&bytes), Ok(()));
     assert_eq!(StyleIr::decode(&bytes).unwrap(), ir);
     for bit in 0..8 * bytes.len() {
         bytes[bit / 8] ^= 1 << (bit % 8);
-        assert_eq!(
-            StyleIr::validate(&bytes),
-            StyleIr::decode(&bytes).map(drop),
-            "bit {bit}"
-        );
+        if let Ok(ir) = StyleIr::decode(&bytes) {
+            assert_eq!(ir.encode().unwrap(), bytes, "bit {bit}");
+        }
         bytes[bit / 8] ^= 1 << (bit % 8);
     }
 }
 
 #[test]
-fn linked_lengths_round_trip_only_on_sizes_positions_and_padding_with_a_finite_term() {
+fn linked_lengths_round_trip_only_where_a_calculation_applies_with_a_finite_term() {
     let size = |id, px: f64| StyleValue::MathPx(id, px.to_le_bytes());
     let value = size(7, -17.375);
     let mut encoded = Vec::new();
@@ -478,13 +443,14 @@ fn linked_lengths_round_trip_only_on_sizes_positions_and_padding_with_a_finite_t
     let offsets = P::TOP.0..=P::LEFT.0;
     let limits = P::MIN_WIDTH.0..=P::MAX_HEIGHT.0;
     let padding = P::PAD_TOP.0..=P::PAD_LEFT.0;
-    for property in [P::HEIGHT, P::WIDTH, P::FONT_SIZE]
+    let margins = P::MARGIN_TOP.0..=P::MARGIN_LEFT.0;
+    for property in [P::HEIGHT, P::WIDTH, P::FONT_SIZE, P::FLEX_BASIS]
         .into_iter()
-        .chain(offsets.chain(limits).chain(padding).map(P))
+        .chain(offsets.chain(limits).chain(padding).chain(margins).map(P))
     {
         assert!(property.accepts(value));
     }
-    assert!(!StylePropId::MARGIN_TOP.accepts(value));
+    assert!(!StylePropId::ROW_GAP.accepts(value));
     assert!(!StylePropId::WIDTH.accepts(size(0, 1.)));
     assert!(!StylePropId::WIDTH.accepts(size(1, f64::INFINITY)));
     assert!(core::mem::size_of::<StyleValue>() <= 12);
@@ -504,4 +470,23 @@ fn controller_padding_requires_two_distances_and_a_side() {
     }
     assert!(!StylePropId::PAD_TOP.accepts(value));
     assert!(!StylePropId::MARGIN_LEFT.accepts(value));
+}
+
+#[test]
+fn a_readable_inset_is_a_distance_at_the_start_or_the_end() {
+    let value = StyleValue::ReadableInset(1024);
+    let mut encoded = Vec::new();
+    write_value(&mut encoded, value);
+    assert_eq!(read_value(encoded[0], &mut &encoded[1..]), Ok(value));
+    assert!(read_value(encoded[0], &mut &encoded[1..4]).is_err());
+    for side in [
+        StylePropId::PAD_LEFT,
+        StylePropId::PAD_RIGHT,
+        StylePropId::MARGIN_LEFT,
+        StylePropId::MARGIN_RIGHT,
+    ] {
+        assert!(side.accepts(value));
+        assert!(!side.accepts(StyleValue::ReadableInset(-1)));
+    }
+    assert!(!StylePropId::PAD_TOP.accepts(value));
 }

@@ -443,6 +443,21 @@ fn a_numeric_slot_takes_the_units_its_row_accepts() {
 }
 
 #[test]
+fn a_scale_template_takes_numbers_and_percentages() {
+    let scale = |value: &str| {
+        fixture(&format!(
+            "component App:\n  state x = 50\n  action grow:\n    x = 100\n  view:\n    column:\n      button \"Grow\" press=grow\n      box scale=`{value}`\n"
+        ))
+    };
+    for value in ["${x} 1", "1 ${x}%", "${x}%"] {
+        let (_temp, request) = scale(value);
+        crate::prepare(&request).unwrap_or_else(|e| panic!("{value}: {e:?}"));
+    }
+    let (_temp, request) = scale("1 1 ${x}");
+    refused(&request, "scale needs numeric slots in a fixed template");
+}
+
+#[test]
 fn calculated_lengths_require_whole_number_slots() {
     for (value, divisors) in [
         ("calc(${size} * 1px)", 0),
@@ -799,7 +814,8 @@ if (actual !== "{name} 1 Pick 0 Pick Second fill") throw Error(actual);
                 .count()
         };
         assert_eq!(count("script"), live);
-        assert_eq!(count("build"), 3 - live);
+        // The app data chooses the arm after lowering, so the first fill is still in the plan.
+        assert_eq!(count("build"), usize::from(baked));
     }
 }
 
@@ -814,7 +830,7 @@ fn each_route_counts_only_the_component_calls_left_after_baking() {
     for (url, handlers) in [("/", 0), ("/other", 2)] {
         let mut selected = plan.selection();
         selected.facts.route_arms =
-            Some(crate::regions::selection(&plan, &plan.boot(url).unwrap()));
+            Some(crate::regions::selection(&plan, &plan.boot(url).unwrap())).into();
         assert_eq!(crate::regions::handler_count(&selected), handlers, "{url}");
     }
 }

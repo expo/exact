@@ -1,12 +1,14 @@
 //! Anonymous request documents through CoreEngine (LLP 1153.004).
 //! Prepare once alongside the static publication. A `None` answer leaves the
 //! request with the static host, including guards that need browser state.
-use crate::{census::Census, output, plan::Plan, projection, route_documents, snapshot};
+use crate::{census::Census, native_route, output, plan::Plan, projection, route_documents};
+use crate::{control_emission::pick, snapshot};
 use exact_core_engine::{style_snapshot::RequestPlan, Capability, CoreEngine};
 use exact_core_route::{RouteTables, Routes};
 use exact_diag::Diagnostic;
 use exact_engine_api::{Calls, Engine, Reply, Verdict, Work};
 use exact_plan::{RenderPolicy, Value};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::path::Path;
@@ -16,6 +18,9 @@ use std::time::Instant;
 #[path = "request_fetch.rs"]
 mod transport;
 use transport::Budget;
+#[path = "request_document.rs"]
+mod interactive;
+use interactive::{Answers, Recipe, Shell};
 pub use transport::{Get, Limits, Upstream};
 
 #[derive(Debug)]
@@ -25,6 +30,9 @@ pub struct Answer {
     pub html: String,
     /// For server diagnostics only. Never include this in the response body.
     pub refusal: Option<String>,
+    /// The resources that the browser fetches: their answer is too long for the document, or their
+    /// request needs a value that only the browser has.
+    pub left_out: BTreeSet<String>,
 }
 
 impl Answer {
@@ -43,6 +51,7 @@ impl Answer {
             html,
             location: None,
             refusal: None,
+            left_out: BTreeSet::new(),
         }
     }
 
@@ -70,10 +79,15 @@ pub struct Server {
     request: Option<RequestPlan>,
     routes: Arc<RouteTables>,
     policies: BTreeMap<usize, Policy>,
+    recipe: Recipe,
+    /// The routes that a page with a script can render, and what surrounds their markup.
+    interactive: BTreeMap<usize, (Policy, Option<Shell>)>,
+    /// The rendered routes that a page with a script can open in place.
+    opened: BTreeSet<usize>,
     documents: Vec<(String, String)>,
     missing: String,
     title: String,
-    lang: String,
+    lang: Option<String>,
     scheme: &'static str,
     fonts: String,
     app_head: String,
@@ -81,10 +95,13 @@ pub struct Server {
     options: crate::routes::codec::Options,
     asset_urls: Arc<BTreeMap<String, String>>,
     asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
+    templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
+    data_symbols: bool,
     control_paint: BTreeMap<usize, String>,
     mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
-    paired: bool,
+    sides: projection::styles::Sides,
+    page_scroll: crate::page_scroll::Facts,
 }
 
 /// Compile, admit and project the ordinary release once. Serve its files alongside this renderer.
@@ -119,7 +136,18 @@ pub fn render_compiled<R: Read>(
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
 ) -> Option<Answer> {
-    server.respond(url, limits, fetch, Instant::now)
+    server.respond(url, limits, fetch, Instant::now, false)
+}
+
+/// Render the page as [`render_compiled`] does, with the scripts of the published page and the
+/// answers that settled it. The browser takes over the markup and fetches none of them again.
+pub fn render_interactive<R: Read>(
+    server: &Server,
+    url: &str,
+    limits: Limits,
+    fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
+) -> Option<Answer> {
+    server.respond(url, limits, fetch, Instant::now, true)
 }
 
 impl Server {
@@ -128,6 +156,7 @@ impl Server {
         census: &Census,
         shared: &route_documents::Shared,
         files: &BTreeMap<String, Vec<u8>>,
+        openers: &native_route::Openers,
     ) -> Result<Self, Box<Diagnostic>> {
         let routing = plan.shared_routing();
         let routes = routing
@@ -141,31 +170,57 @@ impl Server {
                 .transpose()
                 .map_err(|e| projection::unsupported(e.to_string()))?
                 .unwrap_or_default()
+                .replacen(crate::head::METADATA_END, "", 1)
         } else {
             String::new()
         };
+        let recipe = Recipe::new(plan, census, shared, files);
         let mut policies = BTreeMap::new();
-        for (sample, _) in shared.routes {
+        let mut interactive = BTreeMap::new();
+        for (sample, file) in shared.routes {
             if let Some(i) = plan.route_pattern(sample) {
                 if plan.routes[i].render == RenderPolicy::Request {
-                    policies.insert(i, policy(plan, &routes, sample));
+                    policies.insert(i, policy(plan, &routes, sample, false));
+                    let shell = |policy| {
+                        let html = std::str::from_utf8(files.get(file)?).ok()?;
+                        let page = (sample.as_str(), file.as_str());
+                        Some(
+                            match Shell::new(plan, census, &recipe, shared, page, html) {
+                                Ok(shell) => (policy, Some(shell)),
+                                Err(why) => (Policy::Refuse(why), None),
+                            },
+                        )
+                    };
+                    let row = match policy(plan, &routes, sample, true) {
+                        policy @ Policy::Render(_) => shell(policy),
+                        policy => Some((policy, None)),
+                    };
+                    interactive.extend(row.map(|row| (i, row)));
                 }
             }
         }
-        let request = policies
-            .values()
-            .any(|p| matches!(p, Policy::Render(_)))
+        let rendered = policies
+            .iter()
+            .filter_map(|(&i, p)| matches!(p, Policy::Render(_)).then_some(i));
+        let rendered: BTreeSet<usize> = rendered.collect();
+        let opened = |&route: &usize| openers.open(plan, Some(route), &rendered);
+        let opened = rendered.iter().copied().filter(opened).collect();
+        let serves = interactive.values().any(|(_, shell)| shell.is_some());
+        let request = (serves || !rendered.is_empty())
             .then(|| RequestPlan::new(routing.index, snapshot::host().column))
             .transpose()
             .map_err(projection::unsupported)?;
         Ok(Self {
             request,
             policies,
+            recipe,
+            interactive,
+            opened,
             routes,
             documents: shared.routes.to_vec(),
             missing,
             title: shared.title.into(),
-            lang: shared.lang.into(),
+            lang: census.lang.clone(),
             scheme: census.edit_scheme,
             fonts: shared.fonts.into(),
             app_head: shared.app_head.into(),
@@ -173,10 +228,13 @@ impl Server {
             options: plan.facts.route_options.clone(),
             asset_urls: plan.facts.asset_urls.clone(),
             asset_dims: plan.facts.asset_dims.clone(),
+            templates: plan.facts.templates.clone(),
+            data_symbols: plan.facts.data_symbols,
             control_paint: census.control_paint.clone(),
             mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
-            paired: shared.control_paired_paint,
+            sides: shared.control_sides,
+            page_scroll: crate::page_scroll::facts(plan),
         })
     }
 
@@ -186,6 +244,7 @@ impl Server {
         limits: Limits,
         fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
         now: impl Fn() -> Instant + Sync,
+        interactive: bool,
     ) -> Option<Answer> {
         let mut budget = Budget::new(limits, &now);
         let routes = Routes::sharing(self.routes.clone());
@@ -204,7 +263,13 @@ impl Server {
         let Some(route) = routes.table.matches_pattern_index(&canonical) else {
             return Some(missing());
         };
-        let inputs = match self.policies.get(&route)? {
+        let (policy, shell) = if interactive {
+            let (policy, shell) = self.interactive.get(&route)?;
+            (policy, shell.as_ref())
+        } else {
+            (self.policies.get(&route)?, None)
+        };
+        let inputs = match policy {
             Policy::Shell => return None,
             Policy::Refuse(why) => return Some(Answer::refused(why)),
             Policy::Render(inputs) => inputs,
@@ -216,22 +281,44 @@ impl Server {
             engine
                 .open(&canonical)
                 .map_err(|e| Answer::refused(e.to_string()))?;
-            settle(&mut engine, &canonical, inputs, &mut budget, &fetch)?;
+            let mut answers = shell.map(|_| Answers::new(&self.recipe));
+            settle(
+                &mut engine,
+                &canonical,
+                inputs,
+                &mut budget,
+                &fetch,
+                &mut answers,
+            )?;
+            let unanswered = answers.as_ref().map(|a| a.left_out.clone());
             let settled = request
-                .project(&engine)
+                .project(&engine, &unanswered.unwrap_or_default())
                 .map_err(Answer::refused)?
                 .ok_or_else(|| Answer::error(502, "The view did not handle a failed resource"))?;
-            let document = self.document(&settled)?;
+            let document = match (shell, answers) {
+                (Some(shell), Some(answers)) => {
+                    let address = (url, canonical.as_str());
+                    shell.document(&self.recipe, &settled, &self.documents, address, answers)?
+                }
+                _ => self.document(&settled, self.opened.contains(&route))?,
+            };
             budget.check()?;
             Ok(document)
         })();
         Some(result.unwrap_or_else(|response| response))
     }
 
-    fn document(&self, settled: &exact_core_engine::DevStyleSnapshot) -> Result<Answer, Answer> {
+    fn document(
+        &self,
+        settled: &exact_core_engine::DevStyleSnapshot,
+        opened: bool,
+    ) -> Result<Answer, Answer> {
         let mut source = Plan::new(settled.plan());
+        let _ = source.facts.view.page_scroll.set(self.page_scroll);
         source.facts.asset_dims = self.asset_dims.clone();
         source.facts.asset_urls = self.asset_urls.clone();
+        source.facts.templates = self.templates.clone();
+        source.facts.data_symbols = self.data_symbols;
         source.facts.route_options = self.options.clone();
         let mut census = Census::default();
         census.native = true;
@@ -261,7 +348,7 @@ impl Server {
         }
         page.app_head.clone_from(&self.app_head);
         if crate::grouped::selected(&source) {
-            page.grouped_style = crate::grouped::document_sheet(&source, settled, false);
+            page.grouped_style = crate::grouped::document_sheet(&source, settled, false, false);
         }
         let insets = projection::styles::reads_local_inset(&self.pointer.css);
         let sheets = route_documents::sheets(
@@ -270,13 +357,13 @@ impl Server {
             &page,
             &self.fonts,
             insets,
-            self.paired,
+            self.sides,
             None,
         )
         .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
             &self.title,
-            &self.lang,
+            crate::texts::document(&source, self.lang.as_deref()),
             &page,
             (census.ink_order, &sheets.root_css, self.pointer.sheets().1),
             &self.viewport,
@@ -284,7 +371,7 @@ impl Server {
         );
         Ok(Answer::document(
             page.head.status.unwrap_or(200),
-            html + output::DOCUMENT_END,
+            html + pick(opened, native_route::RELOAD) + output::DOCUMENT_END,
         ))
     }
 }
@@ -296,6 +383,20 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
         || plan.fetch_named(name).is_none()
 }
 
+/// Whether the request of a resource, or whether it asks at all, depends on the window or the
+/// clock of the reader. A guard cannot read such a resource: its resources take no argument.
+fn needs_browser(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
+    let codes = resource.args.iter().chain(resource.gate.iter());
+    let mut codes: Vec<_> = codes.map(|arg| plan.arg(arg).expr).collect();
+    if let Some((list, key)) = plan.resource_each(resource) {
+        codes.extend([list, key]);
+    }
+    crate::active::walk(plan, codes).iter().any(|read| {
+        crate::active::reads_resource(read.op)
+            && crate::resource::sources::platform(plan, &plan.resources[read.args[0] as usize])
+    })
+}
+
 enum Policy {
     Shell,
     Refuse(String),
@@ -304,7 +405,14 @@ enum Policy {
 
 // Resolve the guard's dependencies and the route-name branches once, at publication.
 // The request engine alone decides the guard and the branches that depend on data.
-fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
+fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) -> Policy {
+    if let Some(why) = crate::request_answers::refusal(plan).filter(|_| interactive) {
+        return Policy::Refuse(why.into());
+    }
+    // The published page already shows all of it, and has nothing to fetch.
+    if interactive && !crate::request_answers::has_data(plan) {
+        return Policy::Shell;
+    }
     // Launch includes the implicit root and every background tab. A redirect
     // can hold on its own guard before the engine commits a new URL.
     let mut predicates = Vec::new();
@@ -333,11 +441,19 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
             }
         }
     }
+    // A state can start from a persisted one.
+    let mut seen = BTreeSet::new();
+    let mut reads = crate::active::walk(plan, predicates);
     let mut inputs = BTreeSet::new();
-    for read in crate::active::walk(plan, predicates) {
+    while let Some(read) = reads.pop() {
         let id = read.args[0] as usize;
-        if read.op == exact_plan::Opcode::LoadSlot && plan.slots[id].persist {
-            return Policy::Shell;
+        if read.op == exact_plan::Opcode::LoadSlot && seen.insert(id) {
+            if plan.slots[id].persist {
+                return Policy::Shell;
+            }
+            if plan.slots[id].init.len != 0 {
+                reads.extend(crate::active::walk(plan, vec![plan.slots[id].init]));
+            }
         }
         if crate::active::reads_resource(read.op) {
             let resource = &plan.resources[id];
@@ -348,17 +464,16 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
         }
     }
     for resource in &plan.resources {
-        if browser_source(plan, resource) {
+        let settles = interactive && crate::resource::sources::platform(plan, resource);
+        if browser_source(plan, resource) && !settles {
             return Policy::Refuse(format!(
                 "Serve the published shell for {}()",
                 plan.str(resource.source)
             ));
         }
     }
-    if crate::admission::auth::declared(plan)
-        || !plan.timers.is_empty()
-        || crate::web_persist::has_persisted_slots(plan)
-    {
+    let script = !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan);
+    if crate::admission::auth::declared(plan) || script && !interactive {
         return Policy::Refuse("Serve the published shell for client state or timers".into());
     }
     let runner = match plan.boot(sample) {
@@ -366,9 +481,12 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str) -> Policy {
         Err(d) => return Policy::Refuse(d.message),
     };
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(crate::regions::selection(plan, &runner));
-    if crate::tx_opt::has_cold_interactive_handlers(&selected) {
+    selected.facts.route_arms = Some(crate::regions::selection(plan, &runner)).into();
+    if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
+    }
+    if crate::page_scroll::offset(&selected) {
+        return Policy::Shell;
     }
     Policy::Render(inputs)
 }
@@ -381,6 +499,7 @@ fn settle<R: Read>(
     inputs: &BTreeSet<String>,
     budget: &mut Budget<'_>,
     fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
+    answers: &mut Option<Answers>,
 ) -> Result<(), Answer> {
     let mut deferred: Vec<Request> = Vec::new();
     loop {
@@ -392,9 +511,13 @@ fn settle<R: Read>(
             return Err(Answer::refused("Serve the published shell for app calls"));
         }
         let mut work = engine.take_work();
+        if let Some(answers) = answers.as_mut() {
+            work.retain(|request| !answers.needs_browser(&request.target));
+        }
         deferred.retain(|w| engine.accepts_reply(&w.capability));
         work.append(&mut deferred);
-        if engine.slot_by_name("@route_hold") == Some(&Value::Bool(true)) {
+        let held = engine.slot_by_name("@route_hold") == Some(&Value::Bool(true));
+        if held {
             (work, deferred) = work
                 .into_iter()
                 .partition(|w| inputs.contains(w.target.as_str()));
@@ -406,11 +529,26 @@ fn settle<R: Read>(
             return Ok(());
         }
         let replies = budget.wave(engine, &work, fetch)?;
+        if let Some(answers) = answers {
+            answers.waves += 1;
+        }
         for (request, reply) in work.iter().zip(replies) {
             if !engine.accepts_reply(&request.capability) {
                 continue;
             }
+            // The page shows the value that the browser starts with. A guard cannot wait for it.
+            if let Some(answers) = answers.as_mut().filter(|_| !held) {
+                if answers.leaves_out(engine, request, &reply) {
+                    continue;
+                }
+            }
+            let sent = answers
+                .is_some()
+                .then(|| interactive::sent(engine.plan(), request, &reply));
             deliver(engine, request, reply)?;
+            if let (Some(answers), Some(sent)) = (answers.as_mut(), sent) {
+                answers.keep(engine, request, sent);
+            }
             let destination = engine.url();
             if destination != canonical {
                 return Err(Answer::redirect(302, destination));
@@ -433,3 +571,7 @@ fn deliver(engine: &mut CoreEngine, request: &Request, reply: Reply) -> Result<(
 #[cfg(test)]
 #[path = "request_tests.rs"]
 mod regressions_tests;
+
+#[cfg(test)]
+#[path = "request_document_tests.rs"]
+mod interactive_tests;

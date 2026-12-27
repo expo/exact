@@ -17,12 +17,22 @@ use exact_runner::{Kernel, ViewId};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+#[path = "compiled_components/bare_actions.rs"]
+mod bare_actions;
+#[path = "compiled_components/icons.rs"]
+mod icons;
+#[path = "compiled_components/if_roots.rs"]
+mod if_roots;
+#[path = "compiled_components/page_components.rs"]
+mod page_components;
 #[path = "compiled_components/repeated_children.rs"]
 mod repeated_children;
 #[path = "compiled_components/reviewed.rs"]
 mod reviewed;
 #[path = "compiled_components/svg_tint_and_selective.rs"]
 mod svg_tint_and_selective;
+#[path = "compiled_components/uses.rs"]
+mod uses;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -66,6 +76,61 @@ test "taps":
   tap "b"
   expect text "total" == "4 +1+2+1"
 "#;
+
+const OPTIONAL: &str = r#"component App:
+  state last = 0
+  action keep(n: number):
+    last = n
+  view:
+    column:
+      Step(name="a")
+      Step(name="b", moved=keep)
+      Pair(name="c")
+      Pair(name="d")
+      text `${last}` testId="last"
+component Pair(name: string):
+  view:
+    row:
+      Step(name=`${name}1`)
+      Step(name=`${name}2`)
+component Step(name: string, moved: action(number) = noop, tapped: action = noop):
+  state n = 0
+  action go:
+    let next = n + 1
+    n = next
+    moved(next)
+  view:
+    column:
+      button `${name} ${n}` press=go testId=name
+      button "tap" press=tapped testId=`${name}-tap`
+test "a use without the callback keeps its own count":
+  tap "a"
+  tap "b"
+  tap "b"
+  tap "c1"
+  tap "a-tap"
+  expect text "last" == "2"
+"#;
+
+#[test]
+fn a_shared_body_runs_a_callback_and_ignores_an_omitted_one() {
+    let plan = contract::compile_at_tier(OPTIONAL, contract::ComponentTier::Frames).unwrap();
+    assert!(!plan.component_defs.is_empty());
+    let mut runner = boot(plan.redecode().unwrap()).unwrap();
+    for (id, last) in [
+        ("a", "0"),
+        ("b", "1"),
+        ("b", "2"),
+        ("c1", "2"),
+        ("a-tap", "2"),
+    ] {
+        let button = find_by_test_id(&runner, id).unwrap();
+        runner.dispatch(button, Event::Press).unwrap();
+        let text = find_by_test_id(&runner, "last").unwrap();
+        let text = runner.kernel().node(text).unwrap().props.str(PropId::Text);
+        assert_eq!(text, Some(last), "{id}");
+    }
+}
 
 #[test]
 fn a_local_action_calling_an_action_prop_runs_the_binding_in_its_turn() {
@@ -147,10 +212,12 @@ fn lower_both(
         Ok(plan) => Outcome::Accepted(plan),
         Err(e) => Outcome::Refused(e.id.into()),
     };
-    Ok((
-        outcome(contract_lower::lower(checked, &analysis, asset_root)),
-        outcome(contract_lower::lower_inline(checked, &analysis, asset_root)),
-    ))
+    let shared = contract_lower::lower(checked, &analysis, asset_root);
+    let inline = contract_lower::lower_inline(checked, &analysis, asset_root);
+    if let (Err(a), Err(b)) = (&shared, &inline) {
+        assert_eq!((&a.message, a.span), (&b.message, b.span), "{}", a.id);
+    }
+    Ok((outcome(shared), outcome(inline)))
 }
 
 /// `Err` when the front end refuses: before the paths part, so both refuse alike.
@@ -182,8 +249,8 @@ fn compile_both_path(path: &Path) -> Result<(Outcome, Outcome), String> {
 
 fn compile_both_source(src: &str) -> Result<(Outcome, Outcome), String> {
     let file = contract_syntax::parse(src).map_err(|e| format!("{e:?}"))?;
-    let checked = contract_types::check(&file, contract_lower::is_module_tag)
-        .map_err(|e| format!("{e:?}"))?;
+    let checked =
+        contract_types::check(&file, contract_lower::tags::style).map_err(|e| format!("{e:?}"))?;
     lower_both(&checked, None)
 }
 
@@ -348,6 +415,7 @@ fn passive(step: &contract_syntax::Step) -> bool {
             kind,
             "Screenshot"
                 | "ScreenshotRegion"
+                | "RememberLayout"
                 | "Size"
                 | "Epoch"
                 | "TimeZone"

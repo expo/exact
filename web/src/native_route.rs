@@ -109,6 +109,7 @@ pub(crate) struct SplitOutcome {
     /// The cold documents that carry a region boot, whose policies are read once each is final.
     pub scripted: Vec<String>,
     pub verified_template_modules: bool,
+    pub file_mask: bool,
 }
 
 pub(crate) struct RouteRecord {
@@ -119,6 +120,8 @@ pub(crate) struct RouteRecord {
     activation_script: bool,
     shape_script: bool,
     fixed_script: bool,
+    /// The routes that this page cannot open in place.
+    pub(crate) undrawn: BTreeSet<String>,
 }
 
 impl RouteRecord {
@@ -127,15 +130,14 @@ impl RouteRecord {
         file: String,
         proof: Option<Proof>,
         route_draws: bool,
-        window_mode: bool,
+        repaints: Option<&'static str>,
         page: &crate::projection::Page,
         has_viewport_script: bool,
     ) -> Self {
-        let skip_why = proof.is_none().then_some(()).and_then(|()| {
-            route_draws
-                .then_some("route draws")
-                .or_else(|| window_mode.then_some("window mode"))
-        });
+        let skip_why = proof
+            .is_none()
+            .then_some(())
+            .and_then(|()| route_draws.then_some("route draws").or(repaints));
         Self {
             url,
             file,
@@ -144,10 +146,20 @@ impl RouteRecord {
             activation_script: !page.activation.is_empty(),
             shape_script: !page.shape_data.is_empty(),
             fixed_script: page.has_inline_script
+                || page.fixed_script
                 || !page.request_head.html.is_empty()
                 || page.host_head.contains("<script")
                 || has_viewport_script,
+            undrawn: BTreeSet::new(),
         }
+    }
+
+    fn scripted(&self, split: &SplitOutcome) -> bool {
+        self.activation_script && !split.stripped.contains(&self.file)
+    }
+
+    fn route(&self, plan: &Plan) -> Option<usize> {
+        (plan.route_pattern(&self.url)).or_else(|| plan.route_index().fallback())
     }
 }
 
@@ -322,9 +334,7 @@ fn invariants<'a>(plan: &'a Plan) -> &'a Invariants {
         let persisted = persist_tainted_slots(plan);
         let boot_actions = plan.external_actions().map(|a| a.0);
         let mut written = Written::default();
-        if let Some(locale) = plan.locale.filter(|_| crate::texts::enabled(plan)) {
-            written.slots.insert(locale.0);
-        }
+        written.slots.extend(crate::texts::writes(plan));
         let boot = extend_written(plan, &persisted, written, boot_actions);
         let resources = plan.all_resource_inputs();
         let timers = plan.timers.indices().flat_map(|i| plan.timer_inputs(i));
@@ -437,14 +447,52 @@ fn check_expr_reason_inner(
     None
 }
 
+/// Whether `gate` reads a `pending` flag. A page shows a read as pending until the app settles
+/// its gate, so the page cannot tell whether such a gate is closed.
+fn reads_pending(plan: &Plan, gate: exact_plan::Code) -> bool {
+    plan.any_instruction(vec![gate], |i| i.op == Opcode::PendingResource)
+}
+
+/// The component uses on this page. A use belongs to an open arm of a region, or to a component
+/// or a slot fill that another use mounts.
+fn mounted_uses<'a>(
+    plan: &'a Plan,
+    runner: &DevStyleSnapshot,
+    visible: &BTreeSet<exact_plan::NodesId>,
+) -> Vec<&'a exact_plan::ComponentUsesRow> {
+    let open = |&(region, index, _): &(_, usize, _)| plan.region(region).arms.iter().nth(index);
+    let mut arms: BTreeSet<_> = runner.active_regions().iter().filter_map(open).collect();
+    let mut waiting: Vec<_> = plan.component_uses.iter().enumerate().collect();
+    waiting.retain(|(_, site)| site.parent.is_none_or(|id| visible.contains(&id)));
+    let mut mounted = vec![];
+    loop {
+        let (found, rest): (Vec<_>, Vec<_>) = waiting
+            .into_iter()
+            .partition(|(_, site)| plan.caller_arm(site).is_none_or(|arm| arms.contains(&arm)));
+        if found.is_empty() {
+            return mounted;
+        }
+        waiting = rest;
+        for (id, site) in found {
+            arms.insert(plan.component_def(site.def).arm);
+            let frame = plan.use_frame(exact_plan::ComponentUsesId(id as u32));
+            arms.extend(frame.and_then(|frame| frame.slot_arm));
+            mounted.push(site);
+        }
+    }
+}
+
 fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<String>> {
     let mut best: Option<(f64, String)> = None;
     for timer in plan.timers.iter() {
         if timer.change {
             continue;
         }
-        let gate_ok =
-            timer.gate.len == 0 || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
+        let gate_ok = timer.gate.len == 0
+            || reads_pending(plan, timer.gate)
+            // The publisher knows no fragment. The page can open with one.
+            || crate::regions::reads_entry_fragment(plan, vec![timer.gate])
+            || matches!(snap.eval_root(timer.gate), Ok(Value::Bool(true)));
         if !gate_ok {
             continue;
         }
@@ -547,17 +595,6 @@ pub(crate) fn prove(
         boot,
         persist_refusal,
     } = invariants(plan);
-    for guard in plan
-        .route_guards
-        .iter()
-        .filter(|g| g.route.0 as usize == selected_route)
-    {
-        if let Some(reason) =
-            check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
-        {
-            return Proof::Refused(reason);
-        }
-    }
     if let Some(reason) = persist_refusal {
         return Proof::Refused(reason.clone());
     }
@@ -572,14 +609,31 @@ pub(crate) fn prove(
             Err(_) => return Proof::Refused(Reason::BootFailed),
         },
     };
+    // A page without a script can only show its own route. A page whose Markdown no live view can
+    // draw asks its own guards alone.
+    let own = |guard: &&exact_plan::RouteGuardsRow| guard.route.0 as usize == selected_route;
+    let asked: Vec<_> = crate::regions::opening_guards(plan, selected_route).collect();
+    let live = asked.iter().all(own) || crate::regions::has_live_view(plan, runner);
+    for guard in asked.into_iter().filter(|guard| live || own(guard)) {
+        if let Some(reason) =
+            check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
+        {
+            return Proof::Refused(reason);
+        }
+        if !matches!(runner.eval_root(guard.predicate), Ok(Value::Bool(true))) {
+            return Proof::Refused(Reason::Unproved {
+                why: "route redirect",
+            });
+        }
+    }
     if let Some(task) = active_timer_task(plan, &runner) {
         return Proof::Refused(Reason::Timer { task });
     }
     for r in &plan.resources {
-        let active = r.gate.is_empty()
-            || r.gate
-                .iter()
-                .all(|id| !matches!(runner.eval_root(plan.arg(id).expr), Ok(Value::Bool(false))));
+        let active = r.gate.iter().all(|id| {
+            let gate = plan.arg(id).expr;
+            reads_pending(plan, gate) || !matches!(runner.eval_root(gate), Ok(Value::Bool(false)))
+        });
         if active {
             return Proof::Refused(Reason::PendingRequest {
                 resource: Some(authored_name(plan.str(r.name))),
@@ -588,17 +642,7 @@ pub(crate) fn prove(
     }
     let (mut owners, mut targets) = (BTreeMap::new(), BTreeSet::new());
     let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
-    let list = crate::routes::split::selected(plan)
-        .then(|| crate::routes::split::cold_root(plan, runner))
-        .flatten();
-    let visible_nodes = runner.visible_views(|id, props| {
-        list.as_deref().is_some_and(|key| {
-            props.str(PropId::NavigationKey) == Some(key)
-                && runner.view_site(id).is_some_and(|site| {
-                    crate::routes::split::width(plan, site.0 as usize).is_some()
-                })
-        })
-    });
+    let visible_nodes = crate::routes::split::visible_views(plan, runner);
     for &id in &visible_nodes {
         let Some(site) = runner.view_site(id) else {
             return Proof::Refused(Reason::UnmappedNode);
@@ -624,6 +668,11 @@ pub(crate) fn prove(
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
         let node = runner.view_node(id).unwrap();
+        if crate::list_window::unfinished(plan, runner, id, false) {
+            return Proof::Refused(Reason::Unproved {
+                why: "virtualized list",
+            });
+        }
         let arm = row.arm;
         for binding in crate::plan::bindings(plan, &row) {
             if let Some(reason) = check_expr_reason(
@@ -669,6 +718,17 @@ pub(crate) fn prove(
                 {
                     return Proof::Refused(reason);
                 }
+            }
+        }
+    }
+    // A shared component shows what the uses on this page give it.
+    for site in mounted_uses(plan, runner, &visible_sites) {
+        let arm = plan.caller_arm(site);
+        for arg in site.args.iter() {
+            let location = site.parent.map(|site| node_location(site, map, app));
+            let code = plan.arg(arg).expr;
+            if let Some(reason) = check_expr_reason(plan, code, arm, persisted, written, location) {
+                return Proof::Refused(reason);
             }
         }
     }
@@ -722,7 +782,73 @@ pub(crate) fn prove(
             }
         }
     }
+    let bindings = visible_sites
+        .iter()
+        .flat_map(|&site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr));
+    let regions = plan.regions.iter().flat_map(|r| [r.subject, r.key]);
+    if crate::texts::translated(plan, bindings.chain(regions))
+        && crate::texts::redraws(plan, url, runner)
+    {
+        return Proof::Refused(Reason::Unproved {
+            why: "translated text",
+        });
+    }
     Proof::Static
+}
+
+/// For a page without a script of its own. A link can have opened it in the document of the page before.
+/// After a reload the two still share one, so Back changes the address and draws nothing. The event also
+/// tells of a link to a part of the page, which loads nothing.
+pub(crate) const RELOAD: &str = concat!("<script>", include_str!("back-reload.js"), "</script>");
+
+/// The pages that can open another one in place: those with a script, if an action writes the
+/// address or the app follows its links itself. Each has its route and the routes it cannot draw.
+#[derive(Default)]
+pub(crate) struct Openers(Vec<(Option<usize>, BTreeSet<String>)>);
+
+impl Openers {
+    pub(crate) fn new(plan: &Plan, records: &[RouteRecord], split: &SplitOutcome) -> Self {
+        let written =
+            (plan.router).is_some_and(|slot| crate::active::writable(plan).contains(&slot.0));
+        // Without the route session every link loads its document.
+        if !crate::routes::activated(plan, false)
+            || !(written || crate::routes::input(plan) && crate::routes::stateful(plan))
+        {
+            return Self::default();
+        }
+        let opens = |page: &RouteRecord| {
+            // The query shell of a page draws every route.
+            let undrawn = match split.shells.iter().any(|(file, _)| *file == page.file) {
+                true => BTreeSet::new(),
+                false if page.scripted(split) => page.undrawn.clone(),
+                false => return None,
+            };
+            Some((page.route(plan), undrawn))
+        };
+        Self(records.iter().filter_map(opens).collect())
+    }
+
+    /// Whether one of them opens `route`. The pages of the `bare` routes are served without a script.
+    pub(crate) fn open(&self, plan: &Plan, route: Option<usize>, bare: &BTreeSet<usize>) -> bool {
+        let name = route.map_or("", |route| plan.str(plan.routes[route].name));
+        let opens = |(at, undrawn): &(Option<usize>, BTreeSet<String>)| {
+            !at.is_some_and(|at| bare.contains(&at)) && !undrawn.contains(name)
+        };
+        self.0.iter().any(opens)
+    }
+}
+
+/// The documents that need [`RELOAD`]: those without a script that another page can open in place.
+pub(crate) fn reloads(
+    plan: &Plan,
+    records: &[RouteRecord],
+    split: &SplitOutcome,
+    openers: &Openers,
+) -> BTreeSet<String> {
+    let bare = records.iter().filter(|page| !page.scripted(split));
+    bare.filter(|page| openers.open(plan, page.route(plan), &BTreeSet::new()))
+        .map(|page| page.file.clone())
+        .collect()
 }
 
 pub(crate) fn settle_reasons(
@@ -788,80 +914,5 @@ pub(crate) fn settle_reasons(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn projection_classifies_static_routes_without_decoding_pages_again() {
-        let entry = Path::new("../apps/web-fixture/static-blog/app.contract");
-        let (raw, _) = contract::compile_path_mapped(entry).unwrap();
-        let plan = Plan::new(&raw);
-        plan.route_table();
-        // Keep the checked route table but remove the encoded list to catch a second decode.
-        let mut booted = raw.clone();
-        booted.routes[1].pages_args.len = 0;
-        let projected = Plan::for_projection(&plan, &booted);
-        assert!(crate::static_pages::has_static_pages(&projected));
-        assert!(is_candidate(&projected, "/articles/layout-solvers"));
-    }
-
-    #[test]
-    fn persisted_slot_and_parameterized_build_route_report_exact_outcomes() {
-        let dir = tempfile::tempdir().unwrap();
-        let entry = dir.path().join("app.contract");
-        std::fs::write(
-            &entry,
-            "routes nav\n  a \"/\" render=build\n  item \"/items/:id\"\n  notfound render=build\ncomponent Routes\n  state prefs = 0 persist\n  view\n    column\n      if top(nav).name == \"a\"\n        text \"Static\"\n      if top(nav).name == \"item\"\n        text `${prefs}`\n",
-        )
-        .unwrap();
-        let (mut raw, map) = contract::compile_path_mapped(&entry).unwrap();
-        // Parameterized route stays non-candidate even if marked RenderPolicy::Build.
-        raw.routes[1].render = RenderPolicy::Build;
-        let plan = Plan::new(&raw);
-        assert_eq!(
-            prove(&plan, &map, dir.path(), "/items/1", None),
-            Proof::NotCandidate
-        );
-        assert_eq!(prove(&plan, &map, dir.path(), "/", None), Proof::Static);
-        assert!(!is_candidate(&plan, "/items/1"));
-        assert!(is_candidate(&plan, "/"));
-
-        // When the static route visibly reads a persisted slot, it refuses with Slot::Persist.
-        let reading = dir.path().join("reading.contract");
-        std::fs::write(
-            &reading,
-            "routes nav\n  a \"/\" render=build\n  notfound render=build\ncomponent Routes\n  state prefs = 0 persist\n  view\n    column\n      if top(nav).name == \"a\"\n        if prefs > 0\n          text \"Returning\"\n        text \"Static\"\n",
-        )
-        .unwrap();
-        let (raw_reading, map_reading) = contract::compile_path_mapped(&reading).unwrap();
-        let plan_reading = Plan::new(&raw_reading);
-        assert_eq!(
-            prove(&plan_reading, &map_reading, dir.path(), "/", None),
-            Proof::Refused(Reason::Slot {
-                slot: "prefs".into(),
-                why: SlotReason::Persist,
-            })
-        );
-    }
-
-    #[test]
-    fn prove_checks_route_candidacy_and_per_route_resources() {
-        let dir = tempfile::tempdir().unwrap();
-        let entry = dir.path().join("app.contract");
-        std::fs::write(
-            &entry,
-            "type Item = {\n  title: string,\n}\nsource readItem() -> Item:\n  url \"https://example.test/item\"\nroutes nav:\n  home \"/\"\n  about \"/about\" render=build\ncomponent Routes:\n  resource item = readItem() when top(nav).name == \"home\" as shape Item else empty()\n  view:\n    column:\n      if top(nav).name == \"home\":\n        text item.title\n      if top(nav).name == \"about\":\n        text \"About\"\n",
-        )
-        .unwrap();
-        let (raw, map) = contract::compile_path_mapped(&entry).unwrap();
-        let plan = Plan::new(&raw);
-        for (url, expected) in [
-            ("/", Proof::NotCandidate),
-            ("/unmatched", Proof::NotCandidate),
-            ("/about", Proof::Static),
-        ] {
-            assert_eq!(is_candidate(&plan, url), expected == Proof::Static, "{url}");
-            assert_eq!(prove(&plan, &map, dir.path(), url, None), expected, "{url}");
-        }
-    }
-}
+#[path = "native_route_tests.rs"]
+mod tests;

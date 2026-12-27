@@ -107,7 +107,7 @@ pub(crate) fn check(file: &File, components: &[(&Component, bool)]) -> Vec<Lower
         let refuse = |what: String, span: Span| {
             LowerError {
             id: "lower-library-platform",
-            message: format!("{what} in `{comp}` reads the host a library runs on: a library never forks per OS; read dimensions, media preferences, page facts or capabilities instead (LLP 1139 D6)"),
+            message: format!("{what} in `{comp}` reads the host a library runs on: a library never forks per OS; read dimensions, media preferences, page facts or capabilities instead"),
             span,
         }
         };
@@ -598,7 +598,9 @@ impl Cx<'_, '_> {
                     let call = Expr::Call(name.clone(), args.clone(), *span);
                     self.expr(&call, &held);
                 }
-                Stmt::Send { args, .. } => args.iter().for_each(|a| self.expr(a, &held)),
+                Stmt::Send { args, key, .. } => {
+                    args.iter().chain(key).for_each(|a| self.expr(a, &held))
+                }
                 Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
                 Stmt::If {
                     cond,

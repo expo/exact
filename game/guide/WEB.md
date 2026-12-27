@@ -16,9 +16,18 @@ From the game's directory, build and check both releases:
 ```
 
 `./game ship` runs the game's tests, compares its native and WebAssembly runs,
-builds the page and prints the directory to publish, `web/dist` unless
-`page.mjs` sets `dist`. Upload that directory to a static host. Two things
-depend on the host:
+then builds the stable release and the pinned nightly release in that order.
+To build just one, run `./game ship --toolchain nightly` or
+`./game ship --toolchain stable`. Either choice keeps the tests, replay proof,
+byte budget and any requested browser check for that release. It leaves the
+other release's byte record alone.
+
+If stable exceeds its byte budget, try the pinned nightly toolchain. It uses
+a smaller standard library. Each build replaces the files in the output
+directory. Publish only the directory printed after a successful command,
+`web/dist` unless `page.mjs` sets `dist`.
+
+Upload that directory to a static host. Two things depend on the host:
 
 - **HTTPS.** Browsers offer WebGPU only to secure pages. `http://localhost`
   also counts as secure.
@@ -146,7 +155,8 @@ to the canvas.
 Losing focus, suspending the game or loading another world forgets every
 finger. A new touch starts a new contact.
 
-For two contacts on iOS, see [two-finger input](TWO-FINGER.md).
+To give the game itself every finger, each as a contact it can follow, see
+[multi-touch input](TWO-FINGER.md#every-finger-on-android-and-the-web).
 
 ## Include extra files
 
@@ -159,9 +169,9 @@ html: 'web/index.html',
 files: ['web/theme.css', 'web/app.mjs', 'web/extra.js'],
 ```
 
-Paths start beside `page.mjs`. The build copies each file to the same relative
-path in the output directory and counts its bytes toward the page's size
-limit. Here `index.html` links to `./web/theme.css` and loads `./web/app.mjs`,
+Paths start beside `page.mjs`, and a leading `./` is optional. The build copies
+each file to the same relative path in the output directory and counts its
+bytes toward the page's size limit. Here `index.html` links to `./web/theme.css` and loads `./web/app.mjs`,
 which imports `./extra.js`. To check the list, serve only the output directory
 and open the page.
 
@@ -176,7 +186,10 @@ in a browser requires parentheses when `&&` and `||` mix, as in
 ./game ship --webgpu software   # Use SwiftShader, for example on CPU-only CI
 ```
 
-Both need full Chromium. The check uses the browser that the engine's
+To check only the pinned nightly page on a hardware adapter, run
+`./game ship --toolchain nightly --webgpu hardware`.
+
+Both adapter checks need full Chromium. The check uses the browser that the engine's
 Playwright version pins, or the executable that `CHROME` names. A missing
 browser or adapter fails the check. Plain `./game ship` starts no browser and
 reports that WebGPU was unchecked.

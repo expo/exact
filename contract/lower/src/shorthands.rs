@@ -289,14 +289,14 @@ fn border(name: &str, text: &str, span: Span) -> Result<[Expr; 3], LowerError> {
         } else if matches!(lower.as_str(), "thin" | "medium" | "thick")
             // @ref LLP 1115.000 D10.3 — one device pixel, by name.
             || exact_kernel_style::style::relative::named_length(word).is_some()
-            || exact_num::css_f32(word.strip_suffix("px").or_else(|| word.strip_suffix("pt")).unwrap_or(word))
-                .is_some_and(|x| x >= 0.0 && (x == 0.0 || word.ends_with(['x', 't'])))
+            || exact_num::css_f32(lower.strip_suffix("px").or_else(|| lower.strip_suffix("pt")).unwrap_or(&lower))
+                .is_some_and(|x| x >= 0.0 && (x == 0.0 || lower.ends_with(['x', 't'])))
         {
             let value = match lower.as_str() {
                 "thin" => "1px",
                 "medium" => "3px",
                 "thick" => "5px",
-                _ => word,
+                _ => &lower,
             };
             if width.replace(value.into()).is_some() {
                 return err(
@@ -383,7 +383,8 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
     let mut autos = 0;
     let parts = words(text);
     for word in &parts {
-        if *word == "auto" {
+        let lower = word.to_ascii_lowercase();
+        if lower == "auto" {
             autos += 1;
         } else if let Ok(n) = word.parse::<u16>() {
             if n == 0 || count.replace(n).is_some() {
@@ -395,7 +396,7 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
             }
         } else if !word.ends_with('%') && width.is_none() {
             width = Some(
-                match exact_num::css_f64(word.strip_suffix("px").unwrap_or(word)) {
+                match exact_num::css_f64(lower.strip_suffix("px").unwrap_or(&lower)) {
                     Some(n) if n >= 0.0 => Expr::Number(n, span),
                     _ => Expr::Str((*word).into(), span),
                 },
@@ -422,14 +423,14 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
 
 // `column-count` or `column-rule-width` as a literal: its row's number.
 fn columns_longhand(name: &str, text: &str, span: Span) -> Result<Expr, LowerError> {
-    let word = text.trim();
-    let n = match (name, word) {
+    let word = text.trim().to_ascii_lowercase();
+    let n = match (name, word.as_str()) {
         ("column-count", "auto") => Some(0.0),
         ("column-count", _) => word.parse::<u16>().ok().filter(|n| *n > 0).map(f64::from),
         (_, "thin") => Some(1.0),
         (_, "medium") => Some(3.0),
         (_, "thick") => Some(5.0),
-        _ => exact_num::css_f64(word.strip_suffix("px").unwrap_or(word)).filter(|n| *n >= 0.0),
+        _ => exact_num::css_f64(word.strip_suffix("px").unwrap_or(&word)).filter(|n| *n >= 0.0),
     };
     match n {
         Some(n) => Ok(Expr::Number(n, span)),
@@ -504,6 +505,7 @@ const FONT_LONGHANDS: &[StyleId] = &[
     StyleId::FontOpticalSizing,
     StyleId::FontFeatureSettings,
     StyleId::FontVariantNumeric,
+    StyleId::FontVariantCaps,
     StyleId::FontVariantLigatures,
 ];
 
@@ -602,7 +604,7 @@ fn decoration(text: &str, span: Span) -> Result<String, LowerError> {
             "underline" if !underline && !none => underline = true,
             "line-through" if !strike && !none => strike = true,
             "solid" | "currentcolor" | "auto" => {},
-            "underline-line-through" => return err("lower-css-shorthand", "`underline-line-through` is spelled `underline line-through`, CSS's two keywords (LLP 1081)", span),
+            "underline-line-through" => return err("lower-css-shorthand", "`underline-line-through` is spelled `underline line-through`, CSS's two keywords", span),
             _ => return err("lower-css-shorthand", format!("CSS text-decoration component `{word}` is not implemented; native text painters support underline and line-through with solid currentcolor at the platform's default thickness{}", crate::edits::role_hint(word, false).map(|e| format!("; {}", e.clause())).unwrap_or_default()), span),
         }
     }
@@ -707,6 +709,92 @@ pub(crate) fn portable_literal(value: &Expr, name: &str) -> Result<(), LowerErro
     }
 }
 
+pub(crate) fn check_writing_mode(
+    attrs: &[Attr],
+    block_text: bool,
+) -> Result<Option<&Attr>, LowerError> {
+    let Some(mode) = attrs.iter().rfind(|a| a.name == "writing-mode") else {
+        return Ok(None);
+    };
+    if !block_text {
+        return err(
+            "lower-attr-tag",
+            "Write `writing-mode` on the `text` block. Surrounding boxes flow horizontally and inline runs follow the paragraph.",
+            mode.span,
+        );
+    }
+    let Some(values) = literals(&mode.value).filter(|words| {
+        words.iter().all(|(word, _)| {
+            exact_kernel_style::StyleValue::text_unsets(word, StyleId::WritingMode)
+                || exact_kernel_style::WritingMode::from_name(word.trim()).is_some()
+        })
+    }) else {
+        return err(
+            "lower-attr-value",
+            "Choose `horizontal-tb` or `vertical-rl` for `writing-mode`, including in each branch of a computed value.",
+            mode.span,
+        );
+    };
+    Ok(values
+        .iter()
+        .any(|(word, _)| word.trim() == "vertical-rl")
+        .then_some(mode))
+}
+
+pub(crate) fn check_vertical_spacing(attrs: &[Attr]) -> Result<(), LowerError> {
+    for a in attrs {
+        let mut parts = a.name.splitn(3, '-');
+        let (Some(property @ ("padding" | "margin")), Some(axis @ ("inline" | "block"))) =
+            (parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let (start, end) = if axis == "inline" {
+            ("top", "bottom")
+        } else {
+            ("right", "left")
+        };
+        let join = if parts.next().is_some() { "or" } else { "and" };
+        return err(
+            "lower-attr-value",
+            format!("For vertical `writing-mode`, replace `{}` with `{property}-{start}` {join} `{property}-{end}`.", a.name),
+            a.span,
+        );
+    }
+    Ok(())
+}
+
+fn may_clamp(value: &Expr) -> bool {
+    let mut leaves = Vec::new();
+    crate::theme::leaves(style_input(value), &mut Vec::new(), &mut leaves);
+    leaves.into_iter().any(|v| match v {
+        Expr::None(_) => false,
+        Expr::Str(s, _) => {
+            s.trim() != "0" && !exact_kernel_style::StyleValue::text_unsets(s, StyleId::LineClamp)
+        }
+        _ => crate::values::numeric_literal(v) != Some(0.),
+    })
+}
+
+/// Whether a text is cut after some lines and does not say how the last one ends.
+pub(crate) fn clamped(tag: &str, attrs: &[Attr]) -> bool {
+    let clamp = attrs.iter().rfind(|a| a.name == "line-clamp");
+    crate::tags::paragraph(tag)
+        && clamp.is_some_and(|a| may_clamp(&a.value))
+        && !attrs.iter().any(|a| a.name == "text-overflow")
+}
+
+fn mode_conflict<T>(a: &Attr) -> Result<T, LowerError> {
+    err(
+        "lower-attr-value",
+        format!(
+            "Remove `{}` or `writing-mode` from this `text`. They cannot be combined.",
+            a.name
+        ),
+        a.span,
+    )
+}
+
 /// CSS `text-box-trim` on a block cuts its first and last formatted lines,
 /// which the native hosts measure on the `text` itself: the trim (and the
 /// `text-box` shorthand) is a `text`'s, and its edge, inherited, may sit
@@ -728,12 +816,15 @@ pub(crate) fn check_text_box(
     tag: &str,
     parent_tag: Option<&str>,
     attrs: &[Attr],
+    vertical: bool,
 ) -> Result<(), LowerError> {
     // The effective trim, columns and display, as the declarations in order leave them: a literal, or each
     // literal a choice may take, is read for what it projects; any other bound value may trim, make columns or
     // lay the text out as flex or grid. Any column count or width other than `auto` makes a multi-column
     // container, a count of one included (its overflow makes more columns).
     let (mut trim, mut count, mut width, mut display) = (None, None, None, None);
+    let (mut markup, mut hyphens, mut balance, mut overflow, mut clamp) =
+        (None, None, None, None, None);
     for a in attrs {
         let values = literals(&a.value);
         // `unset` clears a row to its initial value, as a choice that declares nothing does
@@ -746,9 +837,16 @@ pub(crate) fn check_text_box(
         let number = |w: &str| w.parse::<f64>().is_ok();
         let words = |s: &str, count: bool| {
             s.split_whitespace()
-                .any(|w| w != "auto" && number(w) == count)
+                .any(|w| !w.eq_ignore_ascii_case("auto") && number(w) == count)
         };
         match a.name.as_str() {
+            "markup" => markup = may(&|s, _| s.trim() == "markdown").then_some(a),
+            "hyphens" => hyphens = may(&|s, _| s.trim() == "auto").then_some(a),
+            "text-wrap" | "text-wrap-style" => {
+                balance = may(&|s, _| s.trim() == "balance").then_some(a)
+            }
+            "text-overflow" => overflow = may(&|s, _| s.trim() != "clip").then_some(a),
+            "line-clamp" if vertical => clamp = may_clamp(&a.value).then_some(a),
             "text-box" => {
                 trim =
                     may(&|s, span| text_box("text-box", s, span).map_or(true, |[t, _]| t != "none"))
@@ -759,14 +857,35 @@ pub(crate) fn check_text_box(
                 count = may(&|s, _| words(s, true)).then_some(a);
                 width = may(&|s, _| words(s, false)).then_some(a);
             }
-            "column-count" => count = may(&|s, _| s.trim() != "auto").then_some(a),
+            "column-count" => {
+                count = may(&|s, _| !s.trim().eq_ignore_ascii_case("auto")).then_some(a)
+            }
             "column-width" => width = may(&|s, _| s.trim() != "auto").then_some(a),
             "display" => {
-                display =
-                    may(&|s, _| matches!(s.trim(), "flex" | "grid" | "inline-flex" | "inline-grid"))
-                        .then_some(a)
+                display = may(&|s, _| {
+                    if vertical {
+                        !matches!(s.trim(), "block" | "none" | "")
+                    } else {
+                        matches!(s.trim(), "flex" | "grid" | "inline-flex" | "inline-grid")
+                    }
+                })
+                .then_some(a)
             }
             _ => {}
+        }
+    }
+    if vertical {
+        if let Some(a) = trim
+            .or(count)
+            .or(width)
+            .or(markup)
+            .or(hyphens)
+            .or(balance)
+            .or(overflow)
+            .or(clamp)
+            .or(display)
+        {
+            return mode_conflict(a);
         }
     }
     let text = |tag: &str| {
@@ -834,18 +953,11 @@ pub(crate) const PAIRS: [[StyleId; 2]; 7] = [
     [StyleId::RowGap, StyleId::ColumnGap],
     [StyleId::OverflowX, StyleId::OverflowY],
     [StyleId::OverscrollBehaviorX, StyleId::OverscrollBehaviorY],
-    [StyleId::PaddingLeft, StyleId::PaddingRight],
+    [StyleId::PaddingInlineStart, StyleId::PaddingInlineEnd],
     [StyleId::PaddingTop, StyleId::PaddingBottom],
-    [StyleId::MarginLeft, StyleId::MarginRight],
+    [StyleId::MarginInlineStart, StyleId::MarginInlineEnd],
     [StyleId::MarginTop, StyleId::MarginBottom],
 ];
-
-fn is_symmetric_logical(name: &str) -> bool {
-    matches!(
-        name,
-        "padding-inline" | "padding-block" | "margin-inline" | "margin-block"
-    )
-}
 
 /// The longhands a shorthand's values go to, as an author writes them.
 pub(crate) fn longhands(name: &str) -> Vec<String> {
@@ -857,9 +969,8 @@ pub(crate) fn longhands(name: &str) -> Vec<String> {
         "inset" => sides.map(String::from).to_vec(),
         "gap" => vec!["row-gap".into(), "column-gap".into()],
         "overflow" | "overscroll-behavior" => vec![format!("{name}-x"), format!("{name}-y")],
-        "padding-inline" => vec!["padding-left".into(), "padding-right".into()],
+        "padding-inline" | "margin-inline" => vec![format!("{name}-start"), format!("{name}-end")],
         "padding-block" => vec!["padding-top".into(), "padding-bottom".into()],
-        "margin-inline" => vec!["margin-left".into(), "margin-right".into()],
         "margin-block" => vec!["margin-top".into(), "margin-bottom".into()],
         n => match n.strip_prefix("border-") {
             Some(part) => sides.map(|s| format!("border-{s}-{part}")).to_vec(),
@@ -939,6 +1050,7 @@ pub(crate) fn computed_list<'e>(
         };
         Some(match style_input(e) {
             Expr::Str(s, _) => vec![s.clone()],
+            Expr::Some(value, _) => texts(value, body, env, depth)?,
             Expr::Template(parts, _) => {
                 let mut out = vec![String::new()];
                 for p in parts {
@@ -1063,12 +1175,12 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                         *span,
                     );
                 }
-                if is_symmetric_logical(name) && n > 1 {
+                if matches!(name, "padding-block" | "margin-block") && n > 1 {
                     let pair = longhands(name).join("` and `");
                     return err(
                         "lower-css-shorthand",
                         format!(
-                            "`{name}` only admits a single symmetric value (asymmetric start/end values depend on text direction); write `{pair}` instead"
+                            "`{name}` takes one value. To set different sides, write `{pair}` instead"
                         ),
                         *span,
                     );
@@ -1077,6 +1189,7 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                     let (count, order) = match name {
                         "border-radius" => ("one to four", "top-left, top-right, bottom-right, bottom-left; no `/` elliptical radii"),
                         "gap" => ("one or two", "row, column"),
+                        "padding-inline" | "margin-inline" => ("one or two", "start, end"),
                         _ if rows == 2 => ("one or two", "x, y"),
                         _ => ("one to four", "top, right, bottom, left"),
                     };

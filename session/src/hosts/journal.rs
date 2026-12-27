@@ -3,7 +3,7 @@ use crate::api::{Code, Refused};
 use exact_session_host::selection::{Identity, Place};
 use exact_session_host::{
     Answer, Answered, CapabilityInfo, Completion, JournalDisposition, JournalReceipt, Record,
-    Verdict,
+    Ticket, Verdict,
 };
 
 /// An external event, as a host's journal keeps it.
@@ -91,6 +91,62 @@ impl Sent {
             }
         }
         Ok(receipt.answer)
+    }
+}
+
+/// Authored browser tests keep the checkpoint digest without retaining a replay log.
+pub(crate) struct TestJournal {
+    count: u64,
+    digest: u64,
+}
+impl TestJournal {
+    pub fn new(settings: &serde_json::Value) -> Self {
+        Self {
+            count: 0,
+            digest: crate::digest_fmt(crate::digest(0, b"web"), format_args!("{settings}")),
+        }
+    }
+    pub fn send(&mut self, browser: &mut dyn exact_session_host::Host, record: Record) -> Answer {
+        if !matches!(
+            record,
+            Record::Open(_)
+                | Record::Press(_)
+                | Record::Type { .. }
+                | Record::Enter(_)
+                | Record::Back
+        ) {
+            return browser.send(record);
+        }
+        let JournalReceipt {
+            answer,
+            disposition,
+        } = browser.send_journaled(record.clone());
+        let sent = match disposition {
+            JournalDisposition::Keep if answer.result.as_ref().is_ok_and(|r| r.admits_event()) => {
+                Sent::Record(record)
+            }
+            JournalDisposition::SecureType => Sent::SecureType,
+            _ => return answer,
+        };
+        self.count += 1;
+        self.digest = sent.digest(self.digest);
+        answer
+    }
+    pub fn answered(&mut self, ticket: Ticket, reply: Completion) {
+        self.count += 1;
+        self.digest = Sent::Reply(ticket as usize, reply, Verdict::Accepted).digest(self.digest);
+    }
+    pub fn clocked(&mut self, by_ms: f64) {
+        self.count += 1;
+        let by_ms = Some(by_ms);
+        self.digest = Sent::Record(Record::Clock { by_ms }).digest(self.digest);
+    }
+    pub fn gestured(&mut self, gesture: &str) {
+        self.count += 1;
+        self.digest = crate::digest_fmt(self.digest, format_args!("gesture {gesture}"));
+    }
+    pub fn checkpoint(&self) -> String {
+        crate::api::checkpoint(self.count, self.digest)
     }
 }
 
@@ -225,13 +281,27 @@ impl super::Running {
             return Err(Refused::new(Code::NoHost, "Use `exact open ios / --live`."));
         }
         let first = !self.held.contains_key(name);
+        if first && !matches!(record, Record::OpenLive(_)) {
+            return Err(Refused::new(
+                Code::Busy,
+                "Run `exact open ios / --live` first.",
+            ));
+        }
         if !first && !self.live(name) {
             return Err(Refused::new(
                 Code::Busy,
                 format!("The clock of {name} is held. First close {name}, then open with --live."),
             ));
         }
+        let dir = self.dir.join(name);
         let held = self.get(name)?;
+        if first {
+            // The launch above wrote its own stages.
+            if let Err(message) = exact_session_host::stage::advance(&dir, "first scene") {
+                self.end_host(name);
+                return Err(Refused::new(Code::Busy, message));
+            }
+        }
         let record = match record {
             Record::Clock { .. } => {
                 held.require_replay("clock", Code::Busy)?;

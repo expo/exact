@@ -12,13 +12,22 @@ import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Whether a frame can scale, fade or move a node between two scenes. */
+internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || PRESS_FEEDBACK || HOVER_LOOK || SCROLL_ZOOM
+
+/** Whether a frame can move an editor between two scenes. */
+internal const val FIELD_MOTION = NODE_TRANSFORMS || LAYOUT_MOTION
+
 // Walk from the editor toward the surface. Each viewport clips in editor
 // coordinates, before its own position is added to the running origin.
 internal class FieldPlacement {
     var x = 0f
     var y = 0f
     var scale = 1f
+    var scaleY = 1f
+    var alpha = 1f
     var portScale = 1f
+    var portScaleY = 1f
     var port = 0
     var portX = 0f
     var portY = 0f
@@ -32,6 +41,8 @@ internal class FieldPlacement {
         transformFor: (Int) -> GestureController.TransformState? = { null },
     ): Boolean {
         scale = 1f
+        scaleY = 1f
+        alpha = 1f
         x = 0f
         y = 0f
         port = 0
@@ -41,43 +52,52 @@ internal class FieldPlacement {
         bottom = field.height
         var node = field
         for (depth in 0 until scene.nodes.size) {
-            if (node.id == root) return true
-            if (node.isDialogRoot) return false
-            val sample = if (GESTURE_TRANSFORMS) transformFor(node.id) else null
+            val sample = if (NODE_TRANSFORMS) transformFor(node.id) else null
+            alpha *= sample.drawnOpacity(node.opacity)
+            if (node.isDialogRoot && node.id != root) return false
             if (sample != null) {
-                val factor = sample.scale
-                if (factor <= 0f) return false
-                x = x * factor + node.shownWidth * 0.5f * (1f - factor) + sample.tx
-                y = y * factor + sample.heightOr(node.shownHeight) * 0.5f * (1f - factor) + sample.ty
-                scale *= factor
+                val (byX, byY) = sample.factors
+                x = x * byX + node.shownWidth * 0.5f * (1f - byX) + sample.tx
+                y = y * byY + sample.heightOr(node.shownHeight) * 0.5f * (1f - byY) + sample.ty
+                scale *= byX
+                scaleY *= byY
+                if (scale == 0f || scaleY == 0f) return false
             }
+            // The canvas of a dialog has its origin where the layout put the root.
+            if (node.id == root) return true
             x += node.shownX + scene.transforms.dx(node) + (scene.columnOf(node.id)?.colX ?: 0f)
             y += node.shownY + scene.transforms.dy(node)
             if (node.parentId == 0) return root == 0
             node = scene.nodes[node.parentId] ?: return false
-            if (node.isCovered || node.opacity <= 0f) return false
+            if (node.isCovered) return false
             if (node.isScrollable) {
                 if (port == 0) {
                     port = node.id
                     portX = x
                     portY = y
                     portScale = scale
+                    portScaleY = scaleY
                 }
                 x -= (node.scrollX * density).roundToInt() / density
                 y -= (scene.shownScrollY(node) * density).roundToInt() / density
-                intersect(0f, 0f, node.width, node.height)
+                intersect(0f, 0f, node.shownWidth, node.shownHeight)
             } else if (node.clipEnabled) {
-                intersect(node.clipX, node.clipY, node.clipW, node.clipH)
+                intersect(node.clipX, node.clipY, node.shownClipW, node.shownClipH)
             }
         }
         return false
     }
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
-        left = maxOf(left, (l - x) / scale)
-        top = maxOf(top, (t - y) / scale)
-        right = minOf(right, (l + w - x) / scale)
-        bottom = minOf(bottom, (t + h - y) / scale)
+        // A negative factor swaps the edges.
+        val x1 = (l - x) / scale
+        val x2 = (l + w - x) / scale
+        val y1 = (t - y) / scaleY
+        val y2 = (t + h - y) / scaleY
+        left = maxOf(left, minOf(x1, x2))
+        top = maxOf(top, minOf(y1, y2))
+        right = minOf(right, maxOf(x1, x2))
+        bottom = minOf(bottom, maxOf(y1, y2))
     }
 }
 
@@ -167,7 +187,7 @@ internal class HandoffTarget(node: SceneNode) {
 
 // Keep the stream on the common parent once the canvas takes it. Scrolling can
 // move the original editor under a footer and remove it before the finger lifts.
-internal open class FieldScrollLayout(context: Context) : ControlLayout(context) {
+internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
     private var fields: SparseArray<ArrayList<ExactEditText>>? = null
 
     fun assignPort(edit: ExactEditText, port: Int) {
@@ -204,9 +224,8 @@ internal open class FieldScrollLayout(context: Context) : ControlLayout(context)
             if (!edit.drawInPort || edit.visibility != VISIBLE || edit.viewportClip?.isEmpty == true) continue
             val save = canvas.save()
             // The canvas already includes the viewport's scale and that of its ancestors.
-            if (GESTURE_TRANSFORMS && edit.portScale != edit.scaleX) {
-                val correction = edit.portScale / edit.scaleX
-                canvas.scale(correction, correction, edit.portX, edit.portY)
+            if (NODE_TRANSFORMS && (edit.portScale != edit.scaleX || edit.portScaleY != edit.scaleY)) {
+                canvas.scale(edit.portScale / edit.scaleX, edit.portScaleY / edit.scaleY, edit.portX, edit.portY)
             }
             canvas.translate(edit.portX - edit.left, edit.portY - edit.top)
             super.drawChild(canvas, edit, drawingTime)
@@ -227,7 +246,7 @@ internal open class FieldScrollLayout(context: Context) : ControlLayout(context)
         private val editor = path.first()
         // Capture the original pointer and screen sample before the sheet moves.
         val down = MotionEvent.obtain(event).apply {
-            if (GESTURE_TRANSFORMS) setLocation(x * edit.scaleX, y * edit.scaleY)
+            if (NODE_TRANSFORMS) setLocation(x * edit.scaleX, y * edit.scaleY)
             offsetLocation((edit.left - canvas.left).toFloat(), (edit.top - canvas.top).toFloat())
         }
         var scrolling = false
@@ -322,4 +341,33 @@ internal open class FieldScrollLayout(context: Context) : ControlLayout(context)
             mapped.recycle()
         }
     }
+}
+
+internal fun ExactFieldHost.collectPromptFieldsInOrder(nodeId: Int, out: MutableList<Int>, depth: Int) {
+    if (depth >= MAX_SCENE_DEPTH) return
+    val node = scene.nodes[nodeId] ?: return
+    if (depth > 0 && node.isDialogRoot) return
+    if (node.isEditable) {
+        out.add(nodeId)
+        return
+    }
+    for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
+        collectPromptFieldsInOrder(cid, out, depth + 1)
+    }
+}
+
+/** Compute total container height (in dp) needed for stacked prompt fields inside [dialogNodeId]. */
+internal fun ExactFieldHost.promptStackHeightDp(dialogNodeId: Int): Float {
+    val found = ArrayList<Int>(4)
+    collectPromptFieldsInOrder(dialogNodeId, found, 0)
+    var total = 0f
+    var count = 0
+    for (id in found) {
+        val node = scene.nodes[id] ?: continue
+        if (node.inert || node.isCovered || node.width <= 0f || node.height <= 0f) continue
+        if (count > 0) total += 8f
+        total += node.height.coerceAtLeast(44f)
+        count++
+    }
+    return total.coerceAtLeast(48f)
 }

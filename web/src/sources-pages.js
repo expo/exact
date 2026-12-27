@@ -46,14 +46,6 @@ function pageDemand(index,demand){
   if(demand==='more')row.demandMore=true;
   else row.demandRetry=true;
 }
-function pageFinite(value){
-  if(Array.isArray(value))return value.every(pageFinite);
-  return typeof value!=='number'||Number.isFinite(value);
-}
-function pageArgument(value){
-  if(!pageFinite(value))throw Error('source argument is not finite');
-  return value;
-}
 // Argument evaluation belongs to the turn. A refused transport request
 // has no capability to settle later, so record its failure here.
 function pageRequest(source,args){
@@ -61,29 +53,7 @@ function pageRequest(source,args){
   try{return requestFor(source,args);}
   catch(error){return {refusal:error.message};}
 }
-// A scalar observing pages can change arguments without changing its HTTP
-// request. Keep a matching flight unless the caller required a fresh answer.
-function pageScalarGate(row,index,force,enabled=row.gate(),args=enabled?row.inputs():null){
-  if(row.enabled===enabled&&(!enabled||!force&&equal(args,row.identity)))return false;
-  const refresh=force||row.enabled===false;
-  row.enabled=enabled;
-  row.identity=enabled?args:null;
-  row.pending=enabled;
-  row.failed=false;
-  row.failure=null;
-  if(!enabled){row.active=null;return true;}
-  const request=row.request(args);
-  if(request.refusal){
-    row.active=null;
-    row.pending=false;
-    row.failed=true;
-    row.failure=['error',row.source+': '+request.refusal,''];
-  }else if(refresh||!row.active||JSON.stringify(request)!==JSON.stringify(row.active.request)){
-    row.active={resource:index,request,forced:refresh};
-  }
-  return true;
-}
-function pageGate(row,index,enabled=row.gate()){
+/*page.scalar*/function pageGate(row,index,enabled=row.gate()){
   if(typeof enabled!=='boolean')throw Error('invalid pagination gate');
   const key=enabled?row.query():null;
   if(enabled&&!Array.isArray(key))throw Error('invalid pagination query key');
@@ -101,14 +71,17 @@ function pageGate(row,index,enabled=row.gate()){
     row.current=row.pending=row.failed=row.pendingMore=row.failedMore=row.capped=row.hasMore=false;
   }
   const head=reset||refresh||retry&&row.failed;
+  // The page asked for before or during a refresh follows the new first page.
+  const waits=!reset&&enabled&&row.hasMore&&(head?row.pendingMore:row.pending&&more&&!row.pendingMore);
   if(head)row.generation++;
   if(!enabled)return reset;
+  if(!head&&waits)return row.pendingMore=true;
   if(!head&&(row.active||row.failed||!row.hasMore||!(row.failedMore?retry:more)))return false;
   const cursor=head?null:row.cursor;
   row.failed=row.failedMore=false;
   row.failure=row.failureMore=null;
   row.pending=head;
-  row.pendingMore=!head;
+  row.pendingMore=!head||waits;
   const request=row.request(cursor);
   row.active={resource:index,request,forced:retry||refresh||reopen,
     generation:head?row.generation:row.committed,page:head?0:row.count,cursor};
@@ -126,6 +99,7 @@ function pageAnswer(row,entry,answer){
   if(!pageFinite(next))throw Error('non-finite pagination cursor');
   if(tail&&!failure&&equal(next,entry.cursor))failure=['pagination','non-advancing pagination cursor',''];
   row.active=null;
+  row.demandMore=!tail&&!failure&&row.pendingMore;
   row.pending=row.pendingMore=false;
   if(!failure){
     if(tail){
@@ -203,7 +177,7 @@ function releasePageApp(entry){
     const row=resources[entry.resource];
     let decoded;
     try{decoded=row.decode(value);}
-    catch(error){return settle({failure:['shape',source+': '+$appMessage(error),'']});}
+    catch(error){return settle({failure:['shape',source+': /*misfit*/'+$appMessage(error),'']});}
     settle({value:decoded});
   },error=>settle({failure:[$appCode(error),source+': '+$appMessage(error),'']}));
 }

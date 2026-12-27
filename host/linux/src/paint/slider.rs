@@ -37,14 +37,16 @@ pub(super) fn draw<const HARDWARE: bool>(
         palette.tone(Tone::Accent, [0x0067c0ff, 0x60cdffff])
     };
     let track = slider_track(rect);
-    let done = pixel(position * track.w as f32);
-    let x = track.x + done;
+    let rtl = flags & flag::LAYOUTRTL != 0;
+    let w = pixel(position * track.w as f32);
+    let done = Rect { w, ..track }.mirror(track, rtl);
+    let x = if rtl { done.x } else { done.x + w };
     let y = track.y + 2;
     let grid = native.grid();
     let clip = grid.clip(clip.within(rect));
     for (part, color) in [
         (track, rail),
-        (Rect { w: done, ..track }, accent),
+        (done, accent),
         (Rect::new(x - 9, y - 9, 18, 18), rail),
         (Rect::new(x - 8, y - 8, 16, 16), palette.canvas()),
         (Rect::new(x - 5, y - 5, 10, 10), accent),

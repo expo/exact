@@ -6,8 +6,16 @@ license.workspace = true
 publish = false
 
 [features]
+# Reduce a large JPEG while it decodes. Only a program that reads photos links it.
 local-photos = ["dep:jpeg-decoder"]
 commands = []
+# With `commands` or `providers`, admit menus in a window that shows a collection.
+collections = []
+tray = ["exact-core-plan/kept-window"]
+reader = []
+event-streams = []
+socket-streams = ["event-streams"]
+surfaces = []
 transfers = ["commands"]
 activities = ["query-clock", "dep:exact-plan-analysis"]
 activity-queries = ["activities"]
@@ -15,7 +23,7 @@ drawing-activities = ["activity-queries"]
 bundled-page = []
 page-activities = ["drawing-activities", "bundled-page"]
 activity-compiler = ["activity-queries", "dep:contract"]
-providers = []
+providers = ["dep:exact-module-schema"]
 facts = []
 signed-updates = ["facts", "dep:exact-delivery"]
 signed-live = ["facts", "exact-core-plan/gtk-live"]
@@ -33,9 +41,10 @@ exact-origin-state = { path = "../../../engine/origin-state", optional = true }
 exact-js-ibex = { path = "../../../js/ibex", optional = true }
 url = { version = "2", optional = true }
 exact-auth-oauth = { path = "../../../auth/oauth", optional = true }
+exact-module-schema = { path = "../../../modules/schema", optional = true }
 exact-motion = { path = "../../../motion" }
 exact-core-link = { path = "../../../engine/core-link" }
-exact-core-plan = { path = "../../../engine/core-plan" }
+exact-core-plan = { path = "../../../engine/core-plan", features = ["full-screen"] }
 exact-plan = { path = "../../../plan" }
 exact-svg-file = { path = "../../svg-file" }
 exact-kernel-style = { path = "../../../kernel/style" }
@@ -49,3 +58,8 @@ png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
 jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
 sha2 = "0.10"
+
+[dev-dependencies]
+exact-linux-api = { path = ".", features = ["local-photos"] }
+contract = { path = "../../../contract/cli" }
+tempfile = "3"

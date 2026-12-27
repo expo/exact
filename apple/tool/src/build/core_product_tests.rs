@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "core_product_button_tests.rs"]
+mod buttons;
 #[path = "core_product_recipe_tests.rs"]
 mod recipes;
 use recipes::{recipe, recipe_with_options};
@@ -294,32 +296,29 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
                 Some("links.rs"),
             );
             assert!(!args.iter().any(|a| a.contains(DYNAMIC)), "{args:?}");
-            assert_eq!(
-                args.iter().any(|a| a.contains("exact_ios_development")),
-                development
-            );
+            for cfg in [IOS_DEVELOPMENT, "exact_core_development"] {
+                assert_eq!(args.iter().any(|a| a.contains(cfg)), development, "{cfg}");
+            }
         }
     }
-    let dev = dynamic_recipe(
+    let mut host = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    let dev = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",
-        "rust-typography",
-        "inputs",
-        false,
-        &[],
+        ("rust-typography", "inputs"),
+        &host,
     );
     for cfg in [SELECTS, DYNAMIC, IOS_DEVELOPMENT, "exact_typography"] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
     assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
-    let dev_img = dynamic_recipe(
+    host.config.images = true;
+    let dev_img = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",
-        "rust-vectors-admission-images",
-        "inputs",
-        true,
-        &[],
+        ("rust-vectors-admission-images", "inputs"),
+        &host,
     );
     let flags = dev_img
         .iter()
@@ -335,52 +334,22 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vector_images",
         "exact_canvas_images",
         "exact_bound_path",
+        "exact_vector_clips",
+        "exact_vector_gradients",
         "exact_file_input",
         "exact_file_cancel",
+        "exact_slider_neutral",
+        "exact_slider_limits",
         "exact_arrangement",
         "exact_date_input",
+        "exact_color_input",
         "exact_wall_clock",
+        "exact_page",
         "exact_live_options",
     ] {
         assert_eq!(flags.matches(&format!("'{cfg}'")).count(), 1, "{flags}");
         assert!(flags.contains(&format!("'--cfg','{cfg}'")), "{flags}");
     }
-    let mac = dynamic_recipe(
-        "out",
-        "aarch64-apple-darwin",
-        "rust-vectors-admission-images",
-        "inputs",
-        true,
-        &["exact_host_appkit"],
-    );
-    assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
-    assert!(mac.iter().any(|arg| arg.contains("exact_wall_clock")));
-    assert!(mac.iter().any(|arg| arg.contains("exact_select_control")));
-    assert!(
-        !mac.iter().any(|arg| arg.contains("exact_live_options")),
-        "{mac:?}"
-    );
-    assert!(
-        mac.iter().any(|arg| arg.contains("exact_bound_path")),
-        "{mac:?}"
-    );
-    assert!(
-        !mac.iter()
-            .any(|arg| arg.contains("exact_file_") || arg.contains("exact_key_routes")),
-        "{mac:?}"
-    );
-    let mac_plain = dynamic_recipe(
-        "out",
-        "aarch64-apple-darwin",
-        "rust",
-        "inputs",
-        false,
-        &["exact_host_appkit"],
-    );
-    assert!(
-        !mac_plain.iter().any(|arg| arg.contains("exact_bound_path")),
-        "{mac_plain:?}"
-    );
 }
 
 /// The reference app links no engine, so neither build of the pair exists for it.
@@ -428,6 +397,35 @@ fn the_archive_is_the_one_cargo_reports_for_the_session() {
         ),
         None
     );
+}
+
+#[test]
+fn the_first_compile_of_each_macos_host_says_that_it_takes_minutes() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut plan = CoreArchivePlan::default();
+    assert_eq!(first_host(&plan, &temp.path().join("new")), None);
+    plan.appkit_host = true;
+    for tier2 in [false, true] {
+        plan.tier2 = tier2;
+        let first = first_host(&plan, &core_directory(temp.path(), tier2)).unwrap();
+        assert!(first.contains("a few minutes the first time"), "{first}");
+        assert_eq!(first.contains("text"), tier2, "{first}");
+        assert_eq!(first_host(&plan, temp.path()), None);
+    }
+}
+
+#[test]
+fn a_macos_host_that_is_compiled_again_says_which_features_changed() {
+    let recipe = |flag: &str| format!("rustc --cfg=exact_core_links {flag}\nlinks");
+    let (plain, focus) = (recipe(""), recipe("--cfg=exact_mac_focus"));
+    assert_eq!(host_again(None, &focus), None);
+    assert_eq!(host_again(Some(&focus), &focus), None);
+    for (last, now) in [(&plain, &focus), (&focus, &plain)] {
+        let why = host_again(Some(last), now).unwrap();
+        assert!(why.contains("other features (mac focus)."), "{why}");
+    }
+    let why = host_again(Some(&plain), &(plain.clone() + " of a scroller")).unwrap();
+    assert!(why.contains("the app's expressions changed."), "{why}");
 }
 
 #[test]
@@ -558,13 +556,13 @@ fn only_the_observed_link_reports_a_mark() {
 /// link time while non-canvas products emit zero canvas linker flags (`P9`).
 #[test]
 fn standalone_tier2_promotion_refuses_origin_and_canvas_instead_of_clobbering_links() {
-    let build_rs = include_str!("../build.rs");
+    let admission = include_str!("admission.rs");
     assert!(
-        build_rs.contains("if origin.is_some() || has_canvas {"),
+        admission.contains("if origin.is_some() || has_canvas {"),
         "standalone Tier-2 auto-promotion must gate out origin and canvas products"
     );
     assert!(
-        build_rs.contains("products do not link Tier-2 text archives yet"),
+        admission.contains("products do not link Tier-2 text archives yet"),
         "origin and canvas Tier-2 plans must fail closed with an explicit refusal"
     );
 }
@@ -837,7 +835,12 @@ fn register(
     (header, registry)
 }
 
-fn registered_product(plan: &exact_plan::Plan, own: Own, hints: bool, admission: bool) -> Selected {
+pub(in crate::build) fn registered_product(
+    plan: &exact_plan::Plan,
+    own: Own,
+    hints: bool,
+    admission: bool,
+) -> Selected {
     let mut product = Selected::of(&BuildAction::LinkOwn(own));
     register(&mut product, plan, false, hints, admission, ("", ""));
     product
@@ -853,6 +856,7 @@ fn markdown_menu_survives_core_registration() {
         let (mut header, _) = register(&mut selected, &plan, false, true, false, ("catalogue", ""));
         swift_hooks::link_markdown(
             crate::selection::markdown_menu(&plan),
+            false,
             &mut Vec::new(),
             &mut header,
         );
@@ -965,40 +969,44 @@ fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
 fn bar_menu_reader_only_enters_selected_products() {
     let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
     for enabled in [false, true] {
-        own.config.bar_menus = enabled;
-        own.config.leading_titles = !enabled;
+        own.config.uikit.bar_menus = enabled;
+        own.config.header_default = enabled;
+        own.config.uikit.leading_titles = !enabled;
+        own.config.title_segments = enabled;
+        own.config.uikit.shared_elements = enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_bar_menus")),
-            enabled
-        );
-        assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_leading_titles")),
-            !enabled
-        );
+        let selected = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+        assert_eq!(selected("exact_header_default"), enabled);
+        assert_eq!(selected("exact_bar_menus"), enabled);
+        assert_eq!(selected("exact_leading_titles"), !enabled);
+        assert_eq!(selected("exact_title_segments"), enabled);
+        assert_eq!(selected("exact_shared_elements"), enabled);
     }
 }
 
 #[test]
 fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
-    for (element, day, time) in [
-        ("input type=\"date\" aria-label=\"Due\"", true, false),
-        ("input type=\"time\" aria-label=\"Start\"", false, true),
+    for (element, day, time, date_time) in [
+        ("input type=\"date\" aria-label=\"Due\"", true, false, false),
+        ("input type=\"time\" aria-label=\"Start\"", false, true, false),
+        ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
         (
             "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"time\" aria-label=\"Start\"",
             true,
             true,
+            false,
         ),
-        ("input aria-label=\"Title\"", false, false),
+        ("input aria-label=\"Title\"", false, false, false),
         (
             "select aria-label=\"Sort\":\n      option \"First\"",
             false,
             false,
+            false,
         ),
     ] {
-        let expected = day || time;
+        let expected = day || time || date_time;
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -1014,7 +1022,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
-            ("TimePicker.swift", time),
+            ("TimePicker.swift", time || date_time),
+            ("DateTimePicker.swift", date_time),
             ("PickerValue.swift", expected),
         ] {
             assert_eq!(
@@ -1025,16 +1034,55 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         }
         own.config.date_picker = hosts.date_picker.any();
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        // A macOS module pack has no links file.
+        for links in [Some("links.rs"), None] {
+            let args = core_archive_recipe("out", &plan, links).unwrap().join(" ");
+            assert_eq!(args.contains("exact_date_input"), expected, "{element} {links:?}");
+        }
+    }
+}
+
+#[test]
+fn a_color_well_links_only_with_a_color_input() {
+    let dir = tempfile::tempdir().unwrap();
+    for (kind, reloadable, expected) in [
+        ("color", false, true),
+        ("email", false, false),
+        ("email", true, true),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Tint\"\n");
+        let app = contract::compile(&source).unwrap();
+        let mut sources = Vec::new();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let hosts = swift_link::select_opt_in_hosts(
+            &app,
+            dir.path(),
+            false,
+            reloadable,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        for file in ["ColorWell.swift", "ColorChoice.swift", "PickerButton.swift"] {
+            let linked = sources.iter().any(|p| p.ends_with(file));
+            assert_eq!(linked, expected, "{kind} {file}");
+        }
+        assert_eq!(crate::selection::native(&app, "Field"), kind == "email");
+        own.config.color_well = hosts.color_well;
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         assert_eq!(
-            args.iter().any(|arg| arg.contains("exact_date_input")),
-            expected
+            args.join(" ").contains("exact_color_input"),
+            expected,
+            "{kind}"
         );
     }
 }
 
 #[test]
-fn standalone_wall_clock_is_selected_by_exact_time_alone() {
+fn standalone_wall_clock_selects_preferences_only_with_catalogs() {
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let viewport = contract::compile(
         r#"type Size = { width: number }
@@ -1062,11 +1110,14 @@ component App:
 "#,
     )
     .unwrap();
+    let catalog =
+        contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
         (&place, true),
+        (&catalog, true),
     ] {
         let ordinary = SessionArchive::for_plan(app, false, None);
         assert_eq!(ordinary.is_some(), selected);
@@ -1084,6 +1135,10 @@ component App:
             assert_eq!(header.contains(&symbol), selected);
             assert_eq!(registry.contains(&symbol), selected);
             assert_eq!(registry.contains("observeWallClock"), selected);
+            assert_eq!(
+                registry.contains("currentLocaleDidChangeNotification"),
+                app.locale.is_some()
+            );
         }
         for piece in ["session", "inputs"] {
             let plan = own.ios_plan(false, ("rust", "aarch64-apple-ios", piece), false);
@@ -1091,6 +1146,10 @@ component App:
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_wall_clock")),
                 selected
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_localized")),
+                app.locale.is_some()
             );
             assert_eq!(plan.uses_no_std(), piece == "session");
         }
@@ -1108,11 +1167,17 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         "list listStyle=\"inset-grouped\":\n      section:\n        row:\n          text \"Map\"",
     );
     let markdown = app(r#"text "**bold**" markup="markdown""#);
+    let card = contract::compile("component App:\n  state open = false\n  action go:\n    open = false\n  action changed(e: ToggleEvent):\n    open = e.newState == \"open\"\n  view:\n    scroll height=100:\n      row delete=go toggle=changed:\n        text \"Eggs\"\n").unwrap();
     let cases = [
+        (
+            app("label:\n      text \"Name\"\n      input"),
+            "exact_control_label",
+        ),
         (select, "exact_select_control"),
         (toggle, "exact_switch_control"),
         (list, "exact_grouped_rows"),
         (markdown, "exact_apple_markdown"),
+        (card, "exact_swipe_toggles"),
     ];
     let plain = native_archive_args(&hello, true);
     for (app, expected) in &cases {
@@ -1126,13 +1191,11 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         }
         assert!(!plain.iter().any(|arg| arg.contains(expected)));
     }
-    let dev = dynamic_recipe(
+    let dev = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",
-        "rust-native",
-        "inputs",
-        false,
-        &[],
+        ("rust-native", "inputs"),
+        &Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)),
     );
     for (_, flag) in cases {
         assert!(
@@ -1142,302 +1205,41 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
     }
 }
 
-fn button_plan(attributes: &str) -> exact_plan::Plan {
-    contract::compile(&format!(
-        "component App:\n  view:\n    button \"Go\" appearance=\"auto\" {attributes}\n"
-    ))
-    .unwrap()
-}
-
 #[test]
-fn button_metrics_admit_supported_uikit_faces() {
-    use exact_core_plan::{AdmissionHost, StyleColumn};
-    let dir = tempfile::tempdir().unwrap();
-    let glass = [
-        ("glass", 9),
-        ("prominent-glass", 10),
-        ("clear-glass", 11),
-        ("prominent-clear-glass", 12),
-    ];
-    for (name, _) in glass {
-        let style = format!(r#"buttonStyle="{name}""#);
-        crate::admit_ios_plan(&button_plan(&style), dir.path(), false).unwrap();
-        let sized = button_plan(&format!(r#"{style} -exact-control-size="regular""#));
-        let errors = crate::admit_ios_plan(&sized, dir.path(), false).unwrap_err();
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.key.as_deref() == Some("style.control_size")
-                    && e.binding.is_some()
-                    && e.message.contains("minimumOS")),
-            "{style}: {errors:?}"
-        );
-    }
-    std::fs::write(
-        dir.path().join("app.json"),
-        r#"{"app":{"id":"org.exact.buttons","name":"Buttons"},"host":{"ios":{"minimumOS":"26.0"}}}"#,
-    )
-    .unwrap();
-    let standard = [
-        ("plain", 1),
-        ("gray", 2),
-        ("tinted", 3),
-        ("filled", 4),
-        ("borderless", 5),
-        ("bordered", 6),
-        ("bordered-tinted", 7),
-        ("bordered-prominent", 8),
-    ];
-    for (name, style) in standard.into_iter().chain(glass) {
-        for (size, code) in [("mini", 1), ("small", 2), ("regular", 3), ("large", 4)] {
-            let plan = button_plan(&format!(
-                r#"buttonStyle="{name}" -exact-control-size="{size}""#
-            ));
-            crate::admit_ios_plan(&plan, dir.path(), false).unwrap();
-            exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-            assert_eq!(
-                button_metrics::content(&plan)
-                    .titles
-                    .into_keys()
-                    .collect::<std::collections::BTreeSet<_>>(),
-                std::collections::BTreeSet::from([(style, code)])
-            );
-            for host in [
-                AdmissionHost::AppKit,
-                AdmissionHost::AndroidCanvas,
-                AdmissionHost::Portable,
-            ] {
-                let admission = exact_core_link::dynamic(StyleColumn::Web)
-                    .admit_on(host, &plan, |_, _| {})
-                    .unwrap();
-                assert!(!admission.missing.contains_key("style.control_size"));
-            }
-        }
-    }
-    let add = contract::compile(
-        r##"component App:
-  state count = 0
-  action add:
-    count = count + 1
+fn the_activity_bridge_needs_the_standard_library_even_without_a_resource() {
+    let source = r#"type Started = { id: string }
+type Fast = { left: number }
+component App:
+  mutation sent as shape Started
+  action start:
+    send sent = startActivity("fast", Fast(left=3))
   view:
-    button press=add buttonStyle="prominent-glass" -exact-control-size="large" accent-color="#245c46":
-      text "Add a little"
-"##,
-    )
-    .unwrap();
-    crate::admit_ios_plan(&add, dir.path(), false).unwrap();
-    let mut registry = String::new();
-    button_metrics::emit(
-        &add,
-        false,
-        &mut Vec::new(),
-        &mut String::new(),
-        &mut registry,
-    );
-    assert!(
-        registry.contains(r#"ButtonFace(style: 10, size: 4): ["Add", "a", "little"]"#),
-        "{registry}"
-    );
-    // Custom face overrides admit cleanly without pre-captured ButtonMetrics.
-    let custom = button_plan(r#"font-size=20 -exact-control-size="large""#);
-    crate::admit_ios_plan(&custom, dir.path(), false).unwrap();
-    assert!(!button_metrics::sized(&custom));
-    let plain = button_plan(r#"-exact-control-size="large""#);
-    crate::admit_ios_plan(&plain, dir.path(), false).unwrap();
-    assert_eq!(
-        button_metrics::content(&plain)
-            .titles
-            .into_keys()
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from([(1, 4)])
-    );
-    // Resident / non-standalone hosts admit -exact-control-size without ButtonMetrics refusal.
-    crate::admit_ios_plan(&plain, dir.path(), true).unwrap();
-    for own in [Own::Seed, Own::DynamicCore] {
-        let mut sel = Selected::of(&BuildAction::LinkOwn(own));
-        sel.select_app_providers(&plain, &serde_json::Value::Null, true)
-            .unwrap();
-        assert!(!sel.config.button_metrics);
-    }
-    let mut non_standalone = Selected::of(&BuildAction::Link);
-    non_standalone
-        .select_app_providers(&plain, &serde_json::Value::Null, false)
-        .unwrap();
-    assert!(!non_standalone.config.button_metrics);
-}
-
-#[test]
-fn button_metrics_refuse_unqualified_faces_at_check_and_link() {
-    let dir = tempfile::tempdir().unwrap();
-    for node in [
-        r#"button "Go" -exact-control-size=mode"#,
-        r#"button "Go" -exact-control-size="giant""#,
-        r#"button "Go" appearance="none" -exact-control-size="small""#,
-        r#"text "Go" -exact-control-size="small""#,
-    ] {
-        let source = format!("component App:\n  state mode = \"small\"\n  state active = true\n  action update(value: string):\n    mode = value\n  view:\n    {node}\n");
-        // Some combinations are already refused by the contract front end.
-        if let Ok(plan) = contract::compile(&source) {
-            assert!(
-                crate::admit_ios_plan(&plan, dir.path(), false).is_err(),
-                "{node}"
-            );
-            assert!(
-                exact_core_link::emit_uikit(&plan, false, false, true, false).is_err(),
-                "{node}"
-            );
-        }
-    }
-}
-
-#[test]
-fn button_metrics_prepare_all_closed_captions_and_fall_back_on_runtime_text() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = r#"component App:
-  state changed = false
-  state title = "Start"
-  action toggle:
-    changed = !changed
-    title = title + "!"
-  view:
-    column:
-      button press=toggle -exact-control-size=(title == "regular" ? "regular" : "large") buttonStyle=(changed ? "plain" : "bordered"):
-        text (changed ? "Done" : "العربية")
-      button "Other" -exact-control-size="small"
-      button:
-        text title
+    button "Start" press=start
 "#;
     let plan = contract::compile(source).unwrap();
-    crate::admit_ios_plan(&plan, dir.path(), false).unwrap();
-    let mut registry = String::new();
-    button_metrics::emit(
-        &plan,
-        true,
-        &mut Vec::new(),
-        &mut String::new(),
-        &mut registry,
-    );
-    for style in [1, 6] {
-        for size in [3, 4] {
-            assert!(
-                registry.contains(&format!(
-                    r#"ButtonFace(style: {style}, size: {size}): ["Done", "العربية"]"#
-                )),
-                "{registry}"
-            );
-        }
-    }
-    assert!(registry.contains(r#"ButtonFace(style: 1, size: 2): ["Other"]"#));
-    // Runtime-titled sized buttons are admitted and skip ButtonMetrics rather than refusing.
-    let open =
-        contract::compile(&source.replace("button:", r#"button -exact-control-size="large":"#))
-            .unwrap();
-    crate::admit_ios_plan(&open, dir.path(), false).unwrap();
-    let manifest = contract::Manifest::read(dir.path()).unwrap();
-    assert!(button_metrics::target_error(&open, &manifest).is_none());
-    assert!(!button_metrics::content(&open)
-        .titles
-        .get(&(1, 4))
-        .is_some_and(|words| words.contains("Start")));
+    let own = registered_product(&plan, Own::Core, false, false);
+    let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+    assert!(archive.uikit.activities);
+    assert!(!archive.uses_no_std());
 }
 
 #[test]
-fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
-    let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
-    let button = button_plan(r#"-exact-control-size="regular""#);
-    let mut unsized_product = Selected::of(&BuildAction::LinkOwn(Own::Core));
-    unsized_product
-        .select_app_providers(
-            &button_plan(r#"buttonStyle="plain""#),
-            &serde_json::Value::Null,
-            true,
-        )
-        .unwrap();
-    assert!(!unsized_product.config.button_metrics);
-    let mut promoted = Selected::of(&BuildAction::Link);
-    promoted
-        .select_app_providers(&button, &serde_json::Value::Null, true)
-        .unwrap();
-    assert!(promoted.is_core() && promoted.config.button_metrics);
-    let mixed = contract::compile(
-        r#"component App:
-  view:
-    button buttonStyle="bordered" -exact-control-size="small":
-      image "symbol:star-fill"
-      text "Save"
-"#,
-    )
-    .unwrap();
-    let mut registry = String::new();
-    button_metrics::emit(
-        &mixed,
-        false,
-        &mut Vec::new(),
-        &mut String::new(),
-        &mut registry,
-    );
-    assert!(registry.contains("exact_session_button_metrics"));
-    assert!(
-        registry.contains(r#"ButtonFace(style: 6, size: 2): ["Save"]"#),
-        "{registry}"
-    );
-    assert!(registry.contains(r#"("star-fill", "star.fill")"#));
-    for (app, enabled) in [(&hello, false), (&button, true)] {
-        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        let before = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
-        own.select_app_providers(app, &serde_json::Value::Null, true)
-            .unwrap();
-        assert_eq!(own.config.button_metrics, enabled);
-        let mut sources = Vec::new();
-        swift_link::select_opt_in_hosts(
-            app,
-            &root().join("apps/hello"),
-            false,
-            false,
-            false,
-            &mut sources,
-            &own,
-        )
-        .unwrap();
-        let (mut header, mut registry) = register(&mut own, app, false, enabled, false, ("", ""));
-        if own.config.button_metrics {
-            button_metrics::emit(app, true, &mut sources, &mut header, &mut registry);
-        }
-        let catalogue = if enabled { "rust-native" } else { "rust" };
-        let product = own.ios_plan(false, (catalogue, "aarch64-apple-ios", "session"), false);
-        let args = core_archive_recipe("out", &product, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|a| a.contains("exact_button_metrics")),
-            enabled
-        );
-        assert_eq!(header.contains("exact_worker_button_metrics"), enabled);
-        assert_eq!(registry.contains("ButtonFace(style: 1, size: 3)"), enabled);
-        for file in [
-            "ButtonMetrics.swift",
-            "ButtonEnvironment.swift",
-            "ButtonConfiguration.swift",
-        ] {
-            assert_eq!(sources.iter().any(|p| p.ends_with(file)), enabled, "{file}");
-        }
-        // Plain/sized buttons without backgroundMaterial never pull GlassHost.swift.
-        assert!(!sources.iter().any(|p| p.ends_with("GlassHost.swift")));
-        if !enabled {
-            assert_eq!(
-                args,
-                core_archive_recipe("out", &before, Some("links.rs")).unwrap()
-            );
-            assert_eq!(own.links.unwrap(), registered_links(&hello, Own::Core));
-        }
-    }
-}
-
-#[test]
-fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
-    for (marker, expected) in [(" persist", true), ("", false)] {
-        let plan = contract::compile(&format!(
-            "component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n"
-        ))
-        .unwrap();
+fn standalone_uikit_links_root_settings_only_for_kept_values() {
+    let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let size = |marker| {
+        format!("component App\n  state size = 12{marker}\n  view\n    text `Size ${{size}}`\n")
+    };
+    let language = |step| {
+        format!("component App\n  state n = 0\n  action go\n    {step}\n  view\n    button t(\"plain\") press=go\n")
+    };
+    for (source, expected) in [
+        (size(" persist"), true),
+        (size(""), false),
+        (language("setLocale(\"fr\")"), true),
+        (language("n = 1"), false),
+    ] {
+        let plan = contract::compile_path_source(&tables, &source).unwrap();
         let own = registered_product(&plan, Own::Core, false, false);
         let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
@@ -1450,14 +1252,45 @@ fn standalone_uikit_links_root_settings_only_for_persisted_slots() {
 }
 
 #[test]
+fn uikit_shares_saves_only_between_scenes_that_keep_values() {
+    for (marker, step, expected) in [
+        (" persist", "openWindow(\"/editor\")", true),
+        (" persist", "nav = go(nav, \"/editor\")", false),
+        ("", "openWindow(\"/editor\")", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "routes nav:\n  home \"/\":\n    editor \"/editor\"\ncomponent App:\n  state draft = \"\"{marker}\n  action edit:\n    {step}\n  view:\n    main navigationKey=`${{top(nav).id}}`:\n      text draft\n      button \"Edit\" press=edit\n"
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, false);
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_shared_settings")),
+            expected,
+            "{marker:?} {step}"
+        );
+    }
+    // The development host opens any plan.
+    let dev = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-native", "inputs"),
+        &Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)),
+    );
+    assert!(dev.iter().any(|a| a.contains("exact_shared_settings")));
+}
+
+#[test]
 fn text_controls_select_only_the_presenter_that_draws_the_words() {
     let button = r#"text "go" press=go role="button""#;
     let link = r#"text "go" href="https://example.com/""#;
     let linked = format!("text:\n        {link}");
     let paragraph = |run| format!("text:\n      {run}");
     let siblings = |first, second| format!("column:\n      {first}\n      {second}");
+    let filled = "text \"code\" background-color=\"#eeeeee\"";
     for (body, inline, standalone) in [
         (button.to_owned(), false, true),
+        (filled.to_owned(), false, false),
+        (paragraph(filled), false, false),
         (link.to_owned(), false, true),
         (r#"text "Hello""#.to_owned(), false, false),
         (paragraph(r#"text "plain""#), false, false),
@@ -1470,12 +1303,16 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
             "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    {body}\n"
         ))
         .unwrap();
+        let hooks = swift_hooks::SwiftHooks::default();
         for reloadable in [false, true] {
+            let reload = reloadable.then_some(&hooks);
             let mut sources = Vec::new();
-            swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            swift_link::text_sources(&mut sources, true, true, &plan, reload);
+            let pills = body == paragraph(filled);
             for (name, expected) in [
                 ("InlineControls.swift", inline),
-                ("TextSelectionLayout.swift", inline),
+                ("InlinePill.swift", pills),
+                ("TextSelectionLayout.swift", inline || pills),
                 ("TextControl.swift", standalone),
             ] {
                 assert_eq!(
@@ -1485,5 +1322,31 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_language_links_its_reader_and_the_spoken_ranges() {
+    let plain = "component App:\n  view:\n    column:\n      text \"Cat\"\n";
+    for (source, linked) in [
+        (plain.to_owned(), false),
+        (plain.replace("\"Cat\"", "\"Cat\" lang=\"ja\""), true),
+        (plain.replace("column", "column lang=\"ja\""), true),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::typography(&plan), linked, "{source}");
+        assert_eq!(crate::selection::accessibility(&plan), linked, "{source}");
+        assert_eq!(crate::selection::spoken_ranges(&plan), linked, "{source}");
+        let mut sources = Vec::new();
+        swift_link::text_sources(&mut sources, true, linked, &plan, None);
+        for name in ["TextLanguage.swift", "LabelLanguage.swift"] {
+            let count = sources.iter().filter(|path| path.ends_with(name)).count();
+            assert_eq!(count, usize::from(linked), "{name} for {source}");
+        }
+        // Only a core of its own has the entries that the reader calls.
+        let mut own = Selected::of(&BuildAction::Link);
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(own.is_core(), linked, "{source}");
     }
 }

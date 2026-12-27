@@ -5,6 +5,7 @@ import android.graphics.Typeface;
 
 public class TextPaint extends Paint {
     public int bgColor;
+    public float density = 1;
 
     public TextPaint() {}
 
@@ -37,6 +38,12 @@ public class TextPaint extends Paint {
     public void setLetterSpacing(float spacing) {}
 
     public void setFontFeatureSettings(String settings) {}
+
+    public android.os.LocaleList getTextLocales() {
+        return null;
+    }
+
+    public void setTextLocales(android.os.LocaleList locales) {}
 
     public int getFontMetricsInt(FontMetricsInt metrics) {
         throw new UnsupportedOperationException();

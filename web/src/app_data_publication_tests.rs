@@ -578,7 +578,8 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
         let (result, paths) = session.build_observed(&options);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         assert_eq!(session.bundle_builds(), builds);
-        let index = fs::read_to_string(options.out.join("exact-app-modules/index.mjs")).unwrap();
+        let index = crate::tests::addressed(&options.out, "exact-app-modules/*/index.mjs");
+        let index = fs::read_to_string(index.unwrap()).unwrap();
         (paths, index)
     };
     let (paths, index) = rebuild("out", 1);
@@ -589,7 +590,9 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
             "missing watch for {input}"
         );
     }
-    let modules = temp.path().join("out/exact-app-modules");
+    let entry_file =
+        crate::tests::addressed(&temp.path().join("out"), "exact-app-modules/*/index.mjs");
+    let modules = entry_file.unwrap().parent().unwrap().to_owned();
     assert!(index.contains("countLetters") && index.contains("import("));
     let mut chunks = 0;
     for file in fs::read_dir(&modules).unwrap() {
@@ -761,7 +764,8 @@ fn seeded_app_sources_reject_unchecked_inputs_before_publication() {
     let result = publish(&app, &out, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     assert_eq!(
-        fs::read_to_string(out.join("exact-app-modules/index.mjs")).unwrap(),
+        fs::read_to_string(crate::tests::addressed(&out, "exact-app-modules/*/index.mjs").unwrap())
+            .unwrap(),
         entry
     );
 }
@@ -813,4 +817,20 @@ export function countLetters(value: string) {{ return stamp() + value.length }}
     fs::write(app.join("time.ts"), helper).unwrap();
     let result = publish(&app, &temp.path().join("accepted"), false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+}
+
+#[test]
+fn a_read_of_the_environment_names_the_module_that_it_needs() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    for source in [
+        "const env = import.meta.env;\nexport function countLetters(value: string) { return value.length }\n",
+        "export function countLetters(value: string) { return (import.meta.env.TEST_COUNT_LETTER ?? value).length }\n",
+    ] {
+        fs::write(app.join("app.ts"), source).unwrap();
+        let result = publish(&app, &temp.path().join("out"), false);
+        let message = &result.findings[0].message;
+        assert!(message.contains("`import.meta`") && message.contains("app-sources"), "{message}");
+    }
 }

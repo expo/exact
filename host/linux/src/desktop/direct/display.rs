@@ -59,6 +59,10 @@ impl Contact {
             dragging: false,
         }
     }
+    fn lift(&self) -> (f32, f32) {
+        self.last
+    }
+
     fn motion(&mut self, x: f32, y: f32) -> Option<f32> {
         let (_, old) = std::mem::replace(&mut self.last, (x, y));
         if self.dragging {
@@ -201,7 +205,7 @@ pub(super) fn run(
         if let Some(tool) = host.tool.take() {
             state.use_tool(tool);
         }
-        if state.closed {
+        if state.closed || host.closed {
             return Ok(());
         }
         host.expire_bar();
@@ -275,6 +279,7 @@ pub(super) fn run(
             match event {
                 Input::Resize(serial, (w, h)) => {
                     host.resize(w, h, host.scale)?;
+                    host.fill(state.output.chrome.mode.full)?;
                     state.output.asks.push((serial, host.wanted));
                 }
                 Input::Mode(mode) => state.output.chrome.mode = mode,
@@ -306,6 +311,7 @@ pub(super) fn run(
                 }
                 Input::PointerLeave => {
                     state.frame_left();
+                    host.clicks = Default::default();
                     host.held = None;
                     host.thumb = None;
                     host.selecting = false;
@@ -379,13 +385,15 @@ pub(super) fn run(
                 }
                 Input::TouchUp(id, time) => {
                     if let Some((_, touch)) = host.touch.take_if(|t| t.0 == id) {
-                        let (x, y) = touch.down;
+                        let (x, y) = touch.lift();
                         host.press(x, y, false);
+                        host.clicks = Default::default();
                         host.release(time);
                     }
                 }
                 Input::TouchCancel => {
                     host.touch = None;
+                    host.clicks = Default::default();
                     host.held = None;
                     host.thumb = None;
                     host.fingers = Default::default();

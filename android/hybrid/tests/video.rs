@@ -7,32 +7,108 @@ mod wire;
 /// Runs the source selection of `build.sh` for an app with a video, with images, both or neither.
 #[cfg(unix)]
 #[test]
-fn a_video_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
+fn each_kind_of_media_links_only_its_own_player_and_reader() {
     let hybrid = env!("CARGO_MANIFEST_DIR");
     let recipe = std::fs::read_to_string(format!("{hybrid}/build.sh")).unwrap();
-    let block = |feature: &str| {
-        let start = format!("if [ \"$has_{feature}\" = \"1\" ]; then\n    set -- ");
-        assert_eq!(recipe.matches(&start).count(), 1, "{feature}");
+    let block = |test: &str| {
+        let start = format!("if [ {test} ]; then\n    set -- ");
+        assert_eq!(recipe.matches(&start).count(), 1, "{test}");
         let (_, rest) = recipe.split_once(&start).unwrap();
         format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
     };
     let script = format!(
-        "root=$1 has_video=$2 has_images=$3 has_video_controls=0 has_image_events=0\n\
-         has_image_sizes=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
-         set --\n{}{}printf '%s\\n' \"$@\"",
-        block("video"),
-        block("images")
+        "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_background_playback=$5\n\
+         has_image_data=$6 has_media_artwork=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         set --\n{}{}{}{}printf '%s\\n' \"$@\"",
+        block(r#""$has_video" = "1""#),
+        block(r#""$has_audio" = "1""#),
+        block(r#""$has_video$has_audio" != "00""#),
+        block(r#""$has_images" = "1""#)
     );
-    for (video, images, expected) in [
-        ("1", "0", &["AppFiles.kt"][..]),
-        ("0", "1", &["AppFiles.kt", "AppImages.kt"]),
-        ("1", "1", &["AppFiles.kt", "AppImages.kt"]),
-        ("0", "0", &[]),
+    for (video, audio, images, service, data, expected) in [
+        (
+            "1",
+            "0",
+            "0",
+            "0",
+            "0",
+            &[
+                "ExactVideoHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackServiceStub.kt",
+            ][..],
+        ),
+        (
+            "0",
+            "1",
+            "0",
+            "0",
+            "0",
+            &[
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackServiceStub.kt",
+            ],
+        ),
+        (
+            "1",
+            "1",
+            "1",
+            "1",
+            "1",
+            &[
+                "ExactVideoHost.kt",
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "PlaybackService.kt",
+                "MediaArtwork.kt",
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageData.kt",
+                "ImageDiskCache.kt",
+                "ImageResultsStub.kt",
+                "ImageShrink.kt",
+                "ImageStore.kt",
+            ],
+        ),
+        (
+            "0",
+            "1",
+            "0",
+            "1",
+            "0",
+            &[
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackService.kt",
+                "MediaArtworkStub.kt",
+            ],
+        ),
+        (
+            "0",
+            "0",
+            "1",
+            "0",
+            "0",
+            &[
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageDataStub.kt",
+                "ImageDiskCache.kt",
+                "ImageResultsStub.kt",
+                "ImageShrink.kt",
+                "ImageStore.kt",
+            ],
+        ),
+        ("0", "0", "0", "0", "0", &[]),
     ] {
         let run = std::process::Command::new("sh")
             .args(["-euc", &script, "sh"])
             .arg(format!("{hybrid}/../.."))
-            .args([video, images])
+            .args([video, audio, images, service, data])
             .output()
             .unwrap();
         assert!(run.status.success(), "{run:?}");
@@ -40,10 +116,78 @@ fn a_video_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
         let names: Vec<_> = sources
             .lines()
             .filter_map(|path| path.rsplit('/').next())
-            .filter(|name| name.starts_with("App"))
+            .filter(|name| {
+                ["App", "Image", "Media", "Playback"]
+                    .iter()
+                    .any(|start| name.starts_with(start))
+                    || name.ends_with("Host.kt")
+            })
             .collect();
-        assert_eq!(names, expected, "video {video}, images {images}");
+        assert_eq!(
+            names, expected,
+            "video {video}, audio {audio}, images {images}, service {service}"
+        );
     }
+}
+
+/// Runs the asset staging of `build.sh` on every kind of sound beside a video.
+#[cfg(unix)]
+#[test]
+fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
+    let recipe = include_str!("../package-apk.sh");
+    let (_, rest) = recipe
+        .split_once("\"$has_pictures\" \"$has_video\" \"$has_fonts\" \"$has_audio\" \"$has_sounds\" <<'PYEOF'\n")
+        .unwrap();
+    let (script, _) = rest.split_once("\nPYEOF\n").unwrap();
+    let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("staged-sounds-{}", std::process::id()));
+    let (assets, upper) = (stage.join("assets"), stage.join("upper"));
+    for (folder, names) in [
+        (
+            &assets,
+            &[
+                "a.mp3", "b.m4a", "c.aac", "d.wav", "e.flac", "f.ogg", "g.mp4",
+            ][..],
+        ),
+        (&upper, &["h.WAV"]),
+    ] {
+        std::fs::create_dir_all(folder).unwrap();
+        for name in names {
+            std::fs::write(folder.join(name), b"x").unwrap();
+        }
+    }
+    let run = |from: &std::path::Path, to: &str, audio: &str, short: &str| {
+        let to = stage.join(to);
+        let run = std::process::Command::new("python3")
+            .args(["-c", script])
+            .args([from, &to])
+            .args(["0", "0", "0", audio, short])
+            .output()
+            .unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(to)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        (run.status.success(), names.join(" "))
+    };
+    let sounds = "a.mp3 b.m4a c.aac d.wav e.flac f.ogg";
+    for name in sounds.split(' ') {
+        let stored = format!("    -0 {} \\\n", &name[1..]);
+        assert!(recipe.contains(&stored), "aapt2 compresses {name}");
+    }
+    assert!(include_str!("../build.sh").contains("\"$has_audio:--cfg exact_audio\""));
+    assert_eq!(run(&assets, "with", "1", "0"), (true, sounds.into()));
+    assert_eq!(run(&assets, "without", "0", "0"), (true, String::new()));
+    // A short sound is a WAV file.
+    assert_eq!(run(&assets, "short", "0", "1"), (true, "d.wav".into()));
+    assert_eq!(
+        run(&upper, "short-refused", "0", "1"),
+        (false, String::new())
+    );
+    assert_eq!(run(&upper, "refused", "1", "0"), (false, String::new()));
+    std::fs::remove_dir_all(stage).unwrap();
 }
 
 #[cfg(all(exact_native, exact_video))]
@@ -297,6 +441,100 @@ component App
         );
     }
 
+    #[cfg(exact_now_playing)]
+    #[test]
+    fn a_story_sends_the_policy_and_title_with_the_same_item() {
+        let plan = compile_plan(
+            r#"
+component App:
+  view:
+    video "assets/clip.mp4" paused=false audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="assets/one.png")
+"#,
+        );
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let frame = session.take_and_acknowledge_delta().unwrap();
+        let video = crate::wire::Mirror::default().apply(&frame).video.unwrap();
+        let item = &video.upserts[0];
+        assert_eq!(item.flags, 16 | 64 | 128);
+        assert_eq!(
+            item.src,
+            "assets/clip.mp4\0Chapter one\0Reader\0Stories\0assets/one.png"
+        );
+    }
+
+    #[cfg(all(exact_canvas_images, exact_video_poster))]
+    #[test]
+    fn a_poster_is_an_image_of_its_video() {
+        let plan = compile_plan(
+            r##"
+component App
+  state cover = "assets/one.png"
+  action next
+    cover = "https://example.org/two.png"
+  action drop
+    cover = ""
+  view
+    column
+      video "assets/a.mp4" poster=cover color="#ff0000" width=320 height=180
+      video "assets/b.mp4" poster="assets/b.png" object-fit="cover" width=320 height=180
+      video "assets/c.mp4" color="#ff0000" width=320 height=180
+      button press=next
+        text "Next"
+      button press=drop
+        text "Drop"
+"##,
+        );
+        assert!(exact_core_plan::native_tables::video_poster(
+            &exact_plan::Plan::decode(&plan).unwrap()
+        ));
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = crate::wire::Mirror::default();
+        let first = session.take_and_acknowledge_delta().unwrap();
+        let videos = mirror.apply(&first).video.unwrap().upserts;
+        let seen = |mirror: &crate::wire::Mirror| {
+            videos
+                .iter()
+                .map(|video| {
+                    let node = &mirror.nodes[&video.node];
+                    (node.image_url.clone(), node.object_fit, node.has_text_color)
+                })
+                .collect::<Vec<_>>()
+        };
+        // Fit 1 is contain and 2 is cover, as on an image. The colour does not tint the poster.
+        let rest = [("assets/b.png".into(), 2, false), (String::new(), 0, false)];
+        let with = |source: &str, fit| {
+            let mut all = vec![(source.to_owned(), fit, false)];
+            all.extend(rest.clone());
+            all
+        };
+        assert_eq!(seen(&mirror), with("assets/one.png", 1));
+        for (label, source, fit) in [("Next", "https://example.org/two.png", 1), ("Drop", "", 0)] {
+            let (id, generation) = find_button(&session, label);
+            assert!(session.press(session.snapshot().header.revision, id, generation, 10));
+            let frame = session.take_and_acknowledge_delta().unwrap();
+            assert!(
+                mirror.apply(&frame).video.is_none(),
+                "{label}: the player stays"
+            );
+            assert_eq!(seen(&mirror), with(source, fit), "{label}");
+        }
+    }
+
     #[cfg(exact_android_canvas)]
     #[test]
     fn video_controls_projects_bit5_and_toggles_dynamically_in_exvd() {
@@ -411,7 +649,7 @@ component App
 }
 
 #[test]
-fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
+fn video_controls_admission_matches_host_and_keeps_audio_controls_refused() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
     let links = exact_core_link::dynamic(StyleColumn::Web);
 
@@ -469,36 +707,37 @@ fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
         audio_admit.missing
     );
 
-    // 3. Video playback events (`play`, `pause`, `ended`, `timeupdate`) stay refused on AndroidCanvas.
+    // 3. An Android app takes each event of a player, and of nothing else.
+    assert!(!exact_core_plan::native_tables::uses_player_events(
+        &audio_plan
+    ));
     let events_plan = contract::compile(
         r#"component App
   state count = 0
   state pos = 0
   action onEvent
     count = count + 1
+  action onError(message: string)
+    count = 0
   action onTime(t: number)
     pos = t
   view
     column width="100%" height="100%"
-      video "assets/videos/demo.mp4" controls=true play=onEvent pause=onEvent ended=onEvent timeupdate=onTime width=320 height=180
+      video "assets/videos/demo.mp4" controls=true play=onEvent pause=onEvent ended=onEvent error=onError timeupdate=onTime durationchange=onTime width=320 height=180
 "#,
     )
     .unwrap();
+    assert!(exact_core_plan::native_tables::uses_player_events(
+        &events_plan
+    ));
     let events_admit = links
         .admit_on(AdmissionHost::AndroidCanvas, &events_plan, |_, _| {})
         .unwrap();
-    for key in [
-        "handlers.event.play",
-        "handlers.event.pause",
-        "handlers.event.ended",
-        "handlers.event.timeupdate",
-    ] {
-        assert!(
-            events_admit.missing.contains_key(key),
-            "AndroidCanvas must keep `{key}` refused: {:?}",
-            events_admit.missing
-        );
-    }
+    assert!(
+        events_admit.missing.is_empty(),
+        "{:?}",
+        events_admit.missing
+    );
 }
 
 #[test]
@@ -530,7 +769,9 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/ExactVideoControls.kt"),
     )
     .unwrap();
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
+    let build_sh = ["build.sh", "plan-features.sh", "package-apk.sh"]
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .concat();
     let canvas_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactCanvasView.kt"))
             .unwrap();
@@ -564,7 +805,6 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         "MediaPlayer",
         "TextureView",
         "LAYER_TYPE_HARDWARE",
-        "openFd(assetPath)",
         "VIDEO_TAIL_MAGIC",
     ] {
         assert!(
@@ -579,7 +819,6 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     assert!(canvas_kt.contains("videoPreLayerPunch"));
     assert!(canvas_kt.contains("node.isCovered"));
     assert!(real.contains("punchVideoDescendants"));
-    assert!(real.contains("MAX_SCENE_DEPTH"));
     assert!(real.contains("projectVideoGeometry"));
     assert!(real.contains("planPreparedPlayback"));
     assert!(real.contains("collectVideoPaintOrder"));
@@ -638,6 +877,10 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/VideoGeometry.kt"),
     )
     .unwrap();
+    let (_, traversal) = video_geom
+        .split_once("fun collectVideoPaintOrder(")
+        .unwrap();
+    assert!(traversal.contains("MAX_SCENE_DEPTH"));
     for (name, text) in [
         ("ExactCanvasView.kt", &canvas_kt),
         ("CanvasPrimitives.kt", &primitives_kt),
@@ -825,9 +1068,6 @@ component NotFound
 #[cfg(all(exact_native, exact_video))]
 #[test]
 fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
-    use exact_android::{FixedMeasure, Session};
-    use exact_engine_api::{SafeAreaInsets, Viewport};
-
     let columns = exact_plan::MAX_SITE_DEPTH - 1;
     let mut src = String::from("component App\n  view\n");
     for d in 0..columns {
@@ -842,8 +1082,28 @@ fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
     let plan = contract::compile(&src)
         .expect("compile deep video")
         .encode();
+    // The app mounts pages on a thread with the platform's default stack, 1 MiB. An optimised
+    // build keeps to half of that. The frames of a debug build are several times as large.
+    let stack = if cfg!(debug_assertions) {
+        2 << 20
+    } else {
+        512 << 10
+    };
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || mount_deep_video(&plan, columns))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(all(exact_native, exact_video))]
+fn mount_deep_video(plan: &[u8], columns: usize) {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::{SafeAreaInsets, Viewport};
+
     let mut session = Session::boot(
-        &plan,
+        plan,
         1,
         Viewport {
             width: 390.0,
@@ -894,4 +1154,117 @@ fn unlinked_video_plan_fails_closed_without_exact_video_cfg() {
         .expect("plan with <video> must fail closed without --cfg exact_video");
         assert!(err.contains("exact_video"), "{props}: {err}");
     }
+}
+
+#[cfg(exact_video)]
+const FLOATING: &str = r#"
+type Page = { pictureInPictureEnabled: bool }
+
+component App
+  resource page = exactPage() as shape Page
+  state stays = false
+  state heard = "none"
+  action float
+    requestPictureInPicture("film")
+  action close
+    requestPictureInPicture("film")
+    exitPictureInPicture()
+  action keep
+    stays = true
+  action entered
+    heard = "enter"
+  action refused(reason: string)
+    heard = reason
+  view
+    column width="100%" height="100%"
+      video "assets/film.mp4" id="film" testId="film" disablepictureinpicture=stays width=320 height=180 enterpictureinpicture=entered pictureinpictureerror=refused
+      if page.pictureInPictureEnabled
+        button "Float" press=float testId="float"
+      button "Close" press=close testId="close"
+      button "Keep" press=keep testId="keep"
+      text heard testId="heard"
+"#;
+
+#[cfg(exact_video)]
+fn boot_floating() -> Result<exact_android::Session, String> {
+    exact_android::Session::boot(
+        &contract::compile(FLOATING).unwrap().encode(),
+        1,
+        exact_engine_api::Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        exact_engine_api::SafeAreaInsets::default(),
+        exact_android::FixedMeasure,
+    )
+}
+
+#[cfg(all(exact_native, exact_video, exact_video_picture))]
+#[test]
+fn a_video_floats_for_its_command_and_the_app_hears_of_it() {
+    use exact_scene::NativeEvent;
+    const STAYS: u32 = 1 << 8;
+    let mut session = boot_floating().unwrap();
+    let mut mirror = wire::Mirror::default();
+    let first = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(first.picture, None);
+    let film = first.video.unwrap().upserts.remove(0);
+    let tap = |session: &mut exact_android::Session, mirror: &mut wire::Mirror, id: &str| {
+        let button = mirror.by_test_id(id).unwrap();
+        let generation = mirror.nodes[&button].generation;
+        assert!(session.press(mirror.revision, button, generation, 10));
+        let applied = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(session.take_and_acknowledge_delta().is_none(), "one frame");
+        applied
+    };
+    for _ in 0..2 {
+        let floats = tap(&mut session, &mut mirror, "float");
+        assert_eq!(floats.picture, Some(film.node));
+    }
+    // One action can end with the window open or closed, not both.
+    let closes = tap(&mut session, &mut mirror, "close");
+    assert_eq!(closes.picture, Some(0));
+    let keeps = tap(&mut session, &mut mirror, "keep");
+    assert_eq!(film.flags & STAYS, 0);
+    assert_eq!(keeps.video.unwrap().upserts[0].flags & STAYS, STAYS);
+    assert_eq!(exact_android::player::PLAYER_TICKS & STAYS, 0);
+
+    let mut hears = |event: NativeEvent, value: &str, expected: &str| {
+        let generation = mirror.nodes[&film.node].generation;
+        let revision = mirror.revision;
+        assert!(session.native_event(
+            revision,
+            film.node,
+            generation,
+            event as u32,
+            value.into(),
+            20
+        ));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let text = mirror.by_test_id("heard").unwrap();
+        assert_eq!(mirror.nodes[&text].text, expected);
+    };
+    hears(NativeEvent::PictureEnter, "", "enter");
+    hears(
+        NativeEvent::PictureError,
+        "NotAllowedError",
+        "NotAllowedError",
+    );
+
+    session.picture_unavailable();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert!(
+        mirror.by_test_id("float").is_none(),
+        "the page still offers a window"
+    );
+}
+
+#[cfg(all(exact_native, exact_video, not(exact_video_picture)))]
+#[test]
+fn a_library_without_the_small_window_refuses_an_app_that_opens_one() {
+    let error = boot_floating()
+        .err()
+        .expect("the app needs --cfg exact_video_picture");
+    assert!(error.contains("exact_video_picture"), "{error}");
 }

@@ -1,0 +1,74 @@
+const ENDINGS = {
+  // A browser does not say whether the person closed the sheet or has no passkey here.
+  NotAllowedError: "cancelled",
+  AbortError: "cancelled",
+  InvalidStateError: "exists",
+  NotSupportedError: "unsupported",
+  ConstraintError: "unsupported",
+  SecurityError: "refused",
+};
+const failure = (code, message) => Object.assign(Error(message), {code});
+const answer = (status, rest) => ({status, credential: null, prf: null, message: null, ...rest});
+const base64url = bytes => bytes ? btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "") : null;
+
+export function implementation({root}) {
+  const doc = root.ownerDocument;
+  const win = doc.defaultView;
+  const supported = () => Boolean(win.PublicKeyCredential?.parseCreationOptionsFromJSON);
+  let open = null;
+
+  async function ceremony(method, parse, {options}, signal) {
+    let wanted, publicKey;
+    try {
+      const json = JSON.parse(options);
+      const prf = json.extensions?.prf;
+      if (method === "create" && prf?.evalByCredential) throw Error();
+      wanted = prf && (method === "create" || prf.eval || Object.keys(prf.evalByCredential ?? {}).length > 0);
+      if (supported()) publicKey = win.PublicKeyCredential[parse](json);
+    } catch {
+      throw failure("invalidArgument", "Pass the text of the server's WebAuthn options.");
+    }
+    if (!publicKey) return answer("unsupported");
+    if (doc.hidden || win.navigator.userActivation?.isActive === false) throw Error("A press has to start this.");
+    if (open) throw failure("busy", "Another passkey request is open.");
+    const mine = open = new AbortController();
+    const cancel = () => mine.abort();
+    signal?.addEventListener("abort", cancel, {once: true});
+    let made;
+    try {
+      if (signal?.aborted) cancel();
+      made = await win.navigator.credentials[method]({publicKey, signal: mine.signal});
+    } catch (error) {
+      if (mine.signal.aborted) throw Error("Cancelled");
+      // The browser found a value that parsed but means nothing, such as a wrong key of evalByCredential.
+      if (error.name === "SyntaxError" || error.name === "TypeError") throw failure("invalidArgument", error.message);
+      const status = ENDINGS[error.name];
+      if (!status) throw error;
+      return answer(status, {message: status === "refused" ? error.message : null});
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      open = null;
+    }
+    const credential = made.toJSON();
+    const output = made.getClientExtensionResults().prf;
+    // The app posts the credential to its server, which must not learn the outputs (WebAuthn 10.1.4).
+    const extensions = credential.clientExtensionResults;
+    if (extensions?.prf) extensions.prf = {enabled: extensions.prf.enabled};
+    return answer("completed", {
+      credential: JSON.stringify(credential),
+      prf: wanted ? {
+        enabled: Boolean(output?.enabled ?? output?.results),
+        first: base64url(output?.results?.first),
+        second: base64url(output?.results?.second),
+      } : null,
+    });
+  }
+
+  return {
+    isSupported: async () => supported(),
+    create: (args, signal) => ceremony("create", "parseCreationOptionsFromJSON", args, signal),
+    get: (args, signal) => ceremony("get", "parseRequestOptionsFromJSON", args, signal),
+    destroy: () => open?.abort(),
+  };
+}

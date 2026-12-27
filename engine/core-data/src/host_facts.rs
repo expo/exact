@@ -97,6 +97,9 @@ pub struct HostFacts {
     pub utc_offset: f64,
     pub locale: String,
     pub format_locale: String,
+    /// Device preferences in order. Hosts with one language supply only `locale`.
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    pub preferred_languages: Vec<String>,
     pub resolved_locale: String,
     pub time_zone: String,
     pub seed: f64,
@@ -108,6 +111,9 @@ pub struct HostFacts {
     #[cfg(any(exact_host_appkit, not(exact_core_product)))]
     pub window_name: Option<String>,
     pub activities_json: Option<String>,
+    /// Whether this device can show a video above other apps.
+    #[cfg(exact_video_picture)]
+    pub floats_video: bool,
     pub surfaces: BTreeMap<String, String>,
 }
 
@@ -118,6 +124,8 @@ impl Default for HostFacts {
             utc_offset: 0.0,
             locale: "en-US".into(),
             format_locale: String::new(),
+            #[cfg(any(not(exact_core_product), exact_localized))]
+            preferred_languages: Vec::new(),
             resolved_locale: "en-US".into(),
             time_zone: "UTC".into(),
             seed: 0.0,
@@ -127,6 +135,8 @@ impl Default for HostFacts {
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
             window_name: None,
             activities_json: None,
+            #[cfg(exact_video_picture)]
+            floats_video: true,
             surfaces: BTreeMap::new(),
         }
     }
@@ -147,9 +157,13 @@ pub use literal_target as surface_name;
 
 /// The sole string-literal argument of a host reader.
 pub fn literal_target<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<&'a str> {
-    if row.args.len != 1 {
-        return None;
-    }
+    (row.args.len == 1)
+        .then(|| first_string(plan, row))
+        .flatten()
+}
+
+/// The first argument of a host reader, if it is a string literal.
+pub fn first_string<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<&'a str> {
     let code = plan.code_at(plan.arg(row.args.iter().next()?).expr);
     if code.len() != 6 || code[0] != Opcode::Str as u8 || code[5] != Opcode::Return as u8 {
         return None;
@@ -186,7 +200,11 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
             "utcOffset" => Value::Number(facts.utc_offset),
             "locale" => Value::str(&facts.locale),
             "formatLocale" => Value::str(format_locale),
+            "firstDayOfWeek" if cfg!(exact_first_day) => {
+                Value::Number(exact_plan::strings::first_day_of_week(format_locale).into())
+            }
             "resolvedLocale" => Value::str(&facts.resolved_locale),
+            "direction" => Value::str(plan.direction_in(&facts.resolved_locale)),
             "timeZone" => Value::str(&facts.time_zone),
             "seed" => Value::Number(facts.seed),
             _ => return None,
@@ -194,8 +212,12 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     })
 }
 
-/// Select only subscriptions that change when a live window goes into the background.
+/// Select only what changes when a live window goes into the background: a subscription,
+/// or `live` sources, which stop asking there.
 pub fn reads_window_visibility(plan: &Plan) -> bool {
+    if plan.has_live_sources() {
+        return true;
+    }
     let visible = Page::default();
     let hidden = Page {
         hidden: true,
@@ -234,7 +256,7 @@ pub fn project_with_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> 
 /// Use the same host selection for the page fact and the share command.
 pub const NATIVE_SHARE: bool = cfg!(all(
     not(exact_core_no_std),
-    any(exact_host_appkit, target_os = "ios")
+    any(exact_host_appkit, exact_android_share, target_os = "ios")
 ));
 
 pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
@@ -249,6 +271,9 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
         Some(match name {
             "name" => Value::str(window_name),
             "canShare" if NATIVE_SHARE => Value::Bool(true),
+            "canSharePictures" if NATIVE_SHARE && !cfg!(exact_android_share) => Value::Bool(true),
+            #[cfg(exact_video_picture)]
+            "pictureInPictureEnabled" => Value::Bool(facts.floats_video),
             "platform" => Value::str(
                 plan.page_platform()
                     .unwrap_or(exact_plan::page::HOST_PLATFORM),
@@ -280,11 +305,22 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
     })
 }
 
+/// The answer of a host that keeps no activity. The host tells `linked` apart from it.
+const NO_ACTIVITIES: &str = r#"{"activities":[],"frequentPushesEnabled":false,"pushToStartActivities":[],"pushToStartToken":null}"#;
+
+/// Whether the JSON gives every field of `exactActivities()` that the plan declares.
+pub fn admits_activities(plan: &Plan, json: &str) -> bool {
+    let facts = HostFacts {
+        activities_json: Some(json.into()),
+        ..HostFacts::default()
+    };
+    (plan.resources.iter())
+        .filter(|row| plan.str(row.source) == "exactActivities")
+        .all(|row| project_activities(plan, row.ty, &facts).is_some())
+}
+
 fn project_activities(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
-    let text = facts
-        .activities_json
-        .as_deref()
-        .unwrap_or(r#"{"activities":[],"frequentPushesEnabled":false}"#);
+    let text = facts.activities_json.as_deref().unwrap_or(NO_ACTIVITIES);
     JsonReader::run(plan, Some(ty), text, Some(facts.activities_linked), true)
 }
 

@@ -24,6 +24,8 @@ pub struct Entry {
     pub plan: Plan,
     /// The private build record for these exact plan bytes.
     pub admission: Option<String>,
+    /// For each placement of an activity, whether a locked phone shows it.
+    pub public: [bool; 8],
 }
 
 /// The entry kind determines whether a timeline refresh exists.
@@ -245,6 +247,7 @@ fn loaded_widget(
             declaration: Declaration::Widget(widget),
             plan,
             admission: None,
+            public: [false; 8],
         },
         sites,
     ))
@@ -279,6 +282,7 @@ fn loaded_activity(
             declaration: Declaration::Activity(activity),
             plan,
             admission: None,
+            public: [false; 8],
         },
         sites,
     ))
@@ -428,6 +432,7 @@ pub(crate) fn inspect_entries<T>(
                     declaration: Declaration::Watch(watch),
                     plan,
                     admission: None,
+                    public: [false; 8],
                 };
                 entries.insert(
                     WATCH_KIND.to_owned(),
@@ -489,31 +494,33 @@ pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<()
 /// The synthesized `exactViewport()` resource is checked as a written one
 /// is at bake: every field of the inject's shape is one the viewport fact
 /// supplies, with its type (`runner::viewport::FIELDS`).
-fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+fn viewport_shape(
+    shape: &TypeExpr,
+    file: &File,
+    left_out: &[&str],
+    at: Span,
+) -> Result<(), Vec<CompileError>> {
     let fail = |m: String| vec![refusal("snapshot-viewport", m, at)];
     let named = match shape {
         TypeExpr::Named(name, _) => Some(name),
         _ => None,
     };
     let Some(declared) = file.shapes.iter().find(|s| Some(&s.name) == named) else {
-        // A primitive's or an enum's name cannot be the shape to declare.
-        let missing = named.filter(|name| {
-            !matches!(name.as_str(), "string" | "number" | "bool" | "unit")
-                && !file.enums.iter().any(|e| &e.name == *name)
-        });
-        return Err(fail(match missing {
-            Some(name) => format!("`{}` needs a declared shape of the viewport's fields: declare `type {name} = {{ width: number, height: number }}`", super::VIEWPORT_SLOT),
-            None => format!(
-                "`{}` takes a shape of the viewport's fields (`width`, `height`, …), not `{}`",
-                super::VIEWPORT_SLOT,
-                crate::modules::written(shape)
-            ),
+        let slot = super::VIEWPORT_SLOT;
+        let free = |name: &str| contract_types::free_type_name(file, left_out, name);
+        // Only a free name can be the one to declare.
+        return Err(fail(match named.filter(|name| free(name) == **name) {
+            Some(name) => format!("`{slot}` needs a declared shape of the viewport's fields: declare `type {name} = {{ width: number, height: number }}`"),
+            None => {
+                let (name, written) = (free("Viewport"), crate::modules::written(shape));
+                format!("`{slot}` takes a shape of the viewport's fields (`width`, `height`, …), not `{written}`; declare `type {name} = {{ width: number, height: number }}` and write `{slot}: {name}`")
+            }
         }));
     };
     let name = &declared.name;
     for field in &declared.fields {
         if field.name == "segments" {
-            viewport_segments(&field.ty, file, at)?;
+            viewport_boxes(&field.ty, "segments", file, left_out, at)?;
             continue;
         }
         let expected = match field.name.as_str() {
@@ -526,11 +533,19 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
             | "horizontalViewportSegments"
             | "verticalViewportSegments"
             | "keyboardHeight" => "number",
-            "prefersReducedMotion"
+            "fullscreen"
+            | "prefersReducedMotion"
             | "prefersReducedTransparency"
+            | "differentiateWithoutColor"
+            | "showBorders"
             | "accessibilityTextSize"
             | "arrangementAvailable" => "bool",
             "devicePixelRatio" => "option<number>",
+            "anyPointer" => "string[]",
+            "visualViewport" => {
+                viewport_boxes(&field.ty, "visualViewport", file, left_out, at)?;
+                continue;
+            }
             other if exact_plan_analysis::viewport::FIELDS.contains(&other) => "string",
             _ => {
                 return Err(fail(format!("`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}", super::VIEWPORT_SLOT, field.name, exact_plan_analysis::viewport::FIELDS.join(", "))));
@@ -538,6 +553,9 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
         };
         let fits = match &field.ty {
             TypeExpr::Named(n, _) => n == expected,
+            TypeExpr::List(inner, _) if expected == "string[]" => {
+                matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "string")
+            }
             TypeExpr::Option(inner, _) if expected == "option<number>" => {
                 matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "number")
             }
@@ -550,24 +568,52 @@ fn viewport_shape(shape: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
     Ok(())
 }
 
-fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<CompileError>> {
+/// Check the records of numbers among the viewport's fields: the list `segments` and the one
+/// record `visualViewport`.
+fn viewport_boxes(
+    ty: &TypeExpr,
+    fact: &str,
+    file: &File,
+    left_out: &[&str],
+    at: Span,
+) -> Result<(), Vec<CompileError>> {
     let fail = |message| vec![refusal("snapshot-viewport", message, at)];
-    let record = match ty {
-        TypeExpr::List(inner, _) => match inner.as_ref() {
-            TypeExpr::Named(name, _) => file.shapes.iter().find(|shape| &shape.name == name),
-            _ => None,
-        },
+    let (what, suffix, free, numbers) = if fact == "segments" {
+        (
+            "a list of a declared rectangle record",
+            "[]",
+            "Segment",
+            &["x", "y", "width", "height"][..],
+        )
+    } else {
+        (
+            "a declared record",
+            "",
+            "VisualViewport",
+            &["width", "height", "offsetLeft", "offsetTop", "scale"][..],
+        )
+    };
+    let named = match ty {
+        TypeExpr::List(inner, _) if fact == "segments" => inner.as_ref(),
+        ty => ty,
+    };
+    let list = matches!(ty, TypeExpr::List(..)) == (fact == "segments");
+    let record = match named {
+        TypeExpr::Named(name, _) if list => file.shapes.iter().find(|shape| &shape.name == name),
         _ => None,
     };
     let Some(record) = record else {
-        return Err(fail("`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: Segment[]` and `type Segment = { x: number, y: number, width: number, height: number }`".into()));
+        let name = contract_types::free_type_name(file, left_out, free);
+        let fields = numbers.join(": number, ");
+        return Err(fail(format!("`snapshot_viewport.{fact}` needs {what}; declare `{fact}: {name}{suffix}` and `type {name} = {{ {fields}: number }}`")));
     };
     for field in &record.fields {
-        if !["x", "y", "width", "height"].contains(&field.name.as_str()) {
-            return Err(fail(format!("`snapshot_viewport.segments`: `{}` has a field `{}` the viewport fact does not supply; use only `x`, `y`, `width` and `height`", record.name, field.name)));
+        if !numbers.contains(&field.name.as_str()) {
+            let (last, rest) = numbers.split_last().unwrap();
+            return Err(fail(format!("`snapshot_viewport.{fact}`: `{}` has a field `{}` the viewport fact does not supply; use only `{}` and `{last}`", record.name, field.name, rest.join("`, `"))));
         }
         if !matches!(&field.ty, TypeExpr::Named(name, _) if name == "number") {
-            return Err(fail(format!("`snapshot_viewport.segments`: `{}.{}` is `number` in the viewport fact; declare it `{}: number`", record.name, field.name, field.name)));
+            return Err(fail(format!("`snapshot_viewport.{fact}`: `{}.{}` is `number` in the viewport fact; declare it `{}: number`", record.name, field.name, field.name)));
         }
     }
     Ok(())
@@ -577,7 +623,7 @@ fn viewport_segments(ty: &TypeExpr, file: &File, at: Span) -> Result<(), Vec<Com
 /// configuration: the wrapper holds it in a slot of that name, initially each
 /// parameter's default, which the host replaces with the person's choices. The
 /// inject and the manifest's `configuration` come together, and the shape has
-/// one field per parameter, a `string` or an enum of exactly its values.
+/// one field per parameter, a `string?` for an entity or a string or enum for fixed choices.
 fn configuration(
     file: &File,
     widget: &RenderEntry<'_>,
@@ -653,6 +699,15 @@ fn configuration(
         let Some(field) = declared.fields.iter().find(|f| f.name == parameter.name) else {
             return Err(fail(format!("`{slot}`: `{name}` has no field `{}`; its fields must be the configuration's parameters: {}", parameter.name, names(parameters)), at));
         };
+        if parameter.entity.is_some() {
+            let text = |ty: &TypeExpr| matches!(ty, TypeExpr::Named(name, _) if name == "string");
+            if !matches!(&field.ty, TypeExpr::Option(ty, _) if text(ty)) {
+                return Err(fail(format!("`{slot}`: declare `{name}.{}` as `string?`: the `id` of the row that the person chose, or `none`", parameter.name), at));
+            }
+            let none = Box::new(Expr::None(at));
+            args.push(Expr::NamedArg(parameter.name.clone(), none, at));
+            continue;
+        }
         let fits = match &field.ty {
             TypeExpr::Named(n, _) => n == "string",
             TypeExpr::Enum(values, _) => {
@@ -740,6 +795,26 @@ fn compile_widget(
     )
 }
 
+/// The names of `root` and of every component that it uses.
+pub(super) fn reached(file: &File, root: &str) -> HashSet<String> {
+    let mut reached = HashSet::from([root.to_owned()]);
+    loop {
+        let before = reached.len();
+        for c in &file.components {
+            if reached.contains(&c.name) {
+                Node::walk(&c.view).for_each(|n| {
+                    if let Node::Use { name, .. } = n {
+                        reached.insert(name.clone());
+                    }
+                });
+            }
+        }
+        if reached.len() == before {
+            return reached;
+        }
+    }
+}
+
 pub(super) fn compile_file(
     mut file: File,
     widget: &RenderEntry<'_>,
@@ -792,22 +867,7 @@ pub(super) fn compile_file(
         0,
     )
     .map_err(|m| fail(format!("entry {} preview: {m}", widget.kind)))?;
-    let mut reached = HashSet::from([root.name.clone()]);
-    loop {
-        let before = reached.len();
-        for c in &file.components {
-            if reached.contains(&c.name) {
-                Node::walk(&c.view).for_each(|n| {
-                    if let Node::Use { name, .. } = n {
-                        reached.insert(name.clone());
-                    }
-                });
-            }
-        }
-        if reached.len() == before {
-            break;
-        }
-    }
+    let reached = reached(&file, &root.name);
     file.components.retain(|c| reached.contains(&c.name));
     let routes = file.routes.take();
     file.tests.clear();
@@ -951,7 +1011,10 @@ pub(super) fn compile_file(
         }
     }
     if let Some((shape, at)) = viewport {
-        viewport_shape(&shape, &file, at)?;
+        let left_out: Vec<&str> = (functions.iter().map(|f| &*f.name))
+            .chain(shapes.iter().map(|s| &*s.name))
+            .collect();
+        viewport_shape(&shape, &file, &left_out, at)?;
         wrapper.resources.push(contract_syntax::ResourceDecl {
             name: super::VIEWPORT_SLOT.into(),
             source: exact_plan_analysis::viewport::SOURCE.into(),
@@ -1025,6 +1088,10 @@ pub(super) fn compile_file(
                     .iter()
                     .find(|p| &p.name == name)
                     .unwrap();
+                if parameter.entity.is_some() {
+                    let text = builder.primitive(exact_plan::TypeKind::String);
+                    return (name.as_str(), builder.option(text));
+                }
                 let mut values = vec![parameter.default.clone()];
                 values.extend(
                     parameter

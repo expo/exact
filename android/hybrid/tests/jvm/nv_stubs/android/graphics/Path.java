@@ -6,6 +6,9 @@ public class Path {
     public enum Direction { CW, CCW }
     public enum Op { DIFFERENCE, INTERSECT, UNION, XOR, REVERSE_DIFFERENCE }
 
+    public enum FillType { WINDING, EVEN_ODD }
+    public void setFillType(FillType type) {}
+
     public RectF lastRoundRect;
     public float[] lastRadii;
     public int moveCount;
@@ -15,6 +18,7 @@ public class Path {
     public boolean opApplied;
 
     public Path() {}
+    public void rewind() { reset(); }
     public void reset() {
         lastRoundRect = null;
         lastRadii = null;
@@ -42,6 +46,16 @@ public class Path {
     public void addRoundRect(float left, float top, float right, float bottom, float[] radii, Direction dir) {
         lastRoundRect = new RectF(left, top, right, bottom);
         lastRadii = radii != null ? Arrays.copyOf(radii, radii.length) : null;
+    }
+    public void addRoundRect(float left, float top, float right, float bottom, float rx, float ry, Direction dir) {
+        lastRoundRect = new RectF(left, top, right, bottom);
+    }
+    public void offset(float dx, float dy) {
+        var box = lastRoundRect;
+        box.set(box.left + dx, box.top + dy, box.right + dx, box.bottom + dy);
+    }
+    public void computeBounds(RectF out, boolean exact) {
+        out.set(lastRoundRect);
     }
     public void transform(Matrix matrix) {
         transformed = true;

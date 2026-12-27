@@ -6,14 +6,15 @@ use exact_plan::Plan;
 
 /// The engine and presenter selected by a named target check.
 pub fn target_links(host: &str, plan: &Plan) -> (Links, AdmissionHost) {
-    let links = if host == "ios" {
-        exact_core_link::ios_target()
-    } else {
-        exact_core_link::dynamic_images(StyleColumn::Web)
+    const IMAGES: Links = exact_core_link::dynamic_images(StyleColumn::Web);
+    let links = match host {
+        "ios" => exact_core_link::ios_target(),
+        "android" => exact_core_link::android_target(),
+        _ => IMAGES,
     };
     let links = links
         .with_wakelock(matches!(host, "ios" | "macos" | "android"))
-        .with_orientationlock(host == "ios")
+        .with_orientationlock(matches!(host, "ios" | "android"))
         .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan));
     match host {
         "macos" => (

@@ -8,7 +8,7 @@ pub(crate) const DYNAMIC_STYLES: StyleUnit = StyleUnit {
     grid: Some(grid::LINK),
     math: Some(style::math::attach),
     font_math: Some(style::math::resolve_font),
-    typography: Some(exact_core_layout::with_typography),
+    typography: Some(exact_core_layout::with_text_fit),
     insets: Some(exact_core::layout_seam::enable_insets),
     named: Some(exact_core::style_ir::named::WITH_LENGTHS),
     metric: Some(style::metric),
@@ -30,7 +30,10 @@ pub const DYNAMIC: Links = Links {
         true,
     )
     .with_refusals()
-    .with_field_defaults(),
+    .with_live_reads()
+    .with_timeouts()
+    .with_field_defaults()
+    .with_functions(),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -48,7 +51,6 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::VIEWPORT_MINIMA
         | HIDDEN_TEXT
         | exact_core_plan::TIMERS
-        | exact_core_plan::CENTERED_CAPTION
         | exact_core_plan::IMAGES
         | exact_core_plan::DECODE_COMPONENTS
         | exact_core_plan::PAGINATED
@@ -67,6 +69,7 @@ pub const DYNAMIC: Links = Links {
     routes: Some(ROUTES),
     regions: Some(exact_core_plan::delivering(
         exact_core_plan::tab_regions_with::<REGION_ROWS>()
+            .with_rows_beside()
             .with_paragraphs::<REGION_ROWS>()
             .with_descriptions(),
         |program, p, region, scope, kept| {
@@ -85,10 +88,47 @@ pub const DYNAMIC: Links = Links {
             })
         },
     )),
-    theme: Some(development::dynamic_theme(exact_core_plan::THEME)),
-    columns: Some(&exact_core_plan::TAB_COLUMNS),
+    theme: Some(development::dynamic_theme(exact_core_plan::ThemeLink {
+        colour: style::theme_colour_value,
+        ..THEME
+    })),
+    columns: Some(&exact_core_plan::ColumnLink {
+        #[cfg(all(exact_core_dynamic, exact_inline_atoms))]
+        atoms: crate::atoms::OPENED,
+        #[cfg(all(not(exact_core_product), exact_field_decorations))]
+        decoration: crate::decorations::opened,
+        ..exact_core_plan::TAB_COLUMNS
+    }),
     native: Some(&NativeTables::DYNAMIC),
 };
+
+/// The columns of [`DYNAMIC`] for a host that shows status items outside its windows.
+pub const STATUS_COLUMNS: &exact_core_plan::ColumnLink =
+    &DYNAMIC.columns.unwrap().with_status_items();
+
+#[cfg(not(exact_core_product))]
+const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
+    let mut columns = *DYNAMIC.columns.unwrap();
+    columns.lenient = true;
+    columns.authored = authored;
+    columns
+}
+
+/// The links of an authored test with no host. The app can give a style a value that only
+/// a host reads.
+#[cfg(not(exact_core_product))]
+pub fn lenient(mut links: Links) -> Links {
+    links.columns = Some(&const { test_columns(false) });
+    links
+}
+
+/// As [`lenient`], and the test carries `visibility` and ignores what only a host shows or
+/// performs.
+#[cfg(not(exact_core_product))]
+pub fn authored(mut links: Links) -> Links {
+    links.columns = Some(&const { test_columns(true) });
+    links
+}
 
 // A dynamic session can evaluate the full condition. Product admission must
 // also prove that the selected filter reader can evaluate it.
@@ -105,7 +145,10 @@ const PRODUCT_STYLES: StyleUnit = product_styles::<BOUND_ROWS>(DYNAMIC_STYLES);
 /// Check the archive's filter choices with the editor's image and colour readers.
 pub const fn ios_target() -> Links {
     const BASE: Links = dynamic_images(StyleColumn::Ios);
-    const STYLES: StyleUnit = product_styles::<IMAGE_ROWS>(*BASE.styles.unwrap());
+    const STYLES: StyleUnit = StyleUnit {
+        paint: Some(&const { paired(loader_paint::<IMAGE_ROWS, false>()) }),
+        ..product_styles::<IMAGE_ROWS>(*BASE.styles.unwrap())
+    };
     Links {
         styles: Some(&STYLES),
         ..BASE
@@ -115,10 +158,10 @@ pub const fn ios_target() -> Links {
 /// Dynamic links rejecting platform colour roles for literal-colour product admission
 /// (`LLP 1252` D2.2).
 pub(crate) const DYNAMIC_LITERAL_COLOURS: Links = Links {
-    property_mask: DYNAMIC.property_mask | exact_core_plan::LITERAL_COLOURS,
     styles: Some(&StyleUnit {
         metric: Some(style::metric_literal_colours),
         parse: style::ios_literal,
+        paint: Some(&const { paired(loader_paint::<BOUND_ROWS, false>()) }),
         ..PRODUCT_STYLES
     }),
     ..DYNAMIC
@@ -127,7 +170,8 @@ pub(crate) const DYNAMIC_LITERAL_COLOURS: Links = Links {
 pub(crate) const APPKIT_LITERAL_COLOURS: Links = Links {
     styles: Some(&StyleUnit {
         metric: Some(style::appkit_metric),
-        parse: |p, b, v| style::product_literal(p, b, v, StyleColumn::Mac, true),
+        parse: style::appkit_literal,
+        paint: Some(&const { paired(loader_paint::<BOUND_ROWS, true>()) }),
         ..DYNAMIC_STYLES
     }),
     ..DYNAMIC_LITERAL_COLOURS
@@ -140,13 +184,19 @@ fn delivered(p: &Plan) -> impl Iterator<Item = (u32, u32)> {
 
 pub(crate) const BOUND_ROWS: u32 =
     exact_core_plan::UNREAD_ROWS | exact_core_plan::GUARD_CALLS | exact_core_plan::ROOT_FONT;
-const IMAGE_ROWS: u32 = BOUND_ROWS | exact_core_plan::IMAGES;
-const REGION_ROWS: u32 = IMAGE_ROWS | COMPONENTS | HIDDEN_TEXT;
+pub(crate) const IMAGE_ROWS: u32 = BOUND_ROWS | exact_core_plan::IMAGES;
+const REGION_ROWS: u32 = IMAGE_ROWS | COMPONENTS | HIDDEN_TEXT | exact_core_plan::TIMERS;
 
-const fn loader_paint<const ROWS: u32, const PREVIEW: bool>() -> paint::PaintUnit {
+pub(crate) const fn loader_paint<const ROWS: u32, const PREVIEW: bool>() -> paint::PaintUnit {
     paint::loader_with::<ROWS, PREVIEW>()
         .rotation_checks::<{ exact_core_plan::presentation::ROTATION_GUARDS }, true>()
         .with_scale_origin()
+}
+
+/// The paint of a scene that carries pairs of colours: a role that follows `accent-color` is left
+/// to the engine.
+pub(crate) const fn paired(paint: paint::PaintUnit) -> paint::PaintUnit {
+    paint.with_accent_roles(style::accent_pair)
 }
 
 /// The columns a session may be given.
@@ -203,7 +253,16 @@ pub(crate) const fn column_links<const ROWS: u32, const PRODUCT: bool>(
         StyleUnit {
             parse: parse_in::<COLUMN>,
             line_height: Some(exact_core_plan::LineHeights::with_theme(parse_in::<COLUMN>)),
-            paint: Some(&const { loader_paint::<ROWS, true>() }),
+            paint: Some(
+                &const {
+                    let paint = loader_paint::<ROWS, true>();
+                    if exact_core_plan::supports_colour_roles(Some(METRIC_COLUMNS[COLUMN])) {
+                        paint
+                    } else {
+                        paired(paint)
+                    }
+                },
+            ),
             ..DYNAMIC_STYLES
         }
     }

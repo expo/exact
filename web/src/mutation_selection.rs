@@ -13,7 +13,10 @@ pub(super) fn local(
 ) -> bool {
     deferred_local
         || crate::tx_opt::no_delivery_routed(plan, development, cold)
-        || crate::list_window::enabled(plan) && no_requests && plan.timers.is_empty() && !cold
+        || (crate::list_window::enabled(plan) || crate::webmcp::enabled(plan))
+            && no_requests
+            && plan.timers.is_empty()
+            && !cold
         || ((!development || crate::window_mode::enabled(plan) && plan.axes.len() == 1)
             && (crate::projection::nodes::controlled(plan)
                 || plan.facts.local_turn()
@@ -31,17 +34,12 @@ pub(super) fn local(
             && !cold
 }
 
-/// Whether slots belong to component or item instances.
-pub(super) fn instances(plan: &Plan, cap_plan: &Plan, authored: Option<&Plan>) -> bool {
-    crate::bindings::scoped(cap_plan)
-        || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
+/// An arm owns its slots even when their initializers are constant. This
+/// includes shared component frames and conditional mutation observers.
+pub(super) fn instances(plan: &Plan, authored: Option<&Plan>) -> bool {
+    crate::bindings::scoped(plan)
         || authored.map_or_else(
-            || {
-                cap_plan
-                    .slots
-                    .iter()
-                    .any(|s| s.owner.is_some() && crate::resource::sources::delayed(cap_plan, s))
-            },
+            || plan.slots.iter().any(|slot| slot.owner.is_some()),
             crate::routes::expanded,
         )
 }

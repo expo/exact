@@ -19,6 +19,17 @@ pub(super) fn linked_minimum(build: &str) -> Result<String> {
     Ok(version.to_owned())
 }
 
+/// `DTXcode` packs major, minor and patch: Xcode 26.4.1 is `2641`.
+pub(super) fn xcode_number(version: &str) -> String {
+    let parts: Vec<u32> = version
+        .trim()
+        .split('.')
+        .filter_map(|p| p.parse().ok())
+        .collect();
+    let part = |i: usize, or| parts.get(i).copied().unwrap_or(or);
+    format!("{:02}{}{}", part(0, 16), part(1, 0), part(2, 0))
+}
+
 fn detect_sdk_metadata(simulator: bool, executable: &Path) -> Result<SdkMetadata> {
     let (_, platform_name, _) = catalogue::names(simulator);
     let query = |flag: &str| run("xcrun", &strings(&["--sdk", platform_name, flag]));
@@ -33,16 +44,7 @@ fn detect_sdk_metadata(simulator: bool, executable: &Path) -> Result<SdkMetadata
     let mut xcode_build = "16A242d".to_string();
     for line in xcode_out.lines() {
         if let Some(ver) = line.strip_prefix("Xcode ") {
-            let parts: Vec<u32> = ver
-                .trim()
-                .split('.')
-                .filter_map(|p| p.parse().ok())
-                .collect();
-            xcode = format!(
-                "{:02}{}0",
-                parts.first().copied().unwrap_or(16),
-                parts.get(1).copied().unwrap_or(0)
-            );
+            xcode = xcode_number(ver);
         } else if let Some(b) = line.strip_prefix("Build version ") {
             xcode_build = b.trim().to_string();
         }
@@ -70,11 +72,13 @@ fn emit_pack(
     target: SdkTarget,
     bundle: &Path,
     link_map: &Path,
+    quick: bool,
 ) -> Result<PathBuf> {
     let commit = validate_commit(commit)?;
     let simulator = target == SdkTarget::Simulator;
     let mut manifest = HostPackManifest::default_for(target);
     let host = &mut manifest.hosts[0];
+    host.clipboard_writer = true;
     let bundle_dst = out.join(&host.bundle_dir);
     if bundle_dst.exists() {
         fs::remove_dir_all(&bundle_dst)?;
@@ -120,7 +124,7 @@ fn emit_pack(
     host.symbols_id = Some(format!("exact-symbols-{}-{commit}.tar.zst", host.id));
     manifest.commit = commit;
     manifest.sdk = detect_sdk_metadata(simulator, &executable)?;
-    module_pack::pack(out, &manifest, simulator)?;
+    module_pack::pack(out, &manifest, simulator, quick)?;
     let manifest_path = out.join(HOST_MANIFEST_REL_PATH);
     write_pretty(&manifest_path, &manifest)?;
     Ok(manifest_path)
@@ -128,15 +132,39 @@ fn emit_pack(
 
 /// Packs an unsigned `dev-sim` (`ios-sim-host`, `PLATFORM_IOSSIMULATOR = 7`) directory
 /// with `apple/manifest.json`, `apple/dev-sim/Hello.app`, and compact `ledger.json`.
-pub fn pack_dev_sim(out: &Path, commit: &str) -> Result<PathBuf> {
-    let prepared = prebuilt::prepare_for(prebuilt::Recipe::SIMULATOR_PACK, |_| Ok(()))?;
+/// A `quick` one is for this machine alone.
+pub fn pack_dev_sim(out: &Path, commit: &str, quick: bool) -> Result<PathBuf> {
+    let mut recipe = prebuilt::Recipe::LIVE;
+    recipe.quick = quick;
+    let prepared = prebuilt::prepare_for(recipe, |_| Ok(()))?;
     emit_pack(
         out,
         commit,
         SdkTarget::Simulator,
         &prepared.host.join("Hello.app"),
         &prepared.host.join("link.map"),
+        quick,
     )
+}
+
+/// The Simulator pack of this checkout. A later launch finds it again until a file of the
+/// checkout, a compiler or this program changes. `prepare` runs before a new pack is built.
+#[cfg(unix)]
+pub fn checkout_pack(app: &Path, prepare: impl FnOnce() -> Result<()>) -> Result<PathBuf> {
+    let revision = || run("git", &strings(&["rev-parse", "HEAD"]));
+    let key = || -> Result<_> {
+        let key = format!("{}{}", revision()?, linked::checkout_key(app)?);
+        Ok(sha256_hex(key.as_bytes()))
+    };
+    prebuilt::keep("modules", key, module_pack::verify, |out| {
+        prepare()?;
+        pack_dev_sim(out, &revision()?, true).map(drop)
+    })
+}
+
+#[cfg(not(unix))]
+pub fn checkout_pack(_: &Path, _: impl FnOnce() -> Result<()>) -> Result<PathBuf> {
+    Err(catalogue::requires_mac())
 }
 
 /// Packs an unsigned `dev-device` (`ios-dev-host`, `PLATFORM_IOS = 2`) directory on
@@ -154,5 +182,6 @@ pub fn pack_dev_device(out: &Path, commit: &str) -> Result<PathBuf> {
         SdkTarget::Device,
         &product.bundle,
         &host_dir.join("link.map"),
+        false,
     )
 }

@@ -4,10 +4,13 @@
 //! host see the role, which is what each draws by.
 
 use crate::{err, LowerError};
-use contract_syntax::{Expr, Span, TemplatePart};
+use contract_syntax::{Attr, Expr, Span, TemplatePart};
+use std::collections::HashSet;
 
+mod data;
 mod ink;
 mod tint;
+pub(crate) use data::in_data;
 use exact_kernel_style::generated::{symbol_role, SYMBOL_ROLES};
 pub(crate) use ink::symbol_ink;
 pub(crate) use tint::tints;
@@ -94,15 +97,9 @@ pub(crate) fn constant(parts: &[TemplatePart]) -> Option<String> {
     })
 }
 
-/// An image source's warnings: a symbol by another spelling (`aliases`). An SVG file draws
-/// as a picture on every host (LLP 1011.001), so none names one.
-pub(crate) fn image_source(
-    cx: &crate::cx::LowerCx,
-    e: &Expr,
-    platform: &mut Vec<LowerError>,
-) -> Vec<LowerError> {
-    aliases(cx, e, platform)
-}
+/// The `symbol:` literals already warned about. A template in a component can be a
+/// different literal at each use, so its place alone does not identify it.
+pub(crate) type Seen = HashSet<(Span, String)>;
 
 /// `lower-symbol-alias`: a literal source that names a role by another spelling builds
 /// as the role, and says which. The role is what the recipe, `contract vocab` and the
@@ -110,11 +107,14 @@ pub(crate) fn image_source(
 /// an SF Symbol no shipped host but Apple's draws, pushed onto `platform`. The first
 /// use of a build says the whole advice and each later one is a line pointing at it;
 /// the caller keeps the group whole and out of [`crate::MAX_WARNINGS`], so repeated
-/// symbol advice cannot exhaust the cap and hide later warnings.
+/// symbol advice cannot exhaust the cap and hide later warnings. A literal in `seen`
+/// says nothing more. An SVG file draws as a picture on every host (LLP 1011.001), so
+/// none is named here.
 pub(crate) fn aliases(
     cx: &crate::cx::LowerCx,
     e: &Expr,
     platform: &mut Vec<LowerError>,
+    seen: &mut Seen,
 ) -> Vec<LowerError> {
     match e {
         // A template of literals is linted as the literal it folds to.
@@ -122,8 +122,12 @@ pub(crate) fn aliases(
             cx,
             &Expr::Str(constant(parts).unwrap_or_default(), *span),
             platform,
+            seen,
         ),
         Expr::Str(s, span) => {
+            if !s.starts_with("symbol:") || !seen.insert((*span, s.clone())) {
+                return Vec::new();
+            }
             let alias = |message| LowerError {
                 id: "lower-symbol-alias",
                 message,
@@ -171,8 +175,8 @@ pub(crate) fn aliases(
                 return Vec::new();
             }
             let role = same
-                .map(|(r, apple)| format!("The role `{r}` draws on every host (Apple's `{apple}`): write `symbol:{r}`. Or "))
-                .unwrap_or_default();
+                .map(|(r, apple)| format!("The role `{r}` draws on every host (Apple's `{apple}`): write `symbol:{r}`. Or declare"))
+                .unwrap_or_else(|| "Declare".into());
             let stop: Vec<String> = targets
                 .iter()
                 .filter_map(|t| {
@@ -183,9 +187,8 @@ pub(crate) fn aliases(
             platform.push(LowerError {
                 id: "lower-symbol-platform",
                 message: format!(
-                    "symbol `sf/{sf}` draws only on Apple, and the app ships {}, where it is blank. {role}{}eclare an icon token for them: in app.forma's `icons` (a new app.forma's first line is `forma <name>`), `icon.{token} = icon(sf \"{sf}\", svg \"icons/{token}.svg\")`, with `assets/icons/{token}.svg` drawn as {} (a Material Symbols SVG is), and write `symbol:icon.{token}`{}",
+                    "symbol `sf/{sf}` draws only on Apple, and the app ships {}, where it is blank. {role} an icon token for them: in app.forma's `icons` (a new app.forma's first line is `forma <name>`), `icon.{token} = icon(sf \"{sf}\", svg \"icons/{token}.svg\")`, with `assets/icons/{token}.svg` drawn as {} (a Material Symbols SVG is), and write `symbol:icon.{token}`{}",
                     targets.iter().map(|t| t.described()).collect::<Vec<_>>().join(" and "),
-                    if role.is_empty() { "D" } else { "d" },
                     crate::icons::TEMPLATE,
                     if stop.is_empty() { String::new() } else { format!("; {}", stop.join("; ")) }
                 ),
@@ -194,12 +197,35 @@ pub(crate) fn aliases(
             Vec::new()
         }
         Expr::Ternary(_, a, b, _) => {
-            let mut out = aliases(cx, a, platform);
-            out.extend(aliases(cx, b, platform));
+            let mut out = aliases(cx, a, platform, seen);
+            out.extend(aliases(cx, b, platform, seen));
             out
         }
         _ => Vec::new(),
     }
+}
+
+/// `lower-symbol-variant`: an image that asks for the filled form of a symbol whose name states it.
+pub(crate) fn variant(source: &Expr, attrs: &[Attr]) -> Option<LowerError> {
+    let asked = attrs.iter().rev().find(|a| {
+        a.name == "-exact-symbol-variant" && matches!(&a.value, Expr::Str(v, _) if v == "fill")
+    })?;
+    let filled = |source: &&str| {
+        source.strip_prefix("symbol:").is_some_and(|name| {
+            let apple = name.strip_prefix("sf/").or_else(|| {
+                let role = symbol_role(name)?;
+                Some(exact_kernel_style::generated::symbol(role)?.0)
+            });
+            apple.is_some_and(|name| name.split('.').any(|part| part == "fill"))
+        })
+    };
+    let names = literals(source);
+    let name = names.first().filter(|_| names.iter().all(filled))?;
+    Some(LowerError {
+        id: "lower-symbol-variant",
+        message: format!("`{name}` is a filled symbol already, so `-exact-symbol-variant=\"fill\"` changes nothing here: drop it, or name the symbol without its fill"),
+        span: asked.span,
+    })
 }
 
 /// Every literal source of `e`, at the top and in each arm of a choice.
@@ -232,27 +258,35 @@ pub(crate) fn check(cx: &crate::cx::LowerCx, e: &Expr, span: Span) -> Result<(),
         let Some(role) = source.strip_prefix("symbol:") else {
             continue;
         };
-        // An icon the design declares and the build refused said why already.
-        // An empty name is no symbol, as an empty `sf/` one is: a computed
-        // source whose caller passes "" under its own `if` (stage 9 H).
-        if !role.is_empty()
-            && !role.starts_with("sf/")
-            && !role.starts_with("icon|")
-            && symbol_role(role).is_none()
-            && !crate::icons::is_refused(cx, role)
-        {
-            let near = contract_syntax::suggestion(role, SYMBOL_ROLES.iter().copied())
-                .map(|r| format!("did you mean `symbol:{r}`? "))
-                .unwrap_or_default();
+        if let Some(advice) = unknown(cx, role) {
             return err(
                 "lower-attr-value",
-                format!(
-                    "symbol `{role}` is not a role; {near}`contract vocab symbol` lists the roles; or name any SF Symbol as `symbol:sf/<name>` (`symbol:sf/{}`), drawn on Apple and blank elsewhere, so a tab or button that must show everywhere takes a role or an icon token (`icons` in app.forma)",
-                    role
-                ),
+                format!("symbol `{role}` is not a role; {advice}"),
                 span,
             );
         }
     }
     Ok(())
+}
+
+/// What to write in place of `name` (after `symbol:`) when it is no role, SF Symbol or icon.
+fn unknown(cx: &crate::cx::LowerCx, name: &str) -> Option<String> {
+    // An icon the design declares and the build refused said why already.
+    // An empty name is no symbol, as an empty `sf/` one is: a computed
+    // source whose caller passes "" under its own `if` (stage 9 H).
+    if name.is_empty()
+        || name.starts_with("sf/")
+        || name.starts_with("icon|")
+        || symbol_role(name).is_some()
+        || crate::icons::named(cx, name).is_some()
+        || crate::icons::is_refused(cx, name)
+    {
+        return None;
+    }
+    let near = contract_syntax::suggestion(name, SYMBOL_ROLES.iter().copied())
+        .map(|r| format!("did you mean `symbol:{r}`? "))
+        .unwrap_or_default();
+    Some(format!(
+        "{near}`contract vocab symbol` lists the roles; or name any SF Symbol as `symbol:sf/<name>` (`symbol:sf/{name}`), drawn on Apple and blank elsewhere, so a tab or button that must show everywhere takes a role or an icon token (`icons` in app.forma)"
+    ))
 }

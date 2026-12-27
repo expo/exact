@@ -24,7 +24,9 @@ use exact_collection_door::{
 #[cfg(not(target_os = "android"))]
 pub use exact_core_engine::RowPairConfig;
 use exact_core_engine::{Capability as CoreCapability, CoreEngine};
+pub use exact_core_plan::host_facts::DeliveryFacts;
 use exact_core_plan::Links;
+pub use exact_core_plan::RootSettings;
 use exact_data_seam::{FailureKind as RunnerFailure, Outcome, Response};
 use exact_engine_api::reply_authority::{ReplyEpoch, ReplyStamp};
 use exact_engine_api::*;
@@ -235,6 +237,21 @@ impl Collecting {
         /// (`LLP 1251.000`).
         #[cfg(not(target_os = "android"))]
         pub fn set_row_pairs(&mut self, config: Option<RowPairConfig>);
+        /// Install the store of the root component's persisted state, before the first open.
+        pub fn set_root_settings(&mut self, store: std::sync::Arc<dyn RootSettings>);
+        /// Share the root component's persisted state in `store` with the other windows of
+        /// `app`, before the first open.
+        #[cfg(not(exact_core_product))]
+        pub fn share_settings(
+            &mut self,
+            app: std::sync::Arc<exact_core_engine::ExactApp>,
+            store: std::sync::Arc<dyn RootSettings>,
+        );
+        /// The display's pixels to a point, before the first open.
+        #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+        pub fn set_display_scale(&mut self, scale: f32);
+        /// What `exactDelivery()` reads, before the first open.
+        pub fn set_delivery(&mut self, delivery: DeliveryFacts) -> Verdict;
         /// Whether the underlying engine has an open session.
         pub fn is_open(&self) -> bool;
         /// Current committed elapsed session clock in milliseconds.
@@ -245,6 +262,12 @@ impl Collecting {
         pub fn account_seal(&self) -> Option<&str>;
         /// Take the updated `EXKP` kept-answers image when any declared `keep` resource changed.
         pub fn take_kept(&mut self) -> Option<Vec<u8>>;
+    }
+
+    /// Take the persisted values that other windows of the app saved.
+    #[cfg(not(exact_core_product))]
+    pub fn take_shared_settings(&mut self) {
+        self.turn(CoreEngine::sync_auth_fence);
     }
 
     /// Open an ascending primary-key origin or a flat served collection with
@@ -450,30 +473,27 @@ impl Collecting {
         })
     }
 
-    /// Keep the collection window in sync with an authored viewport change.
+    /// Take a whole sample of the window.
     #[cfg(feature = "development")]
     pub fn resize_with_sample(&mut self, sample: ViewportSample) -> Verdict {
-        self.resize_using(sample.viewport(), |engine, _| {
-            engine.resize_with_sample(sample)
-        })
+        self.measured(|engine| engine.resize_with_sample(sample))
     }
 
-    fn resize_using(
-        &mut self,
-        viewport: Viewport,
-        apply: impl FnOnce(&mut CoreEngine, Viewport) -> Verdict,
-    ) -> Verdict {
+    /// Take what the host measured of its window, a page or a mounted view. The collection's
+    /// window of rows follows the height of the viewport.
+    pub fn measured(&mut self, report: impl FnOnce(&mut CoreEngine) -> Verdict) -> Verdict {
         while self.engine.posted_len() > 0 {
             let _ = self.run();
         }
         let before = self.engine.next_turn_index();
-        let verdict = apply(&mut self.engine, viewport);
+        let verdict = report(&mut self.engine);
         self.after_turns(before);
-        if verdict == Verdict::Accepted {
-            self.viewport = viewport;
+        let height = self.engine.viewport_height();
+        if height != self.viewport.height {
+            self.viewport.height = height;
             if let Some(hook_rc) = self.hook.as_ref() {
                 let mut hook = hook_rc.borrow_mut();
-                let due = hook.state.set_viewport(viewport.height as f64);
+                let due = hook.state.set_viewport(height as f64);
                 hook.due |= due;
             }
         }
@@ -514,14 +534,19 @@ impl Collecting {
     pub fn refresh_wall_and_locale(
         &mut self,
         sample: &time::WallSample,
-        locales: Option<(String, String)>,
+        locales: Option<(String, String, Vec<String>)>,
     ) -> Verdict {
         self.turn(|engine| {
             engine.update_host_facts(|facts| {
                 facts.epoch_at_zero = sample.time.epoch_at_zero;
                 facts.utc_offset = sample.time.utc_offset;
                 facts.time_zone.clone_from(&sample.zone);
-                if let Some((language, format)) = locales {
+                if let Some((language, format, languages)) = locales {
+                    #[cfg(any(not(exact_core_product), exact_localized))]
+                    {
+                        facts.preferred_languages = languages;
+                    }
+                    facts.resolved_locale.clone_from(&language);
                     facts.locale = language;
                     facts.format_locale = format;
                 }
@@ -574,6 +599,13 @@ impl Collecting {
         }
     }
 
+    /// Demand the window's rows again: another window's commit moved the store's head.
+    pub fn read_again(&mut self) {
+        if let Some(mut state) = self.state_mut() {
+            state.read_again();
+        }
+    }
+
     /// The settled head.
     pub fn head(&self) -> Option<Head> {
         self.state().and_then(|s| s.head())
@@ -616,6 +648,12 @@ impl Collecting {
     /// Lend the open origin engine the release host's sample of elapsed time.
     pub fn live_clock(&mut self, sample: Box<dyn FnMut() -> f64>) -> Verdict {
         self.engine.lend_uncaptured_clock(sample)
+    }
+
+    /// Let actions ask the host where a field draws a range of its text.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    pub fn read_ranges(&mut self, reader: exact_core_plan::RangeReader) {
+        self.engine.read_ranges(reader);
     }
 
     /// Settle every timer due by `cutoff_ms` on the live clock independently of its current
@@ -940,6 +978,11 @@ impl Collecting {
                     facts.epoch_at_zero = wall.epoch_at_zero;
                     facts.utc_offset = wall.utc_offset;
                     if let Some(p) = place {
+                        #[cfg(any(not(exact_core_product), exact_localized))]
+                        {
+                            facts.preferred_languages = p.preferred_languages;
+                        }
+                        facts.resolved_locale.clone_from(&p.locale);
                         facts.locale = p.locale;
                         facts.format_locale = p.format_locale;
                         facts.time_zone = p.time_zone;
@@ -1228,7 +1271,7 @@ impl Engine for Collecting {
     }
 
     fn resize(&mut self, viewport: Viewport) -> Verdict {
-        self.resize_using(viewport, Engine::resize)
+        self.measured(|engine| engine.resize(viewport))
     }
 
     forward_engine!(history Collecting);

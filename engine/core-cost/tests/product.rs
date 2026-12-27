@@ -29,12 +29,14 @@ fn workspace() -> PathBuf {
 }
 
 #[cfg(target_os = "macos")]
-/// Relink one release example with an ld64 link map and return both paths.
+/// Relink one release example with an ld64 link map and return both paths. No product here
+/// shows Markdown, so its reader is left out, as an app's release leaves it out.
 fn linked(package: &str, example: &str, dir: &Path) -> (PathBuf, PathBuf) {
     let map = dir.join(format!("{example}.map"));
     let exe = cargo_artifacts::artifacts(
         Command::new(env!("CARGO"))
             .current_dir(workspace())
+            .env("RUSTFLAGS", "--cfg exact_no_markdown")
             .args(["rustc", "--release", "--quiet", "-p", package])
             .args(["--message-format=json", "--example", example, "--", "-C"])
             .arg(format!("link-arg=-Wl,-map,{}", map.display())),
@@ -71,6 +73,12 @@ fn crate_of(symbol: &str) -> Option<String> {
 /// mangled crate root; outside Rust, by the library's file.
 fn families(map: &str) -> BTreeMap<String, u64> {
     families_by(map, |family, _| Some(family.to_owned()))
+}
+
+#[cfg(target_os = "macos")]
+/// The bytes of every symbol in a link map.
+fn symbol_bytes(map: &str) -> u64 {
+    families(map).values().sum()
 }
 
 #[cfg(target_os = "macos")]
@@ -228,9 +236,13 @@ const SELECTED: [(&str, &[&str]); 2] = [
 const ROUTE_CODE: [&str; 2] = ["exact_route", "exact_core_route"];
 
 #[cfg(target_os = "macos")]
-/// The calls product's stripped bytes over the state product's, as measured on arm64
-/// macOS: the steps of the nine functions its plan calls and the bodies they reach.
-const CALLS_OVER_STATE: u64 = 33_712;
+/// The bytes of the calls product's symbols over the state product's, as measured on arm64
+/// macOS: the steps of the functions its plan calls and the bodies they reach. A file's
+/// length moves by whole 16 KiB pages, so it hides a small step or charges a page for it.
+///
+/// 71,584 of the bytes are code and 5,865 are tables and strings. The largest part formats
+/// dates and numbers in the reader's language, for the plan's `formatDate` and `formatDecimal`.
+const CALLS_OVER_STATE: u64 = 78_369;
 
 #[cfg(target_os = "macos")]
 fn calls_fit(bytes_over_state: u64) -> bool {
@@ -299,8 +311,8 @@ fn a_product_holding_the_step_of_a_function_no_plan_calls_is_refused() {
     let (map, _) = linked("exact-core-link", "seed_calls_ceil", &dir);
     let map = std::fs::read(map).unwrap();
     let map = String::from_utf8_lossy(&map);
-    // A Mach-O page can absorb the entire step. Charge its live symbol bytes
-    // to a product exactly at the limit so the seed always tests the boundary.
+    // Charge the step's live symbol bytes to a product exactly at the limit, so the seed
+    // always tests the boundary.
     let ceil = step_symbol("calls", "ceil");
     let sizes = families_by(&map, |_, name| name.contains(&ceil).then(|| ceil.clone()));
     let bytes = sizes.get(&ceil).copied().unwrap_or_default();
@@ -333,7 +345,7 @@ fn a_step_held_by_both_products_is_refused_in_each() {
         ("seed_state_filter", "product_state"),
         ("seed_calls_filter", "product_calls"),
     ] {
-        let (map, exe) = linked("exact-core-link", seeded, &dir);
+        let (map, _) = linked("exact-core-link", seeded, &dir);
         let map = std::fs::read(map).unwrap();
         let map = String::from_utf8_lossy(&map);
         let refused = selected_refusals(product, &plan_of(product), &map);
@@ -343,7 +355,7 @@ fn a_step_held_by_both_products_is_refused_in_each() {
                 "{product} holds the step of opcode `Filter`, which its plan does not use"
             )]
         );
-        bytes.push(exe.metadata().unwrap().len());
+        bytes.push(symbol_bytes(&map));
     }
     let over = bytes[1] - bytes[0];
     println!("PRODUCT seeded calls over seeded state: {over} B");
@@ -434,7 +446,7 @@ fn hello_and_text_free_products_on_both_engines() {
         // A map can hold symbol names that are not UTF-8; their bytes still count.
         let map = String::from_utf8_lossy(&map);
         let bytes = exe.metadata().unwrap().len();
-        product_bytes.insert(example, bytes);
+        product_bytes.insert(example, symbol_bytes(&map));
         let mut by: Vec<_> = families(&map).into_iter().collect();
         by.sort_by_key(|f| std::cmp::Reverse(f.1));
         let launch = launcher.map(|name| launch(&launchers[name]));
@@ -471,7 +483,7 @@ fn hello_and_text_free_products_on_both_engines() {
             );
         }
     }
-    // What the calls product pays for its nine functions is a ratchet.
+    // What the calls product pays for its functions is a ratchet.
     let over = product_bytes["product_calls"] - product_bytes["product_state"];
     println!("PRODUCT calls over state: {over} B");
     assert!(

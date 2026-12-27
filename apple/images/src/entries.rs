@@ -1,7 +1,7 @@
 use super::*;
 
 fn create_image(id: u64, engine: Result<CoreEngine, String>, open: bool) -> *mut c_void {
-    ImageSession::build_with_open(id, || engine, Some(open))
+    ImageSession::build_with_open(id, || engine, open)
         .map_or(ptr::null_mut(), ImageSession::into_raw)
 }
 
@@ -94,6 +94,21 @@ macro_rules! companion {
                 arena: *const u8, len: usize,
             ) -> bool {
                 sizes(&mut *raw.cast::<SelectedSession>(), records, n, arena, len)
+            }
+
+            /// # Safety
+            /// The owning thread holds a live, exclusive image session.
+            #[cfg(any(exact_native, target_os = "ios"))]
+            #[export_name = concat!($prefix, "traverse")]
+            pub unsafe extern "C" fn exact_images_traverse(
+                raw: *mut c_void, mut shown: Acknowledgement, outlet: u32, source: u64, destination: u64,
+            ) -> bool {
+                let s = &mut *raw.cast::<SelectedSession>();
+                let Some(revision) = s.images.inner_revision(shown.revision) else {
+                    return true;
+                };
+                shown.revision = revision;
+                s.post_pending(Event::Traverse { shown, outlet, source, destination }, Pending::Engine)
             }
 
             /// # Safety

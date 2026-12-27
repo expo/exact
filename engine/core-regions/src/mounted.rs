@@ -109,6 +109,7 @@ pub enum EventError {
     UnknownTarget(SlotId),
     MissingHandler(EventKind),
     ControlPayload(String),
+    ViewPayload(String),
     Argument(Trap),
 }
 
@@ -194,15 +195,30 @@ impl Sites {
                 .map_err(EventError::Argument)
         };
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
-        if p.view_event_name(&handler).is_some() {
+        if kind == EventKind::Message {
             let row = occurrence
                 .or_else(|| self.node(target))
                 .ok_or(EventError::UnknownTarget(target))?;
-            let text = payload
-                .as_ref()
-                .and_then(Value::as_str)
-                .ok_or(EventError::MissingHandler(kind))?;
-            return named_event(p, row, text, evaluate);
+            let typed = p.view_event_name(&handler).is_some();
+            if typed
+                || p.node(row)
+                    .handlers
+                    .iter()
+                    .any(|id| p.view_event_name(p.handler(id)).is_some())
+            {
+                // A raw listener can precede the declared events on the same mount.
+                let event = payload
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+                if typed
+                    || event
+                        .as_ref()
+                        .is_some_and(|v| v.get("exact:event").is_some())
+                {
+                    return named_event(p, row, event.as_ref(), evaluate);
+                }
+            }
         }
         let mut params = evaluate(handler.args)?;
         // Only append optional host records when the action takes another argument.
@@ -218,6 +234,7 @@ impl Sites {
                 | EventKind::Dragenter
                 | EventKind::Dragover
                 | EventKind::Dragleave
+                | EventKind::Dragend
                 | EventKind::Drop
                 | EventKind::Paste
         ) || params.len() < takes as usize
@@ -234,14 +251,14 @@ impl Sites {
 fn named_event(
     p: &Plan,
     site: NodesId,
-    text: &str,
+    event: Option<&serde_json::Value>,
     evaluate: impl FnOnce(ArgsRange) -> Result<Vec<Value>, EventError>,
 ) -> Result<(ActionsId, Vec<Value>), EventError> {
     use exact_js_value::{from_json, PlanShapes};
-    let invalid = || EventError::ControlPayload("invalid typed view event".into());
-    let event: serde_json::Value = serde_json::from_str(text).map_err(|_| invalid())?;
-    let name = event["exact:event"].as_str().ok_or_else(invalid)?;
-    let args = event["args"].as_array().ok_or_else(invalid)?;
+    let name = event.map_or("?", |e| e["exact:event"].as_str().unwrap_or("?"));
+    let bad = || EventError::ViewPayload(format!("event {name} does not match its declaration"));
+    let args = event.ok_or_else(bad)?["args"].as_array();
+    let args = args.ok_or_else(bad)?;
     let (action, bound) = p
         .node(site)
         .handlers
@@ -254,13 +271,13 @@ fn named_event(
         .ok_or(EventError::MissingHandler(EventKind::Message))?;
     let params = p.action(action).params;
     if params.len as usize != bound.len as usize + args.len() {
-        return Err(invalid());
+        return Err(bad());
     }
     let mut values = evaluate(bound)?;
     let mut shapes = PlanShapes::new(p);
     for (id, json) in params.iter().skip(bound.len as usize).zip(args) {
-        let ty = shapes.shape(p.param(id).ty).map_err(|_| invalid())?;
-        values.push(from_json(json, &ty).map_err(|_| invalid())?);
+        let ty = shapes.shape(p.param(id).ty).map_err(|_| bad())?;
+        values.push(from_json(json, &ty).map_err(|_| bad())?);
     }
     Ok((action, values))
 }

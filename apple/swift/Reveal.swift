@@ -13,14 +13,17 @@ extension SessionView {
     let dx = CGFloat(Float(bitPattern: x))
     let dy = CGFloat(Float(bitPattern: y))
     guard dx.isFinite, dy.isFinite else { return }
-    moveScroll(scroll, id: id, animated: false) { current, _, _ in
+    moveScroll(scroll, id: id) { current, _, _ in
       (current.x + dx, current.y + dy)
     }
   }
 
   // An outer scroll view needs the inner destination even during an animation.
   @discardableResult private func moveScroll(
-    _ scroll: UIScrollView, id: UInt32, animated: Bool,
+    _ scroll: UIScrollView, id: UInt32, kind: UInt32 = 0,
+    requireOverflow: Bool = false,
+    measure: ((UInt32, CGPoint) -> Void)? = nil,
+    aim: @escaping () -> CGPoint? = { nil },
     target: (CGPoint, CGSize, UIEdgeInsets) -> (CGFloat?, CGFloat?)
   ) -> CGPoint {
     let current = scroll.contentOffset
@@ -35,29 +38,85 @@ extension SessionView {
     }
     var next = clamp(CGPoint(x: x ?? current.x, y: y ?? current.y))
     // Nearest leaves an already visible axis alone, even during a bounce.
-    if x == nil { next.x = current.x }
-    if y == nil { next.y = current.y }
+    if x == nil || (requireOverflow && size.width <= port.width) { next.x = current.x }
+    if y == nil || (requireOverflow && size.height <= port.height) { next.y = current.y }
+    if let measure {
+      measure(id, next)
+      return next
+    }
     guard next != current else { return current }
+    if kind >= 32 { endRevealTravel(scroll) }
+    let place = scroll.contentOffset
+    let animated = kind >= 32 && !UIAccessibility.isReduceMotionEnabled
+    if animated && kind & 3 == 2 && retargetEnd(scroll, next) { return next }
+    if kind >= 32 && followTarget(scroll, aim) { return next }
     scroll.setContentOffset(next, animated: animated)
-    if !animated { acceptScrollMovement(scroll, id: id, from: current, clamp: clamp) }
+    if !animated {
+      joinResize(scroll, from: place)
+      acceptScrollMovement(scroll, id: id, from: current, clamp: clamp)
+    }
     return next
   }
 
-  // A command-only host has no viewport positions to update.
+  // A reveal that answers a resize lands a turn after it. While that resize still animates the
+  // port, the content travels with the edge instead of arriving first. What the reveal moves
+  // beyond the edge lands at once.
+  private func joinResize(_ scroll: UIScrollView, from: CGPoint) {
+    let layer = scroll.layer
+    let resize = layer.animationKeys()?.lazy
+      .compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
+      .last { $0.keyPath == "bounds.size" && $0.isAdditive && $0.fromValue as? CGSize != .zero }
+    guard let edge = resize?.fromValue as? CGSize, let shown = layer.presentation()?.bounds.size,
+      let travel = resize?.copy() as? CABasicAnimation
+    else { return }
+    let key = revealTravel
+    let earlier = (layer.animation(forKey: key) as? CABasicAnimation)?.fromValue as? CGPoint
+    // The copy is as far along as the resize, so its start is the distance over the part of the
+    // resize still to come.
+    func begin(_ earlier: CGFloat?, _ distance: CGFloat, _ edge: CGFloat, _ left: CGFloat)
+      -> CGFloat
+    {
+      guard left * edge > 0 else { return 0 }
+      return max(min(0, -edge), min((earlier ?? 0) + distance * edge / left, max(0, -edge)))
+    }
+    let to = scroll.contentOffset
+    let port = scroll.bounds.size
+    let start = CGPoint(
+      x: begin(earlier?.x, from.x - to.x, edge.width, shown.width - port.width),
+      y: begin(earlier?.y, from.y - to.y, edge.height, shown.height - port.height))
+    guard start != .zero else { return layer.removeAnimation(forKey: key) }
+    travel.keyPath = "bounds.origin"
+    travel.fromValue = start
+    travel.toValue = CGPoint.zero
+    travel.delegate = nil
+    travel.isRemovedOnCompletion = true
+    layer.add(travel, forKey: key)
+    // A drag and a scroll to the top end the travel.
+    if scroll.delegate == nil { scroll.delegate = self as UIView as? any UIScrollViewDelegate }
+  }
+
+  // Hosts link only the viewport, list and animation hooks their commands use.
   @inline(__always) private func acceptScrollMovement<T>(
     _ scroll: T, id: UInt32, from: CGPoint, clamp: (CGPoint) -> CGPoint
   ) {}
 
-  // Only list products need the scroll report's axis and signed offset.
   @inline(__always) private func restoreRowOffset<T>(_ scroll: T, _ rect: CGRect, _ kind: UInt32) {}
+
+  private func retargetEnd(_: some UIScrollView, _: CGPoint) -> Bool { false }
+  private func followTarget(_: some UIScrollView, _: () -> CGPoint?) -> Bool { false }
 
   // Insets precede their reveal in the acknowledged batch. Looking up the scene
   // parents also supports a target that UIKit paints without a separate view.
-  func revealElement(_ batch: ArraySlice<(UInt32, UInt32)>) {
+  // With `measure` nothing moves. It hears where each scroll view would go, also behind a dialog
+  // that has opened since.
+  func revealElement(
+    _ batch: ArraySlice<(UInt32, UInt32)>, measure: ((UInt32, CGPoint) -> Void)? = nil
+  ) {
     if batch.last?.0 == 56 { return scrollElement(batch) }
     guard let (kind, id) = batch.last, let snapshot, let target = snapshot.node(id),
-      !snapshot.inert(id)
+      measure != nil || !snapshot.inert(id)
     else { return }
+    let generation = target.generation
     var owner: UInt32 = 0
     var edges: [UInt32: UIEdgeInsets] = [:]
     for (tag, bits) in batch.dropLast() {
@@ -79,7 +138,7 @@ extension SessionView {
       rect.size.height = max(0, rect.height + margin.top + margin.bottom)
     }
 
-    let animated = kind >= 32 && !UIAccessibility.isReduceMotionEnabled
+    var placed = false
     var parent = snapshot.parent(id)
     while let key = UInt32(exactly: parent) {
       guard self.snapshot === snapshot, let ancestor = snapshot.node(key) else { return }
@@ -91,20 +150,35 @@ extension SessionView {
           return restoreRowOffset(scroll, rect, kind)
         }
         let padding = edges[key] ?? .zero
+        let border = scrollBorder(scroll)
+        let local = rect.offsetBy(dx: -border, dy: -border)
         // Padding can pay part of a safe edge. It obscures the row but does
         // not increase the scroll view's native content range.
         let credit = reorderCredit(self, key)
-        let next = moveScroll(scroll, id: key, animated: animated) { current, port, inset in
+        let aim = { [weak self] in
+          var aim: CGPoint?
+          if self?.snapshot?.node(id)?.generation == generation {
+            self?.revealElement(batch) { if $0 == key { aim = $1 } }
+          }
+          return aim
+        }
+        // The inner list can use its insets to clear a bar. A page that fits around
+        // it must not move by its own safe area to align the same row again.
+        let requireOverflow = placed || !scroll.isScrollEnabled || !scroll.isUserInteractionEnabled
+        let next = moveScroll(
+          scroll, id: key, kind: kind, requireOverflow: requireOverflow, measure: measure, aim: aim
+        ) {
+          current, port, inset in
+          let (left, top) = (inset.left + credit.left, inset.top + credit.top)
           let x = revealOffset(
-            current.x, port.width,
-            inset.left, inset.right, credit.left, credit.right, padding.left, padding.right,
-            rect.minX, rect.maxX, (kind >> 2) & 3)
+            current.x, max(0, port.width - left - inset.right - credit.right), after: left,
+            padding.left, padding.right, local.minX, local.maxX, (kind >> 2) & 3)
           let y = revealOffset(
-            current.y, port.height,
-            inset.top, inset.bottom, credit.top, credit.bottom, padding.top, padding.bottom,
-            rect.minY, rect.maxY, kind & 3)
+            current.y, max(0, port.height - top - inset.bottom - credit.bottom), after: top,
+            padding.top, padding.bottom, local.minY, local.maxY, kind & 3)
           return (x, y)
         }
+        placed = true
         rect = rect.offsetBy(dx: -next.x, dy: -next.y)
       }
       rect = rect.offsetBy(dx: CGFloat(ancestor.x), dy: CGFloat(ancestor.y))
@@ -113,25 +187,24 @@ extension SessionView {
   }
 }
 
-private func revealOffset(
-  _ current: CGFloat, _ size: CGFloat, _ low: CGFloat, _ high: CGFloat,
-  _ leadingCredit: CGFloat, _ trailingCredit: CGFloat, _ start: CGFloat, _ end: CGFloat,
-  _ minEdge: CGFloat, _ maxEdge: CGFloat, _ alignment: UInt32
-) -> CGFloat? {
-  let inset = low + leadingCredit
-  let port = max(0, size - inset - high - trailingCredit)
-  let spare = max(0, port - (maxEdge - minEdge))
-  let scale = start + end > spare ? spare / (start + end) : 1
-  let lo = minEdge - start * scale - inset
-  let hi = maxEdge + end * scale - inset
-  switch alignment {
-  case 0: return lo
-  case 1: return (lo + hi - port) / 2
-  case 2: return hi - port
-  default:
-    let before = lo < current
-    let after = hi > current + port
-    if before == after { return nil }
-    return before == (hi - lo <= port) ? lo : hi - port
+private let revealTravel = "exact-reveal"
+
+/// Ends the travel of a reveal with the content where the screen shows it.
+@MainActor func endRevealTravel(_ scroll: UIScrollView) {
+  let layer = scroll.layer
+  guard layer.animation(forKey: revealTravel) != nil else { return }
+  let shown = layer.presentation()?.bounds.origin
+  layer.removeAnimation(forKey: revealTravel)
+  guard let shown else { return }
+  let inset = scroll.adjustedContentInset
+  let size = scroll.contentSize
+  let port = scroll.bounds.size
+  // The caller can run inside an animation of UIKit's.
+  UIView.performWithoutAnimation {
+    scroll.contentOffset = CGPoint(
+      x: max(-inset.left, min(shown.x, size.width + inset.right - port.width)),
+      y: max(-inset.top, min(shown.y, size.height + inset.bottom - port.height)))
   }
 }
+
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }

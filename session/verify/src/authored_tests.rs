@@ -8,6 +8,12 @@ fn expected(test: &TestDecl) -> Result<(&str, &str, Option<Body>), String> {
     Ok((method, url, parse_expected(body.as_deref())?))
 }
 
+/// The tests of the app in `root`, read against its plan.
+fn read(root: &std::path::Path) -> Vec<TestDecl> {
+    let (plan, _) = contract::compile_path_for_verification(&root.join("app.contract")).unwrap();
+    super::read(root, &plan).unwrap()
+}
+
 #[test]
 fn a_timer_requesting_a_native_edit_cannot_earn_a_held_claim() {
     let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
@@ -226,4 +232,165 @@ fn burst_replays_a_stale_focus_copy_before_the_typescript_answer() {
 fn burst_keys_need_a_handler_to_support_request_claims() {
     let key = super::Input::Key { target: "list".into(), key: "j".into() };
     assert!(super::require_handler(&key, &super::Handler::Absent).is_err());
+}
+
+#[test]
+fn request_assertions_accept_repeated_and_refused_values_only_on_wired_controls() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state level = 40
+  state color = "red"
+  action adjust(value: number):
+    level = value
+  action choose(value: string):
+    color = value
+  view:
+    column:
+      input type="range" value=level step=5 input=adjust aria-label="Volume" testId="volume"
+      input type="radio" value="red" checked=(color == "red") change=choose aria-label="Red" testId="red"
+      input type="range" value=level aria-label="Unwired" testId="unwired"
+      input aria-label="Title" testId="title"
+"#,
+    )
+    .unwrap();
+    let tests = contract::tests(
+        r#"test "unchanged":
+  type "volume" "42"
+  tap "red"
+  type "volume" "loud" expect refusal
+  expect no requests
+test "unwired":
+  type "unwired" "loud" expect refusal
+  expect no requests
+test "focus only":
+  tap "title"
+  expect no requests
+"#,
+    )
+    .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let check = |test| super::check(test, app, false, &super::Journal::default());
+    let repeated = check(&tests[0]);
+    let unwired = check(&tests[1]);
+    let focus = check(&tests[2]);
+    assert!(matches!(repeated.outcome(), super::Outcome::Held { .. }), "{repeated}");
+    let super::Outcome::Unknown { obligation } = focus.outcome() else {
+        panic!("{focus}");
+    };
+    assert!(obligation.contains("press title did not run its input handler"), "{focus}");
+    assert!(matches!(unwired.outcome(), super::Outcome::Unknown { .. }), "{unwired}");
+}
+
+#[test]
+fn a_touch_reaches_an_action_that_reads_the_character_under_it() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state start = 0
+  action inspect(e: PointerEvent):
+    if e.isPrimary:
+      start = e.characterRange?.start ?? -1
+  view:
+    text "生" testId="word" pointerdown=inspect
+"#,
+    )
+    .unwrap();
+    let tests =
+        contract::tests("test \"touch\":\n  tap \"word\" drag 0 -80\n  expect state start == -1\n")
+            .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    assert!(matches!(claim.outcome(), super::Outcome::Held { .. }), "{claim}");
+}
+
+#[test]
+fn a_mapped_tap_records_its_handler_for_request_assertions() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/voice");
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&root, &carrier);
+    let tests = read(&root);
+    assert!(exact_session::test_driver::checks_requests(&tests[0].steps));
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    assert!(matches!(claim.outcome(), super::Outcome::Held { .. }), "{claim}");
+}
+
+#[test]
+fn an_event_from_a_view_that_does_not_listen_is_false() {
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/handwriting");
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    exact_session::copy_app(&root, &dir.0).unwrap();
+    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    // Before the test runs, a computed ID could name any view.
+    let source = source.replace("testId=\"pad\"", "testId=`pad-${request}`");
+    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    let tests = contract::tests("test \"count\"\n  emit \"count\" strokes with 3\n").unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    let claim = super::check(&tests[0], app, false, &super::Journal::default());
+    assert!(matches!(claim.outcome(), super::Outcome::False { .. }), "{claim}");
+}
+
+#[test]
+fn a_failed_expectation_after_deferred_replies_is_false_and_a_failed_step_unknown() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
+    let carrier = exact_session::built_carrier();
+    for (fixture, untrue) in [("late-replies", "fails at 28:"), ("held-calls", "fails at 17:")] {
+        let root = fixtures.join(fixture);
+        let app = super::TestApp::new(&root, &carrier);
+        for test in read(&root) {
+            let claim = super::check(&test, app, false, &super::Journal::default());
+            let outcome = claim.outcome();
+            let expected = if test.name.starts_with(untrue) {
+                matches!(outcome, super::Outcome::False { .. })
+            } else if test.name.starts_with("fails at ") {
+                matches!(outcome, super::Outcome::Unknown { .. })
+            } else {
+                matches!(outcome, super::Outcome::Held { .. })
+            };
+            assert!(expected, "{claim}");
+        }
+    }
+}
+
+#[test]
+fn a_later_unmodeled_input_keeps_an_earlier_replayed_failure() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  view:
+    text "Open" testId="status"
+"#,
+    )
+    .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    for expected in ["Closed", "Open"] {
+        // The test stops before the request that this failure waits for.
+        let test = format!(
+            r#"test "status"
+  fail fetch "https://a.test/more" as timeout times 1
+  expect text "status" == "{expected}"
+  tap "status" drag 0 50
+"#
+        );
+        let tests = contract::tests(&test).unwrap();
+        let claim = super::check(&tests[0], app, false, &super::Journal::default());
+        match claim.outcome() {
+            super::Outcome::False { .. } if expected == "Closed" => {
+                let report = claim.to_string();
+                assert!(report.contains("Closed") && report.contains("drag"), "{claim}");
+            }
+            super::Outcome::Unknown { obligation } if expected == "Open" => {
+                assert!(obligation.contains("drag"), "{claim}")
+            }
+            _ => panic!("{claim}"),
+        }
+    }
 }

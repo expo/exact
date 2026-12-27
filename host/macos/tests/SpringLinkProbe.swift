@@ -68,6 +68,7 @@ func postAppNativeEvent(
   return true
 }
 final class SessionView: NSView {
+  func exitLocalDrag(_ sender: NSDraggingInfo?) {}
   var pointerRoot: NSView { self }
   var session: SessionView? { self }
   var refuseStart = false
@@ -88,6 +89,7 @@ class SceneBoxView: NSView {
   var isDisabled = false
   var expandedHitBounds: NSRect { bounds }
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: SceneBoxView {
   let nodeId: UInt32 = 9
   var presses = 0

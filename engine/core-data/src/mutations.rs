@@ -1,6 +1,7 @@
 use super::*;
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
+use exact_core::SmallSort;
 use exact_plan::{MutationMode, SlotsId};
 
 mod due;
@@ -17,12 +18,18 @@ pub struct Send {
     pub index: usize,
     pub source: exact_plan::StrId,
     pub args: Vec<Value>,
+    /// Names this send to the app. No request carries it.
+    #[cfg(exact_send_keys)]
+    pub key: Option<Value>,
 }
 
 impl Send {
     /// Validation follows execution of the whole body, before any request or write lands.
     pub fn check_arguments(&self) -> Result<(), Trap> {
-        super::arguments(&self.args, Some(self.pc))
+        super::arguments(&self.args, Some(self.pc))?;
+        #[cfg(exact_send_keys)]
+        super::arguments(self.key.as_slice(), Some(self.pc))?;
+        Ok(())
     }
 }
 
@@ -45,6 +52,12 @@ pub enum Due {
     Queue(usize),
     Timer(usize),
     Poll(usize),
+    /// The next ask of a resource over a `live` source.
+    #[cfg(exact_live_reads)]
+    Feed(usize),
+    /// The end of the request with this ticket.
+    #[cfg(exact_timeouts)]
+    Timeout(u64),
     LiveTime,
 }
 
@@ -63,25 +76,36 @@ impl Due {
     }
 }
 
+/// Whether a send can change what a server answers. A call to a module or the device cannot.
+#[cfg(exact_live_reads)]
+fn reaches_server(target: Option<Target>) -> bool {
+    matches!(target, Some(Target::Mutation { fetch: Some(_), .. }))
+}
+
 /// Only the host-send root includes the call encoder in a product.
 #[inline(never)]
 fn host_call(target: &str, source: &str, args: Vec<Value>) -> Work {
     Work::Call(Call {
         forced: false,
+        refresh: false,
         target: target.into(),
         source: source.into(),
         args: encode_list(&args),
     })
 }
 
-// F is zero in a product without failure arms. Such a mutation keeps just
+// F is zero in a product whose handlers receive no outcome. Such a mutation keeps just
 // the original answer bit, including in the staged copy of its row.
 #[derive(Clone)]
 #[cfg_attr(debug_assertions, derive(Debug))]
 struct Completion {
     seq: u64,
     action: exact_plan::ActionsId,
-    error: Option<Value>,
+    failed: bool,
+    /// The failure, or the reply that the action takes.
+    outcome: Option<Value>,
+    #[cfg(exact_send_keys)]
+    key: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -103,6 +127,9 @@ pub(crate) struct Mutation<const F: usize> {
     completions: Completions<F>,
     pub(crate) armed: Option<(u64, Due)>,
     pub(crate) deferred: bool,
+    /// The local key of each observed send that has not ended, in the order of acceptance.
+    #[cfg(exact_send_keys)]
+    keys: Vec<(u64, Value)>,
     concluded: u64,
     failure: Option<Failure>,
 }
@@ -114,6 +141,10 @@ impl<const F: usize> Mutation<F> {
         }
         for pending in &mut self.waiting {
             Rc::make_mut(pending).seq = DETACHED;
+        }
+        #[cfg(exact_send_keys)]
+        {
+            self.keys = Vec::new();
         }
         self.failure = None;
         self.completions = Completions::default();
@@ -167,8 +198,20 @@ impl<const F: usize> Mutation<F> {
         self.completions.0.first()?.front()
     }
 
-    pub(super) fn next_failure(&self) -> Option<&Value> {
-        self.front()?.error.as_ref()
+    pub(super) fn next_outcome(&self) -> Option<&Value> {
+        self.front()?.outcome.as_ref()
+    }
+
+    #[cfg(exact_send_keys)]
+    pub(super) fn next_outcome_key(&self) -> Option<&Value> {
+        self.front()?.key.as_ref()
+    }
+
+    /// End the send numbered `seq` and give back its local key.
+    #[cfg(exact_send_keys)]
+    fn take_key(&mut self, seq: u64) -> Option<Value> {
+        let index = self.keys.iter().position(|(sent, _)| *sent == seq)?;
+        Some(self.keys.remove(index).1)
     }
 
     pub(crate) fn take_sequence(&mut self, cap: Capability) -> Option<u64> {
@@ -176,36 +219,46 @@ impl<const F: usize> Mutation<F> {
         Some(self.active.remove(index).1)
     }
 
-    // Each accepted failure gets its own action. In parallel mode only the
-    // highest send number publishes its result to the shared status cells.
+    // Each accepted failure, and each reply that `then` takes, gets its own action. In
+    // parallel mode only the highest send number publishes its result to the shared status
+    // cells.
     fn conclude<const OWNERS: usize>(
         &mut self,
         plan: &Plan,
         index: usize,
         seq: u64,
-        failure: Option<Failure>,
+        answer: Result<&Value, Failure>,
     ) -> bool {
-        if (OWNERS != 0 && seq == DETACHED) || matches!(failure, Some(Failure(Cause::Retired))) {
+        #[cfg(exact_send_keys)]
+        let key = self.take_key(seq);
+        if (OWNERS != 0 && seq == DETACHED) || matches!(answer, Err(Failure(Cause::Retired, _))) {
             return false;
         }
         let row = &plan.mutations[index];
         if let Some(queue) = self.completions.0.first_mut() {
-            if let Some(failed) = plan.failure_action(index) {
-                if let Some(action) = failure.as_ref().map(|_| failed).or(row.then) {
-                    queue.push_back(Completion {
-                        seq,
-                        action,
-                        error: failure.as_ref().and_then(Failure::report).cloned(),
-                    });
-                    self.follow = true;
-                }
+            let failed = plan.failure_action(index);
+            let receives = plan.receives_replies(index);
+            let (action, outcome) = match &answer {
+                Ok(value) => (row.then, receives.then_some(*value)),
+                Err(failure) => (failed, failure.report()),
+            };
+            if let Some(action) = action.filter(|_| receives || failed.is_some()) {
+                queue.push_back(Completion {
+                    seq,
+                    action,
+                    failed: answer.is_err(),
+                    outcome: outcome.cloned(),
+                    #[cfg(exact_send_keys)]
+                    key,
+                });
+                self.follow = true;
             }
         }
-        self.follow |= failure.is_none() && row.then.is_some();
+        self.follow |= answer.is_ok() && row.then.is_some();
         let newest = row.mode != MutationMode::Parallel || seq >= self.concluded;
         if newest {
             self.concluded = seq;
-            self.failure = failure;
+            self.failure = answer.err();
         }
         newest
     }
@@ -234,12 +287,21 @@ impl<const F: usize> Mutation<F> {
         if let Some(queue) = self.completions.0.first().filter(|q| !q.is_empty()) {
             out.push(2);
             out.extend_from_slice(&(queue.len() as u64).to_le_bytes());
-            for Completion { seq, error, .. } in queue {
+            for completion in queue {
+                let Completion { seq, outcome, .. } = completion;
                 out.push(u8::from(*seq == self.concluded));
-                out.extend_from_slice(&error.as_ref().unwrap_or(&Value::NONE).to_bytes());
+                out.extend_from_slice(&outcome.as_ref().unwrap_or(&Value::NONE).to_bytes());
+                #[cfg(exact_send_keys)]
+                if let Some(key) = &completion.key {
+                    out.extend_from_slice(&key.to_bytes());
+                }
             }
         } else {
             out.push(u8::from(self.follow));
+        }
+        #[cfg(exact_send_keys)]
+        for (_, key) in &self.keys {
+            out.extend_from_slice(&key.to_bytes());
         }
         out.push(u8::from(self.armed.is_some()));
         out.push(u8::from(self.deferred));
@@ -262,6 +324,9 @@ pub struct MutationChanges<const F: usize> {
     drops: Vec<Capability>,
     refresh_writers: BTreeMap<usize, usize>,
     sent: u64,
+    /// A write was answered or could not leave.
+    #[cfg(exact_live_reads)]
+    ended: bool,
     pub value: Option<(SlotsId, Value)>,
     pub refresh: Vec<usize>,
 }
@@ -279,8 +344,25 @@ impl<const F: usize> MutationChanges<F> {
         })
     }
 
+    /// The outstanding keys of each staged mutation that `plan` gives keys.
+    #[cfg(exact_send_keys)]
+    pub fn keys(&self, plan: &Plan, declaration: impl Fn(usize) -> usize) -> Vec<(usize, Value)> {
+        self.rows
+            .iter()
+            .filter(|(&i, _)| {
+                let id = exact_plan::MutationsId(declaration(i) as u32);
+                plan.send_key_type(id).is_some()
+            })
+            .map(|(&i, row)| {
+                let keys = row.keys.iter().map(|(_, key)| key.clone());
+                (i, Value::List(keys.collect()))
+            })
+            .collect()
+    }
+
     /// Each unsettled send is a writer of its declared refresh targets. A
-    /// failure reconciles only targets whose last writer has gone.
+    /// failure or a cancellation reconciles only targets whose last writer
+    /// has gone.
     fn adjust_refreshes<
         const S: bool,
         const C: bool,
@@ -297,7 +379,7 @@ impl<const F: usize> MutationChanges<F> {
         ended: Option<bool>,
     ) -> Result<(), CoreFault> {
         if delta != 0 {
-            for id in plan.mutations[index].refreshes.iter() {
+            for id in plan.mutations[data.declaration(index)].refreshes.iter() {
                 let resource = plan.mutation_refreshe(id).resource.0 as usize;
                 let count = self
                     .refresh_writers
@@ -325,6 +407,53 @@ impl<
         const OWNERS: usize,
     > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
+    // Extra rows are allocated only when instances overlap. A row is reusable
+    // once its observer and all its transport work have gone.
+    pub(super) fn declaration(&self, index: usize) -> usize {
+        self.extra(index).map_or(index, |(id, _)| id)
+    }
+
+    fn extra(&self, index: usize) -> Option<(usize, Option<exact_plan::ActionsId>)> {
+        let extra = self.observers.1.first()?;
+        let base = self.mutations.len() - extra.len();
+        extra.get(index.checked_sub(base)?).copied()
+    }
+
+    pub(super) fn instance(
+        &mut self,
+        plan: &Plan,
+        id: usize,
+        address: &alloc::rc::Weak<str>,
+    ) -> Result<usize, CoreFault> {
+        let observers = &self.observers.0[0];
+        if let Some((i, _)) = observers
+            .iter()
+            .find(|(i, a)| self.declaration(*i) == id && a.ptr_eq(address))
+        {
+            return Ok(*i);
+        }
+        let base = plan.mutations.len();
+        for i in core::iter::once(id).chain(base..self.mutations.len()) {
+            let row = &self.mutations[i];
+            if self.declaration(i) == id
+                && row.active.is_empty()
+                && row.waiting.is_empty()
+                && !observers.iter().any(|(index, _)| *index == i)
+            {
+                return Ok(i);
+            }
+        }
+        let i = self.mutations.len();
+        self.mutations.try_reserve(1)?;
+        self.observers.1[0].try_reserve(1)?;
+        let reserve = i + 1 - observers.len();
+        self.observers.0[0].try_reserve(reserve)?;
+        self.due.grow(i)?;
+        self.mutations.push(Mutation::default());
+        self.observers.1[0].push((id, plan.mutations[id].then));
+        Ok(i)
+    }
+
     fn staged<'r>(
         &self,
         rows: &'r mut BTreeMap<usize, Mutation<F>>,
@@ -332,6 +461,19 @@ impl<
     ) -> &'r mut Mutation<F> {
         rows.entry(index)
             .or_insert_with(|| self.mutations[index].clone())
+    }
+
+    /// A message names the connection that is open when the action sends it. If that one ends
+    /// while the message waits in a queue, the message must not reach the next one.
+    #[cfg(any(not(exact_core_product), exact_socket_streams))]
+    fn address(&self, mut request: HttpRequest) -> HttpRequest {
+        if request.method == "socket" {
+            let mut owners = self.resources.iter().filter(|r| r.source == request.url);
+            if let Some(SampleKind::Socket(id)) = owners.next().map(|r| &r.sample) {
+                request.url = alloc::string::ToString::to_string(id);
+            }
+        }
+        request
     }
 
     fn refresh_count(&self, resource: usize) -> usize {
@@ -358,7 +500,10 @@ impl<
         let desired = if row.follow {
             Some(match row.front() {
                 Some(c) => Due::Completion(index, c.action),
-                None => Due::Then(index),
+                None => match self.extra(index) {
+                    Some((_, Some(id))) => Due::Completion(index, id),
+                    _ => Due::Then(index),
+                },
             })
         } else if row.active.is_empty() && !row.waiting.is_empty() {
             Some(Due::Queue(index))
@@ -395,22 +540,27 @@ impl<
             };
             result.adjust_refreshes(self, plan, index, -1, Some(false))?;
             let candidate = self.staged(&mut rows, index);
-            candidate.conclude::<OWNERS>(plan, index, seq, Some(cause.clone()));
+            candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, Err(cause.clone()));
+            #[cfg(exact_live_reads)]
+            {
+                result.ended |= reaches_server(Some(target));
+            }
         }
         if let Some((cap, value)) = landed {
             let Some(Target::Mutation { index, .. }) = self.target(cap) else {
                 return Err(CoreFault::InvalidPlan);
             };
-            let row = &plan.mutations[index];
+            let row = &plan.mutations[self.declaration(index)];
             let candidate = self.staged(&mut rows, index);
             let seq = candidate.take_sequence(cap).ok_or(CoreFault::InvalidPlan)?;
-            let (answer, cause) = match value {
-                Ok(value) => (Some(value), None),
-                Err(cause) => (None, Some(cause)),
-            };
-            result.adjust_refreshes(self, plan, index, -1, Some(answer.is_some()))?;
-            if candidate.conclude::<OWNERS>(plan, index, seq, cause) {
-                result.value = answer.map(|value| (row.slot, Value::some(value)));
+            #[cfg(exact_live_reads)]
+            {
+                result.ended |= reaches_server(self.target(cap));
+            }
+            result.adjust_refreshes(self, plan, index, -1, Some(value.is_ok()))?;
+            let answer = value.as_ref().map_err(Clone::clone);
+            if candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, answer) {
+                result.value = value.ok().map(|value| (row.slot, Value::some(value)));
             }
         }
         if let Some(index) = head {
@@ -425,10 +575,12 @@ impl<
             index,
             source,
             args,
+            #[cfg(exact_send_keys)]
+            key,
             ..
         } in sends
         {
-            let row = &plan.mutations[index];
+            let row = &plan.mutations[self.declaration(index)];
             let fetch = self.fetch_by_source.get(&source.0).copied();
             let work = if let Some(fetch) = fetch {
                 let link = self.fetch_link.ok_or(CoreFault::InvalidPlan)?;
@@ -440,14 +592,22 @@ impl<
                 let seal = self.account_seal();
                 #[cfg(exact_core_no_std)]
                 let seal = None;
-                (link.request)(plan, decl, &args, seal).map(|request| {
-                    Work::Http(HttpWork {
-                        target: plan.str(row.name).into(),
-                        request,
-                        forced: false,
-                        cacheable: false,
+                #[cfg(any(not(exact_core_product), exact_socket_streams))]
+                let address = |request| self.address(request);
+                #[cfg(not(any(not(exact_core_product), exact_socket_streams)))]
+                let address = |request| request;
+                (link.request)(plan, decl, &args, seal)
+                    .map(address)
+                    .map(|request| {
+                        Work::Http(HttpWork {
+                            target: plan.str(row.name).into(),
+                            request,
+                            forced: false,
+                            cacheable: false,
+                            #[cfg(exact_timeouts)]
+                            timeout: plan.request_timeout(decl.source),
+                        })
                     })
-                })
             } else if CALLS {
                 Ok(host_call(plan.str(row.name), plan.str(source), args))
             } else {
@@ -456,13 +616,32 @@ impl<
             let candidate = self.staged(&mut rows, index);
             let staged = result.opening.get(&index).copied().unwrap_or(0);
             let completed = candidate.completions.0.first().map_or(0, VecDeque::len);
+            if OWNERS != 0 && plan.mutation_status(self.declaration(index)).is_some() {
+                // A detached write continues to occupy its declaration's budget.
+                let id = self.declaration(index);
+                let other: usize = core::iter::once(id)
+                    .chain(plan.mutations.len()..self.mutations.len())
+                    .filter(|&i| i != index && self.declaration(i) == id)
+                    .map(|i| self.mutations[i].active.len() + self.mutations[i].waiting.len())
+                    .sum();
+                let replace = row.mode == MutationMode::Newest
+                    && (candidate.observed::<OWNERS>() || staged > 0);
+                if !replace
+                    && other + candidate.active.len() + candidate.waiting.len() + staged
+                        >= OUTSTANDING
+                {
+                    return Err(CoreFault::SendsWaiting);
+                }
+            }
             if completed >= OUTSTANDING {
-                return Err(CoreFault::BudgetExceeded);
+                return Err(CoreFault::SendsWaiting);
             }
             result.sent = result
                 .sent
                 .checked_add(1)
                 .ok_or(CoreFault::ResourceExhausted)?;
+            #[cfg(exact_send_keys)]
+            candidate.keys.extend(key.map(|key| (result.sent, key)));
             let pending = Pending {
                 source,
                 fetch,
@@ -478,7 +657,7 @@ impl<
                         || !candidate.waiting.is_empty() =>
                 {
                     if candidate.waiting.len() >= OUTSTANDING {
-                        return Err(CoreFault::BudgetExceeded);
+                        return Err(CoreFault::SendsWaiting);
                     }
                     candidate.waiting.push_back(Rc::new(pending));
                     result.adjust_refreshes(self, plan, index, delta, None)?;
@@ -487,7 +666,7 @@ impl<
                 MutationMode::Parallel
                     if completed + candidate.active.len() + staged >= OUTSTANDING =>
                 {
-                    return Err(CoreFault::BudgetExceeded);
+                    return Err(CoreFault::SendsWaiting);
                 }
                 MutationMode::Newest => {
                     let old = candidate.withdraw::<OWNERS>();
@@ -495,7 +674,7 @@ impl<
                         delta -= 1;
                     }
                     if OWNERS != 0 && candidate.active.len() >= OUTSTANDING {
-                        return Err(CoreFault::BudgetExceeded);
+                        return Err(CoreFault::SendsWaiting);
                     }
                     result.drops.extend(old);
                 }
@@ -504,12 +683,16 @@ impl<
             result.adjust_refreshes(self, plan, index, delta, None)?;
             result.start(self, plan, index, candidate, pending)?;
         }
+        // The server may have taken a send that was in flight before this turn, so its
+        // cancellation refreshes. A send of this turn never left and only stops counting.
+        // Those stop first, so that the last cancellation finds no writer.
+        let mut cancelled = Vec::new();
         for index in assigned {
             let row = self.staged(&mut rows, index);
             // The front stays reserved while its handler runs. Clearing it
             // acknowledges only that failure, even through a helper action.
-            if let Some(c) = row.front().filter(|c| !row.follow && c.error.is_some()) {
-                let slot = plan.mutations[index].slot;
+            if let Some(c) = row.front().filter(|c| !row.follow && c.failed) {
+                let slot = plan.mutations[self.declaration(index)].slot;
                 let before = writes.len();
                 writes.retain(|(id, value)| !(*id == slot && *value == Value::NONE));
                 if writes.len() != before {
@@ -520,13 +703,21 @@ impl<
                 }
             }
             row.failure = None;
-            if plan.mutations[index].mode == MutationMode::Newest {
+            if plan.mutations[self.declaration(index)].mode == MutationMode::Newest {
                 let old = row.withdraw::<OWNERS>();
                 if result.opening.remove(&index).is_some() || old.is_some() {
-                    result.adjust_refreshes(self, plan, index, -1, None)?;
+                    let refreshes = plan.mutations[self.declaration(index)].refreshes.len > 0;
+                    if refreshes && self.mutations[index].observed::<OWNERS>() {
+                        cancelled.push(index);
+                    } else {
+                        result.adjust_refreshes(self, plan, index, -1, None)?;
+                    }
                 }
                 result.drops.extend(old);
             }
+        }
+        for index in cancelled {
+            result.adjust_refreshes(self, plan, index, -1, Some(false))?;
         }
         result.rows = rows;
         Ok(result)
@@ -543,13 +734,20 @@ impl<
             .cancelled
             .try_reserve(changes.drops.len() + changes.opens.len())?;
         prepared.sends.try_reserve(changes.opens.len())?;
+        #[cfg(exact_live_reads)]
+        {
+            let sent = changes.opens.iter().any(|(_, p)| p.fetch.is_some());
+            let withdrawn = |cap: &Capability| reaches_server(self.target(*cap));
+            let settled = changes.ended || !sent && changes.drops.iter().any(withdrawn);
+            prepared.write_settled = (sent || settled).then_some(settled);
+        }
         for cap in changes.drops {
             prepared.retire(turn, cap)?;
         }
         for (index, pending) in changes.opens {
             let work = pending.work.map_err(|_| CoreFault::InvalidPlan)?;
             let candidate = changes.rows.get_mut(&index).ok_or(CoreFault::InvalidPlan)?;
-            if plan.mutations[index].mode == MutationMode::Newest {
+            if plan.mutations[self.declaration(index)].mode == MutationMode::Newest {
                 if let Some(old) = candidate.withdraw::<OWNERS>() {
                     prepared.retire(turn, old)?;
                 }
@@ -568,7 +766,7 @@ impl<
             };
             prepared.sends.push((capability, target, work));
         }
-        prepared.cancelled.sort_unstable();
+        prepared.cancelled.small_sort();
         prepared.mutations = changes.rows;
         prepared.refresh_writers = changes.refresh_writers;
         prepared.sent = changes.sent.max(prepared.sent);
@@ -606,7 +804,7 @@ impl<const F: usize> MutationChanges<F> {
             }
             Err(cause) => cause.clone(),
         };
-        candidate.conclude::<OWNERS>(plan, index, pending.seq, Some(cause));
+        candidate.conclude::<OWNERS>(plan, data.declaration(index), pending.seq, Err(cause));
         self.adjust_refreshes(data, plan, index, -1, Some(false))
     }
 }

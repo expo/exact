@@ -112,7 +112,10 @@ extension SessionView: UIScrollViewDelegate {
     let origin = CGFloat(max(0, min(axis.maximum, start + offset)) - axis.inset)
     var next = scroll.contentOffset
     if axis.across { next.x = origin } else { next.y = origin }
-    if next != scroll.contentOffset { scroll.setContentOffset(next, animated: false) }
+    if next != scroll.contentOffset {
+      endRevealTravel(scroll)
+      scroll.setContentOffset(next, animated: false)
+    }
   }
 
   // Sample once after layout because the first delegate call can already be a jump.
@@ -134,8 +137,13 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    #if SCROLL && VIEWPORT
+      retireScrollInset(id, scroll, keepingDisplay: false)
+    #endif
     scroll.panGestureRecognizer.isEnabled = false
     if #available(iOS 17.4, *) { scroll.stopScrollingAndZooming() }
+    resetAuthoredSwipe(self, scroll)
+    resetListSelection(scroll)
     scroll.setContentOffset(.zero, animated: false)
     scroll.panGestureRecognizer.isEnabled = true
     scroll.delegate = delegate
@@ -144,6 +152,8 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return }
+    interruptEndReveal(scroll)
+    endRevealTravel(scroll)
     beginSnapDrag(self, scroll)
     (scroll as? CompletionScroll)?.requestedAnimation = false
     reports.scrollingToTop.remove(id)
@@ -160,6 +170,9 @@ extension SessionView: UIScrollViewDelegate {
   }
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
+    boundListDragHook(self, scroll)
+    scrollTimelineMotionHook(self, id, scroll)
+    moveIntersections(self, id)
     // A resting touch has no drag-end callback.
     let active = scroll.isDragging || scroll.isDecelerating
     if active { setRowRasterScrollerActive(self, id, true) }
@@ -176,6 +189,9 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return false }
+    interruptEndReveal(scroll)
+    endRevealTravel(scroll)
+    guard revealListStartHook(self, scroll) else { return false }
     if scroll.contentOffset.y + scroll.adjustedContentInset.top > 0 {
       reports.scrollingToTop.insert(id)
     }
@@ -214,7 +230,7 @@ extension SessionView: UIScrollViewDelegate {
       flushReports(finishedOnly: true)
     }
   }
-  func enqueueReorderAutoScroll(_ scroll: UIScrollView, interactive: Bool) {
+  func enqueueAutoScroll(_ scroll: UIScrollView, interactive: Bool) {
     enqueueScroll(scroll, allowQuiet: interactive, interactive: interactive, ending: !interactive)
   }
   private func scheduleProgrammaticSettle(_ id: UInt32, _ scroll: UIScrollView) {
@@ -232,11 +248,14 @@ extension SessionView: UIScrollViewDelegate {
     reports.settleWork[id] = item
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: item)
   }
-  private func enqueueScroll(
+  func enqueueScroll(
     _ scroll: UIScrollView, allowQuiet: Bool, interactive: Bool, ending: Bool = false
   ) {
     let id = UInt32(clamping: scroll.tag)
-    let active = interactive || (!ending && (scroll as? CompletionScroll)?.animatingOffset == true)
+    let active =
+      interactive
+      || (!ending
+        && (endRevealActive(scroll) || (scroll as? CompletionScroll)?.animatingOffset == true))
     // Flush the prior jump before a new gesture. The flush can replace the snapshot.
     if active && reports.pending[id]?.completed == true && views[id] === scroll {
       flushReports(finishedOnly: true)
@@ -244,6 +263,7 @@ extension SessionView: UIScrollViewDelegate {
     guard views[id] === scroll, let snapshot, let node = snapshot.node(id) else { return }
     let (header, axis) = (snapshot.header, mainAxis(scroll))
     guard axis.valid else { return }
+    let movement = listMovementHook(self, scroll, active, ending)
     let listens = node.flags & SceneFlag.scrollCompletion != 0
     let offset = listens ? max(0, min(axis.maximum, axis.offset)) : axis.offset
     let port = Double(axis.across ? scroll.bounds.width : scroll.bounds.height)
@@ -260,10 +280,14 @@ extension SessionView: UIScrollViewDelegate {
       let raw = previous?.raw ?? 0
       let adjusted = max(0, min(axis.maximum, raw + axis.inset))
       let rounding = 4 * max(1, abs(old), abs(raw), abs(axis.inset)).ulp
-      if !reports.applying && !ending && abs(offset - min(axis.maximum, old)) > rounding
+      if !ending && abs(offset - min(axis.maximum, old)) > rounding
         && abs(offset - adjusted) > rounding
       {
-        reports.moved[id] = node.generation
+        if reports.applying {
+          reportSwipeWrite(self, id, node.generation, scroll)
+        } else {
+          reports.moved[id] = node.generation
+        }
       }
       // A jump has no end delegate call. Its queued position is already final.
       if !active && !reports.applying {
@@ -317,7 +341,7 @@ extension SessionView: UIScrollViewDelegate {
     reports.pending[id] = ScrollReport(
       view: scroll, session: header.session, publicationGeneration: header.generation,
       target: ExactSceneTarget(revision: header.revision, node: id, generation: node.generation),
-      offset: reportOffset, maximum: axis.maximum, interactive: active, completed: completed)
+      offset: reportOffset, maximum: axis.maximum, interactive: movement, completed: completed)
     // A direct jump can follow an end callback before the run loop waits.
     if ending && completed { return flushReports(finishedOnly: true) }
     // Only a lone fast prefetch can bypass coalescing without reordering views.
@@ -371,13 +395,15 @@ extension SessionView: UIScrollViewDelegate {
       let accepted = postScroll(
         session, report.session, report.publicationGeneration, &target, offset, maximum,
         report.completed)
+      // The interval moves with the reported offset, also when the scene stays the same.
+      reports.quiet.removeValue(forKey: id)
       if !accepted { refuse(sessionError()) }
     }
     exact_session_scroll_interactive(session, false)
     if sent { take() }
   }
-  func resetRenewedViews(_ touched: Set<UInt32>) {
-    guard let session else { return }
+  @discardableResult func resetRenewedViews(_ touched: Set<UInt32>) -> [UInt32] {
+    guard let session else { return [] }
     var ids: [UInt32] = []
     withUnsafeMutablePointer(to: &ids) { ptr in
       exact_session_take_renewed(session, ptr) {
@@ -395,6 +421,7 @@ extension SessionView: UIScrollViewDelegate {
         if touched.contains(id) { (views[id] as? SceneImageView)?.renewed = true }
       #endif
     }
+    return ids
   }
   private func postScroll(
     _ session: UnsafeMutableRawPointer, _ identity: UInt64, _ publicationGeneration: UInt32,
@@ -418,11 +445,25 @@ private func setRowRasterScrollerActive(_: some UIView, _: UInt32, _: Bool) {}
 private func checkRowRasterPendingScroll(_: some UIView, _: UIScrollView) {}
 private func startNearbyImagesHook(_: some UIView, _: UIScrollView, _: Double) {}
 private func rebalanceImagePriorities(_: some UIView) {}
+private func scrollTimelineMotionHook(_: some UIView, _: UInt32, _: UIScrollView) {}
 private func scrollDragStartHook(_: some UIView, _: UInt32) {}
 private func listGestureHook(_: some UIView, _: UInt32, _: UInt32) -> Bool { false }
 private func listCoastHook(_: some UIView, _: UInt32, _: UInt32, _: Double, _: Double) -> Bool {
   false
 }
+private func listMovementHook(_: some UIView, _: UIScrollView, _ active: Bool, _: Bool) -> Bool {
+  active
+}
+private func boundListDragHook(_: some UIView, _: UIScrollView) {}
+private func revealListStartHook(_: some UIView, _: UIScrollView) -> Bool { true }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
+private func resetAuthoredSwipe(_: some UIView, _: UIScrollView) {}
+private func reportSwipeWrite(_: some UIView, _: UInt32, _: UInt32, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
+
+private func moveIntersections(_: some UIView, _: UInt32?) {}
+private func endRevealActive(_: some UIScrollView) -> Bool { false }
+private func interruptEndReveal(_: some UIScrollView) {}
+private func endRevealTravel(_: some UIScrollView) {}
+private func resetListSelection(_: some UIView) {}

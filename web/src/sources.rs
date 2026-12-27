@@ -7,19 +7,25 @@ use crate::diagnostic::reject_if;
 use crate::events::Template;
 use crate::expr::request_expr;
 use crate::plan::Plan;
-use exact_plan::{Code, TypeKind, TypesId};
+use crate::routes::select_template;
+use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 
 #[path = "sources_pages.rs"]
 mod pages;
 #[path = "sources_platform.rs"]
 mod platform_sources;
+#[path = "sources_requests.rs"]
+mod requests;
+use requests::request_helpers;
+pub(crate) use requests::{carried, graphql, limit, request, REQUEST_HELPERS};
 #[path = "viewport_topology.rs"]
 mod topology;
 #[cfg(test)]
 pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
-    omit_unread_viewport, platform, platforms, subscription_only, viewport_placeholder,
+    guard_sources, guards_read, guards_wait, omit_unread_viewport, platform, platforms,
+    renumber_guards, steps_in_use, subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -27,7 +33,7 @@ pub(crate) use topology::paint_guard;
 mod viewport_rows;
 use viewport_rows::platform_wire;
 pub(crate) use viewport_rows::{
-    platform_row, preserve_viewport_rows, viewport_admit, viewport_field,
+    order_scroll, platform_row, preserve_viewport_rows, viewport_admit, viewport_field,
 };
 
 /// A fixed view with no handlers or gates asks once and only renders on reply.
@@ -262,19 +268,13 @@ pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> 
         format!("$pointer({value},{})", quote(pointer))
     }
 }
-const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
+const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
+const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
-    let decode = if has_pointers(plan) {
-        HELPERS
-    } else {
-        HELPERS.split_once("function $pointer").unwrap().0
-    };
-    if request_helpers(plan) {
-        format!("{decode}{REQUEST_HELPERS}")
-    } else {
-        decode.into()
-    }
+    let pointer = pick(has_pointers(plan), POINTER);
+    let requests = pick(request_helpers(plan), REQUEST_HELPERS);
+    format!("{HELPERS}{pointer}{requests}")
 }
 
 const APPLY_FAILURE: &str = "apply({failure:['error',turn.error.message,'']})();";
@@ -284,16 +284,26 @@ const MARK_FAILURE: &str = "function failedTurn(entry,error){const row=entry.mut
 fn spent(
     plan: &Plan,
     mut runtime: String,
-    reuse: bool,
+    recovery_gates: Option<&str>,
     instances: &crate::routes::InstanceSlots<'_>,
     late: bool,
 ) -> Checked<String> {
+    // A refused answer can leave a queued send ready, or end a sign-out that the other windows wait
+    // for. The ordinary turn sees both.
     let recovery = retry_turn(plan);
+    let reuse = recovery_gates.is_some();
     let clock = pick(
         crate::admission::clock::enabled(plan) && reuse,
         "/*clock.release*/",
     );
-    let scan = choose(read_only(plan), "", "scan(true);schedule();");
+    let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
+    let scan = if read_only(plan) {
+        ""
+    } else if crate::tx_opt::newest_only_no_resources(plan, plan.facts.development) {
+        "schedule();"
+    } else {
+        "scan(true);schedule();"
+    };
     // Only the turn restores the enclosing turn's jobs. The account fence
     // calls release() without a snapshot.
     let jobs = pick(
@@ -317,20 +327,12 @@ fn spent(
         )?;
         "forced=owed;"
     } else {
-        "forced.clear();"
+        pick(!bare, "forced.clear();")
     };
-    let queued = plan.mutations.iter().any(|m| {
-        m.mode == exact_plan::MutationMode::Queue && (m.then.is_some() || recovery && reuse)
-    });
-    let reschedule = pick(queued, "scan(false);schedule();");
-    let on_refusal = format!("{restore}{reschedule}verdict=");
-    let lists = crate::viewport_list::enabled(plan);
-    // A drawing turn closes the journal in its finally block.
-    let end = choose(
-        lists && !plan.facts.drawings.enabled(),
-        "}viewportEnd();return verdict;",
-        "}return verdict;",
-    );
+    // A refused recovery changes nothing. Its handler and the next queued send wait for the
+    // next accepted turn, which schedules them.
+    let rescan = pick(queued(plan), "scan(false);");
+    let on_refusal = format!("{restore}{rescan}verdict=");
     let normal_release = format!("{clock}release();scan(true);verdict='Accepted';");
     let family = keyed(plan);
     let (call, mark) = if family {
@@ -340,13 +342,15 @@ fn spent(
         )
     } else if reuse {
         ("failedTurn(apply)", "function failedTurn(apply){")
+    } else if read_only(plan) {
+        ("failedTurn(entry,turn.error)", "function failedTurn(entry,error){const row=resources[entry.resource];row.active=null;row.failed=true;row.pending=false;row.failure=['error',error.message,''];")
     } else {
         ("failedTurn(entry,turn.error)", MARK_FAILURE)
     };
     runtime.patch_all(&[
         (normal_release.as_str(), release.as_str()),
         ("forced.clear();scan(false);verdict=", on_refusal.as_str()),
-        ("}schedule();return verdict;", end),
+        ("}schedule();return verdict;", "}return verdict;"),
         (
             "turn(apply({failure:['error',turn.error.message,'']}))",
             call,
@@ -356,6 +360,10 @@ fn spent(
     runtime.push_str(mark);
     runtime.push_if(reuse || family, APPLY_FAILURE);
     runtime.push_if(family, "familyRows(resources[row?.family]);");
+    let lists = crate::viewport_list::enabled(plan);
+    if lists {
+        crate::viewport_list::journal(plan, &mut runtime)?;
+    }
     let viewport = lists && !recovery && !plan.fetches.is_empty();
     runtime.push_if(viewport, "viewportBegin();try{");
     let sync = pick(reuse && !plan.mutations.is_empty(), "sync();");
@@ -367,17 +375,17 @@ fn spent(
         });
     } else if plan.fetches.is_empty() {
         runtime.push_str(sync);
-        runtime.push_str(if reuse {
-            "try{gates();prepared=view();commitView();release()}catch(cause){console.error(cause)}return verdict='Accepted'"
+        if let Some(gates) = recovery_gates {
+            runtime.push_str(&format!("try{{{gates}prepared=view();commitView();release()}}catch(cause){{console.error(cause)}}return verdict='Accepted'"));
         } else {
-            "try{prepared=view();commitView()}catch(cause){console.error(cause)}return verdict='CommitRefused'"
-        });
+            runtime.push_str("try{prepared=view();commitView()}catch(cause){console.error(cause)}return verdict='CommitRefused'");
+        }
     } else if reuse || instances.ordinary || instances.keeps() || late {
         // Keyed gates speculatively gather refreshed families after the spent
         // mutation has settled.
         let (before, after) = if family { (sync, "") } else { ("", sync) };
-        let (gates, release, verdict) = if reuse {
-            ("gates();", ";release()", "saved?'CommitRefused':'Accepted'")
+        let (gates, release, verdict) = if let Some(gates) = recovery_gates {
+            (gates, ";release()", "saved?'CommitRefused':'Accepted'")
         } else {
             ("", "", "'CommitRefused'")
         };
@@ -427,6 +435,12 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
             .any(|row| !bypasses_request(plan, row));
     let admission = pick(requests, "if(!r.isConnected)return 'OwnerGone';");
     let mut runtime = replace_once(template, "/*resource.mount*/", admission)?;
+    if template.contains("/*request.decode*/") {
+        runtime.patch(
+            "['shape',source+': '+",
+            &format!("['shape',source+': {}'+", misfit(plan)),
+        )?;
+    }
     if plan.fetches.is_empty() || !failures(plan).payload {
         return Ok(runtime);
     }
@@ -460,10 +474,11 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         }
         runtime.push_str("};\n");
     }
-    let failure = include_str!("http-failure.js");
-    runtime.push_str(&crate::routes::select_template(
-        failure, "refusal", fallback,
-    ));
+    let paths = (plan.refusals.iter()).any(|row| plan.str(row.field).starts_with('/'));
+    // The decoders already carry the reader when a source selects its answer with `pointer`.
+    runtime.push_if(paths && !has_pointers(plan), POINTER);
+    let failure = select_template(include_str!("http-failure.js"), "refusal-path", paths);
+    runtime.push_str(&select_template(&failure, "refusal", fallback));
     Ok(runtime)
 }
 
@@ -471,16 +486,18 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
 pub(crate) struct Failures {
     payload: bool,
     head: std::collections::BTreeSet<usize>,
+    /// Resources that `current` reads.
+    pub(crate) current: std::collections::BTreeSet<usize>,
     tail: std::collections::BTreeSet<usize>,
 }
 
 // A status check observes a failure without requesting its payload.
 // Initial requests and later pages have independent observers.
-fn failures<'a>(plan: &'a Plan) -> &'a Failures {
+pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
     use exact_plan::Opcode::*;
-    plan.facts.failures.get_or_init(|| {
+    plan.facts.view.failures.get_or_init(|| {
         let mut readers = Failures {
-            payload: !plan.mutation_failures.is_empty(),
+            payload: plan.handles_failures() || plan.reads_local_failure(),
             ..Default::default()
         };
         plan.each_code(&mut |body| {
@@ -491,6 +508,7 @@ fn failures<'a>(plan: &'a Plan) -> &'a Failures {
                 );
                 let set = match op.op {
                     FailedResource | FailureResource => &mut readers.head,
+                    CurrentResource => &mut readers.current,
                     FailedMoreResource | FailureMoreResource => &mut readers.tail,
                     _ => continue,
                 };
@@ -499,6 +517,21 @@ fn failures<'a>(plan: &'a Plan) -> &'a Failures {
         });
         readers
     })
+}
+
+/// Whether a view may read a failure's message. Without writes, pages and streams, a page can
+/// take the resource script, which has none.
+pub(crate) fn has_messages(plan: &Plan) -> bool {
+    !plan.mutations.is_empty()
+        || !plan.resource_pages.is_empty()
+        || plan.facts.replies.has_streams()
+}
+
+/// What the engine says before it names the place where an answer leaves its declared type.
+/// A page that reads no failure has no use for the words.
+pub(crate) fn misfit(plan: &Plan) -> &'static str {
+    let read = failures(plan).payload && has_messages(plan);
+    pick(read, "the answer does not fit its type: ")
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -534,18 +567,41 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
         request.push_str("if(r.appEsm)return;");
     }
     let mut runtime = runtime.into();
+    if plan.resource_pages.is_empty() && plan.has_http_context() {
+        runtime.patch(
+            "for(const r of resources){const enabled=r.gate();",
+            concat!(
+                "for(const [index,r]of resources.entries()){",
+                "if(r.inputs){if(pageScalarGate(r,index,forced.delete(index)))changed=true;continue;}",
+                "const enabled=r.gate();"
+            ),
+        )?;
+        request.push_str("if(r.inputs)return;");
+    }
     runtime.patch("/*gates.transition*/", &transition)?;
     runtime.patch("/*gates.request*/", &request)?;
     Ok(runtime)
+}
+
+/// Page observers and reads with context compare the arguments and HTTP request
+/// separately. Other plans can omit the argument gate.
+pub(crate) fn tracks_inputs(plan: &Plan) -> bool {
+    !plan.resource_pages.is_empty() || plan.has_http_context()
 }
 
 pub(crate) fn read_only(plan: &Plan) -> bool {
     plan.mutations.is_empty() && (!plan.resources.is_empty() || !plan.fetches.is_empty())
 }
 
+pub(crate) fn queued(plan: &Plan) -> bool {
+    plan.mutations.iter().any(|m| m.mode == MutationMode::Queue)
+}
+
 fn retry_turn(plan: &Plan) -> bool {
-    !plan.mutation_failures.is_empty()
+    queued(plan)
+        || !plan.mutation_failures.is_empty()
         || !plan.resource_pages.is_empty()
+        || crate::routes::fence_calls(plan)
         || (plan.facts.covered_regions.get() && !plan.fetches.is_empty())
 }
 
@@ -556,24 +612,17 @@ pub(crate) fn wire(
     late: bool,
     development: bool,
 ) -> Checked<String> {
-    if read_only(plan) {
-        // A resource owns at most one pending request. Check its slot directly.
-        runtime.patch(
-            "const wanted=[...resources.map(r=>r.active).filter(Boolean),...mutations.flatMap(m=>m.active).sort((a,b)=>a.number-b.number)];",
-            "const wanted=resources.map(r=>r.active).filter(Boolean);",
-        )?;
-        runtime.patch(
-            "!wanted.includes(entry)",
-            "resources[entry.resource]?.active!==entry",
-        )?;
-    }
-    // Both the normal and recovery turns use routeGates on a scalar routed read.
+    let context = plan.has_http_context();
+    let bare = crate::tx_opt::no_resources(plan, development);
+    // Scalar routes can use the same URL checks on the first turn and in recovery.
     let routed_reads = crate::routes::activated(plan, development)
         && plan.resource_pages.is_empty()
-        && retry_turn(plan)
+        && (retry_turn(plan) || context)
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
-        && !plan.facts.worlds.enabled();
+        && !plan.facts.worlds.enabled()
+        && !bare;
+    let inputs = context || !plan.resource_pages.is_empty();
     if keyed(plan) {
         let head = "function gates(){";
         let mut gates = include_str!("sources-keyed.js").to_owned();
@@ -588,22 +637,19 @@ pub(crate) fn wire(
             let launch = format!(
                 "row.seq={id};if(enabled)$appPending.push([index,row.seq,f.source,args,null]);"
             );
-            let dispatch = if plan.resource_pages.is_empty() {
+            let dispatch = if !inputs {
                 format!("if(f.appMember){{{launch}}}else{{{request}}}")
             } else {
                 launch
             };
             gates.patch(request, &dispatch)?;
         }
-        if !plan.resource_pages.is_empty() {
+        if inputs {
             pages::members(&mut gates, app_families)?;
         } else if plan.resources.iter().any(|row| {
             row.each.is_empty()
                 && !crate::app_data::esm::resource(plan, row)
-                && row
-                    .args
-                    .iter()
-                    .any(|arg| crate::active::depends(plan, plan.arg(arg).expr))
+                && (row.args.iter()).any(|arg| changes(plan, plan.arg(arg).expr))
         }) {
             // A changed prop can resolve to the same request. Keep its ticket
             // until delivery unless the owner requested a fresh read.
@@ -616,7 +662,7 @@ pub(crate) fn wire(
             gates.before(update, reuse)?;
         }
         replace_section(&mut runtime, head, GATES_END, &gates)?;
-    } else {
+    } else if !bare {
         runtime = scalar_gate_rows(plan, runtime)?;
     }
     runtime = platform_wire(plan, runtime)?;
@@ -628,12 +674,26 @@ pub(crate) fn wire(
     runtime.patch(GATES_END, "")?;
     if !plan.resource_pages.is_empty() {
         let app = crate::app_data::esm::page_calls(plan);
-        crate::expr::Helper::Equal.require(plan);
         runtime = pages::wire(
             runtime,
             keyed(plan),
             app,
             crate::admission::auth::declared(plan),
+        )?;
+        if app {
+            runtime.patch("/*misfit*/", misfit(plan))?;
+        }
+    } else if context {
+        runtime.push_str(pages::SCALAR);
+    }
+    if inputs {
+        crate::expr::Helper::Equal.require(plan);
+        runtime = select_template(&runtime, "reread", context);
+    }
+    if context {
+        runtime.after(
+            "if(success)row.value=answer.value;",
+            "if(row.reread){row.pending=true;row.failed=false;row.failure=null;}",
         )?;
     }
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
@@ -659,13 +719,19 @@ pub(crate) fn wire(
     let extended = extended(plan);
     // A recovery turn can close a dependent read. Reconcile its request
     // even when the decoder needs the extended type checks.
-    let reuse = !plan.mutation_failures.is_empty()
+    let reuse = context
+        || queued(plan)
+        || !plan.conditional_mutations().is_empty()
+        || !plan.mutation_failures.is_empty()
         || !extended
         || request_helpers(plan)
         || keyed(plan)
         || !plan.resource_pages.is_empty()
+        || crate::routes::fence_calls(plan)
         || read_only(plan) && retry_turn(plan);
-    runtime = spent(plan, runtime, reuse, instances, late)?;
+    let gates = pick(!bare, choose(routed_reads, "routeGates();", "gates();"));
+    let gates = reuse.then_some(gates);
+    runtime = spent(plan, runtime, gates, instances, late)?;
     // Replaying a failed read through apply also runs the development log.
     let handled = if development && reuse && crate::expr::Helper::InvalidLength.needed(plan) {
         "if(entry.mutation===undefined)turn.error?.handleLength?.();".into()
@@ -693,6 +759,28 @@ pub(crate) fn wire(
     if routed_reads && !crate::routes::requests::refreshable(plan) {
         runtime = crate::routes::requests::omit_refresh(runtime)?;
     }
+    // `asked` names the arguments of the last ask, and `answered` those of the value on screen.
+    // An ask has run for each changed argument when its turn ends. Before that, a TypeScript
+    // source can answer at once, and `lastKey` tells whether it has asked with these. The
+    // schedule of a paginated resource tracks its first page.
+    let ordinary = |id: &&usize| plan.pagination(ResourcesId(**id as u32)).is_none();
+    let mut asked = String::new();
+    for &id in failures(plan).current.iter().filter(ordinary) {
+        let row = &plan.resources[id];
+        let own = (row.args.iter()).take(row.args.len as usize - row.context as usize);
+        let args = own.map(|arg| request_expr(plan, plan.arg(arg).expr));
+        let args = args.collect::<Checked<Vec<_>>>()?.join(",");
+        asked += &format!("{id}:()=>[{args}],");
+    }
+    runtime = crate::live_replies::reopen(plan, runtime)?;
+    if !asked.is_empty() {
+        let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
+        runtime += &crate::events::compact_script(&current);
+    }
+    if shares_answers(plan) {
+        runtime = share_answers(plan, runtime, !asked.is_empty())?;
+    }
+    runtime = before_scenes(plan, runtime, !asked.is_empty())?;
     if !extended {
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
@@ -706,6 +794,98 @@ pub(crate) fn wire(
             "row.decode(entry.mutation===undefined||!sourcePointers[entry.source]?parsed:$pointer(parsed,sourcePointers[entry.source]))",
         )?;
     }
+    Ok(runtime)
+}
+
+/// The resources whose answer resource `index` can start from. An event belongs to the connection
+/// that delivered it, so no stream gives or takes one.
+fn answer_peers<'a>(plan: &'a Plan, index: usize) -> impl Iterator<Item = usize> + 'a {
+    let streams = |id: usize| plan.facts.replies.streams(plan.resources[id].name);
+    let peers = plan.answer_peers(index);
+    peers.filter(move |&peer| !streams(index) && !streams(peer))
+}
+
+pub(crate) fn shares_answers(plan: &Plan) -> bool {
+    (0..plan.resources.len()).any(|index| answer_peers(plan, index).next().is_some())
+}
+
+/// Whether a sign-out must keep the answers before it from other resources. A login change, a
+/// reset of the router and a sign-out in another window can each be one.
+pub(crate) fn drops_answers(plan: &Plan) -> bool {
+    shares_answers(plan)
+        && (crate::admission::auth::declared(plan)
+            || !plan.route_guards.is_empty()
+            || plan.router.is_some() && crate::routes::operations(plan).reset)
+}
+
+/// The call that asks what the turn needs.
+pub(crate) fn gate_call(runtime: &str) -> &'static str {
+    choose(
+        runtime.contains("routeGates();"),
+        "routeGates();",
+        "gates();",
+    )
+}
+
+/// Before a scene, share the answers that the gates of its turn asked for and settle `current`.
+/// A repaint after a refused turn restores its rows and has no answer to share.
+fn before_scenes(plan: &Plan, runtime: String, current: bool) -> Checked<String> {
+    let settle = pick(current, "$settled();");
+    let share = pick(shares_answers(plan), "$shareAnswers();");
+    if settle.is_empty() && share.is_empty() {
+        return Ok(runtime);
+    }
+    let gates = gate_call(&runtime);
+    let others = |text: &str| {
+        text.replace(
+            &format!("{gates}prepared=view()"),
+            &format!("{gates}{share}prepared=view()"),
+        )
+        .replace("prepared=view()", &format!("{settle}prepared=view()"))
+    };
+    let turn = "function turn(body";
+    let scene = crate::leaf_updates::scene(plan);
+    let (before, body) = runtime.split_once(turn).ok_or("The page has no turn")?;
+    let (gated, after) = (body.split_once(scene)).ok_or("The turn prepares no scene")?;
+    Ok(format!(
+        "{}{turn}{}{share}{settle}{scene}{}",
+        others(before),
+        others(gated),
+        others(after)
+    ))
+}
+
+/// Let a changed resource start from the answer of another that calls the same function.
+fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<String> {
+    let gates = gate_call(&runtime);
+    let mut peers = String::new();
+    let mut fixed = String::new();
+    // Every other page asks again when arguments change, so its rows keep them.
+    let unkept = !keyed(plan) && plan.resource_pages.is_empty() && !crate::routes::enabled(plan);
+    for (index, row) in plan.resources.iter().enumerate() {
+        let of = answer_peers(plan, index).map(|peer| peer.to_string());
+        let of = of.collect::<Vec<_>>().join(",");
+        if of.is_empty() {
+            continue;
+        }
+        peers += &format!("{index}:[{of}],");
+        if unkept && !crate::app_data::esm::resource(plan, row) {
+            fixed += &format!("{index}:()=>[{}],", arguments(plan, row)?);
+        }
+    }
+    runtime.patch("resources:resources.map(", "resources:$held=$hold().map(")?;
+    let source = include_str!("shared-answers.js");
+    let source = select_template(source, "current", current);
+    let source = select_template(&source, "esm", crate::app_data::esm::enabled(plan));
+    let source = select_template(&source, "fixed", !fixed.is_empty());
+    let source = select_template(&source, "keyed", keyed(plan));
+    let source = select_template(&source, "stream", crate::live_replies::reads_current(plan));
+    let source = select_template(&source, "drops", drops_answers(plan));
+    let source = source
+        .replace("/*peers*/", &peers)
+        .replace("/*fixed-args*/", &fixed)
+        .replace("/*gates*/", gates);
+    runtime += &crate::events::compact_script(&source);
     Ok(runtime)
 }
 
@@ -777,8 +957,9 @@ fn wire_unhandled_failure_log(plan: &Plan, mut runtime: String) -> Checked<Strin
     }
     let indices = crate::resource::comma(silent.iter());
     let id_expr = choose(keyed(plan), "row.family??entry.resource", "entry.resource");
+    let visible = pick(plan.has_http_context(), "&&!row.reread");
     let log = format!(
-        "{anchor}if(!success&&[{indices}].includes({id_expr}))console.error('exact: unhandled resource failure ['+answer.failure[0]+'] '+answer.failure[1]);"
+        "{anchor}if(!success{visible}&&[{indices}].includes({id_expr}))console.error('exact: unhandled resource failure ['+answer.failure[0]+'] '+answer.failure[1]);"
     );
     Ok(runtime.replacen(anchor, &log, 1))
 }
@@ -787,224 +968,12 @@ fn wire_unhandled_failure_log(plan: &Plan, mut runtime: String) -> Checked<Strin
 #[path = "sources_tests.rs"]
 mod tests;
 
-/// Every request carrier has one admission row. The web session backend holds secrets.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Carrier {
-    Method,
-    ConstantHeader,
-    ArgumentHeader,
-    SecretHeader,
-    EmptyBody,
-    JsonBody,
-    GraphqlBody,
-    Pointer,
-}
-pub(crate) fn carrier(row: Carrier) -> Result<(), &'static str> {
-    match row {
-        Carrier::Method
-        | Carrier::ConstantHeader
-        | Carrier::ArgumentHeader
-        | Carrier::EmptyBody
-        | Carrier::JsonBody
-        | Carrier::GraphqlBody
-        | Carrier::Pointer => Ok(()),
-        Carrier::SecretHeader => Err(
-            "web refuses a source secret header. Configure auth.web as a cookie-session and send the request to a same-origin backend that adds the header",
-        ),
-    }
-}
-/// Sources that post a GraphQL operation, by name.
-pub(crate) fn graphql<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = &'a str> + 'a {
-    plan.fetches
-        .iter()
-        .filter(|f| plan.str(f.body) == "graphql")
-        .map(|f| plan.str(plan.sources[f.source.0 as usize].name))
-}
-/// Established scalar string/bool requests keep their delivered closure.
-pub(crate) fn carried(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
-    plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
-        || !f.headers.is_empty()
-        || !plan.str(f.pointer).is_empty()
-        || !matches!(plan.str(f.body), "" | "json")
-        || (!plan.str(f.body).is_empty()
-            && (!plan.fetch_parts(f.params).map(|(name, _)| name).is_sorted()
-                || plan.sources[f.source.0 as usize].params.iter().any(|p| {
-                    !matches!(
-                        plan.type_(plan.source_params[p.0 as usize].ty).kind,
-                        TypeKind::String | TypeKind::Bool
-                    )
-                })))
-}
-fn request_helpers(plan: &Plan) -> bool {
-    plan.fetches
-        .iter()
-        .any(|f| carried(plan, f) || (!transactional(plan) && !plan.str(f.body).is_empty()))
-}
-fn template(text: &str, names: &[&str], url: bool) -> Checked<String> {
-    let mut rest = text;
-    let mut parts = vec![];
-    while let Some(at) = rest.find('{') {
-        parts.push(quote(&rest[..at]));
-        let end = rest[at..]
-            .find('}')
-            .ok_or("source template closing brace")?
-            + at;
-        let name = &rest[at + 1..end];
-        if name.starts_with("secret:") {
-            carrier(Carrier::SecretHeader)?;
-        }
-        let i = names
-            .iter()
-            .position(|n| *n == name)
-            .ok_or("source template parameter")?;
-        parts.push(format!(
-            "{}(args[{i}])",
-            if url { "$encode" } else { "String" }
-        ));
-        rest = &rest[end + 1..];
-    }
-    parts.push(quote(rest));
-    Ok(parts.join("+"))
-}
-
-/// Sort names for the wire and keep each value's declared index.
-/// Writing JSON text keeps integer-like keys in that order in JavaScript.
-/// `fields` pair each name with its position in `value`.
-fn encode_object<'a>(
-    plan: &Plan,
-    fields: impl Iterator<Item = (usize, (&'a str, TypesId))>,
-    value: &str,
-    depth: usize,
-) -> Checked<String> {
-    let mut fields: Vec<_> = fields.collect();
-    fields.sort_by_key(|(_, (name, _))| *name);
-    let mut members = Vec::with_capacity(fields.len());
-    for (index, (name, ty)) in fields {
-        let key = quote(&(serde_json::to_string(name).unwrap() + ":"));
-        let item = encode(plan, ty, &format!("{value}[{index}]"), depth)?;
-        members.push(format!("{key}+{item}"));
-    }
-    if members.is_empty() {
-        return Ok("'{}'".into());
-    }
-    Ok(format!("'{{'+{}+'}}'", members.join("+','+")))
-}
-
-/// Numbers use the runner's JavaScript spelling.
-fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
-    reject_if(depth > 64, "source argument shape nests deeper than 64")?;
-    let row = plan.type_(ty);
-    Ok(match form(row.kind) {
-        Form::Scalar("number") => format!("$jsonNumber({v})"),
-        Form::Scalar("string") => format!("JSON.stringify({v})"),
-        Form::Scalar(_) => format!("String({v})"),
-        Form::Option => {
-            let elem = row.elem.ok_or("option element")?;
-            if plan.type_(elem).kind == TypeKind::Option {
-                return Err("source nested option needs a tagged representation".into());
-            }
-            format!("({v}==null?'null':{})", encode(plan, elem, v, depth + 1)?)
-        }
-        Form::List => format!(
-            "'['+{v}.map(v=>{}).join(',')+']'",
-            encode(plan, row.elem.ok_or("list element")?, "v", depth + 1)?
-        ),
-        Form::Record => {
-            let fields = row.fields.iter().map(|id| {
-                let field = plan.field(id);
-                (plan.str(field.name), field.ty)
-            });
-            encode_object(plan, fields.enumerate(), v, depth + 1)?
-        }
-        Form::Refused(why) => return Err(why.into()),
-    })
-}
-pub(crate) const REQUEST_HELPERS: &str = "const $encode=v=>encodeURIComponent(String(v)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());function $jsonNumber(n){if(!Number.isFinite(n))throw Error('source argument is not finite');return String(n)}function $headers(h){for(const [n,v]of h)if(/[\\r\\n\\0]/.test(v))throw Error('the header `'+n+'` would have a line break');return h}";
-
-pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String> {
-    carrier(Carrier::Method)?;
-    carrier(Carrier::Pointer)?;
-    let names: Vec<_> = plan.fetch_parts(f.params).map(|(n, _)| n).collect();
-    let body_kind = match plan.str(f.body) {
-        "" => Carrier::EmptyBody,
-        "json" => Carrier::JsonBody,
-        "graphql" => Carrier::GraphqlBody,
-        _ => return Err("source body kind is unknown; use json".into()),
-    };
-    carrier(body_kind)?;
-    let mut hs = vec![];
-    for (n, v) in plan.fetch_parts(f.headers) {
-        carrier(if v.contains("{secret:") {
-            Carrier::SecretHeader
-        } else if v.contains('{') {
-            Carrier::ArgumentHeader
-        } else {
-            Carrier::ConstantHeader
-        })?;
-        hs.push((n, template(v, &names, false)?));
-    }
-    let has_body = !plan.str(f.body).is_empty();
-    for header in ["Accept", "Content-Type"] {
-        if header == "Content-Type" && !has_body {
-            continue;
-        }
-        if !hs.iter().any(|(name, _)| name.eq_ignore_ascii_case(header)) {
-            hs.push((header, quote("application/json")));
-        }
-    }
-    let headers =
-        crate::resource::comma(hs.into_iter().map(|(n, v)| format!("[{},{}]", quote(n), v)));
-    let body = if !has_body {
-        "''".into()
-    } else {
-        let start = plan.sources[f.source.0 as usize].params.start as usize;
-        let fields = names
-            .iter()
-            .enumerate()
-            .filter(|(_, name)| plan.fetch_body_carries(f, name))
-            .map(|(i, &name)| (i, (name, plan.source_params[start + i].ty)));
-        encode_object(plan, fields, "args", 0)?
-    };
-    let body = if matches!(body_kind, Carrier::GraphqlBody) {
-        let document = serde_json::to_string(plan.str(f.document)).unwrap();
-        let head = quote(&format!(r#"{{"query":{document},"variables":"#));
-        format!("{head}+{body}+'}}'")
-    } else {
-        body
-    };
-    let mut url = template(plan.str(f.url), &names, true)?;
-    if plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN {
-        // Resolve against the document origin even when markup supplies a different base URL.
-        let message = quote(exact_plan::Plan::MISSING_SERVING_ORIGIN);
-        // A routed send can share the formatter defined in the early request script.
-        let cause = pick(!plan.mutation_failures.is_empty(), ",{cause:'refused'}");
-        url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
-    }
-    Ok(format!(
-        "args=>({{method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
-        quote(plan.str(f.method)),
-    ))
-}
-
 pub(crate) fn constant(plan: &Plan, slot: &exact_plan::SlotsRow) -> bool {
     use exact_plan::Opcode::*;
     exact_plan::bytecode::instructions(plan.code(slot.init)).all(|i| {
         i.is_ok_and(|i| {
-            matches!(
-                i.op,
-                Bool | Number
-                    | Str
-                    | None
-                    | Some
-                    | List
-                    | Record
-                    | Unit
-                    | Return
-                    | BindLocal
-                    | LoadLocal
-                    | DropLocal
-                    | Field
-            )
+            crate::derive::literal_op(i.op)
+                || matches!(i.op, Unit | BindLocal | LoadLocal | DropLocal | Field)
         })
     })
 }
@@ -1037,8 +1006,15 @@ fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
                     || i.args[0] < index as u64
                     || plan.router.is_some_and(|r| r.0 as u64 == i.args[0])
             }
-            LoadResource => slot.owner.is_some() || slot.late,
+            LoadResource => {
+                slot.owner.is_some()
+                    || slot.late
+                    || plan.str(plan.resources[i.args[0] as usize].name)
+                        == exact_plan::page::KEYBOARD
+            }
             LoadItem | LoadBound | LoadIndex => slot.owner.is_some(),
+            // A validated arithmetic body can read only the arguments checked here.
+            CallFn => true,
             Call => exact_plan::Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
                 matches!(
                     crate::expr::function(f),
@@ -1078,7 +1054,7 @@ pub(crate) fn initial(plan: &Plan, id: u32, census: &mut crate::census::Census) 
         Ok(slot) => crate::list_maximum::admit(
             plan,
             slot.ty,
-            census.expression(plan, slot.init, &crate::expr::Scope::default(), &site),
+            census.expression(plan, slot.init, &crate::expr::Scope::initializer(), &site),
             plan.str(slot.name),
         ),
     }
@@ -1174,7 +1150,7 @@ pub(crate) fn resource(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<S
     )
 }
 pub(crate) fn value(v: &exact_plan::Value) -> Checked<String> {
-    super::script_value::<true>(v)
+    super::js_value::script_value::<true>(v)
 }
 
 /// A standalone read with a state-dependent argument has one stable member.
@@ -1185,8 +1161,28 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             if !row.each.is_empty() {
                 return true;
             }
-            if plan.router.is_some() || !plan.resource_pages.is_empty() || row.args.is_empty() {
+            if !plan.resource_pages.is_empty() || row.args.is_empty() {
                 return false;
+            }
+            let package = plan.module_named(plan.str(row.source)).is_some();
+            // A routed session already compares each request. A page that emits no
+            // session leaves a read to its own argument signature.
+            let session = crate::routes::enabled(plan) || !package && plan.facts.development;
+            if plan.router.is_some() && session {
+                return false;
+            }
+            if package {
+                return row
+                    .args
+                    .iter()
+                    .any(|arg| !crate::bindings::settled(plan, plan.arg(arg).expr, None));
+            }
+            // A stream also follows what other resources and mutations answer.
+            if plan.facts.replies.streams(row.name)
+                && !(row.args.iter())
+                    .all(|arg| crate::bindings::settled(plan, plan.arg(arg).expr, None))
+            {
+                return true;
             }
             let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
                 return false;
@@ -1196,11 +1192,19 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             let literal_url = !carried(plan, fetch) && plan.str(fetch.body).is_empty();
             row.args.iter().any(|arg| {
                 let code = plan.arg(arg).expr;
-                crate::active::depends(plan, code)
-                    || literal_url && crate::active::reads_state(plan, code)
+                changes(plan, code)
+                    || literal_url
+                        && !crate::active::access(plan, code, exact_plan::Opcode::LoadSlot)
+                            .is_empty()
             })
         })
     })
+}
+
+/// Whether an argument can change with a state or with what another resource answers.
+fn changes(plan: &Plan, code: exact_plan::Code) -> bool {
+    crate::active::depends(plan, code)
+        || plan.any_instruction(vec![code], |i| crate::active::reads_request_state(i.op))
 }
 
 pub(crate) fn family_member(
@@ -1218,10 +1222,26 @@ pub(crate) fn family_member(
     Ok(member)
 }
 
+/// `admission` refuses such a resource at its line, as `plan:resource`.
+pub(crate) const UNDECLARED: &str = "resource needs a declared source";
+
 pub(crate) fn fetch_index(plan: &Plan, name: &str) -> Option<usize> {
     plan.fetches
         .iter()
         .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == name)
+}
+
+fn request_context(row: &exact_plan::ResourcesRow) -> String {
+    crate::control_emission::optional(row.context != 0, || format!("context:{},", row.context))
+}
+
+/// What a reply holds. A stream can start as `none`, which its events never are.
+fn event_type(plan: &Plan, row: &exact_plan::ResourcesRow, source: usize) -> exact_plan::TypesId {
+    if plan.facts.replies.streams(row.name) {
+        plan.source(plan.fetches[source].source).ty
+    } else {
+        row.ty
+    }
 }
 
 pub(crate) fn scalar_row(
@@ -1230,24 +1250,31 @@ pub(crate) fn scalar_row(
     direct: bool,
 ) -> Checked<String> {
     let initial = resource(plan, row)?;
-    let source =
-        fetch_index(plan, plan.str(row.source)).ok_or("resource needs a declared source")?;
+    let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
     let args = arguments(plan, row)?;
     let request = if !plan.resource_pages.is_empty() {
         format!("inputs:()=>[{args}],request:args=>pageRequest({source},args)")
+    } else if row.context != 0 {
+        let call = if direct {
+            format!("sources[{source}](args)")
+        } else {
+            format!("requestFor({source},args)")
+        };
+        format!("inputs:()=>[{args}],request:args=>{call}")
     } else if direct {
         format!("request:()=>sources[{source}]([{args}])")
     } else {
         format!("request:()=>requestFor({source},[{args}])")
     };
     let gates = gates(plan, row)?;
+    let context = request_context(row);
     Ok(format!(
-        "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},{request},decode:v=>{},source:{},origin:{}}}",
+        "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},{context}{request},decode:v=>{},source:{},origin:{}}}",
         initial,
         crate::mutation::resource_gate(&gates, &initial),
         decode(
             plan,
-            row.ty,
+            event_type(plan, row, source),
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
         )?,
@@ -1268,7 +1295,18 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         "[[\"\",undefined]]".into()
     };
     let initial = resource(plan, &member)?;
-    let (args, carrier, input, origin) = if crate::app_data::esm::resource(plan, row) {
+    let mut ty = member.ty;
+    let (args, carrier, input, origin) = if crate::modules::resource(plan, row) {
+        (
+            arguments(plan, row)?,
+            format!(
+                "request:args=>{}",
+                crate::modules::local::request(plan, row, true)?
+            ),
+            "v".to_owned(),
+            ",origin:'module'".to_owned(),
+        )
+    } else if crate::app_data::esm::resource(plan, row) {
         (
             crate::app_data::esm::arguments(plan, row)?,
             "appMember:true".to_owned(),
@@ -1276,16 +1314,19 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             String::new(),
         )
     } else {
-        let source =
-            fetch_index(plan, plan.str(row.source)).ok_or("resource needs a declared source")?;
+        let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
         if plan.fetches[source].params.len != row.args.len {
             return Err("resource source argument count".into());
         }
         let args = arguments(plan, row)?;
         let request = choose(plan.resource_pages.is_empty(), "requestFor", "pageRequest");
+        let context = request_context(row);
+        if row.each.is_empty() {
+            ty = event_type(plan, row, source);
+        }
         (
             args,
-            format!("request:args=>{request}({source},args)"),
+            format!("{context}request:args=>{request}({source},args)"),
             selected(plan, plan.fetches[source].pointer, "v"),
             format!(",origin:{}", quote(plan.str(plan.fetches[source].origin))),
         )
@@ -1297,7 +1338,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         choose(row.each.is_empty(), initial.as_str(), "[]"),
         decode(
             plan,
-            member.ty,
+            ty,
             &input,
             Some(plan.str(row.name))
         )?,
@@ -1364,13 +1405,5 @@ component App:
         ",
         helpers(&plan)
     );
-    let output = std::process::Command::new("bun")
-        .args(["-e", &script])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&script);
 }

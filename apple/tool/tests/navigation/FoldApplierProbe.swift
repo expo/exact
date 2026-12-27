@@ -15,6 +15,7 @@ enum SceneTable: UInt32 {
   case label = 7
   case authored = 8
   case scrollextent = 9
+  case scrollposition, scrollplacement
 }
 enum SceneKind: UInt32 {
   case box = 0
@@ -31,6 +32,7 @@ enum SceneKind: UInt32 {
   case date = 11
   case time = 12
   case select = 13
+  case scroll
 }
 enum SceneRole: UInt32 {
   case none = 0
@@ -43,6 +45,8 @@ enum SceneFlag {
   static let pressable: UInt32 = 1 << 0
   static let disabled: UInt32 = 1 << 1
   static let editable: UInt32 = 1 << 2
+  static let scrollChanges: UInt32 = 1 << 20
+  static let scrollCompletion: UInt32 = 1 << 21
   static let scrolls: UInt32 = 1 << 3
   static let fieldMultiline: UInt32 = 1 << 4
   static let authoredInert: UInt32 = 1 << 5
@@ -55,6 +59,8 @@ struct ExactSceneHeader {
   var whole: UInt32 = 1
   var roots: UInt32 = 1
   var tables: UInt64 = 0
+  var session: UInt64 = 1
+  var generation: UInt32 = 1
 }
 struct ExactSceneNode {
   var node: UInt32
@@ -80,6 +86,7 @@ struct ExactSceneScrollExtent {
   var node: UInt32
   var width: Float
   var height: Float
+  var report_axis: UInt32 = 0
   var keyboard_dismissal: UInt32 = 0
 }
 struct ExactSceneText { var node: UInt32 }
@@ -92,10 +99,11 @@ final class SceneRevision {
   var children: [UInt32] = []
   var entries: [ExactSceneEntry] = []
   var labels: [UInt32: String] = [:]
-  var presented: [UInt32] { Array(labels.keys) }
+  var presented: [UInt32] { Array(labels.keys) + paints.map(\.node) }
   var glyphNodes: [UInt32] = []
   var removals: [ExactSceneRemoval] = []
   var texts: [ExactSceneText] = []
+  var scroll_positions: [ExactSceneScrollPosition] = []
   var scroll_extents: [ExactSceneScrollExtent] = []
   var paints: [ExactScenePaint] = []
 }
@@ -136,9 +144,9 @@ final class Snapshot {
     let source = nameSource[id] ?? id
     return labels[source] ?? text(source)
   }
-  func scrollExtent(_ id: UInt32) -> CGSize {
+  func scrollExtent(_ id: UInt32, inset: CGFloat) -> CGSize {
     let bottom = children(id).compactMap { nodes[$0]?.frame.maxY }.max() ?? 0
-    return CGSize(width: nodes[id]?.frame.width ?? 0, height: bottom)
+    return CGSize(width: nodes[id]?.frame.width ?? 0, height: bottom - inset)
   }
   func font(_ id: UInt32) -> Float? { nil }
   func role(_ id: UInt32) -> SceneRole {
@@ -147,9 +155,11 @@ final class Snapshot {
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   func pixelRect(_ box: CGRect, in parent: Int64) -> CGRect { box }
   func inert(_ id: UInt32) -> Bool { false }
+  var position: ExactSceneScrollPosition?
   var extent: ExactSceneScrollExtent?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    table == .scrollextent && extent?.node == id ? extent as? T : nil
+    if table == .scrollposition { return position as? T }
+    return table == .scrollextent && extent?.node == id ? extent as? T : nil
   }
   func subtree(_ roots: [UInt32]) -> [UInt32] {
     var out: [UInt32] = []
@@ -161,6 +171,7 @@ final class Snapshot {
     return out
   }
   func apply(_ rev: SceneRevision) throws {
+    position = rev.scroll_positions.first
     header = rev.header
     if rev.header.whole != 0 {
       labels.removeAll()
@@ -209,7 +220,19 @@ final class PlatformControl: UIButton {
   }
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 }
-final class PlatformScroll: UIScrollView {}
+typealias SceneScroll = PlatformScroll
+typealias EndRevealScrollBase = UIScrollView
+typealias ReportingScrollBase = EndRevealScroll
+final class PlatformScroll: CompletionScroll {
+  var simulatesTracking = false
+  override var isTracking: Bool { simulatesTracking || super.isTracking }
+  var portBorder: CGFloat = 0
+  var material: UIVisualEffectView?
+}
+@MainActor func materialMountTargetHook(_ owner: SessionView, _ view: UIView) -> UIView {
+  (view as? PlatformScroll)?.material?.contentView ?? owner.rowMaterials[view.tag]?.contentView
+    ?? view
+}
 final class SceneProgressView: UIProgressView {}
 final class SceneActivityIndicator: UIActivityIndicatorView {}
 typealias RowRecyclePlan = [(old: UInt32, new: UInt32)]
@@ -247,8 +270,28 @@ func hasRefreshControl(_: SessionView, _: UIScrollView) -> Bool { false }
 @MainActor func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
+@MainActor func refreshButtonMenus(_ host: SessionView) {}
+@MainActor func syncListSelection(_: SessionView, _: Set<UInt32>, _: Set<UInt32>) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
+@MainActor func holdLeavingField(_: SessionView, _: Bool, _: [UInt32], _: [UInt32]) {}
+@MainActor func keepsLeavingField(_: SessionView, _: UIView) -> Bool { false }
 @MainActor func openKeyboardMinY(in view: UIView) -> CGFloat? { nil }
+struct ViewportScrollInsets {
+  var cover = false
+  struct Position {
+    init(_ scroll: UIScrollView, sameChildren: Bool = true) {}
+    init(horizontal: Position, vertical: Position) {}
+  }
+}
+@MainActor func followVisibleCaret(in owner: SessionView, framing: Set<UInt32>) -> (() -> Void)? {
+  guard let target = owner.caretTarget else { return nil }
+  return { (owner.views[1] as? UIScrollView)?.contentOffset.y = target }
+}
+@MainActor func placeFieldAgain(in owner: SessionView, framing: Set<UInt32>) -> (() -> Void)? {
+  guard framing.contains(1), let scroll = owner.views[1] as? UIScrollView else { return nil }
+  owner.fieldRooms = [scroll.bounds.height]
+  return { owner.fieldRooms.append(scroll.bounds.height) }
+}
 
 extension FoldHost {
   static func divisions(of view: UIView) -> [(frame: CGRect, active: Bool)]? {
@@ -259,7 +302,8 @@ extension FoldHost {
 }
 
 final class SessionView: UIView {
-  var resizing = false
+  var publishingLayout = false, applyingRevision = false, joinsLayout = false
+  var probeArrangement = false, arrangementJoined = false, arrangementKeptJoin = false
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
@@ -273,6 +317,28 @@ final class SessionView: UIView {
   var containerAccess: Set<ObjectIdentifier> = []
   var bodyFont: UIFont?
   var probeDivisions: [(frame: CGRect, active: Bool)] = []
+  let reports = ScrollReports()
+  var rowMaterials: [Int: UIVisualEffectView] = [:]
+  var caretTarget: CGFloat?
+  var nextInset: CGFloat?
+  var viewportCover = false
+  var scrollInsets = ViewportScrollInsets()
+  func applyScrollInsets(
+    cover: Bool, barChanges: [UInt32], positions: [UInt32: ViewportScrollInsets.Position]
+  ) {
+    if let nextInset { (views[1] as? UIScrollView)?.contentInset.top = nextInset }
+  }
+  func applyViewportFit(cover: Bool, revision: Revision) {}
+  func recordScrollFrame(
+    _ id: UInt32, _ port: UIScrollView, _ positions: inout [UInt32: ViewportScrollInsets.Position]
+  ) {}
+  func retireScrollInset(_ id: UInt32, _ view: UIView?, keepingDisplay: Bool) {}
+  func acceptScrollPosition(_ scroll: UIScrollView, id: UInt32, axes: UInt32, destination: CGPoint?)
+  {}
+  func take() {}
+  func sessionError() -> String { "" }
+  func refuse(_ message: String) { fatalError(message) }
+  var fieldRooms: [CGFloat] = []
   var objectIDs: [UInt32] { Array(views.keys) }
 
   func scheduleViewportUpdate() {}
@@ -282,10 +348,15 @@ final class SessionView: UIView {
   }
   func prepareRowRecycle(_ scene: Snapshot, _ rev: SceneRevision, _ removed: [UInt32])
     -> RowRecyclePlan
-  { [] }
-  func detachRecycledViews(_ plan: RowRecyclePlan) -> RecycledViews { [] }
+  { recycles }
+  var recycles: RowRecyclePlan = []
+  func detachRecycledViews(_ plan: RowRecyclePlan) -> RecycledViews {
+    plan.map { ($0.new, views.removeValue(forKey: $0.old), nil) }
+  }
   func recycledPairedChildren(_ plan: RowRecyclePlan, _ snapshot: Snapshot) -> Set<UInt32> { [] }
-  func adoptRecycledViews(_ recycled: RecycledViews) {}
+  func adoptRecycledViews(_ recycled: RecycledViews) {
+    for row in recycled { views[row.new] = row.view }
+  }
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool { false }
   func takePooledView(_ type: UIView.Type) -> UIView? { nil }
   func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }
@@ -294,12 +365,14 @@ final class SessionView: UIView {
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() {}
-  func canvasViewType() -> UIView.Type? { nil }
+  func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? {
     snapshot?.glyphNodes.contains(id) == true ? GlyphLabel.self : nil
   }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
+  var border: CGFloat = 0
   func style(_ id: UInt32) {
+    (views[id] as? PlatformScroll)?.portBorder = border
     guard id == 10, let node = snapshot?.node(id) else { return }
     let layer =
       layers[10]
@@ -311,7 +384,7 @@ final class SessionView: UIView {
       }()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.frame = node.frame
+    joinLayout(self, layer, ["position", "bounds"]) { layer.frame = node.frame }
     CATransaction.commit()
   }
   func needsTypographyDraw(_ id: UInt32) -> Bool { id % 4 == 3 }
@@ -343,8 +416,17 @@ final class SessionView: UIView {
   @objc func press(_ sender: UIControl) {}
 }
 
-@MainActor func resizingWindowOwner(_ host: SessionView) -> Bool {
-  host.resizing && UIView.inheritedAnimationDuration > 0
+@MainActor func publishesLayout(_ host: SessionView) -> Bool { host.publishingLayout }
+@MainActor func syncArrangements(_ host: SessionView, _ revision: Revision) {
+  guard host.probeArrangement else { return }
+  host.arrangementJoined = host.joinsLayout
+  guard let view = host.views[11], let superview = view.superview else { return }
+  let savedFrame = view.frame
+  view.removeFromSuperview()
+  host.mount(11, ordering: false, framing: true)
+  host.arrangementKeptJoin = host.joinsLayout
+  if view.superview !== superview { superview.addSubview(view) }
+  view.frame = savedFrame
 }
 
 @main
@@ -357,6 +439,7 @@ struct FoldApplierProbeMain {
     }
     func check(_ ok: Bool, _ msg: String) { if !ok { fail(msg) } }
 
+    checkReadingPosition(check)
     checkFlatRows(check)
     checkContainerRows(check)
     guard #available(iOS 27.1, *) else {
@@ -506,29 +589,135 @@ struct FoldApplierProbeMain {
 
     clock.resume()
     FoldHost.detach(from: hostView)
-    // A controller resize inherits UIKit's animation only for layout.
-    func layoutWidth(_ width: Float, revision: UInt64, resizing: Bool) {
+    // UIKit animates the frames that its layout retains.
+    func place(
+      _ width: Float, revision: UInt64, layout: Bool = true, in parent: UInt32 = 2,
+      row: UInt32 = 13, generation: UInt32 = 1
+    ) {
       let change = SceneRevision()
       change.header = ExactSceneHeader(revision: revision, whole: 0, roots: 1)
-      change.children = [1]
+      change.children = [1] + (parent == 2 ? [10, row, 12] : [row, 12, 10])
       change.nodes = [
         ExactSceneNode(
-          node: 10, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable, x: 20, y: 40,
-          width: width, height: 76)
+          node: 2, children_offset: 1, children_count: parent == 2 ? 2 : 1, width: 450,
+          height: 669),
+        ExactSceneNode(
+          node: 3, children_offset: parent == 2 ? 3 : 2, children_count: parent == 2 ? 1 : 2,
+          x: 495, width: 456, height: 669),
+        ExactSceneNode(
+          node: 10, generation: generation, kind: SceneKind.button.rawValue,
+          flags: SceneFlag.pressable, x: 20, y: 40, width: width, height: 76),
       ]
-      hostView.resizing = resizing
+      hostView.recycles = []
+      if hostView.views[row] == nil {
+        change.removals = [ExactSceneRemoval(table: SceneTable.node.rawValue, key: 11)]
+        change.nodes.append(
+          ExactSceneNode(
+            node: row, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable, x: 20, y: 500,
+            width: 140, height: 44))
+        hostView.recycles = [(old: 11, new: row)]
+      }
+      hostView.publishingLayout = layout
+      btn10.layer.removeAllAnimations()
+      paint10.removeAllAnimations()
       UIView.animate(withDuration: 0.35) {
         _ = try! hostView.apply(change)
-        check(UIView.areAnimationsEnabled, "owner layout disabled the outer animation")
+        check(UIView.areAnimationsEnabled, "the applier disabled the outer animation")
+      }
+      check(
+        hostView.views[10]!.bounds.width == CGFloat(width)
+          && paint10.bounds.width == CGFloat(width),
+        "the placement did not reach the button and its paint")
+    }
+    func assertSnapped(_ layer: CALayer, width: CGFloat, _ message: String) {
+      let sampleClock = FoldClock(hostView.layer)
+      defer { sampleClock.resume() }
+      for _ in 0..<8 {
+        sampleClock.step()
+        if let presented = layer.presentation() {
+          check(abs(presented.bounds.width - width) < 0.5, message)
+        }
       }
     }
-    btn10.layer.removeAllAnimations()
-    layoutWidth(260, revision: 4, resizing: false)
-    check(btn10.bounds.width == 260, "the ordinary placement did not reach the button")
-    check(btn10.layer.animationKeys() == nil, "an ordinary placement inherited a rotation")
-    layoutWidth(320, revision: 5, resizing: true)
-    check(btn10.bounds.width == 320, "the rotating placement did not reach the button")
-    check(btn10.layer.animation(forKey: "bounds.size") != nil, "rotation snapped to final width")
+    func assertSnappedY(_ layer: CALayer, minY: CGFloat, _ message: String) {
+      let sampleClock = FoldClock(hostView.layer)
+      defer { sampleClock.resume() }
+      for _ in 0..<8 {
+        sampleClock.step()
+        if let presented = layer.presentation() {
+          check(abs(presented.frame.minY - minY) < 0.5, message)
+        }
+      }
+    }
+    place(260, revision: 4, layout: false, row: 11)
+    assertSnapped(btn10.layer, width: 260, "an ordinary placement inherited a rotation")
+    assertSnapped(paint10, width: 260, "an ordinary placement inherited a rotation")
+    hostView.probeArrangement = true
+    place(320, revision: 5, row: 11)
+    hostView.probeArrangement = false
+    let glideClock = FoldClock(hostView.layer)
+    guard let movingBtn = glideClock.intermediate(btn10.layer, above: 262, below: 318) else {
+      fail("rotation snapped to final width")
+    }
+    guard let glidePaint = paint10.presentation(),
+      glidePaint.bounds.width > 262 && glidePaint.bounds.width < 318,
+      abs(glidePaint.bounds.width - movingBtn.bounds.width) < 2
+    else { fail("the paint left its button") }
+    glideClock.resume()
+    check(hostView.arrangementJoined, "arrangement sync missed layout join")
+    check(hostView.arrangementKeptJoin, "mount cleared arrangement layout join")
+    // The new row takes over a view that still stands where the old row was.
+    place(320, revision: 6)
+    check(hostView.views[13] === btn11 && btn11.frame.minY == 500, "the row lost its view")
+    assertSnappedY(btn11.layer, minY: 500, "a recycled row flew in from the old one")
+    // A new parent gives the box no frame to start from. Neither does a new view.
+    place(280, revision: 7, in: 3)
+    check(btn10.superview === hostView.views[3], "the button kept its old parent")
+    assertSnapped(btn10.layer, width: 280, "a moved button glided in from its old parent")
+    assertSnapped(paint10, width: 280, "a moved button glided in from its old parent")
+    place(300, revision: 8, in: 3, generation: 2)
+    let renewed = hostView.views[10]!
+    check(renewed !== btn10, "a new generation kept its view")
+    assertSnapped(renewed.layer, width: 300, "a new button grew in from nothing")
+
+    // A wrapper that gains a view moves its child's view and paint together without gliding.
+    let wrapSetup = SceneRevision()
+    wrapSetup.header = ExactSceneHeader(revision: 9, whole: 0, roots: 1)
+    wrapSetup.children = [1, 4, 13, 12, 5, 10]
+    wrapSetup.nodes = [
+      ExactSceneNode(node: 2, children_offset: 1, children_count: 2, width: 450, height: 669),
+      ExactSceneNode(
+        node: 3, children_offset: 3, children_count: 1, x: 495, width: 456, height: 669),
+      ExactSceneNode(
+        node: 4, tier: .nothing, children_offset: 4, children_count: 1, width: 450, height: 200),
+      ExactSceneNode(
+        node: 5, tier: .nothing, children_offset: 5, children_count: 1, width: 450, height: 200),
+      ExactSceneNode(
+        node: 10, generation: 2, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable,
+        x: 20, y: 40, width: 300, height: 76),
+    ]
+    hostView.recycles = []
+    hostView.publishingLayout = false
+    _ = try! hostView.apply(wrapSetup)
+    renewed.layer.removeAllAnimations()
+    paint10.removeAllAnimations()
+    let wrapGain = SceneRevision()
+    wrapGain.header = ExactSceneHeader(revision: 10, whole: 0, roots: 1)
+    wrapGain.children = [1, 5, 10]
+    wrapGain.nodes = [
+      ExactSceneNode(
+        node: 4, tier: .view, children_offset: 1, children_count: 1, width: 450, height: 200),
+      ExactSceneNode(
+        node: 5, tier: .nothing, children_offset: 2, children_count: 1, width: 450, height: 200),
+      ExactSceneNode(
+        node: 10, generation: 2, kind: SceneKind.button.rawValue, flags: SceneFlag.pressable,
+        x: 20, y: 40, width: 260, height: 76),
+    ]
+    hostView.publishingLayout = true
+    UIView.animate(withDuration: 0.35) { _ = try! hostView.apply(wrapGain) }
+    check(renewed.superview === hostView.views[4], "wrapper did not adopt its descendant")
+    assertSnapped(renewed.layer, width: 260, "a wrapper that gained a view let its child glide")
+    assertSnapped(paint10, width: 260, "a wrapper that gained a view let its child's paint glide")
 
     // The column moves with the title. Its child list travels in the frame record.
     let list = SessionView(frame: window.bounds)
@@ -577,8 +766,180 @@ struct FoldApplierProbeMain {
     check(
       list.views[lastID] === last && last.convert(CGPoint.zero, to: list).y == before.y - 8,
       "the column left the last row behind")
+    // A paint-only change leaves the scene frames and the viewless wrapper intact.
+    let port = SessionView(frame: window.bounds)
+    port.snapshot = Snapshot()
+    let mount = SceneRevision()
+    mount.children = [1, 2, 3]
+    mount.nodes = [
+      .init(
+        node: 1, flags: SceneFlag.scrolls, children_offset: 1, children_count: 1,
+        width: 120, height: 80),
+      .init(
+        node: 2, tier: .nothing, children_offset: 2, children_count: 1, x: 12, y: 10,
+        width: 96, height: 320),
+      .init(node: 3, y: 20, width: 96, height: 300),
+    ]
+    _ = try! port.apply(mount)
+    let scroll = port.views[1] as! PlatformScroll
+    scroll.contentOffset.y = 50
+    for b: CGFloat in [6, 2, 0] {
+      if b == 2 {
+        let effect = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
+        scroll.addSubview(effect)
+        scroll.material = effect
+      }
+      let change = SceneRevision()
+      change.header.whole = 0
+      change.children = [1]
+      change.paints = [.init(node: 1)]
+      port.border = b
+      _ = try! port.apply(change)
+      check(scroll.frame == mount.nodes[0].frame.insetBy(dx: b, dy: b), "border missed the port")
+      if let effect = scroll.material {
+        check(port.views[3]?.superview === effect.contentView, "row missed the material")
+      }
+      check(port.views[3]?.frame.origin == CGPoint(x: 12 - b, y: 30 - b), "border missed a row")
+      check(
+        scroll.contentSize.height == 330 - b && scroll.contentOffset.y == 50,
+        "border missed the retained document")
+    }
+    let taller = SceneRevision()
+    taller.header.whole = 0
+    taller.children = [1, 2]
+    taller.nodes = [mount.nodes[0]]
+    taller.nodes[0].height = 140
+    _ = try! port.apply(taller)
+    check(port.fieldRooms == [80, 140], "a taller port did not place its field again")
     print("FOLD_APPLIER_PASSED")
     exit(0)
+  }
+
+  private static func checkReadingPosition(_ check: (Bool, String) -> Void) {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let list = SessionView(frame: window.bounds)
+    window.addSubview(list)
+    window.isHidden = false
+    list.snapshot = Snapshot()
+    func render(
+      _ revision: UInt64, reply: Float, tail: Float = 500, height: Float = 200,
+      replace: Bool = false, drop: Bool = false, write: Float? = nil
+    ) {
+      let change = SceneRevision()
+      change.header = ExactSceneHeader(revision: revision, whole: revision == 1 ? 1 : 0)
+      change.children = [1, 2, 4, 5, 3]
+      change.nodes = [
+        ExactSceneNode(
+          node: 1, flags: SceneFlag.scrolls | SceneFlag.scrollCompletion, children_offset: 1,
+          children_count: 3,
+          width: 300, height: height),
+        ExactSceneNode(
+          node: 2, children_offset: 4, children_count: 1, width: 300, height: reply),
+        ExactSceneNode(node: 3, kind: SceneKind.text.rawValue, width: 300, height: reply - 20),
+        ExactSceneNode(node: 4, kind: SceneKind.text.rawValue, y: reply, width: 300, height: 60),
+        ExactSceneNode(node: 5, y: reply + 60, width: 300, height: tail),
+      ]
+      if replace {
+        change.nodes[3].kind = SceneKind.box.rawValue
+        change.nodes[3].height = 260
+        change.nodes[4].y += 200
+      }
+      if drop {
+        change.nodes.remove(at: 3)
+        change.nodes[0].children_count = 2
+        change.nodes[1].children_offset = 3
+        change.children.remove(at: 2)
+        change.removals = [.init(table: SceneTable.node.rawValue, key: 4)]
+      }
+      if let write { change.scroll_positions = [.init(node: 1, axes: 2, left: 0, top: write)] }
+      let bottom = change.nodes.last!.y + tail
+      change.scroll_extents = [.init(node: 1, width: 0, height: bottom <= height ? 0 : bottom)]
+      _ = try! list.apply(change)
+    }
+    render(1, reply: 300)
+    let port = list.views[1] as! PlatformScroll
+    let row = list.views[4]!
+    func top() -> CGFloat { row.convert(CGPoint.zero, to: window).y }
+    render(2, reply: 320)
+    check(port.contentOffset.y == 0, "growth scrolled away from the start")
+    // Only the last ten points of the reply's bottom padding are visible.
+    port.contentOffset.y = 310
+    list.reports.pending[1] = nil
+    let start = top()
+    render(3, reply: 340)
+    check(top() == start, "reply growth moved the next row from \(start) to \(top())")
+    let report = list.reports.pending[1]
+    check(
+      report?.offset == 330 && report?.interactive == false && report?.completed == false,
+      "scrollTop did not follow the row quietly")
+    render(4, reply: 360)
+    check(top() == start, "a second update moved the reader")
+    port.contentOffset.y = 375
+    let partial = top()
+    render(5, reply: 290)
+    check(top() == partial, "reply shrinkage moved a partially visible row")
+    render(6, reply: 290, tail: 560)
+    check(top() == partial, "growth below the reader moved the row")
+    render(7, reply: 310, tail: 560, height: 240)
+    check(port.contentOffset.y == 305, "resizing the port applied a row correction")
+    port.contentOffset.y = 320
+    port.simulatesTracking = true
+    render(8, reply: 330)
+    check(port.contentOffset.y == 320, "row correction moved a tracked scroll")
+    port.simulatesTracking = false
+    port.maximumZoomScale = 2
+    render(9, reply: 350)
+    check(port.contentOffset.y == 320, "row correction moved a zoomable scroll")
+    port.maximumZoomScale = 1
+    port.contentInset.top = 12
+    port.contentOffset.y = 348
+    render(10, reply: 370)
+    check(port.contentOffset.y == 368, "row correction lost the adjusted inset")
+    render(11, reply: 390, tail: 80)
+    check(port.contentOffset.y == 330, "row correction passed the new end")
+    render(12, reply: 60, tail: 30)
+    check(port.contentOffset.y == -12, "a list that fits kept its old offset")
+    render(13, reply: 300)
+    port.contentOffset.y = 310
+    list.nextInset = 20
+    render(14, reply: 320)
+    check(port.contentOffset.y == 310, "changed insets lost precedence")
+    list.nextInset = nil
+    port.run()
+    render(15, reply: 340)
+    check(port.contentOffset.y == 310, "row correction interrupted reveal")
+    port.cancelEndReveal()
+    list.caretTarget = 355
+    render(16, reply: 360)
+    check(port.contentOffset.y == 355, "row correction displaced the caret")
+    render(17, reply: 380, write: 400)
+    check(port.contentOffset.y == 380, "explicit scroll lost precedence")
+    list.caretTarget = nil
+    render(18, reply: 400, replace: true)
+    check(list.views[4] !== row && port.contentOffset.y == 400, "replacement lost the visible row")
+    render(19, reply: 420)
+    port.contentOffset.y = 390
+    let padding = UIVisualEffectView()
+    list.views[2]!.addSubview(padding)
+    padding.contentView.addSubview(list.views[3]!)
+    list.rowMaterials[2] = padding
+    let glass = UIVisualEffectView()
+    port.addSubview(glass)
+    port.material = glass
+    for id: UInt32 in [2, 4, 5] { glass.contentView.addSubview(list.views[id]!) }
+    render(20, reply: 440)
+    check(port.contentOffset.y == 410, "glass hid the reader")
+    for id: UInt32 in [2, 4, 5] { port.addSubview(list.views[id]!) }
+    port.material = nil
+    port.contentOffset.y = 430
+    render(21, reply: 460, drop: true)
+    check(port.contentOffset.y == 450, "removal lost the next visible row")
+    port.contentOffset.y = 460
+    list.session = Unmanaged.passUnretained(list).toOpaque()
+    list.captureListRows(.init(node: 1, sequence: 1, input_epoch: 0, kind: 1, run: 1, total: 0))
+    list.noteListPlacements([])
+    render(22, reply: 480, drop: true)
+    check(port.contentOffset.y == 460, "settled windowed list took a plain row correction")
   }
 
   private static func checkContainerRows(_ check: (Bool, String) -> Void) {
@@ -763,4 +1124,17 @@ struct FoldApplierProbeMain {
     }
     print("DIRECT_ROWS_PASSED")
   }
+}
+
+func usesScrollPadding(_: SessionView) -> Bool { false }
+
+func exact_session_placed(
+  _: UnsafeMutableRawPointer, _: UInt64, _: UInt32, _: UnsafePointer<ExactSceneTarget>,
+  _: UInt32, _: UInt32, _: UInt32, _: Double, _: Double, _: Bool
+) -> Bool { true }
+
+@MainActor func exact_session_windowed_list(_ session: UnsafeMutableRawPointer, _ id: UInt32)
+  -> Bool
+{
+  id == 1
 }

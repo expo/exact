@@ -22,7 +22,7 @@ fn compare([fast, full]: &mut [Session; 2]) {
     state.force_whole = true;
 }
 
-fn compare_scene([fast, full]: [&mut Session; 2]) {
+pub(super) fn compare_scene([fast, full]: [&mut Session; 2]) {
     let (a, b) = (fast.reader(), full.reader());
     assert_eq!(a.len(), b.len());
     assert_eq!(a.epoch(), b.epoch());
@@ -52,7 +52,16 @@ fn compare_scene([fast, full]: [&mut Session; 2]) {
     }
     assert_eq!(fast.journal(), full.journal());
     #[cfg(debug_assertions)]
-    assert_eq!(fast.retained(), full.retained());
+    {
+        let [(kept, most), (whole, exact)] = [&*fast, &*full].map(retained);
+        assert_eq!(kept, whole);
+        // A refreshed list charges the root the most bytes that its text could take.
+        let estimates = crate::lists::refreshes_rows(&fast.plan);
+        assert!(
+            most == exact || estimates && most > exact,
+            "{most:?} {exact:?}"
+        );
+    }
     let take = |s: &mut Session| {
         s.take_revision().map(|r| {
             s.acknowledge(r.epoch).unwrap();
@@ -60,6 +69,17 @@ fn compare_scene([fast, full]: [&mut Session; 2]) {
         })
     };
     assert_eq!(take(fast), take(full));
+}
+
+/// What a session retains, and apart from it the bytes that its root's sites charge.
+#[cfg(debug_assertions)]
+fn retained(s: &Session) -> (String, Option<usize>) {
+    let text = s.retained();
+    let Some((before, root)) = text.split_once("root ") else {
+        return (text, None);
+    };
+    let (bytes, after) = root.split_once(' ').expect("the root's bytes");
+    (format!("{before}{after}"), bytes.parse().ok())
 }
 
 /// The control visits every node. Check the difference as well as the encoded
@@ -439,8 +459,8 @@ component App:
         };
         let p = contract::compile(&format!("{source}{siblings}")).unwrap();
         let mut sessions = pair(&p, LINKS);
+        assert_eq!(sessions[0].keeps_rows(), Some(sole));
         let state = sessions[0].state.as_ref().unwrap();
-        assert_eq!(state.region.as_ref().unwrap().rows.is_some(), sole);
         assert!(matches!(
             state.derives[0].unwrap().alias,
             Some(Alias::Projection)
@@ -876,7 +896,8 @@ fn two_windows_in_one_branch_keep_their_own_readers_and_scroll_positions() {
     compare(&mut sessions);
     refill(&mut sessions, 960.);
     assert_eq!(action(&mut sessions, 0), 10);
-    assert_eq!(action(&mut sessions, 1), 8);
+    // Reuse the eight fixed rows and the list that does not read the label.
+    assert_eq!(action(&mut sessions, 1), 9);
     let s = &sessions[0];
     for (id, label) in [("row-1-40", "b"), ("row-2-0", "stable")] {
         assert_eq!(s.reader().get(s.target(id).unwrap()).unwrap().text, label);
@@ -929,7 +950,8 @@ fn selection_reuses_unchanged_items_beside_a_conditional_header() {
                 if i == selected { "here" } else { "other" }
             );
         }
-        assert_eq!(saved, 89 * 3);
+        // The other rows, and the node that holds them.
+        assert_eq!(saved, 89 * 3 + 1);
     }
 }
 
@@ -946,8 +968,8 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
     column:
       text `Page ${current}` testId="title"
       scroll width=360 height=440 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=position scrollend=commit:
-        row width=32760 flex-shrink=0:
-          for i in range(91) key=i:
+        row width=21960 flex-shrink=0:
+          for i in range(61) key=i:
             column width=360 flex-shrink=0 scroll-snap-align="start":
               if i >= current - 1 && i <= current + 1:
                 for j in range(16) key=j:
@@ -964,7 +986,7 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
         assert!(p.is_code_paged());
         let mut sessions = pair(&p, crate::DYNAMIC);
         let mut previous = 0i32;
-        for page in [1i32, 2, 90, 0] {
+        for page in [1i32, 2, 60, 0] {
             saved_nodes(&mut sessions, |s| {
                 s.action(
                     ActionsId(0),
@@ -980,7 +1002,7 @@ fn landing_reuses_empty_pages_outside_the_preview_band() {
                 format!("Page {page}").as_str()
             );
             let mut empty = 0;
-            for i in 0..91 {
+            for i in 0..61 {
                 let mounted = (page - i).abs() <= 1;
                 assert_eq!(s.target(&format!("row-{i}-15")).is_some(), mounted);
                 empty += usize::from(!mounted && (previous - i).abs() > 1);
@@ -1101,7 +1123,7 @@ fn keyed_rows_beside_virtual_window_reuse_unchanged_items() {
 }
 
 #[test]
-fn single_node_conditional_and_stateless_component_reuse_inner_siblings() {
+fn editing_inside_an_arm_skips_its_unchanged_rows() {
     let p = contract::compile_at_tier(
         r#"component App:
   state ready = true
@@ -1112,13 +1134,21 @@ fn single_node_conditional_and_stateless_component_reuse_inner_siblings() {
     ready = !ready
   view:
     column:
+      text "before"
       if ready:
-        row:
-          Shell(note=note)
-          list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
-            for i in range(40) key=i:
-              view height=24:
-                text `row ${i}`
+        text "posted"
+        if note != "":
+          row:
+            Shell(note=note)
+            list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
+              for i in range(40) key=i:
+                view height=24:
+                  text `row ${i}`
+      else:
+        text note testId="waiting"
+        for i in range(20) key=i:
+          text `row ${i}`
+      text "after"
       if false:
         Shell(note="unused")
 component Shell(note: string):
@@ -1140,14 +1170,59 @@ component Shell(note: string):
     // Unmount and remount cleanly without losing parity or subsequent reuse.
     action(&mut sessions, 1);
     assert!(sessions[0].target("note").is_none());
+    let waiting = sessions[0].target("waiting").unwrap();
+    let saved = action(&mut sessions, 0);
+    assert!(saved >= 20, "visited the waiting list, saved {saved}");
+    assert_eq!(sessions[0].reader().get(waiting).unwrap().text, "a");
     action(&mut sessions, 1);
     assert!(sessions[0].target("note").is_some());
+    assert!(sessions[0].target("waiting").is_none());
     refill(&mut sessions, 0.);
     let saved_after_remount = action(&mut sessions, 0);
     assert!(
         saved_after_remount >= 20,
         "expected reuse after remount, saved {saved_after_remount}"
     );
+}
+
+#[test]
+fn a_component_with_two_roots_skips_the_list_beside_its_edited_label() {
+    let mut p = contract::compile_at_tier(
+        r#"component App:
+  state note = "a"
+  action edit:
+    note = note == "a" ? "b" : "a"
+  view:
+    column:
+      Entry(note=note)
+      if false:
+        Entry(note="unused")
+component Entry(note: string):
+  view:
+    column:
+      for i in range(20) key=i:
+        text `row ${i}`
+      text note testId="note"
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    // The compiler shares only bodies with one root, so lift the label out of its column.
+    let body = p.component_def(exact_plan::ComponentDefsId(0)).arm;
+    let label = p.nodes.iter().rposition(|n| n.arm == Some(body)).unwrap();
+    p.nodes.to_mut()[label].parent = None;
+    let roots = p
+        .nodes
+        .iter()
+        .filter(|n| n.arm == Some(body) && n.parent.is_none());
+    assert_eq!(roots.count(), 2);
+    let mut sessions = pair(&p, FRAMES);
+    for text in ["b", "a"] {
+        let saved = action(&mut sessions, 0);
+        assert_eq!(saved, 21, "visited the column or its rows");
+        let note = sessions[0].target("note").unwrap();
+        assert_eq!(sessions[0].reader().get(note).unwrap().text, text);
+    }
 }
 
 #[test]
@@ -1346,6 +1421,9 @@ component Wrapper:
 #[path = "sibling_tests/key_selection_tests.rs"]
 mod key_selection;
 mod local_owner_tests;
+mod refresh_tests;
+#[path = "sibling_tests/root_list_tests.rs"]
+mod root_lists;
 
 #[test]
 fn a_guard_that_stays_on_the_same_arm_keeps_its_rows() {

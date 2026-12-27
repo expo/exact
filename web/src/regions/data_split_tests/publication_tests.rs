@@ -77,17 +77,8 @@ fn the_check_refuses_each_seed() {
 /// view from its own module and cold `/` well under 350 KB raw.
 #[test]
 fn shop_splits_into_authenticated_modules_and_stays_compact() {
-    let temp = tempfile::tempdir().unwrap();
+    let (result, temp) = publish("apps/shop", ColdEntries::Automatic, Default::default());
     let out = site(&temp);
-    let result = crate::build_unmeasured(&Build {
-        app: Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("apps/shop"),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let reading = data_split_failures(&result, &out)
         .unwrap_or_else(|failures| panic!("apps/shop: {}", failures.join("\n")));
     assert_eq!(reading.documents, 5, "apps/shop: {reading:?}");
@@ -97,6 +88,18 @@ fn shop_splits_into_authenticated_modules_and_stays_compact() {
         .map(String::from)
         .collect();
     assert_eq!(reading.views, expected, "apps/shop route views");
+    let app: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../apps/shop/app.json")).unwrap();
+    assert_eq!(
+        app["web_routes"]["separate"],
+        serde_json::json!(["product"])
+    );
+    let loading = &result.result["route_loading"];
+    assert_eq!(
+        loading["separate"].as_array().unwrap().len(),
+        5,
+        "{loading}"
+    );
     let regions = &result.result["regions"];
     let runtime = out.join(
         regions["continuation"]

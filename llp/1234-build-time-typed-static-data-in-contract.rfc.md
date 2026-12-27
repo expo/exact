@@ -75,7 +75,7 @@ JSON files are decoded at compile time against the resolved Contract type `<Type
 | `Id<T, carrier>` | Refused unless `Id` carrier matches (`string`/`number`) and explicitly written in `<Type>` | Mismatched carrier (`data-type-mismatch`) |
 | `where lo..hi` / `where !isEmpty` | Every concrete scalar/list value in the JSON file is checked against the refinement predicate at compile time | Concrete violation fails build loudly with JSON pointer (`data-refinement-violated`), closing `LLP 1223.002` D3's untrusted-ingress gap cleanly for trusted build-time data |
 
-- **Exact error reporting (`P13`, `P19`):** Diagnostics report the declaration span in the `.contract` file, the relative data file path, and the RFC 6901 JSON Pointer (e.g., `/14/price: expected number, got string`), capping at `MAX_REFUSALS` (`20`) per compile.
+- **Exact error reporting (`P13`, `P19`):** Diagnostics report the declaration span in the `.contract` file, the relative data file path, and the RFC 6901 JSON Pointer (e.g., `/14/price: expected number, got string`), with at most `MAX_DIAGNOSTICS` (`20`) listed per compile and the others counted by id.
 - **Deterministic bounds (`P18`):** Enforce compile-time limits matching VM runtime bounds before AST/bytecode construction:
   - Raw file size `<= 16 MiB` (`DATA_MAX_FILE_BYTES`, checked via `Read::take(LIMIT + 1)` before buffering).
   - Nesting depth `<= 64` (`MAX_VALUE_DEPTH`).
@@ -90,7 +90,10 @@ JSON files are decoded at compile time against the resolved Contract type `<Type
 - **Module scoping (`contract/syntax/src/scope.rs` + `contract/cli/src/sources.rs`):**
   - `data` lives in the top-level value/call namespace (`Kind::Call`, sharing collision checks with `shape`, `enum`, `fn`, and module declarations so a file cannot declare both `shape products` and `data products`).
   - Re-exported and imported across `.contract` files via ordinary `use products from "./catalog.contract"` or `use { products as allProducts } from "./catalog.contract"`.
-  - Shadowing rules match `fn`/component declarations (local component members/params shadow or refuse cleanly via existing `type-duplicate-name` / `scope.rs` checks).
+  - A local declaration hides file data only in its own scope. Inlining a component or merging its text into a caller’s accessible label preserves the binding at the read. The root and each route’s component see the router under its declared name. Other components can read file data of that name.
+  - Both forms of `contract lean` substitute the checked value and type for a free data read in a function or component body. Style names, canvas surface names and the keywords in `scroll document`, `input switch` and `input multiple` keep their spelling. Class conditions and surface arguments can read data.
+  - An empty bounded list still needs its element’s shape so Lean can check field reads. A value containing `unit` is refused because Lean’s Contract expressions have no `unit` literal.
+  - `cargo test -p contract --test all vnext::component_data` checks both embeddings, the merged label, request URLs and the values read by inline and shared components.
 - **Build inputs and incremental invalidation (`SourceGraph` + `web` `inputs_sha256`):**
   - Every resolved `.json`/`.md`/`.txt` file read by a `data` declaration is appended to `Sources` (`paths`, `origins`, `digests`, `texts`), automatically entering:
     - `contract::load_source_graph` (`SourceGraph.sources`), so dev watchers and `exact check` rebuild on data file edits.

@@ -37,12 +37,48 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
     check(!named.blursField(0, 0, 8)) { "another field must still restore" }
     requireThrows("invalid field command padding") { commands(intArrayOf(7, 3, 1, 0, 0, 0)) }
     testListRevealMoves { commands(*it) }
+    testTranslatedReveal { commands(*it) }
     testInertScrollOffset { commands(*it) }
     testSheetRevealMoves { commands(*it) }
     requireThrows("truncated reveal") { commands(intArrayOf(2, 1, 0)) }
     requireThrows("invalid offset") { commands(intArrayOf(2, 2, Float.NaN.toBits(), 0, 0, 0)) }
     testListRevealScrollWrites()
     testSmoothRevealStart()
+}
+
+private fun testTranslatedReveal(commands: (Array<out IntArray>) -> ByteBuffer) {
+    val scene = SceneState()
+    fun box(id: Int, x: Float, y: Float, width: Float, height: Float, child: Int = 0) = SceneNode(id).also {
+        it.parentId = id - 1
+        it.x = x
+        it.y = y
+        it.width = width
+        it.height = height
+        if (child != 0) it.children = intArrayOf(child)
+        scene.nodes[id] = it
+    }
+    val list = box(1, 0f, 0f, 120f, 100f, child = 2).apply {
+        flags = FLAG_SCROLLS
+        contentWidth = 800f
+        contentHeight = 900f
+    }
+    scene.roots = intArrayOf(1)
+    box(2, 100f, 80f, 80f, 40f, child = 3)
+    box(3, 60f, 240f, 40f, 20f)
+    scene.entryByNode[2] = SceneEntry(1, 2, 1, 40f, 80f, 0, 0, 0, 0, true, false, false)
+    val transforms = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+    transforms.putInt(0x45585446).put(1.toByte()).putInt(0).putInt(2)
+    transforms.putInt(2).putFloat(7f).putFloat(15f).putFloat(0f).putFloat(0f).putFloat(0f)
+    transforms.putInt(3).putFloat(-5f).putFloat(8f).putFloat(50f).putFloat(25f).putFloat(0f)
+    check(scene.transforms.applyTail(transforms.apply { flip() }, scene))
+    var landing: ListLanding? = null
+    scene.revealRows(commands(arrayOf(intArrayOf(3, 1, 0, 0, 1, 0))), false, 0, {}, 0, {}) { owner, left, top, end ->
+        // 100 + 7 + a column at 40, then 60 - 5 + half of 40; 80 + 15, then 240 + 8 + a quarter of 20.
+        requireHybridEquals(listOf(list.id, 222f, 348f), listOf(owner.id, left, top), "reveal of a translated row")
+        landing = end
+    }
+    scene.entryByNode[2] = scene.entryByNode.getValue(2).copy(colX = 64f)
+    requireHybridEquals(246f to 348f, checkNotNull(landing)(), "the glide follows its column")
 }
 
 private fun testInertScrollOffset(commands: (Array<out IntArray>) -> ByteBuffer) {
@@ -418,6 +454,25 @@ private fun testSheetRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) 
     run(root = 7)
     run(root = 7, smooth = 1)
     requireHybridEquals(2, moves.size, "a reveal from another canvas leaves the sheet alone")
+    // A text size chosen in a sheet can turn the pages of the book under it.
+    checkNotNull(scene.nodes[1]).children = intArrayOf(7)
+    scene.nodes[7] = SceneNode(7).apply {
+        parentId = 1
+        y = 900f
+        width = 300f
+        height = 100f
+    }
+    moves.clear()
+    val both = commands(arrayOf(intArrayOf(7, 1, 0, 3, 0, 0), intArrayOf(6, 1, 2, 3, 0, 0)))
+    both.revealOn(0, sheet.id) { root ->
+        scene.revealRows(both, false, 0, {}, 0, {}, root = root) { owner, _, y, _ ->
+            moves.add(Triple(owner.id, y, false))
+            owner.scrollY = y
+        }
+    }
+    requireHybridEquals(
+        listOf(Triple(1, 900f, false), Triple(sheet.id, 600.5f, false)), moves, "the page and the sheet each move",
+    )
 }
 
 internal class ScrollFrames {
@@ -425,19 +480,19 @@ internal class ScrollFrames {
 
     fun publish(
         revision: Long, geometry: Int, left: Float? = null, top: Float? = null,
-        whole: Boolean = revision == 1L, generation: Int = 1,
+        whole: Boolean = revision == 1L, generation: Int = 1, flags: Int = 0, width: Float = 720f,
     ): SceneNode {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(revision).putInt(1).put(if (whole) 1.toByte() else 0.toByte())
         buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
         buf.putInt(1).put((MASK_GEOM or MASK_SCROLL).toByte())
         buf.putInt(generation).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
-        buf.putInt(FLAG_SCROLLS).putInt(0)
+        buf.putInt(FLAG_SCROLLS or flags).putInt(0)
         buf.putFloat(0f).putFloat(0f).putFloat(240f).putFloat(120f).put(geometry.toByte())
         if (left != null) buf.putFloat(left)
         if (top != null) buf.putFloat(top)
         // Both axes can move. The action receives just the authored axis.
-        buf.putFloat(720f).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
+        buf.putFloat(width).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
         repeat(4) { buf.putInt(0) }
         scene.applyDelta(buf.array().copyOf(buf.position()))
         return checkNotNull(scene.nodes[1])

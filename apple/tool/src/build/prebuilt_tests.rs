@@ -77,7 +77,18 @@ fn authored_inert_is_selected_from_the_compiled_prop() {
         ResidentKind::Canvas,
         ResidentKind::CanvasCalls,
     ] {
-        let flags: Vec<_> = Recipe::new(kind).swift_defines().collect();
+        let recipe = Recipe::new(kind);
+        let flags: Vec<_> = recipe.swift_defines().collect();
+        for markdown in [false, true] {
+            let app = Configuration {
+                markdown,
+                ..Default::default()
+            };
+            let cfgs = recipe.rust_flags(true, Some(app));
+            assert_eq!(cfgs.contains("exact_tab_images"), !kind.draws());
+            assert_eq!(cfgs.contains("exact_apple_markdown"), markdown);
+        }
+        assert_eq!(flags.iter().any(|f| f == "REMOTE_TAB_ICONS"), !kind.draws());
         assert_eq!(
             flags
                 .windows(2)
@@ -378,7 +389,7 @@ fn resident_admission_names_both_refusals_with_source_positions() {
         &source,
         concat!(
             "component App\n  view\n    column\n",
-            "      text \"Text\" overflow-wrap=\"anywhere\"\n",
+            "      text \"Text\" text-wrap-style=\"balance\"\n",
             "      canvas surface=missing(1) width=12 height=12\n"
         ),
     )
@@ -389,7 +400,11 @@ fn resident_admission_names_both_refusals_with_source_positions() {
     };
     let check = |message: &str| {
         for finding in [
-            ["overflow_wrap", "plan node 1", "app.contract:4:7"],
+            [
+                "`text-wrap-style=\"balance\"`",
+                "Remove",
+                "app.contract:4:19",
+            ],
             ["missing", "plan node 2", "app.contract:5:7"],
         ] {
             assert!(

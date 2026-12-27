@@ -25,8 +25,8 @@
 //! Cycles are refused (D4), and so is a body that grows past [`LIMIT`]
 //! statements or generated argument bindings, before expansion copies any body.
 
-use super::subst::{subst_expr, subst_outcome_subject, subst_stmts, Subst};
-use crate::ast::{Action, BinOp, Component, Expr, File, ShapeDecl, Stmt};
+use super::subst::{subst_command_arg, subst_expr, subst_outcome_subject, subst_stmts, Subst};
+use crate::ast::{Action, BinOp, Component, Expr, File, ShapeDecl, Stmt, NOOP};
 use crate::parser::SyntaxError;
 use crate::{Span, HOST_COMMANDS};
 use std::borrow::Cow;
@@ -508,9 +508,12 @@ fn apart(
                 bind(name, tag, fresh, &mut env);
             }
             Stmt::Assign { expr, .. } => apply(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                args.iter_mut().for_each(apply);
+            Stmt::Command { args, .. } => {
+                for arg in args.iter_mut().filter(|_| !env.is_empty()) {
+                    *arg = subst_command_arg(arg, &mut subst, &BTreeMap::new());
+                }
             }
+            Stmt::Send { args, key, .. } => args.iter_mut().chain(key).for_each(apply),
             Stmt::Refresh { target, .. }
             | Stmt::More { target, .. }
             | Stmt::Retry { target, .. } => {
@@ -1076,7 +1079,13 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// A name as its author wrote it, without its component or view suffix.
+/// A name as its author wrote it, without its component, view or data suffix. The action behind
+/// a prop's `noop` shows as the prop, and the one behind a dialog button's `value` as `value`.
 pub fn shown(name: &str) -> &str {
-    name.split('#').next().unwrap_or(name)
+    if name.contains(crate::BOUND_DIALOG_VALUE) {
+        return "value";
+    }
+    let name = crate::data_name(name.split('#').next().unwrap_or(name));
+    let noop = name.strip_prefix(NOOP).and_then(|n| n.split(':').next());
+    noop.unwrap_or(name)
 }

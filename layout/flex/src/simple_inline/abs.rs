@@ -1,7 +1,7 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    scroll_axes, simple_childless_box, simple_content_width, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
+    content_width_over, scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
@@ -15,9 +15,8 @@ pub(super) fn abs_child_is_simple(
     tree: &dyn LayoutTree,
     ch: NodeKey,
     cinfo: &NodeInfo<'_>,
-    depth: u8,
     allowed: u8,
-) -> SubtreeCheck {
+) -> bool {
     let cs = cinfo.style;
     let has_kids = !cinfo.children.is_empty();
     let is_grid = cs.display == Display::Grid;
@@ -26,7 +25,7 @@ pub(super) fn abs_child_is_simple(
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
     {
-        return SubtreeCheck::No;
+        return false;
     }
     if has_kids {
         let solver_ok = match cs.display {
@@ -38,19 +37,21 @@ pub(super) fn abs_child_is_simple(
             || cinfo.has_leaf
             || !cs.has_no_gutter()
             || is_grid && !non_scrolling_overflow(cs)
-            || (cs.size[0] == LengthValue::Auto
-                && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto)
+            || (cs.size[0].is_auto()
+                && (cs.inset[3].is_auto() || cs.inset[1].is_auto())
                 && !shrinks_to_max_content(cs))
         {
-            return SubtreeCheck::No;
+            return false;
         }
-        if depth == 0 {
-            SubtreeCheck::TooDeep
-        } else {
-            SubtreeCheck::Yes(1)
-        }
+        true
     } else {
         simple_childless_box(tree, ch, cinfo, allowed)
+            || cinfo.has_leaf
+                && allowed & ALLOW_LEAF != 0
+                && cs.has_no_gutter()
+                && tree.text_style(ch).properties.is_none()
+                && (tree.leaf_source(ch).flatten())
+                    .is_some_and(|source| is_absolute_image_of_given_size(cs, source.as_ref()))
     }
 }
 
@@ -63,7 +64,7 @@ pub(super) fn place_simple_abs_children(
     parent: &BoxStyle,
     env: EnvRevision,
     parent_size: LayoutSize,
-    [parent_padding, _]: [LayoutSides; 2],
+    parent_padding: LayoutSides,
     kids: &[NodeKey],
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
@@ -93,9 +94,17 @@ pub(super) fn place_simple_abs_children(
         if cs.display == Display::None || cs.position != Position::Absolute {
             continue;
         }
-        let automatic = |side: usize| cs.inset[side] == LengthValue::Auto;
-        let entry = (automatic(3) && automatic(1) || automatic(0) && automatic(2))
-            .then(|| static_entry(parent, ch, cs, content));
+        let auto = |low: usize, high: usize| cs.inset[low].is_auto() && cs.inset[high].is_auto();
+        let entry = if auto(0, 2) || auto(1, 3) {
+            static_entry(parent, ch, cs, content)
+        } else {
+            OutOfFlow::default()
+        };
+        // An edit leaves the parent to the general solver, whose records of its children let
+        // later edits stop at more of them.
+        if cs.margin.contains(&LengthValue::Auto) && cold.edits() {
+            return None;
+        }
         let mut abs = containing.resolve(cs, entry, tree.calc_table());
         let abs = abs.as_mut()?;
         let solver = cs.display.child_solver();
@@ -108,10 +117,10 @@ pub(super) fn place_simple_abs_children(
                 if !shrinks_to_max_content(cs) || holds_wrapping_column(tree, ctx.arena, ch) {
                     return None;
                 }
-                let mut w = simple_content_width(ch, env, true, ctx, cold, budget, depth)?;
-                if w > abs.room[0] {
-                    w = simple_content_width(ch, env, false, ctx, cold, budget, depth)?
-                        .max(abs.room[0]);
+                let (room, given) = (abs.room[0], (env, abs.space.percent_basis[0]));
+                let mut w = content_width_over(ch, given, U::MAX, ctx, cold, budget, depth)?;
+                if w > room {
+                    w = content_width_over(ch, given, room, ctx, cold, budget, depth)?.max(room);
                 }
                 abs.space.available[0] = Available::Definite(w);
             }
@@ -129,7 +138,6 @@ pub(super) fn place_simple_abs_children(
                         earlier,
                         budget,
                         depth,
-                        false,
                     )?;
                     (id, cold.last_serial())
                 }
@@ -163,12 +171,29 @@ pub(super) fn solve_abs_only_flex(
     depth: u8,
 ) -> Option<FragmentId> {
     let (s, kids) = (info.style, info.children);
-    let c = Container::new(s, space, ctx.tree.calc_table()).ok()?;
-    let w_inner = c.used_inner(0, ZERO);
-    let h_inner = c.used_inner(1, ZERO);
-    let size = LayoutSize {
-        width: w_inner + c.metrics.edges[0],
-        height: h_inner + c.metrics.edges[1],
+    let calc = ctx.tree.calc_table();
+    let (size, padding, proof) = match space.fixed {
+        // Nothing but the edges is read of its style, which has no gutter.
+        [Some((width, _)), Some((height, definite))] if info.deps.nan_lengths == 0 => {
+            let basis = space.padding_basis();
+            let (padding, edges) = pad_and_edges(&s.padding, s.border, basis, calc).ok()?;
+            let size = LayoutSize {
+                width: width.max(edges[0]),
+                height: height.max(edges[1]),
+            };
+            (size, physical_sides(padding), height_proof(definite.0))
+        }
+        _ => {
+            let c = Container::new(s, space, calc).ok()?;
+            let h_inner = c.used_inner(1, ZERO);
+            let size = LayoutSize {
+                width: c.used_inner(0, ZERO) + c.metrics.edges[0],
+                height: h_inner + c.metrics.edges[1],
+            };
+            let definite = c.definite[1] && (c.ratio_axis != Some(1) || c.definite[0]);
+            let proof = height_proof(definite && c.inner[1] == Some(h_inner));
+            (size, c.metrics.padding, proof)
+        }
     };
     let rec_obs = cold.recording_obs();
     let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
@@ -180,7 +205,7 @@ pub(super) fn solve_abs_only_flex(
         s,
         space.env,
         size,
-        [c.metrics.padding, c.metrics.border],
+        padding,
         kids,
         ctx,
         cold,
@@ -194,24 +219,14 @@ pub(super) fn solve_abs_only_flex(
     {
         budget.layout_work.child_questions += abs_count as u32;
     }
-    let scroll = bounds.finish(s, size, scroll_axes(s));
-    let overflow = scroll.as_deref().map_or_else(
-        || bounds.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
-    let definite = c.definite[1] && (c.ratio_axis != Some(1) || c.definite[0]);
-    let proof = if definite && c.inner[1] == Some(h_inner) {
-        HeightProof::Definite
-    } else {
-        HeightProof::Measured
-    };
+    let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes(s));
     let frag = Fragment {
         node,
         size,
         overflow,
         scroll,
         proof,
-        padding: c.metrics.padding,
+        padding,
         border: s.border,
         children: placed.finish(),
         ..Default::default()
@@ -223,13 +238,21 @@ pub(super) fn solve_abs_only_flex(
     Some(id)
 }
 
+fn height_proof(definite: bool) -> HeightProof {
+    if definite {
+        HeightProof::Definite
+    } else {
+        HeightProof::Measured
+    }
+}
+
 /// Whether a positioned box's automatic width is its max-content width whenever that
 /// fits: a block or flex container with no maximum width, a zero or automatic minimum (a bound
 /// changes the fit), no stretch keyword and no aspect ratio.
 fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
     matches!(cs.display, Display::Block | Display::Flex)
-        && (cs.min_size[0] == LengthValue::Auto || cs.min_size[0].is_zero_px())
-        && cs.max_size[0] == LengthValue::Auto
+        && (cs.min_size[0].is_auto() || cs.min_size[0].is_zero_px())
+        && cs.max_size[0].is_auto()
         && !cs.uses_stretch(0)
         && cs.aspect_ratio.is_none()
 }
@@ -237,14 +260,9 @@ fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
 /// Whether only its self-alignment keeps a box from simple absolute sizing, and nothing
 /// reads that alignment's size: it changes one only between opposing insets.
 fn aligned_without_stretch(cs: &BoxStyle) -> bool {
-    (cs.inset[0] == LengthValue::Auto || cs.inset[2] == LengthValue::Auto)
-        && cs.position == Position::Absolute
-        && cs.writing == Writing::default()
-        && cs.aspect_ratio.is_none()
-        && cs.block.is_none()
-        && !cs.margin.contains(&LengthValue::Auto)
+    (cs.inset[0].is_auto() || cs.inset[2].is_auto())
         && cs.grid_item == GridItemStyle::default()
-        && (0..2).all(|axis| !cs.uses_stretch(axis) && !cs.uses_intrinsic_keyword(axis))
+        && cs.is_simple_absolute_but_for_alignment()
 }
 
 /// The static position of a box with both insets of an axis automatic: the sole item of
@@ -267,7 +285,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             x: content.x,
             y: content.y,
         },
-        static_writing: Writing::default(),
         static_rect: Some(StaticPositionRect {
             size: LayoutSize {
                 width: content.width,
@@ -275,6 +292,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             },
             align,
         }),
-        containing_block: None,
+        ..Default::default()
     }
 }

@@ -7,14 +7,25 @@ use exact_session::test_driver::{self, messages, CompileMode, TestApp};
 use std::path::Path;
 use std::time::Instant;
 
-pub fn read(app: &Path) -> Result<Vec<TestDecl>, String> {
-    let text = match std::fs::read_to_string(app.join("app.test.contract")) {
+pub fn read(app: &Path, plan: &exact_plan::Plan) -> Result<Vec<TestDecl>, crate::Refusal> {
+    use crate::Refusal;
+    let file = Path::new("app.test.contract");
+    let refused = |why: String| Refusal::NoApp(format!("app.test.contract: {why}"));
+    let text = match std::fs::read_to_string(app.join(file)) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(format!("app.test.contract: {e}")),
+        Err(e) => return Err(refused(e.to_string())),
     };
-    test_driver::parse(app, &text, CompileMode::Verification)
-        .map_err(|e| format!("app.test.contract: {e}"))
+    let tests = contract::app_tests(&text, &app.join("app.contract")).map_err(|error| {
+        if error.pass == "syntax" {
+            Refusal::Syntax(Box::new(test_driver::syntax_finding(file, &text, &error)))
+        } else {
+            refused(error.to_string())
+        }
+    })?;
+    test_driver::check_calls(&tests, app, CompileMode::Verification, Some(plan))
+        .map_err(refused)?;
+    Ok(tests)
 }
 
 fn require_handler(input: &Input, handler: &Handler) -> Result<(), String> {
@@ -45,8 +56,11 @@ pub fn check(
         let requests = test_driver::checks_requests(&test.steps);
         let run = || {
             let (result, _) = app.authored(test).map_err(|(_, why)| why)?;
-            if let Some((_, reason)) = result.unknown {
-                return Err(reason);
+            let incomplete = result.unknown.map(|(_, reason)| reason);
+            if let Some(reason) = &incomplete {
+                if result.assertions.is_empty() {
+                    return Err(reason.clone());
+                }
             }
             let checkpoint = result.checkpoint.ok_or("the test has no checkpoint")?;
             let turns = result.turns;
@@ -55,7 +69,7 @@ pub fn check(
             }
             // A tap with no handler can otherwise satisfy a negative request assertion.
             if requests {
-                for turn in &turns {
+                for turn in turns.iter().filter(|t| !t.skipped_action) {
                     require_handler(&turn.input, &turn.handler)?;
                 }
             }
@@ -64,7 +78,7 @@ pub fn check(
             };
             let root = url.clone();
             let inputs: Vec<_> = turns.into_iter().map(|turn| turn.input.to_string()).collect();
-            let observed = (messages(result.assertions), result.request_mismatches);
+            let observed = (messages(result.assertions), result.request_mismatches, incomplete);
             Ok((root, inputs, observed, checkpoint))
         };
 
@@ -92,7 +106,11 @@ pub fn check(
         let (_, again, repeated, checkpoint) = run()?;
         let counterexample =
             Replayed::observed((&inputs, &observation), (again, repeated), checkpoint)?;
-        Ok((Outcome::False { evidence, counterexample }, observation.0.join("; ")))
+        let mut detail = observation.0.join("; ");
+        if let Some(reason) = observation.2 {
+            detail.push_str(&format!("; test incomplete: {reason}"));
+        }
+        Ok((Outcome::False { evidence, counterexample }, detail))
     };
     let fork = format!("app.test.contract line {}", test.span.line);
     let checked = match journal.panicked(&fork) {

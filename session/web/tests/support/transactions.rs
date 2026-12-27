@@ -110,14 +110,15 @@ fn transaction(case: &str, token: bool) {
     let after_offer = "  if(op==='set_token'){return {token_set:'kept'};}";
     let wire_log = root.join("wire.log");
     if count.is_some() {
-        let anchor = "const call=(method,params={})=>cdp.send(method,params,page);";
+        let anchor =
+            "const call=(method,params={},timeoutMs)=>cdp.send(method,params,page,timeoutMs);";
         assert_eq!(source.matches(anchor).count(), 1);
         source = source.replace(
             anchor,
             &format!(
-                r#"const call=(method,params={{}})=>{{
+                r#"const call=(method,params={{}},timeoutMs)=>{{
   writeFileSync({},'browser '+method+'\n',{{flag:'a'}});
-  return cdp.send(method,params,page);
+  return cdp.send(method,params,page,timeoutMs);
 }};"#,
                 json!(wire_log)
             ),

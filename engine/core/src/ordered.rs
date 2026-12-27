@@ -3,6 +3,7 @@
 //! commits it by a move, which allocates nothing. Lookup, insertion and removal compare
 //! O(log n) keys; a range from a key visits O(log n + k) nodes. The tree is an AVL tree,
 //! so its height stays under 1.45 log2(n + 2).
+use crate::SmallSort;
 use alloc::{rc::Rc, vec::Vec};
 use core::{borrow::Borrow, cmp::Ordering, ops::ControlFlow};
 
@@ -170,7 +171,7 @@ impl<K, V> Ordered<K, V> {
         let (mut old, mut new) = (Vec::new(), Vec::new());
         nodes(&before.root, &mut old);
         nodes(&self.root, &mut new);
-        old.sort_unstable();
+        old.small_sort();
         new.iter().filter(|n| old.binary_search(n).is_err()).count()
     }
 

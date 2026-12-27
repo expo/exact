@@ -6,6 +6,7 @@ use crate::no_std_prelude::*;
 use crate::tracks::Track;
 use core::ops::Range;
 use exact_layout::*;
+use exact_sort::SmallSort;
 
 /// A share of the table's width, in parts of `WHOLE`. Parts of a sum of percentages add up
 /// exactly, which tells whether they leave any width.
@@ -142,7 +143,7 @@ impl TableColumns {
         let gap = i64::from(gap.raw());
         let next = self.next.unwrap_or_else(|| {
             self.wide
-                .sort_by_key(|(range, _)| (range.len(), range.start));
+                .small_sort_by_key(|(range, _)| (range.len(), range.start));
             0
         });
         self.next = Some(next + 1);
@@ -226,7 +227,6 @@ fn preferred(columns: &[Column]) -> i64 {
     for column in columns {
         match column.share {
             Some(share) if share > 0 => widest = widest.max(part(column.max, WHOLE, share)),
-            Some(_) if shares < WHOLE => {}
             _ => rest += column.max,
         }
     }

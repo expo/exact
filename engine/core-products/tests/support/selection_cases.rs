@@ -17,6 +17,20 @@ pub const UIKIT: &[(&str, &str, &str, &str)] = &[
         "7",
     ),
     (
+        "theme-choice",
+        r#"component App:
+  state tag = "a"
+  view:
+    column:
+      view testId="written" height="space.lg"
+      view testId="closed" height=(tag == "a" ? "space.lg" : "4px")
+      view testId="open" height=(tag.length == 1 ? "space.lg" : "4px")
+      view testId="sum" height=(tag.length == 1 ? "calc(space.lg + 1px)" : "4px")
+"#,
+        "tag.length == 1",
+        "tag == \"b\"",
+    ),
+    (
         "tested-size",
         r#"component App:
   state size = "space.sm"
@@ -943,6 +957,8 @@ component Panel:
     column font-size=10:
       view display="grid" width=200 grid-template-columns="min(5rem, 50%)":
         view height=20 testId="card"
+      view display="grid" height=200 grid-template-rows="min(5rem, 50%)":
+        view testId="row"
 "#,
         "5rem",
         "85px",

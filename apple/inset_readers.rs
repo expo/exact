@@ -1,10 +1,11 @@
 //! One selection for a fixed plan at build time and a reusable host at load time.
 use exact_core_plan::{node_bindings, BindingKey};
+use exact_kernel_style::style::sides::is_padding;
 use exact_plan::bytecode::instructions_of;
 use exact_schema::{PropId, StyleId};
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct InsetReaders {
     pub routed: bool,
     pub controller: bool,
@@ -13,6 +14,7 @@ pub struct InsetReaders {
     pub scroll_credit: bool,
     pub dynamic_padding: bool,
     pub reserved: bool,
+    pub keyboard: bool,
 }
 
 pub(crate) fn grouped_section_top(value: &str) -> bool {
@@ -23,12 +25,12 @@ pub(crate) fn grouped_section_top(value: &str) -> bool {
 }
 
 pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
-    use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
     let geometry = exact_core_plan::geometry_insets(plan);
     let mut result = InsetReaders {
         reserved: geometry.reserved,
         controller: geometry.reserved || geometry.observations,
         regions: geometry.regions,
+        keyboard: exact_core_plan::reads_resource(plan, "exactViewport", &["keyboardHeight"]),
         ..Default::default()
     };
     let mut transparent_scroll = false;
@@ -53,7 +55,8 @@ pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
     result.scroll_credit |= result.routed && transparent_scroll;
     result.controller |= result.scroll_credit;
     style_reads(plan, |id, code, text| {
-        let region = exact_kernel_style::style::env::reads_local_region(text);
+        let region = exact_kernel_style::style::env::reads_local_region(text)
+            || text.contains(exact_kernel_style::style::env::CONTAINER_PREFIX);
         let local =
             region || reads_local_safe_area(text) || text.contains("--exact-keyboard-inset-bottom");
         result.regions |= region;
@@ -61,10 +64,7 @@ pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
             || result.routed && (grouped_section_top(text) || text == "-exact-grouped-card-inset");
         if local || reads_window_safe_area(text) {
             result.padding = true;
-            if matches!(
-                StyleId::from_bit(id.into()),
-                Some(PaddingTop | PaddingBottom | PaddingLeft | PaddingRight)
-            ) {
+            if StyleId::from_bit(id.into()).is_some_and(is_padding) {
                 result.scroll_credit = true;
                 result.dynamic_padding |=
                     exact_core_plan::native_tables::literal_string(plan, code).is_none();

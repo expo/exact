@@ -75,6 +75,7 @@ pub(super) struct Editor {
     pub session: u64,
     pub sent: u64,
     pub value: String,
+    pub limit: Option<u32>,
     pub cursor: usize,
     pub anchor: usize,
     pub scroll: std::cell::Cell<i32>,
@@ -86,6 +87,12 @@ pub(super) struct Editor {
 }
 
 impl Editor {
+    /// Keep the text and its undo while another control has the focus.
+    fn leave(&mut self) {
+        self.history.typing = false;
+        self.compose = Default::default();
+        self.mark = None;
+    }
     pub(super) fn select(&mut self, anchor: usize, cursor: usize) -> bool {
         let changed = (self.anchor, self.cursor) != (anchor, cursor);
         self.compose.cancel();
@@ -172,8 +179,6 @@ pub(super) enum Aim {
     Other,
 }
 
-/// Clicks this close together select a word, then the whole label.
-const CLICKS: Duration = Duration::from_millis(400);
 /// How long a scroll indicator outlasts the scroll.
 const LINGER: Duration = Duration::from_millis(900);
 
@@ -218,6 +223,9 @@ impl Model {
             .retain(|t, _| controls.iter().any(|c| c.target == *t && c.port.is_some()));
         let available = |target| controls.iter().find(|c| c.target == target && c.enabled);
         self.drafts.retain(|t, e| {
+            if self.frame.folded.contains_key(&t.node) {
+                return true;
+            }
             let saved = (e.target, e.value.as_str());
             let pending = self.frame.edit < e.sent;
             (e.history.retained()
@@ -229,6 +237,7 @@ impl Model {
         self.suspended = self.suspended.filter(|t| self.drafts.contains_key(t));
         if let Some(edit) = self.editor.as_mut() {
             if let Some(c) = available(edit.target) {
+                edit.limit = c.meta.maxlength();
                 if self.frame.edit >= edit.sent && c.title != edit.value {
                     edit.compose.cancel();
                     edit.mark = None;
@@ -238,8 +247,14 @@ impl Model {
                     edit.cursor = c.title.len();
                     edit.anchor = edit.cursor;
                 }
-            } else {
-                self.editor = None;
+            } else if let Some(mut edit) = self.editor.take() {
+                if self.frame.folded.contains_key(&edit.target.node) {
+                    let _ = self
+                        .input
+                        .send(Action::Editor(edit.target, edit.session, false, None));
+                    edit.leave();
+                    self.drafts.insert(edit.target, edit);
+                }
             }
         }
         let retained = |hit: &Hit| match hit {
@@ -258,6 +273,13 @@ impl Model {
                     (c.target.node, c.target.generation) == (t.node, t.generation)
                         && c.enabled
                         && (c.target == t || c.kind != Kind::Field)
+                })
+                .or_else(|| {
+                    // Content that closes gives the focus to the button that opens it again.
+                    let opener = self.frame.folded.get(&t.node)?;
+                    controls
+                        .iter()
+                        .find(|c| c.target.node == *opener && c.enabled)
                 })
                 .map(|c| Hit::Control(c.target)),
             hit => Some(hit).filter(retained),
@@ -333,6 +355,7 @@ impl Model {
             root.port = Some(worker::Port {
                 extent: (w, bottom),
                 hide_bars: false,
+                leftward: false,
                 joins_press: false,
                 quiet: None,
                 rows: None,
@@ -405,6 +428,10 @@ impl Model {
                 let parent: &Placed = &self.placed[at];
                 let owner = &self.frame.controls[parent.index];
                 origin = (parent.rect.x, parent.rect.y - parent.top);
+                // This display does not scroll sideways. Such content starts at its right end.
+                if let Some(port) = owner.port.as_ref().filter(|port| port.leftward) {
+                    origin.0 -= (port.extent.0 - owner.rect.w).max(0);
+                }
                 (within, round) = (parent.within, parent.round);
                 let edges = owner.inner.as_ref().and_then(|i| i.clip);
                 if let Some(edges) = edges.or(owner.port.as_ref().map(|_| [0; 4])) {
@@ -496,13 +523,7 @@ impl Model {
     }
     /// Begin a selection at a click, or widen it on a repeated one.
     pub(super) fn start_selection(&mut self, x: f32, y: f32) {
-        let (serial, count, at) = self.clicks;
-        let near = (at.0 - x).abs() < 5. && (at.1 - y).abs() < 5.;
-        let count = match serial {
-            Some(t) if near && t.elapsed() < CLICKS => count % 3 + 1,
-            _ => 1,
-        };
-        self.clicks = (Some(Instant::now()), count, (x, y));
+        let count = (self.clicks.count - 1) % 3 + 1;
         let next = self.selectable(x, y).and_then(|p| {
             let c = &self.frame.controls[p.index];
             let (target, text) = (c.target, &c.title);
@@ -572,7 +593,16 @@ impl Model {
             }
         }
     }
+    /// A held key opens or closes a section once.
+    fn discloses(&self, hit: Hit) -> bool {
+        use exact_scene::state::{COLLAPSED, EXPANDED};
+        self.frame
+            .controls
+            .iter()
+            .any(|c| hit == Hit::Control(c.target) && c.state & (EXPANDED | COLLAPSED) != 0)
+    }
     pub fn activate(&mut self, hit: Hit) {
+        self.clicks = Default::default();
         match hit {
             Hit::Back(visit) => {
                 if current_back(self.frame.back, visit) {
@@ -600,6 +630,7 @@ impl Model {
             bridge.window_focus(active);
         }
         if !active {
+            self.clicks = Default::default();
             self.held = None;
             self.suspended = self.editor.as_ref().map(|e| e.target);
             self.change_focus(None);
@@ -624,14 +655,14 @@ impl Model {
             return;
         }
         if let Some(mut e) = self.editor.take() {
-            let _ = self.input.send(Action::Editor(e.target, e.session, false));
+            let _ = self
+                .input
+                .send(Action::Editor(e.target, e.session, false, None));
             // Tab can return before the worker has seen the preceding keystroke.
             if e.history.retained()
                 || keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target))
             {
-                e.history.typing = false;
-                e.compose = Default::default();
-                e.mark = None;
+                e.leave();
                 self.drafts.insert(e.target, e);
             }
         }
@@ -645,9 +676,10 @@ impl Model {
             return;
         };
         self.serial += 1;
-        let _ = self.input.send(Action::Editor(t, self.serial, true));
+        let _ = self.input.send(Action::Editor(t, self.serial, true, None));
         if let Some(mut saved) = self.drafts.remove(&t) {
             saved.session = self.serial;
+            saved.limit = c.meta.maxlength();
             if self.suspended != Some(t) {
                 let end = saved.value.len();
                 saved.select(end, end);
@@ -664,6 +696,7 @@ impl Model {
             anchor: c.title.len(),
             scroll: Default::default(),
             value: c.title.clone(),
+            limit: c.meta.maxlength(),
             history: Default::default(),
             compose: Default::default(),
             mark: None,
@@ -768,11 +801,27 @@ impl Model {
         if !down {
             self.selecting = false;
             let held = self.held.take();
-            if self.thumb.take().is_none() && self.editor.is_none() {
-                if let Some(h) = held.filter(|&h| self.pick(x, y) == Some(h)) {
-                    self.activate(h);
-                }
+            if self.thumb.take().is_some() || self.editor.is_some() {
+                return;
             }
+            let Some(hit) = held else { return };
+            if self.pick(x, y) != Some(hit) {
+                self.clicks = Default::default();
+                return;
+            }
+            let Hit::Control(t) = hit else {
+                return self.activate(hit);
+            };
+            let Some(p) = self
+                .placement(t)
+                .filter(|p| self.frame.controls[p.index].meta.mouse_press)
+            else {
+                return self.activate(hit);
+            };
+            let keys = self.keyboard.as_ref().map(|k| k.held()).unwrap_or_default();
+            let border = [x - p.rect.x as f32, y - p.rect.y as f32];
+            let release = keys.release([x, y], Some(border), self.clicks.count);
+            let _ = self.input.send(Action::Click(t, release));
             return;
         }
         (self.fling, self.fingers) = Default::default();
@@ -800,6 +849,14 @@ impl Model {
         });
         self.focus(hit);
         self.point_field(x, extend);
+        let target = match hit {
+            Some(Hit::Control(t)) => Some((t.node, t.generation)),
+            _ => None,
+        };
+        if self.touch.is_some() {
+            self.clicks = Default::default();
+        }
+        self.clicks.begin(target, x, y, Instant::now());
         self.start_selection(x, y);
         if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
             // Pointer focus in a compiled list has no focus ring. A duplicate
@@ -821,6 +878,7 @@ impl Model {
         if self.offsets.insert(t, offset) == Some(offset) {
             return;
         }
+        self.clicks = Default::default();
         self.held = None;
         self.pending = None;
         if !self.dirty || self.passive_scroll {
@@ -1079,7 +1137,7 @@ impl Model {
                     && self.choose_beside(k.symbol >= 0xff53) => {}
             0xff09 | 0xfe20 => return self.step(k.shift || k.symbol == 0xfe20),
             0xff0d | 0xff8d | 0x20 if k.symbol != 0x20 || self.editor.is_none() => {
-                if let Some(h) = self.focused {
+                if let Some(h) = self.focused.filter(|h| !repeat || !self.discloses(*h)) {
                     self.activate(h)
                 }
                 return;
@@ -1104,12 +1162,11 @@ impl Model {
             }
             _ => {
                 if let Some(ch) = k.text.filter(|_| !k.control) {
-                    e.replace(
-                        (0, 0),
-                        Some(ch.encode_utf8(&mut [0; 4])),
-                        Some((e.anchor, e.cursor)),
-                    );
-                    self.send_edit();
+                    let mut bytes = [0; 4];
+                    let typed = Some(&*ch.encode_utf8(&mut bytes));
+                    if e.replace((0, 0), typed, Some((e.anchor, e.cursor))) {
+                        self.send_edit();
+                    }
                 }
                 return;
             }

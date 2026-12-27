@@ -1,4 +1,5 @@
 //! Lookup by the committed test identifier, with duplicate names in mount order.
+use crate::SmallSort;
 use crate::{
     directory::Directory,
     scene_delta::{ReaderProjection, TextNode},
@@ -347,7 +348,8 @@ struct ReusedNumbers {
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct NodeNumbers {
     reused: Option<Arc<ReusedNumbers>>,
-    scroll_offsets: Option<Arc<BTreeMap<SlotId, f64>>>,
+    /// The document offset and the offset last reported to a listener.
+    scroll_offsets: Option<Arc<BTreeMap<SlotId, (f64, f64)>>>,
 }
 impl NodeNumbers {
     fn rebound(&self, slot: u32) -> Option<(SlotId, u32)> {
@@ -355,20 +357,25 @@ impl NodeNumbers {
     }
     /// The last offset accepted through the host input boundary.
     pub fn scroll_offset(&self, id: SlotId) -> f64 {
-        self.reported_scroll_offset(id).max(0.)
+        self.scroll_offsets(id).0
     }
-    /// Preserve leading rubber-band movement for scroll listeners only.
-    pub fn reported_scroll_offset(&self, id: SlotId) -> f64 {
+    /// The document offset, and the listener's last offset, which alone includes
+    /// elastic travel before the start or past the end.
+    pub fn scroll_offsets(&self, id: SlotId) -> (f64, f64) {
         self.scroll_offsets
             .as_ref()
             .and_then(|m| m.get(&id))
             .copied()
-            .unwrap_or(0.)
+            .unwrap_or_default()
+    }
+    pub fn remember_offset(&mut self, id: SlotId, offset: f64) {
+        self.remember_offsets(id, offset, offset);
     }
     /// Geometry commits before an edge action and survives its refusal.
-    pub fn remember_offset(&mut self, id: SlotId, offset: f64) {
-        if offset != 0. {
-            Arc::make_mut(self.scroll_offsets.get_or_insert_default()).insert(id, offset);
+    pub fn remember_offsets(&mut self, id: SlotId, offset: f64, reported: f64) {
+        if offset != 0. || reported != 0. {
+            Arc::make_mut(self.scroll_offsets.get_or_insert_default())
+                .insert(id, (offset, reported));
         } else if let Some(offsets) = self.scroll_offsets.as_mut().filter(|m| m.contains_key(&id)) {
             Arc::make_mut(offsets).remove(&id);
             if offsets.is_empty() {
@@ -564,7 +571,7 @@ impl NodeNumbers {
                     by_number.push((number, id));
                 }
                 self.reused = (!rebound.is_empty()).then(|| {
-                    by_number.sort_unstable_by_key(|e| e.0);
+                    by_number.small_sort_by_key(|e| e.0);
                     Arc::new(ReusedNumbers {
                         rebound: NumberIndex::from_sorted(&rebound),
                         by_number: NumberIndex::from_sorted(&by_number),
@@ -717,7 +724,7 @@ impl PublishedRows {
             }
         }
         rows.extend(self.reused.iter().map(|(k, &i)| (k, i as usize)));
-        rows.sort_unstable();
+        rows.small_sort();
         rows
     }
     /// Forget a row no longer published.

@@ -88,6 +88,9 @@ pub(super) fn run(
         scale: 1,
         whole: true,
         drain_on_close: options.drain_on_close,
+        #[cfg(feature = "event-streams")]
+        streams: options.streams,
+        settings: options.settings,
         system,
         entry: options.entry,
         #[cfg(feature = "commands")]
@@ -112,7 +115,9 @@ pub(super) fn run(
     let app_id = options.direct_id.as_deref().unwrap_or(name);
     let result = display::run(display, &mut host, app_id, options.text_input);
     let _ = host.input.send(Action::End);
-    drop(host);
+    // Release a deferred worker even if the opening frame never reached the display.
+    // Keep the frame receiver alive while the worker drains the last edits.
+    host.go.take();
     let worker = task.join().map_err(|_| "application thread panicked")?;
     result.and(worker)
 }
@@ -131,6 +136,10 @@ struct Model {
     viewport: (u32, u32),
     /// The size last asked of the worker.
     wanted: (u32, u32),
+    /// The window fills its display.
+    full: bool,
+    /// An action called `close()`.
+    closed: bool,
     scale: u32,
     dirty: bool,
     passive_scroll: bool,
@@ -161,7 +170,7 @@ struct Model {
     tool: Option<display::Tool>,
     selection: Option<Selection>,
     selecting: bool,
-    clicks: (Option<Instant>, u32, (f32, f32)),
+    clicks: crate::host::pointer::Clicks,
     page: Option<damage::Page>,
     studio: RefCell<art::Studio>,
     /// The height of the title bar this window draws above its content.
@@ -200,6 +209,8 @@ impl Model {
             waker,
             viewport: (0, 0),
             wanted: (0, 0),
+            full: false,
+            closed: false,
             scale: ONE,
             dirty: false,
             passive_scroll: false,
@@ -228,7 +239,7 @@ impl Model {
             tool: None,
             selection: None,
             selecting: false,
-            clicks: (None, 0, (0., 0.)),
+            clicks: Default::default(),
             page: None,
             studio: RefCell::default(),
             header: 0,
@@ -281,6 +292,14 @@ impl Model {
         }
         self.physical().map(|_| ())
     }
+    /// The worker starts with a size, so this comes after it.
+    fn fill(&mut self, full: bool) -> Result<(), String> {
+        if std::mem::replace(&mut self.full, full) == full {
+            return Ok(());
+        }
+        let told = self.input.send(Action::Screen(full));
+        told.map_err(|_| "app stopped".into())
+    }
     fn fit(&mut self, size: (u32, u32)) {
         if refresh_labels(self.scale, self.scale, self.viewport != size) {
             self.labels.borrow_mut().clear();
@@ -307,6 +326,10 @@ impl Model {
         #[cfg(feature = "origin")]
         if let Some(prompt) = page.refusal {
             return Err(prompt.message);
+        }
+        if page.closes {
+            self.closed = true;
+            return Ok(());
         }
         self.next = Some(page);
         Ok(())
@@ -351,9 +374,10 @@ impl Model {
     }
     fn publish_access(&mut self, passive: bool) {
         if self.first.is_none() {
-            let mut bridge = self.bridge.take().unwrap_or_else(|| {
-                access::Bridge::new(&self.name, self.waker.clone(), self.window_active)
-            });
+            let mut bridge = self
+                .bridge
+                .take()
+                .unwrap_or_else(|| access::Bridge::new(self.waker.clone(), self.window_active));
             bridge.publish(self, passive);
             self.bridge = Some(bridge);
         }

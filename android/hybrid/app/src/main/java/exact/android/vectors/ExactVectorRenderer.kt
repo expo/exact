@@ -1,6 +1,5 @@
 package exact.android
 
-import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -8,8 +7,10 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Collections
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -52,7 +53,7 @@ internal class VectorIconCache<T : Any> {
  * Session-scoped HWUI inline-`<svg>` renderer decoding baked `assets/vectors.bin`
  * (`vector/src/record.rs`) and applying live `EXVC` `Table::VectorPaint` overrides (`P12`).
  */
-class ExactVectorRenderer(private val assets: AssetManager) {
+class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) {
     private class PaintSpec(
         val kind: Int, // 0=none, 1=current, 2=color, 3=row
         val lightRgba: Int = 0,
@@ -71,6 +72,7 @@ class ExactVectorRenderer(private val assets: AssetManager) {
         val join: Paint.Join,
         val miter: Float,
         val dashEffect: DashPathEffect?,
+        val liveDashes: LiveDashes?,
     )
 
     private class RecNode(
@@ -81,7 +83,8 @@ class ExactVectorRenderer(private val assets: AssetManager) {
         var children: IntArray = EMPTY_INTS,
     )
 
-    private class DynamicRow(val site: Int, val what: Int)
+    // `node` is the shape that a bound shape property belongs to, or -1 for a colour.
+    private class DynamicRow(val site: Int, val what: Int, val node: Int)
 
     private class VectorRecord(
         val hasViewBox: Boolean,
@@ -94,6 +97,8 @@ class ExactVectorRenderer(private val assets: AssetManager) {
         val nodes: Array<RecNode>,
         val roots: IntArray,
         val rows: Array<DynamicRow>,
+        val bound: Map<Int, List<DynamicRow>>?,
+        val moving: List<LiveDashes>,
     )
 
     private class PartOverride(
@@ -101,6 +106,8 @@ class ExactVectorRenderer(private val assets: AssetManager) {
         val fillArgb: Int,
         val strokeArgb: Int,
         val currentArgb: Int,
+        val shape: BoundShapes?,
+        val dashes: BoundDashes?,
     )
 
     private class NodeVectorState(
@@ -109,11 +116,20 @@ class ExactVectorRenderer(private val assets: AssetManager) {
         val hasCurrent: Boolean,
         val currentArgb: Int,
         val overrides: HashMap<Int, PartOverride>,
+        val mount: Long,
+        val cuts: DashCuts?,
     )
 
     private var catalogueLoaded = false
     private val records = HashMap<Int, VectorRecord>(64)
     private val nodeStates = HashMap<Int, NodeVectorState>(64)
+
+    /** The drawings with a dash offset on its way to its next value. */
+    private val moving: MutableSet<Int> = if (BOUND_DASHES) HashSet() else Collections.emptySet()
+    val moves get() = moving.isNotEmpty()
+
+    /** The drawings that a whole frame replaces, until its own values have followed them. */
+    private var replaced: Map<Int, NodeVectorState>? = null
     private val icons = VectorIconCache<VectorRecord>()
     private val iconBounds = Rect()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -122,21 +138,32 @@ class ExactVectorRenderer(private val assets: AssetManager) {
     private var drawStack = IntArray(32)
 
     fun attach(scene: SceneState) {
-        scene.vectorTailHook = { buf, markDirty -> applyTail(buf, markDirty) }
-        scene.vectorClearHook = { clear() }
+        scene.vectorTailHook = { buf, markDirty ->
+            applyTail(buf, if (BOUND_DASHES) scene else null, markDirty)
+            if (BOUND_DASHES) replaced = null
+        }
+        scene.vectorClearHook = {
+            if (BOUND_DASHES) replaced = HashMap(nodeStates)
+            clear()
+        }
         scene.vectorRemoveHook = { id -> removeNode(id) }
+        if (BOUND_DASHES && MOTION_TRANSACTION) {
+            scene.landed = { for (id in moving) nodeStates[id]?.cuts?.settle(scene.still) }
+        }
     }
 
     fun clear() {
         nodeStates.clear()
+        if (BOUND_DASHES) moving.clear()
         icons.clear()
     }
 
     fun removeNode(nodeId: Int) {
         nodeStates.remove(nodeId)
+        if (BOUND_DASHES) moving.remove(nodeId)
     }
 
-    fun applyTail(buf: ByteBuffer, markDirty: (Int) -> Unit) {
+    fun applyTail(buf: ByteBuffer, scene: SceneState? = null, markDirty: (Int) -> Unit) {
         if (buf.remaining() < 4) return
         val startPos = buf.position()
         val magic = buf.int
@@ -175,7 +202,9 @@ class ExactVectorRenderer(private val assets: AssetManager) {
                 val fillArgb = buf.int
                 val strokeArgb = buf.int
                 val curArgb = buf.int
-                overrides[relSite] = PartOverride(pflags, fillArgb, strokeArgb, curArgb)
+                val shape = if (BOUND_SHAPES && (pflags and 8) != 0) readBoundShapes(buf) else null
+                val dashes = if (BOUND_DASHES && (pflags and 16) != 0) readBoundDashes(buf) else null
+                overrides[relSite] = PartOverride(pflags, fillArgb, strokeArgb, curArgb, shape, dashes)
             }
             parsed.add(
                 nodeId to NodeVectorState(
@@ -184,10 +213,16 @@ class ExactVectorRenderer(private val assets: AssetManager) {
                     hasCurrent = (flags and 2) != 0,
                     currentArgb = currentArgb,
                     overrides = overrides,
+                    mount = if (BOUND_DASHES) mountOf(scene, nodeId) else 0,
+                    cuts = if (BOUND_DASHES) dashCuts() else null,
                 ),
             )
         }
 
+        if (BOUND_DASHES) {
+            for ((id, state) in parsed) if (followDashes(id, state)) moving.add(id) else moving.remove(id)
+            moving.removeAll(removed.asList())
+        }
         if (whole) nodeStates.clear()
         for (id in removed) {
             if (nodeStates.remove(id) != null) markDirty(id)
@@ -196,6 +231,27 @@ class ExactVectorRenderer(private val assets: AssetManager) {
             nodeStates[id] = state
             markDirty(id)
         }
+    }
+
+    private fun followDashes(id: Int, next: NodeVectorState): Boolean {
+        val last = (nodeStates[id] ?: replaced?.get(id))?.takeIf { it.site == next.site && it.mount == next.mount } ?: return false
+        ensureCatalogue()
+        val moving = records[next.site]?.moving ?: return false
+        return next.cuts!!.follow(last.cuts!!, SystemClock.uptimeMillis(), moving, { last.overrides[it]?.dashes }, { next.overrides[it]?.dashes })
+    }
+
+    /** Which element has an id, which a new one can take over. It has no transition from the old one's value. */
+    private fun mountOf(scene: SceneState?, id: Int): Long =
+        if (scene == null) 0 else (scene.generation.toLong() shl 32) or (scene.nodes[id]?.generation ?: 0).toLong()
+
+    /** Moves the dashes that a transition moves, and returns whether one is still on its way. */
+    fun step(scene: SceneState, now: Long, animated: Boolean): Boolean {
+        if (!BOUND_DASHES || moving.isEmpty()) return false
+        moving.removeAll { id ->
+            scene.markEnclosingRowDirty(id)
+            nodeStates[id]?.cuts?.advance(now, animated) != true
+        }
+        return moving.isNotEmpty()
     }
 
     fun currentColorOf(nodeId: Int, fallbackInk: Int, lightInk: Int, darkInk: Int): Int {
@@ -248,10 +304,10 @@ class ExactVectorRenderer(private val assets: AssetManager) {
 
         // A viewBox fixes scale independently of density. A single live paint fits in the key
         // without retaining or copying the scratch array.
-        if (canvas.isHardwareAccelerated && record.hasViewBox && rowCount <= 1) {
+        if (canvas.isHardwareAccelerated && record.hasViewBox && rowCount <= 1 && !(BOUND_SHAPES && record.bound != null)) {
             val part = if (rowCount == 0) 0 else rowColors[0]
             val icon = icons.raster(record, wPx, hPx, dark, rootCurrent, part) {
-                paintRecord(it, record, wPx, hPx, density, dark, rootCurrent, rowColors)
+                paintRecord(it, record, state, wPx, hPx, density, dark, rootCurrent, rowColors)
             }
             if (icon != null) {
                 iconBounds.set(0, 0, icon.width, icon.height)
@@ -259,12 +315,13 @@ class ExactVectorRenderer(private val assets: AssetManager) {
                 return
             }
         }
-        paintRecord(canvas, record, wPx, hPx, density, dark, rootCurrent, rowColors)
+        paintRecord(canvas, record, state, wPx, hPx, density, dark, rootCurrent, rowColors)
     }
 
     private fun paintRecord(
         canvas: Canvas,
         record: VectorRecord,
+        state: NodeVectorState,
         wPx: Float,
         hPx: Float,
         density: Float,
@@ -301,7 +358,7 @@ class ExactVectorRenderer(private val assets: AssetManager) {
         } else {
             canvas.scale(density, density)
         }
-        drawRecordNodes(canvas, record, dark, rootCurrent, rowColors)
+        drawRecordNodes(canvas, record, state, dark, rootCurrent, rowColors)
         canvas.restoreToCount(save)
     }
 
@@ -316,6 +373,7 @@ class ExactVectorRenderer(private val assets: AssetManager) {
     private fun drawRecordNodes(
         canvas: Canvas,
         record: VectorRecord,
+        state: NodeVectorState,
         dark: Boolean,
         rootCurrent: Int,
         rowColors: IntArray,
@@ -345,23 +403,42 @@ class ExactVectorRenderer(private val assets: AssetManager) {
                 canvas.concat(node.transform)
             }
             if (shape != null) {
+                var path = shape.path
+                var width = shape.width
+                var strokeOpacity = shape.strokeOpacity
+                var part: PartOverride? = null
+                if (BOUND_SHAPES) {
+                    for (row in record.bound?.get(entry).orEmpty()) {
+                        part = state.overrides[row.site]
+                        val live = part?.shape
+                        when (row.what) {
+                            ROW_PATH, ROW_RADIUS ->
+                                path = live.outline(path, row.what == ROW_RADIUS) { decodeRecord(it).nodes[0].shape!!.path }
+                            ROW_STROKE_WIDTH -> width = live.width()
+                            ROW_STROKE_OPACITY -> strokeOpacity = live.opacity()
+                        }
+                    }
+                }
                 if (shape.fill.kind != PAINT_NONE) {
                     val argb = resolvePaint(shape.fill, shape.fillOpacity * mulOpacity, dark, rootCurrent, rowColors)
                     if ((argb ushr 24) != 0) {
                         fillPaint.color = argb
-                        canvas.drawPath(shape.path, fillPaint)
+                        canvas.drawPath(path, fillPaint)
                     }
                 }
-                if (shape.stroke.kind != PAINT_NONE && shape.width.isFinite() && shape.width > 0f) {
-                    val argb = resolvePaint(shape.stroke, shape.strokeOpacity * mulOpacity, dark, rootCurrent, rowColors)
+                if (shape.stroke.kind != PAINT_NONE && width.isFinite() && width > 0f) {
+                    val argb = resolvePaint(shape.stroke, strokeOpacity * mulOpacity, dark, rootCurrent, rowColors)
                     if ((argb ushr 24) != 0) {
                         strokePaint.color = argb
-                        strokePaint.strokeWidth = shape.width
+                        strokePaint.strokeWidth = width
                         strokePaint.strokeCap = shape.cap
                         strokePaint.strokeJoin = shape.join
                         strokePaint.strokeMiter = shape.miter
                         strokePaint.pathEffect = shape.dashEffect
-                        canvas.drawPath(shape.path, strokePaint)
+                        val live = shape.liveDashes
+                        if (!BOUND_DASHES || live == null || state.cuts!!.dash(strokePaint, live, path, part?.dashes)) {
+                            canvas.drawPath(path, strokePaint)
+                        }
                     }
                 }
                 if (saved >= 0) canvas.restoreToCount(saved)
@@ -394,7 +471,7 @@ class ExactVectorRenderer(private val assets: AssetManager) {
     private fun ensureCatalogue() {
         if (catalogueLoaded) return
         val bytes = try {
-            assets.open("vectors.bin").use { it.readBytes() }
+            files.open("vectors.bin").use { it.readBytes() }
         } catch (e: Throwable) {
             throw IllegalStateException("failed to open assets/vectors.bin", e)
         }
@@ -526,6 +603,7 @@ class ExactVectorRenderer(private val assets: AssetManager) {
                 var join = Paint.Join.MITER
                 var miter = 4f
                 var dashEffect: DashPathEffect? = null
+                var liveDashes: LiveDashes? = null
                 if ((bits and 8) != 0) {
                     stroke = readPaint(r, rowCount)
                     check(r.remaining() >= 10) { "truncated vectors.bin stroke" }
@@ -551,6 +629,7 @@ class ExactVectorRenderer(private val assets: AssetManager) {
                         check(r.remaining() >= dashCount * 4 + 4) { "truncated vectors.bin dashes" }
                         val dashes = FloatArray(dashCount) { readFiniteFloat(r, "dash length") }
                         val dashOffset = readFiniteFloat(r, "dash offset")
+                        if (BOUND_DASHES && (bits and 128) != 0) liveDashes = liveDashes(dashes, dashOffset)
                         var dashSum = 0.0
                         var dashesValid = dashes.size >= 2 && (dashes.size and 1) == 0
                         for (d in dashes) {
@@ -581,6 +660,7 @@ class ExactVectorRenderer(private val assets: AssetManager) {
                     join = join,
                     miter = miter,
                     dashEffect = dashEffect,
+                    liveDashes = liveDashes,
                 )
             } else {
                 null
@@ -597,9 +677,22 @@ class ExactVectorRenderer(private val assets: AssetManager) {
         val rows = Array(rowCount) {
             val site = r.int
             val what = r.get().toInt() and 0xFF
-            check(what <= 2) { "unknown vectors.bin dynamic row kind: $what" }
-            DynamicRow(site, what)
+            val last = if (BOUND_DASHES) ROW_DASHES else if (BOUND_SHAPES) ROW_STROKE_OPACITY else ROW_CURRENT
+            check(what <= last) { "unknown vectors.bin dynamic row kind: $what" }
+            var node = -1
+            if (BOUND_SHAPES && what >= ROW_PATH) {
+                check(r.remaining() >= 2) { "truncated vectors.bin dynamic row target" }
+                node = r.short.toInt() and 0xFFFF
+                check(node < nodeCount && isShape[node]) { "invalid vectors.bin dynamic row target: $node" }
+            }
+            if (BOUND_DASHES && what >= ROW_DASH_OFFSET) {
+                checkNotNull(nodes[node].shape!!.liveDashes) { "vectors.bin binds missing dashes: $node" }
+                    .bind(offset = what == ROW_DASH_OFFSET, site)
+            }
+            DynamicRow(site, what, node)
         }
+        if (BOUND_DASHES && (flags and 64) != 0) readDashTimings(r) { nodes.getOrNull(it)?.shape?.liveDashes }
+        if (BOUND_DASHES && (flags and 128) != 0) readPathLengths(r) { nodes.getOrNull(it)?.shape?.liveDashes }
         return VectorRecord(
             hasViewBox = hasViewBox,
             vbX = vbX,
@@ -611,6 +704,8 @@ class ExactVectorRenderer(private val assets: AssetManager) {
             nodes = nodes,
             roots = IntArray(rootList.size) { rootList[it] },
             rows = rows,
+            bound = if (BOUND_SHAPES) rows.filter { it.node >= 0 }.groupBy { it.node }.ifEmpty { null } else null,
+            moving = if (BOUND_DASHES) movingDashes(nodes.mapNotNull { it.shape?.liveDashes }) else emptyList(),
         )
     }
 
@@ -728,6 +823,13 @@ class ExactVectorRenderer(private val assets: AssetManager) {
     private companion object {
         const val KAPPA = 0.5522848f
         const val MIN_DASH_PERIOD = 1e-3
+        const val ROW_CURRENT = 2
+        const val ROW_PATH = 3
+        const val ROW_RADIUS = 4
+        const val ROW_STROKE_WIDTH = 5
+        const val ROW_STROKE_OPACITY = 6
+        const val ROW_DASH_OFFSET = 7
+        const val ROW_DASHES = 8
         const val PAINT_NONE = 0
         const val PAINT_CURRENT = 1
         const val PAINT_COLOR = 2

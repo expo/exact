@@ -1,4 +1,5 @@
 use exact_layout::*;
+use std::rc::Rc;
 fn u(v: i32) -> LayoutUnit {
     LayoutUnit::from_raw(v)
 }
@@ -43,14 +44,14 @@ macro_rules! exercise {
 }
 #[test]
 fn all_constraint_fields_survive_interning() {
-    let interner = std::cell::RefCell::new(SpaceInterner::default());
+    let arena = FragmentArena::default();
     let deps = SubtreeDeps {
         percentage: [1; 2],
         available_block: 1,
         clearance: 1,
         ..Default::default()
     };
-    exercise!(ConstraintSpace, |v| interner.borrow_mut().intern(&v, &deps), {
+    exercise!(ConstraintSpace, |v| arena.intern_space(&v, &deps), {
         available: [Available::MinContent;2] => [Available::Definite(u(2));2],
         fixed: [Some((u(2), Definite(true)));2] => [Some((u(2), Definite(false)));2],
         percent_basis: [Some(u(3));2] => [None, Some(u(3))],
@@ -67,9 +68,9 @@ fn all_constraint_fields_survive_interning() {
         margin_strut: MarginStrut{negative: u(-1), positive: u(2)} => MarginStrut{negative: u(-2), positive: u(2)},
         bfc_offset: Some(point(-4)) => Some(point(-5)),
         clearance_floor: Some(u(6)) => Some(u(7)),
-        exclusions: Some(ExclusionSpaceId(1)) => Some(ExclusionSpaceId(2)),
+        exclusions: Some(exclusion(&arena, 1)) => Some(exclusion(&arena, 2)),
         fragmentainer: Some(Fragmentainer{available_block: u(7), break_rules: BreakRules(1)}) => Some(Fragmentainer{available_block: u(7), break_rules: BreakRules(2)}),
-        incoming_break: Some(BreakTokenId(1)) => Some(BreakTokenId(2)),
+        incoming_break: Some(arena.intern_break(vec![1])) => Some(arena.intern_break(vec![2])),
         writing: Writing{mode: WritingMode::VerticalLr, direction: Direction::Rtl} => Writing{mode: WritingMode::VerticalRl, direction: Direction::Rtl},
         env: EnvRevision(1) => EnvRevision(2)
     });
@@ -160,12 +161,12 @@ fn all_fragment_fields_survive_canonical_serialization() {
     exercise!(Fragment, |f|canonicalize_fragment_tree(&arena, arena.insert(f)).to_bytes(), {
         node: key(2) => key(3),
         index: 1 => 2,
-        key: (SpaceId(0), Epoch(1)) => (SpaceId(0), Epoch(2)),
+        key: (SpaceId::default(), Epoch(1)) => (SpaceId::default(), Epoch(2)),
         size: size(1) => size(2),
         children: placed(3) => placed(4),
         lines: Some(lines[0]) => Some(lines[1]),
         overflow: rect(1) => rect(2),
-        scroll: Some(Box::new(ScrollGeometry { port: rect(1), overflow: rect(2) })) => Some(Box::new(ScrollGeometry { port: rect(2), overflow: rect(3) })),
+        scroll: Some(Rc::new(ScrollGeometry { port: rect(1), overflow: rect(2) })) => Some(Rc::new(ScrollGeometry { port: rect(2), overflow: rect(3) })),
         baselines: Baselines{first: Some(u(1)), last: None} => Baselines{first: None, last: Some(u(1))},
         padding: sides(1) => sides(2),
         border: sides(1) => sides(2),
@@ -176,7 +177,7 @@ fn all_fragment_fields_survive_canonical_serialization() {
         break_token: Some(breaks[0]) => Some(breaks[1]),
         out_of_flow: vec![OutOfFlow{node: key(5), static_position: point(1), ..Default::default()}].into() => vec![OutOfFlow{node: key(5), static_position: point(2), static_writing: Writing { direction: Direction::Rtl, ..Default::default() }, static_rect: Some(StaticPositionRect {size: size(3), align: [StaticAlignment::Near, StaticAlignment::Center]}), containing_block: Some(PositioningContainer { padding_box: rect(4), writing: Writing::default(), scrolls: Some([false, true]) })}].into(),
         proof: HeightProof::Measured => HeightProof::Definite,
-        provisional: Some(EstimateRevision(1)) => Some(EstimateRevision(2))
+        provisional: Some(EstimateRevision::new(1)) => Some(EstimateRevision::new(2))
     });
 }
 #[test]

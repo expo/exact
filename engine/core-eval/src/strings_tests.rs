@@ -142,3 +142,96 @@ fn order_is_code_unit_order() {
     assert_eq!(order("", "a"), Ordering::Less);
     assert_eq!(order("é", "é"), Ordering::Equal);
 }
+
+#[test]
+fn scalar_limit_preserves_spelling_and_utf16_operations() {
+    let edge = format!("{}𠮷", "a".repeat(499));
+    let source = format!(
+        r#"
+fn fits(text: string) -> bool = Array.from(text).length <= 500
+assert Array.from("").length === 0
+assert Array.from("𠮷").length === 1
+assert Array.from("か\u3099").length === 2
+assert Array.from("が").length === 1
+assert fits("{edge}") === true
+assert fits("{edge}x") === false
+assert "{edge}".length === 501
+assert "𠮷".split("").length === 2
+component App:
+  view:
+    text "ok"
+"#
+    );
+    assert!(contract::compile(&source).unwrap().scalar_counts.is_empty());
+}
+
+#[test]
+fn only_an_unshadowed_array_from_string_length_counts_scalars() {
+    for expr in [
+        "Array.from(s)",
+        "Array.from(s).join(\"\")",
+        "Array.from().length",
+        "Array.from(s, x => x).length",
+        "Array.from([s]).length",
+        "Array.from(1).length",
+        "Array.from(s).length()",
+        "s.from(s).length",
+    ] {
+        let source =
+            format!("component App:\n  state s = \"abc\"\n  view:\n    text ({expr}).toString()\n");
+        assert!(contract::compile(&source).is_err(), "{expr}");
+    }
+    let shadowed = r#"component App:
+  state Array = "abc"
+  view:
+    text Array.from(Array).length.toString()
+"#;
+    let param = "fn size(Array: string) -> number = Array.from(Array).length\n";
+    assert!(contract::compile(&format!(
+        "{param}component App:\n  view:\n    text size(\"abc\").toString()\n"
+    ))
+    .is_err());
+    assert!(contract::compile(shadowed).is_err());
+    contract::compile(&shadowed.replace("Array.from(Array)", "Array")).unwrap();
+}
+
+/// A code unit or a scalar cut from the first eight texts would split a character.
+#[test]
+fn first_graphemes_keeps_characters_whole_and_their_spelling() {
+    let mut source = String::new();
+    for (text, count, want) in [
+        ("がく", 1.0, "が"),
+        ("か\u{3099}く", 1.0, "か\u{3099}"),
+        ("👩‍💻A", 1.0, "👩‍💻"),
+        ("🇯🇵🇫🇷", 1.0, "🇯🇵"),
+        ("👨‍👩‍👧‍👦!", 1.0, "👨‍👩‍👧‍👦"),
+        (
+            "\u{1112}\u{1161}\u{11ab}글",
+            1.0,
+            "\u{1112}\u{1161}\u{11ab}",
+        ),
+        ("\r\na", 1.0, "\r\n"),
+        ("क्षि!", 1.0, "क्षि"),
+        ("", 1.0, ""),
+        ("abc", 0.0, ""),
+        ("abc", -1.0, ""),
+        ("abc", 2.0, "ab"),
+        ("abc", 9.0, "abc"),
+    ] {
+        assert_eq!(exact_stdlib::text::first_graphemes(text, count), want);
+        let [text, want] = [text, want].map(|s| s.replace('\r', "\\u000d").replace('\n', "\\n"));
+        source.push_str(&format!(
+            "assert firstGraphemes(\"{text}\", {count}) === \"{want}\"\n"
+        ));
+    }
+    source.push_str("component App:\n  view:\n    text \"ok\"\n");
+    contract::compile(&source).unwrap();
+    for (count, want) in [
+        (1.9, "a"),
+        (-0.5, ""),
+        (f64::NAN, ""),
+        (f64::INFINITY, "abc"),
+    ] {
+        assert_eq!(exact_stdlib::text::first_graphemes("abc", count), want);
+    }
+}

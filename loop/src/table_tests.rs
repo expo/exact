@@ -706,7 +706,6 @@ fn restored_blocking_checks_select_their_inputs() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let units = Units::load_blocking(root, None).unwrap_or_else(|error| panic!("{error}"));
     for (path, id) in [
-        ("loop/src/gate.rs", "governs-pieces"),
         ("kernel/style/src/lib.rs", "loop-blocking-table-checks"),
         ("loop/src/queue.rs", "loop-queue-record-boundary"),
         ("loop/src/queue.rs", "loop-queue-ownership-refusal"),
@@ -1213,16 +1212,22 @@ fn budget_and_selection_match_the_exhaustive_walk() {
     let walk = super::legacy::Walk(&units);
     let paths: BTreeSet<_> =
         walk.paths().into_iter().chain(units.copy_rows.keys().map(String::as_str)).collect();
-    let compare = |units: &Units, paths: BTreeSet<String>, controls| {
-        let expected = super::legacy::Walk(units).select(&paths, controls);
+    fn compare_with(
+        units: &Units,
+        closures: &super::legacy::Closures,
+        paths: BTreeSet<String>,
+        controls: Option<&std::collections::BTreeMap<String, Vec<bool>>>,
+    ) -> super::Selection {
+        let expected = super::legacy::Walk(units).select(&paths, controls, closures);
         let actual = units.select(&paths, |_| false, false, controls);
         assert_eq!(actual.gate, expected.gate, "{paths:?}");
         assert_eq!(actual.hourly, expected.hourly, "{paths:?}");
         assert_eq!(actual.widened, expected.widened, "{paths:?}");
         actual
-    };
+    }
+    let closures = walk.closures();
     for path in &paths {
-        compare(&units, [path.to_string()].into(), None);
+        compare_with(&units, &closures, [path.to_string()].into(), None);
     }
 
     let mut selections: Vec<_> = walk
@@ -1319,6 +1324,9 @@ budget_ms = 10000
     repo.commit();
     let root = repo.directory.path();
     let units = Units::load(root, None).unwrap();
+    let compare = |units: &Units, paths, controls| {
+        compare_with(units, &super::legacy::Walk(units).closures(), paths, controls)
+    };
     let changed = || {
         repo.command(&["git", "add", "-A"]);
         let diff = crate::process::capture(

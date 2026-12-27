@@ -331,13 +331,18 @@ fn position_area_places_a_popover_in_the_admitted_subset_only() {
         "top right",
         "bottom left",
         "bottom right",
+        "block-start",
+        "block-end span-inline-end",
+        "block-start span-inline-start",
+        "inline-start",
+        "inline-end",
     ] {
         contract::compile(&popover(value)).unwrap_or_else(|e| panic!("{value}: {e}"));
     }
     for value in [
         "span-bottom right",
         "span-all top",
-        "block-start",
+        "span-inline-start",
         "nonsense",
     ] {
         let error = contract::compile(&popover(value)).unwrap_err().to_string();
@@ -784,6 +789,8 @@ fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() 
     flip = !flip
   view:
     view direction=(flip ? "rtl" : "ltr") width=160:
+      column margin-inline="1px 7px" padding-inline-start=3 padding-inline-end=5:
+        view testId="padded" height=8
       view testId="outer" position="relative" height=50:
         view testId="badge"
           position="absolute"
@@ -826,6 +833,11 @@ fn logical_insets_follow_the_positioned_nodes_inherited_direction_after_mount() 
                 .unwrap()
                 .frame
         };
+        let padded = frame("padded");
+        assert_eq!(
+            (padded.x, padded.width),
+            (if flipped { 12.0 } else { 4.0 }, 144.0)
+        );
         let (outer, inner, badge, other) = (
             frame("outer"),
             frame("inner"),
@@ -861,7 +873,7 @@ fn logical_insets_can_share_an_element_with_disjoint_physical_edges() {
     let vertical =
         contract::compile(&src("inset-inline-start=4 writing-mode=\"vertical-rl\"")).unwrap_err();
     assert!(
-        vertical.message.contains("horizontal writing only"),
+        vertical.message.contains("boxes flow horizontally"),
         "{vertical}"
     );
     for (logical, physical) in [
@@ -1395,5 +1407,71 @@ fn contract_fmt_resolves_imported_styles_in_both_modes() {
         let output = run(&standalone, canonical);
         assert!(!output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("[syntax-unknown-style]"));
+    }
+}
+
+#[test]
+fn position_fixed_lowers_and_sets_kernel_style() {
+    use super::styles::{boot, style_of};
+    let r = boot("component App\n  view\n    box position=\"fixed\" top=0 left=0 right=0 height=48 testId=\"bar\"\n");
+    assert_eq!(
+        style_of(&r, "bar").position_type,
+        exact_kernel_style::PositionType::Fixed
+    );
+}
+
+#[test]
+fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
+    let source = r#"component App:
+  view:
+    column:
+      row anchor-name="--field":
+        button "Open" popovertarget="calendar"
+      column id="calendar" popover="auto" position-anchor="--field":
+        text "Calendar"
+"#;
+    let check = |source: &str, host: &str| {
+        contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            source,
+            Some(host),
+        )
+    };
+    for host in ["web", "ios", "macos", "linux", "android"] {
+        assert!(check(source, host).ok, "{host}");
+    }
+    for (from, to, remedy) in [
+        ("--field", "field", "dashed name"),
+        ("--field", "--other", "anchor-name"),
+        ("popover=\"auto\"", "", "popover"),
+    ] {
+        let report = check(&source.replacen(from, to, 1), "web");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains(remedy)),
+            "{from}"
+        );
+    }
+    let refuses = |source: &str, host: &str, why: &str| {
+        let report = check(source, host);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains(why)),
+            "{host}: {source}"
+        );
+    };
+    refuses(source, "windows", "anchor-name");
+    let popover = "popover=\"auto\"";
+    for (more, why) in [
+        ("position-area=(up ? \"top\" : \"bottom\")", "one literal"),
+        ("role=\"alertdialog\"", "system alert"),
+    ] {
+        let source = source.replacen("  view:", "  state up = true\n  view:", 1);
+        let source = source.replacen(popover, &format!("{popover} {more}"), 1);
+        refuses(&source, "android", why);
     }
 }

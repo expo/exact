@@ -109,14 +109,29 @@ internal class Tier2Host {
         }
     }
 
-    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean {
-        val wire = nodeWires[node.id] ?: return false
-        if (wire.isEmpty()) return false
-        val doc = nodeDocs[node.id] ?: ExglWire.decodeWire(wire)?.also {
-            nodeDocs[node.id] = it
-        } ?: return false
-        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode)
+    /** Whether a shaped line of [node] leaves its content box, or null when the engine shaped none. */
+    fun overflows(node: SceneNode, density: Float): Boolean? {
+        val lines = document(node.id)?.lines ?: return null
+        val slack = LINE_ROUNDING_PX / density
+        val edges = node.fieldHints
+        val left = (edges?.left ?: 0f) - slack
+        val right = node.width - (edges?.right ?: 0f) + slack
+        return lines.any { it.originX < left || it.originX + it.used > right }
     }
+
+    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean, view: ExactCanvasView): Boolean {
+        val doc = document(node.id) ?: return false
+        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode, view)
+    }
+
+    private fun document(id: Int): ExglWire.DecodedDocument? {
+        nodeDocs[id]?.let { return it }
+        val wire = nodeWires[id]
+        return if (wire.isNullOrEmpty()) null else ExglWire.decodeWire(wire)?.also { nodeDocs[id] = it }
+    }
+
+    /** The glyphs that [draw] shows for this text. */
+    fun shownDocument(id: Int): ExglWire.DecodedDocument? = document(id)?.takeIf { renderer.draws(it, glyphFaces) }
 
     fun seedConfig(fontScale: Float, localeTags: String) {
         lastFontScale = fontScale
@@ -159,9 +174,7 @@ internal class Tier2Host {
     }
 
     fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? {
-        val doc = nodeDocs[id] ?: nodeWires[id]?.let { wire ->
-            ExglWire.decodeWire(wire)?.also { nodeDocs[id] = it }
-        } ?: return null
+        val doc = document(id) ?: return null
         return { start, end -> GlyphTextRenderer.selectionRects(doc, start, end) }
     }
 }

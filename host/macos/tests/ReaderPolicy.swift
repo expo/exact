@@ -15,14 +15,16 @@ struct ReaderPolicy {
     }
     let blank = URL(string: "about:blank")!
     let external = URL(string: "https://example.invalid")!
-    let gate = ExactWebViewNavigationGate(localPolicy: { true }, height: { _ in })
-    let network = await gate.decision(external, .other, mainFrame: true)
-    let link = await gate.decision(blank, .linkActivated, mainFrame: true)
-    let nested = await gate.decision(blank, .other, mainFrame: false)
-    precondition(network == .cancel && link == .cancel && nested == .cancel)
-    let once = await gate.decision(blank, .other, mainFrame: true)
-    let twice = await gate.decision(blank, .other, mainFrame: true)
-    precondition(once == .allow && twice == .cancel)
+    for document in [blank, URL(string: "exact:document")!] {
+      let gate = ExactWebViewNavigationGate(localPolicy: { true }, height: { _ in })
+      let network = await gate.decision(external, .other, mainFrame: true)
+      let link = await gate.decision(document, .linkActivated, mainFrame: true)
+      let nested = await gate.decision(document, .other, mainFrame: false)
+      precondition(network == .cancel && link == .cancel && nested == .cancel)
+      let once = await gate.decision(document, .other, mainFrame: true)
+      let twice = await gate.decision(document, .other, mainFrame: true)
+      precondition(once == .allow && twice == .cancel)
+    }
     let stale = ExactWebViewNavigationGate(localPolicy: { false }, height: { _ in })
     let denied = await stale.decision(blank, .other, mainFrame: true)
     precondition(denied == .cancel)
@@ -38,6 +40,18 @@ struct ReaderPolicy {
     precondition(late == .cancel)
     let missing = await detached.decision(blank, .other, mainFrame: true)
     precondition(missing == .cancel)
+    let reader = ExactWebViewReader(frame: .zero)
+    await withCheckedContinuation { done in
+      reader.present(
+        session: 1, node: 1, generation: 1, document: 1, source: "data:text/html,Chapter",
+        width: 300,
+        policy: {
+          done.resume()
+          return false
+        }, resized: { _, _ in true }, csp: "", rules: "")
+      reader.openFind()
+    }
+    precondition(!reader.isLoading && reader.content == nil)
     await readerLinks()
   }
 

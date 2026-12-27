@@ -125,7 +125,12 @@ impl Service {
     /// Keep the notice of an unfinished write in `record`.
     pub fn over(record: Box<dyn Record>, plan: &Plan) -> Result<Self, String> {
         let mut sources = HashMap::new();
+        // A stream carries the messages of its WebSocket.
+        let streamed = |origin: &str, method| method == "socket" || origin.starts_with("ws");
         for fetch in &plan.fetches {
+            if streamed(plan.str(fetch.origin), plan.str(fetch.method)) {
+                continue;
+            }
             let name = plan.str(plan.sources[fetch.source.0 as usize].name);
             let origin = http_origin(plan.str(fetch.url)).ok_or("missing submission origin")?;
             sources.insert(
@@ -322,12 +327,11 @@ impl Sends {
             uncertain: false,
         };
         let ticket = work.capability.ticket();
-        // No pool reuse on the write path. A new connection makes one attempt.
         let result = thread::Builder::new()
             .name("exact-submit".into())
             .spawn(move || {
                 attempt.uncertain = true;
-                let result = reads::send(&reads::agent(), &work.method, &work.url, &work.body);
+                let result = reads::send(&work, answer.limit);
                 attempt.uncertain = match &result {
                     Ok(Reply::Response { status, .. }) => {
                         !matches!(status, 200..=299 | 400..=407 | 409..=499)
@@ -369,11 +373,7 @@ impl Drop for Sends {
 
 impl Http for Sends {
     #[cfg(all(target_os = "linux", feature = "sends"))]
-    fn image(
-        &self,
-        url: String,
-        answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         self.service.reads.image(url, answer)
     }
 

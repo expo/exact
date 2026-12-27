@@ -193,11 +193,7 @@ impl<'a> Entry<'a> {
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
 pub(crate) fn directory(bytes: &[u8]) -> Option<Directory> {
-    directory_in_range(bytes, 3, 6)
-}
-
-pub(crate) fn directory_in_range(bytes: &[u8], min: usize, max: usize) -> Option<Directory> {
-    zip_directory(Cursor::new(bytes)).filter(|dir| (min..=max).contains(&dir.count))
+    zip_directory(Cursor::new(bytes)).filter(|dir| (3..=6).contains(&dir.count))
 }
 
 pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {
@@ -318,9 +314,8 @@ fn entry<'a>(bytes: &'a [u8], central: &'a [u8], aar: bool) -> Option<(Entry<'a>
     ))
 }
 
-pub(crate) fn aar_manifest(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn library_entries(bytes: &[u8]) -> Result<std::collections::HashMap<&str, Entry<'_>>> {
     let invalid = "File is not a zip file. Supply a valid JAR or AAR.";
-    let missing = "expected unique Android library entries and manifest. Supply a valid AAR with AndroidManifest.xml.";
     // Unlike the SDK's APKs, library ZIPs can carry a comment and data descriptors.
     let end = bytes
         .windows(22)
@@ -331,15 +326,10 @@ pub(crate) fn aar_manifest(bytes: &[u8]) -> Result<Vec<u8>> {
         .entries(bytes, None, invalid)
         .map(|item| item.map(|e| (e.name, e)))
         .collect::<Result<std::collections::HashMap<_, _>>>()?;
-    let entry = entries
-        .get("AndroidManifest.xml")
-        .filter(|_| entries.len() == dir.count)
-        .ok_or(missing)?;
-    let mut data = Vec::new();
-    entry
-        .extract(&mut data)
-        .map_err(|e| format!("{e} Supply a valid AAR."))?;
-    Ok(data)
+    if entries.len() != dir.count {
+        bail!("expected unique Android library entries. Supply a valid JAR or AAR.");
+    }
+    Ok(entries)
 }
 
 /// Return the checked program header table for callers that also need ELF notes.

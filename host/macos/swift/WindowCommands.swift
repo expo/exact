@@ -22,7 +22,25 @@
   case 74, 75:
     applyMacPageZoom(host, kind, arg)
   case 8:
-    if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+    guard window.styleMask.contains(.fullScreen) != (arg == 1) else { return }
+    let fits =
+      window.styleMask.contains(.resizable)
+      && !window.collectionBehavior.contains(.fullScreenNone)
+    if arg == 1, !fits || !window.isVisible || window.isMiniaturized {
+      fputs("exact-macos: this window cannot enter full screen now\n", stderr)
+      return
+    }
+    window.toggleFullScreen(nil)
+  case 99:
+    // The app ends with its last window, so the windows of the same action open first.
+    drainAppWindowIntents(host)
+    // performClose does nothing under a sheet, which a dialog and a modal page can be, so ask the
+    // delegate as the close button does. An edited document alone needs AppKit's own review.
+    if window.windowController != nil, window.attachedSheet == nil || window.isDocumentEdited {
+      window.performClose(nil)
+    } else if window.delegate?.windowShouldClose?(window) != false {
+      window.close()
+    }
   default:
     break
   }

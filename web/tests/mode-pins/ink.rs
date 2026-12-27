@@ -5,14 +5,18 @@ const THREE_MODES: &str = "forma ink\n\naxes\n  density = compact | roomy | wide
 #[test]
 #[ignore = "browser publication matrix"]
 fn window_ink_publications() {
-    use exact_engine_api::{Event, Verdict};
     let out = std::path::PathBuf::from(std::env::var_os("EXACT_MODE_PINS_OUT").unwrap());
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     let mut expected = serde_json::Map::new();
-    for (kind, extra) in [
-        ("spacing", ""),
-        ("contrast", "    when density=roomy tone=strong: #334455\n"),
+    // The engine has no window modes, so the phases are the design's colours.
+    for (kind, extra, reader) in [
+        ("spacing", "", "#aabbcc"),
+        (
+            "contrast",
+            "    when density=roomy tone=strong: #334455\n",
+            "#334455",
+        ),
     ] {
         for (start, tone, shown) in [
             ("mounted", "soft | strong", true),
@@ -40,30 +44,13 @@ fn window_ink_publications() {
                 "forma window-ink\n\naxes\n  density = compact | roomy\n  tone = {tone}\n\ntheme\n  space = 4px\n    when density=roomy: 8px\n  ink = #112233 scheme=fixed\n    when tone=strong: #aabbcc\n{extra}"
             );
             std::fs::write(app.join("app.forma"), design).unwrap();
-            let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
-            engine.open("/").unwrap();
-            let read = |engine: &mut Interim| {
-                [
-                    resolved_ink(engine, "owner"),
-                    resolved_ink(engine, "reader"),
-                ]
+            let soft = [Some("#112233"), shown.then_some("#112233")];
+            let strong = |shown: bool| [Some("#aabbcc"), shown.then_some(reader)];
+            let phases = if start == "rebuilt" {
+                vec![strong(true)]
+            } else {
+                vec![soft, strong(shown), strong(true)]
             };
-            let mut phases = vec![read(&mut engine)];
-            if start != "rebuilt" {
-                for target in ["change", "mount"] {
-                    let Answered::Node(Some(node)) = engine
-                        .sync(Question::Find {
-                            test_id: target.into(),
-                        })
-                        .unwrap()
-                    else {
-                        panic!("missing {target}");
-                    };
-                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-                    assert_eq!(engine.run(), Verdict::Accepted);
-                    phases.push(read(&mut engine));
-                }
-            }
             expected.insert(format!("{kind}-{start}"), serde_json::json!(phases));
             for dev in [false, true] {
                 build(
@@ -90,7 +77,7 @@ fn inherited_keyword_publications() {
     let app = temp.path().join("app");
     for on in [false, true] {
         let mut source = format!(
-            "component App\n  state on = {on}\n  action flip\n    on = not on\n  view\n    column color-scheme=\"light\"\n{FLIP}      column color=\"ink\"\n"
+            "component App\n  state on = {on}\n  action flip\n    on = !on\n  view\n    column color-scheme=\"light\"\n{FLIP}      column color=\"ink\"\n"
         );
         let mut ids = Vec::new();
         for keyword in ["inherit", "unset", "currentColor"] {
@@ -168,7 +155,7 @@ fn reachable_ink_publications() {
     ] {
         for on in [false, true] {
             let source = format!(
-                "component App\n  state on = {on}\n  action flip\n    on = not on\n  view\n    column color-scheme=\"light\"\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      column color=\"{owner}\"\n        column {outer}\n          column {inner} gap=\"space\" testId=\"pin\"\n            text \"Inherited\" testId=\"reader\"\n"
+                "component App\n  state on = {on}\n  action flip\n    on = !on\n  view\n    column color-scheme=\"light\"\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      column color=\"{owner}\"\n        column {outer}\n          column {inner} gap=\"space\" testId=\"pin\"\n            text \"Inherited\" testId=\"reader\"\n"
             );
             fixture(&app, &source);
             let extra = if kind == "literal-over-changing" {
@@ -204,7 +191,7 @@ fn tint_boundary_publications() {
             r##"component App
   state on = {on}
   action flip
-    on = not on
+    on = !on
   view
     column color-scheme="light"
 {FLIP}      column color="ink"
@@ -251,7 +238,7 @@ fn boundary_control_ink_publications() {
     let mut rows = Vec::new();
     for on in [false, true] {
         let mut source = format!(
-            "component App\n  state on = {on}\n  action flip\n    on = not on\n  view\n    column color-scheme=\"light\" color=\"ink\"\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      text (on ? \"On\" : \"Off\") id=\"phase\" testId=\"phase\"\n"
+            "component App\n  state on = {on}\n  action flip\n    on = !on\n  view\n    column color-scheme=\"light\" color=\"ink\"\n{FLIP}      input type=\"checkbox\" checked=on aria-label=\"On\"\n      text (on ? \"On\" : \"Off\") id=\"phase\" testId=\"phase\"\n"
         );
         ids.clear();
         for (kind, boundary) in [
@@ -335,7 +322,7 @@ fn edited_pin_ink_publications() {
                 r#"component App
   state on = {on}
   action flip
-    on = not on
+    on = !on
   view
     column color="ink" testId="edit-owner"
 {FLIP}      input type="checkbox" checked=on aria-label="On"
@@ -409,7 +396,7 @@ fn wide_scheme_ink_publications() {
                 r#"component App
   state on = {on}
   action flip
-    on = not on
+    on = !on
   view
     column color-scheme="light" color="ink" testId="wide-owner"
 {FLIP}      input type="checkbox" checked=on aria-label="On"
@@ -485,7 +472,7 @@ fn scheme_only_fragment_publications() {
             r##"component App
   state on = false
   action flip
-    on = not on
+    on = !on
   view
     column box-shadow="0px 1px 2px light-dark(#000000, #ffffff)"
 {FLIP}      input type="checkbox" checked=on aria-label="On"

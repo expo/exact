@@ -421,7 +421,7 @@ extension ExactMacAppDelegate {
         disabled: Bool = false
       ) -> Data {
         reference.title = title
-        reference.bezelColor = accent ? .controlAccentColor : nil
+        reference.bezelColor = accent && !disabled ? .controlAccentColor : nil
         reference.isEnabled = !disabled
         reference.highlight(pressed)
         reference.frame = NSRect(origin: NSPoint(x: -300, y: 0), size: view.bounds.size)
@@ -429,7 +429,9 @@ extension ExactMacAppDelegate {
         let natural = reference.intrinsicContentSize
         let description =
           "\(title), \(window.effectiveAppearance.name), highlighted \(pressed), disabled \(disabled)"
-        guard view.cell.cellSize == natural, view.bounds.width == natural.width,
+        // The layout rounds a title's width up to a whole point. So does AppKit on macOS 27.3,
+        // but on 27.2 it rounds up to a pixel.
+        guard view.cell.cellSize == natural, view.bounds.width == ceil(natural.width),
           view.bounds.height >= natural.height, view.superview?.alphaValue == 1
         else {
           fatalError(
@@ -494,6 +496,9 @@ extension ExactMacAppDelegate {
         precondition(face(send).cell.isBordered && face(send).cell.isEnabled)
         precondition(!swatch.subviews.contains { $0 is MacButtonFace })
         precondition(swatch.isDisabled && swatch.alphaValue == 0.45)
+        let painted = control("painted")
+        precondition(
+          painted.isDisabled && painted.alphaValue == 1, "the author's disabled colour was faded")
         let borderless = NSButton()
         borderless.cell = face(edit).cell.copy() as! NSButtonCell
         precondition(!borderless.isBordered && borderless.bezelColor == nil)

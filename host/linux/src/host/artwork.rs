@@ -1,26 +1,28 @@
 //! Pictures' sizes and results, and drawings, for a window that paints itself (LLP 1271.003).
 use super::*;
-use exact_core_engine::{ImageNodeRow, VectorNodeRow};
+use exact_core_engine::{CaptionAxis, ImageNodeRow, VectorNodeRow};
 use exact_image_api::ImageSize;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// What a drawing shows.
 #[derive(Clone, Copy, Debug)]
 pub enum Subject<'a> {
     /// An image's `symbol:` source.
     Symbol(&'a str),
-    /// The `svg` at this place in the plan, with the colours its parts have now.
-    Vector { site: u32, parts: &'a [Part] },
+    /// The `svg` at this place in the plan, with what its parts have now.
+    Vector { site: u32, parts: &'a [Part<'a>] },
 }
 
-/// The colours of one part of a drawing, each `0xRRGGBBAA`.
+/// One part of a drawing. Its colours are `0xRRGGBBAA`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Part {
+pub struct Part<'a> {
     pub site: u32,
     pub current: u32,
     pub fill: u32,
     pub stroke: u32,
+    pub shape: &'a exact_vector::shapes::ShapeValues,
 }
 
 pub struct Art<'a> {
@@ -36,8 +38,14 @@ pub struct Art<'a> {
 pub trait Artist {
     fn draw(&mut self, art: &Art<'_>) -> Option<Rc<Picture>>;
 
-    /// A source's natural size, or its failure. `None` while it loads.
-    fn outcome(&mut self, source: &str) -> Option<Result<(f32, f32), ()>>;
+    /// A picture's box in the frame's pixels, each time the page draws it.
+    fn drawn(&mut self, source: &str, size: (u32, u32));
+
+    /// Whether a source has more pixels to give than the page holds for its box.
+    fn wants(&self, source: &str) -> bool;
+
+    /// A source's natural size, or the reason of its failure. `None` while it loads.
+    fn outcome(&mut self, source: &str) -> Option<Result<(f32, f32), Arc<str>>>;
 }
 
 type Size = (f32, f32);
@@ -49,7 +57,16 @@ pub(crate) struct Symbol {
     pub tint: Option<[u32; 2]>,
     pub role: Option<u8>,
     /// A native button measures and draws its symbol with its caption.
-    caption: bool,
+    pub caption: Option<CaptionAxis>,
+}
+
+/// The native button that draws `node` with its caption.
+fn button_over(scene: &Snapshot, node: u32) -> Option<u32> {
+    let is_button = |id: &u32| {
+        let item = scene.item(*id);
+        item.is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::Button))
+    };
+    std::iter::successors(scene.parent(node), |&id| scene.parent(id)).find(is_button)
 }
 
 pub struct Artwork {
@@ -84,18 +101,13 @@ impl Artwork {
         images: Vec<ImageNodeRow>,
         rows: Vec<VectorNodeRow>,
         side: impl Fn(u32) -> f32,
+        axis: impl Fn(u32) -> CaptionAxis,
     ) {
-        let button = |id: &u32| {
-            scene
-                .item(*id)
-                .is_some_and(|i| Kind::of(i.node.kind) == Some(Kind::Button))
-        };
         let symbol = |row: &ImageNodeRow| Symbol {
             side: side(row.node),
             tint: row.tint,
             role: row.tint_role,
-            caption: std::iter::successors(scene.parent(row.node), |&id| scene.parent(id))
-                .any(|id| button(&id)),
+            caption: button_over(scene, row.node).map(&axis),
         };
         self.symbols = images
             .iter()
@@ -135,8 +147,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Draw this app's symbols and vectors with `artist`, and tell its images what loaded.
     pub fn artwork_with(&mut self, artist: Box<dyn Artist>) -> Result<(), String> {
@@ -152,13 +162,14 @@ where
             artwork.turn = self.engine.next_turn_index();
             let (images, rows) = self.engine.image_and_vector_rows()?;
             let side = |node| self.engine.font_size(node).unwrap_or(16.);
-            artwork.follow(&self.snapshot, images, rows, side);
+            let axis = |button| self.engine.caption_axis(button).unwrap_or_default();
+            artwork.follow(&self.snapshot, images, rows, side, axis);
         }
         Ok(())
     }
 
-    /// A change of a drawing's paint or a symbol's size alone publishes no
-    /// revision of the scene. Read them again after a turn that published none.
+    /// A change of a drawing's paint, a symbol's size or a button's `gap` alone can
+    /// publish no revision of the scene. Read them again after a turn that published none.
     pub(super) fn repaint_artwork(&mut self) -> Result<(), String> {
         let turn = self.engine.next_turn_index();
         let Some(artwork) = self.artwork.as_deref_mut() else {
@@ -169,12 +180,14 @@ where
             return Ok(());
         }
         let (images, rows) = self.engine.image_and_vector_rows()?;
-        let sized = |(&id, symbol): (&u32, &Symbol)| {
-            self.engine
-                .font_size(id)
-                .is_none_or(|side| side == symbol.side)
+        let same = |(&id, symbol): (&u32, &Symbol)| {
+            let axis = |button| self.engine.caption_axis(button);
+            let axis = button_over(&self.snapshot, id).and_then(axis);
+            let side = self.engine.font_size(id);
+            side.is_none_or(|side| side == symbol.side)
+                && axis.is_none_or(|axis| Some(axis) == symbol.caption)
         };
-        if images != artwork.images || rows != artwork.rows || !artwork.symbols.iter().all(sized) {
+        if images != artwork.images || rows != artwork.rows || !artwork.symbols.iter().all(same) {
             self.follow_artwork()?;
             self.stale = true;
         }
@@ -200,14 +213,17 @@ where
             };
             let generation = item.node.generation;
             let outcome = match artwork.symbols.get(&row.node) {
-                Some(symbol) if symbol.caption => None,
+                Some(symbol) if symbol.caption.is_some() => None,
                 Some(symbol) => Some(Ok((symbol.side, symbol.side))),
                 None => artwork.artist.get_mut().outcome(&row.source),
             };
             let Some(outcome) = outcome else {
                 continue;
             };
-            let size = outcome.ok();
+            let (size, reason) = match outcome {
+                Ok(size) => (Some(size), None),
+                Err(reason) => (None, Some(reason)),
+            };
             let told = artwork.told.get(&(row.node, generation));
             let same = told.is_some_and(|(source, _)| *source == row.source);
             if same && told.is_some_and(|(_, told)| *told == size) {
@@ -224,7 +240,7 @@ where
                     height,
                 });
             }
-            results.push((row.clone(), generation, size, same));
+            results.push((row.clone(), generation, size, reason, same));
         }
         if results.is_empty() {
             return Ok(false);
@@ -235,10 +251,11 @@ where
             Verdict::Dropped => return Ok(false),
             verdict => return Err(format!("could not measure images: {verdict:?}")),
         }
-        for (row, generation, size, same) in results {
+        for (row, generation, size, reason, same) in results {
             if !same {
+                let result = reason.as_deref().map_or(Ok(()), Err);
                 self.engine
-                    .terminal_image_result(&row, generation, size.is_some())?;
+                    .terminal_image_result(&row, generation, result)?;
             }
             let artwork = self.artwork.as_deref_mut().unwrap();
             artwork

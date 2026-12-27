@@ -7,6 +7,11 @@ use std::ffi::OsString;
 pub struct LaunchUrl(Option<String>);
 
 impl LaunchUrl {
+    #[cfg(feature = "notifications")]
+    pub(crate) fn reminder(path: &str) -> Self {
+        Self(Some(path.to_owned()))
+    }
+
     pub fn split(args: &[OsString]) -> Result<(Self, &[OsString]), String> {
         if !args.iter().any(|arg| arg == "--url") {
             return Ok((Self::default(), args));
@@ -22,7 +27,7 @@ impl LaunchUrl {
         Ok((Self(Some(path.into())), &[]))
     }
 
-    #[cfg(feature = "signed-updates")]
+    #[cfg(any(feature = "signed-updates", feature = "notifications"))]
     pub fn explicit(&self) -> bool {
         self.0.is_some()
     }
@@ -126,13 +131,33 @@ impl Package {
     }
 }
 
+pub(super) fn print_protocol(provider: api::Provider) {
+    let tray = cfg!(feature = "tray").then_some(api::TRAY);
+    let reader = cfg!(feature = "reader").then_some(api::READER);
+    let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
+    let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
+    let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    let linked: String = parts.chain(streams).chain(sockets).collect();
+    println!("{}{linked}", provider.protocol());
+}
+
+/// Checks the library beside the program for `--verify`.
+pub(super) fn check_surfaces(app: &api::App) -> Result<(), String> {
+    let Some(surfaces) = &app.surfaces else {
+        return Ok(());
+    };
+    let app = std::env::current_exe().map_err(|e| e.to_string())?;
+    surfaces.check(&app.with_file_name(api::surfaces::FILE))
+}
+
 pub(super) fn package_for<const MOTION: bool>(
     provider: api::Provider,
 ) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (entry, args) = LaunchUrl::split(&args)?;
     if args.len() == 1 && args[0] == "--protocol" {
-        println!("{}", provider.protocol());
+        print_protocol(provider);
         return Ok(None);
     }
     let dev = args.len() == 1 && args[0] == "--dev";
@@ -160,15 +185,25 @@ pub(super) fn package_for<const MOTION: bool>(
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
             api::Provider::TimedQueries => queries()?,
+            #[cfg(feature = "script-http")]
+            p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "script")]
             p if matches!(p.base(), api::Provider::Script | api::Provider::Documents) => {
-                api::script::decode_window::<MOTION>(&bytes, p).map(drop)?
+                let (app, _) = api::script::decode_window::<MOTION>(&bytes, p)?;
+                check_surfaces(&app)?
             }
             #[cfg(feature = "providers")]
             api::Provider::Providers => return Ok(Some((Package(bytes), false, entry))),
-            _ => Package::read::<MOTION>(&bytes, provider, false, &entry).map(drop)?,
+            _ => {
+                let (app, _) = Package::read::<MOTION>(&bytes, provider, false, &entry)?;
+                check_surfaces(&app)?
+            }
         }
         return Ok(None);
+    }
+    #[cfg(feature = "notifications")]
+    if provider == api::Provider::Providers && args.len() == 1 && args[0] == "--dbus" {
+        return Ok(Some((Package(bytes), false, entry)));
     }
     if !args.is_empty() && !dev {
         return Err("unexpected Linux host arguments".into());
@@ -227,8 +262,11 @@ pub(super) fn back_button(
     Some(back)
 }
 
-pub(super) fn launch(url: &str, parent: Option<&gtk4::Window>) {
-    gtk4::UriLauncher::new(url).launch(parent, None::<&gtk4::gio::Cancellable>, |result| {
+/// GTK gets no parent window. It would use the window again when the program has started, and by
+/// then the window can be closed.
+pub(super) fn launch(url: &str) {
+    let cancel = None::<&gtk4::gio::Cancellable>;
+    gtk4::UriLauncher::new(url).launch(None::<&gtk4::Window>, cancel, |result| {
         if let Err(error) = result {
             eprintln!("Could not open link: {error}");
         }

@@ -1,9 +1,14 @@
 //! DirectWrite layout for software and device painting (LLP 1197 D3–D4).
 #[cfg(feature = "quads")]
 pub mod hardware;
+mod kept;
 #[cfg(exact_markdown_labels)]
 mod markdown;
 mod runs;
+#[cfg(feature = "forms")]
+mod scrolled;
+#[cfg(feature = "forms")]
+pub(crate) use runs::generic;
 pub use runs::Face;
 use runs::{Runs, Span};
 
@@ -14,9 +19,12 @@ use display::{
     Frame, Rect,
 };
 use exact_scene::{
+    flag,
     text::{AxisOffer, Measurement, StyledPlatform, WhiteSpace},
-    Metrics, Text, TextStyle,
+    Kind, Metrics, Text, TextStyle,
 };
+#[cfg(feature = "forms")]
+use exact_windows_editor::Top;
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -37,11 +45,16 @@ use windows::{
     },
 };
 use windows_numerics::{Matrix3x2, Vector2};
+#[cfg(feature = "forms")]
+use {crate::Fonts, exact_windows_editor::tsf::FontList, std::sync::Arc};
 
 #[derive(Clone)]
 pub struct Measurer {
     factory: IDWriteFactory,
     failure: Rc<Cell<Option<HRESULT>>>,
+    /// The fonts of an app that packs its own.
+    #[cfg(feature = "forms")]
+    fonts: Option<Arc<Fonts>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -62,12 +75,30 @@ impl Style {
     }
 
     pub fn format(&self, factory: &IDWriteFactory) -> Result<IDWriteTextFormat> {
+        self.format_with(
+            factory,
+            #[cfg(feature = "forms")]
+            None,
+        )
+    }
+
+    fn format_with(
+        &self,
+        factory: &IDWriteFactory,
+        #[cfg(feature = "forms")] list: Option<&FontList>,
+    ) -> Result<IDWriteTextFormat> {
+        let face = &self.face;
+        let weight = DWRITE_FONT_WEIGHT(face.weight.into());
+        let choice = (face.family(), None, weight, face.slant());
+        #[cfg(feature = "forms")]
+        let choice = list.map_or(choice, |list| list.lead().asked());
+        let (family, collection, weight, slant) = choice;
         unsafe {
             let format = factory.CreateTextFormat(
-                self.face.family(),
-                None,
-                DWRITE_FONT_WEIGHT(self.face.weight.into()),
-                self.face.slant(),
+                family,
+                collection,
+                weight,
+                slant,
                 DWRITE_FONT_STRETCH_NORMAL,
                 self.face.size.max(0.01),
                 w!(""),
@@ -90,7 +121,23 @@ impl Measurer {
         Ok(Self {
             factory: unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? },
             failure: Rc::default(),
+            #[cfg(feature = "forms")]
+            fonts: None,
         })
+    }
+
+    #[cfg(feature = "forms")]
+    pub fn with_fonts(mut self, fonts: Option<Arc<Fonts>>) -> Self {
+        self.fonts = fonts;
+        self
+    }
+
+    /// The fonts that draw `face`, in an app that packs its own.
+    #[cfg(feature = "forms")]
+    pub(crate) fn list(&self, face: &Face) -> Result<Option<FontList>> {
+        let list =
+            |fonts: &Arc<Fonts>| fonts.list(face.family, face.weight, face.italic, face.size);
+        self.fonts.as_ref().map(list).transpose()
     }
 
     pub fn check(&self) -> std::result::Result<(), String> {
@@ -109,10 +156,14 @@ impl Measurer {
     ) -> Result<(IDWriteTextLayout, Metrics)> {
         let factory = &self.factory;
         let layout = unsafe {
-            let format = style.format(factory)?;
+            let format = style.format_with(
+                factory,
+                #[cfg(feature = "forms")]
+                self.list(&style.face)?.as_ref(),
+            )?;
             factory.CreateTextLayout(&runs.chars, &format, width.max(1.), height.max(1.))?
         };
-        runs.apply(factory, &layout, &style.face)?;
+        runs.apply(self, &layout, &style.face)?;
         let mut metrics = space_lines(&layout, style.height)?;
         if style.balance && style.wraps() {
             runs::balance(&layout)?;
@@ -139,7 +190,7 @@ impl Measurer {
             clamp: paragraph.line_clamp,
             balance: paragraph.text_wrap_style as u8 != 0
                 && matches!(request.width, AxisOffer::Definite(_)),
-            height: lead.line_height,
+            height: lead.line_height.filter(|&h| h > 0.),
         };
         let width = match request.width {
             AxisOffer::MinContent => 1.,
@@ -157,6 +208,7 @@ pub(crate) fn line_box(
     factory: &IDWriteFactory,
     face: &Face,
     height: Option<f32>,
+    #[cfg(feature = "forms")] list: Option<&FontList>,
 ) -> Result<(f32, f32)> {
     let style = Style {
         face: *face,
@@ -169,7 +221,11 @@ pub(crate) fn line_box(
     };
     let mut lines = [DWRITE_LINE_METRICS::default()];
     unsafe {
-        let format = style.format(factory)?;
+        let format = style.format_with(
+            factory,
+            #[cfg(feature = "forms")]
+            list,
+        )?;
         let layout = factory.CreateTextLayout(&[u16::from(b'x')], &format, 1e6, 1e6)?;
         layout.GetLineMetrics(Some(&mut lines), &mut 0)?;
     }
@@ -252,14 +308,21 @@ fn hash(text: &str, (style, w, h, single, alignment, ellipsis): &Shape) -> u64 {
 
 /// Per-window DirectWrite metrics and drawing on the window's STA thread.
 pub struct Labels {
+    /// A toolbar that shares the current surface's system backdrop.
+    #[cfg(feature = "titlebar")]
+    pub toolbar: Option<u32>,
     /// Map layout units to the client pixels of the next frame.
     pub grid: Grid,
     pub(super) shown: Grid,
     measure: Measurer,
     layouts: HashMap<u64, Laid>,
+    kept: kept::Kept,
     frame: u64,
     software: Option<Software>,
     pub(super) pending: Vec<Ink>,
+    /// Where the text of each scrolled field starts.
+    #[cfg(feature = "forms")]
+    pub(super) tops: HashMap<u32, Top>,
     _apartment: Apartment,
 }
 
@@ -269,25 +332,38 @@ impl Labels {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let apartment = Apartment;
             Ok(Self {
+                #[cfg(feature = "titlebar")]
+                toolbar: None,
                 grid: Grid::ONE,
                 shown: Grid::ONE,
                 measure: Measurer::new()?,
                 layouts: HashMap::new(),
+                kept: Default::default(),
                 frame: 0,
                 software: None,
                 pending: Vec::new(),
+                #[cfg(feature = "forms")]
+                tops: HashMap::new(),
                 _apartment: apartment,
             })
         }
     }
 
-    /// Start a frame. Forget what neither of the last two frames drew, once
-    /// there are many layouts.
+    /// Draw with the fonts that the app packs. Set them before `platform`.
+    #[cfg(feature = "forms")]
+    pub fn with_fonts(mut self, fonts: Option<Arc<Fonts>>) -> Self {
+        self.measure = self.measure.with_fonts(fonts);
+        self
+    }
+
+    /// Start a frame. Forget the pixels of what neither of the last two frames drew, and
+    /// its layouts too once there are many.
     pub(super) fn begin(&mut self, grid: Grid) {
         self.grid = grid;
         self.frame += 1;
+        let recent = self.frame.saturating_sub(2);
+        self.kept.begin(recent);
         if self.layouts.len() > LAYOUTS {
-            let recent = self.frame - 2;
             self.layouts.retain(|_, laid| laid.frame >= recent);
         }
     }
@@ -313,7 +389,9 @@ impl Labels {
     ) -> Result<Option<Ink>> {
         let clip = self.grid.clip(label.clip).within(frame.bounds());
         let blank = label.text.is_empty() || (label.runs.is_empty() && label.ink & 255 == 0);
-        if clip.rect.is_empty() || blank {
+        // Tab needs the line positions even when a scrollport hides the paragraph.
+        let hidden = clip.rect.is_empty();
+        if blank || hidden && !label.runs.iter().any(|run| run.tracks_hits()) {
             return Ok(None);
         }
         let snapshot = view.snapshot;
@@ -336,14 +414,38 @@ impl Labels {
         };
         // Only a paragraph follows these. A caption stays on its one line.
         let body = !label.button && !label.field(view);
+        let height = lead.and_then(|p| p.line_height).filter(|&h| h > 0.);
+        // Only a field of several lines keeps its spaces and still wraps.
+        #[cfg(feature = "forms")]
+        let (label, scrolled) = match label.field(view) && label.white_space == WhiteSpace::PreWrap
+        {
+            true => {
+                let pitch = height.unwrap_or(face.size);
+                let top = self.tops.get(&label.id).copied().unwrap_or_default();
+                let (text, part) = scrolled::part(label.text, top, label.rect.h as f32 / pitch);
+                (Label { text, ..label }, Some(part))
+            }
+            false => (label, None),
+        };
+        #[cfg(feature = "forms")]
+        let several = scrolled.is_some();
+        #[cfg(not(feature = "forms"))]
+        let several = false;
         let style = Style {
             face,
-            rtl: facts.rtl.unwrap_or(false),
+            rtl: facts.rtl.unwrap_or_else(|| {
+                // A select has no paragraph facts.
+                let item = snapshot.item(id).filter(|_| cfg!(feature = "toggles"));
+                item.is_some_and(|item| {
+                    Kind::of(item.node.kind) == Some(Kind::Select)
+                        && item.node.flags & flag::LAYOUTRTL != 0
+                })
+            }),
             space: label.white_space,
             break_words: label.break_words,
             clamp: if body { facts.clamp } else { 0 },
             balance: body && facts.balance,
-            height: lead.and_then(|p| p.line_height),
+            height,
         };
         #[cfg(exact_markdown_labels)]
         let wire = snapshot
@@ -366,7 +468,11 @@ impl Labels {
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
-        let place = hash(label.text, &key);
+        // Typing changes a long text at every key, so each such field keeps one layout.
+        let place = match several {
+            true => label.id.into(),
+            false => hash(label.text, &key),
+        };
         let now = self.frame;
         let cached = self
             .layouts
@@ -375,11 +481,11 @@ impl Labels {
         #[cfg(exact_markdown_labels)]
         let cached = cached.filter(|_| wire.is_none());
         let mut inks = Vec::new();
-        let layout = if let Some(laid) = cached {
+        let (layout, lasting) = if let Some(laid) = cached {
             laid.frame = now;
-            laid.layout.clone()
+            (laid.layout.clone(), true)
         } else {
-            let cacheable = plain && label.text.len() <= 256;
+            let cacheable = plain && (several || label.text.len() <= 256);
             let own;
             let runs = if let Some(runs) = &nested {
                 runs
@@ -403,12 +509,17 @@ impl Labels {
                     layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
                 }
                 if label.field(view) {
-                    let factory = &self.measure.factory;
-                    let (height, baseline) = line_box(factory, &face, style.height)?;
+                    let (height, baseline) = line_box(
+                        &self.measure.factory,
+                        &face,
+                        style.height,
+                        #[cfg(feature = "forms")]
+                        self.measure.list(&face)?.as_ref(),
+                    )?;
                     let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
                     layout.SetLineSpacing(uniform, height, baseline)?;
                 }
-                if !body {
+                if !body && !several {
                     layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
                 }
                 if ellipsis {
@@ -427,7 +538,7 @@ impl Labels {
                 };
                 self.layouts.insert(place, laid);
             }
-            layout
+            (layout, cacheable)
         };
         // A balanced paragraph is narrower than its box. Place it as its lines align.
         let spare = if style.balance {
@@ -442,46 +553,72 @@ impl Labels {
             _ => 0.,
         };
         let (sx, sy) = self.grid.scale();
+        #[cfg(feature = "forms")]
+        let above = match &scrolled {
+            Some(part) => part.above(&layout, rect.h as f32)? * sy,
+            None => 0.,
+        };
+        #[cfg(not(feature = "forms"))]
+        let above = 0.;
         let rect = self.grid.rect(rect);
         if let Some(runs) = &nested {
-            backgrounds(&layout, label, runs, |hit, rgba| {
+            fragments(&layout, label, runs, |hit, run| {
+                if run.tracks_hits() {
+                    run.record_hit(Rect::snap(
+                        label.rect.x as f32 + hit.left + shift,
+                        label.rect.y as f32 + hit.top,
+                        hit.width,
+                        hit.height,
+                    ));
+                }
+                if hidden {
+                    return;
+                }
                 let area = Rect::snap(
                     rect.x as f32 + (hit.left + shift) * sx,
                     rect.y as f32 + hit.top * sy,
                     hit.width * sx,
                     hit.height * sy,
                 );
-                fill_inline::<true>(frame, batch, self, area, clip, rgba);
+                for &rgba in &run.backgrounds {
+                    fill_inline::<true>(frame, batch, self, area, clip, rgba);
+                }
             })?;
         }
         // The brush of a run holds its own opacity.
         let mixed = !inks.is_empty();
-        if !mixed && label.ink & 255 == 0 {
+        if hidden || !mixed && label.ink & 255 == 0 {
             return Ok(None);
         }
         unsafe {
             let edges = layout.GetOverhangMetrics()?;
             let edge = |v: f32| -(v.ceil() as i32) - 2;
-            let ink = rect
-                .inset([
-                    edge(edges.top * sy),
-                    edge((edges.right - spare) * sx),
-                    edge(edges.bottom * sy),
-                    edge(edges.left * sx),
-                ])
-                .intersect(clip.rect);
+            let ink = rect.inset([
+                edge(edges.top * sy + above),
+                edge((edges.right - spare) * sx),
+                edge(edges.bottom * sy - above),
+                edge(edges.left * sx),
+            ]);
+            let whole = ink.intersect(Rect {
+                x: 0,
+                w: frame.width as i32,
+                ..ink
+            });
+            let ink = whole.intersect(clip.rect);
             if ink.is_empty() {
                 return Ok(None);
             }
             Ok(Some(Ink {
                 layout,
                 transform: Matrix3x2::scale(sx, sy)
-                    * Matrix3x2::translation(rect.x as f32 + shift * sx, rect.y as f32),
+                    * Matrix3x2::translation(rect.x as f32 + shift * sx, rect.y as f32 - above),
                 inks,
                 color: color(if mixed { label.ink } else { label.ink | 255 }),
                 opacity: if mixed { 255 } else { label.ink & 255 },
                 clip,
+                whole,
                 bounds: ink,
+                lasting,
                 at: 0,
             }))
         }
@@ -491,7 +628,14 @@ impl Labels {
         if self.software.is_none() {
             self.software = Some(Software::new()?);
         }
-        self.software.as_mut().unwrap().paint(frame, ink)
+        let software = self.software.as_mut().unwrap();
+        frame.materialize();
+        if ink.lasting && self.kept.paint(software, frame, ink, self.frame)? {
+            return Ok(());
+        }
+        software.rows(ink, ink.bounds, |x, y, row| {
+            lay(frame, ink, x, y, words(row))
+        })
     }
 
     fn draw(
@@ -520,16 +664,16 @@ impl Labels {
 
 // Each line or bidi segment of a marked range has its own rectangle.
 // Resolve it on every paint, even when the layout's text is unchanged.
-fn backgrounds(
+fn fragments(
     layout: &IDWriteTextLayout,
     label: Label<'_>,
     runs: &Runs,
-    mut fill: impl FnMut(&DWRITE_HIT_TEST_METRICS, u32),
+    mut visit: impl FnMut(&DWRITE_HIT_TEST_METRICS, &display::paint::Run),
 ) -> Result<()> {
     let mut hits = vec![DWRITE_HIT_TEST_METRICS::default(); 4];
     let marked = runs
         .of(label)
-        .filter(|(run, _)| !run.backgrounds.is_empty());
+        .filter(|(run, _)| !run.backgrounds.is_empty() || run.tracks_hits());
     for (run, Span { range, .. }) in marked {
         let mut count = 0;
         let query = |out: &mut [DWRITE_HIT_TEST_METRICS], n: &mut u32| unsafe {
@@ -544,9 +688,7 @@ fn backgrounds(
         }
         for hit in &hits[..count as usize] {
             if !hit.isTrimmed.as_bool() {
-                for &rgba in &run.backgrounds {
-                    fill(hit, rgba);
-                }
+                visit(hit, run);
             }
         }
     }
@@ -561,7 +703,11 @@ pub(super) struct Ink {
     color: D2D1_COLOR_F,
     opacity: u32,
     clip: Clip,
+    /// All that the label draws within the width of the frame, and the part that shows.
+    whole: Rect,
     bounds: Rect,
+    /// The layout stays the same object in later frames.
+    lasting: bool,
     at: usize,
 }
 
@@ -643,18 +789,23 @@ impl Software {
         }
     }
 
-    fn paint(&mut self, frame: &mut Frame, label: &Ink) -> Result<()> {
-        let ink = label.bounds;
-        frame.materialize();
+    /// Draw `area` of the label, and pass on the pixels of each line of each tile with their
+    /// first column and their line.
+    fn rows(
+        &mut self,
+        label: &Ink,
+        area: Rect,
+        mut row: impl FnMut(i32, i32, &[u8]),
+    ) -> Result<()> {
         label.dye(&self.target)?;
         unsafe {
-            for y in (ink.y..ink.y + ink.h).step_by(TILE_HEIGHT as usize) {
+            for y in (area.y..area.y + area.h).step_by(TILE_HEIGHT as usize) {
                 // A changing clip must not shift the subpixel origin of a glyph.
-                let first = ink.x / TILE_WIDTH * TILE_WIDTH;
-                for origin in (first..ink.x + ink.w).step_by(TILE_WIDTH as usize) {
-                    let x = origin.max(ink.x);
-                    let w = (ink.x + ink.w).min(origin + TILE_WIDTH) - x;
-                    let h = (ink.y + ink.h - y).min(TILE_HEIGHT);
+                let first = area.x / TILE_WIDTH * TILE_WIDTH;
+                for origin in (first..area.x + area.w).step_by(TILE_WIDTH as usize) {
+                    let x = origin.max(area.x);
+                    let w = (area.x + area.w).min(origin + TILE_WIDTH) - x;
+                    let h = (area.y + area.h - y).min(TILE_HEIGHT);
                     let left = x - origin;
                     let part = D2D_RECT_F {
                         left: left as f32,
@@ -670,27 +821,21 @@ impl Software {
                     label.draw(&self.target, &self.brush, origin, y);
                     self.target.PopAxisAlignedClip();
                     self.target.EndDraw(None, None)?;
-                    let area = WICRect {
+                    let part = WICRect {
                         X: left,
                         Y: 0,
                         Width: w,
                         Height: h,
                     };
-                    // The drawing stays locked until this tile is blended.
-                    let lock = self.bitmap.Lock(&area, WICBitmapLockRead.0 as u32)?;
+                    // The drawing stays locked until this tile is read.
+                    let lock = self.bitmap.Lock(&part, WICBitmapLockRead.0 as u32)?;
                     let stride = lock.GetStride()? as usize;
                     let (mut size, mut data) = (0, std::ptr::null_mut());
                     lock.GetDataPointer(&mut size, &mut data)?;
                     // SAFETY: the lock owns this many readable bytes until it drops.
                     let pixels = std::slice::from_raw_parts(data, size as usize);
-                    for dy in 0..h {
-                        let (a, b) = label.clip.columns(y + dy, x, x + w);
-                        for col in a..b {
-                            let pixel = &mut frame.pixels
-                                [(y + dy) as usize * frame.width as usize + col as usize];
-                            let start = dy as usize * stride + (col - x) as usize * 4;
-                            blend(pixel, &pixels[start..start + 4], label.opacity);
-                        }
+                    for (dy, line) in (0..h).zip(pixels.chunks(stride)) {
+                        row(x, y + dy, &line[..w as usize * 4]);
                     }
                 }
             }
@@ -699,14 +844,34 @@ impl Software {
     }
 }
 
-fn blend(pixel: &mut u32, bgra: &[u8], opacity: u32) {
-    let alpha = u32::from(bgra[3]) * opacity;
+/// The `0xAARRGGBB` words of a line that Direct2D drew.
+fn words(row: &[u8]) -> impl ExactSizeIterator<Item = u32> + '_ {
+    row.chunks_exact(4)
+        .map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]))
+}
+
+/// Blend one line of a label's pixels over the part of the frame that its clip leaves.
+fn lay(frame: &mut Frame, label: &Ink, x: i32, y: i32, row: impl ExactSizeIterator<Item = u32>) {
+    let (from, to) = label.clip.columns(y, x, x + row.len() as i32);
+    if from >= to {
+        return;
+    }
+    let line = y as usize * frame.width as usize;
+    let pixels = &mut frame.pixels[line + from as usize..line + to as usize];
+    for (pixel, ink) in pixels.iter_mut().zip(row.skip((from - x) as usize)) {
+        blend(pixel, ink, label.opacity);
+    }
+}
+
+/// Blend a premultiplied pixel over another.
+fn blend(pixel: &mut u32, ink: u32, opacity: u32) {
+    let alpha = (ink >> 24) * opacity;
     if alpha == 0 {
         return;
     }
     let channel = |i: usize| {
         let shift = i * 8;
-        let sum = u32::from(bgra[i]) * opacity * 255 + (*pixel >> shift & 255) * (65025 - alpha);
+        let sum = (ink >> shift & 255) * opacity * 255 + (*pixel >> shift & 255) * (65025 - alpha);
         ((sum + 32512) / 65025).min(255) << shift
     };
     *pixel = channel(3) | channel(2) | channel(1) | channel(0);
@@ -741,6 +906,11 @@ fn caption(view: &View<'_>, children: &[u32]) -> Option<u32> {
 }
 
 impl Native for Labels {
+    #[cfg(feature = "titlebar")]
+    fn is_backdrop(&self, node: u32) -> bool {
+        self.toolbar == Some(node)
+    }
+
     fn focus(&self, frame: &mut Frame, rect: Rect, radii: Radii, clip: Clip, palette: Palette) {
         let scale = self.grid.scale().1;
         let width = |dips: f32| [((dips * scale).round() as i32).max(1); 4];
@@ -801,7 +971,7 @@ impl Native for Labels {
     }
 
     #[cfg(feature = "artwork")]
-    fn caption_width(&self, view: &View<'_>, button: u32, text: &str) -> f32 {
+    fn caption_size(&self, view: &View<'_>, button: u32, text: &str) -> (f32, f32) {
         let item = view.snapshot.item(button);
         let own = item.and_then(|item| caption(view, item.children.as_slice()));
         let style = Style {
@@ -817,10 +987,10 @@ impl Native for Labels {
         runs.push(text, style.space, style.face, None);
         let runs = runs.finish(style.space);
         match self.measure.layout(&runs, &style, (1e6, 1e6)) {
-            Ok((_, metrics)) => metrics.width,
+            Ok((_, metrics)) => (metrics.width, metrics.height),
             Err(e) => {
                 self.measure.failure.set(Some(e.code()));
-                0.
+                (0., 0.)
             }
         }
     }

@@ -51,6 +51,19 @@ impl<'a> Pattern<'a> {
                 .all(|(a, b)| a.starts_with(':') || b.starts_with(':') || a == b)
     }
 
+    fn shared_url(&self, other: &Self, file: &File) -> Option<String> {
+        use exact_route::loc::url::web_path_key;
+        let a = Pattern {
+            path: &web_path_key(self.path, true)?,
+            ..*self
+        };
+        let b = Pattern {
+            path: &web_path_key(other.path, true)?,
+            ..*other
+        };
+        a.overlaps(&b).then(|| a.example(&b, file))?
+    }
+
     // Redirects must be structurally disjoint even when their types exclude
     // all common values. Cite a URL only if both domains admit it.
     pub(super) fn redirect_overlap(&self, other: &Self, file: &File) -> Option<String> {
@@ -94,17 +107,13 @@ impl<'a> Pattern<'a> {
 
 /// Diagnose the first offending pair without changing the row name in the
 /// lookup error, which locates the later declaration in the source file.
-pub fn conflict(
-    file: &File,
-    table: &exact_route::Table,
-    later: Option<&str>,
-    reserved: bool,
-) -> Option<String> {
-    use exact_route::loc::{check_reserved_path_patterns, PathPattern};
+pub fn conflict(file: &File, table: &exact_route::Table, later: &str) -> Option<String> {
+    use contract_syntax::RouteParamKindAst;
+    use exact_route::loc::{check_path_patterns, PathPattern};
+    let ordered = |pair: &[PathPattern<'_>]| check_path_patterns(pair).is_ok();
+    let typed = |r: &RouteDecl| (r.path_params.iter()).any(|p| p.kind != RouteParamKindAst::Text);
+    let typed = file.routes.as_ref()?.rows.iter().any(typed);
     let rows = &file.routes.as_ref()?.rows;
-    // A table-wide refusal with static pages concerns two captures. A
-    // literal and a later capture can still share the literal's URL.
-    let captures_only = later.is_none() && table.routes.iter().any(|r| r.allowed_values.is_some());
     let nonplain = rows
         .iter()
         .find(|r| !r.notfound && !plain_pattern(&r.pattern));
@@ -115,57 +124,54 @@ pub fn conflict(
             .and_then(|r| r.allowed_values.as_deref())
     };
     for (i, row) in rows.iter().enumerate() {
-        if row.notfound || later.is_some_and(|name| name != row.name) {
+        if row.notfound || row.name != later {
             continue;
         }
         for (j, first) in rows[..i].iter().enumerate().filter(|(_, r)| !r.notfound) {
-            if captures_only && !(first.pattern.contains("/:") && row.pattern.contains("/:")) {
+            let a = Pattern::route(first, pages(j));
+            let b = Pattern::route(row, pages(i));
+            let Some(url) = a.shared_url(&b, file) else {
                 continue;
-            }
-            let a_key = exact_route::loc::url::web_path_key(&first.pattern, true)?;
-            let b_key = exact_route::loc::url::web_path_key(&row.pattern, true)?;
-            let a = Pattern {
-                path: &a_key,
-                ..Pattern::route(first, pages(j))
             };
-            let b = Pattern {
-                path: &b_key,
-                ..Pattern::route(row, pages(i))
-            };
-            if !a.overlaps(&b) {
-                continue;
-            }
             let pair = [first, row].map(|r| PathPattern {
                 name: &r.name,
                 pattern: &r.pattern,
                 params: &[],
             });
-            let needs_plain =
-                nonplain.filter(|_| first.pattern.contains("/:") && row.pattern.contains("/:"));
-            if reserved && needs_plain.is_none() && check_reserved_path_patterns(&pair).is_ok() {
+            let captures = first.pattern.contains("/:") && row.pattern.contains("/:");
+            let needs_plain = nonplain.filter(|_| captures);
+            let typed = captures && typed;
+            let open = pages(i).is_none() && pages(j).is_none();
+            if open && needs_plain.is_none() && !typed && ordered(&pair) {
                 continue;
             }
-            let Some(url) = a.example(&b, file) else {
-                continue;
-            };
             let fix = if let Some(offender) = needs_plain {
                 format!("Overlapping capture routes need plain literal segments throughout the table. Use only ASCII letters, digits, -, ., _ or ~ in {} or choose disjoint patterns.", offender.name)
-            } else if reserved {
-                "Use disjoint patterns on native targets. On the web, declare the route with the leftmost distinguishing literal first.".into()
+            } else if open && typed && ordered(&pair) {
+                "Two routes with parameters can share a URL only in a table without typed path parameters. Choose disjoint patterns.".into()
+            } else if open && ordered(&[pair[1], pair[0]]) {
+                format!("Declare {} first. Of two routes that match one URL, the first in the table opens it.", row.name)
             } else {
                 "Choose disjoint patterns.".into()
             };
+            let origin = |r: &RouteDecl| {
+                r.mount.map_or_else(
+                    || r.name.clone(),
+                    |at| format!("{} (declared at {} and mounted at {at})", r.name, r.span),
+                )
+            };
             return Some(format!(
                 "{} and {} both match {url}. {fix}",
-                first.name, row.name
+                origin(first),
+                origin(row)
             ));
         }
     }
     None
 }
 
-/// Positional arguments that must all equal their literals to take a path.
-pub type Reservation<'a> = Vec<(usize, &'a str)>;
+/// Positional arguments that must all equal their decoded literals to take a path.
+pub type Reservation = Vec<(usize, String)>;
 
 enum Constant {
     Number(f64),
@@ -214,11 +220,11 @@ fn constant(value: &Expr) -> Option<Constant> {
 }
 
 /// Earlier rows that could own this path given the arguments known at build time.
-pub fn reservations<'a>(
-    table: &'a exact_route::Table,
+pub fn reservations(
+    table: &exact_route::Table,
     args: &[Expr],
     span: Span,
-) -> Result<Vec<Reservation<'a>>, TypeError> {
+) -> Result<Vec<Reservation>, TypeError> {
     let [Expr::Str(name, _), values @ ..] = args else {
         return Ok(Vec::new());
     };
@@ -227,6 +233,7 @@ pub fn reservations<'a>(
         return Ok(Vec::new());
     };
     let pattern = &table.routes[index].pattern;
+    let literal = |part| exact_route::loc::decode_url(part, false);
     let mut result = Vec::new();
     'row: for earlier in &table.routes[..index] {
         if earlier.notfound || parts(&earlier.pattern).count() != parts(pattern).count() {
@@ -243,7 +250,7 @@ pub fn reservations<'a>(
                     continue 'row;
                 };
                 if let Some(value) = constant(value).map(Constant::text) {
-                    if !capture && other != value {
+                    if !capture && literal(other) != value {
                         continue 'row;
                     }
                     path.push_str(&exact_route::encode_uri_component(&value));
@@ -251,9 +258,9 @@ pub fn reservations<'a>(
                     path.push('x');
                 } else {
                     path.push_str(other);
-                    tests.push((i, other));
+                    tests.push((i, literal(other)));
                 }
-            } else if capture || part == other {
+            } else if capture || literal(part) == literal(other) {
                 path.push_str(part);
             } else {
                 continue 'row;
@@ -271,12 +278,56 @@ pub fn reservations<'a>(
     Ok(result)
 }
 
-/// Use the extended path check only when two capture rows can match one URL.
-pub fn overlapping_captures(routes: &contract_syntax::RoutesDecl) -> bool {
-    let paths = routes
-        .rows
-        .iter()
-        .filter(|r| !r.notfound)
-        .map(|r| r.pattern.as_str());
-    paths.clone().all(plain_pattern) && exact_route::loc::overlapping_captures(paths)
+/// The first two open rows that match one URL, with that URL and where the later one is.
+/// With `captures`, only two rows with parameters count.
+pub fn shared_urls(file: &File, captures: bool) -> Option<(Span, String)> {
+    let open = |r: &&RouteDecl| {
+        !r.notfound
+            && file.route_static_pages(&r.name).is_none()
+            && (!captures || r.pattern.contains("/:"))
+    };
+    let rows: Vec<_> = file.routes.as_ref()?.rows.iter().filter(open).collect();
+    // Types can only separate patterns that share a URL without them.
+    let untyped: Vec<_> = (rows.iter())
+        .map(|r| exact_route::loc::PathPattern {
+            name: &r.name,
+            pattern: &r.pattern,
+            params: &[],
+        })
+        .collect();
+    if exact_route::loc::check_path_patterns(&untyped) == Ok(false) {
+        return None;
+    }
+    rows.iter().enumerate().find_map(|(i, row)| {
+        let pattern = Pattern::route(row, None);
+        rows[..i].iter().find_map(|first| {
+            let url = Pattern::route(first, None).shared_url(&pattern, file)?;
+            let pair = format!("{} and {} both match {url}", first.name, row.name);
+            Some((row.span, pair))
+        })
+    })
+}
+
+/// A named path becomes a string during lowering. Reject a call that could
+/// produce a different destination before that name is lost.
+pub fn check_reserved_paths(file: &File, root: &Component) -> Result<(), TypeError> {
+    let Some(routes) = &file.routes else {
+        return Ok(());
+    };
+    if file.fns.iter().any(|f| f.name == "path") {
+        return Ok(());
+    }
+    let table = table(routes);
+    // Only the expanded outlet knows each relative call's name and captures.
+    let bound = (!routes.fragments.is_empty())
+        .then(|| component_expressions(std::iter::once(root)))
+        .into_iter()
+        .flatten()
+        .filter(|e| matches!(e, Expr::Call(name, _, _) if name == "path"));
+    for call in calls(file, "path").into_iter().chain(bound) {
+        if let Expr::Call(_, args, span) = call {
+            reservations(&table, args, *span)?;
+        }
+    }
+    Ok(())
 }

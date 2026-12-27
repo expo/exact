@@ -981,7 +981,7 @@ impl<P: Into<Motion> + 'static> Session<P> {
 
     fn pump(&mut self) -> Result<(), String> {
         run_turns(&mut self.engine)?;
-        for entry in self.mail.take() {
+        for entry in self.mail.take(true) {
             if let Mail::Called(key, value) = entry {
                 if let Some(cap) = self.pending.remove(&key) {
                     #[cfg(all(
@@ -1084,11 +1084,12 @@ impl<P: Into<Motion> + 'static> Session<P> {
             self.engine.take_canvas_with_display(&mut self.display)?
         };
         let Some(frame) = frame else {
+            self.dirty |= crate::host::Media::follow(&mut self.media, &self.engine)?;
             return Ok(());
         };
         self.scene.apply(&frame.scene)?;
         if let Some(media) = self.media.as_deref_mut() {
-            *media = self.engine.image_and_vector_rows()?;
+            media.read(&self.engine)?;
         }
         self.backings.retain(|&(node, generation), _| {
             self.scene
@@ -1314,7 +1315,7 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
         Ok(None)
     }
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         let delivered = self.engine.pick_files(target.node, wire)?;
         if delivered {
             self.settle()?;
@@ -1340,9 +1341,8 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
             }
             #[cfg(feature = "guest-trial")]
             Action::Message(value) => value.apply(&mut self.engine)?,
-            Action::Press(t) => {
-                self.post(t, Event::Press { node: t.node });
-            }
+            Action::Click(t, release) => self.post(t, release.press(t.node)),
+            Action::Press(t) => self.post(t, Event::Press { node: t.node }),
             Action::Scroll(t, position) => {
                 self.engine.post(Event::Scroll {
                     node: t.node,
@@ -1410,7 +1410,7 @@ impl FieldEvents {
     ) -> Result<(), String> {
         let current = |t: Target| engine.node_generation(t.node) == Some(t.generation);
         match action {
-            Action::Editor(t, serial, entered) if current(t) => {
+            Action::Editor(t, serial, entered, other) if current(t) => {
                 if entered {
                     if self.active.is_some_and(|(_, n)| n >= serial) {
                         return Ok(());
@@ -1422,7 +1422,7 @@ impl FieldEvents {
                     }
                     self.active = None;
                 }
-                engine.terminal_focus(t.node, entered)?;
+                engine.terminal_focus(t.node, entered, other)?;
             }
             Action::FieldKey(t, key)
                 if current(t)

@@ -550,6 +550,7 @@ name = "exact-android-shell"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "exact-gpu-surface",
  "jni",
  "libc",
  "ndk",
@@ -574,14 +575,18 @@ dependencies = [
  "exact-game-hosted",
  "exact-game-input",
  "exact-game-mount",
+ "exact-game-os-text",
  "exact-game-plant-life",
  "exact-game-render-core",
  "exact-game-session",
  "exact-game-sound",
+ "exact-game-surface",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-metal",
+ "exact-gpu-surface",
+ "meter-view",
  "objc2 0.6.5",
  "objc2-quartz-core 0.3.2",
 ]
@@ -637,6 +642,7 @@ dependencies = [
  "exact-game-bake",
  "exact-game-core",
  "exact-game-data",
+ "exact-game-dice",
  "exact-game-drift",
  "exact-game-greybox",
  "exact-game-host",
@@ -646,9 +652,11 @@ dependencies = [
  "exact-game-render-core",
  "exact-game-session",
  "exact-game-sound",
+ "exact-game-surface",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-surface",
  "exact-gpu-vulkan",
  "jni",
  "libc",
@@ -724,6 +732,7 @@ name = "exact-game-audio-player"
 version = "0.1.0"
 dependencies = [
  "exact-game-audio",
+ "exact-game-audio-player",
  "exact-game-core",
  "exact-game-host",
  "exact-game-hosted",
@@ -907,6 +916,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-dice"
+version = "0.1.0"
+dependencies = [
+ "exact-game-2d",
+ "exact-game-bake",
+ "exact-game-core",
+ "exact-game-hosted",
+ "exact-game-input",
+ "exact-game-render-core",
+ "exact-game-replay",
+ "exact-game-session",
+ "exact-game-web",
+ "exact-gpu-device",
+]
+
+[[package]]
 name = "exact-game-drift"
 version = "0.1.0"
 dependencies = [
@@ -1014,6 +1039,7 @@ dependencies = [
  "exact-game-web",
  "exact-game-web-sound",
  "exact-gpu-device",
+ "exact-gpu-manifest",
  "exact-gpu-wgpu",
  "pollster",
  "serde_json",
@@ -1301,12 +1327,15 @@ name = "exact-game-os-text"
 version = "0.1.0"
 dependencies = [
  "exact-game-host",
+ "exact-game-os-text",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-metal",
  "exact-gpu-painter",
+ "exact-gpu-surface",
  "exact-gpu-wgpu",
+ "objc2 0.6.5",
  "pollster",
 ]
 
@@ -1680,6 +1709,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-surface"
+version = "0.1.0"
+dependencies = [
+ "exact-game-host",
+ "exact-game-mount",
+ "exact-game-session",
+ "exact-gpu-device",
+ "exact-gpu-surface",
+]
+
+[[package]]
 name = "exact-game-terrain"
 version = "0.1.0"
 dependencies = [
@@ -1826,9 +1866,17 @@ version = "0.1.0"
 dependencies = [
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-surface",
  "naga 31.0.1",
  "naga-types 31.0.1",
  "spirv",
+]
+
+[[package]]
+name = "exact-gpu-cells"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-surface",
 ]
 
 [[package]]
@@ -1904,6 +1952,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-gpu-surface"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+]
+
+[[package]]
 name = "exact-gpu-vulkan"
 version = "0.1.0"
 dependencies = [
@@ -1921,6 +1976,22 @@ dependencies = [
  "exact-gpu-device",
  "wgpu 30.0.2",
  "wgpu 31.0.1",
+]
+
+[[package]]
+name = "exact-linux-surface"
+version = "0.1.0"
+dependencies = [
+ "exact-game-host",
+ "exact-game-surface",
+ "exact-gpu-bake",
+ "exact-gpu-cells",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-surface",
+ "exact-gpu-vulkan",
+ "meter-view",
+ "pangocairo",
 ]
 
 [[package]]
@@ -2404,6 +2475,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "meter-view"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-surface",
 ]
 
 [[package]]
@@ -3528,6 +3606,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "terminal-view"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-cells",
+ "exact-gpu-surface",
 ]
 
 [[package]]

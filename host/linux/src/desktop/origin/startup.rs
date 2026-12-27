@@ -98,11 +98,12 @@ impl<'a> Startup<'a> {
                 LIMIT,
                 move || notify.wake(),
                 move |launch, selection| {
+                    let links = api::window_links(selection.plan().plan());
                     open_collecting(
                         selection,
                         &font,
                         size,
-                        api::desktop_links(),
+                        links,
                         launch,
                         #[cfg(test)]
                         |_| {},
@@ -127,10 +128,14 @@ impl<'a> Startup<'a> {
                 return Ok(None);
             }
             // Replay the admitted bytes even if an update replaced the package on disk.
-            let Some(api::Payload::Device(bytes)) = &app.payload else {
-                return Err("Missing device collection".into());
+            envelope = match &app.payload {
+                Some(api::Payload::Device(bytes)) => api::origin::plan(bytes)?,
+                #[cfg(feature = "notifications")]
+                Some(api::Payload::Providers(data)) => {
+                    data.envelope()?.ok_or("Missing device collection")?
+                }
+                _ => return Err("Missing device collection".into()),
             };
-            envelope = api::origin::plan(bytes)?;
         }
     }
 

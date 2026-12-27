@@ -8,16 +8,24 @@
 //! reader). No answer here comes from that read. [`parse`] refuses a value a column
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
-use super::{Declaration, Direction, StyleValue};
-use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
-use exact_kernel_style::style::{calc, metrics::Column, roles, theme::typeface};
+use super::{paint::PaintField, Declaration, Direction, StyleValue};
+use exact_core_plan::{
+    paint::AccentUse, presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey,
+};
+use exact_kernel_style::style::{calc, cells, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
 
 #[path = "box_values.rs"]
 mod box_values;
+#[cfg(exact_dials)]
+#[path = "style_dials.rs"]
+pub(crate) mod dials;
 #[path = "math.rs"]
 pub mod math;
+#[cfg(exact_theme_modes)]
+#[path = "style_modes.rs"]
+pub(crate) mod modes;
 #[path = "paint_values.rs"]
 pub(crate) mod paint_values;
 #[path = "theme_batch.rs"]
@@ -39,7 +47,7 @@ pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
 /// A valid row with additional context or precision stays outside the admission domain,
 /// and so does a value a metric column decides: no column is given here.
 pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_with_roles(plan, binding, value, supports_colour_roles(None))
+    parse_with_roles(plan, binding, value, Roles::read(None))
 }
 
 fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
@@ -57,8 +65,9 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
-// A class choice can omit the list padding on one arm. The product
-// evaluates that arm through the parser instead of the literal metric link.
+// A class choice can omit a list's own padding on one arm, and a windowed section's footer
+// chooses the margin below it. The product evaluates each arm through the parser instead of
+// the literal metric link.
 pub(super) fn product_literal(
     plan: &Plan,
     b: &BindingsRow,
@@ -69,47 +78,78 @@ pub(super) fn product_literal(
     if b.is_style(StyleId::SafeArea) {
         return safe_area(value, column);
     }
-    let allow_roles = !literal_colours && supports_colour_roles(None);
-    if !b.written && value.as_str() == Some("-exact-grouped-list-bottom") {
+    let allow_roles = if literal_colours {
+        Roles::pairs(matches!(column, Column::Mac))
+    } else {
+        Roles::read(None)
+    };
+    // A Mac session opens in the web column.
+    let session = if column == Column::Mac {
+        Column::Web
+    } else {
+        column
+    };
+    let chosen = match value.as_str().filter(|_| !b.written) {
+        Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top") => Some(column),
+        // The section's top margin is a literal, which the session's column decides.
+        Some(
+            "-exact-grouped-section-bottom"
+            | "-exact-grouped-section-bottom-footer"
+            | "-exact-grouped-compact-section-bottom",
+        ) => Some(session),
+        _ => None,
+    };
+    if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
-    if value.as_str().and_then(calc::math_function).is_some()
+    let calculation = value.as_str().and_then(calc::math_function).is_some();
+    if (calculation || literal_colours && b.written)
         && b.style_id()
-            .and_then(super::style_operand)
-            .is_some_and(|p| p.accepts_math_input())
+            .is_some_and(|id| is_length(id) && id != StyleId::LineHeight)
     {
-        let column = if column == Column::Mac {
+        // An Apple product reads the lengths that its source writes in the web column.
+        let column = if literal_colours && b.written {
             Column::Web
         } else {
-            column
+            session
         };
         return parse_in_column(plan, b, value, column);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
 
-// A bound disabled state can select a grouped colour metric as well as a role.
 pub(super) fn ios_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    product_literal(plan, b, value, Column::Ios, true).or_else(|| {
-        match StyleId::from_bit(b.id.into())? {
-            StyleId::TextColor | StyleId::TintColor if !b.written => {
-                metric_literal_colours(plan, b, value, Column::Ios)
-            }
-            _ => None,
-        }
-    })
+    let ink = || metric_literal_colours(plan, b, value, Column::Ios);
+    product_literal(plan, b, value, Column::Ios, true)
+        .or_else(|| grouped_ink(b).then(ink).flatten())
+}
+
+// The Mac host opens a session in the web column.
+pub(super) fn appkit_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
+    let ink = || appkit_metric(plan, b, value, Column::Web);
+    product_literal(plan, b, value, Column::Mac, true)
+        .or_else(|| grouped_ink(b).then(ink).flatten())
+}
+
+// A bound disabled state can select a grouped colour metric as well as a role.
+fn grouped_ink(b: &BindingsRow) -> bool {
+    !b.written && (b.is_style(StyleId::TextColor) || b.is_style(StyleId::TintColor))
 }
 
 pub(crate) fn parse_with_roles_and_themes(
     plan: &Plan,
     binding: &BindingsRow,
     value: &Value,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<(Declaration, Vec<Box<str>>)> {
     use exact_kernel_style::style::{metrics, scale, theme};
     // The setter reads a metric's name in the process's column, whoever wrote the row.
     if value.as_str().and_then(metrics::sheet).is_some() {
         return None;
+    }
+    #[cfg(exact_dials)]
+    if let Some(ink) = dials::ink(plan, binding, value, allow_roles) {
+        return Some((ink, Vec::new()));
     }
     // Reject any fallback to the process scale. The column reader substitutes
     // lengths before the setter runs.
@@ -117,14 +157,17 @@ pub(crate) fn parse_with_roles_and_themes(
     if read.iter().any(|name| scale::is_base(name)) {
         return None;
     }
-    declaration.map(|decl| (decl, read))
+    let declaration = declaration?;
+    #[cfg(exact_theme_modes)]
+    let declaration = modes::vary(plan, binding, value, allow_roles, declaration, &read)?;
+    Some((declaration, read))
 }
 
 pub(crate) fn parse_with_roles(
     plan: &Plan,
     binding: &BindingsRow,
     value: &Value,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<Declaration> {
     parse_with_roles_and_themes(plan, binding, value, allow_roles).map(|(decl, _)| decl)
 }
@@ -202,7 +245,81 @@ pub(super) fn in_column(
         .map(|text| Value::str(&text))
 }
 
-/// Resolve `ColorValue::Role(id)` under literal-colour Apple links (`!allow_roles`),
+/// The colour roles that a declaration keeps. The link step gives any other role its pair.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Roles {
+    /// The scene names every role.
+    Scene,
+    /// The scene carries pairs. The engine resolves a role that follows `accent-color`, in a plan
+    /// that sets one (LLP 1172.023.000).
+    Accent { macos: bool },
+}
+
+impl Roles {
+    pub(super) const fn read(column: Option<Column>) -> Self {
+        if supports_colour_roles(column) {
+            return Self::Scene;
+        }
+        Self::pairs(matches!(column, Some(Column::Mac)))
+    }
+
+    const fn pairs(macos: bool) -> Self {
+        let macos = macos || cfg!(exact_host_appkit);
+        Self::Accent { macos }
+    }
+
+    /// Whether a colour's name stays a role, though the design has a colour for it.
+    pub(super) fn keeps_name(self, plan: &Plan, name: &str) -> bool {
+        self != Self::Scene && roles::role(name).is_some_and(|id| self.keeps(plan, id))
+    }
+
+    fn keeps(self, plan: &Plan, id: u8) -> bool {
+        match self {
+            Self::Scene => true,
+            Self::Accent { macos } => {
+                accent_use(id, macos).is_some()
+                    && !recoloured(plan, id)
+                    && plan
+                        .bindings
+                        .iter()
+                        .any(|b| b.is_style(StyleId::AccentColor))
+            }
+        }
+    }
+}
+
+/// How a role follows `accent-color` on Apple's platforms; `None` for a role that does not.
+fn accent_use(id: u8, macos: bool) -> Option<AccentUse> {
+    let role = roles::role_of(id).filter(|_| roles::takes_accent(id, macos))?;
+    Some(match role.name {
+        "AccentColor" => AccentUse::Accent,
+        "AccentColorText" => AccentUse::Ink,
+        _ => {
+            let tint = if macos { role.macos } else { role.ios };
+            let share: f32 = tint
+                .strip_prefix("@tint/")
+                .map_or(Some(1.), |s| s.parse().ok())?;
+            AccentUse::Share((share * 255.).round() as u8)
+        }
+    })
+}
+
+/// Whether the design gives a role that follows the accent a colour of its own.
+fn recoloured(plan: &Plan, id: u8) -> bool {
+    roles::role_of(id)
+        .filter(|role| role.name != "AccentColor")
+        .is_some_and(|role| fixed_role_pair(plan, role.name).is_some())
+}
+
+/// The pairs of the roles that [`Roles::Accent`] keeps.
+pub(super) fn accent_pair(plan: &Plan, role: u8) -> Option<([u32; 2], AccentUse)> {
+    let id = role.checked_sub(1)?;
+    // No role follows the tint in two ways.
+    let how = accent_use(id, false).or_else(|| accent_use(id, true))?;
+    Some((resolve_role_pair(plan, id)?, how))
+}
+
+/// Resolve `ColorValue::Role(id)` under literal-colour Apple links ([`Roles::Accent`]),
 /// checking fixed literal `plan.theme` role overrides first (e.g. `AccentColor` in `app.forma`,
 /// `LLP 1258.003` D3) before falling back to `roles::role_pair(id, Column::Apple)`.
 pub(super) fn resolve_role_pair(plan: &Plan, role_id: u8) -> Option<[u32; 2]> {
@@ -215,7 +332,7 @@ pub fn app_accent(plan: &Plan) -> Option<[u32; 2]> {
     fixed_role_pair(plan, "AccentColor")
 }
 
-fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
+pub(crate) fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
     plan.theme
         .iter()
         .find(|r| r.slices.len == 0 && plan.str(r.role).eq_ignore_ascii_case(role))
@@ -223,7 +340,7 @@ fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
 }
 
 fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
-    let lit = (super::THEME.colour)(plan, name)?;
+    let lit = theme_colour_value(plan, name)?;
     let mut patch = StyleProps::default();
     let b = BindingsRow {
         kind: exact_plan::BindingKind::Style,
@@ -232,17 +349,48 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
         written: true,
     };
     set_binding_style(&mut patch, &b, &Value::str(lit), plan).ok()?;
-    literal_pair(patch.text_color)
+    match patch.text_color {
+        ColorValue::Role(role) => resolve_role_pair(plan, role),
+        colour => literal_pair(colour),
+    }
 }
 
-fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
+/// Each fixed colour of the theme, by its name.
+pub(super) fn theme_pairs(plan: &Plan) -> impl Iterator<Item = (&str, [u32; 2])> {
+    plan.theme
+        .iter()
+        .filter(|r| r.kind == 0 && r.slices.len == 0)
+        .map(|r| plan.str(r.name))
+        .filter_map(|name| Some((name, literal_role(plan, name)?)))
+}
+
+pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
     fixed_or_pair(colour, |c| [c; 2], core::convert::identity)
+}
+
+pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p str> {
+    exact_core_plan::theme_colour_with(plan, name, own_colour)
+}
+
+/// Whether a token's text is a colour of its own, which no tint around it decides.
+pub(crate) fn own_colour(css: &str) -> bool {
+    #[cfg(exact_dials)]
+    if exact_color::dial::follows(css) {
+        return true;
+    }
+    exact_kernel_style::Color::parse(css).is_some()
+        || matches!(
+            ColorValue::parse_light_dark(css),
+            Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
+        )
+        || roles::role(css).is_some_and(|role| !roles::tint(role))
 }
 
 fn fixed_or_pair<T>(colour: ColorValue, fixed: fn(u32) -> T, pair: fn([u32; 2]) -> T) -> Option<T> {
     match colour {
         ColorValue::Fixed(c) => Some(fixed(c.0)),
         ColorValue::LightDark(l, d) => Some(pair([l.0, d.0])),
+        ColorValue::Wide(_) => fixed_or_pair(colour.fallback(), fixed, pair),
         _ => None,
     }
 }
@@ -290,7 +438,7 @@ fn set(
     plan: &Plan,
     binding: &BindingsRow,
     value: &Value,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<Declaration> {
     use exact_core::style_ir::{
         literal::{value_in, Literal},
@@ -327,6 +475,11 @@ fn set(
             }))
         };
     }
+    #[cfg(exact_theme_modes)]
+    if id == K::Mode {
+        let pin = exact_core_plan::modes::pin(plan, value.as_str()?);
+        return Some(Declaration::Set(pin));
+    }
     if id == K::ControlSize || id == K::ControlCornerStyle {
         let prop = if id == K::ControlSize {
             StylePropId::CONTROL_SIZE
@@ -348,22 +501,11 @@ fn set(
         }?;
         return Some(Declaration::Set(StyleValue::GridPlacement(pair)));
     }
-    if matches!(id, K::Width | K::Height) {
-        if let Some(word) = value.as_str().map(str::trim) {
-            let intrinsic = ["min-content", "max-content", "fit-content"];
-            if let Some(index) = intrinsic
-                .iter()
-                .position(|name| word.eq_ignore_ascii_case(name))
-            {
-                return Some(Declaration::Set(StyleValue::Keyword(index as u16)));
-            }
-        }
-    }
-    if id == K::GridTemplateColumns {
+    if exact_core_plan::grid_binding(binding) {
         let word = value.as_str()?;
         let offset = super::grid_template_id::<true>(plan, binding, word)?;
         super::grid::tracks(word)?;
-        return Some(Declaration::Set(StyleValue::GridColumns(offset)));
+        return Some(Declaration::Set(StyleValue::GridTracks(offset)));
     }
     if id == K::SymbolPalette {
         let mut patch = StyleProps::default();
@@ -374,21 +516,28 @@ fn set(
         let mut colors = Vec::new();
         for color in &palette.0 {
             colors.push(match *color {
-                ColorValue::Fixed(c) => [c.0, c.0, 0],
-                ColorValue::LightDark(l, d) => [l.0, d.0, 0],
                 ColorValue::Role(role) => palette_role(plan, role)?,
-                _ => return None,
+                c => {
+                    let [l, d] = literal_pair(c)?;
+                    [l, d, 0]
+                }
             });
         }
         return Some(Declaration::Palette(colors.into()));
     }
     let platform_fallback = |colour| match colour {
-        ColorValue::Platform(id) if !allow_roles => Some(roles::platform(id)?.fallback),
+        ColorValue::Platform(id) if allow_roles != Roles::Scene => {
+            Some(roles::platform(id)?.fallback)
+        }
         c => Some(c),
     };
-    if matches!(id, K::BackgroundImage | K::BoxShadow) {
+    if matches!(
+        id,
+        K::BackgroundImage | K::BoxShadow | K::TextShadow | K::Filter
+    ) {
         use super::paint::{ShadowColour, ShadowLayer, ShadowList};
-        if matches!(value, Value::Option(None)) {
+        use exact_kernel_style::svg::filter::FilterFn;
+        if matches!(value, Value::Option(None)) || id == K::Filter && unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
         let mut patch = StyleProps::default();
@@ -399,6 +548,44 @@ fn set(
         if !patch.mask.has(id) {
             return None;
         }
+        let colour = |colour| match colour {
+            None => Some(ShadowColour::Current),
+            Some(ColorValue::Role(id)) if allow_roles != Roles::Scene => {
+                Some(ShadowColour::Pair(resolve_role_pair(plan, id)?))
+            }
+            Some(c) => fixed_or_pair(
+                platform_fallback(c)?,
+                ShadowColour::Fixed,
+                ShadowColour::Pair,
+            ),
+        };
+        let alpha = |x, y, blur, ink| {
+            Some(ShadowLayer {
+                colour: colour(ink)?,
+                geometry: [x, y, blur, 0.].map(f32::to_bits),
+                inset: false,
+                drop: true,
+            })
+        };
+        if id == K::Filter {
+            if let Some(radius) = paint_values::foreground_blur_radius(&patch.filter) {
+                return Some(Declaration::Paint(super::paint::PaintOp::foreground_blur(
+                    radius.to_bits(),
+                )));
+            }
+            let [FilterFn::DropShadow(x, y, blur, ink)] = patch.filter.0.as_slice() else {
+                return None;
+            };
+            let layer = alpha(*x, *y, *blur, *ink)?;
+            return Some(Declaration::Shadows(ShadowList::new(Box::new([layer]))));
+        }
+        if id == K::TextShadow {
+            let Some(s) = patch.text_shadow.shadow() else {
+                return Some(Declaration::EmptyShadow);
+            };
+            let layer = alpha(s.offset.x, s.offset.y, s.blur * 0.5, s.color)?;
+            return Some(Declaration::Shadows(ShadowList::text(Box::new([layer]))));
+        }
         let layers = patch.box_shadow.shadows();
         if layers.is_empty() {
             return Some(Declaration::EmptyShadow);
@@ -407,18 +594,10 @@ fn set(
             .iter()
             .map(|s| {
                 Some(ShadowLayer {
-                    colour: match s.color {
-                        ColorValue::Role(id) if !allow_roles => {
-                            ShadowColour::Pair(resolve_role_pair(plan, id)?)
-                        }
-                        c => fixed_or_pair(
-                            platform_fallback(c)?,
-                            ShadowColour::Fixed,
-                            ShadowColour::Pair,
-                        )?,
-                    },
+                    colour: colour(Some(s.color))?,
                     geometry: [s.offset.x, s.offset.y, s.blur, s.spread].map(f32::to_bits),
                     inset: s.inset,
+                    drop: false,
                 })
             })
             .collect::<Option<Box<[_]>>>()?;
@@ -430,6 +609,20 @@ fn set(
     if let Some(field) = super::paint::field(id.name()) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
+        }
+        if field == PaintField::ColorScheme {
+            return super::parse_scalar_open(plan, binding, value);
+        }
+        #[cfg(any(not(exact_core_product), exact_vectors))]
+        if field == PaintField::StrokeDasharray {
+            // The vector catalogue has the dashes of a literal, so the scene carries none.
+            return match super::literal_value(plan, binding) {
+                Some(_) => Some(Declaration::Clear),
+                None => super::parse_scalar_open(plan, binding, value),
+            };
+        }
+        if field.is_timeline() {
+            return paint_values::timeline(plan, binding, value).map(Declaration::Timeline);
         }
         return paint_values::parse(plan, binding, id, field, value, allow_roles)
             .map(Declaration::Paint);
@@ -451,12 +644,16 @@ fn set(
         K::OverflowWrap => Some(|p| p.overflow_wrap as u16),
         K::Hyphens => Some(|p| p.hyphens as u16),
         K::TextWrapStyle => Some(|p| p.text_wrap_style as u16),
+        K::WritingMode => Some(|p| p.writing_mode as u16),
         K::FieldSizing => Some(|p| p.field_sizing as u16),
         K::TextBoxTrim => Some(|p| p.text_box_trim as u16),
         K::TextBoxEdge => Some(|p| p.text_box_edge as u16),
         K::FontStyle => Some(|p| p.font_style as u16),
         K::FontFamily => Some(|p| p.font_family),
         K::FontVariantNumeric => Some(|p| p.font_variant_numeric.into()),
+        K::FontVariantCaps => Some(|p| p.font_variant_caps as u16),
+        K::SymbolVariant => Some(|p| p.symbol_variant as u16),
+        K::AllowsTightening => Some(|p| p.allows_tightening as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
         | K::FontSize
@@ -466,12 +663,14 @@ fn set(
         | K::PlaceholderColor
         | K::PointerEvents
         | K::ScrollbarWidth
+        | K::OverscrollBehaviorY
         | K::ScrollSnapType
         | K::ScrollSnapStop
         | K::ScrollSnapAlign
         | K::AspectRatio
         | K::LetterSpacing
-        | K::LineClamp => None,
+        | K::LineClamp
+        | K::Fit => None,
         _ if box_property.is_some() => None,
         _ => return None,
     };
@@ -483,9 +682,13 @@ fn set(
     if id == K::OverflowX && !matches!(value.as_str(), Some("auto" | "scroll")) {
         return None;
     }
+    // A placeholder keeps one pair, whatever accent is around it.
     let ink = value
         .as_str()
-        .filter(|_| id == K::TextColor)
+        .filter(|name| match id {
+            K::TextColor => !allow_roles.keeps_name(plan, name),
+            _ => id == K::PlaceholderColor,
+        })
         .and_then(|name| (super::THEME.colour)(plan, name))
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
@@ -493,6 +696,11 @@ fn set(
         // Contextual lookups require a selected theme or a host colour receipt, except fixed
         // `family` theme tokens (`kind == 6`) resolved directly onto `plan.stacks`.
         let lower = text.to_ascii_lowercase();
+        #[cfg(exact_theme_modes)]
+        let ink = matches!(id, K::TextColor | K::PlaceholderColor)
+            && exact_core_plan::modes::token(plan, text.trim()).is_some();
+        #[cfg(not(exact_theme_modes))]
+        let ink = false;
         let fixed_family_token = id == K::FontFamily
             && plan.theme.iter().any(|r| {
                 r.kind == 6
@@ -503,15 +711,18 @@ fn set(
         if lower.contains("color(--")
             || text.contains("-exact-platform-color(")
             || (box_property.is_some_and(|p| {
-                p.border_width_side().is_none() || lower.trim() != "-exact-hairline"
+                let whole = lower.trim();
+                (p.border_width_side().is_none() || whole != "-exact-hairline")
+                    && !exact_kernel_style::style::relative::is_system(whole)
             }) && lower.contains("-exact-")
                 && !lower.contains("env(-exact-")
                 && !lower.contains("var(--exact-safe-area-inset-")
                 && !exact_kernel_style::style::env::reads_bar_inset(&lower)
                 && !exact_kernel_style::style::env::reads_local_region(&lower)
-                && !exact_kernel_style::style::env::reads_window_insets(&lower)
+                && !exact_kernel_style::style::env::reads_optional_insets(&lower)
                 && !lower.contains(exact_kernel_style::style::env::KEYBOARD_BOTTOM))
             || (!fixed_family_token
+                && !ink
                 && exact_kernel_style::style::theme::names(text.trim())
                 && roles::role(text).is_none())
         {
@@ -558,15 +769,13 @@ fn set(
     }
     let typed = match id {
         K::TextColor => match patch.text_color {
-            ColorValue::Role(id) if allow_roles => StyleValue::ColorRole(id + 1),
+            ColorValue::Role(id) if allow_roles.keeps(plan, id) => StyleValue::ColorRole(id + 1),
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
-            c => {
-                let literal = match c {
-                    ColorValue::Wide(_) => c.fallback(),
-                    _ => platform_fallback(c)?,
-                };
-                fixed_or_pair(literal, StyleValue::Color, StyleValue::ColorPair)?
-            }
+            c => fixed_or_pair(
+                platform_fallback(c)?,
+                StyleValue::Color,
+                StyleValue::ColorPair,
+            )?,
         },
         K::PointerEvents => match patch.get(id) {
             RowValue::Enum(word @ ("auto" | "none")) => {
@@ -574,7 +783,11 @@ fn set(
             }
             _ => return None,
         },
-        K::ScrollbarWidth | K::ScrollSnapType | K::ScrollSnapStop | K::ScrollSnapAlign => {
+        K::ScrollbarWidth
+        | K::OverscrollBehaviorY
+        | K::ScrollSnapType
+        | K::ScrollSnapStop
+        | K::ScrollSnapAlign => {
             let RowValue::Enum(word) = patch.get(id) else {
                 return None;
             };
@@ -605,6 +818,7 @@ fn set(
             None => StyleValue::Factor(patch.letter_spacing.to_bits()),
         },
         K::LineClamp => StyleValue::Integer(patch.line_clamp),
+        K::Fit => StyleValue::Factor(patch.fit.to_bits()),
         // A relative row holds a provisional length until the host supplies its body size.
         K::LineHeight | K::FontSize => match patch.relative.get(id) {
             Some((Unit::FontMath(expr), _)) => {
@@ -614,7 +828,12 @@ fn set(
                 exact_kernel_style::Dimension::Viewport(axis, amount),
             )),
             Some((Unit::Rem, n)) if n >= 0. && n.is_finite() => StyleValue::Rem(n.to_bits()),
-            Some((Unit::Em, n)) if n >= 0. && n.is_finite() => StyleValue::Factor(n.to_bits()),
+            // A child inherits the length that `em` makes here, and the multiple of a bare number.
+            Some((Unit::Em, n)) if n >= 0. && n.is_finite() => match id {
+                K::LineHeight => StyleValue::Em(n.to_bits()),
+                _ => StyleValue::Factor(n.to_bits()),
+            },
+            Some((Unit::LineGap, px)) => exact_core::style_ir::literal::line_gap(px)?,
             _ if id == K::LineHeight => match patch.line_height {
                 exact_kernel_style::LineHeight::Normal => StyleValue::Auto,
                 exact_kernel_style::LineHeight::Number(n) if n.is_finite() && n >= 0. => {
@@ -652,7 +871,7 @@ fn set(
 /// base length an author names, as that column has it. A product embeds only the
 /// representable answers for its own literals, one for each column that has one.
 pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Option<Declaration> {
-    metric_with_roles(plan, b, value, column, supports_colour_roles(Some(column)))
+    metric_with_roles(plan, b, value, column, Roles::read(Some(column)))
 }
 
 pub(super) fn appkit_metric(
@@ -661,8 +880,8 @@ pub(super) fn appkit_metric(
     value: &Value,
     column: Column,
 ) -> Option<Declaration> {
-    // A grouped card uses the Mac surface and the gap between rows.
-    // Its list still shares the other Apple layout metrics.
+    // A grouped card uses the Mac surface and the gap between rows, and a row keeps its value
+    // beside its title. The list still shares the other Apple layout metrics.
     let column = match (column, b.written, value.as_str()) {
         (Column::Web, false, Some(text)) if text.starts_with("-exact-grouped-row-inset") => {
             Column::Mac
@@ -680,13 +899,14 @@ pub(super) fn appkit_metric(
                 | "-exact-grouped-row-padding-end"
                 | "-exact-grouped-row-padding-block"
                 | "-exact-grouped-row-min-height"
+                | "-exact-grouped-value-wrap"
                 | "-exact-grouped-page-ground"
                 | "-exact-grouped-ground",
             ),
         ) => Column::Mac,
         _ => column,
     };
-    metric_literal_colours(plan, b, value, column)
+    metric_with_roles(plan, b, value, column, Roles::pairs(true))
 }
 
 pub(super) fn metric_literal_colours(
@@ -695,7 +915,7 @@ pub(super) fn metric_literal_colours(
     value: &Value,
     column: Column,
 ) -> Option<Declaration> {
-    metric_with_roles(plan, b, value, column, false)
+    metric_with_roles(plan, b, value, column, Roles::pairs(false))
 }
 
 pub(super) fn parse_in_column(
@@ -707,10 +927,28 @@ pub(super) fn parse_in_column(
     if b.is_style(StyleId::SafeArea) {
         return safe_area(value, column);
     }
-    let allow_roles = supports_colour_roles(Some(column));
-    match in_column(plan, b, value, column) {
+    let allow_roles = Roles::read(Some(column));
+    let declared = match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),
+    };
+    terminal_rows(b, value, column, declared?)
+}
+
+/// Every line of a terminal is one row, whatever the element's font.
+fn terminal_rows(
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+    declared: Declaration,
+) -> Option<Declaration> {
+    match (column, declared) {
+        (Column::Terminal, Declaration::Set(StyleValue::Math(id))) if math::in_lines(id) => {
+            let style = StyleId::from_bit(u32::from(b.id))?;
+            let length = cells::terminal_length(style, math::dimension(id)?)?;
+            box_values::dimension(super::style_operand(style)?, length, value).map(Declaration::Set)
+        }
+        (_, declared) => Some(declared),
     }
 }
 
@@ -720,7 +958,7 @@ fn parse_metric(
     value: &Value,
     written: &Value,
     column: Column,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<Declaration> {
     if b.id == StyleId::TextAlign as u16 && matches!(written, Value::Option(None)) {
         return Some(Declaration::Set(StyleValue::UNSET_ALIGNMENT));
@@ -738,7 +976,12 @@ fn parse_metric(
             .theme
             .iter()
             .any(|r| plan.str(r.role).eq_ignore_ascii_case("AccentColor"));
-    let parsed = parse_with_roles(plan, b, written, allow_roles || symbol_tint)?;
+    let allow_roles = if symbol_tint {
+        Roles::Scene
+    } else {
+        allow_roles
+    };
+    let parsed = parse_with_roles(plan, b, written, allow_roles)?;
     use exact_core::style_ir::StylePropId as P;
     use exact_kernel_style::style::metrics;
     let Declaration::Set(length @ (StyleValue::Length(_) | StyleValue::Points(_))) = &parsed else {
@@ -764,6 +1007,9 @@ fn parse_metric(
                 UIKIT_GROUPED_ROW_INSET * 64,
             )
         }
+        (metrics::READABLE_ROW_INSET, _) if column == Column::Ios => {
+            StyleValue::ReadableInset(length.length(0).ok()??)
+        }
         _ => return Some(parsed),
     };
     Some(Declaration::Set(resolved))
@@ -774,7 +1020,7 @@ pub(super) fn metric_with_roles(
     b: &BindingsRow,
     value: &Value,
     column: Column,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<Declaration> {
     let id = StyleId::from_bit(u32::from(b.id))?;
     let is_paint = super::paint::field(id.name()).is_some();
@@ -795,16 +1041,23 @@ pub(super) fn metric_with_roles(
             .as_str()
             .and_then(exact_kernel_style::style::metrics::sheet)
             .is_some();
-    match parse_metric(plan, b, value, &written, column, allow_roles)? {
+    let declared = parse_metric(plan, b, value, &written, column, allow_roles)?;
+    match terminal_rows(b, value, column, declared)? {
         d @ Declaration::Clear => Some(d),
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
-        d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
+        d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Em(_))
+            if id == StyleId::LineHeight =>
+        {
+            Some(d)
+        }
+        d @ Declaration::Set(StyleValue::Math(sum)) if math::in_lines(sum) => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)
             | StyleValue::ControllerPadding(..)
+            | StyleValue::ReadableInset(_)
             | StyleValue::Points(_)
             | StyleValue::Calc(_)
             | StyleValue::Percent(_)
@@ -835,6 +1088,14 @@ pub(super) fn unsets(id: u16, value: &Value) -> bool {
     })
 }
 
+pub(super) fn bind_profiles(plan: &Plan) -> exact_kernel_style::style::profiled::DeclarationScope {
+    exact_kernel_style::style::profiled::declarations(
+        plan.profiles
+            .iter()
+            .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
+    )
+}
+
 /// Parse one style binding of `plan` into `patch` without depending on `exact-runner`.
 pub(super) fn set_binding_style(
     patch: &mut exact_kernel_style::StyleProps,
@@ -860,14 +1121,8 @@ pub(super) fn set_binding_style(
             .windows(8)
             .any(|w| w.eq_ignore_ascii_case(b"color(--"))
     });
-    let _profiles =
-        (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty())).then(|| {
-            style::profiled::declarations(
-                plan.profiles
-                    .iter()
-                    .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
-            )
-        });
+    let _profiles = (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty()))
+        .then(|| bind_profiles(plan));
     let _theme = (!plan.theme.is_empty() && value.is_str()).then(|| theme_batch::bind(plan));
     let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
     let input = match value {
@@ -931,7 +1186,8 @@ fn stack_keys(plan: &Plan) -> impl Iterator<Item = (String, u16)> + '_ {
     })
 }
 
-fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
+/// The stack for a family that a page computes: one that the plan holds, or a generic one.
+pub fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
     let key = typeface::family_key_of(family);
     if let Some((_, id)) = stack_keys(plan).find(|(k, _)| *k == key) {
         return Some(id);
@@ -944,7 +1200,12 @@ thread_local! {
     pub(super) static THEME_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn plan_theme_table(plan: &Plan) -> exact_kernel_style::style::theme::Table {
+/// The theme as `tuple` of the design's modes has it. The first is the default.
+fn plan_theme_table(
+    plan: &Plan,
+    tuple: usize,
+    #[cfg_attr(not(exact_dials), allow(unused_variables))] read: theme_batch::Read,
+) -> exact_kernel_style::style::theme::Table {
     #[cfg(test)]
     THEME_BUILDS.set(THEME_BUILDS.get() + 1);
     use exact_kernel_style::style::theme::{self, Kind};
@@ -955,7 +1216,8 @@ fn plan_theme_table(plan: &Plan) -> exact_kernel_style::style::theme::Table {
         stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
     };
     let mut entries = Vec::new();
-    for row in &plan.theme {
+    #[cfg_attr(not(exact_dials), allow(unused_variables))]
+    for (index, row) in plan.theme.iter().enumerate() {
         let Some(kind) = Kind::of(row.kind) else {
             continue;
         };
@@ -965,13 +1227,17 @@ fn plan_theme_table(plan: &Plan) -> exact_kernel_style::style::theme::Table {
         }
         let varies = row.slices.len > 0;
         let raw = if varies {
-            plan.str(plan.theme_slices[row.slices.start as usize].value)
+            plan.str(plan.theme_slices[row.slices.start as usize + tuple].value)
         } else {
             plan.str(row.value)
         };
         let value = match kind {
             Kind::Type | Kind::Family => {
                 typeface::entry(kind, raw, stack).map_or(Cow::Borrowed(raw), Cow::Owned)
+            }
+            #[cfg(exact_dials)]
+            Kind::Color => {
+                dials::read(plan, index, raw, read).map_or(Cow::Borrowed(raw), Cow::Owned)
             }
             _ => Cow::Borrowed(raw),
         };
@@ -991,7 +1257,7 @@ fn plan_theme_table(plan: &Plan) -> exact_kernel_style::style::theme::Table {
 fn height_inputs(p: &Plan, b: &BindingsRow, v: &Value) -> Option<String> {
     use exact_kernel_style::style::theme;
     // Record the names before the host column substitutes its own base lengths.
-    let (_, mut names) = theme::recorded(|| set(p, b, v, true));
+    let (_, mut names) = theme::recorded(|| set(p, b, v, Roles::Scene));
     let word = v.as_str()?.trim();
     if names.is_empty() && word.bytes().all(|c| c.is_ascii_alphabetic()) && !word.is_empty() {
         names.push(word.into());
@@ -1008,11 +1274,13 @@ fn height_inputs(p: &Plan, b: &BindingsRow, v: &Value) -> Option<String> {
 }
 
 // A token can resolve to another binding's literal. Sort aliases after all
-// authored values so the literal keeps its own declaration.
+// authored values so the literal keeps its own declaration. A token that keeps a
+// `role` never takes the colour that the design has for it, so it has no alias.
 pub(super) fn guards(
     p: &Plan,
     b: &BindingsRow,
     v: &Value,
+    role: bool,
     reads_plan: &mut bool,
 ) -> Option<impl Iterator<Item = (bool, String)>> {
     let id = StyleId::from_bit(u32::from(b.id))?;
@@ -1034,9 +1302,8 @@ pub(super) fn guards(
         }
         s => {
             let raw = s.as_str()?;
-            // Display consumes the keyword itself. A token's colour is never a display value.
-            let resolved =
-                exact_core_plan::theme_fixed_value(p, id, raw).filter(|_| id != StyleId::Display);
+            let resolved = exact_core_plan::theme_fixed_value(p, id, raw)
+                .filter(|_| !matches!(id, StyleId::Display | StyleId::ColorScheme));
             // Both layout and paint pass the base name to the column reader.
             // Share its arm with direct uses instead of emitting one per alias.
             let mut word = raw;
@@ -1049,7 +1316,8 @@ pub(super) fn guards(
                     if exact_kernel_style::style::scale::is_base(text) {
                         word = text;
                     }
-                    (text != word).then(|| (true, format!("v.as_str() == Some({text:?})")))
+                    (text != word && !(role && own_colour(text)))
+                        .then(|| (true, format!("v.as_str() == Some({text:?})")))
                 }
                 None => None,
             };
@@ -1061,208 +1329,14 @@ pub(super) fn guards(
 
 #[path = "lengths.rs"]
 mod lengths;
-use lengths::{open_results, Source};
+pub use lengths::loaded_input;
+#[path = "open_lengths.rs"]
+mod open_lengths;
+pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing};
 
-#[derive(Default)]
-pub(super) struct OpenLengths<'a> {
-    pub fixed: Vec<(Value, Declaration)>,
-    pub terms: Vec<(&'a str, &'a str, math::Source)>,
-    pub unread: Vec<(&'a str, Missing<'a>)>,
-}
-
-pub(super) enum Missing<'a> {
-    Invalid,
-    Whole,
-    Part,
-    Partial(&'a str),
-    Template(&'a str),
-}
-
-/// A choice can return a complete literal on one arm and a live calculation
-/// on another. Check and emit both with the same readers.
-pub(super) fn open_lengths<'a>(
-    plan: &'a Plan,
-    binding: &BindingsRow,
-    index: usize,
-    parse: exact_core_plan::StyleLink,
-) -> OpenLengths<'a> {
-    let mut out = OpenLengths::default();
-    let Some(id) = binding.style_id().filter(|&id| is_length(id)) else {
-        return out;
-    };
-    if let Some(pair) = fixed_length(plan, binding, parse) {
-        out.fixed.push(pair);
-        return out;
-    }
-    let live = super::style_operand(id).is_some_and(|p| p.accepts_math_input());
-    let font = id == StyleId::FontSize;
-    for (source, kept) in open_results(plan, binding.expr, index, id) {
-        let (text, suffix) = match source {
-            Source::Literal(id) => {
-                let text = plan.str(id);
-                let value = Value::str(text);
-                if !needs_link(plan, binding, &value) {
-                    continue;
-                }
-                if let Some(decl @ Declaration::Set(_)) =
-                    parse(plan, binding, &value).filter(lowers)
-                {
-                    out.fixed.push((value, decl));
-                    continue;
-                }
-                if !names_function(text) && in_column(plan, binding, &value, Column::Web).is_none()
-                {
-                    continue;
-                }
-                (text, Missing::Whole)
-            }
-            Source::Template(head, tail) => {
-                let (prefix, suffix) = (plan.str(head), plan.str(tail));
-                if live {
-                    let tree = if font {
-                        calc::font_size_template(prefix, suffix)
-                    } else {
-                        math::link_segments();
-                        calc::box_template(prefix, suffix)
-                    };
-                    if let Some(term) = tree
-                        .map(math::Source::Template)
-                        .filter(|s| s.lower(&mut Vec::new()).is_some())
-                    {
-                        out.terms.push((prefix, suffix, term));
-                        continue;
-                    }
-                }
-                (prefix, Missing::Template(suffix))
-            }
-            // The rest of a shared numeric reader's template must be fixed.
-            Source::Partial(head, _, true) if live => (plan.str(head), Missing::Invalid),
-            Source::Partial(head, tail, _) => (plan.str(head), Missing::Partial(plan.str(tail))),
-            Source::Invalid(head) => (plan.str(head), Missing::Invalid),
-            Source::Part(id) => {
-                let text = plan.str(id);
-                if !names_function(text) {
-                    let value = Value::str(&format!("1{text}"));
-                    if !needs_link(plan, binding, &value)
-                        || !matches!(parse(plan, binding, &value), Some(Declaration::Set(_)))
-                    {
-                        continue;
-                    }
-                }
-                (text, Missing::Part)
-            }
-            _ => continue,
-        };
-        if !kept {
-            out.unread.push((text, suffix));
-        }
-    }
-    out
-}
-
-/// Whether the math table of a product can hold the value.
-pub(super) fn lowers(value: &Declaration) -> bool {
-    let Declaration::Set(StyleValue::Math(id)) = value else {
-        return true;
-    };
-    let source = math::Source::Dimension(*id);
-    source.lower(&mut Vec::new()).is_some()
-}
-
-/// The calculation a helper returns for constant arguments, when a product links it whole.
-fn fixed_length(
-    plan: &Plan,
-    binding: &BindingsRow,
-    parse: exact_core_plan::StyleLink,
-) -> Option<(Value, Declaration)> {
-    let value = exact_core_plan::fixed_template(plan, binding)?;
-    let decl = parse(plan, binding, &value).filter(lowers)?;
-    let whole = matches!(
-        decl,
-        Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))
-    );
-    (whole
-        || binding.is_style(StyleId::LineHeight)
-        || value.as_str().and_then(calc::math_function).is_some())
-    .then_some((value, decl))
-}
-
-/// Whether the first parenthesis in `text` opens a CSS length function.
-fn names_function(text: &str) -> bool {
-    let name = text
-        .split_once('(')
-        .and_then(|(before, _)| before.rsplit(|c: char| !c.is_ascii_alphanumeric()).next());
-    name.is_some_and(|name| {
-        ["calc", "min", "max", "clamp", "env", "var"]
-            .iter()
-            .any(|function| function.eq_ignore_ascii_case(name))
-    })
-}
-
-/// A computed colour can return a system role through an optional argument
-/// or its fallback. Resolve those names before the product's sRGB reader runs.
-pub(super) fn open_roles(
-    plan: &Plan,
-    binding: &BindingsRow,
-    parse: exact_core_plan::StyleLink,
-    arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
-) -> Option<()> {
-    use exact_plan::{bytecode, Opcode, StrId};
-    let mut word = None;
-    for step in bytecode::transitive_instructions(plan, &plan.code_at(binding.expr)) {
-        let step = step.ok()?;
-        if let Some(id) = word.take() {
-            if matches!(
-                step.op,
-                Opcode::Return | Opcode::Jump | Opcode::DropLocal | Opcode::Some
-            ) {
-                let name = plan.str(id);
-                if roles::role(name).is_some() {
-                    let value = Value::str(name);
-                    arm(&value, parse(plan, binding, &value)?)?;
-                }
-            }
-        }
-        if step.op == Opcode::Str {
-            word = Some(StrId(step.args[0] as u32));
-        }
-    }
-    Some(())
-}
-
-/// Whether a caret can name a colour that the device chooses. A theme can fix it for a literal.
-/// The reader of an open value knows no such name.
-pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow, index: usize) -> bool {
-    let mut found = false;
-    let literal = exact_core_plan::binding_literal_value(plan, binding).is_some();
-    let mut read = |value: &Value| {
-        found |= !literal
-            && value
-                .as_str()
-                .is_some_and(|word| roles::role(word).is_some());
-        let mut patch = StyleProps::default();
-        found |= set_binding_style(&mut patch, binding, value, plan).is_ok()
-            && match patch.caret_color {
-                Some(ColorValue::Role(id)) => {
-                    roles::role_of(id).is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
-                }
-                Some(ColorValue::Platform(_)) => true,
-                _ => false,
-            };
-    };
-    let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
-        read(&value);
-        Some(())
-    });
-    if closed.is_none() {
-        for (source, _) in open_results(plan, binding.expr, index, StyleId::CaretColor) {
-            if let Source::Literal(id) = source {
-                read(&Value::str(plan.str(id)));
-            }
-        }
-    }
-    found
-}
+#[path = "open_colours.rs"]
+mod open_colours;
+pub(super) use open_colours::{android, caret_follows_host, invalid_initial_colour, open_roles};
 
 pub(super) fn is_length(id: StyleId) -> bool {
     super::style_operand(id).is_some_and(|p| {

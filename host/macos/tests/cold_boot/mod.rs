@@ -16,18 +16,18 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
     let resources = contents.join("Resources");
     fs::create_dir_all(&macos).unwrap();
     fs::create_dir_all(&resources).unwrap();
-    fs::write(
-        contents.join("Info.plist"),
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>LSBackgroundOnly</key><true/>
-  <key>CFBundleIdentifier</key><string>org.example.coldboot</string>
-  <key>CFBundleName</key><string>ColdBoot</string>
-  <key>CFBundleExecutable</key><string>ColdBoot</string>
-</dict></plist>"#,
-    )
-    .unwrap();
+    let set_window = |window: serde_json::Value| {
+        let manifest = serde_json::json!({"host": {"macos": {"window": window}}});
+        let config =
+            exact_macos::MacosAppConfig::parse_json(&manifest.to_string(), "ColdBoot").unwrap();
+        let info = exact_macos::plist::render_info_plist(&config).unwrap();
+        fs::write(
+            contents.join("Info.plist"),
+            info.replacen("<dict>", "<dict><key>LSBackgroundOnly</key><true/>", 1),
+        )
+        .unwrap();
+    };
+    set_window(serde_json::json!({}));
     let plan = resources.join("plan.bin");
     fs::write(&plan, b"plan").unwrap();
     let host = workspace_root().join("host/macos/swift");
@@ -86,23 +86,67 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
         );
         stderr.into_owned()
     };
+    let opened = "launch1.start\nlaunch2.start\nmenu\nplan.read\nplan.load\nopen\n";
+    let closed = "close\nlaunch2.stop\nlaunch1.stop\n";
     for args in APPEARANCES {
-        run(
-            args,
-            true,
-            "launch1.start\nlaunch2.start\nmenu\nplan.read\nplan.load\nopen\nclose\nlaunch2.stop\nlaunch1.stop\n",
-        );
+        run(args, true, &format!("{opened}{closed}"));
     }
     run(
         &["--exact-background", "--fail-launch2"],
         false,
         "launch1.start\nlaunch2.start\nlaunch1.stop\ndelivery.refused\n",
     );
+    run(
+        &["--exact-background", "--pending-save"],
+        true,
+        &format!("{opened}saved\n{closed}"),
+    );
+    run(
+        &["--exact-background", "--pending-save", "--review-quit"],
+        true,
+        &format!("{opened}approved\nsaved\n{closed}"),
+    );
+    run(
+        &["--exact-background", "--cancel-quit"],
+        true,
+        &format!("{opened}cancelled\n"),
+    );
+    for compact in [false, true] {
+        set_window(serde_json::json!({
+            "hiddenTitle": true,
+            "compactToolbar": compact,
+            "background": {"light": "#F8FAFC", "dark": "#0f172a"}
+        }));
+        let mut args = vec!["--exact-background", "--custom-window"];
+        if compact {
+            args.push("--compact");
+        }
+        run(&args, true, &format!("{opened}{closed}"));
+    }
+    for args in [
+        &["--exact-background", "--exact-script", "press:save"][..],
+        &["--exact-settings-dir", "settings"],
+        &["--exact-snapshot-png", "page.png", "--exact-probe"],
+        &["--exact-probe", "--exact-background"],
+    ] {
+        let error = run(args, false, "");
+        assert!(
+            error.contains("Provide --exact-probe <report.json>"),
+            "{error}"
+        );
+    }
+    let refused = "launch2.stop\nlaunch1.stop\ndelivery.refused\n";
+    let error = run(
+        &["--exact-background", "--fail-app"],
+        false,
+        &format!("launch1.start\nlaunch2.start\nmenu\nplan.read\nplan.load\n{refused}"),
+    );
+    assert!(error.contains("cannot open Resources/plan.bin"), "{error}");
     fs::remove_file(&plan).unwrap();
     let error = run(
         &["--exact-background"],
         false,
-        "launch1.start\nlaunch2.start\nmenu\nlaunch2.stop\nlaunch1.stop\n",
+        &format!("launch1.start\nlaunch2.start\nmenu\n{refused}"),
     );
     assert!(error.contains("cannot read Resources/plan.bin"), "{error}");
 }
@@ -155,6 +199,8 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
         .arg(host.join("WindowInsets.swift"))
         .arg(host.join("SystemScheme.swift"))
         .arg(host.join("Text.swift"))
+        .arg(host.join("../../../apple/swift/FittingWidth.swift"))
+        .arg(host.join("../../../apple/fonts/FaceOptionsStub.swift"))
         .arg(&harness)
         .arg("-o")
         .arg(&executable)
@@ -169,6 +215,11 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
         ("", &[][..]),
         ("CFBundleURLTypes", &["--waits"]),
         ("CFBundleDocumentTypes", &["--waits"]),
+        ("UTExportedTypeDeclarations", &["--waits"]),
+        ("", &["--delays", "0.75", "0.25", "0.75"]),
+        ("", &["--delays", "0.25", "1.5", "1"]),
+        ("", &["--delays", "inf", "0.25", "0.25"]),
+        ("", &["--delays", "-1", "nan", "0"]),
     ] {
         let types = if declares.is_empty() {
             String::new()
@@ -198,7 +249,7 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
             .unwrap();
         assert!(
             out.status.success(),
-            "LaunchChecks {declares} failed:\nstdout: {}\nstderr: {}",
+            "LaunchChecks {declares} {args:?} failed:\nstdout: {}\nstderr: {}",
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );

@@ -32,11 +32,21 @@
 extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
+use exact_sort::SmallSort;
+mod answers;
 mod components;
 mod defaults;
+mod dials;
+mod family_name;
 mod fetch_body;
+mod functions;
+mod lives;
+mod looks;
 mod mutation_failures;
+mod refusal;
 mod sheets;
+mod sources;
+mod timeouts;
 mod timers;
 
 pub mod asm;
@@ -56,11 +66,94 @@ pub mod units;
 mod unsettled;
 pub use code_pool::CodeSlice;
 pub use entry::entry_identifier;
+pub use family_name::is_css_family_name;
+pub use refusal::{CodeError, PlanError, MAX_SITE_DEPTH};
 pub use units::Units;
 pub use unsettled::is_literal;
+
+/// Whether the product prints `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
+pub const FULL_DATES: bool = cfg!(all(exact_date_styles, exact_full_dates));
+
+/// Whether the product prints `formatNumber`'s `"file"`.
+pub const FILE_SIZES: bool = cfg!(exact_file_sizes);
+
+impl Plan {
+    /// Whether any code counts the scalars of a string.
+    pub fn counts_scalars(&self) -> bool {
+        #[cfg(exact_count_scalars)]
+        {
+            !self.scalar_counts.is_empty()
+        }
+        #[cfg(not(exact_count_scalars))]
+        {
+            false
+        }
+    }
+
+    /// Whether any code uses `formatDate`'s `"full"`, the last of [`DATE_STYLES`].
+    pub fn has_full_dates(&self) -> bool {
+        #[cfg(exact_date_styles)]
+        {
+            let full = 1 << (DATE_STYLES.len() - 1);
+            self.date_styles.iter().any(|row| row.mask & full != 0)
+        }
+        #[cfg(not(exact_date_styles))]
+        {
+            false
+        }
+    }
+
+    /// Whether any code uses one of [`DATE_STYLES`].
+    pub fn has_date_styles(&self) -> bool {
+        #[cfg(exact_date_styles)]
+        {
+            !self.date_styles.is_empty()
+        }
+        #[cfg(not(exact_date_styles))]
+        {
+            false
+        }
+    }
+}
+
 /// Static routes store this sentinel in `routes.pages` (LLP 1235 D2).
 /// `routes.pages_args` holds a `Value::List` of strings. Authored identifiers exclude `@`.
 pub const STATIC_PAGES: &str = "@static";
+
+/// Begins the command that follows a reveal with `then=`. The action's name completes it, and the
+/// held values are its arguments (LLP 1070.000 §1).
+pub const REVEAL_THEN: &str = "@then/";
+
+/// Begins the command that follows a `setSelectionRange` with `then=` (LLP 1258.001 D3.3).
+pub const SELECTION_THEN: &str = "@selected/";
+
+/// Begins the command of `motion("id", then=action)`. The action's name completes it. Its arguments
+/// are the element's `id` and then the held values (LLP 1172.012 E13).
+pub const MOTION_THEN: &str = "@moved/";
+
+/// The action that takes the result of `command`, if it names one with `then=`.
+pub fn command_result(command: &str) -> Option<&str> {
+    let after = |prefix| command.strip_prefix(prefix);
+    [REVEAL_THEN, SELECTION_THEN, MOTION_THEN]
+        .into_iter()
+        .find_map(after)
+}
+
+/// The type of a range that a field's selection hands an action (LLP 1258.001 D3.2).
+pub const TEXT_RANGE: &str = "TextRange";
+
+/// The field of a [`TEXT_RANGE`] that names the text it belongs to. Authored names exclude `@`.
+pub const TEXT_RANGE_TEXT: &str = "@text";
+
+/// The send that replaces a range only while the field still holds that text.
+pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
+
+/// The source of `send outcome = share(url=link)` (LLP 1069.003). An app can have a source of
+/// its own named `share`, and authored names exclude `@`.
+pub const SHARE_SEND: &str = "@share";
+
+/// Commands drained together after a successful turn (LLP 1096).
+pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
 
 /// Prefix of the trailing argument that identifies a declared view event.
 pub const EVENT_MARKER: &str = "exact:event:";
@@ -246,198 +339,6 @@ pub struct Bytes {
     pub len: u32,
 }
 
-/// Why a plan (or a value) was refused. Nothing was adopted.
-#[allow(missing_docs)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlanError {
-    Truncated {
-        needed: usize,
-        available: usize,
-    },
-    BadMagic,
-    /// An executable derive references itself or a later executable row.
-    DeriveOrder {
-        row: u32,
-        dependency: u32,
-    },
-    /// A running host received a snapshot, or the snapshot reader received another entry.
-    WrongEntry,
-    /// A plan compiled for another surface than the host's (LLP 1101.003
-    /// D9): a terminal plan on a GUI host, or a GUI plan on the terminal.
-    WrongSurface {
-        plan: String,
-        host: &'static str,
-    },
-    UnsupportedVersion(u32),
-    FormatDigestMismatch {
-        expected: u64,
-        actual: u64,
-    },
-    /// A Format-7 plan carries a table outside the decoder's `ADMITTED` mask (`LLP 1248` D4).
-    UnadmittedTable {
-        id: u8,
-        table: &'static str,
-    },
-    /// A Format-7 `EXT_FEATURES` optional table digest differs from this decoder's schema (`LLP 1248` D4).
-    TableDigestMismatch {
-        table: &'static str,
-        expected: u64,
-        actual: u64,
-    },
-    BadCount(u32),
-    BadUtf8,
-    TrailingBytes(usize),
-    UnknownEnum {
-        table: &'static str,
-        field: &'static str,
-        value: u8,
-    },
-    BadReference {
-        table: &'static str,
-        row: u32,
-        field: &'static str,
-    },
-    BadCode {
-        table: &'static str,
-        row: u32,
-        field: &'static str,
-        error: CodeError,
-    },
-    UnknownValueTag(u8),
-    NonFiniteValue,
-    ValueTooDeep,
-    /// A region's arm count does not match its kind (`if`/`match` 2, `for` 1).
-    RegionArms {
-        region: u32,
-        kind: RegionKind,
-        arms: u32,
-    },
-    /// An arm's back-reference names a region that does not own it.
-    ArmOwner {
-        arm: u32,
-    },
-    /// A timer carries invalid wait or tolerance options (LLP 1147).
-    TimerWait {
-        /// The invalid timer row.
-        timer: u32,
-    },
-    /// A timer with a zero interval would never make progress.
-    ZeroInterval {
-        timer: u32,
-    },
-    /// A frame timer (LLP 1073) carries no interval and repeats.
-    FrameTimer {
-        timer: u32,
-    },
-    /// Only a gated or keyed one-shot with a zero interval can own a delay expression.
-    #[cfg(not(exact_literal_timers))]
-    TimerDelay {
-        timer: u32,
-    },
-    /// A mutation's result slot must have at most one live owner.
-    MutationSlotOwned {
-        mutation: u32,
-        slot: u32,
-    },
-    /// A mutation's result slot is not `option<T>` for the mutation's `T`.
-    MutationSlotType {
-        mutation: u32,
-        slot: u32,
-    },
-    /// A face's weight range leaves CSS Fonts' 1–1000 domain or runs
-    /// backwards.
-    FaceWeight {
-        face: u32,
-        weight: u16,
-    },
-    /// A face's stretch range is empty or runs backwards.
-    FaceStretch {
-        face: u32,
-    },
-    /// A face source is not a portable local relative path.
-    FaceSource {
-        face: u32,
-    },
-    /// A family repeats one `(weight range, stretch range, italic)` face.
-    DuplicateFace {
-        family: u32,
-        face: u32,
-        weight: u16,
-        italic: bool,
-    },
-    /// A CSS fallback stack requires one to 64 members.
-    StackMembers {
-        stack: u32,
-        members: u32,
-    },
-    /// A stack member is either a family reference or one generic, not both.
-    StackMember {
-        member: u32,
-    },
-    /// The eight generic stacks at ids 0–7 are missing or out of order.
-    GenericStacks,
-    /// A `u16` kernel row cannot carry this many stack ids.
-    TooManyStacks(usize),
-    /// A node or region nests deeper than [`MAX_SITE_DEPTH`], or its parents
-    /// form a cycle; realization recurses once per level.
-    SiteTooDeep {
-        table: &'static str,
-        row: u32,
-    },
-    /// A type contains itself; every type-directed walk must end.
-    TypeCycle {
-        ty: u32,
-    },
-}
-
-/// How deeply sites may nest: nodes inside nodes and region arms.
-pub const MAX_SITE_DEPTH: usize = 256;
-
-/// Why a code range was refused.
-#[allow(missing_docs)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CodeError {
-    Empty,
-    Truncated {
-        pc: usize,
-    },
-    UnknownOpcode {
-        pc: usize,
-        byte: u8,
-    },
-    NonFinite {
-        pc: usize,
-    },
-    BadIndex {
-        pc: usize,
-        table: &'static str,
-        index: u32,
-    },
-    BadEnum {
-        pc: usize,
-        name: &'static str,
-        value: u8,
-    },
-    NoReturn,
-    /// A jump that is backward or not on an instruction boundary.
-    BadJump {
-        pc: usize,
-        target: u32,
-    },
-}
-
-impl CodeError {
-    /// Attach the row this code belongs to.
-    pub fn at(self, table: &'static str, row: u32, field: &'static str) -> PlanError {
-        PlanError::BadCode {
-            table,
-            row,
-            field,
-            error: self,
-        }
-    }
-}
-
 impl Plan {
     /// The declared list maximum, when the type has one.
     pub fn list_maximum(&self, ty: TypesId) -> Option<core::num::NonZeroU32> {
@@ -481,8 +382,14 @@ impl Plan {
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
         let mut code = self.code.reader();
         self.validate_base_semantics_in(&mut code)?;
+        #[cfg(exact_send_keys)]
+        self.validate_send_keys_in(&mut code)?;
+        #[cfg(exact_dials)]
+        self.validate_dials()?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
+        #[cfg(exact_functions)]
+        self.validate_functions_in(&mut code)?;
         self.validate_components()
     }
 
@@ -625,8 +532,7 @@ impl Plan {
             }
         }
         // A late slot is a root slot: an owned one is its instance's. A
-        // persisted one is an authored root slot of a small setting (LLP
-        // 1116 D5).
+        // persisted one is an authored root slot (LLP 1116 D5).
         for (i, slot) in self.slots.iter().enumerate() {
             let here = Some(SlotsId(i as u32));
             if slot.late && (slot.owner.is_some() || self.locale == here) {
@@ -695,7 +601,7 @@ impl Plan {
                     || !list.is_some_and(|t| t.kind == TypeKind::List && t.elem.is_some())
                     || resource.initial.len != 0
                     || resource.placeholder.is_some()
-                    || resource.context != 0)
+                    || resource.context != 0 && !self.visit_resource(resource))
             {
                 return Err(PlanError::BadReference {
                     table: "resources",
@@ -853,9 +759,7 @@ impl Plan {
                 field: "node",
             });
         }
-        // A look is `:hover` (1) or `:focus-visible` (2): `:active` (0) lowers
-        // to the press paint (LLP 1121 D8).
-        if let Some(i) = self.looks.iter().position(|l| !(1..=2).contains(&l.state)) {
+        if let Some(i) = self.looks.iter().position(|l| !l.has_state()) {
             return Err(PlanError::BadReference {
                 table: "looks",
                 row: i as u32,
@@ -942,18 +846,23 @@ impl Plan {
         Ok(())
     }
 
-    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): a number,
-    /// string or bool, or an option or list of one.
+    /// Whether a slot of type `ty` may be persisted (LLP 1116 D5): no part of it is `unit`.
+    /// The type table may still hold a cycle here, so each type is read once.
     pub fn persistable(&self, ty: TypesId) -> bool {
-        let scalar = |t: TypesId| {
-            matches!(
-                self.type_(t).kind,
-                TypeKind::Number | TypeKind::String | TypeKind::Bool
-            )
-        };
-        let t = self.type_(ty);
-        scalar(ty)
-            || (matches!(t.kind, TypeKind::Option | TypeKind::List) && t.elem.is_some_and(scalar))
+        let mut seen = vec![false; self.types.len()];
+        let mut next = vec![ty];
+        while let Some(t) = next.pop() {
+            if core::mem::replace(&mut seen[t.0 as usize], true) {
+                continue;
+            }
+            let row = self.type_(t);
+            if row.kind == TypeKind::Unit {
+                return false;
+            }
+            next.extend(row.elem);
+            next.extend(row.fields.iter().map(|f| self.field(f).ty));
+        }
+        true
     }
 
     /// The region whose instance frame holds an owned slot's value: its
@@ -966,7 +875,7 @@ impl Plan {
     pub fn validate_mutation_slot(&self, mutation: MutationsId) -> Result<(), PlanError> {
         let row = self.mutation(mutation);
         let slot = self.slot(row.slot);
-        if !self.single_mutation_owner(slot.owner) {
+        if !self.valid_mutation_owner(mutation.0 as usize, slot.owner) {
             return Err(PlanError::MutationSlotOwned {
                 mutation: mutation.0,
                 slot: row.slot.0,
@@ -1054,185 +963,10 @@ pub fn is_portable_asset_path(source: &str) -> bool {
         .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
-/// Whether `member`, one unquoted member of a `font-family` list, is a
-/// family name as CSS parses it (CSS Fonts 4 §2.1 `<custom-ident>+`): CSS
-/// identifiers separated by whitespace. A lone identifier may not be a
-/// CSS-wide keyword or `default`, and a complete generic family may not
-/// begin a longer name. Chrome, Firefox and WebKit agree on each case
-/// (`CSS.supports("font-family", …)`, 2026-10-12); compiled literals and
-/// run-time strings are checked by this one rule.
-pub fn is_css_family_name(member: &str) -> bool {
-    const SPACE: [char; 5] = [' ', '\t', '\n', '\r', '\x0c'];
-    let start = |c: char| c.is_ascii_alphabetic() || c == '_' || !c.is_ascii();
-    let escape =
-        |rest: &str| rest.starts_with('\\') && !rest[1..].starts_with(['\n', '\r', '\x0c']);
-    let mut idents = Vec::new();
-    let mut rest = member.trim_matches(SPACE);
-    while !rest.is_empty() {
-        let mut chars = rest.chars();
-        let first = chars.next().unwrap();
-        let second = chars.as_str();
-        let begins = if first == '-' {
-            second.starts_with('-') || second.starts_with(start) || escape(second)
-        } else {
-            start(first) || escape(rest)
-        };
-        if !begins {
-            return false;
-        }
-        let mut i = 0;
-        while i < rest.len() {
-            let tail = &rest[i..];
-            if escape(tail) {
-                // `\` then up to six hex digits and one whitespace, or any
-                // one other character; at the end, U+FFFD.
-                let hex = tail[1..]
-                    .bytes()
-                    .take(6)
-                    .take_while(u8::is_ascii_hexdigit)
-                    .count();
-                i += 1 + match hex {
-                    0 => tail[1..].chars().next().map_or(0, char::len_utf8),
-                    n => n + usize::from(tail[1 + n..].starts_with(SPACE)),
-                };
-                continue;
-            }
-            let c = tail.chars().next().unwrap();
-            if start(c) || c.is_ascii_digit() || c == '-' {
-                i += c.len_utf8();
-            } else if SPACE.contains(&c) {
-                break;
-            } else {
-                return false;
-            }
-        }
-        idents.push(&rest[..i]);
-        rest = rest[i..].trim_start_matches(SPACE);
-    }
-    let is = |ident: &str, words: &[&str]| words.iter().any(|w| ident.eq_ignore_ascii_case(w));
-    match idents.as_slice() {
-        [] => false,
-        [one] => !is(
-            one,
-            &[
-                "inherit",
-                "initial",
-                "unset",
-                "revert",
-                "revert-layer",
-                "default",
-            ],
-        ),
-        [first, ..] => !is(
-            first,
-            &[
-                "serif",
-                "sans-serif",
-                "cursive",
-                "fantasy",
-                "monospace",
-                "system-ui",
-                "math",
-            ],
-        ),
-    }
-}
-
-impl core::fmt::Display for PlanError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl core::error::Error for PlanError {}
-
-/// Sources answered by the runner, with a result shape selected by each reader.
-pub const RUNNER_OWNED_SOURCES: &[&str] = &[
-    "exactDelivery",
-    "exactViewport",
-    "exactGeometry",
-    "exactNativeChain",
-    "exactPage",
-    "exactSurface",
-    "exactCanvasPerformance",
-    "exactTime",
-    "exactTransport",
-    "exactMIDI",
-    "exactActivities",
-    "startActivity",
-    "updateActivity",
-    "endActivity",
-];
-
-/// Whether the source is supplied by the host's account subsystem.
-pub fn is_account_source(name: &str) -> bool {
-    matches!(name, "exactAccount" | "exactSignIn" | "exactSignOut")
-}
-
-pub use is_account_source as account_source;
-
-/// Whether the runner answers `name` ([`RUNNER_OWNED_SOURCES`]).
-pub fn runner_owned_source(name: &str) -> bool {
-    RUNNER_OWNED_SOURCES.contains(&name)
-}
-
-/// Whether a host supplies this source outside the app's data module.
-pub fn host_owned_source(name: &str) -> bool {
-    runner_owned_source(name) || is_account_source(name)
-}
-
-/// An admitted resource's answer boundary.
-#[derive(Clone, Copy, Debug)]
-pub enum ResourceSource {
-    /// An ordinary app or declared source.
-    Ordinary,
-    /// A fact the runner itself answers.
-    Runner,
-    /// A fact the account host answers.
-    Account,
-    /// A declared fetch that can carry credentials.
-    CredentialedFetch,
-    /// An answer whose request reads account-scoped state.
-    AccountDependent {
-        /// Whether the dependent answer still comes from the host.
-        host_owned: bool,
-    },
-}
-
-impl ResourceSource {
-    /// Classify a source name whose plan has no account-scoped resources.
-    pub fn unscoped(name: &str) -> Self {
-        if runner_owned_source(name) {
-            Self::Runner
-        } else {
-            Self::Ordinary
-        }
-    }
-
-    /// Whether this answer belongs to the running host.
-    pub fn host_owned(self) -> bool {
-        matches!(
-            self,
-            Self::Runner | Self::Account | Self::AccountDependent { host_owned: true }
-        )
-    }
-
-    /// Whether this answer belongs to the current account.
-    pub fn account_scoped(self) -> bool {
-        matches!(
-            self,
-            Self::Account | Self::CredentialedFetch | Self::AccountDependent { .. }
-        )
-    }
-}
-
-/// The public fields a host may project from `exactAccount()`.
-pub fn account_field(name: &str) -> Option<TypeKind> {
-    match name {
-        "state" | "subject" | "error" => Some(TypeKind::String),
-        _ => None,
-    }
-}
+pub use sources::{
+    account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
+    ResourceSource, RUNNER_OWNED_SOURCES,
+};
 
 impl Plan {
     /// The bit a platform holds in a `hatches` row's mask (LLP
@@ -1381,6 +1115,32 @@ impl Plan {
         }
     }
 
+    /// Whether an HTTP request can be repeated by a change to its trailing arguments.
+    pub fn has_http_context(&self) -> bool {
+        self.resources
+            .iter()
+            .any(|row| row.context != 0 && self.fetch_named(self.str(row.source)).is_some())
+    }
+
+    // The compiler lifts a route read over the router's visits, keyed by Entry.id.
+    fn visit_resource(&self, row: &ResourcesRow) -> bool {
+        let (Some(router), Some((list, key))) = (self.router, self.resource_each(row)) else {
+            return false;
+        };
+        let Some(list) = self.code.range(list) else {
+            return false;
+        };
+        let first = bytecode::instructions(&list).next();
+        let mut id = asm::Asm::new();
+        id.load_param(0).field(0);
+        self.str(row.name).contains('#')
+            && matches!(first, Some(Ok(op)) if op.op == Opcode::LoadSlot && op.args[0] == u64::from(router.0))
+            && self
+                .code
+                .range(key)
+                .is_some_and(|code| *code == id.finish())
+    }
+
     /// A resource over a list's list and key codes (LLP 1017.000 P4c);
     /// `None` for a resource of one request.
     pub fn resource_each(&self, r: &ResourcesRow) -> Option<(Code, Code)> {
@@ -1402,7 +1162,8 @@ impl Plan {
             .find(|f| self.str(self.sources[f.source.0 as usize].name) == name)
     }
 
-    /// A second top-level string to try after `reason` on HTTP failure.
+    /// Where to look after `reason` on HTTP failure: a top-level member, or a JSON Pointer
+    /// when it starts with `/`.
     pub fn refusal_field(&self, source: SourcesId) -> Option<&str> {
         self.refusals
             .binary_search_by_key(&source.0, |row| row.source.0)
@@ -1435,6 +1196,46 @@ impl Plan {
         self.fetch_parts[start..start + range.len as usize]
             .iter()
             .map(|p| (self.str(p.name), self.str(p.value)))
+    }
+
+    /// The action that takes the result of a command ([`command_result`]).
+    pub fn result_action(&self, command: &str) -> Option<ActionsId> {
+        let name = command_result(command)?;
+        let at = self.actions.iter().position(|a| self.str(a.name) == name)?;
+        Some(ActionsId(at as u32))
+    }
+
+    /// Every action that a reveal's `then=` can run, once.
+    pub fn reveal_actions(&self) -> Vec<ActionsId> {
+        self.actions_after(|command| command.starts_with(REVEAL_THEN))
+    }
+
+    /// Every action that the `then=` of a `setSelectionRange` can run, once.
+    pub fn selection_actions(&self) -> Vec<ActionsId> {
+        self.actions_after(|command| command.starts_with(SELECTION_THEN))
+    }
+
+    /// Every action that the `then=` of a command can run, once.
+    pub fn result_actions(&self) -> Vec<ActionsId> {
+        self.actions_after(|command| command_result(command).is_some())
+    }
+
+    fn actions_after(&self, then: impl Fn(&str) -> bool) -> Vec<ActionsId> {
+        let mut found = Vec::new();
+        // Without such a name there is no such command, and no need to read the code.
+        if self.strings.iter().any(|s| then(s)) {
+            self.each_code(&mut |code| {
+                for op in bytecode::instructions(&self.code_at(code)).flatten() {
+                    if op.op == Opcode::Command {
+                        let command = self.str(StrId(op.args[0] as u32));
+                        found.extend(then(command).then(|| self.result_action(command)).flatten());
+                    }
+                }
+            });
+            found.small_sort();
+            found.dedup();
+        }
+        found
     }
 
     /// The native module row of source `name`, when a module answers it

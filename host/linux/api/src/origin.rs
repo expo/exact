@@ -9,10 +9,14 @@ pub fn has_datetime(plan: &Plan) -> bool {
 }
 
 pub fn plan(bytes: &[u8]) -> Result<CollectionPlan, String> {
-    validated(bytes, false)
+    validated(bytes, false, false)
 }
 
-fn validated(bytes: &[u8], scripted: bool) -> Result<CollectionPlan, String> {
+pub(super) fn validated(
+    bytes: &[u8],
+    scripted: bool,
+    linked: bool,
+) -> Result<CollectionPlan, String> {
     let envelope =
         CollectionPlan::decode_with_account(bytes, Admission::Open, CollectionPlan::decode)
             .map_err(|e| format!("unsupported Linux collection: {e}"))?;
@@ -22,10 +26,12 @@ fn validated(bytes: &[u8], scripted: bool) -> Result<CollectionPlan, String> {
         || envelope.declaration().authority != ORIGIN
         || p.app_id.is_empty()
         || (scripted && !exact_core_plan::has_app_sources(p))
-        || !p.modules.is_empty()
+        || (!linked && !p.modules.is_empty())
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
-            name != "exactTime" && (!scripted || exact_plan::host_owned_source(name))
+            name != "exactTime"
+                && !(linked && p.module_named(name).is_some())
+                && (!scripted || exact_plan::host_owned_source(name))
         })
         || !p.fetches.is_empty()
     {
@@ -86,8 +92,13 @@ pub(super) fn presentation(envelope: &CollectionPlan) -> Result<(), String> {
         for event in node.handlers.iter().map(|i| p.handler(i).event) {
             match event {
                 Press | Input | Change | Scroll | Focusin | Focusout => {}
-                Hover if cfg!(feature = "commands") => {}
+                Contextmenu if presenter::COLLECTION_MENUS => {}
+                #[cfg(feature = "providers")]
+                Navigate if exact_module_schema::local::routed_reminders(p) => {}
+                Hover | Pointerdown | Pointerup | Pointercancel if cfg!(feature = "commands") => {}
                 Cancel | Close if cfg!(feature = "commands") && tag("dialog") => {}
+                Cancel | Error
+                    if cfg!(feature = "commands") && exact_core_plan::file_input(p, &node) => {}
                 Focus | Blur if field => {}
                 Submit if field && !tag("textarea") => {}
                 _ => return Err(format!("unsupported Linux collection event {event:?}")),
@@ -134,6 +145,11 @@ pub(super) fn commands(plan: &Plan) -> bool {
         })
 }
 
+/// Whether the plan needs the presenter that links menus and commands.
+pub(super) fn window(plan: &Plan) -> bool {
+    commands(plan) || presenter::COLLECTION_MENUS && (presenter::pointed_menus(plan) || menus(plan))
+}
+
 /// Earlier collection presenters ignored the second handler on a two-handler field.
 pub fn field_actions(plan: &Plan) -> bool {
     use exact_plan::EventKind::*;
@@ -166,8 +182,8 @@ pub fn decode(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
 
 #[cfg(feature = "script")]
 fn script_plan(bytes: &[u8], module: &[u8]) -> Result<CollectionPlan, String> {
-    let envelope = validated(bytes, true)?;
-    script::IbexAppCarrier::verify_plan_exports(envelope.plan(), module)?;
+    let envelope = validated(bytes, true, false)?;
+    script::verify(envelope.plan(), module, &[])?;
     Ok(envelope)
 }
 

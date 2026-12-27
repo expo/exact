@@ -79,6 +79,7 @@ fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
         alignment: 0,
         field: false,
         single_line_field: false,
+        bare_field: false,
         markdown: false,
         white_space: 0,
         text_overflow: 0,
@@ -143,7 +144,7 @@ fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
 #[test]
 fn page_zoom_drains_in_order_and_repeated_geometry_is_idle() {
     use crate::failure_tests::grid_engine;
-    use crate::{Acknowledgement, DataPath, Engine, HostCommand, Verdict, Viewport};
+    use crate::{Acknowledgement, Engine, HostCommand, Verdict, Viewport};
     let plan = contract::compile(
         r#"component App
   action zoom

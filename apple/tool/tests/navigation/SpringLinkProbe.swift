@@ -421,15 +421,19 @@ enum Probe {
     oldSession.finish()
     precondition(host.actions == [.dragstart])
     host.actions.removeAll()
-    let cancelled = actionPair()!
-    cancelled.finish()
+    // Items that nobody drags change nothing, also when a move arrives after the end.
+    let session = HeldDrop()
+    session.localContext = actionPair()!
+    host.dragInteraction(lift, session: session, didEndWith: .copy)
+    host.dragInteraction(lift, sessionDidMove: session)
+    host.dragInteraction(lift, session: session, didEndWith: .cancel)
     precondition(host.actions.isEmpty)
-    let actions = actionPair()!
-    actions.begin()
-    actions.begin()
+    session.localContext = actionPair()!
+    host.dragInteraction(lift, sessionDidMove: session)
+    host.dragInteraction(lift, sessionDidMove: session)
     scene.header.revision += 1
-    actions.finish()
-    actions.finish()
+    host.dragInteraction(lift, session: session, didEndWith: .cancel)
+    host.dragInteraction(lift, session: session, didEndWith: .cancel)
     precondition(host.actions == [.dragstart, .dragend])
     let stale = actionPair()!
     stale.begin()

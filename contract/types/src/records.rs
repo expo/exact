@@ -89,6 +89,7 @@ pub const COMPILER_RECORDS: &[&str] = &[
     "AtomFace",
     "DOMRect",
     "Picked",
+    "ToggleEvent",
 ];
 
 /// Whether this shape has a constructor and supports record updates.
@@ -260,7 +261,7 @@ pub(crate) fn infer_fields(
         return err(
             "type-legacy-record-copy",
             format!(
-                "`{shape}(base, …)` was retired in Contract Slate (LLP 1249): write `base with {{ field: value, … }}` (or `base` directly when updating no fields)"
+                "`{shape}(base, …)` was retired in Contract Slate: write `base with {{ field: value, … }}` (or `base` directly when updating no fields)"
             ),
             span,
         );

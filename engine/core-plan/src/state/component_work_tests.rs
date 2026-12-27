@@ -163,9 +163,17 @@ component Panel(kind: string):"#,
         (nested.as_str(), 0, 1),
         (nested_tabs.as_str(), 1, 1),
     ] {
-        // A second child prevents the inner region from owning the whole row.
-        let seed = source.replace("      for i in", "      view height=0\n      for i in");
-        for (source, independent) in [(source, true), (seed.as_str(), false)] {
+        // A node keeps the first region among its children, and in a plan with panels only a
+        // region that is its one child. The leaves after another region render with the row.
+        let before =
+            |content: &str| source.replace("      for i in", &format!("{content}      for i in"));
+        let beside = before("      view height=0\n");
+        let second = before("      for j in [0] key=j:\n        view height=0\n");
+        for (source, independent) in [
+            (source, true),
+            (beside.as_str(), panels == 0),
+            (second.as_str(), false),
+        ] {
             for size in [8, 64] {
                 let contract = source.replace("range(8)", &format!("range({size})"));
                 let plan =
@@ -299,15 +307,21 @@ component Choice(id: string, choose: action):
         let one = live.target("one").unwrap();
         let two = live.target("two").unwrap();
         for (flags, expected) in [(9, "oneMS17.5/9/2"), (6, "oneCA17.5/9/2")] {
-            live.dispatch_press_at(one, None, &|| mouse_record(flags, 17.5, 9., 2.))
+            live.dispatch_press_at(one, None, &|_| mouse_record(flags, 17.5, 9., 2., [0.; 2]))
                 .unwrap();
             assert_eq!(live.slot_by_name("chosen"), Some(&Value::str(expected)));
-            live.dispatch_press_at(two, None, &|| panic!("plain action built a record"))
+            live.dispatch_press_at(two, None, &|_| panic!("plain action built a record"))
                 .unwrap();
             assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
         }
-        live.dispatch(one, EventKind::Press, None).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0/0")));
+        // A key activation must not inherit a click, even at the viewport origin.
+        let mut key_opens_chat = |payload| {
+            live.dispatch(one, EventKind::Press, payload).unwrap();
+            live.slot_by_name("chosen") == Some(&Value::str("one0/0/0"))
+        };
+        assert!(key_opens_chat(None));
+        let seeded_click = mouse_record(0, 0., 0., 1., [0.; 2]);
+        assert!(!key_opens_chat(Some(seeded_click)));
     }
 }
 
@@ -597,4 +611,37 @@ component Key(id: string, hit: action(number)):
             }
         }
     }
+}
+
+#[test]
+fn handlerless_rows_fire_in_mount_order() {
+    let plan = contract::compile(
+        r#"component App:
+  state names = ["z", "a"]
+  view:
+    column:
+      for name in names key=name:
+        Avatar(name=name)
+component Avatar(name: string):
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text (late ? name : "-") testId=name
+"#,
+    )
+    .unwrap();
+    let mut live = boot_components(&plan);
+    live.advance(600.).unwrap();
+    live.run_due().unwrap();
+    let text = |id| {
+        live.reader()
+            .get(live.target(id).unwrap())
+            .unwrap()
+            .text
+            .to_owned()
+    };
+    assert_eq!([text("z"), text("a")], ["z", "-"]);
 }

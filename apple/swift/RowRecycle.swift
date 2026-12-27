@@ -50,15 +50,11 @@ extension SessionView {
     resetGradient(view)
     resetRecycledGesture(view)
     resetRecycledGlyphText(view)
-    resetRecycledVideo(self, view)
-    resetRecycledNativeView(self, view)
-    resetRecycledMaterial(self, id, view)
-    resetRecycledBoxShadow(self, id)
-    resetRecycledTransform(self, id, view)
-    resetRecycledScrollEdge(self, id, view)
-    resetRecycledRefreshHook(self, id, view)
-    resetRecycledMotion(self, id, view)
+    resetLinkedView(self, id, view)
+    // UIView keeps a system colour that is cleared after its layer lost the fill. The next box with
+    // that colour would then look painted and stay empty.
     if view.backgroundColor != nil { view.backgroundColor = nil }
+    resetRecycledMotion(self, id, view)
     if view.layer.backgroundColor != nil { view.layer.backgroundColor = nil }
     cancelFoldViewAnimations(self, view)
   }
@@ -68,12 +64,13 @@ extension SessionView {
     guard !hasActiveHatch(self, view), isPoolableView(vt), (pool.views[k]?.count ?? 0) < 128 else {
       return false
     }
+    // Clearing the paint first could show the outgoing content without its fill.
+    view.removeFromSuperview()
     resetRecycledCommon(id, view)
     (view as? UIControl)?.isEnabled = true
     (view.isHidden, view.alpha) = (false, 1)
     (view.layer.zPosition, view.layer.mask) = (0, nil)
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
-    view.removeFromSuperview()
     pool.views[k, default: []].append(view)
     return true
   }
@@ -91,7 +88,6 @@ extension SessionView {
       .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner,
     ]
     (layer.transform, layer.opacity, layer.isHidden) = (CATransform3DIdentity, 1, false)
-    resetPooledLayerScope(layer)
     pool.layers.append(layer)
   }
   func takePooledLayer() -> CALayer? { (recyclePool as? RecyclePool)?.layers.popLast() }
@@ -100,7 +96,7 @@ extension SessionView {
     -> RowRecyclePlan
   {
     guard revision.header.whole == 0, !revision.replaces.isEmpty, !removed.isEmpty else {
-      return []
+      return pagePairs(self, snapshot, revision, removed)
     }
     let gone = Set(removed)
     var rows: [UInt32: ExactSceneNode] = [:]
@@ -152,7 +148,7 @@ extension SessionView {
       if let view = keptView {
         containerAccess.remove(ObjectIdentifier(view))
         resetRecycledCommon(old, view, next: new)
-        resetRecycledImage(old, view)
+        resetRecycledImage(old, view, next: new)
         resetRecycledScroll(old, view)
         resetRecycledButton(view)
         resetRecycledSelectHook(self, view)
@@ -160,7 +156,13 @@ extension SessionView {
         resetRecycledInput(old, view)
       }
       let keptLayer = detachRecycledLayer(old)
-      if let keptLayer { cancelFoldPaintTree(self, keptLayer) }
+      if let keptLayer {
+        cancelFoldPaintTree(self, keptLayer)
+        // An entering item sends no record of a transform or an opacity that it does not have.
+        if presentsTransforms(self) {
+          (keptLayer.transform, keptLayer.opacity) = (CATransform3DIdentity, 1)
+        }
+      }
       if keptView != nil || keptLayer != nil { detached.append((new, keptView, keptLayer)) }
     }
     return detached
@@ -195,17 +197,11 @@ extension SessionView {
   }
 }
 private func resetRecycledLabel(_: some UIView, _: UIView) {}
-private func resetRecycledVideo(_: some UIView, _: UIView) {}
-private func resetRecycledNativeView(_: some UIView, _: UIView) {}
+private func resetLinkedView(_: some UIView, _: UInt32, _: UIView) {}
 private func hasActiveHatch(_: some UIView, _: UIView) -> Bool { false }
-private func resetRecycledMaterial(_: some UIView, _: UInt32, _: UIView) {}
-private func resetRecycledBoxShadow(_: some UIView, _: UInt32) {}
-private func resetRecycledTransform(_: some UIView, _: UInt32, _: UIView) {}
-private func resetRecycledScrollEdge(_: some UIView, _: UInt32, _: UIView) {}
-private func resetRecycledRefreshHook(_: some UIView, _: UInt32, _: UIView) {}
+private func presentsTransforms(_: some UIView) -> Bool { false }
 private func resetRecycledMotion(_: some UIView, _: UInt32, _: UIView) {}
 private func resetPooledLayerMotion(_: some UIView, _: CALayer) {}
-private func resetPooledLayerScope<T>(_ layer: T) {}
 
 private func resetRecycledSelectHook(_: some UIView, _: UIView) {}
 
@@ -222,3 +218,7 @@ private func resetViewMargins(_: some UIView, _: UIView) {}
 @MainActor private func cancelFoldPaintTree(_: some UIView, _: CALayer) {}
 
 private func resetInspectorCard(_: some UIView, _: UInt32, _: UIView) {}
+
+@MainActor private func pagePairs(
+  _: some UIView, _: Snapshot, _: Revision, _: [UInt32]
+) -> RowRecyclePlan { [] }

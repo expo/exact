@@ -13,6 +13,10 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod refusals;
+mod sources;
+mod stateless;
+
 fn corpus_dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -95,6 +99,13 @@ fn run_release_driver(
 }
 
 fn run_driver(request: serde_json::Value) -> Result<[String; 3], serde_json::Value> {
+    let [Some(esm), Some(manifest), Some(bytes)] = driver_output(request)? else {
+        panic!("expected shared output");
+    };
+    Ok([esm, manifest, bytes])
+}
+
+fn driver_output(request: serde_json::Value) -> Result<[Option<String>; 3], serde_json::Value> {
     let mut driver = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -233,6 +244,20 @@ fn corpus_in_tree_schema_library_tracks_origin_and_rewrites_lazy_trap() {
     .expect("library bundle must build");
 
     assert_eq!(built.manifest.exports, vec!["parseItem"]);
+    for lookup in ["all[name]", "fn[__getOwnPropNames(fn)[0]]"] {
+        assert!(built.bundle_mjs.contains(lookup), "missing {lookup}");
+    }
+    let ibc = exact_js_ts_build::compile_to_ibc(&built).unwrap();
+    assert!(ibc.starts_with(b"IBC0"));
+    let [esm, manifest, bytes] = run_driver(serde_json::json!({
+        "app_dir": dir, "contract_dts": dts, "sources": sources,
+        "dep_root": dep_root, "dev": false, "skip_typecheck": false,
+        "stateless_native": true
+    }))
+    .unwrap();
+    assert_eq!(bytes, hex(&ibc));
+    assert_eq!(esm, &*built.bundle_mjs);
+    assert_eq!(manifest, built.manifest_json);
     assert!(built
         .manifest
         .modules
@@ -326,229 +351,6 @@ fn corpus_determinism_across_runs_and_directories() {
     assert_eq!(a1.manifest_json.as_bytes(), b1.manifest_json.as_bytes());
 }
 
-#[test]
-fn corpus_refusal_missing_export() {
-    let Some(tools) = resolve_tools_or_skip("corpus_refusal_missing_export") else {
-        return;
-    };
-    let dir = corpus_dir("refusal-missing-export");
-    let before: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    let (dts, sources) = compile_contract_seam(&dir.join("app.contract"));
-    let req = BuildRequest {
-        app_dir: &dir,
-        entry_file: "app.ts",
-        contract_dts: &dts,
-        expected_sources: &sources,
-        dep_root: None,
-        grants: GrantedCapabilities::default(),
-        mode: BuildMode::Release,
-    };
-    let err = build(&tools, &req).unwrap_err();
-    assert_eq!(err.code(), "contract-ts-typecheck");
-    assert!(err.to_string().contains("greet"), "{err}");
-
-    // Even if dev skips typecheck, bundling refuses the missing export by name.
-    let dev = BuildRequest {
-        mode: BuildMode::Development {
-            skip_typecheck: true,
-        },
-        ..req
-    };
-    let err2 = build(&tools, &dev).unwrap_err();
-    assert_eq!(err2.code(), "contract-ts-exports");
-    assert!(err2.to_string().contains("greet"), "{err2}");
-
-    let after: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(before, after, "refusal must emit nothing in app_dir");
-}
-
-#[test]
-fn corpus_refusal_wrong_param_type() {
-    let Some(tools) = resolve_tools_or_skip("corpus_refusal_wrong_param_type") else {
-        return;
-    };
-    let dir = corpus_dir("refusal-wrong-param-type");
-    let (dts, sources) = compile_contract_seam(&dir.join("app.contract"));
-    let request = BuildRequest {
-        app_dir: &dir,
-        entry_file: "app.ts",
-        contract_dts: &dts,
-        expected_sources: &sources,
-        dep_root: None,
-        grants: Default::default(),
-        mode: BuildMode::Release,
-    };
-    for mode in [
-        BuildMode::Release,
-        BuildMode::Development {
-            skip_typecheck: false,
-        },
-    ] {
-        let err = build(
-            &tools,
-            &BuildRequest {
-                mode,
-                ..request.clone()
-            },
-        )
-        .unwrap_err();
-        assert_eq!(err.code(), "contract-ts-typecheck");
-        let location = err
-            .location
-            .as_ref()
-            .expect("a mismatch points to the authored export");
-        assert_eq!(location.file, dir.join("app.ts"));
-        assert_eq!((location.line, location.col), (1, 17));
-        let msg = err.to_string();
-        assert!(msg.contains("string") && msg.contains("number"), "{msg}");
-        assert!(!msg.contains("__exact_check.ts"), "{msg}");
-    }
-    let built = build(
-        &tools,
-        &BuildRequest {
-            mode: BuildMode::Development {
-                skip_typecheck: true,
-            },
-            ..request
-        },
-    )
-    .expect("only explicit development skip accepts wrong parameter types");
-    assert!(built.manifest.tools.checker.is_none());
-    let json: serde_json::Value = serde_json::from_str(&built.manifest_json).unwrap();
-    assert!(json["tools"]
-        .get("checker")
-        .is_some_and(serde_json::Value::is_null));
-}
-
-#[test]
-fn corpus_refusal_misspelled_field_required_and_extra() {
-    let Some(tools) = resolve_tools_or_skip("corpus_refusal_misspelled_field") else {
-        return;
-    };
-    let dir = corpus_dir("refusal-misspelled-field");
-    let (dts, sources) = compile_contract_seam(&dir.join("app.contract"));
-    let err = build(
-        &tools,
-        &BuildRequest {
-            app_dir: &dir,
-            entry_file: "app.ts",
-            contract_dts: &dts,
-            expected_sources: &sources,
-            dep_root: None,
-            grants: GrantedCapabilities::default(),
-            mode: BuildMode::Release,
-        },
-    )
-    .unwrap_err();
-    assert_eq!(err.code(), "contract-ts-typecheck");
-    let msg = err.to_string();
-    assert!(msg.contains("count"), "{msg}");
-
-    // Also test an excess misspelled field when all required fields are present (LLP 1198.001 D2).
-    let tmp = tempfile::tempdir().unwrap();
-    std::fs::write(
-        tmp.path().join("app.ts"),
-        "export function loadItem(id: string) { return { id, count: 1, label: null, lable: \"x\" }; }\n",
-    )
-    .unwrap();
-    let err_extra = build(
-        &tools,
-        &BuildRequest {
-            app_dir: tmp.path(),
-            entry_file: "app.ts",
-            contract_dts: &dts,
-            expected_sources: &sources,
-            dep_root: None,
-            grants: GrantedCapabilities::default(),
-            mode: BuildMode::Release,
-        },
-    )
-    .unwrap_err();
-    assert_eq!(err_extra.code(), "contract-ts-typecheck");
-    assert!(err_extra.to_string().contains("lable"), "{err_extra}");
-
-    std::fs::write(
-        tmp.path().join("app.ts"),
-        "interface Item { id: string; count: number; label: null; lable: string }\n\
-         export function loadItem(id: string): Item { return { id, count: 1, label: null, lable: 'x' }; }\n",
-    )
-    .unwrap();
-    let err = build(
-        &tools,
-        &BuildRequest {
-            app_dir: tmp.path(),
-            entry_file: "app.ts",
-            contract_dts: &dts,
-            expected_sources: &sources,
-            dep_root: None,
-            grants: GrantedCapabilities::default(),
-            mode: BuildMode::Release,
-        },
-    )
-    .expect_err("a named interface cannot add fields to a Contract return");
-    assert_eq!(err.code(), "contract-ts-typecheck");
-    assert!(err.message.contains("lable"), "{err}");
-}
-
-#[test]
-fn corpus_refusal_unguarded_global() {
-    let Some(tools) = resolve_tools_or_skip("corpus_refusal_unguarded_global") else {
-        return;
-    };
-    let dir = corpus_dir("refusal-unguarded-global");
-    let (dts, sources) = compile_contract_seam(&dir.join("app.contract"));
-    let req = BuildRequest {
-        app_dir: &dir,
-        entry_file: "app.ts",
-        contract_dts: &dts,
-        expected_sources: &sources,
-        dep_root: None,
-        grants: GrantedCapabilities::default(),
-        mode: BuildMode::Release,
-    };
-    // Stage 1 passes (valid TypeScript); Stage 2 admission refuses the unguarded global.
-    let err = build(&tools, &req).unwrap_err();
-    assert_eq!(err.code(), "contract-ts-admission");
-    let msg = err.to_string();
-    assert!(msg.contains("window"), "{msg}");
-}
-
-#[test]
-fn corpus_refusal_unexpected_extra_export() {
-    let Some(tools) = resolve_tools_or_skip("corpus_refusal_unexpected_extra_export") else {
-        return;
-    };
-    let src = corpus_dir("web-fixture");
-    let (dts, sources) = compile_contract_seam(&src.join("app.contract"));
-    let tmp = tempfile::tempdir().unwrap();
-    std::fs::write(
-        tmp.path().join("app.ts"),
-        "export function countLetters(text: string): number { return text.length; }\nexport function extraHelper(): number { return 1; }\n",
-    )
-    .unwrap();
-    let err = build(
-        &tools,
-        &BuildRequest {
-            app_dir: tmp.path(),
-            entry_file: "app.ts",
-            contract_dts: &dts,
-            expected_sources: &sources,
-            dep_root: None,
-            grants: GrantedCapabilities::default(),
-            mode: BuildMode::Release,
-        },
-    )
-    .unwrap_err();
-    assert_eq!(err.code(), "contract-ts-exports");
-    assert!(err.to_string().contains("extraHelper"), "{err}");
-}
-
 fn with_source(dir: &Path, text: &str, run: impl FnOnce(BuildRequest<'_>)) {
     std::fs::write(dir.join("app.ts"), text).unwrap();
     let (dts, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
@@ -608,71 +410,14 @@ fn corpus_composed_input_map_cannot_supply_an_admission_origin() {
     with_source(
         dir.path(),
         concat!(
-        "import { read } from './helper';\n",
-        "import { offset } from './node_modules/schema/index';\n",
-        "export function countLetters(text: string) { return read() + offset + text.length; }\n",
-    ),
+            "import { read } from './helper';\n",
+            "import { offset } from './node_modules/schema/index';\n",
+            "export function countLetters(text: string) { return read() + offset + text.length; }\n",
+        ),
         |req| {
             let err = build(&tools, &req).unwrap_err();
             assert_eq!(err.code(), "contract-ts-admission");
             assert!(err.message.contains("`window` in app"), "{err}");
-        },
-    );
-}
-
-#[test]
-fn corpus_refuses_additional_css_output() {
-    let Some(tools) = resolve_tools_or_skip("additional_css_output") else {
-        return;
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let dependency = dir.path().join("node_modules/css-side-effect");
-    std::fs::create_dir_all(&dependency).unwrap();
-    std::fs::write(dependency.join("style.css"), "div { color: red }").unwrap();
-    std::fs::write(
-        dependency.join("index.ts"),
-        "import './style.css'; export const offset = 1;",
-    )
-    .unwrap();
-    std::fs::write(dir.path().join("styles.d.ts"), "declare module '*.css';\n").unwrap();
-    with_source(
-        dir.path(),
-        concat!(
-            "/// <reference path=\"./styles.d.ts\" />\n",
-            "import { offset } from './node_modules/css-side-effect/index';\n",
-            "export function countLetters(text: string) { return text.length + offset; }\n",
-        ),
-        |req| {
-            let err = build(&tools, &req).unwrap_err();
-            assert_eq!(err.code(), "contract-ts-bundle", "{err}");
-            assert!(err.message.contains("app.bundle.css"), "{err}");
-        },
-    );
-}
-
-#[test]
-fn corpus_helper_diagnostic_names_authored_file() {
-    let Some(tools) = resolve_tools_or_skip("helper_diagnostic") else {
-        return;
-    };
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("helper.ts"),
-        "\nexport const bad: number = ;\n",
-    )
-    .unwrap();
-    with_source(
-        dir.path(),
-        concat!(
-            "import { bad } from './helper';\n",
-            "export function countLetters(text: string) { return text.length + bad; }\n",
-        ),
-        |req| {
-            let err = build(&tools, &req).unwrap_err();
-            assert_eq!(err.code(), "contract-ts-typecheck");
-            let location = err.location.expect("helper error has a location");
-            assert_eq!(location.file, dir.path().join("helper.ts"));
-            assert_eq!((location.line, location.col), (2, 28));
         },
     );
 }
@@ -803,9 +548,9 @@ if (typeof navigator !== "undefined") { agent += typeof navigator.userAgent; }
 }
 
 /// `exact:http` stays in the bundle for ibex to bind under the app's `net.fetch` lines,
-/// which the bytecode carries; any other `exact:` import still fails to resolve.
+/// which the bytecode carries. File and environment imports still fail to resolve.
 #[test]
-fn app_logic_imports_the_http_capability_and_nothing_else_virtual() {
+fn app_logic_imports_the_http_capability_under_its_fetch_grants() {
     use exact_js_ts_build::build_with_default_tools;
     let Some(_) = resolve_tools_or_skip("http_capability") else {
         return;
@@ -859,133 +604,77 @@ export function load(): string { return "exact:http"; }"#,
 }
 
 #[test]
-fn data_actor_refuses_the_stateless_http_import() {
+fn data_actor_requires_a_fetch_grant() {
     if resolve_tools_or_skip("actor_http").is_none() {
         return;
     }
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.ts"),
-        r#"export const grants = "net.fetch https://api.example.test";
-import { fetch as post } from "exact:http";
-export function save(): string { return post("https://api.example.test", "POST"); }"#,
-    )
-    .unwrap();
-    let compile = |actor| {
+    let source = include_str!("session-client/app.ts");
+    let compile = |source: &str, actor: &[String]| {
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
         exact_js_ts_build::calls::compile_app(
             app.path(),
-            "export interface TypeScriptSources { save(): string }",
-            &["save".into()],
+            "export interface TypeScriptSources { session(): Promise<number> }",
+            &["session".into()],
             false,
             &Default::default(),
             actor,
         )
+        .map_err(String::from)
     };
-    let bytes = compile(None).unwrap();
+    let actor = ["session".into()];
+    let bytes = compile(source, &actor).unwrap();
     assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
-    let result = compile(Some("save"));
-    let Err(message) = result else {
-        panic!("dataActor accepted the exact:http import");
-    };
+    // `self` is a page's own origin. A native app has none, so the build leaves the line out.
+    let both = source.replace("net.fetch https", "net.fetch self\\nnet.fetch https");
+    assert_ne!(both, source);
+    let bytes = compile(&both, &actor).unwrap();
+    assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    assert!(!bytes.windows(14).any(|part| part == b"net.fetch self"));
+    let types = r#"import type {fetch} from "exact:fetch"
+import {type Body} from "exact:fetch"
+import {} from "exact:fetch"
+type Result = Awaited<ReturnType<typeof fetch>>
+export async function session() { return 1 }"#;
+    compile(types, &[]).unwrap();
+    let stream = r#"import {fetch} from "exact:fetch"
+export const grants = "net.fetch https://api.example.test"
+export async function session() {
+    const { body } = await fetch("https://api.example.test/run")
+    const reader = body.getReader()
+    const part = await reader.read()
+    await reader.cancel()
+    return part.done ? 0 : part.value.length
+}"#;
+    let error = compile(stream, &[]).unwrap_err();
     assert!(
-        message.contains("dataActor") && message.contains("exact:http"),
-        "{message}"
+        error.contains("exact:fetch") && error.contains("dataActor"),
+        "{error}"
     );
-}
-
-#[test]
-fn hoisted_local_imports_follow_runtime_edges_and_ignore_installed_namesakes() {
-    use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};
-    use std::fs;
-    let Some(_) = resolve_tools_or_skip("hoisted_local_imports") else {
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let workspace = tmp.path().canonicalize().unwrap();
-    let app = workspace.join("app");
-    let module = app.join("modules/one");
-    let installed = workspace.join("node_modules/local");
-    fs::create_dir_all(&module).unwrap();
-    fs::create_dir_all(&installed).unwrap();
-    fs::write(
-        installed.join("one.ts"),
-        "export function read(){throw new Error('wrong')}",
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"example.count","name":"Count"},"packages":["local/one"]}"#,
-    )
-    .unwrap();
-    let declaration = module.join("module.contract");
-    fs::write(
-        &declaration,
-        "type Code = { value: string }
-module:
-  async import(label: string) -> string
-  async read(value: string) -> number
-  async default() -> string
-",
-    )
-    .unwrap();
-    fs::write(
-        app.join("helper.ts"),
-        r#"
-import {read, import as importWord, type Code} from "local/one";
-export type Shared = Code;
-export async function forwarded(label:string) {
-  const value = await importWord({label});
-  return read({value});
-}
-"#,
-    )
-    .unwrap();
-    with_source(
-        &app,
-        r#"
-import type { Shared } from "./helper";
-export function countLetters(text:string) {
-  const local: Shared = {value:text};
-  return local.value.length;
-}
-"#,
-        |req| {
-            let bundle = build_with_hoisted_packages(&req).unwrap();
-            assert_eq!(bundle.manifest.exports, ["countLetters"]);
-            assert!(bundle
-                .manifest
-                .modules
-                .iter()
-                .all(|m| !m.path.contains("local/")));
-            let inputs = watch_hoisted_inputs(&app, "app.ts");
-            assert!(inputs.contains(&declaration));
-            assert!(!inputs.contains(&installed.join("one.ts")));
-        },
-    );
-    with_source(
-        &app,
-        r#"
-import { forwarded } from "./helper";
-export async function countLetters(text:string) {
-  const top = Math.round(text.length);
-  return top > 0 ? top : forwarded(text);
-}
-"#,
-        |req| {
-            let bundle = build_with_hoisted_packages(&req).unwrap();
-            assert!(bundle
-                .manifest
-                .exports
-                .iter()
-                .any(|n| n == "__exactLocalPump"));
-            assert!(bundle.bundle_mjs.contains("local/one#import"));
-            assert!(bundle.bundle_mjs.contains("local/one#read"));
-            assert!(!bundle.bundle_mjs.contains("local/one#default"));
-            exact_js_ts_build::compile_to_ibc(&bundle).unwrap();
-            fs::remove_file(&declaration).unwrap();
-            assert!(build_with_hoisted_packages(&req).is_err());
-        },
-    );
+    let bytes = compile(stream, &actor).unwrap();
+    assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    let ungranted = stream.replace("net.fetch https://api.example.test", "");
+    assert!(compile(&ungranted, &actor)
+        .unwrap_err()
+        .contains("net.fetch"));
+    let missing = compile(source, &["session".into(), "load".into()]).unwrap_err();
+    assert!(missing.contains("app.ts to own `load`"), "{missing}");
+    for grant in [
+        "",
+        "net.fetch https://api.example.test/path",
+        "net.fetch self",
+    ] {
+        let source = source.replace("net.fetch https://api.example.test", grant);
+        for (actor, who) in [(&actor[..], "dataActor"), (&[], "app.ts")] {
+            let message = compile(&source, actor).unwrap_err();
+            assert!(
+                message.contains(&format!(
+                    "{who} needs valid `net.fetch` grants for `exact:http`"
+                )),
+                "{message}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1040,181 +729,6 @@ fn corpus_numeric_indices_in_dependency_and_app_compile_to_ibex() {
         let built = build(&tools, &req).unwrap();
         exact_js_ts_build::compile_to_ibc(&built).unwrap();
     });
-}
-
-/// A `typescript.sources` mount whose target is missing still names where the target will
-/// appear, and `app.json` is watched, so creating or retargeting the mount rebuilds.
-#[test]
-fn watch_follows_a_missing_and_retargeted_source_mount() {
-    use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};
-    use std::fs;
-    let Some(_) = resolve_tools_or_skip("source_mount_watch") else {
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let workspace = tmp.path().canonicalize().unwrap();
-    let app = workspace.join("app");
-    let shared = workspace.join("shared");
-    let other = workspace.join("other");
-    fs::create_dir_all(&app).unwrap();
-    let mount = |target: &str| {
-        let json = format!(
-            r#"{{"app":{{"id":"example.count","name":"Count"}},"typescript":{{"sources":{{"core":"{target}"}}}}}}"#
-        );
-        fs::write(app.join("app.json"), json).unwrap();
-    };
-    let value = |dir: &Path, word: &str| {
-        fs::create_dir_all(dir).unwrap();
-        let text = format!("export const word = \"{word}\";\n");
-        fs::write(dir.join("value.ts"), text).unwrap();
-    };
-    mount("../shared");
-    with_source(
-        &app,
-        r#"
-import { word } from "./core/value";
-export function countLetters(text: string) { return text.length + word.length }
-"#,
-        |req| {
-            assert!(build_with_hoisted_packages(&req).is_err());
-            let inputs = watch_hoisted_inputs(&app, "app.ts");
-            assert!(inputs.contains(&app.join("app.json")));
-            assert!(inputs.contains(&shared.join("value.ts")));
-
-            value(&shared, "shared-word");
-            let bundle = build_with_hoisted_packages(&req).unwrap();
-            assert!(bundle.bundle_mjs.contains("shared-word"));
-
-            value(&other, "other-word");
-            mount("../other");
-            let inputs = watch_hoisted_inputs(&app, "app.ts");
-            assert!(inputs.contains(&other.join("value.ts")));
-            assert!(!inputs.contains(&shared.join("value.ts")));
-            let bundle = build_with_hoisted_packages(&req).unwrap();
-            assert!(bundle.bundle_mjs.contains("other-word"));
-        },
-    );
-}
-
-#[test]
-fn mounted_source_errors_name_the_authored_file() {
-    let Some(tools) = resolve_tools_or_skip("mounted_source_errors") else {
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let workspace = tmp.path().canonicalize().unwrap();
-    let app = workspace.join("app");
-    let shared = workspace.join("shared");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::create_dir(&shared).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"typescript":{"sources":{"core":"../shared"}}}"#,
-    )
-    .unwrap();
-    let file = shared.join("value.ts");
-    with_source(
-        &app,
-        concat!(
-            "import { value } from './core/value';\n",
-            "export function countLetters(text: string) { return text.length + value; }\n",
-        ),
-        |req| {
-            for (value, code) in [
-                ("'bad'", "contract-ts-typecheck"),
-                ("window.innerWidth", "contract-ts-admission"),
-            ] {
-                std::fs::write(&file, format!("export const value: number = {value};")).unwrap();
-                let err = build(&tools, &req).unwrap_err();
-                assert_eq!(err.code(), code);
-                assert_eq!(err.location.unwrap().file, file);
-                assert!(err.message.contains(file.to_str().unwrap()));
-            }
-        },
-    );
-}
-
-#[test]
-fn driver_and_web_sources_resolve_workspace_packages() {
-    use std::fs;
-
-    let Some(tools) = resolve_tools_or_skip("driver_and_web_sources_resolve_workspace_packages")
-    else {
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().canonicalize().unwrap();
-    let workspace = dir.as_path();
-    let app = workspace.join("apps/demo");
-    for (root, name, word) in [
-        (workspace, "shared-word", "workspace-word"),
-        (workspace, "suffix", "workspace-suffix"),
-        (app.as_path(), "suffix", "app-suffix"),
-    ] {
-        let package = root.join("node_modules").join(name);
-        fs::create_dir_all(&package).unwrap();
-        fs::write(
-            package.join("index.ts"),
-            format!("export const word = '{word}';\n"),
-        )
-        .unwrap();
-    }
-    with_source(
-        &app,
-        r#"
-import { word } from "shared-word";
-import { word as suffix } from "suffix";
-export function countLetters(text: string) { return text.length + word.length + suffix.length }
-"#,
-        |req| {
-            for (root, expected) in [(None, "app-suffix"), (Some(workspace), "workspace-suffix")] {
-                let [module, ..] =
-                    run_release_driver(&app, req.contract_dts, req.expected_sources, root);
-                assert!(module.contains("workspace-word"), "{module}");
-                assert!(module.contains(expected), "{module}");
-            }
-
-            let mut observed = std::collections::BTreeSet::new();
-            let files = exact_js_ts_build::bundle_app_sources(
-                &tools,
-                &app,
-                "org.exact.fixture",
-                &Default::default(),
-                &Default::default(),
-                req.contract_dts,
-                req.expected_sources,
-                false,
-                false,
-                false,
-                None,
-                |path| {
-                    observed.insert(path.to_owned());
-                },
-            )
-            .unwrap();
-            let index = std::str::from_utf8(&files["index.mjs"]).unwrap();
-            assert!(
-                index.contains("workspace-word") && index.contains("app-suffix"),
-                "{index}"
-            );
-            assert!(observed.contains(&workspace.join("node_modules/shared-word/index.ts")));
-            assert!(observed.contains(&app.join("node_modules/shared-word")));
-
-            // An explicit root selects the workspace suffix even when the app has a copy.
-            let suffix = "node_modules/suffix/index.ts";
-            for root in [workspace, app.as_path()] {
-                fs::write(root.join(suffix), "export const word: string = 42;").unwrap();
-            }
-            let explicit = BuildRequest {
-                dep_root: Some(workspace),
-                ..req
-            };
-            let err =
-                exact_js_ts_build::bundle_local_esm(&tools, &explicit, &[], None).unwrap_err();
-            assert_eq!(err.code(), "contract-ts-typecheck", "{err}");
-            assert_eq!(err.location.unwrap().file, workspace.join(suffix));
-        },
-    );
 }
 
 #[cfg(unix)]
@@ -1294,4 +808,110 @@ fn native_driver_checks_public_settings_before_type_checking_and_bundling() {
             "{expr}: {refusal}"
         );
     }
+}
+
+#[test]
+fn seeded_secrets_keep_only_the_selected_grant_lines_in_sealed_bytecode() {
+    let Some(tools) = resolve_tools_or_skip("secrets") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { load(): Promise<number> }",
+        expected_sources: &["load".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let entry = app.path().join("app.ts");
+    std::fs::write(
+        &entry,
+        r#"export const grants = `clock
+net.fetch https://api.example.test
+secret.hold temporary
+secret.keep session
+secret.keep signin
+secret.keep totp.entries user-presence`;
+import { fetch } from "exact:http";
+import { read, write, remove } from "exact:secrets";
+export async function load(): Promise<number> {
+  const name = "totp.entries";
+  const s: string | null = await read(name);
+  if (s === null) await write(name, "[]");
+  else await remove(name);
+  return fetch("https://api.example.test").length;
+}"#,
+    )
+    .unwrap();
+    let bundle = build(&tools, &req).unwrap();
+    let reserved = exact_js_admit::secrets::Reservations {
+        auth: Some("signin".into()),
+        headers: ["session".into()].into(),
+    };
+    assert!(exact_js_ts_build::compile_to_ibc(&bundle).is_err());
+    let bytes = exact_js_ts_build::compile_with_reservations(&bundle, &reserved).unwrap();
+    assert!(bytes.starts_with(b"XSC1"));
+    let (body, digest) = bytes.split_at(bytes.len() - 32);
+    assert_eq!(&Sha256::digest(body)[..], digest);
+    assert!(body.ends_with(b"XG01\x01XF01\x22\0\0\0net.fetch https://api.example.testXS01\x26\0\0\0secret.keep totp.entries user-presence"));
+    let source = std::fs::read_to_string(&entry).unwrap();
+    let call = r#"fetch("https://api.example.test").length"#;
+    let actor = source.replace(
+        call,
+        r#"(await fetch("https://api.example.test", {})).status"#,
+    );
+    assert_ne!(actor, source);
+    std::fs::write(&entry, actor).unwrap();
+    let error = exact_js_ts_build::native_product(&req, &Default::default(), true).unwrap_err();
+    assert!(error.message.contains("dataActor") && error.message.contains("exact:secrets"));
+    let plain = "export async function load() { return 1 }";
+    let compile = |source: &str| {
+        std::fs::write(&entry, source).unwrap();
+        exact_js_ts_build::compile_to_ibc(&build(&tools, &req).unwrap()).unwrap()
+    };
+    assert_eq!(
+        compile(plain),
+        compile(&format!(
+            "export const grants = 'secret.keep test';\n{plain}"
+        ))
+    );
+}
+
+#[test]
+fn a_reserved_secret_name_is_refused_at_its_source_line() {
+    let Some(tools) = resolve_tools_or_skip("secret_location") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { load(): Promise<number> }",
+        expected_sources: &["load".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    std::fs::write(
+        app.path().join("app.ts"),
+        "export const grants = `secret.keep totp.entries\nsecret.keep session`;\nexport { load } from \"./keys\";\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("keys.ts"),
+        "import { read } from \"exact:secrets\";\n\nexport async function load(): Promise<number> {\n  const entries = await read(\"totp.entries\");\n  const token = await read(\"session\");\n  return (entries ?? \"\").length + (token ?? \"\").length;\n}\n",
+    )
+    .unwrap();
+    let bundle = build(&tools, &req).unwrap();
+    let reserved = exact_js_admit::secrets::Reservations {
+        auth: None,
+        headers: ["session".into()].into(),
+    };
+    let error = exact_js_ts_build::compile_with_reservations(&bundle, &reserved).unwrap_err();
+    assert_eq!(error.code, "secret-name-header", "{error:?}");
+    let location = error.location.expect("a refusal names its source line");
+    assert!(location.file.ends_with("keys.ts"), "{location:?}");
+    assert_eq!((location.line, location.col), (5, 28), "{location:?}");
 }

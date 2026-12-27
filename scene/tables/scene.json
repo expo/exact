@@ -1,5 +1,5 @@
 {
-  "version": 312,
+  "version": 322,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -514,7 +514,14 @@
     },
     {
       "name": "option",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "traits": [
+          "button"
+        ],
+        "source": "A list option exposes a button with the selected trait while its key belongs to the selection."
+      },
       "appkit": "button",
       "name_from": "content",
       "control": true
@@ -665,7 +672,9 @@
     },
     {
       "name": "spinbutton",
-      "uikit": null,
+      "uikit": "",
+      "uikit_catalogue": "native",
+      "appkit": "adjustable",
       "name_from": "author",
       "control": true
     },
@@ -926,9 +935,9 @@
       "source": "A vertical separator moves left and right. A horizontal separator moves up and down."
     },
     {
-      "name": "customRadioGroup",
+      "name": "customSegments",
       "uikit": "",
-      "source": "A radio group with appearance: none keeps its individual buttons even when each button has a platform face."
+      "source": "A radio group or tab list with appearance: none keeps its individual buttons even when each button has a platform face."
     },
     {
       "name": "sortAscending",
@@ -945,6 +954,64 @@
       "word": "descending",
       "uikit": "",
       "source": "The AppKit workspace header indicates descending order (LLP 1115.002)."
+    },
+    {
+      "name": "boundList",
+      "uikit": "",
+      "source": "A keyed list accepts a two-finger selection gesture even before editing begins (LLP 1172.002 E4)."
+    },
+    {
+      "name": "selectionMode",
+      "uikit": "",
+      "source": "A row exposes a native selection circle while its list is editing (LLP 1172.002 E4). On AppKit the list has it while its `delete` has a selection (LLP 1258.001)."
+    },
+    {
+      "name": "defaultFocus",
+      "prop": "accessibilityDefaultFocus",
+      "uikit": "",
+      "source": "The element a new window suggests to VoiceOver first (LLP 1172.015 E3)."
+    },
+    {
+      "name": "critical",
+      "prop": "severity",
+      "word": "critical",
+      "uikit": "",
+      "source": "An alert about an unexpected loss of data, which AppKit shows with the caution symbol (LLP 1258.001)."
+    },
+    {
+      "name": "speakNormal",
+      "prop": "accessibilitySpeakAs",
+      "word": "normal",
+      "uikit": "",
+      "source": "speak-as=\"normal\": a part of a text that is read as usual inside one that is not (LLP 1172.015 E3)."
+    },
+    {
+      "name": "spellOut",
+      "prop": "accessibilitySpeakAs",
+      "word": "spell-out",
+      "uikit": "",
+      "source": "speak-as=\"spell-out\": a text that is read letter by letter (LLP 1172.015 E3)."
+    },
+    {
+      "name": "literalPunctuation",
+      "prop": "accessibilitySpeakAs",
+      "word": "literal-punctuation",
+      "uikit": "",
+      "source": "speak-as=\"literal-punctuation\": a text whose punctuation is read aloud (LLP 1172.015 E3)."
+    },
+    {
+      "name": "regionDrag",
+      "prop": "appRegion",
+      "word": "drag",
+      "uikit": "",
+      "source": "app-region=\"drag\": a box whose empty space moves the AppKit window (LLP 1252)."
+    },
+    {
+      "name": "regionNoDrag",
+      "prop": "appRegion",
+      "word": "no-drag",
+      "uikit": "",
+      "source": "app-region=\"no-drag\": a box inside such a region that leaves the window still (LLP 1252)."
     }
   ],
   "relations": [
@@ -1087,6 +1154,27 @@
         "uikit",
         "painted"
       ]
+    },
+    {
+      "name": "Color",
+      "from": [
+        "TextInput:Color"
+      ],
+      "role": "none",
+      "drawn_by_role": true,
+      "flags": [
+        "pressable",
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
     },
     {
       "name": "Field",
@@ -1309,6 +1397,26 @@
       "uikit_catalogue": "native"
     },
     {
+      "name": "Stepper",
+      "from": [
+        "Control:Stepper"
+      ],
+      "role": "spinbutton",
+      "drawn_by_role": true,
+      "flags": [
+        "focusable"
+      ],
+      "tier": {
+        "uikit": "View",
+        "painted": "View",
+        "android": "Nothing"
+      },
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
+    },
+    {
       "name": "File",
       "from": [
         "Control:File"
@@ -1327,8 +1435,7 @@
       "presented": [
         "uikit"
       ],
-      "uikit_catalogue": "native",
-      "uikit_only": true
+      "uikit_catalogue": "native"
     },
     {
       "name": "Date",
@@ -1388,12 +1495,10 @@
         "painted": "View",
         "android": "Nothing"
       },
-      "presented": [],
-      "uikit_refusal": {
-        "key": "host.ios.unpresented-control.datetime-local",
-        "description": "DateTimeLocal (`input type=\"datetime-local\"`)",
-        "guidance": "Add UIKit UIDatePicker presentation or remove the datetime input."
-      }
+      "presented": [
+        "uikit"
+      ],
+      "uikit_catalogue": "native"
     },
     {
       "name": "Progress",
@@ -1469,13 +1574,9 @@
         "android": "View"
       },
       "presented": [
-        "appkit"
+        "appkit",
+        "uikit"
       ],
-      "uikit_refusal": {
-        "key": "host.ios.unpresented-iframe",
-        "description": "an `iframe`",
-        "guidance": "Use Contract content or an app-owned widget. For hosted pages, see “Build a widget” in `modules/AUTHORING.md`."
-      },
       "uikit_catalogue": "native"
     },
     {
@@ -1583,8 +1684,9 @@
           "u32",
           [
             0,
-            1
-          ]
+            2
+          ],
+          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler also cancels the system text menu."
         ]
       ],
       "presented": true,
@@ -1794,8 +1896,8 @@
         [
           "grouped_edges",
           "u32",
-          [0, 255],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges."
+          [0, 4294967295],
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. Bits 11 through 28 count the leading buttons. Bit 31 marks the title that the separator of its row starts at."
         ]
       ],
       "key": [
@@ -2105,7 +2207,7 @@
           "u32",
           [
             0,
-            1
+            2
           ]
         ],
         [
@@ -2133,8 +2235,9 @@
           "u32",
           [
             0,
-            1
-          ]
+            37
+          ],
+          "Bit 0 selects tabular figures, bits 1 and 2 select capitals, bit 3 requests a filled symbol and bits 4 and 5 select tightening."
         ],
         [
           "decoration",
@@ -2200,9 +2303,9 @@
           "u32",
           [
             0,
-            2
+            3
           ],
-          "0 URL, 1 bundled asset, 2 resolved symbol (Apple SF name or portable role/icon token for path-drawing hosts)"
+          "0 URL, 1 bundled asset, 2 resolved symbol (Apple SF name or portable role/icon token for path-drawing hosts), 3 cache-only URL"
         ],
         [
           "source",
@@ -2414,15 +2517,15 @@
           "u32",
           [
             0,
-            2
+            6
           ],
-          "LLP 1253.000 D5. 0 for plain source, 1 for Markdown, 2 for Markdown with paragraph breaks on Return."
+          "LLP 1253.000 D5. 0 for plain source, 1 for Markdown, 2 for Markdown with paragraph breaks on Return. 4 more if the field offers block moves."
         ],
         [
           "editor_events",
           "u32",
-          [0, 3],
-          "Report UTF-16 selection and source text (bit 0) or composition completion (bit 1), independently."
+          [0, 15],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently."
         ],
         [
           "content_sizing",
@@ -2435,9 +2538,9 @@
           "u32",
           [
             0,
-            7
+            15
           ],
-          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2) or text replacement (4)."
+          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2), text replacement (4) or writing suggestions (8)."
         ],
         [
           "search",
@@ -2484,6 +2587,7 @@
     {
       "name": "Dialog",
       "rows": "dialogs",
+      "popover_side_fields": [["side", "u32", [0, 4]]],
       "feature": "native",
       "presented": true,
       "key": [
@@ -2540,6 +2644,7 @@
         ]
       ],
       "rules": {
+        "side": "Preferred popover side, 0 automatic, 1 above, 2 below, 3 left, 4 right. Other dialogs use 0.",
         "has_detents": "Only a sheet with explicit heights sets this bit. Its string holds the space-separated heights. Otherwise the string holds the title.",
         "grabber": "0 follows the number of sheet heights, 1 shows the grabber and 2 hides it."
       },
@@ -2572,8 +2677,9 @@
           "u32",
           [
             1,
-            4
-          ]
+            5
+          ],
+          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names"
         ],
         [
           "style",
@@ -2582,6 +2688,15 @@
             0,
             2
           ]
+        ],
+        [
+          "preferred",
+          "u32",
+          [
+            0,
+            1
+          ],
+          "Return activates this alert button when enabled, independently of style"
         ]
       ]
     },
@@ -2619,6 +2734,15 @@
             1,
             6
           ]
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -2948,10 +3072,8 @@
         [
           "mode",
           "u32",
-          [
-            0,
-            2
-          ]
+          [0, 4],
+          "The route's navigationBar. 0 auto, 1 none, 2 transparent, 3 clear, 4 opaque."
         ],
         [
           "title_mode",
@@ -3050,7 +3172,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3140,7 +3262,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls"
+        "flags": "bit 0 paused, bit 1 loop, bit 2 muted, bit 3 playsinline, bit 4 bundled asset (vs URL), bit 5 native playback controls, bit 6 continue in background when audible, bit 7 src is followed by NUL-separated title, artist and album, bit 8 picture in picture is off, bit 9 the lower half of each frame is the mask of the upper half, bit 10 src ends with NUL-separated startTime and endTime in seconds (hexadecimal binary64 bits or empty)"
       }
     },
     {
@@ -3283,6 +3405,14 @@
             0,
             3
           ]
+        ],
+        [
+          "adaptive",
+          "u32",
+          [
+            0,
+            1
+          ]
         ]
       ],
       "raises": {
@@ -3348,7 +3478,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab), bit 3 untitled (aria-label supplies the name). The spec carries title, icon and badge in order, each prefixed by its UTF-8 byte count and a colon."
+        "flags": "bit 0 selected, bit 1 disabled, bit 2 search role (UISearchTab), bit 3 untitled (aria-label supplies the name), bit 4 inert, by itself or through an ancestor. The spec carries title, icon and badge in order, each prefixed by its UTF-8 byte count and a colon."
       }
     },
     {
@@ -3411,6 +3541,10 @@
         ],
         [
           "scale",
+          "f32"
+        ],
+        [
+          "scale_y",
           "f32"
         ],
         [
@@ -3536,8 +3670,13 @@
           "f32"
         ]
       ],
+      "raises": {
+        "uikit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
       "rules": {
-        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes. Range uses bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {
@@ -3576,6 +3715,15 @@
         [
           "target",
           "u32"
+        ],
+        [
+          "menu_order",
+          "u32",
+          [
+            0,
+            2
+          ],
+          "UIKit's order for the menu's rows: 0 automatic, 1 fixed, 2 priority"
         ]
       ]
     },
@@ -3615,7 +3763,7 @@
           "u32",
           [
             0,
-            2
+            10
           ]
         ],
         [
@@ -3639,7 +3787,7 @@
           "u32",
           [
             0,
-            2
+            3
           ]
         ],
         [
@@ -3658,7 +3806,7 @@
       },
       "rules": {
         "caret": "AppKit uses the same inherit, auto and rgba tags as accent. Auto stops inheritance and restores the system insertion point colour.",
-        "scheme": "An authored light or dark applies to the node and its descendants. An omitted or inherited value and a bound normal follow the surrounding scheme, ultimately that of the window.",
+        "scheme": "An authored light or dark applies to the node and its descendants. An omitted or inherited value and a bound normal follow the surrounding scheme, ultimately that of the window. The bits above the low two hold font smoothing, which only AppKit receives: 0 inherits, 1 is auto and 2 is antialiased.",
         "accent": "An authored colour gives the node and its descendants their tint. Auto reads the window tint. Omission and inherit follow the enclosing view's tint."
       }
     },
@@ -3727,6 +3875,10 @@
           "f32"
         ],
         [
+          "dash_offset",
+          "f32"
+        ],
+        [
           "path",
           "str"
         ]
@@ -3742,6 +3894,12 @@
           "u32",
           [0, 1],
           "Report the start of a user drag on this scroller (LLP 1172.002 E7)."
+        ],
+        [
+          "overscroll_y",
+          "u32",
+          [0, 2],
+          "Vertical boundary behavior in CSS overscroll-behavior-y order (auto, contain, none)."
         ]
       ],
       "presented": true,
@@ -3855,7 +4013,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. Other native builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Android builds with descriptions publish aria-description. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -3906,7 +4064,7 @@
           "u32",
           [
             0,
-            1
+            3
           ]
         ],
         [
@@ -4243,7 +4401,7 @@
           "u32",
           [
             0,
-            15
+            65535
           ]
         ]
       ],
@@ -4253,7 +4411,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg"
+        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg, from bit 4 the number of nodes above this one up to the control whose press this is (0 is the node itself). For such a control the scale replaces the node's own"
       }
     },
     {
@@ -4289,7 +4447,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_enter, bit 1 has_exit; wire is base64-encoded EXKA v1 enter+exit keyframe payload"
+        "flags": "bit 0 has_enter, bit 1 has_exit. Base64 EXKA carries keyframes in v1 and adds a timeline in v2."
       }
     },
     {
@@ -4330,6 +4488,11 @@
           "GradientRamp"
         ]
       ],
+      "layer_fields": [
+        ["radial", "u32", [0, 15]],
+        ["above_count", "u32", [0, 3]],
+        ["above", "GradientLayer", {"repeat": 3}]
+      ],
       "raises": {
         "uikit": "View",
         "appkit": "View",
@@ -4337,7 +4500,9 @@
         "android": "Nothing"
       },
       "rules": {
-        "light": "Light and dark ramps each hold count ordered stops with a unit fraction and RGBA colour. Endpoints are relative to the box."
+        "light": "Light and dark ramps each hold count ordered stops with a unit fraction and RGBA colour. Endpoints are relative to the box.",
+        "radial": "A set bit makes that layer radial, counting up from the bottom one: it starts at the centre and ends at the centre plus both radii.",
+        "above": "The first above_count layers paint over this one, in order. Only a build with `exact_background_layers` has these fields (LLP 1066)."
       }
     },
     {
@@ -4388,7 +4553,7 @@
           "u32",
           [
             0,
-            27
+            107
           ]
         ],
         [
@@ -4404,7 +4569,7 @@
       ],
       "rules": {
         "type_select": "The macOS workspace table uses this string for keyboard selection independently of cell text and accessible names.",
-        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 4 marks a field with a `paste` handler."
+        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 5 marks a control owned by its sibling search field. Bit 6 marks a toolbar with `aria-orientation=\"vertical\"`."
       }
     },
     {
@@ -4433,7 +4598,7 @@
           "u32",
           [
             0,
-            1
+            2
           ]
         ],
         [
@@ -4448,7 +4613,7 @@
       ],
       "rules": {
         "sequence": "Strictly increasing within the node's generation, which a reused node advances (LLP 1172.002.001 D2).",
-        "kind": "0 places the viewport at the measured end; 1 moves it by total less what the host applied for run.",
+        "kind": "0 places the viewport at the measured end, or acts as 1 if a gesture began since input_epoch and run is not 0; 1 moves it by total less what the host applied for run, or as the wrappers in the viewport moved if the reader has moved since; 2 moves it by that total whatever the wrappers did, because rows moved inside one of them.",
         "total": "The signed displacement in points since run began."
       }
     },
@@ -4913,9 +5078,9 @@
           "u32",
           [
             0,
-            6
+            7
           ],
-          "0 omitted, 1 dynamic, 2 small, 3 medium, 4 large, 5 capsule, 6 fixed"
+          "0 omitted, 1 dynamic, 2 small, 3 medium, 4 large, 5 capsule, 6 fixed, 7 circle"
         ],
         [
           "corner_radius",
@@ -4954,6 +5119,112 @@
         "painted": "Nothing",
         "android": "Nothing"
       }
+    },
+    {
+      "name": "FieldDecorations",
+      "rows": "field_decorations",
+      "feature": "field_decorations",
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["wire", "str", "Base64 little-endian FieldSpan records in paint order (LLP 1114.007)."]
+      ]
+    },
+    {
+      "name": "RouteSource",
+      "rows": "route_sources",
+      "feature": "native",
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "source",
+          "u32"
+        ]
+      ],
+      "rules": {
+        "source": "The element of the page beneath that `navigationSource` names or, for an element of a page, the one with the same `sharedElement` name. No row without one."
+      }
+    },
+    {
+      "name": "AccessActions",
+      "rows": "access_actions",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "targets",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "Nothing",
+        "appkit": "Nothing",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
+      "rules": {
+        "targets": "The nodes of the buttons whose presses assistive technology offers on this element, separated by spaces in the authored order (LLP 1114.008)."
+      }
+    },
+    {
+      "name": "AccessDetails",
+      "rows": "access_details",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "items",
+          "str"
+        ]
+      ],
+      "raises": {
+        "uikit": "Nothing",
+        "appkit": "Nothing",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
+      "rules": {
+        "items": "The terms and descriptions of the lists that assistive technology offers on this element, as `term,term:description` with node numbers, separated by spaces (LLP 1114.008)."
+      }
+    },
+    {
+      "name": "AccessSet",
+      "rows": "access_sets",
+      "feature": "access_sets",
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["position", "u32", "`aria-posinset`. In this record 0 is a number the author did not write."],
+        ["size", "u32", "`aria-setsize`. In this record 0xffffffff is a total the author does not know, and 0xfffffffe one the author did not write."],
+        ["rows", "u32", "`aria-rowcount`."],
+        ["columns", "u32", "`aria-colcount`."],
+        ["row", "u32", "`aria-rowindex`."],
+        ["column", "u32", "`aria-colindex`."],
+        ["multiselectable", "u32", "`aria-multiselectable`: 1 for `false` and 2 for `true`."],
+        ["role", "str", "`aria-roledescription`."]
+      ]
     },
     {
       "name": "ColourRoles",
@@ -5114,6 +5385,85 @@
           "str"
         ]
       ]
+    },
+    {
+      "name": "TextLanguage",
+      "rows": "text_languages",
+      "feature": "text_language",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["tag", "str", "The BCP 47 tag that the text inherits from the nearest `lang`."]
+      ]
+    },
+    {
+      "name": "ScrollClip",
+      "rows": "scroll_clips",
+      "feature": "scroll_clip",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["x", "f32", "How far past its left and right edges a scroller draws its content. Hits keep the edges."],
+        ["y", "f32", "The same past its top and bottom edges."]
+      ]
+    },
+    {
+      "name": "HoverFeedback",
+      "rows": "hover_feedback",
+      "feature": "hover_look",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["flags", "u32", [0, 4095]],
+        ["up", "u32", "The number of nodes above this one up to the element whose hover this is. 0 is the node itself."],
+        ["ink_up", "u32", "The same for `ink`, which a text inherits."],
+        ["opacity", "f32", [0.0, 1.0]],
+        ["scale_x", "f32", "finite_nonneg"],
+        ["scale_y", "f32", "finite_nonneg"],
+        ["bg_light", "u32"],
+        ["bg_dark", "u32"],
+        ["top_light", "u32"],
+        ["top_dark", "u32"],
+        ["right_light", "u32"],
+        ["right_dark", "u32"],
+        ["bottom_light", "u32"],
+        ["bottom_dark", "u32"],
+        ["left_light", "u32"],
+        ["left_dark", "u32"],
+        ["ink_light", "u32"],
+        ["ink_dark", "u32"],
+        ["roles", "u32", "The `ColourRole` of the background, from bit 8 that of the ink. 0 is none."],
+        ["border_roles", "u32", "One byte for each side, the top one lowest."]
+      ],
+      "rules": {
+        "flags": "bit 0 has_opacity, bit 1 has_scale, bit 2 has_bg, bit 3 has_ink, bits 4 to 7 a border side (top, right, bottom, left) that takes its own colour, bits 8 to 11 one that follows the ink. Every value replaces the resting one"
+      }
+    },
+    {
+      "name": "ScrollZoom",
+      "rows": "scroll_zooms",
+      "feature": "scroll_zoom",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["max", "f32", "The most that a person can zoom the scroller's child, at least 1."]
+      ]
+    },
+    {
+      "name": "SliderLimits",
+      "rows": "slider_limits",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["min", "f32", "finite"],
+        ["max", "f32", "finite"]
+      ]
     }
   ],
   "uikit_styles": {
@@ -5141,18 +5491,22 @@
       "text_box_edge",
       "line_clamp",
       "text_overflow",
+      "fit",
       "white_space",
       "letter_spacing",
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "box_shadow",
       "cursor",
       "content_visibility",
       "contain_intrinsic_height",
-      "direction"
+      "direction",
+      "mode"
     ],
     "heading": [
       "line_height",
@@ -5174,6 +5528,8 @@
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "direction"
@@ -5182,6 +5538,7 @@
       "object_fit",
       "symbol_palette",
       "symbol_rendering",
+      "symbol_variant",
       "tint_color"
     ],
     "typography": [
@@ -5196,6 +5553,8 @@
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "direction"
@@ -5232,7 +5591,7 @@
       "rust": "Replace",
       "swift": "ExactSceneReplace",
       "sparse": true,
-      "doc": "List row roots the engine paired (LLP 1078, LLP 1251.000): each created `node` may take the views of the removed `from`, and matching descendants in preorder take those of `from`'s (exact preorder match, or matching non-leaf skeleton with bounded optional leaf differences handled by the consumer's child subsequence walk; neither subtree holds a field). Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
+      "doc": "List row roots the engine paired (LLP 1078, LLP 1251.000): each created `node` may take the views of the removed `from`, and matching descendants in preorder take those of `from`'s (exact preorder match, matching non-leaf skeleton with bounded optional leaf differences, or, outside AppKit and when the unmatched rows differ in size, outlines that differ only in how often a group with children repeats; the consumer's child subsequence walk handles the last two; neither subtree holds a field). Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
     },
     {
       "name": "positions",
@@ -5289,6 +5648,18 @@
             "repeat": 16
           }
         ]
+      ]
+    },
+    {
+      "name": "GradientLayer",
+      "feature": "native",
+      "fields": [
+        ["start_x", "f32"],
+        ["start_y", "f32"],
+        ["end_x", "f32"],
+        ["end_y", "f32"],
+        ["light", "GradientRamp"],
+        ["dark", "GradientRamp"]
       ]
     },
     {
@@ -5540,6 +5911,19 @@
       ]
     },
     {
+      "name": "FieldSpan",
+      "feature": "field_decorations",
+      "fields": [
+        ["start", "u32", "Inclusive UTF-16 offset."],
+        ["end", "u32", "Exclusive UTF-16 offset."],
+        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3."],
+        ["light", "u32"],
+        ["dark", "u32"],
+        ["background_light", "u32"],
+        ["background_dark", "u32"]
+      ]
+    },
+    {
       "name": "MarkdownRun",
       "standalone": "markdown_labels",
       "feature": "native",
@@ -5739,9 +6123,11 @@
   "hatches_version_bit": 131072,
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
+  "field_decorations_version_bit": 2097152,
+  "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 317,
-  "admission_version": 318,
+  "native_version": 346,
+  "admission_version": 347,
   "field_traits": {
     "content": [
       [
@@ -6028,8 +6414,11 @@
     "smartQuotes",
     "smartDashes",
     "textReplacement",
+    "writingSuggestions",
     "enterKeyHint",
-    "inputMode"
+    "inputMode",
+    "accessibilityActions",
+    "accessibilityDetails"
   ],
   "field_sources": {
     "placeholder": "https://developer.apple.com/documentation/uikit/uitextfield/placeholder",
@@ -6237,6 +6626,78 @@
     [
       "composition-end",
       51
+    ],
+    [
+      "play",
+      52
+    ],
+    [
+      "pause",
+      53
+    ],
+    [
+      "ended",
+      54
+    ],
+    [
+      "media-error",
+      55
+    ],
+    [
+      "time-update",
+      56
+    ],
+    [
+      "duration-change",
+      57
+    ],
+    [
+      "picture-enter",
+      58
+    ],
+    [
+      "picture-leave",
+      59
+    ],
+    [
+      "picture-error",
+      60
+    ],
+    [
+      "reveal-end",
+      61
+    ],
+    [
+      "atom-press",
+      62
+    ],
+    [
+      "range-commit",
+      63
+    ],
+    [
+      "composition-start",
+      64
+    ],
+    [
+      "scroll-drag-end",
+      65
+    ],
+    [
+      "document-scroll",
+      66
+    ],
+    [
+      "scroll-snap-change",
+      67
+    ],
+    [
+      "accessibility-focus",
+      68
+    ],
+    [
+      "pointer-cancel",
+      69
     ]
   ],
   "geometry_events": [
@@ -6254,6 +6715,8 @@
   },
   "alert_sources": [
     "https://developer.apple.com/documentation/uikit/uialertcontroller",
+    "https://developer.apple.com/documentation/uikit/uialertcontroller/preferredaction",
+    "https://developer.apple.com/documentation/appkit/nswindow/defaultbuttoncell",
     "https://developer.apple.com/documentation/uikit/uialertaction/style-swift.enum",
     "https://developer.apple.com/documentation/uikit/uisheetpresentationcontroller"
   ],
@@ -6266,6 +6729,12 @@
     "inherit",
     "auto",
     "rgba"
+  ],
+  "scope_carets": [
+    "inherit",
+    "auto",
+    "rgba",
+    "role"
   ],
   "native_style_groups": {
     "accent_color": "colour_scope",
@@ -6283,6 +6752,7 @@
     "scroll_snap_stop": "snap",
     "glass_tint": "material",
     "box_shadow": "shadows",
+    "text_shadow": "shadows",
     "background_image": "gradients",
     "translate": "transforms",
     "translate_percent": "transforms",
@@ -6295,6 +6765,12 @@
     "press_opacity_to": "press_feedback",
     "press_scale": "press_feedback",
     "press_background_color": "press_feedback",
+    "timeline_scope": "keyframe_anim",
+    "scroll_timeline_name": "keyframe_anim",
+    "drag_timeline": "keyframe_anim",
+    "scroll_timeline_axis": "keyframe_anim",
+    "animation_timeline": "keyframe_anim",
+    "animation_range": "keyframe_anim",
     "animation": "keyframe_anim",
     "exit_animation": "keyframe_anim"
   },
@@ -6414,10 +6890,10 @@
       }
     ]
   },
-  "vector_version": 307,
-  "typography_vector_version": 308,
-  "native_vector_version": 319,
-  "admission_vector_version": 320,
+  "vector_version": 338,
+  "typography_vector_version": 339,
+  "native_vector_version": 348,
+  "admission_vector_version": 349,
   "vector_kinds": [
     {
       "name": "Svg",

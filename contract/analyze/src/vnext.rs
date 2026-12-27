@@ -37,7 +37,7 @@ fn command_capability(name: &str) -> Option<&'static str> {
         "haptic" => Some("haptics"),
         "requestMIDIAccess" | "sendMIDI" => Some("midi"),
         "openURL" => Some("open-url"),
-        "share" => Some("share"),
+        "share" | contract_types::SHARE_SEND => Some("share"),
         "openWindow"
         | "setWindowOpacity"
         | "hideWindow"
@@ -218,10 +218,16 @@ pub(crate) fn check_capabilities(
                 push_once(
                     "storage",
                     p.span,
-                    format!(
-                        "`state {} ... persist` requires `storage` in `app {} uses [...]`",
-                        p.name, app.root
-                    ),
+                    match p.name.strip_prefix(contract_syntax::scope::DIAL_SLOT) {
+                        Some(dial) => format!(
+                            "`persist` on the dial `{dial}` requires `storage` in `app {} uses [...]`",
+                            app.root
+                        ),
+                        None => format!(
+                            "`state {} ... persist` requires `storage` in `app {} uses [...]`",
+                            p.name, app.root
+                        ),
+                    },
                 );
             }
         }
@@ -356,7 +362,8 @@ fn check_stmt_capabilities<'a>(
                             cap,
                             *span,
                             format!(
-                                "`send ... = {source}(...)` requires `{cap}` in `app {app_root} uses [...]`"
+                                "`send ... = {}(...)` requires `{cap}` in `app {app_root} uses [...]`",
+                                source.trim_start_matches('@')
                             ),
                         );
                     }

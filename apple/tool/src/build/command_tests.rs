@@ -1,4 +1,4 @@
-use super::{command_refusal, emit, emit_drain, uses_share, CapturedInputs, Commands};
+use super::{command_refusal, emit, emit_drain, select, uses_share, CapturedInputs, Commands};
 use exact_core_plan::AdmissionHost;
 use exact_plan::Plan;
 use std::path::PathBuf;
@@ -85,10 +85,17 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
         command_sources(&plan),
         expected.map(|file| crate::root().join(file))
     );
+    // A resident host can receive these with any later plan.
+    let answers = [
+        "apple/selection/SelectionResult.swift",
+        "apple/selection/AnswerSelection.swift",
+        "apple/selection/EditorText.swift",
+        "apple/selection/RangeCommits.swift",
+    ];
     for plan in [&plan, &plain] {
         let commands = super::select(plan, false, false, true).unwrap();
         assert!(commands.field && commands.field_drain);
-        assert_eq!(commands.editor_sources, expected);
+        assert_eq!(commands.editor_sources, [&expected[..], &answers].concat());
         let mut sources = Vec::new();
         assert!(!commands.link_modal_blur(false, &mut sources));
         assert!(sources.is_empty());
@@ -104,6 +111,7 @@ fn seeded_editor_commands_need_a_field_even_when_a_button_sends_them() {
     for (command, key) in [
         (r#"selectText("query")"#, "command.selectText"),
         (r#"setRangeText("query", "New")"#, "command.setRangeText"),
+        (r#"format("query", "bold")"#, "command.format"),
         (
             r#"setSelectionRange("query", 1, 2)"#,
             "command.setSelectionRange",
@@ -169,6 +177,62 @@ fn range_text_selects_the_apple_editor_and_ordered_drain_only_on_apple() {
     }
 }
 
+#[test]
+fn formatting_takes_the_replacement_door_of_the_captured_session() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "text"
+  action bold:
+    format("note", "bold")
+  view:
+    column:
+      textarea id="note" aria-label="Note" markup="markdown" bind=draft
+      button "Bold" press=bold
+"#,
+    )
+    .unwrap();
+    check_editor(
+        &plan,
+        "command.format",
+        &["TextReplacement.swift", "ReplaceText.swift"],
+    );
+}
+
+#[test]
+fn a_range_commit_brings_the_names_of_editor_texts() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "text"
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action keep(range: TextRange):
+    saved = some(range)
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement=some("x"))
+      none:
+        draft = "x"
+  view:
+    column:
+      textarea id="note" aria-label="Note" bind=draft selectionchange=keep
+      button "Insert" press=insert
+"#,
+    )
+    .unwrap();
+    check_editor(
+        &plan,
+        "send.commitTextRange",
+        &[
+            "TextReplacement.swift",
+            "EditorText.swift",
+            "RangeCommits.swift",
+        ],
+    );
+    // The answer reaches the engine as a native event.
+    assert!(crate::selection::native_hints(&plan));
+}
+
 fn selection_source(direction: &str) -> String {
     format!(
         r#"component App:
@@ -224,6 +288,53 @@ fn uikit_accepts_only_the_undirected_range() {
 }
 
 #[test]
+fn only_a_selection_that_names_an_action_links_its_answer() {
+    let plan = contract::compile(
+        &selection_source(", then=moved").replace(
+            "  action move:",
+            "  state last = \"\"\n  action moved(outcome: string, start: number, end: number):\n    last = outcome\n  action move:",
+        ),
+    )
+    .unwrap();
+    check_editor(
+        &plan,
+        "command.setSelectionRange",
+        &[
+            "FieldRangeUIKit.swift",
+            "SelectionResult.swift",
+            "AnswerSelection.swift",
+        ],
+    );
+    let commands = select(&plan, false, false, false).unwrap();
+    assert!(commands.selection_results && !commands.reveal_results);
+    // The answer reaches the engine as a native event.
+    assert!(crate::selection::native_hints(&plan));
+    for (host, admits) in [
+        (AdmissionHost::AppKit, true),
+        (AdmissionHost::UIKit, true),
+        (AdmissionHost::Portable, false),
+        (AdmissionHost::AndroidCanvas, false),
+        (AdmissionHost::Gtk, false),
+    ] {
+        let report = exact_core_link::DYNAMIC
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap();
+        let missing = report
+            .missing
+            .contains_key("command.setSelectionRange.then");
+        assert_eq!(missing, !admits, "{:?}", report.missing);
+    }
+    // No field could answer.
+    let plan = contract::compile(
+        "component App:\n  state last = \"\"\n  action moved(outcome: string, start: number, end: number):\n    last = outcome\n  action move:\n    setSelectionRange(\"none\", 1, 2, then=moved)\n  view:\n    button press=move:\n      text last\n",
+    )
+    .unwrap();
+    let (key, message) = select(&plan, false, false, false).err().unwrap();
+    assert_eq!(key, "command.setSelectionRange.then");
+    assert!(message.contains("needs an `input` or a `textarea`"));
+}
+
+#[test]
 fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     let plan = contract::compile(
         r#"component App:
@@ -237,6 +348,28 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     )
     .unwrap();
     assert!(uses_share(&plan));
+    let commands = select(&plan, false, false, false).unwrap();
+    assert!(commands.share && !commands.share_html);
+    let rich = contract::compile(
+        "component App:\n  action send:\n    share(text=\"Hello\", html=\"<b>Hello</b>\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    let commands = select(&rich, false, false, false).unwrap();
+    assert!(commands.share_html);
+    let mut sources = Vec::new();
+    let mut text = [String::new(), String::new()];
+    let [header, registry] = &mut text;
+    emit(None, commands, &mut sources, header, registry);
+    assert_sources(
+        &sources,
+        &[
+            "FieldCommands.swift",
+            "ShareRequest.swift",
+            "Share.swift",
+            "Excerpt.swift",
+            "Sheet.swift",
+        ],
+    );
     let inputs = CapturedInputs::for_plan(&plan, true, false, false, false).unwrap();
     assert!(inputs.shown);
     for (field_drain, companion) in [(true, true), (false, true), (true, false), (false, false)] {
@@ -271,7 +404,9 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
                 "FieldCommands.swift",
                 "ShareRequest.swift",
                 "Share.swift",
+                "Plain.swift",
                 "Reveal.swift",
+                "RevealOffset.swift",
                 "OpenURL.swift",
             ],
         );
@@ -306,9 +441,51 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
         &mut registry,
     );
     assert!(!registry.contains("applyWindowScheme"));
-    assert_sources(&sources, &["Reveal.swift", "FieldCommands.swift"]);
+    assert_sources(
+        &sources,
+        &["Reveal.swift", "RevealOffset.swift", "FieldCommands.swift"],
+    );
     assert!(header.contains("exact_session_take_host_commands"));
     assert!(registry.contains("exact_session_acknowledge_host_commands"));
+}
+
+#[test]
+fn a_focus_command_links_the_drain_only_for_a_canvas_or_box_with_keys() {
+    for (command, view, selected) in [
+        (
+            "focus(\"it\")",
+            "view id=\"it\" tabindex=0 keydown=hear",
+            true,
+        ),
+        ("blur()", "canvas id=\"it\" tabindex=0 keydown=hear", true),
+        (
+            "seen = \"\"",
+            "view id=\"it\" tabindex=0 keydown=hear",
+            false,
+        ),
+        ("focus(\"it\")", "view id=\"it\" keydown=hear", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state seen = ""
+  action hear(key: string):
+    seen = key
+  action go:
+    {command}
+  view:
+    column:
+      button "Go" press=go
+      {view}
+"#
+        ))
+        .unwrap();
+        let commands = super::select(&plan, false, false, false).unwrap();
+        assert!(!commands.field_drain);
+        let (mut header, mut registry, mut sources) = Default::default();
+        emit(None, commands, &mut sources, &mut header, &mut registry);
+        let drain = crate::root().join("apple/swift/FieldCommands.swift");
+        assert_eq!(sources.contains(&drain), selected, "{command} {view}");
+    }
 }
 
 #[test]
@@ -357,4 +534,66 @@ fn modal_blur_across_action_props() {
     assert!(command_sources(&plan)
         .iter()
         .any(|p| p.ends_with("ModalBlur.swift")));
+}
+
+#[test]
+fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
+    for (then, observer) in [("", false), (", then=finished", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = "@then/finished"
+  action finished(outcome: string):
+    last = outcome
+  action show:
+    scrollIntoView("end"{then})
+  view:
+    scroll height=100:
+      button "Show" press=show
+      text last id="end"
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        assert_eq!(commands.reveal_results, observer);
+        // The answer reaches the engine as a native event.
+        assert_eq!(crate::selection::native_hints(&plan), observer);
+        let mut sources = Vec::new();
+        emit(
+            None,
+            Commands {
+                reveal: true,
+                ..commands
+            },
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        let mut expected = vec!["Reveal.swift", "RevealOffset.swift", "FieldCommands.swift"];
+        if observer {
+            expected.extend(["RevealResults.swift", "RevealFollowing.swift"]);
+        }
+        assert_sources(&sources, &expected);
+        for (canvas, origin) in [(true, false), (false, true)] {
+            assert_eq!(
+                command_refusal(&plan, canvas, origin).map(|(key, _)| key),
+                observer.then_some("command.scrollIntoView.then"),
+            );
+        }
+        for (host, admits) in [
+            (AdmissionHost::AppKit, true),
+            (AdmissionHost::UIKit, true),
+            (AdmissionHost::Portable, false),
+            (AdmissionHost::AndroidCanvas, false),
+        ] {
+            let report = exact_core_link::DYNAMIC
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap();
+            assert_eq!(
+                report.missing.contains_key("command.scrollIntoView.then"),
+                observer && !admits,
+                "{:?}",
+                report.missing
+            );
+        }
+    }
 }

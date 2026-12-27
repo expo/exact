@@ -503,15 +503,26 @@ fn calcs(n: usize) -> World {
     world
 }
 
-/// One paragraph of `n` open brackets.
+/// One paragraph of a letter and `n - 1` open brackets. The letter is not ASCII: the
+/// itemizer reads ASCII text without a stack of brackets.
 pub fn open_brackets(n: usize) -> World {
-    paragraph("(".repeat(n), None)
+    paragraph(format!("\u{5d0}{}", "(".repeat(n - 1)), None)
 }
 
 /// One paragraph whose one line holds `n` glyphless intervals: a letter, and `n`
 /// directional marks, each of which has its place in the line and no glyph.
 pub fn marks(n: usize) -> World {
     paragraph(format!("a{}", "\u{200e}".repeat(n)), None)
+}
+
+/// A Hebrew word of `n` letters in a box that reads from right to left.
+pub fn right_to_left(n: usize) -> World {
+    let mut world = paragraph("\u{5d0}".repeat(n), None);
+    let node = world.edits[0];
+    let mut style = world.tree.style(node).clone();
+    style.writing.direction = Direction::Rtl;
+    world.tree.set_style(node, style);
+    world
 }
 
 pub fn fallback_runs(n: usize) -> World {

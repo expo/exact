@@ -9,6 +9,7 @@
 //! - Resolves `style Child = Base with` inheritance (including `media`) across `file.styles`.
 //! - Expands local `fragment` calls before checking which styles are applied.
 //! - Binds applied media queries to a shared root viewport and folds rows in source order.
+//! - Replaces `style: sizing?` props, and the styles that calls pass for them, by numbers.
 //! - Expands `style=[...]`, `list` `@section`s (`@grid`/`@empty`/`@sticky`/`@rows`),
 //!   validates `with style(...)` inherited properties (leaving `Node::WithStyle` for post-inlining lowering),
 //!   drops `Node::Empty`, and performs lexically hygienic `Outcome` rewriting + gated `when` hoisting.
@@ -18,29 +19,51 @@
 
 use crate::ast::vnext::{FragmentDecl, VNextSyntax, STYLE_LIST_ATTR};
 use crate::ast::{
-    Attr, Component, Expr, Field, File, Node, ResourceDecl, ShapeDecl, Stmt, StyleDecl, TypeExpr,
+    Action, Attr, Component, Expr, Field, File, Node, Param, ResourceDecl, ShapeDecl, Stmt,
+    StyleDecl, TypeExpr, NOOP,
 };
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bind;
 mod outcome;
+pub(crate) mod sizing;
 mod view;
 use bind::{desugar_binds, ComponentPairs};
 use outcome::rewrite_component_outcomes;
 use view::normalize_view_nodes;
-pub use view::STYLE_SHORTHANDS;
+pub use view::{STYLE_PROPS, STYLE_SHORTHANDS};
 
+/// Name prefix of a dialog's generated close action, preserved when a component is inlined.
+pub const BOUND_DIALOG_CLOSE: &str = "@__dialog_close_";
+/// Name prefix of the generated action that an assignment to a bound item calls.
+pub const BOUND_DIALOG_SET: &str = "@__present_";
+/// Name prefix of the state that holds the `value` of the button that closes a dialog, and of the
+/// action that stores it.
+pub const BOUND_DIALOG_VALUE: &str = "@__dialog_value_";
 /// Synthesized root viewport resource that `@media` rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_RESOURCE: &str = "@exact_rm";
 /// Synthesized shape for `@exact_rm`, with the fields its rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_SHAPE: &str = "@ExactRM";
+
+/// Begins the name of the prop that carries a computed size from a call's style.
+pub const COMPUTED_SIZE: &str = "@size:";
 
 /// Marks a guarded width row until its owner's base rows are known.
 pub(crate) const WIDTH_PREFIX: &str = "@width ";
 
 /// Normalize all Contract vNext constructs on the merged program in place (`LLP 1223.001` D1).
 pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
+    normalize(file, true)
+}
+
+/// Normalize a program that `select_platform` made. An arm that was left out can hold the element
+/// of a `localId`.
+pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
+    normalize(file, false)
+}
+
+fn normalize(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
     file.components
         .iter_mut()
         .for_each(crate::dependencies::order_states);
@@ -49,7 +72,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         || file.components.iter().any(component_needs_normalization);
     if !has_vnext {
         crate::inline::routes::normalize_stack_splits(file);
-        return Ok(());
+        return crate::scope::local_ids::expand(file, whole);
     }
 
     // 1. Explicit `app RootComponent uses [...]` reorders the root to index 0.
@@ -99,24 +122,9 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     resolve_style_inheritance(file)?;
 
     // Only invoked fragments can contribute styles or an outlet.
-    if let Some(vnext) = file.names.vnext().filter(|v| !v.fragments.is_empty()) {
-        for c in &mut file.components {
-            let local_frags: BTreeMap<_, _> = vnext
-                .fragments
-                .iter()
-                .filter(|((comp, _), _)| comp == &c.name)
-                .map(|((_, name), decl)| (name.as_str(), decl))
-                .collect();
-            if !local_frags.is_empty() {
-                c.view = expand_fragments(&c.view, &local_frags, &mut Vec::new())?;
-            }
-        }
-    }
-
+    expand_local_fragments(file)?;
     fold_media(file)?;
 
-    let empty = VNextSyntax::default();
-    let vnext = file.names.vnext().unwrap_or(&empty);
     let route_comps: BTreeSet<String> = file
         .routes
         .as_ref()
@@ -132,6 +140,9 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         .iter()
         .map(|s| (s.name.clone(), s.clone()))
         .collect();
+    sizing::apply(file, &styles_map)?;
+    let empty = VNextSyntax::default();
+    let vnext = file.names.vnext().unwrap_or(&empty);
 
     // Resolve the payload after module scoping and enum resolution, before any use is shared.
     let mut pairs = ComponentPairs::new();
@@ -166,8 +177,32 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     }
 
     crate::scope::fill_shape_field_defaults(file);
+    declare_noops(file);
     crate::inline::routes::normalize_stack_splits(file);
+    crate::scope::local_ids::expand(file, whole)
+}
+
+/// Replace each call of a component's own fragment by its body.
+pub(crate) fn expand_local_fragments(file: &mut File) -> Result<(), SyntaxError> {
+    if let Some(vnext) = file.names.vnext().filter(|v| !v.fragments.is_empty()) {
+        for c in &mut file.components {
+            let local_frags: BTreeMap<_, _> = vnext
+                .fragments
+                .iter()
+                .filter(|((comp, _), _)| comp == &c.name)
+                .map(|((_, name), decl)| (name.as_str(), decl))
+                .collect();
+            if !local_frags.is_empty() {
+                c.view = expand_fragments(&c.view, &local_frags, &mut Vec::new())?;
+            }
+        }
+    }
     Ok(())
+}
+
+/// `style=[...]`, whose name differs between an element and a call.
+fn is_style_list(attr: &Attr) -> bool {
+    attr.name == STYLE_LIST_ATTR || attr.name == "style"
 }
 
 fn style_needs_normalization(s: &StyleDecl) -> bool {
@@ -194,6 +229,7 @@ fn component_needs_normalization(c: &Component) -> bool {
             .any(|m| matches!(m.shape, TypeExpr::Infer(_)));
     c.binding.is_some()
         || has_vnext_node
+        || c.props.iter().any(sizing::is_sizing)
         || has_vnext_stmt
         || has_infer
         || !c.resources.is_empty()
@@ -331,6 +367,9 @@ fn rewrite_stmts_vocabs(
     vocabs: &BTreeMap<String, crate::ast::vnext::EnumVocab>,
 ) {
     for st in stmts {
+        if let Stmt::Send { key: Some(key), .. } = st {
+            rewrite_expr_vocabs(key, vocabs);
+        }
         match st {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => rewrite_expr_vocabs(expr, vocabs),
             Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
@@ -588,7 +627,7 @@ fn resolve_one_style(
     Ok(depth)
 }
 
-/// Styles and components with element queries reachable through the expanded outlet.
+/// Styles and components with element queries that the app draws.
 fn media_uses(file: &File) -> (BTreeSet<String>, BTreeSet<String>) {
     fn from_expr(e: &Expr, out: &mut BTreeSet<String>) {
         match e {
@@ -612,35 +651,53 @@ fn media_uses(file: &File) -> (BTreeSet<String>, BTreeSet<String>) {
     }
     let mut styles = BTreeSet::new();
     let mut elements = BTreeSet::new();
+    let sized: BTreeSet<_> = sizing::sized_components(file).map(|c| &c.name).collect();
+    reached(file, &mut |component, node| match node {
+        Node::Use { name, args, .. } if sized.contains(name) => {
+            for a in args.iter().filter(|a| is_style_list(a)) {
+                from_expr(&a.value, &mut styles);
+            }
+        }
+        Node::Element { attrs, .. } => {
+            for a in attrs {
+                if a.name == "class" || a.name == STYLE_LIST_ATTR {
+                    from_expr(&a.value, &mut styles);
+                } else if a.name.starts_with(WIDTH_PREFIX) {
+                    elements.insert(component.to_owned());
+                }
+            }
+        }
+        _ => {}
+    });
+    (styles, elements)
+}
+
+/// Visit the nodes that the app draws, with the component of each, and name the components.
+fn reached(file: &File, visit: &mut dyn FnMut(&str, &Node)) -> BTreeSet<String> {
     let Some(root) = file.components.first() else {
-        return (styles, elements);
+        return BTreeSet::new();
     };
     // Outlet expansion includes pending components only when a guard reads a resource.
     let expanded = crate::inline::routes::expand_outlets(file, &root.view);
     let mut worklist = vec![(&root.name, expanded.as_deref().unwrap_or(&root.view))];
-    let mut seen = BTreeSet::from([root.name.as_str()]);
+    let mut seen = BTreeSet::from([root.name.clone()]);
     while let Some((component, view)) = worklist.pop() {
         for node in Node::walk(view) {
-            match node {
-                Node::Use { name, .. } if seen.insert(name.as_str()) => {
-                    if let Some(c) = file.components.iter().find(|c| c.name == *name) {
-                        worklist.push((&c.name, &c.view));
-                    }
+            visit(component, node);
+            if let Node::Use { name, .. } = node {
+                if !seen.contains(name) {
+                    seen.insert(name.clone());
+                    worklist.extend(
+                        file.components
+                            .iter()
+                            .find(|c| c.name == *name)
+                            .map(|c| (&c.name, c.view.as_slice())),
+                    );
                 }
-                Node::Element { attrs, .. } => {
-                    for a in attrs {
-                        if a.name == "class" || a.name == STYLE_LIST_ATTR {
-                            from_expr(&a.value, &mut styles);
-                        } else if a.name.starts_with(WIDTH_PREFIX) {
-                            elements.insert(component.clone());
-                        }
-                    }
-                }
-                _ => {}
             }
         }
     }
-    (styles, elements)
+    seen
 }
 
 /// Reuse a viewport only if it answers every query even when the app's gates are closed.
@@ -798,7 +855,12 @@ pub(super) fn merge_attrs(base: &[Attr], overrides: &[Attr]) -> Vec<Attr> {
             out.push(a.clone());
         }
     }
-    out.extend(overrides.iter().cloned());
+    out.extend(overrides.iter().cloned().map(|mut row| {
+        if let Some(under) = base.iter().rfind(|a| a.name == row.name) {
+            crate::media::over(&mut row.value, &under.value);
+        }
+        row
+    }));
     out
 }
 
@@ -1208,4 +1270,84 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
         }
     }
     out
+}
+
+/// Mark the `noop` that is the default of an `action` prop. Do it as the file is parsed: scoping
+/// gives a value of another file its own name, which can be `noop`.
+pub(crate) fn mark_noops(file: &mut File) {
+    let Some(vn) = file.names.vnext.as_deref_mut() else {
+        return;
+    };
+    for ((owner, prop), default) in &mut vn.prop_defaults {
+        let owner = file.components.iter().find(|c| c.name == *owner);
+        let prop = owner.and_then(|c| c.props.iter().find(|p| p.name == *prop));
+        let ty = prop.and_then(|p| p.ty.as_ref());
+        if let Expr::Ident(name, _) = default {
+            if name == "noop" && ty.is_some_and(|ty| crate::inline::is_callback(ty, &file.shapes)) {
+                *name = NOOP.into();
+            }
+        }
+    }
+}
+
+/// `prop: action = noop` lets a use omit a callback. Declare an empty action in each component
+/// that omits one. This step can run again when a file gains a component.
+fn declare_noops(file: &mut File) {
+    let Some(vn) = file.names.vnext.as_deref_mut() else {
+        return;
+    };
+    let mut noops = Vec::new();
+    for ((owner, prop), default) in &mut vn.prop_defaults {
+        let Expr::Ident(marked, span) = default else {
+            continue;
+        };
+        let owned = file.components.iter_mut().find(|c| c.name == *owner);
+        let declared = owned.and_then(|c| c.props.iter_mut().find(|p| p.name == *prop));
+        let Some(ty) = declared.and_then(|p| p.ty.as_mut()) else {
+            continue;
+        };
+        if !marked.starts_with(NOOP) {
+            continue;
+        }
+        let types = match ty {
+            TypeExpr::Action(Some(types), _) => types.clone(),
+            // A bare `action` leaves its arguments open. The empty action takes none.
+            _ => {
+                *ty = TypeExpr::Action(Some(Vec::new()), ty.span());
+                Vec::new()
+            }
+        };
+        let params = types.into_iter().enumerate().map(|(i, ty)| Param {
+            name: format!("_p{i}"),
+            ty: Some(ty),
+            span: *span,
+        });
+        *marked = format!("{NOOP}{prop}:{owner}");
+        let action = Action {
+            name: marked.clone(),
+            params: params.collect(),
+            requires: Vec::new(),
+            body: Vec::new(),
+            span: *span,
+        };
+        noops.push((owner.clone(), prop.clone(), action));
+    }
+    if noops.is_empty() {
+        return;
+    }
+    // The root's outlet uses the components of the routes.
+    let root = file.components.first();
+    let routed = root.and_then(|c| crate::inline::routes::expand_outlets(file, &c.view));
+    for (owner, prop, action) in noops {
+        let omits = |n: &Node| {
+            matches!(n, Node::Use { name, args, .. }
+                if *name == owner && !args.iter().any(|a| a.name == prop))
+        };
+        for (i, c) in file.components.iter_mut().enumerate() {
+            let view = routed.as_ref().filter(|_| i == 0).unwrap_or(&c.view);
+            if Node::walk(view).any(omits) && !c.actions.iter().any(|a| a.name == action.name) {
+                c.actions.push(action.clone());
+            }
+        }
+    }
 }

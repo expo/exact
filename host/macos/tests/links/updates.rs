@@ -16,17 +16,16 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
     let chrome = include_str!("../../swift/Chrome.swift");
     let session = include_str!("../../swift/SessionView.swift");
     let menus = include_str!("../../swift/Menus.swift");
-    let windows = include_str!("../../src/links_desktop.rs");
+    let windows = include_str!("../../src/links_window.rs");
     let hooks = include_str!("../../src/updates.rs");
     let (setup, window) = app.split_once("let win = ExactWindow(").unwrap();
     assert!(setup.contains("startMacCalls(earlyView, planData)"));
     // The kept plan stays clean, evictable file pages instead of a heap copy.
     assert!(setup.contains("Data(contentsOf: planURL, options: .mappedIfSafe)"));
-    let vectors = include_str!("../../swift/Vectors.swift");
     let images = include_str!("../../swift/Images.swift");
     assert!(images
         .contains("Data(contentsOf: dir.appendingPathComponent(relPath), options: .mappedIfSafe)"));
-    assert!(vectors.contains("Data(contentsOf: url, options: .mappedIfSafe)"));
+    assert!(hooks.contains("try? Data(contentsOf: url, options: .mappedIfSafe) } ?? Data()"));
     assert!(window.contains("let view = earlyView ?? makeView()"));
     assert!(app.contains("sessionView = nil"));
     assert!(chrome.contains("sv.retireWindow()"));
@@ -39,15 +38,20 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
         .split_once("guard launchParts.start() else {")
         .unwrap();
     let (refusal, after_launch) = launch.split_once('}').unwrap();
-    assert!(refusal.contains("macDeliveryRefused()") && !refusal.contains("closeMacUpdates"));
+    assert!(refusal.contains("refuseLaunch("));
+    let (_, refuse) = app.split_once("func refuseLaunch(").unwrap();
+    let (refuse, _) = refuse.split_once("\n  }").unwrap();
+    assert!(refuse.contains("macDeliveryRefused()") && !refuse.contains("closeMacUpdates"));
+    assert!(refuse.contains("launchParts.stop()") && refuse.contains("exit(EXIT_FAILURE)"));
     let (menus, read) = after_launch
         .split_once("guard let bundledPlan else {")
         .unwrap();
     assert!(menus.contains("installStandardMenuBar()"));
     let (missing, load) = read.split_once('}').unwrap();
-    assert!(missing.contains("launchParts.stop()") && missing.contains("exit(EXIT_FAILURE)"));
+    assert!(missing.contains("refuseLaunch("));
     assert!(load.contains("loadMacLaunchPlan("));
-    assert!(setup.contains("backgroundColor = .windowBackgroundColor"));
+    assert!(setup.contains("backgroundColor = macosHasWindowBackground ?"));
+    assert!(setup.contains("if macosHasHiddenTitle, named,"));
     assert!(!include_str!("../../src/calls.rs").contains("Bundle.main.url(forResource: \"app\""));
 }
 

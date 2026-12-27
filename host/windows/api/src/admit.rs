@@ -3,10 +3,18 @@
 //! These lists name what is accepted. A new style, property, event or command
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
-use exact_core_plan::{native_tables::literal_string, AdmissionSite, StyleColumn};
-use exact_plan::{BindingKind, BindingsRow, EventKind, FetchesRow, NodesId, NodesRow, Plan, Value};
-use exact_schema::{NodeType, PropId, StyleId};
+use exact_core_plan::{
+    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey,
+    StyleColumn,
+};
+use exact_kernel_style::{style::theme::typeface, StyleValue};
+use exact_plan::{
+    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FamiliesId,
+    FetchesRow, NodesId, NodesRow, Plan, StackMemberKind, Value,
+};
+use exact_schema::{NodeType, PositionArea, PropId, StyleId};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -14,16 +22,32 @@ pub enum Runner {
     Plain,
     Standard,
     Script,
+    /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
+    Web,
+    /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D11).
+    Streams,
+    /// Everything in `Streams`, and the client of WebSocket sources (LLP 1016.000 D14).
+    Sockets,
 }
 
 impl Runner {
-    pub const ALL: [Self; 3] = [Self::Plain, Self::Standard, Self::Script];
+    pub const ALL: [Self; 6] = [
+        Self::Plain,
+        Self::Standard,
+        Self::Script,
+        Self::Web,
+        Self::Streams,
+        Self::Sockets,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Plain => "plain",
             Self::Standard => "standard",
             Self::Script => "script",
+            Self::Web => "web",
+            Self::Streams => "streams",
+            Self::Sockets => "sockets",
         }
     }
 
@@ -53,6 +77,7 @@ impl From<String> for Refusal {
 const ANY: &[StyleId] = {
     use StyleId::*;
     &[
+        Mode,
         Width,
         Height,
         MinWidth,
@@ -65,10 +90,14 @@ const ANY: &[StyleId] = {
         PaddingRight,
         PaddingBottom,
         PaddingLeft,
+        PaddingInlineStart,
+        PaddingInlineEnd,
         MarginTop,
         MarginRight,
         MarginBottom,
         MarginLeft,
+        MarginInlineStart,
+        MarginInlineEnd,
         Display,
         Direction,
         FlexDirection,
@@ -79,14 +108,18 @@ const ANY: &[StyleId] = {
         JustifyContent,
         AlignItems,
         AlignSelf,
+        Order,
         RowGap,
         ColumnGap,
         GridTemplateColumns,
+        GridTemplateRows,
         PositionType,
         Top,
         Right,
         Bottom,
         Left,
+        InsetInlineStart,
+        InsetInlineEnd,
         ZIndex,
         OverflowX,
         OverflowY,
@@ -162,7 +195,6 @@ const ONLY: &[(&[NodeType], &[StyleId])] = {
         ),
         (&[Pressable, Control, TextInput], &[StyleId::Appearance]),
         (&[TextInput], &[StyleId::PlaceholderColor]),
-        // A tint colours a symbol. It leaves a picture alone, as on the web.
         (&[Image], &[StyleId::ObjectFit, StyleId::TintColor]),
         (
             &[Svg],
@@ -208,6 +240,7 @@ const PROPS: &[PropId] = {
         TestId,
         SemanticTag,
         Disabled,
+        Inert,
         DisabledStyled,
         FontShorthand,
         Href,
@@ -227,10 +260,13 @@ const PROPS: &[PropId] = {
         AccessibilityPressed,
         AccessibilityBusy,
         AccessibilityControls,
+        AccessibilityDescribedBy,
+        Interestfor,
         NavigationKey,
         NavigationBack,
         NavigationBar,
         NavigationScroll,
+        NavigationSource,
         Virtualized,
         ListRows,
         ListItemKey,
@@ -242,13 +278,19 @@ const PROPS: &[PropId] = {
         // The compiler groups an alert this way. Its boxes are drawn as they are.
         AlertPart,
         Destructive,
+        TextReservation,
         // The compiler writes a grouped list's look as styles.
         ListStyle,
         GroupedAction,
         GroupedRowSeparator,
+        // Windows adds none of these items or keys, but an icon's menu reads `status-quit`.
+        MenuRemove,
+        MenuKeys,
         // These describe a phone's surroundings and have no effect in a window.
         ViewportFit,
         KeyboardDismissMode,
+        // The web gives this scroller the page. A window scrolls the box.
+        ScrollDocument,
     ]
 };
 
@@ -265,6 +307,7 @@ const FIELD: &[PropId] = {
         Spellcheck,
         Editable,
         Maxlength,
+        Rows,
         Autofocus,
         AccessibilityInvalid,
     ]
@@ -273,13 +316,46 @@ const FIELD: &[PropId] = {
 const NODES: &[NodeType] = {
     use NodeType::*;
     &[
-        View, Text, List, ScrollView, Pressable, Control, TextInput, Head, Image, Svg,
+        View, Text, List, ScrollView, Pressable, Control, TextInput, Head, Image, Svg, WebView,
     ]
 };
 
 /// What only an image or a drawing reads.
 const IMAGE: &[PropId] = &[PropId::ImageSource, PropId::Loading];
 const VECTOR: &[PropId] = &[PropId::ViewBox, PropId::PreserveAspectRatio];
+
+/// What only an `iframe` reads. [`crate::Art`] checks their values.
+const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox];
+
+/// What an `iframe` does not draw. Its web view is a square window over the page.
+const UNFRAMED: &[StyleId] = {
+    use StyleId::*;
+    &[
+        Opacity,
+        BorderRadiusTopLeft,
+        BorderRadiusTopRight,
+        BorderRadiusBottomLeft,
+        BorderRadiusBottomRight,
+        PaddingTop,
+        PaddingRight,
+        PaddingBottom,
+        PaddingLeft,
+        PaddingInlineStart,
+        PaddingInlineEnd,
+    ]
+};
+
+/// What a button outside the page and its menu read (LLP 1271.005 D7 and D8).
+const STATUS: &[PropId] = {
+    use PropId::*;
+    &[
+        MenuPlacement,
+        Title,
+        Popovertarget,
+        Popovertargetaction,
+        Popover,
+    ]
+};
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[
@@ -294,21 +370,61 @@ const FIELDS: &[&str] = &[
 const EVENTS: &[EventKind] = {
     use EventKind::*;
     &[
-        Press, Navigate, Reachend, Hover, Input, Change, Submit, Load, Error, Close, Cancel,
+        Press,
+        Key,
+        Navigate,
+        Reachend,
+        Hover,
+        Pointerdown,
+        Pointermove,
+        Pointerup,
+        Pointercancel,
+        Input,
+        Change,
+        Submit,
+        Load,
+        Error,
+        Close,
+        Cancel,
+        Message,
+        Currententrychange,
+        Navigatesuccess,
+        Navigateerror,
     ]
 };
 
+const POINTER: &[EventKind] = &[
+    EventKind::Pointerdown,
+    EventKind::Pointermove,
+    EventKind::Pointerup,
+    EventKind::Pointercancel,
+];
+
 const COMMANDS: &[(&str, u64)] = &[
+    ("focus", 0),
     ("focus", 1),
     ("preventDefault", 0),
     ("scrollIntoView", 4),
     ("showModal", 1),
+    ("close", 0),
     ("close", 1),
+    ("hideWindow", 0),
+    ("requestFullscreen", 0),
+    ("exitFullscreen", 0),
     ("blur", 0),
     ("copyText", 1),
     ("openURL", 1),
     ("saveFile", 4),
     ("setScheme", 1),
+    // The engine runs it, so no host sees the command.
+    ("setMode", 2),
+    ("setLocale", 1),
+    // The third argument says that it goes to an `iframe`.
+    ("postMessage", 3),
+    ("reload", 2),
+    ("navigate", 2),
+    ("traverseHistory", 2),
+    ("stopLoading", 1),
 ];
 
 /// The commands that app.json must allow.
@@ -317,10 +433,29 @@ const GRANTS: &[(&str, &str)] = &[
     ("saveFile", "fs.write doc:/"),
 ];
 
+/// Each rule that no list above holds. A program built before the rule then has
+/// another digest.
+const STANDARD: &[&str] = &[
+    "translated",
+    "menu bar",
+    "shortcuts",
+    "overlay",
+    "text-fit",
+    "hints",
+    "textarea",
+    "shapes that follow state",
+    "pointer targets",
+    "groups and second lines in a select",
+    "key targets",
+    "focus targets",
+    "event streams",
+    "packed fonts",
+];
+
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{STATUS:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -333,6 +468,32 @@ struct Report<'a> {
     /// The page has a control that the plain program does not draw.
     controls: bool,
     head: bool,
+    /// The menus that buttons in the notification area open.
+    menus: BTreeSet<&'a str>,
+    /// The ids that `interestfor` names, and the elements that have them.
+    hints: BTreeSet<&'a str>,
+    tips: BTreeSet<NodesId>,
+}
+
+/// The literal text of a node's property.
+fn literal<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
+    let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
+    let found = bindings.find(|b| b.is_prop(prop))?;
+    found.direct_text(plan).map(str::trim)
+}
+
+/// Whether the element is a hint that `interestfor` opens.
+fn hint(plan: &Plan, node: &NodesRow, named: &BTreeSet<&str>) -> bool {
+    let text = |prop| literal(plan, node, prop);
+    text(PropId::Id).is_some_and(|id| named.contains(id))
+        && match text(PropId::Popover) {
+            Some("manual") => text(PropId::AccessibilityRole) == Some("tooltip"),
+            kind => kind == Some("hint"),
+        }
+}
+
+fn placed(plan: &Plan, node: &NodesRow) -> bool {
+    literal(plan, node, PropId::MenuPlacement) == Some("status")
 }
 
 impl Report<'_> {
@@ -347,7 +508,77 @@ impl Report<'_> {
         }
     }
 
-    fn node(&mut self, id: NodesId, node: &NodesRow) {
+    /// Why the pointer events of an element would not reach it.
+    fn unheard(&self, kind: NodeType, node: &NodesRow) -> Option<&'static str> {
+        if kind == NodeType::TextInput {
+            return Some(FIELD_POINTER);
+        }
+        let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+        self.run(kind, &around).then_some(RUN_POINTER)
+    }
+
+    /// Whether this is a `text` inside another one, which the painter draws as one paragraph.
+    fn run(&self, kind: NodeType, around: &[NodesId]) -> bool {
+        let mut around = around.iter().map(|&id| self.plan.node(id).node_type);
+        kind == NodeType::Text && around.any(|n| n == NodeType::Text as u8)
+    }
+
+    /// Whether the element acts on a press of its own. The value of a bound href may
+    /// change at runtime.
+    fn acts(&self, node: &NodesRow) -> bool {
+        exact_core_plan::handles(self.plan, node, EventKind::Press)
+            || exact_core_plan::node_bindings(self.plan, node)
+                .any(|b| b.is_prop(PropId::Href) && b.direct_text(self.plan) != Some(""))
+    }
+
+    /// Why an element would not take the focus that its `tabindex` asks for.
+    fn unfocusable(&self, kind: NodeType, node: &NodesRow, tip: bool) -> Option<&'static str> {
+        if literal(self.plan, node, PropId::SemanticTag) == Some("option") {
+            return Some(OPTION_FOCUS);
+        }
+        // These take the focus without a `tabindex` too.
+        let control = match kind {
+            NodeType::Pressable | NodeType::TextInput | NodeType::WebView => true,
+            NodeType::Control => literal(self.plan, node, PropId::Type) != Some("progress"),
+            NodeType::Text | NodeType::View => self.acts(node),
+            _ => false,
+        };
+        if control && self.tips.is_empty() {
+            return None;
+        }
+        let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+        if tip || around.iter().any(|id| self.tips.contains(id)) {
+            return Some(HINT_FOCUS);
+        }
+        if control {
+            return None;
+        }
+        if self.run(kind, &around) {
+            return Some(RUN_FOCUS);
+        }
+        let presses = |id: &NodesId| {
+            let around = self.plan.node(*id);
+            around.node_type == NodeType::Pressable as u8 || self.acts(&around)
+        };
+        around.iter().any(presses).then_some(INNER_FOCUS)
+    }
+
+    /// Whether a key can come to an element: it, or one inside it, can have the focus.
+    fn hears_keys(&self, kind: NodeType, node: &NodesRow) -> bool {
+        let mut bindings = node.bindings.iter().map(|id| self.plan.binding(id));
+        let stops = bindings.any(|b| b.is_prop(PropId::TabIndex));
+        match kind {
+            // The document in it takes the keys.
+            NodeType::WebView => false,
+            _ if stops => true,
+            NodeType::Text => exact_core_plan::has_press_action(self.plan, node),
+            NodeType::Image | NodeType::Svg => false,
+            NodeType::Control => literal(self.plan, node, PropId::Type) != Some("progress"),
+            _ => true,
+        }
+    }
+
+    fn node(&mut self, id: NodesId, node: &NodesRow, leaf: &dyn Fn(NodesId) -> bool) {
         let site = AdmissionSite::Node(id);
         let Some(kind) = NodeType::from_wire(node.node_type) else {
             return self.refuse("Windows does not know this element.".into(), Some(site));
@@ -397,18 +628,91 @@ impl Report<'_> {
                 None => self.refuse("Windows needs a literal control type.".into(), Some(site)),
             }
         }
+        let hears = |kinds: &[EventKind]| {
+            let mut events = node.handlers.iter().map(|id| self.plan.handler(id).event);
+            events.any(|event| kinds.contains(&event))
+        };
+        if hears(POINTER) {
+            if let Some(why) = self.unheard(kind, node) {
+                self.refuse(why.into(), Some(site));
+            }
+        }
+        if hears(&[EventKind::Key]) && !self.hears_keys(kind, node) {
+            self.refuse(UNFOCUSED.into(), Some(site));
+        }
+        // A tooltip of the system shows text alone.
+        if !self.tips.is_empty() && !matches!(kind, NodeType::View | NodeType::Text) {
+            let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+            if around.iter().any(|id| self.tips.contains(id)) {
+                self.refuse(HINT.into(), Some(site));
+            }
+        }
+        let tip = self.tips.contains(&id);
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
-            // The painter shows a field's text on one line.
-            if kind == NodeType::TextInput
-                && (binding.kind, binding.id) == (BindingKind::Prop, PropId::SemanticTag as u16)
-            {
-                let tags = exact_core_plan::literal_values(self.plan, &binding);
-                if tags.is_none_or(|all| all.iter().any(|v| v.as_str() == Some("textarea"))) {
-                    self.refuse("Windows does not show `textarea` yet.".into(), Some(site));
+            let site = AdmissionSite::NodeBinding(id, index);
+            if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
+                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding, leaf) {
+                    self.refuse(FIT.into(), Some(site));
                 }
+                continue;
             }
-            self.binding(kind, &binding, AdmissionSite::NodeBinding(id, index));
+            // The system draws a tooltip's surface.
+            if tip && binding.is_prop(PropId::DefaultSurface) {
+                continue;
+            }
+            if tip && binding.is_style(StyleId::PositionArea) {
+                let place = exact_core_plan::literal_value(self.plan, &binding);
+                let place = place.and_then(|v| PositionArea::from_name(v.as_str()?.trim()));
+                if place.is_none() {
+                    self.refuse(PLACE.into(), Some(site));
+                }
+                continue;
+            }
+            // The compiler marks an option with two texts by its rows.
+            if binding.is_prop(PropId::Rows)
+                && exact_core_plan::option_lines(self.plan).any(|option| option == id)
+            {
+                continue;
+            }
+            match STATUS.iter().find(|p| binding.is_prop(**p)) {
+                Some(prop) => self.status(node, *prop, site),
+                None if binding.is_prop(PropId::TabIndex) => {
+                    if let Some(why) = self.unfocusable(kind, node, tip) {
+                        self.refuse(why.into(), Some(site));
+                    }
+                }
+                None => self.binding(kind, &binding, site),
+            }
+        }
+    }
+
+    fn status(&mut self, node: &NodesRow, prop: PropId, site: AdmissionSite) {
+        let text = |prop| literal(self.plan, node, prop);
+        let opens = |prop| text(prop).is_some_and(|id| self.menus.contains(id));
+        let button = placed(self.plan, node);
+        let (done, message) = match prop {
+            // The compiler accepts only a literal place that a system can have.
+            PropId::MenuPlacement => return,
+            PropId::Title => (button, TITLE),
+            PropId::Popover if !opens(PropId::Id) && hint(self.plan, node, &self.hints) => {
+                return;
+            }
+            PropId::Popover => (
+                opens(PropId::Id)
+                    && text(prop) == Some("auto")
+                    && text(PropId::AccessibilityRole) == Some("menu"),
+                POPOVER,
+            ),
+            // A row of the menu closes it.
+            _ => (
+                opens(PropId::Popovertarget)
+                    && button != (text(PropId::Popovertargetaction) == Some("hide")),
+                POPOVER,
+            ),
+        };
+        if !done {
+            self.refuse(message.into(), Some(site));
         }
     }
 
@@ -419,12 +723,60 @@ impl Report<'_> {
                 None => self.refuse("Windows does not know this style.".into(), Some(site)),
             },
             BindingKind::Prop => match PropId::from_wire(b.id) {
+                Some(_) if exact_core_plan::presentation::authored_swipe_group(self.plan, b) => {
+                    self.refuse(
+                        "Windows does not support SwipeActions. Use explicit action buttons."
+                            .into(),
+                        Some(site),
+                    )
+                }
+                Some(_) if exact_core_plan::presentation::optional_sidebar(self.plan, b) => (),
+                Some(PropId::AccessibilityKeyShortcuts) => {
+                    // Windows takes its own key and F10, and Alt with a letter opens a menu.
+                    let sent = |chord: &str| {
+                        !chord.contains("Meta+")
+                            && (!chord.contains("Alt+") || chord.contains("Arrow"))
+                            && !chord.ends_with("F10")
+                    };
+                    let keys = |v: &Value| {
+                        let mut chords = v.as_str().unwrap_or("").split_whitespace().peekable();
+                        chords.peek().is_none() || chords.any(sent)
+                    };
+                    let values = exact_core_plan::literal_values(self.plan, b);
+                    if values.is_some_and(|all| !all.iter().all(keys)) {
+                        self.refuse(CHORD.into(), Some(site));
+                    }
+                }
+                Some(PropId::Decorations) => self.refuse(
+                    "Windows does not support `decorations`. Omit it to keep the plain editable field. The web and Android paint it in a `textarea` and an `input`, and a standalone iOS app in a `textarea`."
+                        .into(),
+                    Some(site),
+                ),
+                // The compiler adds this table to a field with `decorations`.
+                Some(PropId::DecorationStyles) => (),
                 Some(prop) if PROPS.contains(&prop) => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
                 Some(prop) if on == NodeType::Svg && VECTOR.contains(&prop) => (),
+                Some(prop) if on == NodeType::WebView && FRAME.contains(&prop) => (),
                 Some(prop) => self.refuse(
-                    format!("Windows does not support the property {prop:?} yet."),
+                    match prop.widget_aria() {
+                        Some(attr) => {
+                            format!(
+                                "Windows does not support `{}`. Remove it for Windows.",
+                                attr.name
+                            )
+                        }
+                        None if matches!(prop, PropId::WritingSuggestions | PropId::TextAxis) => {
+                            exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
+                                .expect("a repair")
+                                .into()
+                        }
+                        None if prop == PropId::TransferType => {
+                            "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
+                        }
+                        None => format!("Windows does not support the property {prop:?} yet."),
+                    },
                     Some(site),
                 ),
                 None => self.refuse("Windows does not know this property.".into(), Some(site)),
@@ -437,7 +789,12 @@ impl Report<'_> {
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
             styles.contains(&style).then(|| nodes.contains(&on))
         };
+        let unframed = on == NodeType::WebView && UNFRAMED.contains(&style);
         match ONLY.iter().find_map(drawn) {
+            found if found == Some(false) || unframed => {
+                let message = format!("Windows does not draw `{name}` on this element.");
+                return self.refuse(message, Some(site));
+            }
             None if !ANY.contains(&style) => {
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
@@ -445,11 +802,14 @@ impl Report<'_> {
                 }
                 return self.refuse(message, Some(site));
             }
-            Some(false) => {
-                let message = format!("Windows does not draw `{name}` on this element.");
-                return self.refuse(message, Some(site));
-            }
             _ => (),
+        }
+        if style == StyleId::FontFamily {
+            // A name the page computes can be any installed font.
+            let values = result_literals(self.plan, b.expr);
+            if !values.is_some_and(|all| all.iter().all(|v| draws_family(self.plan, v))) {
+                self.refuse(FONT.into(), Some(site));
+            }
         }
         // Only a scroll view or a list moves its content.
         let scrolls = matches!(on, NodeType::ScrollView | NodeType::List);
@@ -466,7 +826,8 @@ impl Report<'_> {
         };
         let values = exact_core_plan::literal_values(self.plan, b);
         // The compiler names a grouped list's look, and the theme draws it.
-        let drawn = |v: &str| allowed.contains(&v) || v.starts_with("-exact-grouped-card-");
+        let grouped = ["-exact-grouped-card-", "-exact-grouped-edge-"];
+        let drawn = |v: &str| allowed.contains(&v) || grouped.iter().any(|g| v.starts_with(g));
         if !values.is_some_and(|all| all.iter().all(|v| v.as_str().is_some_and(drawn))) {
             let allowed = allowed.join("`, `");
             self.refuse(
@@ -488,8 +849,87 @@ fn css(style: StyleId) -> String {
     out
 }
 
+/// Whether a `font-family` value is drawn in the font it asks for. A literal is a stack of the
+/// plan (LLP 1019 D1). One read through a derive is still the text that was written.
+fn draws_family(plan: &Plan, value: &Value) -> bool {
+    use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
+    // The plan starts with one stack for each generic family. The painter draws a longer list
+    // in the system font, unless the app packs a font.
+    let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
+    let packed = |id: FamiliesId| plan.familie(id).faces.len != 0;
+    let drawn = |id: usize| {
+        let stack = plan.stacks.get(id);
+        let first = stack.and_then(|stack| stack.members.iter().next());
+        let first = first.map(|id| plan.stack_member(id));
+        id < 8 || first.is_some_and(|m| system(m.kind) || m.family.is_some_and(packed))
+    };
+    if let Value::Number(n) = value {
+        return drawn(*n as usize);
+    }
+    // No value and a CSS-wide word both leave the default font.
+    let Some(text) = value.as_str().map(str::trim) else {
+        return true;
+    };
+    // A design's token of kind 6 is a family. One of kind 5 is a `font` that can name one.
+    let mut theme = plan.theme.iter();
+    let token = theme.find(|row| matches!(row.kind, 5 | 6) && plan.str(row.name) == text);
+    let family = match token {
+        Some(row) if row.kind == 5 => typeface::parts(plan.str(row.value)).and_then(|p| p.family),
+        Some(row) => Some(plan.str(row.value)),
+        None => Some(text),
+    };
+    let word = |word: &&str| text.eq_ignore_ascii_case(word);
+    StyleValue::text_unsets(text, StyleId::FontFamily)
+        || ["initial", "revert", "revert-layer"].iter().any(word)
+        || family
+            .and_then(|family| exact_core_link::font_stack(plan, family.trim()))
+            .is_some_and(|id| drawn(id.into()))
+}
+
+const FONT: &str =
+    "Windows draws the families that the app declares with `font`, and the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with a declared family, `system-ui` or `sans-serif`.";
+
+const FIT: &str =
+    "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
+
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
+
+const CHORD: &str =
+    "Windows does not give an app these keys. Write `Mod` in place of `Meta` in `aria-keyshortcuts`, use `Alt` only with an arrow key and leave F10 out.";
+
+const TITLE: &str =
+    "Windows shows a `title` only for a button with `-exact-menu=\"status\"`. Use `aria-label` to name an element.";
+
+const POPOVER: &str =
+    "Windows opens a popover only as the menu of a button with `-exact-menu=\"status\"`. Give it an `id`, `popover=\"auto\"` and `role=\"menu\"`, name it in the button's `popovertarget`, and write `popovertarget` and `popovertargetaction=\"hide\"` on each row.";
+
+const HINT: &str =
+    "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
+
+const UNFOCUSED: &str =
+    "Windows sends `keydown` from the element that has the focus and to those around it. This element never has the focus. Put `keydown` on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
+
+const RUN_FOCUS: &str =
+    "Windows gives no focus to a `text` inside another `text` unless it has a `press` or a nonempty `href`. Put `tabindex` on the outer `text`, or put this `text` beside it in a `row`.";
+
+const HINT_FOCUS: &str =
+    "Windows shows the hint in a system tooltip that cannot take focus. Put `tabindex` on the element with `interestfor` instead.";
+
+const OPTION_FOCUS: &str =
+    "Windows gives no focus of its own to an `option`. Put `tabindex` on the `select` or the `input` that offers it.";
+
+const INNER_FOCUS: &str =
+    "Windows gives no focus of its own to a part of a button, a link or an element with `press`. A screen reader reads those as one. Put `tabindex` on the outer element, or put this element beside it.";
+
+const FIELD_POINTER: &str =
+    "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
+
+const RUN_POINTER: &str =
+    "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
+
+const PLACE: &str =
+    "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
 
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
@@ -503,16 +943,31 @@ pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
 
 /// Choose the program for a plan, or name everything that it cannot perform.
 pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
+    let hints = exact_linux_api::hints::named(plan);
+    let nodes = plan.nodes.iter().enumerate();
+    let tips = nodes
+        .filter(|(_, node)| hint(plan, node, &hints))
+        .map(|(index, _)| NodesId(index as u32));
     let mut report = Report {
         plan,
+        tips: tips.collect(),
         refusals: Vec::new(),
         controls: false,
         head: false,
+        menus: plan
+            .nodes
+            .iter()
+            .filter(|n| placed(plan, n))
+            .filter_map(|n| literal(plan, &n, PropId::Popovertarget))
+            .collect(),
+        hints,
     };
+    let status = plan_uses_menu_placement(plan, "status");
+    let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
-        report.node(NodesId(index as u32), &node);
+        report.node(NodesId(index as u32), &node, &leaf);
     }
-    for id in exact_core_plan::select_mounts(plan).collect::<std::collections::BTreeSet<_>>() {
+    for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
             Some(AdmissionSite::Node(id)),
@@ -524,17 +979,45 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 .nodes
                 .iter()
                 .position(|n| n.handlers.iter().any(|id| id.0 == index as u32));
+            let swipe = handler.event == EventKind::Toggle
+                && owner.is_some_and(|n| {
+                    let node = plan.node(NodesId(n as u32));
+                    exact_core_plan::presentation::has_swipe(plan, &node)
+                });
             report.refuse(
-                format!(
-                    "Windows does not deliver the event {:?} yet.",
-                    handler.event
-                ),
+                if swipe {
+                    "Windows does not support `toggle` on a row with swipe actions. Only iOS, Android and macOS report it. Use explicit action buttons.".into()
+                } else if handler.event == EventKind::Keyup {
+                    "Windows does not deliver `keyup` yet. Use `keydown`.".into()
+                } else if handler.event == EventKind::Keycapture {
+                    "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
+                } else if handler.event == EventKind::Compositionstart {
+                    "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
+                } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
+                    format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
+                } else if handler.event == EventKind::Accessibilityfocuschange {
+                    "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
+                } else if handler.event == EventKind::Scrollsnapchange {
+                    "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
+                } else {
+                    format!("Windows does not deliver the event {:?} yet.", handler.event)
+                },
                 owner.map(|n| AdmissionSite::Node(NodesId(n as u32))),
             );
         }
     }
     // The plain program answers a press only inside the page.
-    let mut outside = plan.bindings.iter().any(|b| {
+    let commands = [
+        PropId::MenuPlacement,
+        PropId::AccessibilityKeyShortcuts,
+        PropId::Interestfor,
+    ];
+    let mut bindings = plan.bindings.iter();
+    // Its keys leave out most characters that a person types.
+    let keys = plan.handlers.iter().any(|h| h.event == EventKind::Key);
+    let mut outside = keys;
+    outside |= bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
+    outside |= plan.bindings.iter().any(|b| {
         let href = b.kind == BindingKind::Prop && b.id == PropId::Href as u16;
         let inside = |v: &Value| v.as_str().is_some_and(|s| s.starts_with('/'));
         let all = |values: Vec<Value>| values.iter().all(inside);
@@ -542,9 +1025,18 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     });
     exact_core_plan::any_command(plan, |name, arity| {
         outside |= matches!(
-            name,
-            "blur" | "copyText" | "openURL" | "saveFile" | "setScheme"
+            (name, arity),
+            (
+                "blur" | "copyText" | "hideWindow" | "openURL" | "saveFile" | "setScheme",
+                _
+            ) | ("close" | "focus", 0)
         );
+        if name == "hideWindow" && !app.window.keep_running && !status {
+            report.refuse(
+                "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),
+                None,
+            );
+        }
         let grant = GRANTS.iter().find(|(command, _)| *command == name);
         if let Some((_, grant)) = grant.filter(|(_, g)| !app.grants.iter().any(|a| a == g)) {
             report.refuse(
@@ -552,25 +1044,57 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if !COMMANDS.contains(&(name, arity)) {
+        if matches!(name, "navigate" | "traverseHistory" | "stopLoading")
+            && !exact_core_link::reader::web_pages(plan)
+        {
+            report.refuse(
+                "`navigate`, `traverseHistory` and `stopLoading` move an `iframe` that shows a web page on Windows. This app has none. Give the `iframe` an address that starts with https:// as its first page.".into(),
+                None,
+            );
+        }
+        if let Some(action) = name.strip_prefix(exact_plan::MOTION_THEN) {
+            report.refuse(
+                format!("Remove `motion(…, then={action})` from the Windows entry. Windows plays no transition, so each change already shows at once: do what `{action}` does in this action."),
+                None,
+            );
+        } else if let Some(action) = exact_plan::command_result(name) {
+            report.refuse(
+                format!("Windows does not run `{action}` when a command names it in `then=` yet."),
+                None,
+            );
+        } else if !COMMANDS.contains(&(name, arity)) {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
-                false => exact_core_plan::locale_repair(&format!("command.{name}"))
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("Windows does not run the command `{name}` yet.")),
+                false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
+                false => format!("Windows does not run the command `{name}` yet."),
             };
             report.refuse(message, None);
         }
         false
     });
+    if let Some(refusal) = exact_core_plan::modes::refusal(plan) {
+        report.refuse(refusal, None);
+    }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
-            report.refuse(format!("Windows does not supply `{name}()` yet."), None);
+            let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::visible_rows(plan, &resource).is_some() {
+                message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
+            }
+            report.refuse(message, None);
         }
+    }
+    let framed = app.window.kind == crate::WindowKind::Framed;
+    let frames = exact_core_link::reader::selected(plan);
+    if frames && !framed {
+        report.refuse(
+            "An `iframe` needs a window with a frame on Windows. Remove `kind` from host.windows.window in app.json.".into(),
+            None,
+        );
     }
     let calls = exact_core_plan::has_app_sources(plan);
     for name in exact_core_plan::app_source_names(plan).filter(|_| !app.script) {
@@ -581,6 +1105,15 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             None,
         );
     }
+    #[cfg(feature = "modules")]
+    for row in plan.modules.iter() {
+        let package = plan.str(row.package);
+        if !package.starts_with("local/") {
+            let message = format!("Windows does not have the native package `{package}` yet.");
+            report.refuse(message, None);
+        }
+    }
+    #[cfg(not(feature = "modules"))]
     if !plan.modules.is_empty() {
         report.refuse(
             "Windows apps cannot include native modules yet.".into(),
@@ -594,20 +1127,27 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     {
         report.refuse(format!("`local` under `host.windows`: {message}."), None);
     }
+    if app.local.is_some() && !app.streams.is_empty() {
+        report.refuse(
+            "Sample rows cannot answer a stream. Remove `local` under `host.windows`, or remove event_streams.".into(),
+            None,
+        );
+    }
     for resource in plan.resources.iter().filter(|_| app.local.is_none()) {
         let mut named = plan
             .fetches
             .iter()
             .filter(|r| plan.sources[r.source.0 as usize].name == resource.source);
         // The one other request the carrier sends for a page is a GraphQL document
-        // that only reads. The build has to see that document.
+        // that only reads. The build has to see each document that can be sent.
         let reads = |r: &FetchesRow| {
             let mut names = plan.fetch_parts(r.params).map(|(name, _)| name);
             let at = names.position(|name| name == "query");
             let argument = at.and_then(|at| resource.args.iter().nth(at));
-            let document = argument.and_then(|a| literal_string(plan, plan.arg(a).expr));
+            let documents = argument.and_then(|a| result_literals(plan, plan.arg(a).expr));
+            let read = |v: &Value| v.as_str().is_some_and(is_readonly_graphql_document);
             (plan.str(r.method), plan.str(r.body)) == ("POST", "json")
-                && document.is_some_and(exact_plan::launch_set::is_readonly_graphql_document)
+                && documents.is_some_and(|all| all.iter().all(read))
         };
         if named.any(|r| plan.str(r.method) != "GET" && !reads(r)) {
             let name = plan.str(resource.source);
@@ -619,15 +1159,25 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
+        if exact_linux_api::socket_message(&app.streams, plan, &request) {
+            continue;
+        }
         let sent = match (method, plan.str(request.body)) {
-            ("GET", "") => request.headers.is_empty(),
+            ("GET", "") => {
+                request.headers.is_empty()
+                    || exact_linux_api::sends_headers(&app.streams, plan, &request)
+            }
             ("POST" | "PATCH", "" | "json") => request.headers.is_empty(),
             _ => false,
         };
         if !sent
             || plan.str(request.origin) == Plan::SERVING_ORIGIN
-            || !exact_linux_api::read_url(url)
+            || !exact_linux_api::declared_url(&app.streams, plan, &request)
         {
+            if let Some(why) = exact_linux_api::invalid_socket_url(url) {
+                report.refuse(format!("Windows cannot open `{url}`. {why}"), None);
+                continue;
+            }
             report.refuse(
                 format!("Windows cannot send `{method} {url}` yet. It sends GET, and POST or PATCH with a JSON body, over HTTPS or numeric loopback HTTP."),
                 None,
@@ -674,18 +1224,29 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let art = plan.nodes.iter().any(drawn);
     let saved = plan.root_settings_required();
     let controls = report.controls;
-    let page = !plan.fetches.is_empty() || fields || art || controls;
-    let plain = !page && !saved && !outside;
+    // The plain program has no reader for font files.
+    let fonts = !plan.faces.is_empty();
+    let page = !plan.fetches.is_empty() || fields || art || controls || frames || fonts;
+    #[cfg(feature = "modules")]
+    let page = page || !plan.modules.is_empty();
+    let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
+    let plain = framed && !page && !saved && !outside && !translated && !app.window.keep_running;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral).with_clipboard_writer(true);
     match supported(links.admit_selected::<true>(plan)) {
+        Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
+        Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
+        Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),
         Ok(()) => Ok(Runner::Standard),
         Err(message) => {
-            report.refuse(message, None);
-            Err(report.refusals)
+            let mut found = Vec::new();
+            let gaps = links.admit_with_sites(plan, |at, key| found.push((key.to_owned(), at)));
+            found.retain(|(key, _)| gaps.as_ref().is_ok_and(|g| g.missing.contains_key(key)));
+            let sites = found.into_iter().map(|(_, at)| at).collect();
+            Err(vec![Refusal { message, sites }])
         }
     }
 }

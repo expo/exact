@@ -8,23 +8,11 @@ use exact_apple_session::app_modules::{provider_reply, Cancel, Notice, Pending, 
 pub(super) struct Publisher {
     activated: bool,
     pending: Pending<<CoreEngine as Engine>::Capability>,
+    notices: Vec<Notice>,
 }
 
-pub(super) fn gesture(event: &Event) -> bool {
-    let_or_return!(Event::Shown { input, .. } = event => false);
-    match **input {
-        Event::Press { .. } => true,
-        #[cfg(exact_native)]
-        Event::Submit { .. } => true,
-        #[cfg(exact_native)]
-        Event::Native {
-            kind: exact_scene::NativeEvent::Activate,
-            ref value,
-            request,
-            ..
-        } if !value.is_empty() || cfg!(exact_mac_text_export) && request != 0 => true,
-        _ => false,
-    }
+pub(super) fn gesture(engine: &CoreEngine, event: &Event) -> bool {
+    matches!(event, Event::Shown { input, .. } if engine.person_behind(input).is_some())
 }
 
 impl Publisher {
@@ -80,15 +68,23 @@ pub(super) enum Answer {
 }
 
 impl WorkerCore {
-    pub(super) fn publish_modules(&mut self) -> bool {
+    /// A resource that joins a running stream takes its latest value here, so a frame needs the
+    /// calls first.
+    pub(super) fn collect_modules(&mut self) {
         let pending = &mut self.modules.pending;
         #[cfg(exact_mac_calls)]
         pending.append(&mut self.meta.0.lock().unwrap().appkit.modules.inbox);
-        let notices = pending.collect(
-            &mut self.loaded.engine,
-            std::mem::take(&mut self.modules.activated),
-        );
-        let calls = pending.take_ordinary();
+        let engine = &mut self.loaded.engine;
+        let turn = engine.next_turn_index();
+        let activated = std::mem::take(&mut self.modules.activated);
+        (self.modules.notices).extend(pending.collect(engine, activated));
+        self.delivery_pending |= turn != engine.next_turn_index();
+    }
+
+    pub(super) fn publish_modules(&mut self) -> bool {
+        self.collect_modules();
+        let notices = std::mem::take(&mut self.modules.notices);
+        let calls = self.modules.pending.take_ordinary();
         return_if!(notices.is_empty() && calls.is_empty() => false);
         let mut meta = self.meta.0.lock().unwrap();
         #[cfg(exact_mac_calls)]
@@ -133,15 +129,8 @@ worker_ffi! {
     /// # Safety
     /// Main owns this live worker session.
     unsafe fn exact_worker_app_modules_live(&session, id: u64) -> bool {
-        session
-            .meta
-            .0
-            .lock()
-            .unwrap()
-            .appkit
-            .modules
-            .live
-            .contains_key(&id)
+        let meta = session.meta.0.lock().unwrap();
+        meta.appkit.modules.live.contains_key(&id)
     }
 }
 
@@ -159,6 +148,7 @@ impl WorkerSession {
         let capability = WorkerCapability {
             ticket: info.ticket,
             info,
+            limit: 0,
             #[cfg(exact_mac_calls)]
             app_call: None,
             module: Some(answer),
@@ -174,18 +164,23 @@ impl WorkerSession {
 
 worker_ffi! {
     /// # Safety
-    /// Main owns this live session. The JSON value remains readable until return.
+    /// Main supplies a live session, a readable JSON value and a writable flag.
     unsafe fn exact_worker_app_modules_publish(
         &mut session,
         id: u64,
         bytes: *const u8,
         length: usize,
+        needs_take: &mut bool,
     ) -> bool {
-        !bytes.is_null()
+        // Admission only queues the sample. The worker wakes main when it publishes.
+        let was_clear = session.error.is_empty();
+        let queued = !bytes.is_null()
             && session.answer_module(
                 Answer::Sample(id),
                 Ok(slice::from_raw_parts(bytes, length)),
-            )
+            );
+        *needs_take = was_clear && !session.error.is_empty();
+        queued
     }
 
     /// # Safety

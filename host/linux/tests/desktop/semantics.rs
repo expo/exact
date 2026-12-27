@@ -69,7 +69,37 @@ fn seeded_desktop_roles_keep_unpainted_parents_and_hidden_ancestors() {
     assert_eq!(find("Stop").state & mask, 0);
 }
 
-fn mount(c: &Control) -> Native {
+#[test]
+fn a_description_pair_in_a_grouped_list_is_one_stop() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Meaning"
+          dd:
+            text "Cat"
+"#,
+    )
+    .unwrap();
+    let host = Host::boot(plan, "/", (), (), (360, 380)).unwrap();
+    let controls = replies(host, [Action::End]).remove(0).controls;
+    let shown = controls.iter().filter(|c| !c.hidden && !c.name.is_empty());
+    let read: Vec<_> = shown
+        .map(|c| (native::structure(c.role), c.name.as_str()))
+        .collect();
+    assert_eq!(read, [(Some(Ar::Group), "Meaning, Cat")]);
+    for text in ["Meaning", "Cat"] {
+        assert!(
+            controls.iter().any(|c| c.title == text && c.hidden),
+            "{text}"
+        );
+    }
+}
+
+pub(super) fn mount(c: &Control) -> Native {
     mount_with(&Default::default(), c)
 }
 
@@ -86,6 +116,19 @@ fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
     .unwrap();
     native.apply(c, 0, &mut Default::default());
     native
+}
+
+/// Waits for a frame with the keyboard focus. Wayland can map a window before it gives it the focus.
+pub(super) fn wait_for_focus(window: &Window) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    composition::wait_for_editor_frame(window);
+    while !window.is_active() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "window did not activate"
+        );
+        composition::wait_for_editor_frame(window);
+    }
 }
 
 #[gtk4::test]
@@ -204,6 +247,7 @@ fn seeded_scroll_content_follows_the_document_allocation() {
         port.apply(&Port {
             extent: (width, height),
             hide_bars: true,
+            leftward: false,
             joins_press: false,
             quiet: None,
             rows: None,
@@ -233,6 +277,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
     scroll.apply(&Port {
         extent: (320, 640),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,
@@ -268,15 +313,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
         .build();
     let _editors = native::Editors::watch(&window, tx);
     window.present();
-    // Wayland can map the window before granting keyboard focus.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !window.is_active() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "window did not activate"
-        );
-        composition::wait_for_editor_frame(&window);
-    }
+    wait_for_focus(&window);
     let axis = scroll.window.vadjustment();
     let settle = || {
         while glib::MainContext::default().iteration(false) {}
@@ -683,7 +720,8 @@ fn seeded_list_item_joins_with_its_pressable() {
         site: 1,
         target: None,
         hide: false,
-        right: false,
+        area: Default::default(),
+        anchor: None,
     }));
     ordinary(child, &old);
     child.meta.popover = None;
@@ -1062,7 +1100,7 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
-fn button_window(input: Sender<Action>) -> WindowState {
+pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     let root = gtk4::Overlay::new();
     let window = Window::builder().child(&root).build();
     let fixed = Fixed::new();
@@ -1076,7 +1114,10 @@ fn button_window(input: Sender<Action>) -> WindowState {
         commands: None,
         #[cfg(feature = "commands")]
         workspace: None,
+        #[cfg(feature = "tray")]
+        tray: None,
         gesture: None,
+        motion: None,
         reorder: None,
         receipt: Rc::default(),
         name: String::new(),
@@ -1085,7 +1126,7 @@ fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "world-trial")]
         game_output: None,
         fixed,
-        layers: layers::Display::new(&root, &window, input.clone()),
+        layers: layers::Display::new(&root, &window, input.clone(), Default::default()),
         editors: Rc::default(),
         body: gtk4::ScrolledWindow::new(),
         card: Rc::new(native::DialogSlot::new(&root)),
@@ -1097,6 +1138,7 @@ fn button_window(input: Sender<Action>) -> WindowState {
         serial: Rc::default(),
         widgets: HashMap::new(),
         spare: None,
+        parked: Default::default(),
         sources: Default::default(),
         #[cfg(feature = "providers")]
         views: Default::default(),
@@ -1267,4 +1309,50 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
     for (attrs, row) in attrs.iter().zip(rows) {
         assert_eq!(*attrs, text::attrs(row));
     }
+}
+
+#[test]
+fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
+    let plan = contract::compile(
+        r#"component App:
+  state n = 0 persist
+  action add:
+    n = n + 1
+  view:
+    button press=add testId="go":
+      text `Count ${n}`
+"#,
+    )
+    .unwrap();
+    let host: Host =
+        Host::boot_product(plan.clone(), "/", (), (), (240, 120), api::desktop_links()).unwrap();
+    let go = target(&host, "go");
+    let data = tempfile::tempdir().unwrap();
+    let options = Options {
+        settings: settings::open(&plan, || Ok(data.path().into())),
+        ..Default::default()
+    };
+    assert_eq!(
+        options.failure_title(),
+        "Unable to display this application"
+    );
+    let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
+        Ok((api::Images::default(), (), ()))
+    });
+    let actions = [
+        Action::Size(240, 120),
+        Action::Presented(1),
+        Action::Press(go),
+        Action::Press(go),
+        Action::End,
+        Action::Press(go),
+    ];
+    let font = text::Font {
+        row: 22.,
+        round: true,
+        theme: None,
+    };
+    worker_frames(options, actions, |channels| start(font, channels)).unwrap();
+    let file = data.path().join("settings/n.json");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "2");
 }

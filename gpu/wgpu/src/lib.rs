@@ -84,6 +84,9 @@ pub struct WgpuDevice {
     waiting: VecDeque<(SubmissionId, Frame)>,
     current: SubmissionId,
     uploads: UploadBelt,
+    timestamps: Vec<execute::FrameTimestamps>,
+    #[cfg(not(target_arch = "wasm32"))]
+    completed_timestamp: Option<u64>,
     #[cfg(test)]
     defer_scopes: bool,
     #[cfg(test)]
@@ -203,6 +206,9 @@ impl WgpuDevice {
             waiting: VecDeque::new(),
             current: SubmissionId(0),
             uploads: UploadBelt::new(),
+            timestamps: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            completed_timestamp: None,
             #[cfg(test)]
             defer_scopes: false,
             #[cfg(test)]
@@ -251,6 +257,9 @@ impl WgpuDevice {
         let identity = out.adapter_identity();
         out.table = out.table.with_adapter(identity);
         out.callbacks();
+        if requested.has(Capability::TimestampQueries) {
+            out.reserve_timestamps().await?;
+        }
         Ok(out)
     }
     /// Registers source and reflection together for subsequent baked shader commands.
@@ -368,6 +377,10 @@ impl WgpuDevice {
             || !self.waiting.is_empty()
             || !self.errors.is_empty()
             || self.uploads.pending()
+            || self
+                .timestamps
+                .iter()
+                .any(execute::FrameTimestamps::pending)
             || self.readbacks.load(std::sync::atomic::Ordering::Acquire) != 0
             || self.unread.load(std::sync::atomic::Ordering::Acquire) != 0
     }
@@ -412,6 +425,7 @@ impl WgpuDevice {
         self.seed_serial_pipelines = enabled;
     }
     /// Ends the generation without destroying the physical device, for host recovery checks.
+    /// Polling still drains old timestamp slots before reuse and discards their replies.
     pub fn simulate_loss(&mut self) {
         if !self.lost {
             self.lost = true;
@@ -503,6 +517,10 @@ impl WgpuDevice {
         }
         self.resources = Resources::default();
         self.uploads = UploadBelt::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.completed_timestamp = None;
+        }
         self.loss_signal = Arc::default();
         self.lost = false;
         self.simulated = false;
@@ -587,6 +605,7 @@ impl Device for WgpuDevice {
             }
             self.replies.push(reply);
         }
+        self.poll_timestamps();
         self.advance();
         let generation = self.generation();
         let mut cx = Context::from_waker(Waker::noop());

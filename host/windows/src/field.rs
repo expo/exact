@@ -107,6 +107,9 @@ pub(crate) enum Event {
     Edit(Edit),
     #[cfg(feature = "forms")]
     Draft(exact_windows_editor::draft::Sent),
+    /// Where a multiline editor is scrolled to, in the text of this app write.
+    #[cfg(feature = "forms")]
+    Scroll(Field, u64, exact_windows_editor::Top, Option<[f32; 3]>),
     Submit(Field, u64, u64),
     Find(Field, u64, u64, bool),
     Route(Field, Input),
@@ -121,6 +124,8 @@ impl Event {
             Self::Edit(edit) => !edit.composing && edit.inserted.len() <= 4,
             #[cfg(feature = "forms")]
             Self::Draft(sent) => sent.text.len() <= 4096,
+            #[cfg(feature = "forms")]
+            Self::Scroll(..) => true,
             _ => false,
         }
     }
@@ -232,23 +237,14 @@ impl Entry {
         if face.multiline {
             face.submit = C::CTRL_ENTER.is_some_and(|(id, _)| meta.id.as_deref() == Some(id));
         }
-        let max = face.max_length.unwrap_or(4096);
-        if !(1..=4096).contains(&max) {
-            return Err("set maxlength between 1 and 4096 on the input".into());
-        }
-        face.max_length = Some(max);
         let flags = snap.item(node).unwrap().node.flags;
         if flags & (flag::EDITABLE | flag::DISABLED) != flag::EDITABLE
             || face.secure
             || face.read_only
-            || initial.contains(['\0', '\r'])
-            || initial.encode_utf16().count() > max as usize
         {
-            return Err("use an editable field within maxlength and LF line endings".into());
+            return Err("use an editable plain text field".into());
         }
-        if face.label.trim().is_empty() {
-            return Err("label the input with aria-label".into());
-        }
+        face.max_length = Some(admit::display_limit(&face.label, face.max_length, initial)?);
         Ok(Self {
             face,
             accepted: 0,
@@ -305,7 +301,7 @@ impl Entry {
         let edit = match event {
             Event::Edit(edit) => edit,
             #[cfg(feature = "forms")]
-            Event::Draft(_) => return Ok(()),
+            Event::Draft(_) | Event::Scroll(..) => return Ok(()),
             Event::Route(_, input) => return self.route(host, input),
             Event::Find(_, _, revision, shift) => {
                 if C::FIND_KEYS && self.focused(host) && revision == self.accepted {
@@ -440,6 +436,8 @@ impl<C: Sources> Display<C> {
             Event::Route(field, _) => (*field, shown),
             #[cfg(feature = "forms")]
             Event::Draft(sent) => (sent.field, shown),
+            #[cfg(feature = "forms")]
+            Event::Scroll(field, ..) => (*field, shown),
         };
         if displayed > 0 && displayed <= shown {
             if let Some(entry) = self.view.entries.iter_mut().flatten().find(|e| {

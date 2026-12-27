@@ -5,10 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
-import com.sun.management.ThreadMXBean
-import java.lang.management.ManagementFactory
+import android.text.StaticLayout
+import android.text.TextPaint
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Base64
 
 internal fun testSiblingPaintOrder() {
     val scene = SceneState()
@@ -56,11 +57,36 @@ internal fun testSiblingPaintOrder() {
     check(!short.hasBothOrders(Int.MIN_VALUE))
 }
 
-internal fun testRoundedBoxClips() {
-    checkClippedTextButton()
+/** Wrapped lines go to the same side as a single line, whatever the direction of their paragraph. */
+private fun checkWrappedTextEdges() {
     val primitives = CanvasPrimitives(
         1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
     )
+    val edges = (0..3).map { align ->
+        val node = SceneNode(1).apply { textAlign = align }
+        primitives.obtainLayout(node, 200f, 0) { "سؤال" }.alignment.name
+    }
+    requireHybridEquals(listOf("ALIGN_NORMAL", "ALIGN_CENTER", "ALIGN_RIGHT", "ALIGN_LEFT"), edges, "wrapped text")
+}
+
+internal fun testRoundedBoxClips() {
+    checkClippedTextButton()
+    checkWrappedTextEdges()
+    val primitives = CanvasPrimitives(
+        1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    val square = SceneNode(1).apply { bgColor = -1 }
+    val scene = SceneState()
+    val edges = object : Canvas() {
+        var fills = 0
+        override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) {
+            check(!paint.isAntiAlias) { "a square background must stop at the same pixel as its clip" }
+            fills++
+        }
+    }
+    check(primitives.tryDrawSimpleLeaf(edges, scene, square, 0f, 0f, 64f, 12.25f))
+    primitives.drawBackground(edges, scene, square, 64f, 12.25f, false)
+    check(edges.fills == 2)
     val canvas = object : Canvas() {
         var clips = 0
         var borders = 0
@@ -80,26 +106,17 @@ internal fun testRoundedBoxClips() {
         clipH = 64f
         borderColorRight = 0xffff0000.toInt()
     }
-    val heap = ManagementFactory.getPlatformMXBean(ThreadMXBean::class.java)
-    check(heap.isThreadAllocatedMemoryEnabled)
     for (right in listOf(32f, 48f)) {
         box.borderRight = right
         box.clipW = 64f - right
-        fun batch(): Long {
+        requireNoAllocation("clip and border with right width $right") {
             canvas.clips = 0
             canvas.borders = 0
-            val before = heap.currentThreadAllocatedBytes
-            repeat(1000) {
-                primitives.clipChildren(canvas, box, 64f, 64f, true)
-                primitives.drawBorders(canvas, box, 64f, 64f, true)
-            }
-            return heap.currentThreadAllocatedBytes - before
+            primitives.clipChildren(canvas, box, 64f, 64f, true)
+            primitives.drawBorders(canvas, box, 64f, 64f, true)
         }
-        batch()
-        val bytes = minOf(batch(), batch(), batch())
-        requireHybridEquals(if (right == 32f) 1000 else 2000, canvas.clips, "clip count for right border $right")
-        requireHybridEquals(1000, canvas.borders, "draw count for right border $right")
-        requireHybridEquals(0L, bytes, "bytes allocated by 1000 clips and borders with right width $right")
+        requireHybridEquals(if (right == 32f) 1 else 2, canvas.clips, "clip count for right border $right")
+        requireHybridEquals(1, canvas.borders, "draw count for right border $right")
     }
 }
 
@@ -150,9 +167,10 @@ private fun checkClippedTextButton() {
     expect(30f, 20f, true)
     transform.rotateDeg = 90f
     transform.scale = 0.5f
+    transform.scaleY = 0.5f
     expect(82.5f, 27.5f, false)
     expect(75f, 35f, true)
-    val photo = GestureController.TransformState().apply { tx = 4f; scale = 2f }
+    val photo = GestureController.TransformState().apply { tx = 4f; scale = 2f; scaleY = 2f }
     val positions = scene.tapPositions(longArrayOf(2, 1), 0, 75f, 35f) {
         if (it == 2) photo else sample(it)
     }
@@ -169,6 +187,64 @@ private fun checkClippedTextButton() {
     check(lift(9).contentEquals(outer))
     port.clipEnabled = false
     expect(82.5f, 27.5f, true)
+}
+
+/** A 100 by 60 box around (70, 60) that `scale="1 0.5"` halves around its centre. */
+internal fun testScaleForEachAxis() {
+    val sample = GestureController.TransformState().apply { scaleY = 0.5f }
+    fun scene(leaf: Int) = SceneState().apply {
+        roots = intArrayOf(1)
+        nodes[1] = SceneNode(1).apply {
+            kind = leaf
+            x = 20f
+            y = 30f
+            width = 100f
+            height = 60f
+            if (leaf == KIND_TEXT) {
+                flags = FLAG_PRESSABLE
+                role = ROLE_BUTTON
+                text = "Go"
+            }
+        }
+    }
+    val button = scene(KIND_TEXT)
+    fun expect(x: Float, y: Float, visible: Boolean) {
+        requireHybridEquals(visible, hitTestScene(button, 0, { sample }, x, y).pressableId == 1, "press at ($x, $y)")
+        for (native in listOf(false, true)) {
+            val id = CanvasAccessibility.hitVirtualAt(button, x, y, 200f, 200f, { sample }, nativeViewsEnabled = native)
+            requireHybridEquals(visible, id == 1, "exploration at ($x, $y) with native views $native")
+        }
+    }
+    val video = scene(KIND_VIDEO)
+    val widget = scene(KIND_NATIVE_VIEW)
+    fun shown(): List<Float>? {
+        val player = ExactVideoHost.projectVideoGeometry(video, video.nodes.getValue(1), transformFor = { sample })
+            ?.run { listOf(visLeft, visTop, visRight, visBottom, scale, scaleY, kotlin.math.abs(rotationDeg)) }
+        val view = projectNativeViewGeometryCore(widget, widget.nodes.getValue(1), transformFor = { sample })
+            ?.run { listOf(visLeft, visTop, visRight, visBottom, scale, scaleY, kotlin.math.abs(rotationDeg)) }
+        requireHybridEquals(player, view, "a player and a native view in one place")
+        return view
+    }
+    expect(70f, 46f, true)
+    expect(70f, 44f, false)
+    expect(22f, 60f, true)
+    requireHybridEquals(listOf(20f, 45f, 120f, 75f, 1f, 0.5f, 0f), shown(), "half the height")
+    sample.rotateDeg = 90f
+    expect(84f, 60f, true)
+    expect(86f, 60f, false)
+    expect(70f, 108f, true)
+    // `scale="-1 1"` mirrors the box in its place: a half turn, upside down.
+    sample.rotateDeg = 0f
+    sample.scale = -1f
+    sample.scaleY = 1f
+    expect(22f, 32f, true)
+    requireHybridEquals(listOf(20f, 30f, 120f, 90f, 1f, -1f, 180f), shown(), "a mirrored box")
+    for (axis in 0..1) {
+        sample.scale = axis.toFloat()
+        sample.scaleY = 1f - axis
+        expect(70f, 60f, false)
+        requireHybridEquals(null, shown(), "a box with a zero factor")
+    }
 }
 
 internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Float = 7f, id: Int = 1, caret: Int? = null) {
@@ -258,7 +334,11 @@ internal fun testLabelInsets() {
     fun checkRun(glyphs: Boolean, end: Int) {
         val pixels = Bitmap.createBitmap(104, 24, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(pixels)
-        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, drawGlyphs = {
+        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, clip = {
+            error("the label does not clip")
+        }, overflows = {
+            error("only nowrap text is cut")
+        }, drawGlyphs = {
             if (glyphs) canvas.drawRect(38f, 6f, 104f, 8f, paint)
             glyphs
         }) { width ->
@@ -281,6 +361,243 @@ internal fun testLabelInsets() {
     change(24f, true)
     change(null, true)
     check(label.fieldHints == null)
+}
+
+/** The window keeps the pixels of the last frame wherever nothing paints. */
+internal fun testShrunkContentLeavesNoPixels() {
+    val scene = SceneState()
+    val primitives = CanvasPrimitives(
+        1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    val photo = 0xff2040c0.toInt()
+    val ground = 0xfff8fafc.toInt()
+    val page = SceneNode(1).apply { width = 40f }
+    val image = SceneNode(2).apply {
+        bgColor = photo
+        width = 40f
+    }
+    val window = Bitmap.createBitmap(40, 100, Bitmap.Config.ARGB_8888)
+    fun frame(content: Float) {
+        page.height = content
+        image.height = content
+        val canvas = Canvas(window)
+        primitives.drawBelowPage(canvas, scene, page, 40, 100, false, ground)
+        primitives.tryDrawSimpleLeaf(canvas, scene, image, 0f, 0f, 40f, content)
+    }
+    for ((name, color) in listOf("without a background" to 0, "shorter than the window" to -1)) {
+        page.bgColor = color
+        frame(80f)
+        requireHybridEquals(photo, window.getPixel(20, 70), "the large photo on a page $name")
+        frame(30f)
+        requireHybridEquals(photo, window.getPixel(20, 20), "the small photo on a page $name")
+        requireHybridEquals(ground, window.getPixel(20, 70), "below the small photo on a page $name")
+    }
+    // A page that filled the window keeps its own color below it.
+    frame(100f)
+    frame(30f)
+    requireHybridEquals(-1, window.getPixel(20, 70), "below a page that was full")
+}
+
+/** The ink of a letter can reach past its advance. Only a nowrap line that does not fit is cut. */
+internal fun testNowrapInk() {
+    val scene = SceneState()
+    val primitives = CanvasPrimitives(
+        2f, TextMeasurer(2f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    val label = SceneNode(1).apply {
+        kind = KIND_TEXT
+        textFlags = 64
+        width = 20f
+        height = 10f
+    }
+    scene.nodes[1] = label
+    val paint = Paint().apply { color = -1 }
+
+    /** Whether the box cuts ink that reaches 8 px past it. */
+    fun cuts(glyphs: Boolean = false): Boolean {
+        val pixels = Bitmap.createBitmap(110, 20, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(pixels)
+        val end = label.shownWidth * 2f
+        canvas.drawLabel(label, 2f, end, 20f, clip = {
+            primitives.clipChildren(canvas, label, end, 20f, hasRadius = false)
+        }, overflows = { primitives.overflows(scene, label, it, -1) }, drawGlyphs = {
+            if (glyphs) canvas.drawRect(0f, 0f, end + 8f, 20f, paint)
+            glyphs
+        }) {
+            check(!glyphs)
+            canvas.drawRect(0f, 0f, end + 8f, 20f, paint)
+        }
+        check(pixels.getPixel(end.toInt() - 1, 6) != 0)
+        return pixels.getPixel(end.toInt() + 4, 6) == 0
+    }
+
+    // The letters of the JVM's paint are 10 px wide.
+    fun line(words: String, dp: Float = 20f) = with(label) {
+        text = words
+        width = dp
+        singleLineState = 0
+        cachedLayout = null
+    }
+    line("four")
+    check(!cuts()) { "the ink of a line that fits" }
+    label.clipEnabled = true
+    label.clipW = 20f
+    label.clipH = 10f
+    for (flags in listOf(64, 64 or 128, 0)) {
+        label.textFlags = flags
+        check(cuts()) { "a label that hides its overflow, with the flags $flags" }
+    }
+    label.textFlags = 64
+    label.clipEnabled = false
+    line("fives")
+    check(cuts()) { "a line wider than its box" }
+    label.textFlags = 64 or 128
+    check(!cuts()) { "an ellipsis already fits the line" }
+    label.textFlags = 64
+    line("fives", dp = 24.625f)
+    check(cuts()) { "a line 0.75 px wider than its box, whose layout rounds to the same width" }
+    line("fives", dp = 24.9f)
+    check(!cuts()) { "a box fitted to its line" }
+    line("four")
+    label.layoutSample = doubleArrayOf(0.0, 0.0, 15.0, 10.0)
+    check(cuts()) { "a box that changes size cuts its text" }
+    label.layoutSample = doubleArrayOf(9.0, 0.0, 20.0, 10.0)
+    check(!cuts()) { "a box that only moves" }
+    label.layoutSample = null
+
+    // The runs of a paragraph are laid out on a device only.
+    label.children = intArrayOf(2)
+    label.cachedLayout = StaticLayout.Builder.obtain("", 0, 0, TextPaint().apply { color = -1 }, 1).build()
+    label.cachedLayoutWidthPx = 40
+    label.singleLineWidthPx = 41f
+    check(cuts()) { "a paragraph wider than its box" }
+    label.singleLineWidthPx = 40f
+    check(!cuts()) { "a paragraph that fits" }
+    label.children = intArrayOf()
+
+    fun shaped(start: Float, used: Float) {
+        val line = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
+            .put("EXGL".toByteArray()).putShort(3).putShort(0).putInt(1).putInt(0)
+            .putFloat(start).putFloat(0f).putFloat(8f).putFloat(used).putFloat(10f).putInt(0)
+        val wire = Base64.getEncoder().encode(line.array())
+        val tail = ByteBuffer.allocate(24 + wire.size).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(ExglWire.TAIL_MAGIC).putInt(0).putInt(1).putInt(1).putInt(wire.size).put(wire).putInt(0)
+        tail.flip()
+        scene.tier2.applyTail(tail, scene) {}
+    }
+    shaped(start = 0f, used = 20f)
+    check(!cuts(glyphs = true)) { "a shaped line that fits" }
+    shaped(start = 0f, used = 21f)
+    check(cuts(glyphs = true)) { "a shaped line wider than its box" }
+    shaped(start = -1f, used = 20f)
+    check(cuts(glyphs = true)) { "a shaped line that starts before its box" }
+    scene.applyTextMetadata(4, right = 4f)
+    val left = checkNotNull(label.fieldHints).left
+    label.width = left + 24f
+    shaped(start = left, used = 20f)
+    check(!cuts(glyphs = true)) { "a shaped line that fits between its insets" }
+    shaped(start = left, used = 23f)
+    check(cuts(glyphs = true)) { "a shaped line that reaches into its right inset" }
+}
+
+/** A translucent layer leaves room for ink past the box, and stays small where nothing can draw past it. */
+internal fun testTranslucentLayers() {
+    val primitives = CanvasPrimitives(
+        2f, TextMeasurer(2f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    var layer = emptyList<Float>()
+    val canvas = object : Canvas() {
+        override fun saveLayerAlpha(left: Float, top: Float, right: Float, bottom: Float, alpha: Int): Int {
+            // A list tells -0 from 0, and a layer does not.
+            layer = listOf(left, top, right, bottom).map { it + 0f }
+            return 0
+        }
+    }
+    fun bounds(type: Int, height: Float, vararg inside: Int): List<Float> {
+        val box = SceneNode(1).apply { kind = type; children = inside }
+        primitives.saveLayer(canvas, SceneState(), box, 48f, height, 0.5f)
+        return layer
+    }
+    check(bounds(KIND_BOX, 48f) == listOf(0f, 0f, 48f, 48f)) { "a box without content" }
+    check(bounds(KIND_TEXT, 20f) == listOf(-20f, -20f, 68f, 40f)) { "a label" }
+    check(bounds(KIND_BOX, 20f, 2) == listOf(-20f, -20f, 68f, 40f)) { "a box around a label" }
+    check(bounds(KIND_BOX, 900f, 2) == listOf(-64f, -64f, 112f, 964f)) { "at most 32 dp" }
+}
+
+/** The content of a panel that closes stays in view and in reach up to the edge shown. */
+internal fun testClosingPanel() {
+    val scene = SceneState()
+    scene.roots = intArrayOf(1)
+    scene.nodes[1] = SceneNode(1).apply { width = 200f; height = 400f; children = intArrayOf(2) }
+    val panel = SceneNode(2).apply {
+        parentId = 1; y = 100f; width = 200f
+        borderTop = 1f; borderRight = 1f; borderBottom = 1f; borderLeft = 1f
+        clipEnabled = true; clipX = 1f; clipY = 1f; clipW = 198f
+        children = intArrayOf(3, 4, 5, 6)
+    }
+    fun child(id: Int, kind: Int, top: Float, tall: Float) = SceneNode(id).apply {
+        parentId = 2; this.kind = kind; y = top; width = 200f; height = tall
+    }
+    val button = child(3, KIND_BOX, 10f, 30f).apply { flags = FLAG_PRESSABLE; label = "Close" }
+    val map = child(4, KIND_NATIVE_VIEW, 40f, 40f)
+    val clip = child(5, KIND_VIDEO, 40f, 40f)
+    val field = child(6, KIND_FIELD, 40f, 40f)
+    for (node in listOf(panel, button, map, clip, field)) scene.nodes[node.id] = node
+
+    // A recording of the panel would show its last clip for the whole transition.
+    scene.rebuildGestureAncestors()
+    check(2 !in scene.gestureAncestors)
+    scene.layoutMotion.read(panel, ByteBuffer.allocate(24), true)
+    scene.rebuildGestureAncestors()
+    check(scene.gestureAncestors.containsAll(listOf(1, 2)))
+    // Nothing is recorded for a leaf, and it is skipped while it is out of view.
+    scene.layoutMotion.read(button, ByteBuffer.allocate(24), true)
+    scene.rebuildGestureAncestors()
+    check(3 !in scene.gestureAncestors && button.canCull(scene, null))
+
+    val primitives = CanvasPrimitives(
+        1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+    fun painted(): List<Float> {
+        var edge = emptyList<Float>()
+        val canvas = object : Canvas() {
+            override fun clipRect(left: Float, top: Float, right: Float, bottom: Float): Boolean {
+                edge = listOf(right, bottom)
+                return true
+            }
+        }
+        primitives.clipChildren(canvas, panel, panel.shownWidth, panel.shownHeight, hasRadius = false)
+        return edge
+    }
+    fun tap(y: Float) = hitTestScene(scene, 0, { null }, 50f, y).pressableId
+    fun explore(y: Float) = CanvasAccessibility.hitVirtualAt(scene, 50f, y, 200f, 400f)
+    fun map() = projectNativeViewGeometryCore(scene, map, transformFor = { null })
+    fun video() = ExactVideoHost.projectVideoGeometry(scene, clip)
+    val place = FieldPlacement()
+    fun edited() = place.resolve(scene, field, 0, 1f) && place.bottom > place.top
+    fun settled(moment: String) {
+        check(tap(101f) == 0 && tap(120f) == 0 && explore(120f) != 3) { "$moment: the closed panel takes no touch" }
+        check(painted()[1] == 1f && map() == null && video() == null && !edited()) { "$moment: the closed panel is empty" }
+    }
+    settled("before")
+    // The box is still 62 tall and 20 above its place, so its content ends at 141.
+    panel.layoutSample = doubleArrayOf(0.0, 80.0, 200.0, 62.0)
+    check(tap(95f) == 3 && tap(119f) == 3 && tap(85f) == 0)
+    check(explore(95f) == 3 && explore(85f) != 3)
+    check(painted() == listOf(199f, 61f)) { "the canvas clips at the edge shown" }
+    val shown = checkNotNull(map())
+    requireHybridEquals(120f, shown.topDp, "the native view moves with the panel")
+    requireHybridEquals(21f, shown.localClipBottomDp, "and ends at the edge shown")
+    val playing = checkNotNull(video())
+    check(playing.topDp == 120f && playing.localClipBottomDp == 21f) { "the video follows the panel" }
+    check(edited() && place.y == 120f && place.bottom == 21f) { "the editor follows the panel" }
+    panel.layoutSample = doubleArrayOf(0.0, 80.0, 200.0, 22.0)
+    check(tap(95f) == 3 && tap(105f) == 0 && explore(95f) == 3 && explore(105f) != 3)
+    check(map() == null && video() == null && !edited()) { "the edge has passed the overlays" }
+    panel.layoutSample = doubleArrayOf(0.0, 80.0, 120.0, 62.0)
+    check(painted() == listOf(119f, 61f)) { "a panel that narrows clips at its right edge" }
+    panel.layoutSample = null
+    settled("after")
 }
 
 internal fun testNativeViewAndVideoGeometryProjectionParity() {
@@ -346,12 +663,14 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         tx = 8f
         ty = -4f
         scale = 1.1f
+        scaleY = 1.1f
         opacity = 0.95f
     }
     transforms[3] = GestureController.TransformState().apply {
         tx = 5f
         ty = 10f
         scale = 0.8f
+        scaleY = 0.8f
     }
     transforms[6] = GestureController.TransformState().apply {
         heightOverride = 0f
@@ -364,7 +683,7 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     val ancestors = computeNativeViewAncestorsGeometry(nvScene, ids)
 
     val videoOrder = ArrayList<Int>()
-    ExactVideoHost.collectVideoPaintOrder(videoScene, ids, ancestors, videoOrder)
+    collectVideoPaintOrder(videoScene, ids, ancestors, videoOrder)
     val nvOrder = ArrayList<Int>()
     collectNativeViewPaintOrderGeometry(nvScene, ids, ancestors, nvOrder)
     requireHybridEquals(videoOrder, nvOrder, "video and native-view paint order match")
@@ -391,6 +710,20 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     assertClose(vp3.alpha, np3.alpha, "alpha parity")
     assertClose(vp3.scale, np3.scale, "scale parity")
     assertClose(vp3.rotationDeg, np3.rotationDeg, "rotationDeg parity")
+
+    // A transition or a press replaces the authored opacity while it runs.
+    transforms.getValue(2).opacityOverride = 0.4f
+    val fading = 0.4f * 0.95f * 0.9f
+    val fadingVideo = ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes[3]!!, transformFor = tf)
+    val fadingView = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)
+    // Nothing paints the page behind a video.
+    assertClose(vp3.alpha, fadingVideo!!.alpha, "a video in a fading box")
+    assertClose(fading, fadingView!!.alpha, "a native view in a fading box")
+    val plan = resolveNativeBackdropPlan(nvScene, 3, transformFor = tf)
+    assertClose(fading, plan.containerAlpha, "the backdrop of a native view in a fading box")
+    transforms.getValue(2).opacityOverride = 0f
+    val unseen = projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf)?.alpha ?: 0f
+    requireHybridTrue(unseen > 0f && unseen < 0.002f) { "a fade from zero keeps the widget: $unseen" }
 
     for (culledId in intArrayOf(4, 5, 6)) {
         requireHybridEquals(
@@ -542,6 +875,26 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         "translucent alpha-245 overlay must not hide native view",
     )
     cover.bgColor = 0xFF000000.toInt()
+    val frame = occScene.nodes.getValue(2)
+    frame.kind = KIND_FRAME
+    var sizes = 0
+    fun project() = occScene.projectFrame(frame, 0, 300f, { null }) { w, h ->
+        check(w == 100f && h == 100f)
+        sizes++
+    }
+    check(project() == null && sizes == 1)
+    fun target(x: Float) = hitTestScene(occScene, 0, { null }, x, 50f).nativeViewId
+    cover.width = 50f
+    check(project() != null && target(25f) == 0 && target(75f) == frame.id)
+    cover.width = 100f
+    cover.opacity = 0.5f
+    check(project() != null && target(25f) == 0)
+    cover.opacity = 1f
+    cover.radiusTL = 12f
+    check(project() != null && sizes == 4 && target(25f) == 0)
+    check(hitTestScene(occScene, 0, { null }, 1f, 1f, nativeViewsEnabled = false).nativeViewId == frame.id)
+    cover.radiusTL = 0f
+    frame.kind = KIND_NATIVE_VIEW
     cover.width = 99f
     requireHybridEquals(
         false,
@@ -683,9 +1036,19 @@ internal fun testSlidingField() = with(NestedField()) {
         outer.width = 160f
         outer.height = 64f
         sample.scale = 0.5f
+        sample.scaleY = 0.5f
         check(resolve(scene, field, 0, 2f) { if (it == inner.id) sample else null })
         check(x == 151f && y == 59f && scale == 0.5f)
         check(port == outer.id && portScale == scale && right == 18f && bottom == 10f)
+        sample.scaleY = 1f
+        check(resolve(scene, field, 0, 2f) { if (it == inner.id) sample else null })
+        check(x == 151f && y == 48f && scale == 0.5f && scaleY == 1f && portScaleY == 1f && bottom == 16f)
+        // The mirrored editor grows to the left from x. The viewport ends before it.
+        sample.scale = -1f
+        check(resolve(scene, field, 0, 2f) { if (it == inner.id) sample else null })
+        check(x == 208f && scale == -1f && left == 48f && right == 32f)
+        sample.scale = 0f
+        check(!resolve(scene, field, 0, 2f) { if (it == inner.id) sample else null })
     }
 }
 
@@ -768,6 +1131,14 @@ internal fun testFieldReveal() = with(NestedField()) {
     field.generation++
     inner.height = 240f
     check(!reveal() && inner.scrollY == 320f)
+}
+
+internal fun layOutForKeyboard(scene: SceneState, keyboard: Int, animation: Any?, layOut: Runnable) {
+    val motion = scene.keyboardMotion
+    animation?.let(motion::begin)
+    motion.hold(WindowSample(400f, 700f, 16f, 0f, 0f, 0f, 0f, keyboard.toFloat()))
+    layOut.run()
+    motion.release()
 }
 
 internal fun testKeyboardMotion() {
@@ -909,6 +1280,49 @@ internal fun testKeyboardMotion() {
     offset(rows - list.height, "closing: the end of the rows stays at the end")
     stop(hide)
     shows(24f, "closed")
+
+    // One finger moves the rows and the keyboard. The end of the rows stays above the keyboard.
+    fun drag(by: Float, keyboard: Float) {
+        list.scrollY -= motion.dragRows(list, by)
+        motion.move(keyboard)
+    }
+    for (returns in listOf(false, true)) {
+        layOut(300f)
+        list.scrollY = list.maxScrollY
+        motion.dragged = list.id
+        motion.begin(hide)
+        layOut(0f)
+        offset(610f, "the page is laid out without the keyboard")
+        drag(50f, 250f)
+        offset(560f, "the rows follow the finger down")
+        shows(250f, "a finger on the keyboard")
+        layOut(0f)
+        drag(-20f, 270f)
+        offset(580f, "the rows follow the finger up")
+        drag(80f, 190f)
+        motion.dropRows()
+        if (returns) {
+            motion.move(300f)
+            offset(500f, "the rows stay as the keyboard comes back")
+            motion.end(hide)
+            motion.keyboardReturns(list) { list.scrollY = it }
+            // The next drag starts before the page is laid out for the keyboard.
+            list.scrollY -= 20f
+            layOut(300f)
+            offset(480f, "the rows stay in the page above the keyboard")
+            motion.settle()
+            shows(300f, "the keyboard is back")
+        } else {
+            motion.move(100f)
+            offset(rows - list.height, "the rows end above the closing keyboard")
+            stop(hide)
+            offset(334f, "the final offset")
+            shows(24f, "dragged away")
+        }
+    }
+    motion.begin(hide)
+    layOut(0f)
+    stop(hide)
 
     // The rows fit until the keyboard is half open, so nothing scrolls before that.
     rows = 580f

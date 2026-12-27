@@ -27,8 +27,9 @@ use alloc::{borrow::ToOwned, boxed::Box, string::String, vec, vec::Vec};
 use core::any::Any;
 use core::cell::RefCell;
 use exact_core::keyed::instances::{Instances, LocalWrites};
-use exact_core::keyed::tree::Node;
+use exact_core::keyed::tree::{Node, Subscriptions};
 use exact_core::scene_delta::{Field, StringProperty};
+use exact_core::SmallSort;
 use exact_core::{SlotId, Turn};
 use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template::gated::{self, Gate, Stand};
@@ -52,17 +53,15 @@ pub const TAB_REGIONS: crate::RegionLinks = crate::RegionLinks {
         },
         occurrence,
     }),
+    beside: Some(crate::links::ROOT_LISTS),
     ..crate::REGIONS
 };
 
 /// [`TAB_REGIONS`] with the same selection as [`crate::regions_with`].
 pub const fn tab_regions_with<const ROWS: u32>() -> crate::RegionLinks {
-    let regions = crate::REGIONS.with_rows::<ROWS>();
     crate::RegionLinks {
-        tree: regions.tree,
-        shape: regions.shape,
         lower: lower::<ROWS, true>,
-        ..TAB_REGIONS
+        ..TAB_REGIONS.with_rows::<ROWS>()
     }
 }
 
@@ -76,15 +75,16 @@ pub const fn tab_regions_without_windows<const ROWS: u32>() -> crate::RegionLink
 
 /// The kept rows' entries: those of [`rows::FNS`] for a program with no panel.
 const FNS: rows::Fns = rows::Fns {
+    around: false,
     whole,
     placed: |kept, turn, parent| match kept.downcast_mut::<TabRows>() {
         Some(t) => (rows::FNS.placed)(t.rows.as_mut(), turn, parent),
         None => (rows::FNS.placed)(kept, turn, parent),
     },
     turn,
-    install: |kept, patch, live| match kept.downcast_mut::<TabRows>() {
-        Some(t) => t.install(patch, live),
-        None => (rows::FNS.install)(kept, patch, live),
+    install: |kept, patch, live, reads| match kept.downcast_mut::<TabRows>() {
+        Some(t) => t.install(patch, live, reads),
+        None => (rows::FNS.install)(kept, patch, live, reads),
     },
     staged: |patch| match patch.downcast_ref::<TabPatch>() {
         Some(t) => (rows::FNS.staged)(t.rows.as_ref()),
@@ -348,7 +348,7 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     }
     for i in 0..mounted.len() {
         let mut kids = core::mem::take(&mut mounted[i].kids);
-        kids.sort_unstable_by_key(|&c| mounted[c].order);
+        kids.small_sort_by_key(|&c| mounted[c].order);
         mounted[i].kids = kids;
     }
     let windows: Vec<u32> = if WINDOWS {
@@ -711,9 +711,14 @@ impl TabRows {
     }
 
     #[inline]
-    fn install(&mut self, patch: Box<dyn Any>, live: &mut Instances<Value>) {
+    fn install(
+        &mut self,
+        patch: Box<dyn Any>,
+        live: &mut Instances<Value>,
+        reads: &mut Subscriptions<Value>,
+    ) {
         let patch = *patch.downcast::<TabPatch>().expect("a tab panels' patch");
-        (rows::FNS.install)(self.rows.as_mut(), patch.rows, live);
+        (rows::FNS.install)(self.rows.as_mut(), patch.rows, live, reads);
         if let Some(facts) = patch.replacement_facts {
             self.facts = facts;
         } else {
@@ -867,7 +872,7 @@ fn turn(
             fresh.extend(addressed(seen));
         }
     }
-    rows.prepare_install(&mut patch, previous);
+    rows.prepare_install(&mut patch, previous, true);
     let kept: BTreeSet<_> = order.iter().collect();
     fresh.retain(|address, _| kept.contains(address));
     let retired_facts: Vec<_> = tab

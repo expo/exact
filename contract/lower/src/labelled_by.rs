@@ -1,24 +1,135 @@
-//! Bind row titles when compiling a scene. HTML resolves the original ID list in the browser.
-use crate::a11y_merge::{as_string_expr, join_two};
-use contract_syntax::{Attr, BinOp, Expr, Node, Span};
+//! Bind row titles and descriptions when compiling a scene. HTML resolves the original ID list
+//! in the browser, and Linux and Windows resolve that of a description at run time.
+use crate::a11y_merge::{
+    a11y_visibility, as_string_expr, join_two, mark_aria_hidden, A11yVisibility,
+};
+use crate::button_spinner::{narrow_progress, spinner_as_image};
+use contract_syntax::{Attr, BinOp, Expanded, Expr, File, Node, Span, VisitSpans};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Whether an element in the view takes its name or its description from other elements.
+pub(crate) fn has_reference(nodes: &[Node], describes: bool) -> bool {
+    Node::walk(nodes).any(|node| {
+        matches!(node, Node::Element { attrs, .. } if attr(attrs, "aria-labelledby").is_some()
+            || describes && attr(attrs, "aria-describedby").is_some())
+    })
+}
+
+/// Whether the host reads a description from `aria-description` alone.
+pub(crate) fn describes(platform: Option<&str>) -> bool {
+    matches!(platform, Some("android" | "ios" | "macos"))
+}
 
 impl crate::Lowerer<'_> {
     pub(super) fn scene_view<'n>(&self, nodes: &'n [Node]) -> Cow<'n, [Node]> {
-        let has_reference = |node: &Node| match node {
-            Node::Element { attrs, .. } => {
-                matches!(attr(attrs, "aria-labelledby"), Some(Expr::Str(..)))
-            }
-            _ => false,
-        };
-        if self.cx.scene_names && Node::walk(nodes).any(has_reference) {
+        let describes = describes(self.cx.shortcut_platform);
+        if self.cx.native_scene && has_reference(nodes, describes) {
             let mut view = nodes.to_vec();
-            bind(&mut view);
+            bind(&mut view, 0, &Place::new(), describes, None);
             Cow::Owned(view)
         } else {
             Cow::Borrowed(nodes)
         }
+    }
+
+    /// The components with a call that stands between a title and its control. A body and the
+    /// children of a call are lowered apart, so neither can name a control in the other.
+    pub(crate) fn labelled_apart(
+        &self,
+        kept: &BTreeSet<&str>,
+        full: &Expanded,
+    ) -> BTreeSet<String> {
+        let describes = describes(self.cx.shortcut_platform);
+        if kept.is_empty() || !self.cx.native_scene || !has_reference(&full.root.view, describes) {
+            return BTreeSet::new();
+        }
+        Calls::read(kept, full, describes).apart
+    }
+}
+
+/// Whether the title of a control can be in a body that the type pass left unexpanded. Its
+/// control cannot: a component with an `aria-` attribute is always expanded.
+pub(crate) fn is_hidden(file: &File, full: &Expanded, describes: bool) -> bool {
+    full.unexpanded.iter().any(|name| writes_id(file, name))
+        && has_reference(&full.root.view, describes)
+        && Calls::read(&BTreeSet::new(), full, describes).missing
+}
+
+/// Whether the component or one that it calls writes an `id`.
+fn writes_id(file: &File, name: &str) -> bool {
+    let mut called = vec![name];
+    let mut next = 0;
+    while let Some(name) = called.get(next) {
+        next += 1;
+        let c = file.components.iter().find(|c| c.name == *name);
+        for node in Node::walk(c.map_or(&[], |c| &c.view)) {
+            match node {
+                Node::Element { attrs, .. } if attr(attrs, "id").is_some() => return true,
+                Node::Use { name, .. } if !called.contains(&name.as_str()) => called.push(name),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// The calls around an element that stay calls, outermost first: the component, which call of
+/// it, and whether the element is one of its children.
+type Place = Vec<(String, u32, bool)>;
+
+/// What `bind` needs to find such calls in the expanded page.
+struct Calls<'a> {
+    kept: &'a BTreeSet<&'a str>,
+    full: &'a Expanded,
+    apart: BTreeSet<String>,
+    /// Whether a control has a reference to an ID that is not beside it.
+    missing: bool,
+    /// How many calls that the type pass left unexpanded were read.
+    unexpanded: u32,
+}
+
+impl<'a> Calls<'a> {
+    fn read(kept: &'a BTreeSet<&'a str>, full: &'a Expanded, describes: bool) -> Self {
+        let mut calls = Calls {
+            kept,
+            full,
+            apart: BTreeSet::new(),
+            missing: false,
+            unexpanded: 0,
+        };
+        let mut view = full.root.view.clone();
+        bind(&mut view, 0, &Place::new(), describes, Some(&mut calls));
+        calls
+    }
+
+    /// The place of an element of the instance `to` in one of the instance `from` at `place`.
+    fn place(&self, place: &Place, from: u32, to: u32) -> Place {
+        let mut place = place.clone();
+        if from != to {
+            let instance = |at: u32| &self.full.instances[at as usize];
+            let up = |at| std::iter::successors(Some(at), |&at| instance(at).parent);
+            let (left, entered): (Vec<_>, Vec<_>) = (up(from).collect(), up(to).collect());
+            let out = left.iter().filter(|at| !entered.contains(at));
+            let into = entered.iter().rev().filter(|at| !left.contains(at));
+            let steps = out.map(|&at| (at, true)).chain(into.map(|&at| (at, false)));
+            place.extend(steps.filter_map(|(at, child)| {
+                let name = &instance(at).component;
+                (self.kept.contains(name.as_str())).then(|| (name.clone(), at, child))
+            }));
+        }
+        place
+    }
+
+    /// Expand each call around only one of the two elements.
+    fn join(&mut self, title: &Place, control: &Place) {
+        let common = title
+            .iter()
+            .zip(control)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let apart = title[common..].iter().chain(&control[common..]);
+        self.apart.extend(apart.map(|(name, ..)| name.clone()));
     }
 }
 
@@ -30,30 +141,100 @@ fn attr<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Expr> {
         .map(|a| &a.value)
 }
 
+/// The value of an attribute without the type of the prop that it came through.
+fn untyped(mut e: &Expr) -> &Expr {
+    while let Expr::Typed(value, ..) = e {
+        e = value;
+    }
+    e
+}
+
+/// An ID as written. A computed one is known by its expression.
+fn id_of(e: &Expr) -> String {
+    match untyped(e) {
+        Expr::Str(id, _) => id.clone(),
+        e => {
+            let mut e = e.clone();
+            e.visit_spans(&mut |span| *span = Span::default());
+            format!("{e:?}")
+        }
+    }
+}
+
+#[derive(Default)]
+struct Found<'a> {
+    /// The text of each element with an ID, or `None` if it has no single one, and its place.
+    titles: BTreeMap<String, Option<(Expr, Place)>>,
+    /// The attributes of each element with a reference, whether that is one to a name, whether
+    /// a `label` is around the element, and its place.
+    controls: Vec<(&'a mut Vec<Attr>, bool, bool, Place)>,
+}
+
 // A branch or repeated row has its own locals and copies of the IDs. Collect
 // before binding so forward references work and a chain never follows a second ID.
-fn bind(nodes: &mut [Node]) {
+// With `calls`, the nodes are those of the expanded page, `place` and `inside` say where
+// they stand, and the calls between a title and its control are noted.
+fn bind(
+    nodes: &mut [Node],
+    inside: u32,
+    place: &Place,
+    describes: bool,
+    mut calls: Option<&mut Calls>,
+) {
     fn collect<'a>(
         nodes: &'a mut [Node],
-        titles: &mut BTreeMap<String, Option<Expr>>,
-        controls: &mut Vec<&'a mut Vec<Attr>>,
+        found: &mut Found<'a>,
+        in_label: bool,
+        inside: u32,
+        place: &Place,
+        describes: bool,
+        mut calls: Option<&mut Calls>,
     ) {
         for node in nodes {
-            let Node::Element {
-                tag,
-                attrs,
-                positional,
-                children,
-                ..
-            } = node
-            else {
-                for body in node.child_lists_mut() {
-                    bind(body);
+            let (tag, attrs, positional, children, instance) = match node {
+                Node::Element {
+                    tag,
+                    attrs,
+                    positional,
+                    children,
+                    instance,
+                    ..
+                } => (tag, attrs, positional, children, *instance),
+                Node::Use { name, children, .. } => {
+                    let Some(known) = calls.as_deref_mut() else {
+                        bind(children, inside, place, describes, None);
+                        continue;
+                    };
+                    let mut place = place.clone();
+                    if known.kept.contains(name.as_str()) {
+                        known.unexpanded += 1;
+                        place.push((name.clone(), u32::MAX - known.unexpanded, true));
+                    }
+                    collect(
+                        children,
+                        found,
+                        in_label,
+                        inside,
+                        &place,
+                        describes,
+                        Some(known),
+                    );
+                    continue;
                 }
-                continue;
+                _ => {
+                    for body in node.child_lists_mut() {
+                        bind(body, inside, place, describes, calls.as_deref_mut());
+                    }
+                    continue;
+                }
             };
+            let place = match &calls {
+                Some(calls) => calls.place(place, inside, instance),
+                None => Place::new(),
+            };
+            let inside = instance;
             let kind = crate::warnings::names::kind(tag, attrs);
-            if let Some(Expr::Str(id, _)) = attr(attrs, "id") {
+            if let Some(id) = attr(attrs, "id").map(id_of) {
                 let text = if kind.is_none()
                     && children.is_empty()
                     && crate::tags::tag(tag).and_then(|t| t.positional)
@@ -69,50 +250,98 @@ fn bind(nodes: &mut [Node]) {
                 } else {
                     None
                 };
-                titles
-                    .entry(id.clone())
+                found
+                    .titles
+                    .entry(id)
                     .and_modify(|t| *t = None)
-                    .or_insert(text);
+                    .or_insert(text.map(|text| (text, place.clone())));
             }
-            if kind.is_some() && matches!(attr(attrs, "aria-labelledby"), Some(Expr::Str(..))) {
-                controls.push(attrs);
+            let named = kind.is_some() && attr(attrs, "aria-labelledby").is_some();
+            if named || describes && attr(attrs, "aria-describedby").is_some() {
+                let place = place.clone();
+                found.controls.push((attrs, named, in_label, place));
             }
-            collect(children, titles, controls);
+            let in_label = in_label || tag == "label";
+            let calls = calls.as_deref_mut();
+            collect(children, found, in_label, inside, &place, describes, calls);
         }
     }
-    let mut titles = BTreeMap::new();
-    let mut controls = Vec::new();
-    collect(nodes, &mut titles, &mut controls);
-    for attrs in controls {
-        let Some(Expr::Str(ids, span)) = attr(attrs, "aria-labelledby") else {
-            continue;
-        };
-        let span = *span;
-        let Some(parts) = ids
-            .split_ascii_whitespace()
-            .map(|id| titles.get(id)?.clone())
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        let Some(value) = parts.into_iter().reduce(|a, b| join_two(a, b, " ", span)) else {
-            continue;
-        };
-        if matches!(&value, Expr::Str(s, _) if s.is_empty()) {
-            continue;
+    let mut found = Found::default();
+    collect(
+        nodes,
+        &mut found,
+        false,
+        inside,
+        place,
+        describes,
+        calls.as_deref_mut(),
+    );
+    for (attrs, named, in_label, place) in found.controls {
+        if named {
+            let (from, to) = ("aria-labelledby", "aria-label");
+            refer(attrs, from, to, in_label, &found.titles, &place, &mut calls);
         }
-        // An absent string clears the scene label. The scene can then read
-        // the current caption, including nested runs and conditional children.
-        if let Some(label) = attrs.iter_mut().rev().find(|a| a.name == "aria-label") {
-            label.value = fallback(value, label.value.clone());
-        } else {
-            attrs.push(Attr {
-                name: "aria-label".into(),
-                value: fallback(value, Expr::None(span)),
-                span,
-                written: false,
-            });
+        if describes {
+            let (from, to) = ("aria-describedby", "aria-description");
+            refer(attrs, from, to, false, &found.titles, &place, &mut calls);
         }
+    }
+}
+
+/// Writes the texts that the attribute `from` names into the attribute `to`.
+fn refer(
+    attrs: &mut Vec<Attr>,
+    from: &str,
+    to: &str,
+    in_label: bool,
+    titles: &BTreeMap<String, Option<(Expr, Place)>>,
+    place: &Place,
+    calls: &mut Option<&mut Calls>,
+) {
+    let Some(reference) = attr(attrs, from) else {
+        return;
+    };
+    let span = reference.span();
+    let ids: Vec<_> = match untyped(reference) {
+        Expr::Str(ids, _) => ids.split_ascii_whitespace().map(str::to_owned).collect(),
+        _ => vec![id_of(reference)],
+    };
+    if let Some(calls) = calls {
+        calls.missing |= ids.iter().any(|id| !titles.contains_key(id));
+    }
+    let mut known: Vec<_> = ids.iter().map(|id| titles.get(id)?.clone()).collect();
+    // Part of a name can mislead. Each text of a description helps without the others.
+    if to == "aria-description" {
+        known.retain(Option::is_some);
+    }
+    let Some(known) = known.into_iter().collect::<Option<Vec<_>>>() else {
+        return;
+    };
+    if let Some(calls) = calls {
+        known.iter().for_each(|(_, title)| calls.join(title, place));
+    }
+    let texts = known.into_iter().map(|(text, _)| text);
+    let Some(value) = texts.reduce(|a, b| join_two(a, b, " ", span)) else {
+        return;
+    };
+    if matches!(&value, Expr::Str(s, _) if s.is_empty()) {
+        return;
+    }
+    // Keep an empty reference until the wrapping label can supply its title.
+    // Elsewhere an absent string lets the scene read the current caption.
+    if let Some(own) = attrs.iter_mut().rev().find(|a| a.name == to) {
+        own.value = fallback(value, own.value.clone());
+    } else {
+        attrs.push(Attr {
+            name: to.into(),
+            value: if in_label {
+                value
+            } else {
+                fallback(value, Expr::None(span))
+            },
+            span,
+            written: false,
+        });
     }
 }
 
@@ -179,4 +408,132 @@ fn words(mut text: Expr, span: Span) -> Expr {
     };
     let filtered = Expr::Call("filter".into(), vec![list, nonempty], span);
     Expr::Call("join".into(), vec![filtered, string(" ")], span)
+}
+
+const REMEDY: &str = "Give each setting a separate `label` containing its title and one control. Put links and buttons outside it.";
+
+// Walk only the title and static containers. A select's choices never name it.
+fn collect_label<'a>(
+    nodes: &'a mut [Node],
+    title: &mut Option<Expr>,
+    control: &mut Option<&'a mut Vec<Attr>>,
+    cx: &crate::cx::LowerCx,
+) -> Result<(), crate::LowerError> {
+    use crate::warnings::names::kind;
+    for node in nodes {
+        let Node::Element {
+            tag,
+            attrs,
+            positional,
+            children,
+            span,
+            ..
+        } = node
+        else {
+            return crate::err("lower-attr-tag", REMEDY, node.span());
+        };
+        let span = *span;
+        if crate::controls::labelable(tag) && kind(tag, attrs).is_some() {
+            if control.is_some() {
+                return crate::err(
+                    "lower-attr-tag",
+                    format!("Multiple controls in one label. {REMEDY}"),
+                    span,
+                );
+            }
+            if let Some(name) = contract_syntax::input_control(tag, attrs)
+                .filter(|name| cx.android_target && !matches!(*name, "checkbox" | "range"))
+            {
+                return crate::err("lower-attr-tag", format!("Android cannot present a labeled `{name}` control. Use named buttons for the choices."), span);
+            }
+            *control = Some(attrs);
+            continue;
+        }
+        if tag == "label"
+            || kind(tag, attrs).is_some()
+            || attrs
+                .iter()
+                .any(|a| matches!(a.name.as_str(), "press" | "href"))
+        {
+            return crate::err(
+                "lower-attr-tag",
+                format!("A label cannot contain `{tag}` here. {REMEDY}"),
+                span,
+            );
+        }
+        let visibility = a11y_visibility(attrs);
+        let mut own = None;
+        if tag == "text" && !matches!(visibility, A11yVisibility::Hidden) {
+            own = positional.first().map(flat);
+            if cx.native_scene {
+                mark_aria_hidden(attrs, children, span);
+            }
+        }
+        collect_label(children, &mut own, control, cx)?;
+        let own = match (own, visibility) {
+            (None, _) | (_, A11yVisibility::Hidden) => continue,
+            (Some(text), A11yVisibility::Visible) => text,
+            (Some(text), A11yVisibility::Conditional(shown)) => Expr::Ternary(
+                Box::new(shown),
+                Box::new(text),
+                Box::new(Expr::Str(String::new(), span)),
+                span,
+            ),
+        };
+        *title = Some(match title.take() {
+            Some(first) => join_two(first, own, " ", span),
+            None => own,
+        });
+    }
+    Ok(())
+}
+
+impl crate::Lowerer<'_> {
+    pub(super) fn control_children(
+        &self,
+        tag: &str,
+        control: Option<&str>,
+        children: &[Node],
+        span: Span,
+    ) -> Result<Option<Vec<Node>>, crate::LowerError> {
+        if tag != "label" {
+            if control != Some("button") {
+                return Ok(None);
+            }
+            let face = crate::grouped::unsheet(children);
+            let shown = face.as_deref().unwrap_or(children);
+            let spinner = if self.cx.shortcut_platform == Some("web") {
+                narrow_progress(shown)
+            } else {
+                spinner_as_image(shown)?
+            };
+            return Ok(spinner.or(face));
+        }
+        let mut children = children.to_vec();
+        let (mut title, mut input) = (None, None);
+        collect_label(&mut children, &mut title, &mut input, &self.cx)?;
+        let (Some(title), Some(attrs)) = (title, input) else {
+            return crate::err("lower-attr-tag", REMEDY, span);
+        };
+        if matches!(&title, Expr::Str(s, _) if s.is_empty()) {
+            return crate::err(
+                "lower-control-unnamed",
+                "Give the `label` a nonempty text title.",
+                span,
+            );
+        }
+        if self.cx.native_scene {
+            if let Some(label) = attrs.iter_mut().rev().find(|a| a.name == "aria-label") {
+                label.value = fallback(flat(&label.value), title);
+            } else {
+                attrs.push(Attr {
+                    name: "aria-label".into(),
+                    value: title,
+                    span,
+                    written: false,
+                });
+            }
+        }
+        Ok(Some(children))
+    }
 }

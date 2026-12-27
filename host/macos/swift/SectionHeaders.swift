@@ -59,7 +59,7 @@ struct MacHeaderFace: Equatable {
     for section in snapshot.children(list.nodeId) {
       guard let id = snapshot.firstChild(section), let node = snapshot.node(id),
         MacHeaderFace.pins(node), let box = host.views[id] as? SceneBoxView,
-        let parent = box.superview, let group = snapshot.node(section)?.frame
+        let group = snapshot.node(section)?.frame
       else { continue }
       if box.headerFace != face {
         box.headerFace = face
@@ -68,7 +68,7 @@ struct MacHeaderFace: Equatable {
       // A section without paint may be flattened into the document.
       mounted.insert(id)
       let natural = edge(group.minY + node.frame.minY)
-      let local = parent === list.flippedDoc ? natural : natural - parent.frame.minY
+      let local = natural - (host.views[section]?.frame.minY ?? 0)
       headers.append(
         Header(
           view: box, shadows: appOuterShadowCarriers(host, id), natural: natural,
@@ -83,7 +83,8 @@ struct MacHeaderFace: Equatable {
     guard !headers.isEmpty else { return }
     let edge = list.visibleDocumentTop
     pinned = headers.pinSections(
-      clipTop: list.contentView.bounds.minY, edge: edge, previous: pinned)
+      clipTop: list.contentView.scrollPosition.y - list.contentView.contentInsets.top, edge: edge,
+      previous: pinned)
   }
 }
 

@@ -162,6 +162,7 @@ pub struct LinkInput<'a> {
     pub request: &'a StampRequest<'a>,
     pub host: &'a HostPackManifest,
     pub plan: &'a exact_plan::Plan,
+    pub map: &'a contract::SourceMap,
     pub manifest: &'a contract::Manifest,
     pub bundle: &'a Path,
     pub plist: &'a mut crate::plist::PlistOptions,
@@ -169,13 +170,21 @@ pub struct LinkInput<'a> {
 }
 
 pub type LinkModules<'a> = dyn Fn(LinkInput<'_>) -> Result<(), StampError> + 'a;
-pub type ArchiveBundle<'a> = dyn Fn(&Path, &Path) -> Result<(), StampError> + 'a;
 
 #[derive(Default)]
 pub struct Tools<'a> {
     pub link: Option<&'a LinkModules<'a>>,
+    pub icons: Option<
+        fn(
+            &StampRequest,
+            &contract::Manifest,
+            &Path,
+            &mut crate::plist::PlistOptions,
+        ) -> Result<(), StampError>,
+    >,
     pub prepare_signer: Option<&'a PrepareSigner<'a>>,
-    pub archive: Option<&'a ArchiveBundle<'a>>,
+    /// Put an IPA of the bundle beside it.
+    pub archive: bool,
 }
 
 /// Host-specific operations see only the staged bundle. No partial product replaces a good build.
@@ -216,6 +225,7 @@ pub fn assemble(
             manifest: &verified.manifest,
             part_pin: req.part_pin,
         }),
+        keeps_secrets: false,
     })?;
     let signer = tools
         .prepare_signer
@@ -271,6 +281,9 @@ pub fn assemble(
     let bundle_path = output.path().join(&bundle_name);
     let mut plist_opts = compiled.plist;
     plist_opts.app_accent = exact_core_link::app_accent(&compiled.plan);
+    // A prebuilt host opens the location it reads, and an app without routes has only the root.
+    let routed = compiled.plan.router.is_some();
+    plist_opts.start_location = plist_opts.start_location.filter(|_| routed);
     if let Some(linker) = link {
         fs::create_dir(&bundle_path).map_err(|e| StampError::new("stamp.io", e.to_string()))?;
         plist_opts.executable_name = stem.clone();
@@ -280,6 +293,7 @@ pub fn assemble(
             request: req,
             host: &verified.manifest,
             plan: &compiled.plan,
+            map: &compiled.map,
             manifest: &compiled.manifest,
             bundle: &bundle_path,
             plist: &mut plist_opts,
@@ -308,6 +322,20 @@ pub fn assemble(
         write_file_mode(&executable, &verified.executable, true)?;
     }
     drop(verified.executable);
+    let alternates = crate::icons::has_alternates(&compiled.manifest.json);
+    // Only Xcode compiles a colour. Without it the app keeps the launch screen iOS draws.
+    let colour = req.host_target == Target::MacArm64
+        && req.host_env.has_xcode
+        && !plist_opts.launch_colour
+        && crate::icons::launch_colour(&compiled.manifest.json).is_some();
+    if let Some(compile) = tools.icons.filter(|_| alternates || colour) {
+        compile(req, &compiled.manifest, &bundle_path, &mut plist_opts)?;
+    } else if alternates {
+        return Err(StampError::new(
+            "stamp.not-stampable",
+            "Build alternate_icons on macOS with Xcode or remove alternate_icons.",
+        ));
+    }
     if plist_opts.asset_icon.is_none() {
         plist_opts.icon_files = copy_dev_png_icons(req.app_dir, &compiled.manifest, &bundle_path)?;
     }
@@ -384,9 +412,9 @@ pub fn assemble(
             format!("signed the {} bundle", req.sdk.as_str()),
         );
     }
-    let ipa = if let Some(archive) = tools.archive {
+    let ipa = if tools.archive {
         let name = format!("{stem}.ipa");
-        archive(&bundle_path, &output.path().join(&name))?;
+        crate::ipa::write(&bundle_path, &output.path().join(&name))?;
         Some(req.out_dir.join(name))
     } else {
         None
@@ -486,55 +514,101 @@ pub fn assemble(
     })
 }
 
+/// The literal image sources under `assets/` that name an SVG file.
+fn svg_images(map: &contract::SourceMap) -> impl Iterator<Item = &Path> {
+    map.bundled_svg_images().filter(|p| p.starts_with("assets"))
+}
+
+struct Drawing {
+    tree: resvg::usvg::Tree,
+    size: resvg::tiny_skia::IntSize,
+    scale: u32,
+    suffix: &'static str,
+}
+
+fn svg_failure(path: &Path, reason: impl std::fmt::Display) -> StampError {
+    let file = path.display();
+    StampError::new(
+        "stamp.svg-bake-failed",
+        format!("Cannot draw {file} ({reason}). Use static SVG shapes or a PNG."),
+    )
+}
+
+/// The drawing to bake for an image source, or nothing where the app loads the file itself.
+fn svg_drawing(path: &Path, data: &[u8], direct: bool) -> Result<Option<Drawing>, StampError> {
+    use resvg::usvg;
+    // The compiler also accepts raster files with an SVG extension.
+    let xml = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    if !xml.trim_ascii_start().starts_with(b"<") {
+        return Ok(None);
+    }
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let tree = match usvg::Tree::from_data(xml, &usvg::Options::default(), &resolvers) {
+        Ok(tree) => tree,
+        Err(_) if !direct => return Ok(None),
+        Err(e) => return Err(svg_failure(path, e)),
+    };
+    let size = tree.size().to_int_size();
+    // Larger drawings already cover the loader's largest thumbnail.
+    let (scale, suffix) = match size.width().max(size.height()) {
+        0..768 => (3, "3x.png"),
+        768..=4096 => (1, "png"),
+        _ if !direct => return Ok(None),
+        _ => {
+            let reason = "reduce the longest edge to 4096 pixels";
+            return Err(svg_failure(path, reason));
+        }
+    };
+    Ok(Some(Drawing {
+        tree,
+        size,
+        scale,
+        suffix,
+    }))
+}
+
+/// Why an Apple build cannot draw a picture of the app, read from the author's files.
+pub fn picture_refusals(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> Vec<String> {
+    let images = svg_images(map).filter_map(|path| {
+        // A missing or linked file is left to the build, whose copy decides what the app gets.
+        let data = read_no_follow(&join_confined(app, path).ok()?).ok()?;
+        svg_drawing(path, &data, map.is_direct_svg_image(path)).err()
+    });
+    let mut refusals: Vec<_> = images.map(|error| error.message).collect();
+    refusals.extend(crate::vectors::check_templates(plan).err());
+    refusals
+}
+
 /// Use only staged files so every builder observes its own asset copy policy.
 pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), StampError> {
-    use resvg::{tiny_skia, usvg};
-    for path in map.bundled_svg_images().filter(|p| p.starts_with("assets")) {
+    use resvg::tiny_skia;
+    for path in svg_images(map) {
         let source = join_confined(bundle, path)?;
         if !source.is_file() {
             continue;
         }
         let data = read_no_follow(&source)?;
-        // The compiler also accepts raster files with an SVG extension.
-        let xml = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data);
-        if !xml.trim_ascii_start().starts_with(b"<") {
+        let Some(drawing) = svg_drawing(path, &data, map.is_direct_svg_image(path))? else {
             continue;
-        }
-        let fail = |reason: String| {
-            let file = path.display();
-            StampError::new(
-                "stamp.svg-bake-failed",
-                format!("Cannot draw {file} ({reason}). Use static SVG shapes or a PNG."),
-            )
         };
-        let resolvers = usvg::Resolvers {
-            image_href: usvg::ImageHrefResolver {
-                resolve_data: Box::new(|_, _, _, _| None),
-                resolve_string: Box::new(|_, _, _| None),
-            },
-        };
-        let direct = map.is_direct_svg_image(path);
-        let tree = match usvg::Tree::from_data(xml, &usvg::Options::default(), &resolvers) {
-            Ok(tree) => tree,
-            Err(_) if !direct => continue,
-            Err(e) => return Err(fail(e.to_string())),
-        };
-        let size = tree.size().to_int_size();
-        // Larger drawings already cover the loader's largest thumbnail.
-        let (scale, suffix) = match size.width().max(size.height()) {
-            0..768 => (3, "3x.png"),
-            768..=4096 => (1, "png"),
-            _ if !direct => continue,
-            _ => return Err(fail("reduce the longest edge to 4096 pixels".into())),
-        };
+        let Drawing { size, scale, .. } = drawing;
         let mut pixels = tiny_skia::Pixmap::new(size.width() * scale, size.height() * scale)
-            .ok_or_else(|| fail("invalid image size".into()))?;
+            .ok_or_else(|| svg_failure(path, "invalid image size"))?;
         let transform = tiny_skia::Transform::from_scale(scale as f32, scale as f32);
-        resvg::render(&tree, transform, &mut pixels.as_mut());
-        let png = pixels.encode_png().map_err(|e| fail(e.to_string()))?;
+        resvg::render(&drawing.tree, transform, &mut pixels.as_mut());
+        let png = pixels.encode_png().map_err(|e| svg_failure(path, e))?;
         let output = Path::new("ExactImages")
             .join(path)
-            .with_added_extension(suffix);
+            .with_added_extension(drawing.suffix);
         write_file_mode(&join_confined(bundle, &output)?, &png, false)?;
     }
     Ok(())

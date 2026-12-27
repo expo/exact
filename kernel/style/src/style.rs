@@ -87,8 +87,20 @@ impl IntrinsicSize {
         }
     }
 
+    /// Read a CSS sizing keyword after trimming CSS whitespace.
+    pub fn parse(text: &str) -> Option<Self> {
+        let trimmed = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+        Self::ALL
+            .into_iter()
+            .find(|size| trimmed.eq_ignore_ascii_case(size.name()))
+    }
+
     pub(crate) fn admitted(style: StyleId) -> bool {
-        matches!(style, StyleId::Width | StyleId::Height | StyleId::FlexBasis)
+        use StyleId::*;
+        matches!(
+            style,
+            Width | Height | MinWidth | MaxWidth | MinHeight | MaxHeight | FlexBasis
+        )
     }
 }
 
@@ -278,7 +290,7 @@ impl LineHeight {
                 Self::Number(n) | Self::Length(n) => n >= 0.0,
             }
     }
-    /// The CSS spelling. Percentages and font-relative lengths are unsupported.
+    /// The CSS spelling. `relative` writes a percentage and a font-relative length.
     pub fn css(self) -> String {
         match self {
             Self::Normal => "normal".into(),
@@ -400,10 +412,9 @@ impl StyleValue<'_> {
         value
             .filter(|v| v.is_valid())
             .ok_or(StyleValueError::WrongKind {
-            style,
-            expected:
-                "nonnegative finite number, px, rem or em length, or normal (percent unsupported)",
-        })
+                style,
+                expected: "nonnegative finite number, percentage, px, rem or em length, or normal",
+            })
     }
 
     pub(crate) fn f32(&self, style: StyleId) -> Result<f32, StyleValueError> {
@@ -511,6 +522,17 @@ impl StyleValue<'_> {
         style: StyleId,
         admits_auto: bool,
     ) -> Result<Dimension, StyleValueError> {
+        macro_rules! dimension_forms {
+            ($keywords:literal) => {
+                concat!(
+                    $keywords,
+                    "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), ",
+                    "container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), ",
+                    "env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), ",
+                    "or min()/max()/clamp() of these"
+                )
+            };
+        }
         let is_plain_text = matches!(self, StyleValue::Text(t) if !t.as_bytes().contains(&b'('));
         let value = match self {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(Dimension::Points(*n as f32)),
@@ -576,19 +598,22 @@ impl StyleValue<'_> {
                         if !IntrinsicSize::admitted(style) {
                             return None;
                         }
-                        IntrinsicSize::ALL
-                            .into_iter()
-                            .find(|size| trimmed.eq_ignore_ascii_case(size.name()))
-                            .map(Dimension::Intrinsic)
+                        IntrinsicSize::parse(trimmed).map(Dimension::Intrinsic)
                     })
                     .or_else(|| viewport::parse(trimmed))
                     .or_else(|| parse_pixel_length(trimmed).map(Dimension::Points))
                     // CSS's absolute units (96 px to the inch) and a percentage
                     // written as text (LLP 1055.000 D4).
                     .or_else(|| absolute_length(trimmed))
-                    .ok_or(StyleValueError::WrongKind {
+                    .ok_or_else(|| StyleValueError::WrongKind {
                         style,
-                        expected: "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp() of these",
+                        expected: if matches!(style, StyleId::MaxWidth | StyleId::MaxHeight) {
+                            dimension_forms!("`none`, `min-content`, `max-content`, `fit-content`, ")
+                        } else if IntrinsicSize::admitted(style) && style != StyleId::FlexBasis {
+                            dimension_forms!("`min-content`, `max-content`, `fit-content`, ")
+                        } else {
+                            dimension_forms!("")
+                        },
                     })
             }
             _ => Err(StyleValueError::WrongKind {
@@ -607,6 +632,10 @@ impl StyleValue<'_> {
         // CSS clamps a math function to the row's range (CSS Values 4 §9.1)
         let math = !is_plain_text
             && matches!(self, StyleValue::Text(t) if calc::names_math(t) && !calc::is_env(t));
+        let value = match cells::admits_lines(style) {
+            true => value,
+            false => value.in_rows(),
+        };
         calc::signed(style, value, math)
     }
 
@@ -674,6 +703,19 @@ impl StyleValue<'_> {
                         expected: "one or two lengths in px or percentages of the box (unitless zero allowed)",
                     })
             }
+            StyleValue::Number(n) if style == StyleId::Scale && (*n as f32).is_finite() => {
+                Ok(Vec2 { x: *n as f32, y: *n as f32 })
+            }
+            StyleValue::Percent(p) if style == StyleId::Scale && p.is_finite() => {
+                let n = (*p / 100.0) as f32;
+                Ok(Vec2 { x: n, y: n })
+            }
+            StyleValue::Text(t) if style == StyleId::Scale => space::scale(t)
+                .map(|[x, y]| Vec2 { x, y })
+                .ok_or(StyleValueError::WrongKind {
+                    style,
+                    expected: "one or two numbers or percentages",
+                }),
             // `translate: -50%`: one percentage, the x's, which the
             // compiler and the runner pass as a percentage.
             StyleValue::Percent(p)
@@ -716,6 +758,7 @@ pub fn takes_text(style: StyleId) -> bool {
                         | TextStrokeWidth
                         | ShapeMargin
                         | FontStretch
+                        | Fit
                 )
         }
         StyleCodec::U16 => style == ScrollEdgeEffect,
@@ -732,26 +775,7 @@ fn absolute_length(token: &str) -> Option<Dimension> {
     if let Some(n) = token.strip_suffix('%') {
         return parse_css_f32(n).map(Dimension::Percent);
     }
-    let split = token.len().checked_sub(2)?;
-    let (mut n, unit) = (token.get(..split)?, token.get(split..)?);
-    let scale = if unit.eq_ignore_ascii_case("in") {
-        96.0
-    } else if unit.eq_ignore_ascii_case("cm") {
-        96.0 / 2.54
-    } else if unit.eq_ignore_ascii_case("mm") {
-        96.0 / 25.4
-    } else if unit.eq_ignore_ascii_case("pt") {
-        96.0 / 72.0
-    } else if unit.eq_ignore_ascii_case("pc") {
-        16.0
-    } else {
-        // `Q`, a quarter-millimetre, is the one single-letter unit (CSS Values 4 §6.2).
-        n = token.strip_suffix(['q', 'Q'])?;
-        96.0 / 101.6
-    };
-    // Scaled before it is narrowed, as `calc()` does, so both give one length.
-    let value = parse_css_number(n)? * scale;
-    (value.abs() <= f32::MAX as f64).then_some(Dimension::Points(value as f32))
+    exact_svg_parse::absolute_length(token, false).map(Dimension::Points)
 }
 
 pub(crate) fn parse_css_f32(number: &str) -> Option<f32> {
@@ -908,7 +932,7 @@ impl ColorValue {
         {
             return profiled::parse_profiled(text);
         }
-        ColorValue::parse_pair(text).or_else(|| wide::parse_wide(text))
+        wide::parse_wide(text).or_else(|| ColorValue::parse_pair(text))
     }
 
     /// `light-dark()` of two legacy colours; a reference is not valid inside
@@ -1055,20 +1079,17 @@ impl StyleProps {
     #[doc(hidden)]
     pub fn unpadded(&self, env: &Env) -> bool {
         let (down, across) = (cells::ROW, cells::COLUMN);
-        [
-            (&self.padding_top, down),
-            (&self.padding_right, across),
-            (&self.padding_bottom, down),
-            (&self.padding_left, across),
-        ]
-        .into_iter()
-        .all(|(p, step)| match p.spaced(env, step).resolve(env) {
-            Dimension::Auto => true,
-            Dimension::Points(v) => v <= 0.0,
-            Dimension::Percent(v) => v / 100.0 <= 0.0,
-            Dimension::Intrinsic(_) | Dimension::Calc(..) | Dimension::Compare(_) => false,
-            _ => unreachable!("resolved above"),
-        }) && self.border_widths().into_iter().all(|w| w.to_bits() == 0)
+        self.padding_rows(self.direction)
+            .into_iter()
+            .zip([down, across, down, across])
+            .all(|(p, step)| match p.spaced(env, step).resolve(env) {
+                Dimension::Auto => true,
+                Dimension::Points(v) => v <= 0.0,
+                Dimension::Percent(v) => v / 100.0 <= 0.0,
+                Dimension::Intrinsic(_) | Dimension::Calc(..) | Dimension::Compare(_) => false,
+                _ => unreachable!("resolved above"),
+            })
+            && self.border_widths().into_iter().all(|w| w.to_bits() == 0)
     }
 
     /// This style with every segment length `env` does not define replaced

@@ -1,4 +1,4 @@
-//! Generates fail-closed `EXKA` v1 keyframe animation wire codecs and press-feedback flag
+//! Generates fail-closed `EXKA` keyframe animation wire codecs and press-feedback flag
 //! constants for Rust and Swift from `scene/tables/motion.json` (`LLP 1055` D5, `LLP 1063`,
 //! `P11`, `P15`).
 use serde_json::Value;
@@ -15,16 +15,33 @@ struct MotionSpec {
     press_opacity_absolute: u32,
     press_has_scale: u32,
     press_has_bg: u32,
+    press_up_shift: u32,
     anim_has_enter: u32,
     anim_has_exit: u32,
     entry_infinite: u8,
     entry_paused: u8,
+    timeline_version: u8,
+    axis_horizontal: u8,
+    axis_drag: u8,
+    max_linear_stops: u8,
     prop_opacity: u8,
     prop_translate: u8,
     prop_scale: u8,
     prop_rotate: u8,
     prop_background: u8,
+    prop_scale_y: u8,
     header_bytes: usize,
+}
+
+impl MotionSpec {
+    fn prop_valid(&self) -> u8 {
+        self.prop_opacity
+            | self.prop_translate
+            | self.prop_scale
+            | self.prop_rotate
+            | self.prop_background
+            | self.prop_scale_y
+    }
 }
 
 fn field_width(ty: &str) -> usize {
@@ -58,7 +75,20 @@ fn parse_spec(table: &Value) -> MotionSpec {
         table["easing_kinds"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(
         easing_kinds,
-        ["linear", "ease", "ease_in", "ease_out", "ease_in_out", "cubic_bezier"]
+        [
+            "linear",
+            "ease",
+            "ease_in",
+            "ease_out",
+            "ease_in_out",
+            "cubic_bezier",
+            "piecewise_linear"
+        ]
+    );
+    let timeline = table["timeline"].as_array().unwrap();
+    assert_eq!(
+        timeline.iter().map(|row| row[1].as_str().unwrap()).collect::<Vec<_>>(),
+        ["u32", "u32", "u8", "u8", "f32", "f32", "u16", "u32[scope_count]"]
     );
     MotionSpec {
         magic_bytes,
@@ -71,29 +101,40 @@ fn parse_spec(table: &Value) -> MotionSpec {
         press_opacity_absolute: table["press_flags"]["opacity_absolute"].as_u64().unwrap() as u32,
         press_has_scale: table["press_flags"]["has_scale"].as_u64().unwrap() as u32,
         press_has_bg: table["press_flags"]["has_bg"].as_u64().unwrap() as u32,
+        press_up_shift: table["press_flags"]["up_shift"].as_u64().unwrap() as u32,
         anim_has_enter: table["anim_flags"]["has_enter"].as_u64().unwrap() as u32,
         anim_has_exit: table["anim_flags"]["has_exit"].as_u64().unwrap() as u32,
         entry_infinite: table["entry_flags"]["infinite"].as_u64().unwrap() as u8,
         entry_paused: table["entry_flags"]["paused"].as_u64().unwrap() as u8,
+        timeline_version: table["timeline_version"].as_u64().unwrap() as u8,
+        axis_horizontal: table["timeline_axis_flags"]["horizontal"].as_u64().unwrap() as u8,
+        axis_drag: table["timeline_axis_flags"]["drag"].as_u64().unwrap() as u8,
+        max_linear_stops: table["max_linear_stops"].as_u64().unwrap() as u8,
         prop_opacity: table["prop_mask"]["opacity"].as_u64().unwrap() as u8,
         prop_translate: table["prop_mask"]["translate"].as_u64().unwrap() as u8,
         prop_scale: table["prop_mask"]["scale"].as_u64().unwrap() as u8,
         prop_rotate: table["prop_mask"]["rotate"].as_u64().unwrap() as u8,
         prop_background: table["prop_mask"]["background"].as_u64().unwrap() as u8,
+        prop_scale_y: table["prop_mask"]["scale_y"].as_u64().unwrap() as u8,
         header_bytes,
     }
 }
 
 pub(super) fn generate(table: &Value) -> (String, String) {
     let spec = parse_spec(table);
-    (generate_rust(&spec), generate_swift(&spec))
+    let mut rust = generate_rust(&spec);
+    rust += "\npub mod hover_flag {\n";
+    for (name, bits) in table["hover_flags"].as_object().unwrap() {
+        writeln!(rust, "    pub const {}: u32 = {bits};", name.to_uppercase()).unwrap();
+    }
+    rust += "}\n";
+    (rust, generate_swift(&spec))
 }
 
 fn generate_rust(s: &MotionSpec) -> String {
     let [m0, m1, m2, m3] = s.magic_bytes;
     let entry_valid = s.entry_infinite | s.entry_paused;
-    let prop_valid =
-        s.prop_opacity | s.prop_translate | s.prop_scale | s.prop_rotate | s.prop_background;
+    let prop_valid = s.prop_valid();
     let mut out = String::new();
     writeln!(
         out,
@@ -105,6 +146,7 @@ pub mod press_flag {{
     pub const OPACITY_ABSOLUTE: u32 = {press_opacity_absolute};
     pub const HAS_SCALE: u32 = {press_has_scale};
     pub const HAS_BG: u32 = {press_has_bg};
+    pub const UP_SHIFT: u32 = {press_up_shift};
 }}
 
 pub mod anim_flag {{
@@ -122,6 +164,10 @@ pub const MAX_FILL_MODE: u8 = {max_fill_mode};
 
 pub const ENTRY_INFINITE: u8 = {entry_infinite};
 pub const ENTRY_PAUSED: u8 = {entry_paused};
+pub const TIMELINE_VERSION: u8 = {timeline_version};
+pub const AXIS_HORIZONTAL: u8 = {axis_horizontal};
+pub const AXIS_DRAG: u8 = {axis_drag};
+pub const MAX_LINEAR_STOPS: usize = {max_linear_stops};
 pub const ENTRY_VALID_MASK: u8 = {entry_valid};
 
 pub const PROP_OPACITY: u8 = {prop_opacity};
@@ -129,9 +175,11 @@ pub const PROP_TRANSLATE: u8 = {prop_translate};
 pub const PROP_SCALE: u8 = {prop_scale};
 pub const PROP_ROTATE: u8 = {prop_rotate};
 pub const PROP_BACKGROUND: u8 = {prop_background};
+/// Follows `PROP_SCALE` when the height has a factor of its own.
+pub const PROP_SCALE_Y: u8 = {prop_scale_y};
 pub const PROP_VALID_MASK: u8 = {prop_valid};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WireEasing {{
     Linear,
     Ease,
@@ -139,15 +187,18 @@ pub enum WireEasing {{
     EaseOut,
     EaseInOut,
     CubicBezier {{ x1: f32, y1: f32, x2: f32, y2: f32 }},
+    /// Piecewise-linear `linear(...)` stops `(input, output)` with inputs sorted in `0..=1`.
+    PiecewiseLinear(Vec<(f32, f32)>),
 }}
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WireStop {{
     pub offset: f32,
     pub easing: Option<WireEasing>,
     pub opacity: Option<f32>,
     pub translate: Option<[f32; 4]>,
-    pub scale: Option<f32>,
+    /// Factors for the width and the height.
+    pub scale: Option<[f32; 2]>,
     pub rotate: Option<f32>,
     pub background: Option<[u32; 2]>,
 }}
@@ -166,14 +217,53 @@ pub struct WireAnim {{
     pub stops: Vec<WireStop>,
 }}
 
-fn validate_easing(e: WireEasing) -> Result<(), &'static str> {{
-    if let WireEasing::CubicBezier {{ x1, y1, x2, y2 }} = e {{
-        if !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() {{
-            return Err("non-finite cubic-bezier control point");
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WireTimeline {{
+    pub source: u32,
+    pub consumer: u32,
+    pub horizontal: bool,
+    /// The source is the node's own translation under a gesture, not a scroll offset.
+    pub drag: bool,
+    pub percent_mask: u8,
+    pub range: [f32; 2],
+    pub scope: Vec<u32>,
+}}
+
+impl WireTimeline {{
+    fn validate(&self) -> Result<(), &'static str> {{
+        if self.percent_mask > 3 || !self.range.iter().all(|x| x.is_finite())
+            || (self.source == 0 && self.consumer == 0 && self.scope.is_empty())
+            || (self.scope.len() > 1 && self.scope.contains(&0))
+        {{
+            return Err("invalid animation timeline");
         }}
-        if !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) {{
-            return Err("cubic-bezier x control point outside 0..=1");
+        Ok(())
+    }}
+}}
+
+fn validate_easing(e: &WireEasing) -> Result<(), &'static str> {{
+    match e {{
+        WireEasing::CubicBezier {{ x1, y1, x2, y2 }} => {{
+            if !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() {{
+                return Err("non-finite cubic-bezier control point");
+            }}
+            if !(0.0..=1.0).contains(x1) || !(0.0..=1.0).contains(x2) {{
+                return Err("cubic-bezier x control point outside 0..=1");
+            }}
         }}
+        WireEasing::PiecewiseLinear(stops) => {{
+            if !(2..=MAX_LINEAR_STOPS).contains(&stops.len()) {{
+                return Err("invalid piecewise-linear stop count");
+            }}
+            let mut prev = 0.0f32;
+            for &(input, output) in stops {{
+                if !input.is_finite() || !output.is_finite() || !(0.0..=1.0).contains(&input) || input < prev {{
+                    return Err("invalid piecewise-linear stop");
+                }}
+                prev = input;
+            }}
+        }}
+        _ => {{}}
     }}
     Ok(())
 }}
@@ -197,7 +287,7 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
     if a.fill_mode > MAX_FILL_MODE {{
         return Err("invalid animation fill mode");
     }}
-    validate_easing(a.easing)?;
+    validate_easing(&a.easing)?;
     if a.stops.len() > MAX_STOPS {{
         return Err("too many keyframe stops");
     }}
@@ -210,7 +300,7 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
             return Err("keyframe stops are not monotonically ordered");
         }}
         prev_offset = stop.offset;
-        if let Some(e) = stop.easing {{
+        if let Some(ref e) = stop.easing {{
             validate_easing(e)?;
         }}
         if let Some(op) = stop.opacity {{
@@ -224,7 +314,7 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
             }}
         }}
         if let Some(sc) = stop.scale {{
-            if !sc.is_finite() {{
+            if !sc.iter().all(|v| v.is_finite()) {{
                 return Err("non-finite keyframe scale");
             }}
         }}
@@ -245,7 +335,7 @@ fn push_u32(out: &mut Vec<u8>, v: u32) {{
     out.extend_from_slice(&v.to_le_bytes());
 }}
 
-fn push_easing(out: &mut Vec<u8>, e: WireEasing) {{
+fn push_easing(out: &mut Vec<u8>, e: &WireEasing) {{
     match e {{
         WireEasing::Linear => out.push(0),
         WireEasing::Ease => out.push(1),
@@ -254,10 +344,18 @@ fn push_easing(out: &mut Vec<u8>, e: WireEasing) {{
         WireEasing::EaseInOut => out.push(4),
         WireEasing::CubicBezier {{ x1, y1, x2, y2 }} => {{
             out.push(5);
-            push_f32(out, x1);
-            push_f32(out, y1);
-            push_f32(out, x2);
-            push_f32(out, y2);
+            push_f32(out, *x1);
+            push_f32(out, *y1);
+            push_f32(out, *x2);
+            push_f32(out, *y2);
+        }}
+        WireEasing::PiecewiseLinear(stops) => {{
+            out.push(6);
+            out.push(stops.len() as u8);
+            for &(input, output) in stops {{
+                push_f32(out, input);
+                push_f32(out, output);
+            }}
         }}
     }}
 }}
@@ -275,11 +373,11 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
     let flags = (if a.infinite {{ ENTRY_INFINITE }} else {{ 0 }})
         | (if a.paused {{ ENTRY_PAUSED }} else {{ 0 }});
     out.push(flags);
-    push_easing(out, a.easing);
+    push_easing(out, &a.easing);
     out.push(a.stops.len() as u8);
     for stop in &a.stops {{
         push_f32(out, stop.offset);
-        match stop.easing {{
+        match &stop.easing {{
             None => out.push(0),
             Some(e) => {{
                 out.push(1);
@@ -293,8 +391,11 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
         if stop.translate.is_some() {{
             mask |= PROP_TRANSLATE;
         }}
-        if stop.scale.is_some() {{
+        if let Some([x, y]) = stop.scale {{
             mask |= PROP_SCALE;
+            if x != y {{
+                mask |= PROP_SCALE_Y;
+            }}
         }}
         if stop.rotate.is_some() {{
             mask |= PROP_ROTATE;
@@ -312,8 +413,11 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
             push_f32(out, tx_pct);
             push_f32(out, ty_pct);
         }}
-        if let Some(sc) = stop.scale {{
-            push_f32(out, sc);
+        if let Some([x, y]) = stop.scale {{
+            push_f32(out, x);
+            if x != y {{
+                push_f32(out, y);
+            }}
         }}
         if let Some(rot) = stop.rotate {{
             push_f32(out, rot);
@@ -327,14 +431,29 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
 }}
 
 pub fn encode_wire(enter: &[WireAnim], exit: &[WireAnim]) -> Result<Vec<u8>, &'static str> {{
+    encode_motion(enter, exit, None)
+}}
+
+pub fn encode_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&WireTimeline>) -> Result<Vec<u8>, &'static str> {{
     if enter.len() > MAX_ANIMS || exit.len() > MAX_ANIMS {{
         return Err("too many animations");
     }}
     let mut out = Vec::with_capacity(64);
     out.extend_from_slice(&WIRE_MAGIC);
-    out.push(WIRE_VERSION);
+    out.push(if timeline.is_some() {{ TIMELINE_VERSION }} else {{ WIRE_VERSION }});
     out.push(enter.len() as u8);
     out.push(exit.len() as u8);
+    if let Some(t) = timeline {{
+        t.validate()?;
+        push_u32(&mut out, t.source);
+        push_u32(&mut out, t.consumer);
+        out.push(u8::from(t.horizontal) * AXIS_HORIZONTAL | u8::from(t.drag) * AXIS_DRAG);
+        out.push(t.percent_mask);
+        for edge in t.range {{ push_f32(&mut out, edge); }}
+        let count = u16::try_from(t.scope.len()).map_err(|_| "too many timeline names")?;
+        out.extend_from_slice(&count.to_le_bytes());
+        for &id in &t.scope {{ push_u32(&mut out, id); }}
+    }}
     for a in enter {{
         push_anim(&mut out, a)?;
     }}
@@ -442,9 +561,20 @@ impl<'a> WireCursor<'a> {{
                 x2: self.f32()?,
                 y2: self.f32()?,
             }},
+            6 => {{
+                let count = usize::from(self.u8()?);
+                if !(2..=MAX_LINEAR_STOPS).contains(&count) {{
+                    return Err("invalid piecewise-linear stop count");
+                }}
+                let mut stops = Vec::with_capacity(count);
+                for _ in 0..count {{
+                    stops.push((self.f32()?, self.f32()?));
+                }}
+                WireEasing::PiecewiseLinear(stops)
+            }},
             _ => return Err("unknown easing kind"),
         }};
-        validate_easing(e)?;
+        validate_easing(&e)?;
         Ok(e)
     }}
     fn anim(&mut self) -> Result<WireAnim, &'static str> {{
@@ -482,7 +612,12 @@ impl<'a> WireCursor<'a> {{
             }} else {{
                 None
             }};
-            let scale = if mask & PROP_SCALE != 0 {{ Some(self.f32()?) }} else {{ None }};
+            let scale = match (mask & PROP_SCALE != 0, mask & PROP_SCALE_Y != 0) {{
+                (true, false) => Some([self.f32()?; 2]),
+                (true, true) => Some([self.f32()?, self.f32()?]),
+                (false, false) => None,
+                (false, true) => return Err("second keyframe scale without a first"),
+            }};
             let rotate = if mask & PROP_ROTATE != 0 {{ Some(self.f32()?) }} else {{ None }};
             let background = if mask & PROP_BACKGROUND != 0 {{
                 Some([self.u32()?, self.u32()?])
@@ -520,7 +655,17 @@ pub fn encode_base64_wire(enter: &[WireAnim], exit: &[WireAnim]) -> Result<Strin
     Ok(encode_base64(&encode_wire(enter, exit)?))
 }}
 
-pub fn decode_wire(bytes: &[u8]) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'static str> {{
+pub fn encode_base64_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&WireTimeline>) -> Result<String, &'static str> {{
+    Ok(encode_base64(&encode_motion(enter, exit, timeline)?))
+}}
+
+pub struct WireMotion {{
+    pub enter: Vec<WireAnim>,
+    pub exit: Vec<WireAnim>,
+    pub timeline: Option<WireTimeline>,
+}}
+
+pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
     if bytes.len() < WIRE_HEADER_BYTES {{
         return Err("truncated motion header");
     }}
@@ -528,7 +673,8 @@ pub fn decode_wire(bytes: &[u8]) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'sta
     if c.take(4)? != WIRE_MAGIC {{
         return Err("invalid motion magic");
     }}
-    if c.u8()? != WIRE_VERSION {{
+    let version = c.u8()?;
+    if version != WIRE_VERSION && version != TIMELINE_VERSION {{
         return Err("unsupported motion version");
     }}
     let enter_count = usize::from(c.u8()?);
@@ -536,6 +682,22 @@ pub fn decode_wire(bytes: &[u8]) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'sta
     if enter_count > MAX_ANIMS || exit_count > MAX_ANIMS {{
         return Err("too many animations");
     }}
+    let timeline = if version == TIMELINE_VERSION {{
+        let source = c.u32()?;
+        let consumer = c.u32()?;
+        let axis = c.u8()?;
+        if axis & !(AXIS_HORIZONTAL | AXIS_DRAG) != 0 {{
+            return Err("invalid timeline axis");
+        }}
+        let (horizontal, drag) = (axis & AXIS_HORIZONTAL != 0, axis & AXIS_DRAG != 0);
+        let percent_mask = c.u8()?;
+        let range = [c.f32()?, c.f32()?];
+        let count = usize::from(c.u16()?);
+        let scope = (0..count).map(|_| c.u32()).collect::<Result<Vec<_>, _>>()?;
+        let timeline = WireTimeline {{ source, consumer, horizontal, drag, percent_mask, range, scope }};
+        timeline.validate()?;
+        Some(timeline)
+    }} else {{ None }};
     let mut enter = Vec::with_capacity(enter_count);
     for _ in 0..enter_count {{
         enter.push(c.anim()?);
@@ -547,10 +709,16 @@ pub fn decode_wire(bytes: &[u8]) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'sta
     if c.1 != bytes.len() {{
         return Err("trailing bytes in motion wire");
     }}
-    Ok((enter, exit))
+    Ok(WireMotion {{ enter, exit, timeline }})
 }}
 
-pub fn decode_base64_wire(wire: &str) -> Result<(Vec<WireAnim>, Vec<WireAnim>), &'static str> {{
+/// Whether the row names a timeline, read from its header alone.
+pub fn names_timeline(wire: &str) -> bool {{
+    let header = wire.get(..8).and_then(|text| decode_base64(text).ok());
+    header.is_some_and(|bytes| bytes.get(4) == Some(&TIMELINE_VERSION))
+}}
+
+pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
     decode_wire(&decode_base64(wire)?)
 }}"#,
         ver = s.version,
@@ -563,16 +731,22 @@ pub fn decode_base64_wire(wire: &str) -> Result<(Vec<WireAnim>, Vec<WireAnim>), 
         press_opacity_absolute = s.press_opacity_absolute,
         press_has_scale = s.press_has_scale,
         press_has_bg = s.press_has_bg,
+        press_up_shift = s.press_up_shift,
         anim_has_enter = s.anim_has_enter,
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,
         entry_paused = s.entry_paused,
+        timeline_version = s.timeline_version,
+        axis_horizontal = s.axis_horizontal,
+        axis_drag = s.axis_drag,
+        max_linear_stops = s.max_linear_stops,
         entry_valid = entry_valid,
         prop_opacity = s.prop_opacity,
         prop_translate = s.prop_translate,
         prop_scale = s.prop_scale,
         prop_rotate = s.prop_rotate,
         prop_background = s.prop_background,
+        prop_scale_y = s.prop_scale_y,
         prop_valid = prop_valid,
     )
     .unwrap();
@@ -582,8 +756,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<(Vec<WireAnim>, Vec<WireAnim>), 
 fn generate_swift(s: &MotionSpec) -> String {
     let [m0, m1, m2, m3] = s.magic_bytes;
     let entry_valid = s.entry_infinite | s.entry_paused;
-    let prop_valid =
-        s.prop_opacity | s.prop_translate | s.prop_scale | s.prop_rotate | s.prop_background;
+    let prop_valid = s.prop_valid();
     let mut out = String::new();
     writeln!(
         out,
@@ -595,6 +768,7 @@ enum MotionPressFlag {{
   static let opacityAbsolute: UInt32 = {press_opacity_absolute}
   static let hasScale: UInt32 = {press_has_scale}
   static let hasBg: UInt32 = {press_has_bg}
+  static let upShift: UInt32 = {press_up_shift}
 }}
 
 enum MotionAnimFlag {{
@@ -609,6 +783,12 @@ enum MotionEasingSpec: Equatable {{
   case easeOut
   case easeInOut
   case cubicBezier(Float, Float, Float, Float)
+  case piecewiseLinear([MotionLinearStop])
+}}
+
+struct MotionLinearStop: Equatable {{
+  let input: Float
+  let output: Float
 }}
 
 struct MotionStopSpec: Equatable {{
@@ -616,7 +796,8 @@ struct MotionStopSpec: Equatable {{
   let easing: MotionEasingSpec?
   let opacity: Float?
   let translate: (Float, Float, Float, Float)?
-  let scale: Float?
+  /// Factors for the width and the height.
+  let scale: SIMD2<Float>?
   let rotate: Float?
   let background: (UInt32, UInt32)?
 
@@ -648,6 +829,14 @@ struct MotionAnimSpec: Equatable {{
   let stops: [MotionStopSpec]
 }}
 
+struct MotionTimeline {{
+  let source, consumer: UInt32
+  let horizontal, drag: Bool
+  let percentMask: UInt8
+  let start, end: Float
+  let scope: [UInt32]
+}}
+
 enum MotionWire {{
   static let magic: [UInt8] = [{m0}, {m1}, {m2}, {m3}]
   static let version: UInt8 = {ver}
@@ -658,12 +847,16 @@ enum MotionWire {{
   static let maxFillMode: UInt8 = {max_fill_mode}
   static let entryInfinite: UInt8 = {entry_infinite}
   static let entryPaused: UInt8 = {entry_paused}
+  static let timelineVersion: UInt8 = {timeline_version}
+  static let axisHorizontal: UInt8 = {axis_horizontal}
+  static let axisDrag: UInt8 = {axis_drag}
   static let entryValidMask: UInt8 = {entry_valid}
   static let propOpacity: UInt8 = {prop_opacity}
   static let propTranslate: UInt8 = {prop_translate}
   static let propScale: UInt8 = {prop_scale}
   static let propRotate: UInt8 = {prop_rotate}
   static let propBackground: UInt8 = {prop_background}
+  static let propScaleY: UInt8 = {prop_scale_y}
   static let propValidMask: UInt8 = {prop_valid}
 
   private struct Cursor {{
@@ -715,6 +908,19 @@ enum MotionWire {{
           x1 >= 0, x1 <= 1, x2 >= 0, x2 <= 1
         else {{ return nil }}
         return .cubicBezier(x1, y1, x2, y2)
+      case 6:
+        guard let count = u8(), count >= 2, count <= {max_linear_stops} else {{ return nil }}
+        var stops: [MotionLinearStop] = []
+        stops.reserveCapacity(Int(count))
+        var prev: Float = 0
+        for _ in 0..<Int(count) {{
+          guard let inp = f32(), let outp = f32(), inp.isFinite, outp.isFinite,
+            inp >= 0, inp <= 1, inp >= prev
+          else {{ return nil }}
+          prev = inp
+          stops.append(MotionLinearStop(input: inp, output: outp))
+        }}
+        return .piecewiseLinear(stops)
       default: return nil
       }}
     }}
@@ -728,9 +934,9 @@ enum MotionWire {{
         let direction = u8(), direction <= MotionWire.maxDirection,
         let fillMode = u8(), fillMode <= MotionWire.maxFillMode,
         let flags = u8(), (flags & ~MotionWire.entryValidMask) == 0,
-        let easing = easing(),
-        let stopCount = u8(), Int(stopCount) <= MotionWire.maxStops
+        let easing = easing()
       else {{ return nil }}
+      guard let stopCount = u8(), Int(stopCount) <= MotionWire.maxStops else {{ return nil }}
       var stops: [MotionStopSpec] = []
       stops.reserveCapacity(Int(stopCount))
       var prevOffset: Float = 0
@@ -751,7 +957,7 @@ enum MotionWire {{
         guard let mask = u8(), (mask & ~MotionWire.propValidMask) == 0 else {{ return nil }}
         var opacity: Float? = nil
         var translate: (Float, Float, Float, Float)? = nil
-        var scale: Float? = nil
+        var scale: SIMD2<Float>? = nil
         var rotate: Float? = nil
         var background: (UInt32, UInt32)? = nil
         if mask & MotionWire.propOpacity != 0 {{
@@ -765,8 +971,12 @@ enum MotionWire {{
           translate = (tx, ty, txp, typ)
         }}
         if mask & MotionWire.propScale != 0 {{
-          guard let v = f32(), v.isFinite else {{ return nil }}
-          scale = v
+          guard let x = f32(), let y = mask & MotionWire.propScaleY != 0 ? f32() : x,
+            x.isFinite, y.isFinite
+          else {{ return nil }}
+          scale = [x, y]
+        }} else if mask & MotionWire.propScaleY != 0 {{
+          return nil
         }}
         if mask & MotionWire.propRotate != 0 {{
           guard let v = f32(), v.isFinite else {{ return nil }}
@@ -803,19 +1013,35 @@ enum MotionWire {{
     }}
   }}
 
-  static func decode(_ wire: String) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec])? {{
+  static func decode(_ wire: String) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec], timeline: MotionTimeline?)? {{
     guard !wire.isEmpty, let data = Data(base64Encoded: wire) else {{ return nil }}
     return decodeBytes([UInt8](data))
   }}
 
-  static func decodeBytes(_ bytes: [UInt8]) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec])? {{
+  static func decodeBytes(_ bytes: [UInt8]) -> (enter: [MotionAnimSpec], exit: [MotionAnimSpec], timeline: MotionTimeline?)? {{
     guard bytes.count >= headerBytes else {{ return nil }}
     var cursor = Cursor(bytes: bytes)
     guard let m = cursor.take(4), Array(m) == magic,
-      let v = cursor.u8(), v == version,
+      let v = cursor.u8(), v == version || v == timelineVersion,
       let enterCount = cursor.u8(), Int(enterCount) <= maxAnims,
       let exitCount = cursor.u8(), Int(exitCount) <= maxAnims
     else {{ return nil }}
+    var timeline: MotionTimeline?
+    if v == timelineVersion {{
+      guard let source = cursor.u32(), let consumer = cursor.u32(),
+        let axis = cursor.u8(), (axis & ~(axisHorizontal | axisDrag)) == 0, let mask = cursor.u8(), mask <= 3,
+        let start = cursor.f32(), start.isFinite, let end = cursor.f32(), end.isFinite,
+        let count = cursor.u16(), source != 0 || consumer != 0 || count > 0
+      else {{ return nil }}
+      var scope: [UInt32] = []
+      for _ in 0..<count {{
+        guard let id = cursor.u32(), id != 0 || count == 1 else {{ return nil }}
+        scope.append(id)
+      }}
+      timeline = MotionTimeline(source: source, consumer: consumer,
+        horizontal: axis & axisHorizontal != 0, drag: axis & axisDrag != 0,
+        percentMask: mask, start: start, end: end, scope: scope)
+    }}
     var enter: [MotionAnimSpec] = []
     enter.reserveCapacity(Int(enterCount))
     for _ in 0..<Int(enterCount) {{
@@ -829,7 +1055,7 @@ enum MotionWire {{
       exit.append(a)
     }}
     guard cursor.pos == cursor.bytes.count else {{ return nil }}
-    return (enter, exit)
+    return (enter, exit, timeline)
   }}
 }}"#,
         ver = s.version,
@@ -842,16 +1068,22 @@ enum MotionWire {{
         press_opacity_absolute = s.press_opacity_absolute,
         press_has_scale = s.press_has_scale,
         press_has_bg = s.press_has_bg,
+        press_up_shift = s.press_up_shift,
         anim_has_enter = s.anim_has_enter,
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,
         entry_paused = s.entry_paused,
+        timeline_version = s.timeline_version,
+        axis_horizontal = s.axis_horizontal,
+        axis_drag = s.axis_drag,
+        max_linear_stops = s.max_linear_stops,
         entry_valid = entry_valid,
         prop_opacity = s.prop_opacity,
         prop_translate = s.prop_translate,
         prop_scale = s.prop_scale,
         prop_rotate = s.prop_rotate,
         prop_background = s.prop_background,
+        prop_scale_y = s.prop_scale_y,
         prop_valid = prop_valid,
     )
     .unwrap();

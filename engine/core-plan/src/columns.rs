@@ -27,6 +27,34 @@ pub struct ColumnLink {
     /// Write one node's column from a binding's value through the store given; `false`
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
+    /// What a name of a field's `decorationStyles` table paints.
+    #[cfg(exact_field_decorations)]
+    pub decoration: fn(&Plan, &str, &str) -> Option<[u32; 5]>,
+    #[cfg(exact_inline_atoms)]
+    pub atoms: crate::AtomLink,
+    /// An authored test leaves a style at its initial value while the core cannot read
+    /// the value that the app gives it.
+    #[cfg(not(exact_core_product))]
+    pub lenient: bool,
+    /// An authored test ignores what only a host shows or performs.
+    #[cfg(not(exact_core_product))]
+    pub authored: bool,
+}
+
+impl ColumnLink {
+    pub(crate) fn authored(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.authored;
+        #[cfg(exact_core_product)]
+        false
+    }
+
+    pub(crate) fn lenient(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.lenient;
+        #[cfg(exact_core_product)]
+        false
+    }
 }
 pub type Publish = fn(
     &'static Link,
@@ -41,8 +69,20 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         line: unset_line,
         ..link(exact_num::push_js)
     },
-    kind: if support::WAKE_ROWS
+    #[cfg(exact_field_decorations)]
+    decoration: |_, _, _| None,
+    #[cfg(exact_inline_atoms)]
+    atoms: crate::AtomLink::NONE,
+    #[cfg(not(exact_core_product))]
+    lenient: false,
+    #[cfg(not(exact_core_product))]
+    authored: false,
+    kind: if support::FIELD_PAINT
+        || support::INLINE_ATOMS
+        || support::VIDEO_POLICY
+        || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
+        || support::WRITING_SUGGESTIONS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
     {
         support::held_kind
@@ -54,6 +94,42 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     admit,
     publish,
 };
+
+// Validate before JSON encoding can turn a non-finite offset into null.
+// A bad record unsets just this column and leaves the editor's value intact.
+#[cfg(any(test, exact_field_decorations))]
+fn decoration_json(record: &exact_plan::Value) -> Option<String> {
+    use core::fmt::Write;
+    use exact_plan::{value::quote_json, Value};
+    use exact_schema::decorations::offset;
+    let Value::Record(fields) = record else {
+        return None;
+    };
+    let [text, Value::List(spans)] = fields.as_slice() else {
+        return None;
+    };
+    let mut json = String::from("[");
+    quote_json(text.as_str()?, &mut json);
+    json.push_str(",[");
+    for (i, span) in spans.iter().enumerate() {
+        let Value::Record(fields) = span else {
+            return None;
+        };
+        let [name, start, end] = fields.as_slice() else {
+            return None;
+        };
+        let start = offset(start.as_number()?)?;
+        let end = offset(end.as_number()?)?;
+        if i != 0 {
+            json.push(',');
+        }
+        json.push('[');
+        quote_json(name.as_str()?, &mut json);
+        write!(json, ",{start},{end}]").unwrap();
+    }
+    json.push_str("]]");
+    Some(json)
+}
 
 /// A binding's value as the operand a column's rule reads: a boolean, a number, a
 /// string, or a value that is none of them and so of no column's kind.
@@ -72,6 +148,19 @@ fn publish(
         Some(Value::Option(None)) => None,
         other => other,
     };
+    #[cfg(exact_field_decorations)]
+    if column == crate::vocab::PropId::Decorations as u16 {
+        let json = value.and_then(decoration_json);
+        let paint = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
+        return turn.set_column(store, id, column, kind, paint);
+    }
+    #[cfg(exact_inline_atoms)]
+    if column == crate::vocab::PropId::AtomFaces as u16 {
+        let json = value.and_then(crate::atoms::faces_json);
+        turn.set_atoms(id, true, json.as_deref())?;
+        let faces = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
+        return turn.set_column(store, id, column, kind, faces);
+    }
     let operand = value.map(|value| match value {
         Value::Bool(on) => Operand::Bool(*on),
         Value::Number(n) => Operand::Number(*n),
@@ -108,12 +197,42 @@ fn publish(
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
     }
+    if exact_core::style_ir::TEXT_LANGUAGE && column == crate::vocab::PropId::Lang as u16 {
+        use exact_core::style_ir::{Language, StyleOperand, StylePropId, StyleValue};
+        let language = value.and_then(Value::as_str).map(|tag| {
+            let language = exact_schema::Language::parse(tag).bytes();
+            StyleOperand::Value(StyleValue::Language(Language::new(language)))
+        });
+        turn.set_style_value(id, StylePropId::LANGUAGE, language)?;
+    }
+    // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
+    // Without the start edges, its place beside the button would limit its width.
+    if cfg!(any(
+        not(exact_core_product),
+        exact_text_popover,
+        exact_popovers,
+        target_os = "linux"
+    )) && column == crate::vocab::PropId::Popover as u16
+        && turn.is_text(id)
+    {
+        leave_flow(turn, id, value.is_some())?;
+    }
+    if exact_core::layout_seam::SIZING_TITLES
+        && column == crate::vocab::PropId::TextReservation as u16
+    {
+        let titles = value.and_then(Value::as_str).filter(|t| !t.is_empty());
+        turn.set_sizing_titles(id, titles)?;
+    }
     if column == crate::vocab::PropId::Markup as u16 {
         let markdown = ok
             && value
                 .and_then(Value::as_str)
                 .is_some_and(|s| s.eq_ignore_ascii_case("markdown"));
         turn.set_markdown(id, markdown)?;
+    }
+    #[cfg(exact_inline_atoms)]
+    if column == crate::vocab::PropId::Atoms as u16 {
+        turn.set_atoms(id, false, value.and_then(Value::as_str))?;
     }
     if column == crate::vocab::PropId::ViewBox as u16 {
         let size = if ok {
@@ -162,6 +281,25 @@ fn publish(
         turn.set_table_span(id, is_row, span)?;
     }
     Ok(ok)
+}
+
+/// The box takes no room among its siblings and keeps its own size.
+fn leave_flow(
+    turn: &mut exact_core::Turn<'_>,
+    id: exact_core::SlotId,
+    leaves: bool,
+) -> Result<(), exact_core::CoreFault> {
+    use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleValue as V};
+    const ABSOLUTE: V = V::Keyword(2);
+    for (property, edge) in [
+        (P::POSITION, ABSOLUTE),
+        (P::TOP, V::Length(0)),
+        (P::LEFT, V::Length(0)),
+    ] {
+        let edge = leaves.then_some(StyleOperand::Implied(edge));
+        turn.set_style_value(id, property, edge)?;
+    }
+    Ok(())
 }
 
 fn parse_view_box(text: &str) -> Option<(f32, f32)> {
@@ -262,12 +400,13 @@ pub fn carried_kind(prop: u16) -> Option<Kind> {
     (COLUMNS.kind)(prop)
 }
 
-/// A range publishes a form-control row even when all its bounds are implicit.
+/// A range or a stepper publishes a form-control row even when all its bounds are implicit.
 pub fn needs_columns(p: &Plan) -> bool {
     crate::lists::uses_window(p)
         || authored_columns(p)
         || (crate::sites::BUTTON_METRICS && crate::needs_button_metrics(p))
         || crate::range_inputs(p).next().is_some()
+        || crate::needs_stepper(p)
 }
 
 fn authored_columns(p: &Plan) -> bool {
@@ -281,6 +420,10 @@ fn authored_columns(p: &Plan) -> bool {
 #[inline(always)]
 pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
     match (b.kind, columns) {
+        #[cfg(not(exact_core_product))]
+        (BindingKind::Style, Some(c)) if c.authored && crate::visibility::declaration(b) => {
+            Some(crate::authored::VISIBILITY)
+        }
         (BindingKind::Prop, Some(c)) => (c.kind)(b.id).map(|kind| Lower::Column(b.id, kind)),
         _ => None,
     }
@@ -293,7 +436,9 @@ pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> 
         return Some(Lower::Metadata);
     }
     support::binding(b.kind, b.id).or_else(|| match b.kind {
-        BindingKind::Style => crate::terminal_style(&crate::binding_name(b)),
+        BindingKind::Style => {
+            column(b, columns).or_else(|| crate::terminal_style(&crate::binding_name(b)))
+        }
         BindingKind::Prop => column(b, columns),
     })
 }
@@ -327,6 +472,35 @@ pub const TAB_COLUMNS: ColumnLink = ColumnLink {
     admit: admit_tabbed,
     ..COLUMNS
 };
+
+impl ColumnLink {
+    /// This link for a host that shows a button with `-exact-menu="status"` outside each of its
+    /// windows.
+    pub const fn with_status_items(self) -> Self {
+        Self {
+            publish: publish_status,
+            ..self
+        }
+    }
+}
+
+fn publish_status(
+    store: &'static Link,
+    turn: &mut exact_core::Turn<'_>,
+    id: exact_core::SlotId,
+    column: u16,
+    kind: Kind,
+    value: Option<&exact_plan::Value>,
+) -> Result<bool, exact_core::CoreFault> {
+    if column == crate::vocab::PropId::MenuPlacement as u16 {
+        // The host still reads the size of the button's picture. The placement is a literal,
+        // so it never changes.
+        if value.and_then(exact_plan::Value::as_str).map(str::trim) == Some("status") {
+            leave_flow(turn, id, true)?;
+        }
+    }
+    publish(store, turn, id, column, kind, value)
+}
 
 /// As [`COLUMNS`] admits, with the panels admitted whose contents are the one arm the
 /// expansion makes of a literal role's; any other panel is refused, whatever the plan

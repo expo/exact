@@ -58,7 +58,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `{ ... }` component bodies were retired in Contract Slate v1 (LLP 1248): write `component Name:` with an indented body",
+                "braced `{ ... }` component bodies were retired in Contract Slate v1: write `component Name:` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -166,7 +166,7 @@ impl Parser<'_> {
                             format!(
                                 "a `members` block holds `state`, `derive`, `resource`, \
                                  `mutation`, `action`, `task` and `sequence`; write `{w}` in \
-                                 the component's own body (LLP 1091.002 D3)"
+                                 the component's own body"
                             ),
                         );
                     }
@@ -201,18 +201,13 @@ impl Parser<'_> {
                                             prop: name.clone(),
                                         },
                                     )?;
-                                    if p.eat_punct("=") {
-                                        let def = p.expr()?;
-                                        p.names
-                                            .vnext_mut()
-                                            .prop_defaults
-                                            .insert((comp_name.clone(), name.clone()), def);
-                                    }
-                                } else if p.at_punct("=") {
-                                    return p.err(
-                                        "syntax-expected-newline",
-                                        format!("an inject has no default: a component above `provide`s `{name}`"),
-                                    );
+                                }
+                                if p.eat_punct("=") {
+                                    let def = p.expr()?;
+                                    p.names
+                                        .vnext_mut()
+                                        .prop_defaults
+                                        .insert((comp_name.clone(), name.clone()), def);
                                 }
                                 p.item_end()?;
                                 Ok(Param {
@@ -241,7 +236,9 @@ impl Parser<'_> {
                                     continue;
                                 }
                                 c.unnamed_slot = true;
-                                if !self.at_punct(":") && !matches!(self.peek2(), TokenKind::Indent)
+                                if !self.at_punct(":")
+                                    && !self.at_punct("{")
+                                    && !matches!(self.peek2(), TokenKind::Indent)
                                 {
                                     self.newline()?;
                                     continue;
@@ -310,7 +307,7 @@ impl Parser<'_> {
                             if self.at_punct("{") {
                                 return self.err(
                                     "syntax-legacy-brace-block",
-                                    "braced `view { ... }` was retired in Contract Slate v1 (LLP 1248): write `view:` with an indented body",
+                                    "braced `view { ... }` was retired in Contract Slate v1: write `view:` with an indented body",
                                 );
                             }
                             self.eat_block_colon_newline()?;
@@ -361,8 +358,7 @@ impl Parser<'_> {
                             return self.err(
                                 "syntax-contract-block",
                                 "a component's `contract` section is not part of Contract: \
-                                 write the assertions as `test` blocks in `app.test.contract` \
-                                 (LLP 1017 P7)",
+                                 write the assertions as `test` blocks in `app.test.contract`",
                             )
                         }
                         "timer" | "interval" => {

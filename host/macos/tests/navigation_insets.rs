@@ -4,6 +4,18 @@ use exact_macos::{
 };
 use std::{path::Path, sync::LazyLock};
 
+#[cfg(target_os = "macos")]
+#[path = "scroll/sources.rs"]
+mod scroll_sources;
+
+#[cfg(target_os = "macos")]
+#[path = "links/dashes.rs"]
+mod dashes;
+
+#[cfg(target_os = "macos")]
+#[path = "links/loops.rs"]
+mod loops;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");
@@ -65,6 +77,20 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("zero"), true);
         assert!(selected.native_hints && selected.scroll_positions, "{axis}");
     }
+    let chart = r#"component App
+  view
+    scroll height=120 overflow-x="scroll" overflow-y="hidden" scroll-start="end"
+      view width=600
+"#;
+    for (start, wanted) in [("end", true), ("start", false)] {
+        let plan = contract::compile(&chart.replace("\"end\"", &format!("{start:?}"))).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("chart"), true);
+        assert_eq!(
+            (selected.native_hints, selected.scroll_positions),
+            (wanted, wanted),
+            "{start}"
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -82,6 +108,16 @@ fn vector_sources(full_text: bool) -> String {
             text
         } else {
             &text[text.find("func macViewAppearance").unwrap()..]
+        },
+        if full_text {
+            include_str!("../../../apple/swift/FittingWidth.swift")
+        } else {
+            ""
+        },
+        if full_text {
+            include_str!("../../../apple/fonts/FaceOptionsStub.swift")
+        } else {
+            ""
         },
         &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
         include_str!("../swift/IdentifiedView.swift"),
@@ -112,6 +148,8 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
+        "struct MacGlyphMark { var range: Range<Int>? { nil } }",
+        "func macMovesWindow(_ hit: NSView?) -> Bool? { nil }",
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
     ]
@@ -130,11 +168,22 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/Borders.swift"),
         include_str!("../swift/Controls.swift"),
         include_str!("../swift/Text.swift"),
+        include_str!("../../../apple/fonts/FaceOptionsStub.swift"),
+        include_str!("../../../apple/swift/FittingWidth.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
         include_str!("../swift/Vectors.swift"),
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
+        include_str!("PaintFixture.swift"),
+        include_str!("../../../apple/selection/ParagraphStorage.swift"),
+        include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
+        include_str!("../swift/TextMark.swift"),
+        include_str!("../../../apple/fonts/LineRoom.swift"),
+        include_str!("../../../apple/fonts/NormalBox.swift"),
+        include_str!("../swift/NormalLine.swift"),
+        include_str!("../swift/GrowingEditor.swift"),
+        include_str!("MixedLines.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
@@ -143,6 +192,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
 #[test]
 fn grouped_card_lines_follow_visible_rows_and_author_edges() {
     run_appkit(&[
+        include_str!("../../../apple/list-placement/GroupedTitle.swift"),
         include_str!("../swift/GroupedLines.swift"),
         include_str!("GroupedLines.swift"),
     ]);
@@ -166,32 +216,57 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         ..links.find("struct ScrollPositionWrites").unwrap()];
     let script = &links[links.find("func scriptAppScroll(").unwrap()
         ..links.find("func scriptAppScrollSettle(").unwrap()];
-    run_appkit(&[
+    let named = contract::compile(
+        r#"component App:
+  state last = ""
+  action seen(outcome: string):
+    last = outcome
+  action go:
+    scrollIntoView("row", then=seen)
+  view:
+    scroll height=120:
+      button last press=go id="row"
+"#,
+    )
+    .unwrap();
+    let named = select_for_plan(&named, &MacosAppConfig::defaults_for("named"), true);
+    let (_, named) = emit_links(&named);
+    let answers = [
+        "private func postShownInput(",
+        "func postAppNativeEventWithRequest(",
+    ]
+    .map(|name| {
+        named[named.find(name).unwrap()..]
+            .split_inclusive("\n}")
+            .next()
+            .unwrap()
+    });
+    let links = [
         script,
+        answers[0],
+        answers[1],
         &format!("enum Plain {{\n{stub}\n}}"),
-        include_str!("../swift/PageZoom.swift"),
-        include_str!("../swift/MacDeferredWrites.swift"),
-        include_str!("../swift/Borders.swift").split_once("func macPaintMatches").unwrap().0,
-        "enum MacBoxBorder { static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer } }",
         &scroll,
-        include_str!("../swift/GeometryClip.swift"),
-        include_str!("../swift/InspectorReader.swift"),
-        include_str!("../swift/IdentifiedView.swift"),
-        include_str!("../swift/ScrollReports.swift"),
-        "typealias ListPlacementRow = ExactSceneScrollPlacement",
-        include_str!("../../../apple/list-placement/AppliedPlacement.swift"),
-        include_str!("../swift/StripReader.swift"),
-        include_str!("../swift/DeferredDisplays.swift"),
-        include_str!("../../../apple/list-placement/SectionPinning.swift"),
-        include_str!("../swift/SectionHeaders.swift"),
-        include_str!("../swift/Reveal.swift"),
-        include_str!("../swift/MacRefresh.swift"),
+    ];
+    let tests = [
+        include_str!("../../../apple/scene/RevealResults.swift"),
+        include_str!("../swift/RevealFollowing.swift"),
         include_str!("Pull.swift"),
         include_str!("ScrollInsets.swift"),
+        include_str!("NestedWheels.swift"),
+        include_str!("LineWheel.swift"),
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),
+        include_str!("LeftwardScroll.swift"),
         include_str!("ListPlacementRows.swift"),
-    ]);
+        include_str!("RevealEnds.swift"),
+    ];
+    // `Pull.swift` drives the control that earlier systems get.
+    let system = "{ return MacSystemRefresh(scroll, generation) }";
+    let sources = scroll_sources::sources().join("\n");
+    assert_eq!(sources.matches(system).count(), 1);
+    let sources = sources.replace(system, "{}");
+    run_appkit(&[&links[..], &[&sources], &tests].concat());
 }
 
 #[cfg(target_os = "macos")]
@@ -199,11 +274,39 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
 fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     run_appkit(&[
         include_str!("../swift/WindowHit.swift"),
+        include_str!("../../../apple/motion/LocalTransfer.swift"),
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift"),
         include_str!("../swift/SpringLinks.swift"),
         include_str!("SpringLinkProbe.swift"),
     ]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn held_keys_keep_their_order_and_pass_a_silent_worker() {
+    run_appkit(&[
+        include_str!("../swift/WorkerShortcut.swift"),
+        include_str!("../swift/KeyRelease.swift"),
+        include_str!("KeyQueue.swift"),
+    ]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn layout_transitions_follow_the_scroll_clip() {
+    let (header, _) =
+        exact_apple_tool::build::scene_headers(false, false, true, false, false, false);
+    let source = [
+        include_str!("../../../apple/transform/TransitionTiming.swift"),
+        include_str!("../swift/LayoutViewport.swift"),
+        include_str!("../swift/Transform.swift"),
+        include_str!("../swift/Pose.swift"),
+        include_str!("../swift/Transitions.swift"),
+        include_str!("ClippedTransitions.swift"),
+    ]
+    .join("\n");
+    run_swift(&source, Some(header));
 }
 
 #[cfg(target_os = "macos")]
@@ -389,7 +492,17 @@ fn image_extension_links_data_only_for_inline_rasters() {
         .unwrap();
         let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
         assert_eq!(swift.contains("Data(base64Encoded:"), enabled);
+        assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { false }"));
     }
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    image "https://cards.example/cover.png" loading="only-if-cached"
+"#,
+    )
+    .unwrap();
+    let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
+    assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { kind == 3 }"));
 }
 
 #[test]
@@ -416,14 +529,17 @@ fn image_extension_links_only_for_authored_edges() {
 #[cfg(target_os = "macos")]
 #[test]
 fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
-    let mut source = exact_apple_tool::build::image_data_swift(true);
+    let mut source = exact_apple_tool::build::image_loader_swift(true, true);
     source.push_str(concat!(
         include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../swift/ActualSize.swift"),
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../swift/Borders.swift"),
+        include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
+        include_str!("../swift/ImageOriginal.swift"),
         include_str!("../swift/Images.swift"),
+        include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
         include_str!("ImageEdges.swift"),
         include_str!("images/AppImageFiles.swift"),
@@ -448,14 +564,14 @@ fn route_owner_retry_keeps_the_latest_sample_or_clear_for_the_live_generation() 
 #[cfg(target_os = "macos")]
 #[test]
 fn root_order_stops_at_mounted_views() {
-    let applier = include_str!("../swift/Applier.swift");
-    let start = applier
+    let placement = include_str!("../swift/Placement.swift");
+    let start = placement
         .find("  private func orderedDirectChildren")
         .unwrap();
-    let end = applier.find("  func refreshAllAppearances").unwrap();
+    let end = placement.rfind('}').unwrap();
     run_appkit(&[
         "import AppKit\nfinal class SessionView: NSView {\n  var views: [UInt32: NSView] = [:]",
-        &applier[start..end],
+        &placement[start..end],
         "}",
         include_str!("RootOrder.swift"),
     ]);
@@ -685,6 +801,8 @@ fn wire_samples() -> [String; 5] {
     let shadow_layers = vec![
         exact_scene::shadow::ShadowLayer {
             inset: false,
+            drop: false,
+            glyph: false,
             offset_x: 2.5,
             offset_y: -4.0,
             blur: 12.0,
@@ -694,6 +812,8 @@ fn wire_samples() -> [String; 5] {
         },
         exact_scene::shadow::ShadowLayer {
             inset: true,
+            drop: false,
+            glyph: false,
             offset_x: 0.0,
             offset_y: 1.0,
             blur: 3.0,
@@ -752,12 +872,8 @@ fn wire_samples() -> [String; 5] {
 #[test]
 fn take_wire_decoders_and_retire_pool_parity() {
     let [shadow_wire, shadow_trunc, shadow_bad_magic, exgl_wire, exgl_trunc] = wire_samples();
-    let applier = include_str!("../swift/Applier.swift");
-    let pool_start = applier.find("private struct MacRetirePool").unwrap();
-    let pool_end = applier[pool_start..]
-        .find("\nprotocol MacAccessibilityLeaf")
-        .unwrap();
-    let pool_src = &applier[pool_start..pool_start + pool_end];
+    let recycling = include_str!("../swift/ViewRecycling.swift");
+    let pool_src = &recycling[recycling.find("struct MacRetirePool").unwrap()..];
 
     let harness = format!(
         r#"
@@ -907,4 +1023,27 @@ component App
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("let readsAuxiliary = true"), area);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_drop_copies_regular_files_for_the_live_receiver() {
+    let copy = include_str!("../../../apple/scene/PickedFiles.swift").replace(
+        "try manager.copyItem(at: url, to: destination)",
+        "try copyForTest(url, destination)",
+    );
+    let imported = include_str!("../swift/ImportedFiles.swift").replace(
+        "try? FileManager.default.removeItem(at: directory)",
+        "removals.remove(directory)",
+    );
+    run_appkit(&[
+        include_str!("../../../apple/motion/LocalTransfer.swift"),
+        &imported,
+        include_str!("../swift/FinderDrop.swift"),
+        include_str!("../../../apple/motion/LocalDrop.swift"),
+        &copy,
+        include_str!("../swift/DropLinks.swift"),
+        include_str!("FileDrag.swift"),
+        include_str!("FinderDrop.swift"),
+    ]);
 }

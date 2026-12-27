@@ -2,7 +2,7 @@
 use crate::replay::Reached;
 use crate::walk::{Input, Walk};
 use crate::{Options, Seed};
-use exact_session_verify_api::{Claim, Counterexample, Evidence, Fact, Validation};
+use exact_session_verify_api::{Claim, Counterexample, Evidence, Fact, Validation, Walked};
 use std::path::Path;
 
 /// A declared route: its name, the URL that opens it from launch, and its number in the
@@ -64,7 +64,7 @@ pub fn termination(mut checked: contract::AppTermination, app: &Path, seed: Opti
         checked.entries[0].report.warnings.pop();
     }
     let mut by_kind = std::collections::BTreeMap::new();
-    let mut warnings = checked.refused;
+    let (mut warnings, mut limits) = (checked.refused, Vec::new());
     let mut total = contract::Termination::default();
     let mut coverage_lines = Vec::new();
     let app = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
@@ -93,16 +93,10 @@ pub fn termination(mut checked: contract::AppTermination, app: &Path, seed: Opti
             }
         }
         coverage_lines.push(format!("{owner}: {}", counts.join(", ")));
-        for diagnostic in report.warnings {
-            let file = diagnostic.file.as_deref().unwrap_or(Path::new(&entry.source));
-            let file = file.strip_prefix(&app).unwrap_or(file).display();
-            let span = diagnostic.span;
-            let mut at = format!("{file}");
-            if span.line != 0 {
-                at.push_str(&format!(":{span}"));
-            }
-            warnings.push(format!("{at}: {owner}: {}", diagnostic.message));
-        }
+        let causes = report.causes(&entry.source, &app);
+        warnings.extend(causes.into_iter().map(|cause| format!("{owner}: {cause}")));
+        let found = report.limits(&entry.source, &app);
+        limits.extend(found.into_iter().map(|limit| format!("{owner}: {limit}")));
     }
     let coverage =
         by_kind.into_iter().map(|(kind, n)| format!("{n} {kind}")).collect::<Vec<_>>().join(", ");
@@ -110,8 +104,10 @@ pub fn termination(mut checked: contract::AppTermination, app: &Path, seed: Opti
         "Entries checked by kind ({coverage}). Bodies visited / in plan:\n{}",
         coverage_lines.join("\n")
     );
-    if !warnings.is_empty() {
-        return Claim::unknown(
+    if !warnings.is_empty() || !limits.is_empty() {
+        let claim = if warnings.is_empty() { Claim::not_proven } else { Claim::unknown };
+        warnings.append(&mut limits);
+        return claim(
             Fact::Termination,
             warnings.join("\n"),
             format!("The runner refuses an evaluation that exceeds {meter} list steps. {coverage}"),
@@ -278,9 +274,15 @@ fn reachability(walk: &Walk, routes: &[Route], refute: &Refute) -> Claim {
     let landed = walk.states.iter().find(|s| s.path == [Input::Open(first.url.clone())]);
     let Some(state) = landed else {
         let refused = walk.refused.iter().find(|(u, _)| *u == first.url);
-        let why = refused.map_or("it reached no state".into(), |(_, why)| why.clone());
-        let obligation =
-            format!("a counterexample that replays (opening `{}` is refused: {why})", first.url);
+        let why = refused.map_or("it reached no state", |(_, why)| why);
+        let (url, Walked { cut, budget, .. }) = (&first.url, &walk.walked);
+        let obligation = if refused.is_none() && *cut > 0 {
+            format!(
+                "a higher `--states` limit: this walk reached its limit of {budget} before `{url}`"
+            )
+        } else {
+            format!("a counterexample that replays (opening `{url}` is refused: {why})")
+        };
         return Claim::unknown(Fact::Reachability, obligation, detail);
     };
     // The route is read from the state's scene: one the walk cannot read names none.

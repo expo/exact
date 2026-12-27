@@ -312,7 +312,12 @@ impl Scope {
     }
 
     pub(crate) fn at_use(plan: &Plan, caller: &exact_plan::ComponentUsesRow) -> Self {
-        let arms = plan.lexical_arms(plan.caller_arm(caller));
+        Self::in_body(plan, plan.caller_arm(caller))
+    }
+
+    /// The scope of an arm that can lie in the body of a component.
+    pub(crate) fn in_body(plan: &Plan, arm: Option<ArmsId>) -> Self {
+        let arms = plan.lexical_arms(arm);
         let mut scope = Self::default();
         if let Some(&(arm, id)) = arms.last() {
             if let Some((i, d)) =
@@ -369,6 +374,12 @@ impl Scope {
     pub(crate) fn row_item(&self, plan: &Plan, depth: u64) -> Option<String> {
         self.record_outer_item_read(plan, depth);
         self.item(depth, self.uses_route_frames(plan))
+    }
+    /// The items of every row around this code, from the innermost.
+    pub(crate) fn row_items(&self, plan: &Plan) -> Vec<String> {
+        (0..self.visible_frames().len() as u64)
+            .filter_map(|depth| self.row_item(plan, depth))
+            .collect()
     }
     pub(crate) fn item(&self, depth: u64, joined: bool) -> Option<String> {
         if joined && !self.fixed_fields {

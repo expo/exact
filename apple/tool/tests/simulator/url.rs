@@ -501,7 +501,7 @@ const uint32_t *exact_snapshot_all(const void *s, size_t *n) { (void)s; *n = 0; 
 int64_t exact_snapshot_place(const void *s, uint32_t id) { (void)s; (void)id; return -1; }
 const uint32_t *exact_snapshot_children(const void *s, uint32_t id, size_t *n) { (void)s; (void)id; *n = 0; return NULL; }
 const void *exact_snapshot_row(const void *s, uint32_t t, uint64_t k) { (void)s; (void)t; (void)k; return NULL; }
-void exact_carrier_poll(void *s, void *ctx, void (*start)(void *, void *), void (*abort_fn)(void *, uint64_t)) {
+void exact_carrier_poll(void *s, void *ctx, void (*start)(void *, void *, uint32_t), void (*abort_fn)(void *, uint64_t)) {
     (void)s; (void)ctx; (void)start; (void)abort_fn;
     if (g_session_freed) g_poll_after_free++;
 }
@@ -562,7 +562,6 @@ extension SessionView {
     func styleText(_ label: UILabel, _ id: UInt32) {}
     func controlFace(_ id: UInt32) {}
     func style(_ id: UInt32) {}
-    func refreshAppearance() {}
     func mountOrder(_ roots: [UInt32]) -> [UInt32] { snapshot?.subtree(roots) ?? [] }
     func headingFont(_ id: UInt32) -> UIFont? { nil }
     func rootAccessibility(_ content: () -> [Any]) -> [Any] { content() }
@@ -585,12 +584,6 @@ extension SessionView {
         if worldPending { delivered += 1; worldPending = false }
     }
     func apply(_ revision: Revision) throws -> [UInt32] { [] }
-}
-final class OpenPresentation {
-    enum End { case presented, refused(String) }
-    private(set) var end: End?
-    var attempts = 0
-    func finish(_ result: End) { if end == nil { end = result } }
 }
 final class HostWitness { func delivered() {} }
 

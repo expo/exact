@@ -38,12 +38,8 @@ fn published(state: &str, actions: &str, view: &str) -> (String, Vec<String>) {
         format!("component App\n{state}{actions}  view\n    column\n{view}"),
     )
     .unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result =
+        crate::build_unmeasured(&crate::tests::options(dir.path(), &dir.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let needs = result.result["control_needs"]["index.html"]["union"]
         .as_array()
@@ -88,7 +84,17 @@ fn seeded_login_form_needs_both_roles_and_a_password_submit() {
         &fields.replace("input type", "column\n        input type"),
         true,
     );
+    let between = |field: &str| {
+        fields.replace(
+            "input type",
+            &format!("input {field} aria-label=\"Other\"\n      input type"),
+        )
+    };
+    check(&between(r#"autocomplete="organization""#), true);
     for unrelated in [
+        between(r#"type="password" autocomplete="new-password""#),
+        between(r#"autocomplete="section-other username""#),
+        fields.replace("type=\"password\"", "type=\"text\""),
         fields.replace("username", "off"),
         fields.replace("current-password", "new-password"),
         fields.replace("username", "section-other username"),
@@ -133,12 +139,7 @@ component App:
     )
     .unwrap();
     let out = app.join("site");
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(app, &out));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = |path: &str| std::fs::read_to_string(out.join(path)).unwrap();
     assert!(html("login/index.html").contains(" form=\""));
@@ -327,8 +328,7 @@ const REFERENCE: &Gated = &[
             &["controlDrop(node);"],
             &["controlDrop(child);"],
             &["function controlDrop("],
-            &["if(n._retired)return 'Dropped';"],
-            &["if(!n.isConnected||!r.contains(n))return 'Dropped';"],
+            &["if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';"],
             &[
                 "if(r.contains(n))controlRepair(n);",
                 "if(r.contains(n)&&!(n._offer&&!run))controlRepair(n);",
@@ -419,7 +419,7 @@ const ADMITTED: &[Site] = &[
     (REMOVABLE, "controlDrop(child);", |_| true),
     (REMOVABLE, "function controlDrop(", |_| true),
     (REMOVABLE, "if(n._retired||!r.isConnected||!r.contains(n))return 'Dropped';", line),
-    (REMOVABLE, "if(n._retired)return 'Dropped';if(!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
+    (REMOVABLE, "if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
     (REMOVABLE, "finally{if(!n._retired)controlRepair(n);}", line),
     (REMOVABLE, "if(r.contains(n))controlRepair(n);", |r| r.carrier == Multi),
     (REMOVABLE, "n._hold=false;if(!n._retired)controlRepair(n);}", line),
@@ -511,12 +511,7 @@ fn fixture(name: &str) -> (String, exact_plan::Plan) {
         .join("../apps/web-fixture")
         .join(name);
     let dir = tempfile::tempdir().unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(&app, &dir.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
@@ -578,6 +573,8 @@ fn admitted_writer(plan: &Plan, hooks: &Hooks, render: Render) -> String {
         cold,
         &Default::default(),
         &[],
+        "",
+        "",
         true,
         false,
         false,
@@ -783,6 +780,8 @@ fn recorder_samples_the_kinds_of_field_its_plan_has() {
         cold,
         &Default::default(),
         &[],
+        "",
+        "",
         true,
         false,
         false,
@@ -1102,12 +1101,7 @@ fn every_page_without_retirement_holds_its_controls_unconditionally() {
         if !crate::projection::nodes::controlled(&plan) {
             continue;
         }
-        let options = crate::Build {
-            app: app.clone(),
-            out: out.path().join("site"),
-            development: false,
-            fragment: None,
-        };
+        let options = crate::tests::options(app, &out.path().join("site"));
         let Ok(site) = crate::prepare_checked(&options, &mut census, Some(&checked)) else {
             continue;
         };
@@ -1196,12 +1190,7 @@ component App:
     )
     .unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: out.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(&app, &out.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.path().join("site/index.html")).unwrap();
     assert!(!html.contains("node.selectionEnd"), "a range has no caret");
@@ -1251,26 +1240,83 @@ fn a_lowered_input_hands_over_the_value_of_its_control() {
 }
 
 fn keeps_focus(source: &str, development: bool) -> bool {
+    keeps_focus_in(None, source, development)
+}
+
+fn keeps_focus_in(fragment: Option<&str>, source: &str, development: bool) -> bool {
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     request.development = development;
+    request.fragment = fragment.map(str::to_owned);
     let result = crate::build(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    std::fs::read_to_string(request.out.join("index.html"))
-        .unwrap()
-        .contains(crate::control_emission::FOCUSED_PLACEMENT)
+    let mut placement = crate::control_emission::FOCUSED_PLACEMENT.to_owned();
+    if fragment.is_some() {
+        placement = placement.replace("document.activeElement", "focusHere()");
+    }
+    // The walk of a page that can drop the field steps over what leaves (`leaving.rs`).
+    let holds = placement
+        .replace(
+            "cursor=node.nextElementSibling",
+            "cursor=stay(node.nextElementSibling)",
+        )
+        .replace(
+            "cursor?.nextElementSibling",
+            "stay(cursor?.nextElementSibling)",
+        );
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    html.contains(&placement) || html.contains(&holds)
 }
 
 #[test]
 fn only_a_changing_list_pays_to_keep_focus_in_place() {
-    let publish = |rows: &str| {
+    let publish_in = |fragment, view: &str| {
         let source = format!(
-            "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n      input keydown=press aria-label=\"Name\"\n      for row in {rows} key=row:\n        text `${{row}}`\n      text `${{n}}`\n      text `${{rows.length}}`\n"
+            "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n{view}      text `${{n}}`\n      text `${{rows.length}}`\n"
         );
-        keeps_focus(&source, true)
+        [false, true].map(|development| keeps_focus_in(fragment, &source, development))
     };
-    assert!(publish("rows"));
-    assert!(!publish("[\"a\", \"b\"]"));
-    assert!(!publish("range(3)"));
+    let publish = |view: &str| publish_in(None, view);
+    let input = "input keydown=press aria-label=\"Name\"";
+    let list = |rows: &str| format!("      for row in {rows} key=row:\n        text `${{row}}`\n");
+    let after = |rows: &str| publish(&format!("{}      {input}\n", list(rows)));
+    assert_eq!(after("rows"), [true; 2]);
+    assert_eq!(after("[\"a\", \"b\"]"), [false; 2]);
+    assert_eq!(after("range(3)"), [false; 2]);
+    // No row is drawn before the field, beside it or beside the column around it.
+    let rows = list("rows");
+    assert_eq!(publish(&format!("      {input}\n{rows}")), [false; 2]);
+    let nested = format!("      column:\n        {input}\n");
+    assert_eq!(publish(&format!("{nested}{rows}")), [false; 2]);
+    // The style sheet of a fragment stands before the root.
+    let fragment = publish_in(Some("part"), &format!("{nested}{rows}"));
+    assert_eq!(fragment, [true; 2]);
+    assert_eq!(publish(&format!("{rows}{nested}")), [true; 2]);
+    let row = |element: &str| {
+        publish(&format!(
+            "      for row in rows key=row:\n        {element}\n"
+        ))
+    };
+    assert_eq!(row(input), [true; 2]);
+    // The page gives a box that takes presses a tab stop if its role is a control's.
+    for (role, stops) in [
+        ("\"button\"", true),
+        ("(n > 0 ? \"button\" : \"row\")", true),
+        ("\"row\"", false),
+    ] {
+        let pressed = format!("box role={role} press=press(\"c\"):\n          text \"Add\"");
+        assert_eq!(row(&pressed), [stops; 2], "{role}");
+    }
+    // The button before the rows changes them and keeps its own place.
+    for (text, holds) in [("[Help](https://example.org)", true), ("Help", false)] {
+        let markup = if holds { " markup=\"markdown\"" } else { "" };
+        let page = format!(
+            "      button \"Add\" press=press(\"c\")\n      for row in rows key=row:\n        text \"{text}\"{markup}\n"
+        );
+        assert_eq!(publish(&page), [holds; 2], "{text}");
+    }
+    // The first update puts a place holder for the head before the field.
+    let head = format!("      head title=`${{n}}`\n      {input}\n{rows}");
+    assert_eq!(publish(&head), [true; 2]);
 }
 
 #[test]
@@ -1308,8 +1354,10 @@ fn focus_placement_skips_display_only_pages() {
             "column tabindex=0",
             "column overflow-y=\"auto\"",
             "scroll",
+            "scroll scroll-restoration=\"manual\"",
             "button \"Keep\"",
             "link href=\"https://example.org/\":\n        text \"Home\"",
+            "text \"[Home](https://example.org/)\" markup=\"markdown\"",
         ] {
             let page = source.replace(
                 "      column:\n        text \"Content\" testId=\"content\"",
@@ -1318,4 +1366,111 @@ fn focus_placement_skips_display_only_pages() {
             assert!(keeps_focus(&page, dev), "{target}");
         }
     }
+}
+
+#[test]
+fn a_page_that_only_its_address_changes_keeps_focus_where_something_takes_it() {
+    let source = r#"routes nav:
+  tab home "/"
+
+component App:
+  derive order = fragment(top(nav)) == "turned" ? ["b", "a"] : ["a", "b"]
+  view:
+    column:
+      for name in order key=name:
+        column:
+          text name
+"#;
+    assert!(!keeps_focus(source, false));
+    let row = "        column:";
+    let target = source.replace(row, "        column tabindex=0:");
+    assert!(keeps_focus(&target, false));
+}
+
+#[test]
+fn only_a_page_that_can_hold_a_dialog_in_an_inert_part_looks_for_the_dialog() {
+    let page = |view: &str| {
+        let source = format!("component App:\n  state locked = true\n  view:\n    column:\n{view}");
+        Inert::for_plan(&Plan::new(&contract::compile(&source).unwrap()))
+    };
+    let dialog = "dialog aria-label=\"Panel\":\n";
+    let text = "text \"Hi\"\n";
+    let inside = page(&format!(
+        "      column inert=locked:\n        column:\n          {dialog}            {text}"
+    ));
+    assert_eq!(inside, Inert::Modal(None));
+    let beside = format!("      column inert=locked:\n        {text}      {dialog}        {text}");
+    let own = format!("      dialog inert=locked aria-label=\"Panel\":\n        {text}");
+    let open = format!("      {dialog}        {text}");
+    for view in [beside, own, open] {
+        assert_eq!(page(&view), Inert::Ancestors, "{view}");
+    }
+}
+
+#[test]
+fn a_component_does_not_move_a_dialog_into_an_inert_part_unless_it_holds_its_children() {
+    let page = |view: &str| {
+        let source = format!(
+            r#"component App:
+  state locked = true
+  view:
+    column:
+      Card():
+        text "First"
+      Card():
+        text "Second"
+{view}
+component Panel:
+  view:
+    column:
+      dialog aria-label="Panel":
+        text "Hi"
+
+component Card:
+  slot
+  view:
+    column:
+      text "Card"
+      children
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(!plan.component_defs.is_empty(), "{view}");
+        Inert::for_plan(&Plan::new(&plan))
+    };
+    let locked = "      column inert=locked:\n        text \"Locked\"\n";
+    let twice = "      Panel()\n      Panel()\n";
+    assert_eq!(page(&format!("{locked}{twice}")), Inert::Ancestors);
+    for inside in [
+        format!("{locked}        Panel()\n{twice}"),
+        format!("{locked}        if locked:\n          Panel()\n"),
+        format!("{locked}      Card():\n        Panel()\n"),
+    ] {
+        assert_eq!(page(&inside), Inert::Modal(None), "{inside}");
+    }
+}
+
+#[test]
+fn a_media_event_leaves_a_checkbox_open_in_a_dialog_that_escapes_an_inert_part() {
+    let log = |inert| {
+        let cold = ColdControls {
+            choice_reader: true,
+            checked_reader: true,
+            media: true,
+            media_log: true,
+            inert,
+            ..Default::default()
+        };
+        let script = cold.activation();
+        let (_, rest) = script.split_once("if(e===0)p.open=!").unwrap();
+        rest.split_once(';').unwrap().0.to_owned()
+    };
+    assert_eq!(
+        log(Inert::Ancestors),
+        "n.matches(':disabled,[inert],[inert] *')"
+    );
+    assert_eq!(
+        log(Inert::Modal(None)),
+        "(n.matches(':disabled')||n.closest('[inert],dialog:modal')?.matches('[inert]'))"
+    );
 }

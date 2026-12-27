@@ -19,11 +19,25 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
 BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
+UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
+SERVICES = "root/META-INF/services/"
+MODULE = r"lib/arm64-v8a/(libexact_module_[a-z0-9_]+)\.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
+APP_GROUPS = "com.apple.security.application-groups"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
+MAIL_CLIENT = "com.apple.developer.mail-client"
+HEALTH = "com.apple.developer.healthkit"
+HEALTH_BACKGROUND = HEALTH + ".background-delivery"
+ICLOUD_CONTAINERS = "com.apple.developer.icloud-container-identifiers"
+ICLOUD_ENVIRONMENT = "com.apple.developer.icloud-container-environment"
+ICLOUD_SERVICES = "com.apple.developer.icloud-services"
+ICLOUD_UBIQUITY = "com.apple.developer.ubiquity-container-identifiers"
+ICLOUD = (ICLOUD_SERVICES, ICLOUD_CONTAINERS, ICLOUD_ENVIRONMENT, ICLOUD_UBIQUITY)
 KEYCHAIN = "keychain-access-groups"
+APP_PREFIX = "$(AppIdentifierPrefix)"
+IOS_IDENTIFIER = r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 EXPRESSION_RECORD = "linked-expressions.json"
 
 
@@ -62,19 +76,21 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
+def exclude_source(root, path):
+    return path.name in (".git", ".exact", ".DS_Store") or (
+        path == root / ".exact3/feedback" and not path.is_symlink() and path.is_dir())
+
+
 def inventory(root, source=False):
     check(root.is_dir() and not root.is_symlink(), "expected a directory without links")
     result = {}
-    feedback = root / ".exact3/feedback"
 
     def walk(folder):
         for path in sorted(folder.iterdir()):
-            if source and path.name in (".git", ".exact", ".DS_Store"):
+            if source and exclude_source(root, path):
                 continue
             check(not path.is_symlink(), f"links are not allowed in inputs ({path.name})")
             if path.is_dir():
-                if source and path == feedback:
-                    continue
                 walk(path)
             else:
                 check(path.is_file(), "expected regular files")
@@ -105,7 +121,7 @@ def manifest_identity(config, platform):
     host = config.get("host", {})
     check(isinstance(host, dict), "expected host settings in app.json")
     for target, key, pattern in (
-        ("ios", "bundleId", r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"),
+        ("ios", "bundleId", IOS_IDENTIFIER),
         ("android", "applicationId", r"[A-Za-z]\w*(?:\.[A-Za-z]\w*)+"),
     ):
         settings = host.get(target, {})
@@ -131,6 +147,20 @@ def android_world(app):
     stem = package.removeprefix("exact-game-")
     check(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_-]*", package) and stem, "invalid Android world package")
     return stem
+
+
+def android_surfaces(app):
+    config = json.loads((app / "app.json").read_bytes())
+    surfaces = config.get("surfaces", {})
+    check(isinstance(surfaces, dict), "Set surfaces in app.json to an object of canvas names and Rust types.")
+    check(not (surfaces and config.get("worlds")),
+          "Android draws worlds or surfaces. Keep one of them in app.json.")
+    return bool(surfaces)
+
+
+def draws(meta):
+    """Whether the app has the library that draws a world or its own surfaces."""
+    return bool(meta.get("world") or meta.get("surfaces"))
 
 
 def version_check(version, build):
@@ -205,7 +235,7 @@ def publish(out):
             raise
 
 
-def elf(data, symbols):
+def elf_sections(data):
     check(data[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<HH", data, 16) == (3, 183),
           "expected an arm64 ELF shared library")
     ph, sh = struct.unpack_from("<QQ", data, 32)
@@ -220,25 +250,97 @@ def elf(data, symbols):
     content = {table[name:].split(b"\0", 1)[0]: data[pos:pos + size]
                for name, kind, pos, size in sections if kind != 8}
     note = content.get(b".note.gnu.build-id", b"")
-    check(note[:16] == struct.pack("<III4s", 4, 20, 3, b"GNU\0") and len(note) == 36
-          and content.get(b".text"), "missing native code or ELF build ID")
+    check(note[:16] == struct.pack("<III4s", 4, 20, 3, b"GNU\0") and len(note) == 36,
+          "missing native code or ELF build ID")
+    return note[16:].hex(), content
+
+
+def elf(data, symbols):
+    identity, content = elf_sections(data)
+    check(content.get(b".text"), "missing native code or ELF build ID")
     if symbols:
         check(content.get(b".symtab") and content.get(b".debug_line"), "native symbols missing")
-    return note[16:].hex(), digest(content[b".text"])
+    return identity, digest(content[b".text"])
 
 
-def android_libraries(world):
-    return {"native": LIB, "surface": SURFACE} if world else {"native": LIB}
+def check_debug_metadata(source, metadata):
+    # --only-keep-debug turns code into NOBITS and may renumber the symbol
+    # table. Keep checking the full ELF's code digest separately, and compare
+    # its build ID and actual DWARF payload with the debug-only image.
+    source_id, original = elf_sections(source)
+    debug_id, extracted = elf_sections(metadata)
+
+    def dwarf(sections):
+        return {name: data for name, data in sections.items()
+                if name.startswith((b".debug_", b".zdebug_"))}
+
+    def functions(sections):
+        strings = sections[b".strtab"]
+        result = []
+        for name, info, other, _index, value, size in struct.iter_unpack("<IBBHQQ", sections[b".symtab"]):
+            if (info & 15) not in (2, 10):
+                continue
+            end = strings.find(b"\0", name)
+            check(end >= name, "native debug metadata has an invalid function name")
+            result.append((strings[name:end], info, other, value, size))
+        return sorted(result)
+
+    check(source_id == debug_id and extracted.get(b".symtab")
+          and extracted.get(b".debug_line") and not extracted.get(b".text")
+          and dwarf(original) == dwarf(extracted)
+          and functions(original) == functions(extracted), "native debug metadata mismatch")
+
+
+def android_libraries(drawn, updates, names=()):
+    """Each module in Rust has a library of its own, which `names` can hold."""
+    optional = [("surface", SURFACE, drawn), ("updates", UPDATES, updates)]
+    modules = [re.fullmatch(MODULE, name) for name in sorted(names)]
+    return ({"native": LIB} | {key: lib for key, lib, used in optional if used}
+            | {module[1]: module[0] for module in modules if module})
+
+
+def product_libraries(meta):
+    names = [f"lib/arm64-v8a/{key}.so" for key in meta]
+    return android_libraries(draws(meta), "updates" in meta, names)
 
 
 def symbol_path(lib):
     return "symbols/" + lib.removeprefix("lib/")
 
 
-def android_input(root, world):
+def debug_path(lib):
+    return "debug/" + lib.removeprefix("lib/") + ".dbg"
+
+
+def android_debug_files(root, libraries, files):
+    paths = {debug_path(lib) for lib in libraries.values()}
+    present = paths & files
+    if not present:
+        # Previously approved worker inputs contain only the full ELF sidecars.
+        return {}
+    check(present == paths, "missing native debug metadata")
+    result = {}
+    for lib in libraries.values():
+        debug = debug_path(lib)
+        check_debug_metadata((root / symbol_path(lib)).read_bytes(), (root / debug).read_bytes())
+        result["com.android.tools.build.debugsymbols/" + lib.removeprefix("lib/") + ".dbg"] = debug
+    return result
+
+
+def archive_libraries(base, names):
+    """The digest of each native library and asset that comes from an Android archive."""
+    if "assets/ExactKeep.json" not in names:
+        return {}
+    with ZipFile(base) as z:
+        receipt = json.loads(z.read("assets/ExactKeep.json"))
+    return {name if name.startswith("assets/") else "lib/arm64-v8a/" + name: sha
+            for name, sha in dict(*receipt[3:]).items()}
+
+
+def android_input(root, world, drawn):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(world)
+    libraries = android_libraries(drawn, "assets/delivery.json" in names, names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -248,18 +350,26 @@ def android_input(root, world):
     # The compiler omits the launch manifest for plans without launch requests.
     if "assets/launch.exls" in names:
         required.add("assets/launch.exls")
+    if "updates" in libraries:
+        required.update({"assets/delivery.json", "assets/delivery-assets.json"})
+    if "assets/ExactKeep.json" in names or any(n.startswith(SERVICES) for n in names):
+        required.add("assets/ExactModules.json")
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
-    for name in names - required:
+    archives = archive_libraries(base, names)
+    for name in names - required - archives.keys():
         if name.startswith("assets/"):
             check(name != "assets/world.name" and not name.endswith((".shaders", ".assets")),
                   f"unexpected world file {name}")
         else:
-            check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name),
+            check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name)
+                  or re.fullmatch(SERVICES + r"[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*", name),
                   f"unexpected base module entry {name}")
     check("assets/exact-origin.txt" not in names, "origin override in bundle")
     with ZipFile(base) as z:
         check(all(z.getinfo(n).file_size for n in required), "empty base module entry")
+        for name, sha in archives.items():
+            check(name in names and digest(z.read(name)) == sha, f"{name} is not the file of the selected Android library")
         if world:
             check(z.read("assets/world.name") == world.encode(), "wrong Android world name")
         result = {"plan": digest(z.read("assets/app.plan"))}
@@ -271,10 +381,50 @@ def android_input(root, world):
         return result
 
 
+def takes_updates(app):
+    """An app has one delivery.json, which can be for its iOS build."""
+    path = app / "delivery.json"
+    return path.is_file() and json.loads(path.read_bytes()).get("target") == "android-arm64"
+
+
+def check_updates(base, own):
+    """The bundle holds the app's own delivery.json, and names the files of the plan it carries."""
+    with ZipFile(base) as z:
+        packaged = json.loads(z.read("assets/delivery.json"))
+        embedded = json.loads(z.read("assets/delivery-assets.json"))
+        names = [n for n in ("app.plan", "app.ibc", "vectors.bin") if "assets/" + n in z.namelist()]
+        files = {n: z.read("assets/" + n) for n in names}
+    digests = {n: {"sha256": list(hashlib.sha256(d).digest()), "bytes": len(d)} for n, d in files.items()}
+    check(embedded == digests, "delivery-assets.json does not name the bundle's plan files")
+    # The build writes these two. It also writes the defaults of the fields that the app leaves out.
+    linked, built = "linked_capabilities", "embedded_bundle_id"
+    plan = {"host.android.v1.plan:" + ("" if n == "app.plan" else n + "#") + digest(d) for n, d in files.items()}
+    check({"host.android.v1", *plan, *own.get(linked, [])} <= set(packaged.get(linked, [])),
+          "the bundle's delivery.json does not list the app's host features and plan files")
+    check(re.fullmatch("[0-9a-f]{64}", str(packaged.get(built))), "the bundle's delivery.json does not name its build")
+    check(str(packaged.get("origin")).startswith("https://"), "the bundle takes updates without https")
+    defaults = {"grants": [], "targets_seq_floor": 0, "time_floor": 0}
+
+    def field(source, key):
+        value = source.get(key, defaults.get(key))
+        return sorted(value) if isinstance(value, list) else value
+
+    for key in sorted((own.keys() | packaged.keys()) - {linked, built}):
+        check(field(own, key) == field(packaged, key), f"{key} in the bundle's delivery.json is not the app's")
+
+
+def android_minimum(value, world):
+    lowest = 30 if world else 29
+    check(type(value) is int and lowest <= value <= 36,
+          f"Set host.android.minSdkVersion to an integer from {lowest} to 36.")
+    return value
+
+
 def android_manifest(xml, meta):
     manifest = XML.fromstring(xml)
     app = manifest.find("application")
-    minimum = 33 if meta.get("world") else meta.get("minSdkVersion", 29)
+    drawn = draws(meta)
+    minimum = android_minimum(meta.get("minSdkVersion", 33 if drawn else 29), drawn)
     sdks = manifest.findall("uses-sdk")
     check(len(sdks) == 1 and sdks[0].get(ANDROID + "minSdkVersion") == str(minimum)
           and sdks[0].get(ANDROID + "targetSdkVersion") == "36",
@@ -287,24 +437,32 @@ def android_manifest(xml, meta):
               for k in ("debuggable", "testOnly", "usesCleartextTraffic")) and
           (meta["rehearsal"] or app.get(ANDROID + "icon")),
           "unexpected release manifest")
-    if meta.get("world"):
+    if drawn:
         check(any(
             feature.get(ANDROID + "name") == "android.hardware.vulkan.version"
             and feature.get(ANDROID + "required") == "true"
             and int(feature.get(ANDROID + "version", "0"), 0) == 0x401000
             for feature in manifest.findall("uses-feature")),
-            "Require Vulkan 1.1 for the world renderer.")
+            "Require Vulkan 1.1 for the renderer.")
+    if "updates" in meta:
+        check(app.get(ANDROID + "name") == "exact.android.ExactDeliveryApplication",
+              "Rebuild the Play base module. Its manifest does not start the update client.")
 
 
 def android_product(root, meta):
     files = set(meta["files"])
-    world = meta.get("world")
-    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world).values())}
+    libraries = product_libraries(meta)
+    required = {"base.zip", *map(symbol_path, libraries.values())}
     check(required <= files, "expected base.zip and arm64 symbols")
-    reject_extra_files(files - required - {"symbols/mapping.txt"})
+    debug = android_debug_files(root, libraries, files)
+    reject_extra_files(files - required - set(debug.values()) - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
-    measured = android_input(root, world)
-    check(all(meta[key] == value for key, value in measured.items()), "worker plan or native mismatch")
+    measured = android_input(root, meta.get("world"), draws(meta))
+    claimed = {key: meta[key] for key in {"plan", "surface", "updates", *libraries} if key in meta}
+    check(claimed == measured, "worker plan or native mismatch")
+    if "updates" in meta:
+        check_updates(root / "base.zip", meta["delivery"])
+    return debug
 
 
 # A certificate listing cannot establish that the effective key password works.
@@ -352,8 +510,20 @@ def android_signer():
     return store, alias, pin
 
 
+def android_payload(base, signed):
+    members(signed)
+    with ZipFile(base) as before, ZipFile(signed) as after:
+        for kind in (SERVICES, "lib/"):
+            check({"base/" + n for n in before.namelist() if n.startswith(kind)} ==
+                  {n for n in after.namelist() if n.startswith("base/" + kind)},
+                  f"the bundle's files in {kind} changed")
+        for name in before.namelist():
+            if name.startswith(("assets/", "lib/", "dex/", SERVICES)):
+                check(before.read(name) == after.read("base/" + name), "bundle payload changed")
+
+
 def sign_android(root, meta, work, out):
-    android_product(root, meta)
+    debug = android_product(root, meta)
     tool = Path(require("EXACT_BUNDLETOOL"))
     check(sha(tool) == BUNDLETOOL, "expected bundletool-all-1.18.3.jar")
     store, alias, pin = android_signer()
@@ -366,8 +536,12 @@ def sign_android(root, meta, work, out):
     }))
     unsigned = work / "unsigned.aab"
     signed = out / "app.aab"
+    mapping = root / "symbols/mapping.txt"
+    if "symbols/mapping.txt" in meta["files"]:
+        debug["com.android.tools.build.obfuscation/proguard.map"] = "symbols/mapping.txt"
+    metadata = [f"--metadata-file={name}:{root / path}" for name, path in sorted(debug.items())]
     run(*bundletool, "build-bundle", f"--modules={root / 'base.zip'}", f"--output={unsigned}",
-        f"--config={config}")
+        f"--config={config}", *metadata)
     key = ["-keypass:env", "EXACT_KEY_PASSWORD"] if os.getenv("EXACT_KEY_PASSWORD") else []
     run("jarsigner", *store, *key, "-signedjar", signed, unsigned, alias)
     run("jarsigner", "-verify", "-strict", *store, signed, alias)
@@ -376,15 +550,15 @@ def sign_android(root, meta, work, out):
     check(certs and digest(base64.b64decode(certs[0])) == pin, "unexpected bundle signer")
     run(*bundletool, "validate", f"--bundle={signed}")
     android_manifest(run(*bundletool, "dump", "manifest", "--module=base", f"--bundle={signed}"), meta)
-    members(signed)
-    with ZipFile(root / "base.zip") as before, ZipFile(signed) as after:
-        for name in before.namelist():
-            if name.startswith(("assets/", "lib/", "dex/")):
-                check(before.read(name) == after.read("base/" + name), "bundle payload changed")
+    android_payload(root / "base.zip", signed)
+    with ZipFile(signed) as after:
+        for name, path in debug.items():
+            member = "BUNDLE-METADATA/" + name
+            check(member in after.namelist() and digest(after.read(member)) == sha(root / path),
+                  f"bundle debug metadata missing or changed: {member}")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
-        for lib in android_libraries(meta.get("world")).values():
+        for lib in product_libraries(meta).values():
             archive.write(root / symbol_path(lib), lib.removeprefix("lib/"))
-    mapping = root / "symbols/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, out / "mapping.txt")
     return {"certificate": pin}
@@ -411,6 +585,49 @@ def selected_profile(profile, selector):
     return selector in (profile.get("UUID"), profile.get("Name"))
 
 
+def approve_keychain(ios, meta):
+    shared = ios.get("keychainGroups", [])
+    check(isinstance(shared, list)
+          and all(isinstance(name, str) and re.fullmatch(IOS_IDENTIFIER, name) for name in shared)
+          and len(set(shared)) == len(shared),
+          "Set host.ios.keychainGroups to distinct names like org.example.signin without a prefix.")
+    requested = [APP_PREFIX + meta["id"]]
+    requested.extend(APP_PREFIX + name for name in shared if name != meta["id"])
+    if meta["product"] == "ios":
+        check(meta.get(KEYCHAIN) == requested or (not shared and meta.get(KEYCHAIN) == []),
+              f"Missing or invalid {KEYCHAIN}. Rebuild the iOS store input with the groups "
+              "in host.ios.keychainGroups and approve it again.")
+    elif shared:
+        meta[KEYCHAIN] = requested
+
+
+def signed_groups(meta, team):
+    return [group.replace(APP_PREFIX, team + ".") for group in meta.get(KEYCHAIN, [])]
+
+
+def allows(allowed, value):
+    """Whether a profile allows each value. A trailing * in the profile stands for any ending."""
+    patterns = [p for p in (allowed if isinstance(allowed, list) else [allowed]) if isinstance(p, str)]
+    return all(any(p == v or p.endswith("*") and v.startswith(p[:-1]) for p in patterns)
+               for v in (value if isinstance(value, list) else [value]))
+
+
+def icloud_container(grant, grants, identifier):
+    """The rule of icloud_container in plan/analysis/src/device.rs, held to the same cases."""
+    named = []
+    for line in grants:
+        words = line.split() if isinstance(line, str) else []
+        if words[:1] == [grant]:
+            name = " ".join(words[1:])
+            check(not name or name.startswith("iCloud.") and re.fullmatch(IOS_IDENTIFIER, name),
+                  f"app.json grants: `{line}`: write `{grant}`, or `{grant} iCloud.<name>` "
+                  "for a container other than `iCloud.<bundle ID>`, and rebuild.")
+            named.append(name)
+    check(named, f"Approve {grant} in app.json grants or remove the provider and rebuild.")
+    check(len(named) == 1, f"app.json grants: `{grant}` is granted twice: keep one line and rebuild.")
+    return named.pop() or "iCloud." + identifier
+
+
 def profile_grants(profile, meta):
     team = require("EXACT_APPLE_TEAM")
     check(team in profile["TeamIdentifier"] and "ProvisionedDevices" not in profile
@@ -427,7 +644,26 @@ def profile_grants(profile, meta):
               and all(isinstance(v, str) and v for v in allowed)
               and all("*" in allowed or v in allowed for v in domains),
               "Enable Associated Domains for the App ID and regenerate the distribution "
-              "profile to cover every domain in host.ios.associatedDomains.")
+              "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
+    app_groups = meta.get("app_groups")
+    if app_groups:
+        allowed = permissions.get(APP_GROUPS)
+        check(isinstance(allowed, list) and all(group in allowed for group in app_groups),
+              "Enable App Groups for the App ID, assign it every group in host.ios.appGroups "
+              "and regenerate the distribution profile.")
+    if meta.get("mail_client"):
+        check(permissions.get(MAIL_CLIENT) is True,
+              f"The profile lacks {MAIL_CLIENT}, which Apple grants on request. Ask Apple for the "
+              "default mail app entitlement for the App ID, add it to the distribution profile and "
+              "regenerate the profile, or remove host.ios.mailClient.")
+    requested = signed_groups(meta, team)
+    if requested:
+        groups = permissions.get(KEYCHAIN)
+        check(isinstance(groups, list) and all(isinstance(g, str) and g for g in groups)
+              and (team + ".*" in groups or all(g in groups for g in requested)),
+              f"The profile does not allow every requested {KEYCHAIN} entry. Regenerate the "
+              "distribution profile with Keychain Sharing for the app's own group and every "
+              "group in host.ios.keychainGroups.")
     if meta["product"] == "ios-archive":
         # The imported app already carries its own signed entitlements.
         return None
@@ -435,6 +671,10 @@ def profile_grants(profile, meta):
               "com.apple.developer.team-identifier": team, "get-task-allow": False}
     if domains:
         grants[DOMAINS] = domains
+    if app_groups:
+        grants[APP_GROUPS] = app_groups
+    if meta.get("mail_client"):
+        grants[MAIL_CLIENT] = True
     if meta.get("push"):
         check(permissions.get("aps-environment") == "production",
               "push requires a production aps-environment in the distribution profile")
@@ -444,14 +684,31 @@ def profile_grants(profile, meta):
               "Enable Sign in with Apple for the App ID. Regenerate the distribution "
               f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
+    for field, key, name in (("healthkit", HEALTH, "HealthKit"),
+                             ("healthkit_background", HEALTH_BACKGROUND, "HealthKit Background Delivery")):
+        if meta.get(field):
+            check(permissions.get(key) is True,
+                  f"Enable {name} for the App ID and regenerate the distribution profile.")
+            grants[key] = True
+    icloud = {service: meta[field] for service, field in
+              (("CloudDocuments", "icloud_documents"), ("CloudKit", "icloud_container")) if meta.get(field)}
+    if icloud:
+        containers = sorted(set(icloud.values()))
+        # App Store Connect refuses a CloudKit app without the Production environment.
+        requests = {ICLOUD_SERVICES: list(icloud), ICLOUD_CONTAINERS: containers,
+                    ICLOUD_ENVIRONMENT: "Production"}
+        if "CloudDocuments" in icloud:
+            requests[ICLOUD_UBIQUITY] = [icloud["CloudDocuments"]]
+        for key, value in requests.items():
+            check(allows(permissions.get(key), value),
+                  "Turn on iCloud for the App ID, assign it the container "
+                  f"{' and '.join(containers)} and regenerate the distribution profile. "
+                  f"It must allow {key} = {json.dumps(value)}.")
+            grants[key] = value
     if permissions.get("beta-reports-active"):
         grants["beta-reports-active"] = True
-    if meta[KEYCHAIN]:
-        groups = permissions.get(KEYCHAIN)
-        check(isinstance(groups, list) and (identifier in groups or team + ".*" in groups),
-              f"The profile does not allow {KEYCHAIN} for {identifier}. Regenerate the distribution "
-              "profile with the Keychain Sharing capability or remove the module that requests it.")
-        grants[KEYCHAIN] = [identifier]
+    if requested:
+        grants[KEYCHAIN] = requested
     return grants
 
 
@@ -523,9 +780,18 @@ def distribution(app, meta):
     check_app_grants(ent, team, meta["id"])
     if meta.get("associated_domains"):
         check(ent.get(DOMAINS) == meta["associated_domains"],
-              f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains.")
+              f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains and passkeys.rpId.")
+    # An imported app can also belong to groups that app.json does not name.
+    check(set(meta.get("app_groups", [])) <= set(ent.get(APP_GROUPS, [])),
+          f"Rebuild the archive with every group in host.ios.appGroups in {APP_GROUPS}.")
+    check(not meta.get("mail_client") or ent.get(MAIL_CLIENT) is True,
+          f"Rebuild the archive with {MAIL_CLIENT} as requested in host.ios.mailClient.")
+    if allowed is not None or meta.get(KEYCHAIN):
+        check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
+              f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
-        for key in ("aps-environment", APPLE_SIGN_IN, KEYCHAIN):
+        check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
+        for key in ("aps-environment", APPLE_SIGN_IN, *ICLOUD):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
               "unexpected entitlement on signed application")
@@ -542,21 +808,45 @@ def nonempty(path):
     check(path.is_file() and path.stat().st_size > 0, f"missing or empty {path.name}")
 
 
-def require_simple_app(info, signed, entries):
+def linked_capabilities(bundle):
+    record = bundle / "ExactModules.json"
+    if not record.exists():
+        return set()
+    return {item["name"] for item in json.loads(record.read_bytes())["grants"]
+            if item["kind"] == "capability"}
+
+
+def require_simple_app(info, signed, entries, selected=()):
     if not signed:
         check(not any(n.startswith("_CodeSignature/") or n == "embedded.mobileprovision"
                       for n in entries), "expected an unsigned archive")
-    check(not any(info.get(k) for k in ("UIBackgroundModes", "NSExtension", "WKCompanionAppBundleIdentifier")),
+    calls = "device.calls" in selected
+    expected = ["audio", "voip"] if calls else []
+    check(not any(key.startswith(("UIBackgroundModes~", "UIBackgroundModes-")) for key in info)
+          and info.get("UIBackgroundModes", []) == expected,
+          "Only a device.calls provider can add audio and voip to UIBackgroundModes. "
+          "Rebuild the app or use an externally signed archive for additional capabilities.")
+    if calls:
+        purpose = info.get("NSMicrophoneUsageDescription")
+        check("media.microphone" in selected and isinstance(purpose, str) and purpose.strip(),
+              "Rebuild the device.calls provider with media.microphone and NSMicrophoneUsageDescription.")
+    check(not any(info.get(k) for k in ("NSExtension", "WKCompanionAppBundleIdentifier")),
           "use an externally signed archive for additional capabilities")
     check(not any(n.startswith(("PlugIns/", "Watch/", "Frameworks/", "AppClips/"))
                   or n.endswith(".dylib") or any(p.endswith((".framework", ".appex", ".app"))
                   for p in Path(n).parts) for n in entries),
           "The simple iOS archive cannot contain nested code. Use ios-archive to import an "
           "externally signed App Store archive or ios-payload to build an unsigned IPA for AppDrop signing.")
+    # Xcode names the icon of an iPad-only app in the iPad's dictionary alone.
+    icons = "CFBundleIcons~ipad" if info.get("UIDeviceFamily") == [2] else "CFBundleIcons"
     check(info.get("DTPlatformName") == "iphoneos" and info.get("DTPlatformBuild")
           and info.get("DTXcode") and info.get("DTSDKName", "").startswith("iphoneos")
-          and info.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName"),
+          and info.get(icons, {}).get("CFBundlePrimaryIcon", {}).get("CFBundleIconName"),
           "missing compiled device metadata or AppIcon")
+
+
+def has_mailto(schemes):
+    return isinstance(schemes, list) and any(isinstance(s, str) and s.lower() == "mailto" for s in schemes)
 
 
 def apple_files(app, meta, signed):
@@ -564,6 +854,11 @@ def apple_files(app, meta, signed):
     check(info["CFBundleIdentifier"] == meta["id"] and info["CFBundleVersion"] == meta["build"]
           and info["CFBundleShortVersionString"] == meta["version"] and info["CFBundlePackageType"] == "APPL",
           "Apple product identity mismatch")
+    if meta.get("mail_client"):
+        types = info.get("CFBundleURLTypes", [])
+        check(isinstance(types, list) and any(isinstance(t, dict) and has_mailto(t.get("CFBundleURLSchemes"))
+                                              for t in types),
+              "Rebuild the mail app with CFBundleURLTypes registering mailto in Info.plist.")
     executable = info["CFBundleExecutable"]
     check(executable and executable == Path(executable).name, "invalid bundle executable")
     binary = app / executable
@@ -574,7 +869,7 @@ def apple_files(app, meta, signed):
     if launch.exists():
         nonempty(launch)
     if meta.get("product") == "ios":
-        require_simple_app(info, signed, inventory(app))
+        require_simple_app(info, signed, inventory(app), linked_capabilities(app))
     if signed or meta.get("product") == "ios":
         check(info.get("CFBundleIcons"), "missing application icon")
         nonempty(app / "Assets.car")
@@ -666,8 +961,9 @@ def check_apple_declarations(archive, config, product):
 
 def apple_resources(app):
     launch = app / "launch.exls"
+    receipt = app / "ExactModules.json"
     return (sha(app / "PrivacyInfo.xcprivacy"), sha(launch) if launch.exists() else None,
-            apple_declarations(app))
+            apple_declarations(app), sha(receipt) if receipt.exists() else None)
 
 
 def sign_apple(root, meta, work, out):
@@ -689,6 +985,8 @@ def sign_apple(root, meta, work, out):
                    provisioningProfiles={meta["id"]: profile},
                    signingCertificate=identity,
                    manageAppVersionAndBuildNumber=False, uploadSymbols=False)
+    if meta.get("icloud_container") or meta.get("icloud_documents"):
+        options["iCloudContainerEnvironment"] = "Production"
     plist = work / "options.plist"
     plist.write_bytes(plistlib.dumps(options))
     export = work / "export"
@@ -706,7 +1004,7 @@ def sign_apple(root, meta, work, out):
     (app / binary).chmod(0o755)
     check(apple_product(app, meta, True) == expected, "export changed native identity or plan")
     check(apple_resources(app) == approved,
-          "export changed approved launch data, privacy manifest, background modes or usage descriptions")
+          "export changed approved launch data, privacy manifest, background modes, usage descriptions or module receipt")
     if unsigned:
         shutil.make_archive(str(out / "signed.xcarchive"), "zip", root, archive.name)
     shutil.make_archive(str(out / "symbols"), "zip", archive, "dSYMs")
@@ -729,26 +1027,27 @@ def approve(app, root, approval, platform, version, build):
               "product", "rehearsal", "compiler", "native", "plan"}
     if meta["product"] == "ios":
         fields.add(KEYCHAIN)
-        check(meta.get(KEYCHAIN) in ([], ["$(AppIdentifierPrefix)" + meta["id"]]),
-              f"Missing or invalid {KEYCHAIN}. Rebuild the iOS store input and approve it again.")
+        check(KEYCHAIN in meta, f"Missing {KEYCHAIN}. Rebuild the iOS store input and approve it again.")
     if platform == "android":
         world = android_world(app)
         check(world == meta.get("world"), "worker world differs from app.json")
-        if world:
-            fields.update({"world", "surface"})
+        check(android_surfaces(app) == bool(meta.get("surfaces")), "worker surfaces differ from app.json")
+        if draws(meta):
+            fields.update({"world" if world else "surfaces", "surface"})
+        if takes_updates(app):
+            fields.add("updates")
+        # The app itself says whether it has the other libraries.
+        fields.update(key for key in product_libraries(meta) if key.startswith("libexact_module_"))
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
           and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
     check(meta["rehearsal"] or not meta["id"].startswith("com.example."),
           "example IDs require a rehearsal")
     if platform == "android":
+        if "updates" in meta:
+            meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
         if "minSdkVersion" in android:
-            minimum = android["minSdkVersion"]
-            check(type(minimum) is int and 29 <= minimum <= 36,
-                  "Set host.android.minSdkVersion to an integer from 29 to 36.")
-            check(not world or minimum == 33,
-                  "Set host.android.minSdkVersion to 33 for an embedded world.")
-            meta["minSdkVersion"] = minimum
+            meta["minSdkVersion"] = android_minimum(android["minSdkVersion"], draws(meta))
     if platform == "ios":
         extra = {name for name in meta["files"] if not name.startswith("App.xcarchive/")}
         if meta["product"] == "ios":
@@ -757,23 +1056,63 @@ def approve(app, root, approval, platform, version, build):
         check(re.fullmatch(r"[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", meta["native"]),
               "invalid archive UUID")
         check_apple_declarations(root / "App.xcarchive", config, meta["product"])
-        domains = config.get("host", {}).get("ios", {}).get("associatedDomains", False)
+        ios = config.get("host", {}).get("ios", {})
+        approve_keychain(ios, meta)
+        app_groups = ios.get("appGroups", [])
+        check(isinstance(app_groups, list)
+              and all(isinstance(name, str) and name.startswith("group.")
+                      and re.fullmatch(IOS_IDENTIFIER, name) for name in app_groups)
+              and len(set(app_groups)) == len(app_groups),
+              "Set host.ios.appGroups to distinct names like group.org.example.shared.")
+        if app_groups:
+            meta["app_groups"] = app_groups
+        mail_client = ios.get("mailClient", False)
+        check(isinstance(mail_client, bool), "Set host.ios.mailClient to true or false.")
+        if mail_client:
+            handlers = config.get("protocol_handlers", [])
+            routes = isinstance(handlers, list) and [h.get("protocol") for h in handlers
+                                                     if isinstance(h, dict) and not h.get("distribution_only")]
+            check(has_mailto(ios.get("urlSchemes")) or has_mailto(routes),
+                  "host.ios.mailClient needs mailto in host.ios.urlSchemes or a protocol_handlers "
+                  "entry without distribution_only. Register it and rebuild.")
+            meta["mail_client"] = True
+        domains = ios.get("associatedDomains", False)
         if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),
                   "Set host.ios.associatedDomains to false or a list of nonempty strings.")
             if domains:
                 meta["associated_domains"] = domains
+        selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
+        if "passkeys" in selected:
+            # The build adds this domain after the declared ones.
+            domain = config.get("config", {}).get("@exact/passkeys", {}).get("passkeys.rpId")
+            check(domain and "passkeys" in config.get("grants", []),
+                  "Approve passkeys in app.json grants and set passkeys.rpId, or remove the package and rebuild.")
+            own = f"webcredentials:{domain}"
+            domains = meta.get("associated_domains", [])
+            meta["associated_domains"] = domains if own in domains else [*domains, own]
         if meta["product"] == "ios":
             grants = config.get("grants", [])
             if "notifications.push" in grants:
                 meta["push"] = True
-            record = only(root / "App.xcarchive/Products/Applications", "*.app") / "ExactModules.json"
-            if record.exists():
-                selected = json.loads(record.read_bytes())["grants"]
-                if {"kind": "capability", "name": "signin.apple"} in selected:
-                    check(isinstance(grants, list) and "signin.apple" in grants,
-                          "Approve signin.apple in app.json grants or remove the provider and rebuild.")
-                    meta["apple_sign_in"] = True
+            for name, flag in (("signin.apple", "apple_sign_in"), ("device.health-read", "healthkit"),
+                               ("device.health-write", "healthkit"),
+                               ("device.health-background", "healthkit_background")):
+                if name in selected:
+                    check(isinstance(grants, list) and name in grants,
+                          f"Approve {name} in app.json grants or remove the provider and rebuild.")
+                    meta[flag] = True
+            for name, field in (("device.cloudkit", "icloud_container"),
+                                ("device.icloud-documents", "icloud_documents")):
+                if name in selected:
+                    check(isinstance(grants, list), f"List {name} in app.json grants and rebuild.")
+                    meta[field] = icloud_container(name, grants, meta["id"])
+            if "device.calls" in selected or "device.calls" in grants:
+                check(isinstance(grants, list) and "device.calls" in selected
+                      and "device.calls" in grants and "media.microphone" in grants,
+                      "Require device.calls and media.microphone in one provider and approve both in app.json.")
+                check("NSMicrophoneUsageDescription" in config.get("apple", {}).get("permissions", {}),
+                      "Explain calls in app.json apple.permissions.NSMicrophoneUsageDescription.")
     origin = "local-unattested"
     if os.getenv("EXACT_WORKER_PUBLIC_KEY") or os.getenv("EXACT_WORKER_SIGNATURE"):
         run("openssl", "dgst", "-sha256", "-verify", require("EXACT_WORKER_PUBLIC_KEY"),

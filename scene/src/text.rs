@@ -1,8 +1,8 @@
 //! Resolved measurement facts, shared by the scene and the engine interface.
 #[cfg(not(exact_core_no_std))]
 pub use exact_schema::{
-    AxisOffer, Markup, MarkupAtoms, Paragraph, TextMeasureRequest as Measurement, TextRun,
-    TextStyle as ResolvedStyle, WhiteSpace,
+    AxisOffer, Markup, MarkupAtoms, OverflowWrap, Paragraph, TextMeasureRequest as Measurement,
+    TextRun, TextStyle as ResolvedStyle, WhiteSpace,
 };
 
 #[cfg(exact_core_no_std)]
@@ -58,5 +58,10 @@ pub trait StyledPlatform {
     /// The native editor may reserve more height than its text.
     fn measure_field(&self, request: &Measurement<'_>) -> crate::Metrics {
         self.measure(request)
+    }
+
+    /// An editor on AppKit without the border of the system.
+    fn measure_bare_field(&self, request: &Measurement<'_>) -> crate::Metrics {
+        self.measure_field(request)
     }
 }

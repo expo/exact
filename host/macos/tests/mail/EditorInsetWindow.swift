@@ -17,6 +17,30 @@ extension ExactMacAppDelegate {
     until("mount") { find("edge") != nil }
     guard let edge = find("edge"), let field = host.views[edge] as? SceneTextAreaScroll
     else { fatalError("missing edge editor") }
+    guard let boxed = find("boxed"), let box = host.views[boxed] as? SceneTextAreaScroll,
+      let layer = box.layer
+    else { fatalError("missing boxed editor") }
+    box.updateLayer()
+    guard macCGColorMatchesRGBA(layer.backgroundColor, 0x3366_99ff),
+      macCGColorMatchesRGBA(layer.borderColor, 0x1122_33ff),
+      layer.borderWidth == 2, layer.cornerRadius == 9
+    else { fatalError("the text area lost its own box: \(layer)") }
+    var ring = ExactScenePaint()
+    (ring.top, ring.right, ring.bottom, ring.left) = (1, 1, 1, 1)
+    (ring.top_left_x, ring.top_right_x, ring.bottom_right_x, ring.bottom_left_x) = (13, 13, 13, 13)
+    (ring.top_left_y, ring.top_right_y, ring.bottom_right_y, ring.bottom_left_y) = (13, 13, 13, 13)
+    (ring.top_light, ring.right_light, ring.bottom_light, ring.left_light) = (255, 255, 255, 255)
+    (ring.top_dark, ring.right_dark, ring.bottom_dark, ring.left_dark) = (255, 255, 255, 255)
+    let outlined = SceneBoxView(nodeId: 0, frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+    outlined.paint = ring
+    for (height, curve) in [(60, .continuous), (30, .circular), (60, .continuous), (26, .circular)]
+      as [(CGFloat, CALayerCornerCurve)]
+    {
+      outlined.setFrameSize(NSSize(width: 80, height: height))
+      outlined.updateLayer()
+      guard let shape = outlined.fillLayer, shape.borderWidth == 1, shape.cornerCurve == curve
+      else { fatalError("the border of a box \(height) points high leaves a line") }
+    }
     let original = host.additionalSafeAreaInsets
     // A window corner can add clearance even with a zero safe area.
     let reference = NSTextView.scrollableTextView()

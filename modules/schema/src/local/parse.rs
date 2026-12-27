@@ -124,11 +124,11 @@ fn view_member(
     view: &mut ViewDecl,
     text: &str,
     defaults: &mut BTreeMap<String, Value>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let (kind, raw) = text
         .split_once(' ')
         .ok_or("expected prop, event or command")?;
-    let name = match kind {
+    Ok(match kind {
         "prop" => {
             let (field, default) = raw
                 .split_once('=')
@@ -169,6 +169,20 @@ fn view_member(
         }
         "command" => {
             let (name, args, end) = signature(raw)?;
+            let (result, end) = match end.strip_prefix("->") {
+                None => (TypeRef::Unit, end),
+                Some(answer) => match answer.trim().rsplit_once(char::is_whitespace) {
+                    Some((ty, "once")) if ty.trim() != "unit" => (result(ty.trim())?, "once"),
+                    Some((ty, _)) if ty.trim() == "unit" => {
+                        return Err(format!("omit `-> unit`: command {name}(…) once"));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "a command that answers runs once. Write `command {name}(…) -> Type once`"
+                        ));
+                    }
+                },
+            };
             let replay = match end {
                 "once" => ViewReplayPolicy::Once,
                 "replay-safe" => ViewReplayPolicy::ReplaySafe,
@@ -178,26 +192,14 @@ fn view_member(
             view.commands.push(ViewCommandDecl {
                 name: name.into(),
                 args,
+                result,
                 replay,
                 doc: String::new(),
             });
             name.into()
         }
         _ => return Err(format!("unknown view member {kind}")),
-    };
-    if view
-        .props
-        .iter()
-        .map(|f| &f.name)
-        .chain(view.events.iter().map(|e| &e.name))
-        .chain(view.commands.iter().map(|c| &c.name))
-        .filter(|&n| n == &name)
-        .count()
-        != 1
-    {
-        return Err(format!("duplicate view member {name}"));
-    }
-    Ok(())
+    })
 }
 
 fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, String> {
@@ -205,7 +207,7 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
         .split_once(' ')
         .ok_or("expected a module member with a name")?;
     let name = match kind {
-        "async" | "present" => {
+        "async" | "present" | "read" => {
             let (name, args, end) = signature(text)?;
             let ret = end
                 .strip_prefix("->")
@@ -213,27 +215,15 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
                 .trim();
             let main = kind == "present";
             schema.operations.push(OperationDecl {
-                name: name.into(),
-                slice: "core".into(),
-                args,
-                result: result(ret)?,
                 affinity: if main {
                     ExecutionAffinity::Main
                 } else {
                     ExecutionAffinity::Pool
                 },
                 requires_foreground: main,
+                read_only: kind == "read",
                 requires_user_activation: main,
-                contention: ContentionPolicy::Busy,
-                sync_from_owner: false,
-                resources: vec![],
-                coordinators: vec![],
-                errors: vec![],
-                callbacks: vec![],
-                grants: vec![],
-                retain_lease_across_callbacks: false,
-                durable: None,
-                doc: String::new(),
+                ..OperationDecl::reading(name, "core", args, result(ret)?)
             });
             name
         }
@@ -241,16 +231,30 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             let (decl, mode) = text
                 .rsplit_once(' ')
                 .ok_or("stream needs a delivery policy")?;
-            let f = single(decl)?;
+            let (field, args) = if decl.contains('(') {
+                let (name, args, end) = signature(decl)?;
+                let ty = end
+                    .strip_prefix(':')
+                    .ok_or("expected : and a stream item type")?;
+                if args.is_empty() {
+                    return Err(format!(
+                        "omit () for a parameterless stream: stream {name}:{ty} {mode}"
+                    ));
+                }
+                (single(&format!("{name}:{ty}"))?, args)
+            } else {
+                (single(decl)?, Vec::new())
+            };
             schema.streams.push(StreamDecl {
-                name: f.name.clone(),
+                name: field.name.clone(),
                 slice: "core".into(),
-                item: f.ty,
+                args,
+                item: field.ty,
                 contract: stream_mode(mode)?,
                 grants: vec![],
                 doc: String::new(),
             });
-            return Ok(Some(f.name));
+            return Ok(Some(field.name));
         }
         "value" => {
             let f = single(text)?;
@@ -279,7 +283,12 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             tag
         }
         "requires" => {
-            if text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)) {
+            if text == apple::PUSH {
+                return Err(apple::NO_PUSH.into());
+            }
+            if install::group_id(text).is_none()
+                && (text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)))
+            {
                 return Err("expected a capability name".into());
             }
             schema.slices[0]
@@ -334,17 +343,35 @@ pub(super) fn read(
     let mut push_line = None;
     let mut in_view = false;
     let mut names = BTreeSet::new();
-    for (i, raw) in lines.iter().enumerate().skip(start + 1) {
-        let line = raw.trim_end();
+    let mut rest = lines.iter().enumerate().skip(start + 1);
+    while let Some((i, raw)) = rest.next() {
+        let mut line = raw.trim_end().to_owned();
         if line.is_empty() || line.trim_start().starts_with("//") {
             continue;
         }
+        // A prop has no argument list, and its default can hold a parenthesis.
+        let listed = !line.trim_start().starts_with("prop ");
+        while listed && line.matches('(').count() > line.matches(')').count() {
+            let Some((_, next)) = rest.next() else { break };
+            if !next.trim_start().starts_with("//") {
+                line = format!("{line} {}", next.trim());
+            }
+        }
         let error = |e: String| format!("line {}: {e}", i + 1);
         let indent = line.len() - line.trim_start().len();
+        let words: Vec<_> = line.split_whitespace().take(2).collect();
+        if let [kind @ ("type" | "use"), name] = words[..] {
+            return Err(error(format!(
+                "write `{kind} {name}` above `module:`, at the start of its line"
+            )));
+        }
         if indent == 4 && in_view {
             let v = schema.views.last_mut().unwrap();
             let map = defaults.entry(v.name.clone()).or_default();
-            view_member(v, line.trim_start(), map).map_err(error)?;
+            let name = view_member(v, line.trim_start(), map).map_err(error)?;
+            if !names.insert(format!("{}.{name}", v.name)) {
+                return Err(error(format!("duplicate view member {name}")));
+            }
         } else if indent == 2 {
             let text = line.trim_start();
             in_view = text.starts_with("view ");

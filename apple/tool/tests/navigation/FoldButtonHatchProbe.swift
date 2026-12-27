@@ -39,6 +39,7 @@ enum SceneKind: UInt32 {
   case date = 11
   case time = 12
   case select = 13
+  case pressable = 14
 }
 enum SceneRole: UInt32 {
   case none = 0
@@ -257,7 +258,7 @@ final class Snapshot {
   func parent(_ id: Int64) -> Int64 { id >= 0 ? (parents[UInt32(id)] ?? -1) : -1 }
   func text(_ id: UInt32) -> String { textMap[id] ?? "" }
   func name(_ id: UInt32) -> String { labels[id] ?? text(id) }
-  func scrollExtent(_ id: UInt32) -> CGSize { nodes[id]?.frame.size ?? .zero }
+  func scrollExtent(_ id: UInt32, inset: CGFloat) -> CGSize { nodes[id]?.frame.size ?? .zero }
   func font(_ id: UInt32) -> Float? { nil }
   func role(_ id: UInt32) -> SceneRole {
     nodes[id]?.kind == SceneKind.text.rawValue ? .text : .none
@@ -351,9 +352,12 @@ func hasRefreshControl(_: SessionView, _: UIScrollView) -> Bool { false }
 @MainActor func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
+@MainActor func refreshButtonMenus(_ host: SessionView) {}
+@MainActor func syncListSelection(_: SessionView, _: Set<UInt32>, _: Set<UInt32>) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
+@MainActor func holdLeavingField(_: SessionView, _: Bool, _: [UInt32], _: [UInt32]) {}
+@MainActor func keepsLeavingField(_: SessionView, _: UIView) -> Bool { false }
 @MainActor func openKeyboardMinY(in view: UIView) -> CGFloat? { nil }
-@MainActor func resizingWindowOwner(_ host: SessionView) -> Bool { false }
 
 extension FoldHost {
   static func divisions(of view: UIView) -> [(frame: CGRect, active: Bool)]? {
@@ -364,6 +368,7 @@ extension FoldHost {
 }
 
 final class SessionView: UIView {
+  func fittedCorners(_ id: UInt32) -> [CGFloat]? { nil }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var acknowledgement: CFRunLoopObserver?
@@ -375,6 +380,7 @@ final class SessionView: UIView {
   var failure: UIView?
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+  var applyingRevision = false, joinsLayout = false
   var accessCustom: Set<UInt32> = []
   var containerAccess: Set<ObjectIdentifier> = []
   var bodyFont: UIFont?
@@ -397,7 +403,7 @@ final class SessionView: UIView {
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() {}
-  func canvasViewType() -> UIView.Type? { nil }
+  func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {}
@@ -421,10 +427,10 @@ final class SessionView: UIView {
     return nil
   }
   func styledButtonSymbolParts(_ source: String, _ style: ExactSceneImageStyle?) -> (
-    UIImage, UIColor?
+    UIImage, UIColor?, Bool
   )? {
     symbolResolves += 1
-    return UIImage(systemName: source).map { ($0, nil) }
+    return UIImage(systemName: source).map { ($0, nil, false) }
   }
   func platformFont(_ id: UInt32) -> UIFont {
     if id == 101 { return .systemFont(ofSize: 18) }

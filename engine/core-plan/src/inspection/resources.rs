@@ -47,6 +47,20 @@ pub(super) fn inspect<const SELECT: u32>(
         }
         let src = p.str(r.source);
         let page = SELECT & PAGINATED != 0 && p.pagination(res_id).is_some();
+        // The data unit holds one sample of a stream or a polled source, not one for each member.
+        // A product opens the plan that its build has checked.
+        #[cfg(not(exact_core_product))]
+        if (r.each.len != 0 || page)
+            && p.modules.iter().any(|m| {
+                m.live
+                    && !m.send
+                    && p.sources[m.source.0 as usize].name == r.source
+                    && (p.str(m.package).starts_with("local/")
+                        || p.str(m.substitute).contains("\"poll\""))
+            })
+        {
+            missing_resource("resources.repeated-stream");
+        }
         if page && p.fetch_named(src).is_some() && links.fetches.is_some_and(|f| f.page.is_none()) {
             missing_resource("fetches.page-unlinked");
         }
@@ -79,8 +93,9 @@ pub(super) fn inspect<const SELECT: u32>(
             }
         }
         if signature.is_some_and(|s| {
-            (!sampled && !answer.is_some_and(|a| exact_core_data::same_type(p, s.ty, a)))
-                || s.params.len != r.args.len
+            (!sampled && !answer.is_some_and(|a| exact_core_data::answers(p, s.ty, a)))
+                // A host reader takes the arguments that its own check above admits.
+                || !geometry && s.params.len != r.args.len
         }) {
             missing_resource("resources.signature");
         }
@@ -95,4 +110,82 @@ pub(super) fn inspect<const SELECT: u32>(
         oversized += usize::from(!exact_core_data::stand_in_fits(p, m.ty));
     }
     record("resources.stand-in", oversized);
+}
+
+/// What one `Send` instruction asks of the linked data unit.
+pub(super) fn send<const DATA: bool, const SELECT: u32>(
+    p: &Plan,
+    links: Links,
+    sources: Option<&Sources>,
+    i: &exact_plan::bytecode::Instruction,
+    count: usize,
+    site: &mut impl FnMut(AdmissionSite, &str),
+    record: &mut impl FnMut(&str, usize),
+) {
+    use exact_plan::StrId;
+    let (true, Some(sources)) = (DATA, sources.as_ref()) else {
+        record("resources.unlinked", count);
+        return;
+    };
+    let name = StrId(i.args[1] as u32);
+    if i.args[0] >= 1 << 24 || name.0 >= 1 << 24 {
+        record("send.operand-range", count);
+    }
+    let kind = sources.kind(p.str(name));
+    let mutation = p.mutations.get(i.args[0] as usize);
+    if matches!(kind, "sources" | "fetches") {
+        let signature = p.sources.iter().find(|s| s.name == name);
+        if signature.is_none_or(|s| {
+            u64::from(s.params.len) != i.args[2] || mutation.is_none_or(|m| m.ty != s.ty)
+        }) {
+            record("send.signature", count);
+        }
+    }
+    let scheduled = p.failure_action(i.args[0] as usize).is_some()
+        || mutation.is_some_and(|m| m.then.is_some() || m.mode == exact_plan::MutationMode::Queue);
+    record("send.scheduled", if scheduled { count } else { 0 });
+    if links.data.is_none_or(|d| !d.sends) {
+        record("send.unlinked", count);
+    } else if kind == "sources" && links.data.is_some_and(|d| !d.calls) {
+        record("send.call-unlinked", count);
+    } else if scheduled && (SELECT & SCHEDULED == 0 || links.data.is_some_and(|d| !d.schedule)) {
+        record("send.schedule-unlinked", count);
+    }
+    for prefix in ["send", "completion"] {
+        let key = format!("{prefix}.{kind}");
+        if matches!(kind, "modules" | "modules.live") {
+            for _ in 0..count {
+                site(AdmissionSite::Send(name), &key);
+            }
+        }
+        record(&key, count);
+    }
+}
+
+/// The resources and completions of each kind of source.
+pub(super) fn completions(
+    p: &Plan,
+    sources: &Sources,
+    controls: bool,
+    site: &mut impl FnMut(AdmissionSite, &str),
+    record: &mut impl FnMut(&str, usize),
+) {
+    for (index, r) in p.resources.iter().enumerate() {
+        let res_id = exact_plan::ResourcesId(index as u32);
+        let kind = sources.kind(p.str(r.source));
+        for prefix in ["resource", "completion"] {
+            let key = format!("{prefix}.{kind}");
+            if matches!(kind, "modules" | "modules.live") {
+                site(AdmissionSite::Resource(res_id), &key);
+            }
+            record(&key, 1);
+        }
+        if state::geometry::reads_visible_keys(p, r) {
+            site(AdmissionSite::Resource(res_id), support::VISIBLE_KEYS);
+            record(support::VISIBLE_KEYS, 1);
+        }
+        if p.str(p.type_(r.ty).name) == "Entry" && !controls {
+            record("resources.entry", 1);
+        }
+    }
 }

@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
-import android.graphics.RenderNode
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
@@ -20,7 +19,6 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.WindowInsetsController
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
@@ -34,9 +32,13 @@ import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
 
@@ -149,7 +151,7 @@ class ProbeActivity : Activity() {
         fields = ExactFieldHost(
             this, packageName, card.content, scene, canvas,
             onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-            onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+            onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
             onDispatchFocus = { _, _, _, _ -> },
         )
         fields.sync(false)
@@ -180,6 +182,8 @@ class CanvasProbe : Instrumentation() {
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
+            checkThinLines()
+        checkImageBlur()
             checkWheel()
             checkFieldWheel()
             if (Build.VERSION.SDK_INT >= 30) checkStatusBars()
@@ -188,6 +192,7 @@ class CanvasProbe : Instrumentation() {
             }
             checkHardwareFrames()
             checkSelectMenu()
+            checkPressFeedback()
             targetContext.startActivity(
                 Intent(targetContext, ProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
@@ -250,62 +255,21 @@ class CanvasProbe : Instrumentation() {
         checkNotNull(result).getOrThrow()
     }
 
-    private fun checkStatusBars() {
-        val activity = startActivitySync(
-            Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        val scene = SceneState()
-        val root = SceneNode(1).apply {
-            width = 100f
-            height = 100f
-        }
-        scene.nodes[1] = root
-        scene.roots = intArrayOf(1)
-        scene.entries.add(SceneEntry(1, 1, 0, 0f, 0f, 0, 0, 0, 0, true, false, false, isBackTop = true))
-        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-        lateinit var view: ExactCanvasView
-        fun frame(label: String, change: () -> Unit) {
-            val drawn = CountDownLatch(1)
-            onMain {
-                change()
-                view.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
-            }
-            check(drawn.await(5, TimeUnit.SECONDS)) { "Missing status frame after $label" }
-        }
-        fun darkIcons() = activity.window.insetsController!!.systemBarsAppearance and mask != 0
-        try {
-            frame("launch") {
-                val window = android.app.Dialog(activity).window!!
-                window.applyEdgeToEdge(Color.WHITE)
-                val controller = window.insetsController!!
-                controller.setSystemBarsAppearance(0, mask)
-                window.applySystemBarAppearance(false)
-                check(controller.systemBarsAppearance and mask != 0) { "Missing light theme before attachment" }
-                view = probeCanvas(activity, scene)
-                // A video suppresses the preview, but Back still owns the icons.
-                view.videoAncestorCheck = { true }
-                activity.setContentView(view)
-            }
-            for (end in listOf("cancel", "unregister", "pause")) {
-                var wasDark = false
-                frame("Back start") {
-                    wasDark = darkIcons()
-                    view.onPredictiveBackStarted(0, 100f, false)
-                    scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(if (wasDark) 0x41 else 0x40)))
-                    view.invalidate()
-                }
-                frame(end) {
-                    check(darkIcons() == wasDark) { "Changed icons while holding Back before $end" }
-                    when (end) {
-                        "cancel" -> view.onPredictiveBackCancelled()
-                        "unregister" -> view.onPredictiveBackCallbackUnregistered()
-                        else -> view.cancelPredictiveBackImmediate(clearGestureFence = true)
-                    }
-                }
-                onMain { check(darkIcons() != wasDark) { "Stale icons after $end" } }
-            }
-        } finally {
-            onMain { activity.finish() }
+    internal fun checkThemeBars(window: android.view.Window, attached: Boolean) {
+        check(window.decorView.isAttachedToWindow == attached)
+        val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+        val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        val both = status or navigation
+        val controller = checkNotNull(window.insetsController)
+        for (dark in listOf(false, true)) {
+            controller.setSystemBarsAppearance(if (dark) both else 0, both)
+            window.applySystemBarAppearance(dark)
+            if (attached) window.keepBarIcons { window.setAttributes(window.attributes) }
+            val expected = if (attached) {
+                if (dark) status else navigation
+            } else if (dark) 0 else both
+            val actual = controller.systemBarsAppearance and both
+            check(actual == expected) { "Bar flags $actual, expected $expected for dark=$dark attached=$attached" }
         }
     }
 
@@ -318,11 +282,11 @@ class CanvasProbe : Instrumentation() {
         // Without animations a quick tap paints its layer once and clears it.
         val frames = CountDownLatch(if (ValueAnimator.areAnimatorsEnabled()) 4 else 2)
         var recordings = 0
-        var presses = 0
+        val counts = mutableListOf<Int>()
+        val scene = SceneState()
         lateinit var view: ExactCanvasView
         try {
             onMain {
-                val scene = SceneState()
                 scene.roots = intArrayOf(1)
                 scene.nodes[1] = SceneNode(1).apply {
                     flags = FLAG_SCROLLS
@@ -342,8 +306,14 @@ class CanvasProbe : Instrumentation() {
                     activity, scene, TextMeasurer(activity.resources.displayMetrics.density),
                     ImageStore(activity, activity.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
                     ExactVectorRenderer(activity.assets), ExactThemeState(),
-                    onPress = { _, _, _ -> presses++ }, onScrollReport = { _, _ -> },
-                    onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
+                    onPress = { _, _, _ -> counts.add(0) }, onScrollReport = { _, _ -> },
+                    onGestureCommit = { _, id, _, kind, payload ->
+                        check(id == 2 && pointerPress(kind, payload))
+                        val sample = payload.split(',')
+                        check(sample.size == 6 && sample[0].toFloat() > 0 && sample[1].toFloat() > 0)
+                        counts.add(sample[3].toInt())
+                    },
+                    onLocalScroll = {},
                 )
                 view.background = object : ColorDrawable(Color.WHITE) {
                     override fun draw(canvas: Canvas) {
@@ -355,27 +325,126 @@ class CanvasProbe : Instrumentation() {
                 view.viewTreeObserver.registerFrameCommitCallback { ready.countDown() }
             }
             check(ready.await(5, TimeUnit.SECONDS)) { "Missing initial hardware frame" }
+            val now = SystemClock.uptimeMillis()
+            fun touch(at: Long, action: Int, x: Float = 12f, source: Int = InputDevice.SOURCE_TOUCHSCREEN) {
+                val event = MotionEvent.obtain(at, at, action, x, 12f, 0)
+                event.source = source
+                try {
+                    check(view.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+            fun tap(at: Long) {
+                touch(at, MotionEvent.ACTION_DOWN)
+                touch(at, MotionEvent.ACTION_UP)
+            }
             onMain {
+                check(!pointerPress(ACTIVATE, "")) // An app-owned native view called events.press().
                 check(recordings > 0)
                 recordings = 0
                 view.viewTreeObserver.addOnDrawListener { frames.countDown() }
-                val now = SystemClock.uptimeMillis()
-                for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                    val event = MotionEvent.obtain(now, now, action, 12f, 12f, 0)
-                    try {
-                        check(view.dispatchTouchEvent(event))
-                    } finally {
-                        event.recycle()
-                    }
-                }
+                tap(now)
             }
             check(frames.await(5, TimeUnit.SECONDS)) { "Missing ripple frames" }
             onMain {
-                check(presses == 1 && recordings <= 1) {
-                    "Press count $presses, scene recordings during the ripple $recordings"
+                check(counts == listOf(1) && recordings <= 1) {
+                    "Click counts $counts, scene recordings during the ripple $recordings"
+                }
+                tap(now + 100)
+                check(view.accessibilityNodeProvider.performAction(2, AccessibilityNodeInfo.ACTION_CLICK, null))
+                val start = now + 140
+                tap(start)
+                touch(start + 10, MotionEvent.ACTION_DOWN)
+                touch(start + 20, MotionEvent.ACTION_MOVE, 240f)
+                touch(start + 30, MotionEvent.ACTION_UP, 240f)
+                tap(start + 60)
+                touch(start + 70, MotionEvent.ACTION_DOWN)
+                touch(start + 80, MotionEvent.ACTION_CANCEL)
+                tap(start + 90)
+                touch(start + 100, MotionEvent.ACTION_DOWN, source = InputDevice.SOURCE_KEYBOARD)
+                touch(start + 110, MotionEvent.ACTION_UP, source = InputDevice.SOURCE_KEYBOARD)
+                tap(start + 120)
+                check(counts == listOf(1, 2, 0, 1, 1, 1, 0, 1)) { "Click counts $counts" }
+                if (ValueAnimator.areAnimatorsEnabled()) {
+                    scene.entries.add(SceneEntry(1, 1, 0, 0f, 200f, 0, 0, 0, 0, true, false, false, isBackTop = true))
+                    view.onPredictiveBackStarted(ExactPredictiveBack.EDGE_LEFT, 12f, false)
+                    tap(start + 140)
+                    view.cancelPredictiveBackImmediate()
+                    tap(start + 180)
+                    check(counts.size == 9 && counts.last() == 1) { "After predictive back: $counts" }
                 }
             }
             checkGlassPixels(activity)
+            checkInk(activity)
+        } finally {
+            onMain { activity.finish() }
+        }
+    }
+
+    // At rest the root replays a display list. A press paints around it and must leave it as it was.
+    private fun checkPressFeedback() {
+        val activity = startActivitySync(
+            Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        val density = activity.resources.displayMetrics.density
+        fun px(dp: Int) = (dp * density).roundToInt()
+        val drawn = CountDownLatch(1)
+        lateinit var view: ExactCanvasView
+        fun touch(action: Int) = onMain {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, px(30).toFloat(), px(30).toFloat(), 0)
+            try {
+                check(view.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+        fun expect(state: String, margin: Int, face: Int) {
+            SystemClock.sleep(500)
+            val image = Bitmap.createBitmap(px(200), px(200), Bitmap.Config.ARGB_8888)
+            val copied = CountDownLatch(1)
+            onMain {
+                val origin = IntArray(2).also(view::getLocationInWindow)
+                val crop = Rect(0, 0, image.width, image.height).apply { offset(origin[0], origin[1]) }
+                PixelCopy.request(activity.window, crop, image, { copied.countDown() }, view.handler)
+            }
+            check(copied.await(5, TimeUnit.SECONDS)) { "Missing $state capture" }
+            val seen = listOf(25, 65, 100).map { image.getPixel(px(it), px(it)) }
+            check(seen == listOf(margin, face, Color.GREEN)) {
+                "The $state control painted ${seen.map { it.toUInt().toString(16) }}"
+            }
+        }
+        try {
+            onMain {
+                val scene = SceneState()
+                fun box(id: Int, inset: Float, size: Float, color: Int, vararg inside: Int) = SceneNode(id).also {
+                    it.parentId = id - 1
+                    it.x = inset
+                    it.y = inset
+                    it.width = size
+                    it.height = size
+                    it.bgColor = color
+                    it.children = inside
+                    scene.nodes[id] = it
+                }
+                scene.roots = intArrayOf(1)
+                box(1, 0f, 200f, Color.BLUE, 2)
+                val control = box(2, 20f, 160f, Color.WHITE, 3)
+                control.flags = FLAG_PRESSABLE
+                box(3, 70f, 20f, Color.GREEN)
+                val style = ByteBuffer.allocate(14).put(0x1c).putFloat(1f).putFloat(0.5f).putInt(Color.RED)
+                scene.readPress(control, style.rewind() as ByteBuffer)
+                view = probeCanvas(activity, scene)
+                activity.setContentView(view)
+                view.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
+            }
+            check(drawn.await(5, TimeUnit.SECONDS)) { "Missing press frame" }
+            expect("resting", Color.WHITE, Color.WHITE)
+            touch(MotionEvent.ACTION_DOWN)
+            expect("held", Color.BLUE, Color.RED)
+            touch(MotionEvent.ACTION_UP)
+            expect("released", Color.WHITE, Color.WHITE)
         } finally {
             onMain { activity.finish() }
         }
@@ -443,7 +512,7 @@ class CanvasProbe : Instrumentation() {
             fields = ExactFieldHost(
                 activity, activity.packageName, content, scene, view,
                 onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-                onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+                onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
                 onDispatchFocus = { _, _, _, _ -> },
             )
             fields.sync(false)
@@ -575,6 +644,150 @@ internal fun probeCanvas(context: Context, scene: SceneState) = ExactCanvasView(
     onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
     onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
 )
+
+/** [box] is 64 dp wide and high at the origin and has no other paint. */
+private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneNode, density: Float, draw: () -> Bitmap) {
+    val dotted = 4
+    val dashed = 5
+    var pixels = draw()
+    fun ink(x: Float, y: Float) = pixels.getPixel((x * density).toInt(), (y * density).toInt())
+    fun drawSides(top: Int, right: Int, bottom: Int, left: Int, width: Float = 8f, topWidth: Float = width) {
+        val row = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN).put(0x21)
+            .putInt(top or (right shl 8) or (bottom shl 16) or (left shl 24))
+        row.rewind()
+        val before = scene.borderPattern(box)
+        box.renderDirty = false
+        with(scene) { readBorderPattern(box, row) }
+        check(box.renderDirty == (scene.borderPattern(box) != before)) { "A new pattern has to repaint the row" }
+        box.borderTop = topWidth
+        box.borderRight = width
+        box.borderBottom = width
+        box.borderLeft = width
+        pixels = draw()
+    }
+    /** Whether each point along the top side has ink, and that the other sides look the same. */
+    fun expectSides(depth: Float, vararg points: Pair<Float, Boolean>) {
+        for ((at, inked) in points) {
+            val sides = listOf(ink(at, depth), ink(64 - depth, at), ink(at, 64 - depth), ink(depth, at))
+            check(sides.all { it == if (inked) Color.RED else Color.TRANSPARENT }) { "At $at: $sides, expected ink: $inked" }
+        }
+    }
+    fun tint(color: Int) {
+        box.borderColorTop = color
+        box.borderColorRight = color
+        box.borderColorBottom = color
+        box.borderColorLeft = color
+    }
+    tint(Color.RED)
+
+    drawSides(dashed, dashed, dashed, dashed)
+    // Three dashes of 16 with gaps of 8 start and end at the corners.
+    expectSides(4f, 12f to true, 20f to false, 32f to true, 44f to false, 52f to true)
+    drawSides(dotted, dotted, dotted, dotted)
+    // Five round dots, 14 apart.
+    expectSides(4f, 4f to true, 11f to false, 18f to true, 25f to false, 32f to true, 60f to true)
+    expectSides(0.6f, 0.6f to false, 18f to true, 23f to false)
+    drawSides(dotted, dotted, dotted, dotted, width = 1f)
+    // Dots this small are squares and start at the far end.
+    expectSides(0.5f, 63.5f to true, 62.5f to false, 61.5f to true)
+
+    // The container of a native view draws its own border.
+    val container = ExactNativeContainer(context)
+    val size = (64 * density).toInt()
+    container.layout(0, 0, size, size)
+    val width = 8 * density
+    container.setBorder(width, width, width, width, Color.RED, Color.RED, Color.RED, Color.RED)
+    val patterns = dashed or (dashed shl 8) or (dashed shl 16) or (dashed shl 24)
+    container.setBorderPatterns(patterns)
+    pixels = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { container.draw(Canvas(it)) }
+    expectSides(4f, 12f to true, 20f to false, 32f to true)
+
+    // Each side keeps its own pattern and ink up to the diagonal of the corner.
+    box.borderColorLeft = Color.BLUE
+    drawSides(dashed, 0, 0, 0)
+    check(ink(6f, 2f) == Color.RED && ink(2f, 6f) == Color.BLUE) { "The corner of two inks" }
+    check(ink(20f, 4f) == Color.TRANSPARENT && ink(4f, 20f) == Color.BLUE) { "A solid side beside dashes" }
+    box.borderColorLeft = Color.RED
+    // Solid sides in one ink meet without a line, and translucent dashes do not add up.
+    drawSides(dotted, dotted, 0, 0)
+    check(listOf(2f, 4f, 6f).all { ink(it, 64 - it) == Color.RED }) { "A line between two solid sides" }
+    // Dots and dashes in one ink meet at the diagonal of the corner.
+    drawSides(dotted, dashed, dashed, dashed)
+    check(ink(7.4f, 0.5f) == Color.TRANSPARENT && ink(0.5f, 7.4f) == Color.RED) { "The corner of dots and dashes" }
+    check(listOf(2f, 3f, 5f).all { ink(it, it) == Color.RED }) { "A line across a dot" }
+    // Dots wider than the dashes beside them would show in a gap.
+    drawSides(dotted, dashed, dashed, dashed, width = 4f, topWidth = 16f)
+    check(ink(1f, 10f) == Color.TRANSPARENT && ink(8f, 10f) == Color.RED) { "Wide dots over a gap" }
+    tint(0x80FF0000.toInt())
+    drawSides(dashed, dashed, dashed, dashed)
+    check(listOf(2f, 4f, 6f).all { ink(it, it) == ink(12f, 4f) }) { "Translucent dashes add up at a corner" }
+    tint(Color.RED)
+
+    // A corner narrower than the border has no inner curve, so straight dashes fill it.
+    box.radiusTL = 4f
+    drawSides(dashed, dashed, dashed, dashed)
+    check(ink(1.6f, 1.6f) == Color.RED && ink(0.4f, 0.4f) == Color.TRANSPARENT) { "A corner narrower than the border" }
+    check(ink(20f, 4f) == Color.TRANSPARENT && ink(32f, 4f) == Color.RED) { "Dashes beside a narrow corner" }
+
+    // A straight side ends in a whole dash beside sides that follow a curve.
+    box.radiusTL = 24f
+    box.radiusTR = 24f
+    drawSides(dashed, dashed, dashed, dashed)
+    check(listOf(2f, 4f, 6f).all { ink(it, 64 - it) == Color.RED }) { "A line between a curved and a straight side" }
+    // Straight dots add nothing to the gaps of a curved side.
+    fun corner() = (1..3).flatMap { x ->
+        (x + 1..7).flatMap { listOf(ink(x.toFloat(), 64f - it), ink(64f - x, 64f - it)) }
+    }.map { it == Color.RED }
+    for (radius in 9..24 step 3) {
+        box.radiusTL = radius.toFloat()
+        box.borderColorBottom = Color.BLUE
+        drawSides(dashed, dashed, dotted, dashed)
+        val cut = corner()
+        box.borderColorBottom = Color.RED
+        drawSides(dashed, dashed, dotted, dashed)
+        check(corner() == cut) { "Dots over a curved side: ${corner()}, expected: $cut" }
+    }
+
+    // The dashes follow a rounded outline without ink outside its ring.
+    box.radiusTL = 24f
+    box.radiusTR = 24f
+    box.radiusBR = 24f
+    box.radiusBL = 24f
+    for ((bottom, topWidth) in listOf(dashed to 8f, 0 to 8f, dashed to 20f)) {
+        drawSides(dashed, dashed, bottom, dashed, topWidth = topWidth)
+        for (x in 0..23) for (y in 0..23) {
+            val outside = hypot(23.5f - x, 23.5f - y) > 24.5f
+            check(!outside || ink(x + 0.5f, y + 0.5f) == Color.TRANSPARENT) { "Ink at ($x, $y), outside the corner" }
+        }
+        check(ink(32f, 32f) == Color.TRANSPARENT) { "Ink inside the border" }
+        val top = (24..40).map { ink(it.toFloat(), 4f) }
+        check(topWidth > 8f || Color.RED in top && Color.TRANSPARENT in top) { "A rounded side without dashes: $top" }
+        if (bottom == 0) check((24..40).all { ink(it.toFloat(), 60f) == Color.RED }) { "A solid side has gaps" }
+        // Below a wider top the other sides are alike, so a dash runs through a corner between them unbroken.
+        if (topWidth > 8f) for (side in listOf(-1, 1)) {
+            val curve = (0..90).map {
+                val angle = it * PI.toFloat() / 180
+                ink(32 + side * (8 + 20 * sin(angle)), 40 + 20 * cos(angle)) == Color.RED
+            }
+            check((3..87).none { !curve[it] && curve[it - 3] && curve[it + 3] }) { "A line across a dash: $curve" }
+        }
+    }
+
+    // Only the neighbours of a wide side have wider dashes at the corner.
+    drawSides(dashed, dashed, dashed, dashed, topWidth = 40f)
+    val bottom = (16..48).map { ink(it.toFloat(), 60f) }
+    check(Color.TRANSPARENT in bottom && Color.RED in bottom) { "Ink of the other sides at the bottom: $bottom" }
+
+    scene.removeBorderPattern(box)
+    box.borderTop = 0f
+    box.borderRight = 0f
+    box.borderBottom = 0f
+    box.borderLeft = 0f
+    box.radiusTL = 0f
+    box.radiusTR = 0f
+    box.radiusBR = 0f
+    box.radiusBL = 0f
+}
 
 private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
@@ -723,8 +936,23 @@ private fun checkBoxClips(context: Context) {
     check(light() == true) // The rounded corner clips the whole badge.
     badge.x = 28f
     check(light() == false)
+    val tail = ByteBuffer.allocate(37).putInt(0x45585446)
+        .put(1).putInt(0).putInt(1).putInt(badge.id)
+        .putFloat(0f).putFloat(24f).putFloat(0f).putFloat(0f).putFloat(0f)
+    tail.flip()
+    check(scene.transforms.applyTail(tail, scene))
+    check(light() == true) { "Translated badge still controls the status bar" }
+    scene.transforms.clear()
+
+    view.offsetTopAndBottom(px(16))
+    check(light() == false) { "Missed the first safe pixel" }
+    badge.y = 2f
+    check(light() == true) { "Counted the status inset twice" }
+    view.offsetTopAndBottom(-px(16))
+    check(light() == false)
+    badge.y = 0f
     root.flags = FLAG_SCROLLS
-    // Supply only the height sample normally delivered by the native gesture engine.
+    // Supply the samples normally delivered by the native gesture engine.
     fun field(owner: Any, name: String) =
         owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
     val gestures = checkNotNull(field(view, "gestures"))
@@ -738,6 +966,12 @@ private fun checkBoxClips(context: Context) {
         check(light() == (if (id == root.id) null else true)) { "Ignored height override on $id" }
         heights.clear()
     }
+    @Suppress("UNCHECKED_CAST")
+    val photos = field(gestures, "photos") as MutableMap<Int, Int>
+    photos[badge.id] = 99
+    samples[99] = GestureController.TransformState().apply { ty = 24f }
+    check(light() == true) { "Dragged badge still controls the status bar" }
+    photos.clear()
     samples.clear()
     root.scrollY = 12f
     check(light() == true)
@@ -748,10 +982,13 @@ private fun checkBoxClips(context: Context) {
     root.flags = 0
     root.children = SceneNode.EMPTY_INTS
     root.opacity = 0.5f
-    fun drawShadow(blur: Float, spread: Float = 0f, x: Float = 16f, y: Float = 0f, box: SceneNode = root) {
-        val stamp = ByteBuffer.allocate(21).put(0x80.toByte()).putFloat(x).putFloat(y)
-            .putFloat(blur).putFloat(spread).putInt(Color.RED)
-        stamp.flip()
+    fun layer(ink: Int, x: Float = 0f, blur: Float = 0f, spread: Float = 0f, y: Float = 0f, inset: Boolean = false) =
+        ByteBuffer.allocate(21).put(if (inset) 0x81.toByte() else 0x80.toByte())
+            .putFloat(x).putFloat(y).putFloat(blur).putFloat(spread).putInt(ink).array()
+    fun drawShadows(box: SceneNode, vararg layers: ByteArray) {
+        val stamp = ByteBuffer.allocate(21 * layers.size + 1)
+        for (layer in layers) stamp.put(layer)
+        stamp.rewind()
         with(scene) {
             readShadow(box, stamp)
             indexShadows(false)
@@ -759,6 +996,8 @@ private fun checkBoxClips(context: Context) {
         pixels.eraseColor(Color.TRANSPARENT)
         view.draw(Canvas(pixels))
     }
+    fun drawShadow(blur: Float, spread: Float = 0f, x: Float = 16f, y: Float = 0f, box: SceneNode = root) =
+        drawShadows(box, layer(Color.RED, x, blur, spread, y))
     drawShadow(0f)
     expectPixel(32, 32, Color.TRANSPARENT)
     expectPixel(72, 2, Color.TRANSPARENT)
@@ -778,14 +1017,52 @@ private fun checkBoxClips(context: Context) {
     expectPixel(214, 10, Color.RED)
     expectPixel(220, 4, Color.TRANSPARENT)
 
-    // The caster is beyond the usual 64 dp scroll margin. Its shadow is in the viewport.
-    scene.removeShadow(root)
     root.radiusTL = 0f
     root.radiusTR = 0f
+    // The first layer covers the second, and an opaque ink stays opaque inside its blur.
+    drawShadows(root, layer(Color.RED, x = 16f, blur = 2f), layer(Color.BLUE, x = 16f, spread = 8f))
+    expectPixel(32, 32, Color.TRANSPARENT)
+    expectPixel(72, 32, Color.RED)
+    expectPixel(86, 32, Color.BLUE)
+
+    // Inset layers cover the background from the padding edge inwards, never the border's room.
+    root.bgColor = Color.GREEN
+    root.borderLeft = 8f
+    drawShadows(root, layer(Color.RED, x = 8f, inset = true), layer(Color.BLUE, x = 16f, inset = true))
+    check(!scene.shadowBranch(root)) { "An inset shadow stays in its box" }
+    for ((x, ink) in listOf(4 to Color.GREEN, 12 to Color.RED, 20 to Color.BLUE, 40 to Color.GREEN)) expectPixel(x, 32, ink)
+    expectPixel(72, 32, Color.TRANSPARENT)
+    // Spread narrows the opening to nothing. Rounded corners keep the ink inside.
+    root.radiusTL = 32f
+    drawShadows(root, layer(Color.RED, spread = 40f, inset = true))
+    expectPixel(2, 2, Color.TRANSPARENT)
+    expectPixel(36, 32, Color.RED)
+    root.bgColor = 0
+    root.borderLeft = 0f
+    root.radiusTL = 0f
+    drawShadows(root, layer(Color.RED, blur = 16f, inset = true))
+    val fall = listOf(0, 4, 12, 32).map { Color.alpha(pixels.getPixel((it * density).toInt(), (32 * density).toInt())) }
+    check(fall[0] in 100..140 && fall[1] in 20 until fall[0] && fall[2] < fall[1] && fall[3] == 0) {
+        "An inset blur falls from half its ink at the edge to none: $fall"
+    }
+
+    scene.removeShadow(root)
+    checkBorderPatterns(context, scene, root, density) {
+        pixels.eraseColor(Color.TRANSPARENT)
+        view.draw(Canvas(pixels))
+        pixels
+    }
     root.children = intArrayOf(badge.id)
+    root.clipEnabled = false
+    root.opacity = 0.5f
+    drawShadow(0f, x = 40f, y = 28f, box = badge)
+    check(scene.shadowBranch(root)) { "A bounded layer would clip the child shadow" }
+    check(shadowAlpha() in 127..128) { "Translucent parent clipped the child shadow" }
+    root.opacity = 1f
     root.flags = FLAG_SCROLLS
     root.scrollY = 0f
     root.contentHeight = 160f
+    // The caster is beyond the usual 64 dp scroll margin. Its shadow is in the viewport.
     badge.y = 140f
     drawShadow(0f, x = 0f, y = -128f, box = badge)
     expectPixel(32, 16, Color.RED)
@@ -803,13 +1080,11 @@ private fun checkBoxClips(context: Context) {
         nodes[2] = SceneNode(2).apply {
             parentId = 1
             kind = KIND_TEXT
-            // The paragraph paints the inline button before clipping its children.
             width = 100f
             height = 100f
             clipEnabled = true
             clipW = width
             clipH = height
-            radiusTL = 50f
             fontSize = 9f
             children = intArrayOf(3)
         }
@@ -833,10 +1108,10 @@ private fun checkBoxClips(context: Context) {
         check(changingAx.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
     }
     expectInline(true)
-    // A paint delta can reveal or hide a button without changing either box.
-    for (radius in listOf(50f, 0f)) {
+    // A paint delta can reveal or hide a button without changing a box. Its paragraph cuts it, as the outer box does.
+    for (id in 1..2) for (radius in listOf(50f, 0f)) {
         changing.enableAccessibilityTracking()
-        changing.paint(1, radius)
+        changing.paint(id, radius)
         check(changing.axTopologyChanged)
         changingView.onSceneUpdated()
         expectInline(radius == 0f)
@@ -901,12 +1176,20 @@ private fun checkBoxClips(context: Context) {
     view.draw(Canvas(pixels))
     expectPixel(32, 24, Color.RED)
     expectPixel(32, 56, Color.TRANSPARENT)
+
+    // Once the window has no background, this canvas paints what no page covers.
+    view.becomeGround()
+    page.bgColor = 0
+    view.draw(Canvas(pixels))
+    expectPixel(32, 8, ExactThemeState().surfaceArgb(false))
+    expectPixel(32, 56, ExactThemeState().surfaceArgb(false))
 }
 
 @Suppress("DEPRECATION")
 private fun checkSheetBars(context: Context) {
     val window = checkNotNull(android.app.Dialog(context).window)
     window.applyEdgeToEdge(Color.TRANSPARENT)
+    check(!window.isNavigationBarContrastEnforced)
     val backdrop = FrameLayout(context)
     val modern = Build.VERSION.SDK_INT >= 30
     val status = if (modern) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
@@ -983,336 +1266,4 @@ internal fun checkDefaultSheetDrag(context: Context) {
     send(MotionEvent.ACTION_MOVE, 80, 100)
     send(MotionEvent.ACTION_UP, 100, 100)
     check(requests == 1)
-}
-
-internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
-    val density = context.resources.displayMetrics.density
-    fun px(dp: Int) = (dp * density).roundToInt()
-    val scene = SceneState()
-    scene.roots = intArrayOf(1, 3)
-    val port = SceneNode(1).apply {
-        flags = FLAG_SCROLLS
-        width = 300f
-        height = 320f
-        contentHeight = 440f
-        children = intArrayOf(2)
-    }
-    scene.nodes[1] = port
-    scene.scrollableIds.add(1)
-    val hints = FieldHints(0, 0, scrollMarginBottom = 20f)
-    scene.nodes[2] = SceneNode(2).apply {
-        kind = KIND_FIELD
-        parentId = 1
-        text = "Editor"
-        fieldHints = hints.copy(top = 3f, right = 7f, bottom = 5f, left = 40f)
-        y = if (sheet) 4f else 240f
-        width = 280f
-        height = 48f
-    }
-    scene.editableIds.add(2)
-    val presses = mutableListOf<Int>()
-    val holds = mutableListOf<Int>()
-    val row = SceneNode(3).apply {
-        width = 300f
-        height = 96f
-        y = port.height
-        children = intArrayOf(4)
-    }
-    val footer = SceneNode(4).apply {
-        parentId = row.id
-        flags = FLAG_PRESSABLE
-        kind = KIND_PRESSABLE
-        width = row.width
-        height = row.height
-        bgColor = android.graphics.Color.BLACK
-    }
-    scene.nodes[row.id] = row
-    scene.nodes[footer.id] = footer
-    var dragged = 0
-    var dismissals = 0
-    val card = if (sheet) {
-        val detents = SheetDetentState()
-        detents.sync("medium large", GRABBER_AUTO)
-        SheetCardLayout(
-            context, detents, canDrag = { true }, canDismiss = { true },
-            isBlockedByPredictiveBack = { false },
-            resolveStopsPx = { intArrayOf(px(420), px(640)) },
-            availableHeightPx = { px(640) },
-            onApplyHeightPx = { dragged = it },
-            onDragDismiss = { dismissals++ },
-        )
-    } else null
-    val content = card?.content ?: FieldScrollLayout(context)
-    val root = card ?: content
-    lateinit var fields: ExactFieldHost
-    val canvas = ExactCanvasView(
-        context, scene, TextMeasurer(density),
-        ImageStore(context, context.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
-        ExactVectorRenderer(context.assets), ExactThemeState(),
-        onPress = { _, id, _ -> presses.add(id) },
-        onScrollReport = { _, _ -> },
-        onGestureCommit = { _, id, _, kind, _ ->
-            check(kind == 15)
-            holds.add(id)
-        },
-        onLocalScroll = { fields.sync(false) },
-    )
-    content.addView(canvas)
-    fields = ExactFieldHost(
-        context, context.packageName, content, scene, canvas,
-        onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-        onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
-        onDispatchFocus = { _, _, _, _ -> },
-    )
-    fun layout() {
-        val size = View.MeasureSpec.makeMeasureSpec(px(420), View.MeasureSpec.EXACTLY)
-        root.measure(size, size)
-        root.layout(0, 0, px(420), px(420))
-    }
-    fields.sync(false)
-    val covered = content.getChildAt(1) as EditText
-    check(covered.requestFocus())
-    covered.setSelection(6, 3)
-    port.flags = FLAG_SCROLLS or FLAG_COVERED
-    fields.sync(false)
-    check(covered.parent == null)
-    port.flags = FLAG_SCROLLS
-    fields.sync(false)
-    layout()
-    val edit = content.getChildAt(1) as EditText
-    check(edit !== covered && edit.isFocused)
-    check(!edit.includeFontPadding)
-    check(edit.paddingLeft == px(40) && edit.paddingRight == px(47) - px(40))
-    check(edit.paddingTop == px(3) && edit.paddingBottom == px(8) - px(3))
-    scene.nodes.getValue(2).fieldHints = hints
-    scene.revision++
-    fields.sync(false)
-    layout()
-    check(content.getChildAt(1) === edit && edit.isFocused && edit.maxLines == 1)
-    check(edit.includeFontPadding)
-    check(edit.paddingLeft == 0 && edit.paddingRight == 0 && edit.paddingTop == 0 && edit.paddingBottom == 0)
-    check(edit.selectionStart == 6 && edit.selectionEnd == 3) {
-        "Remount or padding change collapsed the backward selection"
-    }
-    check(edit.requestFocus())
-    class Stroke(val y: Float, val x: Int = 100) {
-        private val start = SystemClock.uptimeMillis()
-        fun send(action: Int, t: Long, dy: Int, dx: Int = 0, returnToStart: Boolean = false) {
-            val event = MotionEvent.obtain(start, start + t, action, px(x + dx).toFloat(), y + dy, 0)
-            try {
-                if (returnToStart) event.addBatch(start + t + 1, px(x).toFloat(), y, 1f, 1f, 0)
-                event.source = InputDevice.SOURCE_TOUCHSCREEN
-                check(root.dispatchTouchEvent(event))
-            } finally {
-                event.recycle()
-            }
-            layout()
-        }
-    }
-    fun drag(
-        distance: Int,
-        delay: Long = 0,
-        across: Int = 0,
-        firstPx: Int = px(distance / 2),
-        holdBeforeRelease: Long? = null,
-    ): Int = with(Stroke((edit.top + edit.bottom) * 0.5f)) {
-        send(MotionEvent.ACTION_DOWN, 0, 0)
-        send(MotionEvent.ACTION_MOVE, delay + 20, firstPx, across / 2)
-        send(MotionEvent.ACTION_MOVE, delay + 40, px(distance), across)
-        val height = dragged
-        val end = if (holdBeforeRelease == null) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
-        send(end, delay + 60 + (holdBeforeRelease ?: 0), px(distance), across)
-        card?.cancelDetentAnimation()
-        height
-    }
-    val slop = ViewConfiguration.get(context).scaledTouchSlop
-    fun scrollDistance(dp: Int) = (px(dp) - slop) / density
-    if (sheet) {
-        // The sheet owns the top band even when a move lands exactly on the threshold.
-        for (first in listOf(slop, slop + px(8))) {
-            dragged = 0
-            val height = drag(-64, firstPx = -first)
-            check(port.scrollY == 0f && abs(height - px(484)) <= 1) {
-                "First move $first px scrolled the form by ${port.scrollY} and sized the sheet to $height"
-            }
-        }
-        // A quick pull dismisses the sheet only if the finger lifts while still moving.
-        check(abs(drag(48, holdBeforeRelease = 500) - px(372)) <= 1)
-        check(dismissals == 0)
-        drag(48, holdBeforeRelease = 0)
-        check(dismissals == 1)
-        scene.nodes[2]!!.y = 240f
-        scene.revision++
-        fields.sync(false)
-        layout()
-    }
-    drag(-64, delay = ViewConfiguration.getLongPressTimeout().toLong())
-    check(port.scrollY == 0f)
-    drag(-64, across = 96)
-    check(port.scrollY == 0f)
-    drag(-64)
-    check(abs(port.scrollY - scrollDistance(64)) < 1f) { "A drag from the field moved the form by ${port.scrollY}" }
-    drag(64)
-    check(abs(port.scrollY) < 1f)
-    port.height = 200f
-    row.y = port.height
-    for (height in listOf(32f, 48f)) {
-        scene.nodes.getValue(2).height = height
-        scene.revision++
-        fields.sync(false)
-        layout()
-        check(edit.parent === content && edit.isFocused && abs(edit.bottom - px(180)) <= 1) {
-            "Expected 20 dp below the ${height} dp editor at offset ${port.scrollY}"
-        }
-    }
-    val beforeDrag = port.scrollY
-    drag(32)
-    check(abs(beforeDrag - port.scrollY - scrollDistance(32)) < 1f) { "Focus overrode a later drag" }
-    fun tap(travel: Int, hold: SceneNode? = null) = with(Stroke(px(248).toFloat())) {
-        send(MotionEvent.ACTION_DOWN, 0, 0)
-        send(MotionEvent.ACTION_MOVE, 10, px(travel), returnToStart = true)
-        if (hold != null) canvas.commitGesture(hold.id, 15, "")
-        send(MotionEvent.ACTION_UP, 20, 0)
-    }
-    tap(32)
-    check(presses.isEmpty()) { "A move out and back in one batch pressed the footer" }
-    tap(1, hold = footer)
-    tap(1, hold = row)
-    check(holds == listOf(footer.id, row.id) && presses.isEmpty()) {
-        "Holding the footer and its row delivered holds $holds and taps $presses"
-    }
-    tap(1)
-    check(presses == listOf(footer.id))
-
-    val clear = SceneNode(5).apply {
-        parentId = port.id
-        flags = FLAG_PRESSABLE
-        kind = KIND_PRESSABLE
-        x = 208f
-        y = scene.nodes.getValue(2).y
-        width = 72f
-        height = 48f
-    }
-    scene.nodes[clear.id] = clear
-    fun tapField(x: Int = 244) = with(Stroke(edit.top + px(16).toFloat(), x)) {
-        presses.clear()
-        edit.clearFocus()
-        check(!edit.isFocused)
-        send(MotionEvent.ACTION_DOWN, 0, 0)
-        send(MotionEvent.ACTION_UP, 20, 0)
-    }
-    port.children = intArrayOf(2, clear.id)
-    edit.translationX = px(20).toFloat()
-    tapField(210)
-    edit.translationX = 0f
-    check(presses == listOf(clear.id) && !edit.isFocused) { "Translated field took the button tap" }
-    tapField()
-    check(presses == listOf(clear.id) && !edit.isFocused) { "The editor took the button's tap" }
-    port.children = intArrayOf(clear.id, 2)
-    tapField()
-    check(presses.isEmpty() && edit.isFocused) { "The top editor missed the tap" }
-    port.children = intArrayOf(2)
-    scene.nodes.remove(clear.id)
-
-    val field = scene.nodes.getValue(2)
-    // Round the field's edge down by a quarter pixel, first on the field and then on its parent.
-    for (node in listOf(field, port)) {
-        node.x = (px(10) + 0.25f) / density
-        fields.sync(false)
-        layout()
-        tapField(10)
-        check(edit.isFocused && presses.isEmpty()) { "The editor missed the first pixel of ${node.id}" }
-        node.x = 0f
-    }
-    fields.sync(false)
-    layout()
-    field.layoutSample = doubleArrayOf(60.0, field.y.toDouble(), field.width.toDouble(), field.height.toDouble())
-    check(field.shownX != field.x)
-    tapField(20)
-    check(edit.isFocused && presses.isEmpty()) { "The editor missed a tap during layout motion" }
-    field.layoutSample = null
-
-    port.flags = FLAG_SCROLLS or FLAG_PRESSABLE
-    for (flags in listOf(FLAG_DISABLED, 0)) {
-        field.flags = flags
-        fields.sync(false)
-        layout()
-        tapField()
-        check(presses.isEmpty() && edit.isFocused == !field.isDisabled)
-        val hit = canvas.hitTest(244f, edit.top / density + 16f)
-        check(hit.pressableId == 0 && hit.scrollId == port.id) {
-            "The field hit selected press ${hit.pressableId} and scroller ${hit.scrollId}"
-        }
-    }
-    port.flags = FLAG_SCROLLS
-
-    // Half of the editor crosses a fixed header. Only the native view paints green.
-    port.y = 56f
-    row.y = port.y + port.height
-    scene.nodes.getValue(2).y = 16f
-    port.scrollY = 40f
-    fields.sync(false)
-    layout()
-    check(abs(edit.top - px(32)) <= 1 && edit.isFocused)
-    edit.setBackgroundColor(Color.GREEN)
-    val pixels = Bitmap.createBitmap(px(80), px(96), Bitmap.Config.ARGB_8888)
-    val target = Canvas(pixels)
-    pixels.eraseColor(Color.RED)
-    content.draw(target)
-    val headerClear = pixels.getPixel(px(64), px(48)) == Color.RED
-    pixels.eraseColor(Color.RED)
-    canvas.draw(target)
-    val inContent = pixels.getPixel(px(64), px(64)) == Color.GREEN
-    check(headerClear && inContent) { "Header clear: $headerClear, editor in scroll content: $inContent" }
-    val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, px(64).toFloat(), px(16).toFloat(), 0)
-    try {
-        check(!edit.dispatchTouchEvent(down)) { "Clipped editor took a header tap" }
-    } finally {
-        down.recycle()
-    }
-    port.scrollY = 0f
-    fields.sync(false)
-    layout()
-    check(edit.clipBounds == null && edit.isFocused && abs(edit.top - px(72)) <= 1)
-
-    if (Build.VERSION.SDK_INT >= 31 && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-        // The unattached editor draws directly into its parent's recording.
-        // A screen-sized recording would stretch the fixed header too.
-        for (bottom in listOf(false, true)) {
-            port.scrollY = if (bottom) port.maxScrollY else 0f
-            scene.nodes.getValue(2).y = if (bottom) 376f else 16f
-            fields.sync(false)
-            layout()
-            val start = SystemClock.uptimeMillis()
-            fun pull(action: Int, ms: Long, y: Int) {
-                val event = MotionEvent.obtain(start, start + ms, action, px(290).toFloat(), px(y).toFloat(), 0)
-                try {
-                    check(canvas.onTouchEvent(event))
-                } finally {
-                    event.recycle()
-                }
-            }
-            pull(MotionEvent.ACTION_DOWN, 0, 156)
-            pull(MotionEvent.ACTION_MOVE, 20, if (bottom) 100 else 212)
-            var draws = 0
-            edit.background = object : ColorDrawable(Color.GREEN) {
-                override fun draw(target: Canvas) {
-                    check(target.width == px(300) && target.height == px(200)) {
-                        "Editor drawn in ${target.width} by ${target.height} outside its viewport"
-                    }
-                    draws++
-                    super.draw(target)
-                }
-            }
-            val frame = RenderNode("frame")
-            val recording = frame.beginRecording(content.width, content.height)
-            try {
-                content.draw(recording)
-            } finally {
-                frame.endRecording()
-                pull(MotionEvent.ACTION_CANCEL, 40, 156)
-            }
-            check(draws == 1) { "Expected one editor in the stretched viewport, saw $draws" }
-        }
-    }
 }

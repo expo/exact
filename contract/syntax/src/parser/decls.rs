@@ -106,16 +106,28 @@ impl Parser<'_> {
             self.expect_word("failed")?;
             self.expect_punct("(")?;
             let (param, binder) = self.ident()?;
+            let mut params = vec![Param {
+                name: param,
+                ty: Some(TypeExpr::Named("Failure".into(), binder)),
+                span: binder,
+            }];
+            if self.eat_punct(",") {
+                let (name, span) = self.ident()?;
+                if name == params[0].name {
+                    return duplicate("action parameter", &name, span, binder);
+                }
+                params.push(Param {
+                    name,
+                    ty: None,
+                    span,
+                });
+            }
             self.expect_punct(")")?;
             let (requires, body) = self.action_body(at)?;
             let handler = format!("@failed:{name}");
             actions.push(Action {
                 name: handler.clone(),
-                params: vec![Param {
-                    name: param,
-                    ty: Some(TypeExpr::Named("Failure".into(), binder)),
-                    span: binder,
-                }],
+                params,
                 requires,
                 body,
                 span: at,
@@ -479,8 +491,8 @@ impl Parser<'_> {
     pub(super) fn task(&mut self) -> R<Task> {
         let span = self.expect_word("task")?;
         let name = self.named_ident(span)?;
-        // @ref LLP 1092 D7 — `mount`, or a gate: `when cond [key=expr]`, or
-        // `key=expr` alone (`when true`), spelled as `for` spells its key.
+        // @ref LLP 1092 D7 — `mount`, or a gate: `when cond`, `key=expr`
+        // or both, spelled as `for` spells its key.
         let Some((gate, key)) = self.gate()? else {
             return self.err(
                 "syntax-task-start",

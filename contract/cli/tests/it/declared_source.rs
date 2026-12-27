@@ -246,12 +246,176 @@ fn a_declaration_formats_unchanged() {
         let source = APP.replace("  pointer", &format!("{line}  pointer"));
         assert_eq!(contract_syntax::fmt::format(&source).unwrap(), source);
     }
-    for name in ["échec", &"é".repeat(64), "two words"] {
+    let longest = format!("/{}", "a".repeat(127));
+    for name in [
+        "échec",
+        &"é".repeat(64),
+        "two words",
+        "/error/code",
+        "/errors/0/code",
+        "/a.b/c~1d/~01",
+        &longest,
+    ] {
         let app = APP.replace("  pointer", &format!("  refusal \"{name}\"\n  pointer"));
         let plan = contract::compile(&app).unwrap();
         let weather = plan.fetch_named("weather").unwrap();
         assert_eq!(plan.refusal_field(weather.source), Some(name));
     }
+}
+
+#[test]
+fn live_is_one_word_on_a_source_that_only_reads() {
+    let source = APP.replace("  pointer", "  live\n  pointer");
+    assert_eq!(contract_syntax::fmt::format(&source).unwrap(), source);
+    let plan = contract::compile(&source).unwrap();
+    assert!(plan.is_live(plan.fetch_named("weather").unwrap().source));
+    let read = "source read() -> string:\n  url \"https://posts.example\"";
+    let app = "\ncomponent App:\n  resource item = read()\n  view:\n    text item\n";
+    contract::compile(&format!("{read}\n  method \"POST\"\n  live{app}")).unwrap();
+    for (declaration, fix) in [
+        ("live 1", "alone on its line"),
+        ("live \"1s\"", "alone on its line"),
+        ("live\n  live", "live"),
+        (
+            "method \"PATCH\"\n  live",
+            "Remove `live` from `source read`",
+        ),
+        (
+            "method \"DELETE\"\n  live",
+            "Remove `live` from `source read`",
+        ),
+        (
+            "graphql \"mutation { add }\"\n  live",
+            "Remove `live` from `source read`",
+        ),
+    ] {
+        let why = refused(&format!("{read}\n  {declaration}{app}"));
+        assert!(why.contains(fix), "{declaration}: {why}");
+    }
+    let api = "api demo:\n  url \"https://posts.example\"\n  live\n  source read() -> string";
+    let why = refused(&format!("{api}{app}"));
+    assert!(why.contains("Move `live` from the `api`"), "{why}");
+}
+
+/// Everything else a source can be used for asks once, so it needs a source of its own.
+#[test]
+fn live_is_refused_where_an_answer_is_asked_for_once() {
+    let app = |id: &str, declarations: &str| {
+        format!(
+            r#"type Item = {{ id: string, text: string }}
+source read({id}) -> Item:
+  url "https://posts.example/item"
+  live
+component App:
+  state ids = ["a"]
+{declarations}
+  view:
+    text "ok"
+"#
+        )
+    };
+    for (id, declarations, fix) in [
+        (
+            "id: string",
+            "  resource items = read(id) for id in ids key=id as shape Item",
+            "Remove `live` from `read`, or `for` from `items`",
+        ),
+        (
+            "",
+            "  mutation saved as shape Item\n  action save():\n    send saved = read()",
+            "a second source without `live`",
+        ),
+    ] {
+        let source = app(id, declarations);
+        contract::compile(&source.replace("  live\n", "")).unwrap();
+        let why = refused(&source);
+        assert!(why.contains(fix), "{why}");
+    }
+    let endpoint = app(
+        "id: string",
+        "  resource items = posts.read(id) for id in ids key=id as shape Item",
+    )
+    .replacen(
+        "source read",
+        "api posts:\n  url \"https://posts.example\"\n  source read",
+        1,
+    )
+    .replacen(
+        "  url \"https://posts.example/item\"\n  live",
+        "    get \"/item\"\n    live",
+        1,
+    );
+    let why = refused(&endpoint);
+    assert!(why.contains("Remove `live` from"), "{why}");
+}
+
+#[test]
+fn an_event_stream_is_not_also_live() {
+    let app = std::env::temp_dir().join(format!("exact-live-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    let entry = app.join("app.contract");
+    let source = r#"source changes() -> string:
+  url "https://requests.example/changes"
+  live
+component App:
+  state latest = ""
+  resource event = changes()
+  action record():
+    latest = event
+  view:
+    text latest
+"#;
+    let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.stream","name":"Stream"},"event_streams":{"event":{"on_event":"record"}}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(&entry, source).unwrap();
+    let compile = || contract::compile_path_mapped_with_omissions(&entry, false).map(|_| ());
+    let errors = format!("{:?}", compile().unwrap_err());
+    assert!(errors.contains("Remove `live` from `changes`"), "{errors}");
+    std::fs::write(&entry, source.replace("  live\n", "")).unwrap();
+    compile().unwrap();
+    std::fs::remove_dir_all(&app).unwrap();
+}
+
+#[test]
+fn only_a_declared_stream_reads_its_answer_as_an_option() {
+    let app = std::env::temp_dir().join(format!("exact-option-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    let entry = app.join("app.contract");
+    let source = r#"source room(id: string) -> string:
+  url "https://requests.example/{id}"
+component App:
+  state id = "a"
+  resource event = room(id) as shape string?
+  action record():
+    id = "b"
+  view:
+    text (match event { case some(e) => e, case none => "none" })
+"#;
+    std::fs::write(&entry, source).unwrap();
+    let compile = |streams: &str| {
+        let manifest = format!(
+            r#"{{"name":"Rooms","app":{{"id":"dev.exact.rooms","name":"Rooms"}}{streams}}}"#
+        );
+        std::fs::write(app.join("app.json"), manifest).unwrap();
+        contract::compile_path_mapped_with_omissions(&entry, false).map(|_| ())
+    };
+    let errors = format!("{:?}", compile("").unwrap_err());
+    assert!(errors.contains("type-source-declared"), "{errors}");
+    let streams = r#","event_streams":{"event":{"on_event":"record"}}"#;
+    compile(streams).unwrap();
+    // An ordinary resource and a placeholder read one answer in the shape of the source.
+    let listed = "source list(id: string) -> string?:\n  url \"https://requests.example/list/{id}\"\ncomponent App:";
+    let source = source.replace("component App:", listed);
+    for ordinary in [
+        "resource once = room(\"a\") as shape string?",
+        "resource other = list(id) as shape string? else room(\"a\")",
+    ] {
+        let with = source.replace("  view:\n", &format!("  {ordinary}\n  view:\n"));
+        std::fs::write(&entry, with).unwrap();
+        let errors = format!("{:?}", compile(streams).unwrap_err());
+        assert!(errors.contains("type-source-declared"), "{errors}");
+    }
+    std::fs::remove_dir_all(&app).unwrap();
 }
 
 #[test]
@@ -262,7 +426,11 @@ fn refusal_must_name_one_http_member_at_its_declaration() {
     for declaration in [
         "refusal \"\"",
         "refusal \"reason\"",
-        "refusal \"/error\"",
+        "refusal \"/reason\"",
+        "refusal \"/error/~2\"",
+        "refusal \"/error~\"",
+        "refusal \"/a\u{7f}\"",
+        &format!("refusal \"/{}\"", "a".repeat(128)),
         "refusal \"data.error\"",
         "refusal \"a/b\"",
         "refusal \"   \"",
@@ -292,4 +460,75 @@ fn refusal_must_name_one_http_member_at_its_declaration() {
     let remote = source.replace("-> string", "as remote X3RS");
     assert!(refused(&format!("{api}\n  refusal none{app}")).contains("refusal"));
     assert!(refused(&format!("{remote}\n  refusal \"error\"{app}")).contains("refusal"));
+}
+
+/// LLP 1162.002: an `api` sets a limit for its sources, and each can replace or clear it.
+#[test]
+fn a_timeout_is_whole_milliseconds_that_a_source_can_override() {
+    let source = APP.replace("  pointer", "  timeout 20000\n  pointer");
+    assert_eq!(contract_syntax::fmt::format(&source).unwrap(), source);
+    let limit = |source: &str, name: &str| {
+        let plan = contract::compile(source).unwrap();
+        plan.request_timeout(plan.fetch_named(name).unwrap().source)
+    };
+    assert_eq!(limit(APP, "weather"), None, "no source has a limit unasked");
+    assert_eq!(limit(&source, "weather"), Some(20_000));
+    let api = |line: &str| {
+        format!(
+            "api demo:\n  url \"https://posts.example\"\n  timeout 20000\n  source read() -> string:\n    get \"/item\"{line}\ncomponent App:\n  resource item = demo.read()\n  view:\n    text item\n"
+        )
+    };
+    assert_eq!(limit(&api(""), "demo__read"), Some(20_000));
+    assert_eq!(limit(&api("\n    timeout 100"), "demo__read"), Some(100));
+    assert_eq!(limit(&api("\n    timeout none"), "demo__read"), None);
+    // A browser fires a longer timer at once (HTML, "timers").
+    let longest = "\n    timeout 99999999999";
+    assert_eq!(limit(&api(longest), "demo__read"), Some(i32::MAX as u32));
+    for line in ["99", "0", "1.5", "\"20s\"", "20 s", "soon", ""] {
+        let why = refused(&api(&format!("\n    timeout {line}")));
+        assert!(
+            why.contains("whole number of milliseconds"),
+            "{line}: {why}"
+        );
+    }
+    let why = refused(&api("").replacen("timeout 20000", "timeout none", 1));
+    assert!(
+        why.contains("Remove `timeout none` from the `api`"),
+        "{why}"
+    );
+    let twice = "timeout 20000\n  timeout 100";
+    let why = refused(&api("").replacen("timeout 20000", twice, 1));
+    assert!(why.contains("Keep only one `timeout` default"), "{why}");
+}
+
+/// A stream has no last byte, so it takes no limit, not even its `api`'s.
+#[test]
+fn an_event_stream_refuses_a_timeout() {
+    let app = std::env::temp_dir().join(format!("exact-timeout-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    let entry = app.join("app.contract");
+    let source = r#"api posts:
+  url "https://requests.example"
+  timeout 20000
+  source changes() -> string:
+    get "/changes"
+component App:
+  state latest = ""
+  resource event = posts.changes()
+  action record():
+    latest = event
+  view:
+    text latest
+"#;
+    let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.stream","name":"Stream"},"event_streams":{"event":{"on_event":"record"}}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(&entry, source).unwrap();
+    let compile = || contract::compile_path_mapped_with_omissions(&entry, false).map(|_| ());
+    let errors = format!("{:?}", compile().unwrap_err());
+    assert!(errors.contains("`timeout none`"), "{errors}");
+    assert!(errors.contains("idle_ms"), "{errors}");
+    let cleared = source.replace("\"/changes\"\n", "\"/changes\"\n    timeout none\n");
+    std::fs::write(&entry, cleared).unwrap();
+    compile().unwrap();
+    std::fs::remove_dir_all(&app).unwrap();
 }

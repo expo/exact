@@ -3,18 +3,23 @@ use super::local::Build;
 use crate::strings;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+mod stage;
+pub(super) use stage::captures_source_location;
 
 pub(super) fn run(program: &str, args: &[String]) -> crate::Result<String> {
     crate::run_in(Path::new("."), program, args)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Graph {
     packages: BTreeMap<String, PathBuf>,
     frameworks: BTreeMap<String, PathBuf>,
     bundles: BTreeMap<String, PathBuf>,
+    pub(super) shaders: BTreeSet<PathBuf>,
 }
 
 pub(super) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
@@ -67,7 +72,29 @@ impl Graph {
                 format!("{} needs SDK/<LibraryName>/Package.swift", provider.display()));
             unique(&mut self.packages, &package, "Swift package")?;
         }
+        for dir in [provider, &provider.with_file_name("apple")] {
+            for entry in fs::read_dir(dir).into_iter().flatten() {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                let name = path.file_name().unwrap().to_string_lossy();
+                if name.ends_with(".metal") && !name.starts_with('.') {
+                    reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
+                    self.shaders.insert(path);
+                }
+            }
+        }
         self.resources(&provider.join("Resources"))
+    }
+
+    /// Compile the library that `makeDefaultLibrary()` opens.
+    pub(super) fn shade(&self, bundle: &Path, sdk: &str, triple: &str) -> Result<(), String> {
+        return_if!(self.shaders.is_empty() => Ok(()));
+        let (_, system) = triple.split_once('-').ok_or("invalid Apple triple")?;
+        let target = format!("air64-{system}");
+        let library = bundle.join("default.metallib").display().to_string();
+        let mut args = strings(&["--sdk", sdk, "metal", "-target", &target, "-o", &library]);
+        args.extend(self.shaders.iter().map(|path| path.display().to_string()));
+        run("xcrun", &args)?;
+        Ok(())
     }
 
     fn resources(&mut self, dir: &Path) -> Result<(), String> {
@@ -115,6 +142,15 @@ impl Graph {
                 path.file_stem().unwrap().to_string_lossy().into_owned(),
             ]);
         }
+        self.copy_bundles(bundle)
+    }
+
+    /// The names of the providers' resource bundles.
+    pub(super) fn bundle_names(&self) -> impl Iterator<Item = &OsStr> {
+        self.bundles.values().filter_map(|path| path.file_name())
+    }
+
+    pub(super) fn copy_bundles(&self, bundle: &Path) -> Result<(), String> {
         for source in self.bundles.values() {
             let target = bundle.join(source.file_name().unwrap());
             reject_if!(target.is_symlink() => "resource bundle destination is a symlink");
@@ -145,18 +181,18 @@ impl Graph {
             dependencies.push(format!(".package(path: {path:?})"));
             products.push(format!(".product(name: {name:?}, package: {name:?})"));
         }
-        let os = ctx
+        let (arch, os) = ctx
             .triple
-            .split("-apple-")
-            .nth(1)
+            .split_once("-apple-")
             .ok_or("invalid Apple triple")?;
-        let (platform, version) = if let Some(ios) = os.strip_prefix("ios") {
-            ("iOS", ios.strip_suffix("-simulator").unwrap_or(ios))
+        let (platform, version, destination) = if let Some(mac) = os.strip_prefix("macos") {
+            ("macOS", mac, "macos")
         } else {
-            (
-                "macOS",
-                os.strip_prefix("macos").ok_or("unsupported Apple target")?,
-            )
+            let ios = os.strip_prefix("ios").ok_or("unsupported Apple target")?;
+            match ios.strip_suffix("-simulator") {
+                Some(version) => ("iOS", version, "ios-simulator"),
+                None => ("iOS", ios, "ios"),
+            }
         };
         let manifest = format!(
             r#"// swift-tools-version: 6.0
@@ -196,8 +232,10 @@ let package = Package(
             "--disable-automatic-resolution",
             "--product",
             "ExactAppSDK",
+            // A version here overrides every dependency's deployment target.
+            // Only the anchor package needs the app minimum.
             "--triple",
-            ctx.triple,
+            &format!("{arch}-apple-{destination}"),
             "--sdk",
             ctx.sdk,
         ]);
@@ -208,7 +246,7 @@ let package = Package(
             args.extend(strings(&["--build-system", "swiftbuild"]));
         }
         run("xcrun", &args).map_err(|e| {
-            format!("Swift SDK graph for {} failed. Check modules/Package.resolved and the library products. {e:?}", ctx.triple)
+            format!("Swift SDK graph for {} failed. Check modules/Package.resolved and the library products. {e}", ctx.triple)
         })?;
         args.push("--show-bin-path".into());
         let bin = PathBuf::from(run("xcrun", &args).map_err(|e| format!("{e:?}"))?);

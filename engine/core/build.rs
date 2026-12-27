@@ -3,9 +3,35 @@
 use exact_schema::metrics;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
+#[path = "../../plan/build/product.rs"]
+#[allow(dead_code)]
+mod product;
+
 fn main() {
+    println!(
+        "cargo:rustc-env=EXACT_BUTTON_SPINNER={}",
+        exact_schema::BUTTON_SPINNER
+    );
+    let [inline_sides, _, item_order, ..] = product::style_readers();
+    product::marked("exact_text_language", product::code_links::TEXT_LANGUAGE);
+    product::marked("exact_run_room", product::code_links::RUN_ROOM);
+    product::marked("exact_list_refresh", product::code_links::LIST_REFRESH);
+    product::marked("exact_moved_rows", product::code_links::MOVED_ROWS);
+    let modes = product::marked("exact_theme_modes", product::code_links::THEME_MODES);
+    product::marked("exact_dials", product::code_links::DIALS);
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
+    // Without typography or item order, a mode needs the last byte of the layout record.
+    println!("cargo:rustc-check-cfg=cfg(exact_packed_flow)");
+    if modes && !item_order && !enabled("TYPOGRAPHY") {
+        println!("cargo:rustc-cfg=exact_packed_flow");
+    }
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    // The rows of a bound iOS list make room for their selection marks at the inline start.
+    let selection = os == "ios" && enabled("LIST_SELECTION");
+    if selection && !inline_sides {
+        println!("cargo:rustc-cfg=exact_inline_sides");
+    }
     let development = enabled("ANDROID_DIAGNOSTICS") || enabled("IOS_DEVELOPMENT");
     if development || !matches!(os.as_str(), "android" | "ios") {
         println!("cargo:rustc-cfg=exact_layout_diagnostics");
@@ -47,7 +73,7 @@ fn main() {
         exact_schema::MetricValue::Text("unset") => 0,
         _ => panic!("heading weight must be numeric or unset"),
     });
-    let ios = metrics::column_index(Ios);
+    let [ios, mac] = [Ios, Mac].map(metrics::column_index);
     let (w, h) = metrics::BUTTON_DEFAULT_SIZE;
     let button = [(w * 64.) as i32, (h * 64.) as i32];
     let to_u = |v: f32| (v * 64. + 0.5) as i32;
@@ -63,6 +89,8 @@ fn main() {
         [164., 36.],       // Date
         [131.796_88, 36.], // Time
         [247., 36.],       // DateTimeLocal
+        [94., 32.],        // Stepper
+        [36., 36.],        // Color
     ]
     .map(|size| size.map(to_u));
     // The light and dark colour of each inset side, top first, as the kernel paints it:
@@ -79,8 +107,10 @@ fn main() {
         out,
         "{weights:?};
 const IOS_COLUMN: usize = {ios};
+#[cfg(all(target_vendor = \"apple\", not(exact_no_system_spacing)))]
+const MAC_COLUMN: usize = {mac};
 pub(crate) const BUTTON_SIZE: [i32; 2] = {button:?};
-pub(crate) const CONTROL_SIZES: [[i32; 2]; 8] = {controls:?};
+pub(crate) const CONTROL_SIZES: [[i32; 2]; 10] = {controls:?};
 pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};
 const LENGTHS: &[[f32; BODY_COUNT]] = &["
     )
@@ -100,7 +130,7 @@ const LENGTHS: &[[f32; BODY_COUNT]] = &["
             "title3" => (22, 28),
             "headline" | "body" | "callout" => (16, 24),
             "subheadline" => (14, 20),
-            "footnote" | "caption1" => (12, 16),
+            "footnote" | "caption1" | "list-footer" => (12, 16),
             "caption2" => (11, 16),
             name => panic!("missing Material type for {name}"),
         };

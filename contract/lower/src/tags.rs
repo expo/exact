@@ -36,6 +36,10 @@ pub enum AttrTarget {
     MediaMetadata,
     /// A draggable link's public and local representations (LLP 1263.003 D1).
     DataTransfer,
+    /// `requires=` on a grouped row: the compiler checks it and no host reads it.
+    RequiredLayout,
+    /// The title of a header button where the platform has no system toolbar buttons.
+    FallbackTitle,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,13 +86,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             ],
             &[(PropId::SemanticTag, "widget-surface")],
         ),
-        "column" => view(
-            &[
-                (StyleId::Display, "flex"),
-                (StyleId::FlexDirection, "column"),
-            ],
-            &[],
-        ),
+        "column" => view(COLUMN, &[]),
         "row" => view(
             &[(StyleId::Display, "flex"), (StyleId::FlexDirection, "row")],
             &[],
@@ -100,10 +98,20 @@ pub fn tag(name: &str) -> Option<Tag> {
         // @ref LLP 1021 D1 — HTML's separator, one hairline (LLP 1115.000
         // D10.3); void.
         "hr" => view(crate::menus::HR, &[(PropId::SemanticTag, "hr")]),
+        "label" => view(&[], &[(PropId::SemanticTag, "label")]),
         "main" => view(&[], &[(PropId::SemanticTag, "main")]),
         "header" => view(&[], &[(PropId::SemanticTag, "header")]),
         "nav" => view(&[], &[(PropId::SemanticTag, "nav")]),
         "section" => view(&[], &[(PropId::SemanticTag, "section")]),
+        "fieldset" => view(&[], &[(PropId::SemanticTag, "fieldset")]),
+        "legend" => view(&[], &[(PropId::SemanticTag, "legend")]),
+        "details" => view(&[], &[(PropId::SemanticTag, "details")]),
+        "summary" => Tag {
+            node_type: NodeType::Pressable,
+            fixed_styles: &[],
+            fixed_props: &[(PropId::SemanticTag, "summary")],
+            positional: None,
+        },
         "footer" => view(&[], &[(PropId::SemanticTag, "footer")]),
         "article" => view(&[], &[(PropId::SemanticTag, "article")]),
         "aside" => view(&[], &[(PropId::SemanticTag, "aside")]),
@@ -202,6 +210,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             positional: Some(PropId::Src),
         },
         "audio" => crate::media::AUDIO,
+        "source" => crate::media::SOURCE,
         "image" => Tag {
             node_type: NodeType::Image,
             fixed_styles: &[],
@@ -369,6 +378,17 @@ pub fn tag(name: &str) -> Option<Tag> {
             fixed_props: &[(PropId::SemanticTag, "option")],
             positional: Some(PropId::Text),
         },
+        // HTML's `optgroup`: options under a heading in the menu, laid out no more than they are.
+        // Its `label` is its accessible name (`attrs.rs`).
+        "optgroup" => view(
+            &[(StyleId::Display, "none")],
+            &[(PropId::SemanticTag, "optgroup")],
+        ),
+        // HTML's `datalist`: the options that an `input` names with `list`. It shows nothing.
+        "datalist" => view(
+            &[(StyleId::Display, "none")],
+            &[(PropId::SemanticTag, "datalist")],
+        ),
         // @ref LLP 1048.003 D1 — the document's metadata: no space, no children.
         "head" => Tag {
             node_type: NodeType::Head,
@@ -394,6 +414,8 @@ pub fn style(name: &str) -> bool {
         Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand)
     )
 }
+mod host_transforms;
+pub(crate) use host_transforms::host_transform_recipients;
 mod valued;
 pub(crate) use valued::requires_authored_value;
 pub use valued::{attr_valued, prop_ty, rows, PropTy};
@@ -448,6 +470,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // the six actions by `setActionHandler`'s names, and the seconds a
         // seek moves when the platform gives none.
         "metadata" => MediaMetadata,
+        "requires" => AttrTarget::RequiredLayout,
+        "-exact-fallback-title" => AttrTarget::FallbackTitle,
         "dataTransfer" => DataTransfer,
         "decorations" => Prop(Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
@@ -482,6 +506,10 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "min" => Prop(Min),
         "max" => Prop(Max),
         "step" => Prop(Step),
+        "-exact-neutral-value" => Prop(NeutralValue),
+        "-exact-enabled-min" => Prop(EnabledMin),
+        "-exact-enabled-max" => Prop(EnabledMax),
+        "list" => Prop(List),
         "rows" => Prop(Rows),
         "maxlength" => Prop(Maxlength),
         "cancel" => Handler("cancel"),
@@ -492,6 +520,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "focus" => Handler("focus"),
         "blur" => Handler("blur"),
         "focusin" => Handler("focusin"),
+        "accessibilityfocuschange" => Handler("accessibilityfocuschange"),
         "focusout" => Handler("focusout"),
         "keydown" => Handler("key"),
         "keycapture" => Handler("keycapture"),
@@ -504,6 +533,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "dblclick" => Handler("dblclick"),
         "pointerdown" => Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => Handler("pointerup"),
+        "pointercancel" => Handler("pointercancel"),
         "pointermove" => Handler("pointermove"), // LLP 1056 §3 stage 3
         "beforeunload" => Handler("beforeunload"),
         // @ref LLP 1125 D8 — Each mounted listener receives messages from its listed inputs.
@@ -524,6 +554,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "cut" => Handler("cut"),
         "paste" => Handler("paste"),
         "beforeinput" => Handler("beforeinput"),
+        "compositionstart" => Handler("compositionstart"),
         "compositionend" => Handler("compositionend"),
         "selectionchange" => Handler("selectionchange"),
         "reachstart" => Handler("reachstart"),
@@ -535,6 +566,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "refresh" => Handler("refresh"),
         "scroll" => Handler("scroll"),
         "scrollend" => Handler("scrollend"),
+        "scrollsnapchange" => Handler("scrollsnapchange"),
         "scrolldragstart" => Handler("scrolldragstart"),
         "scrolldragend" => Handler("scrolldragend"),
         "pan" => Handler("pan"),
@@ -582,7 +614,11 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "volume" => Prop(Volume),
         "playbackRate" => Prop(PlaybackRate),
         "currentTime" => Prop(CurrentTime),
+        "startTime" => Prop(StartTime),
+        "endTime" => Prop(EndTime),
         "paused" => Prop(Paused),
+        "alpha" => Prop(Alpha),
+        "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
         "canStartPictureInPictureAutomaticallyFromInline" => {
@@ -629,6 +665,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1075.003 §3.5 — the route's content scroll view, by HTML id.
         "navigationScroll" => Prop(NavigationScroll),
         "searchResultsPlacement" => Prop(SearchResultsPlacement),
+        "searchScopeActivation" => Prop(SearchScopeActivation),
+        "searchBarPlacement" => Prop(SearchBarPlacement),
         // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
         "navigationSplit" => Prop(NavigationSplit),
         // @ref LLP 1075.003.000 — the node the app's native code receives.
@@ -652,22 +690,34 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
         "buttonStyle" => Prop(ButtonStyle),
+        "-exact-sizing-titles" => Prop(TextReservation),
         "listStyle" => Prop(ListStyle),
         "toolbarPlacement" => Prop(ToolbarPlacement),
         "navigationTabAccessory" => Prop(ToolbarPlacement),
         "retainFocus" => Prop(RetainFocus),
         "focusGuide" => Prop(FocusGuide),
         "-exact-type-select" => Prop(TypeSelect),
+        "-exact-scroll-clip-margin" => Prop(ScrollClipMargin),
         "aria-live" => Prop(AccessibilityLive),
         "aria-busy" => Prop(AccessibilityBusy),
         "aria-atomic" => Prop(AccessibilityAtomic),
         "autofocus" => Prop(Autofocus),
+        "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
+        "-exact-input-labels" => Prop(AccessibilityInputLabels),
+        "-exact-accessibility-activation-point" => Prop(AccessibilityActivationPoint),
+        "-exact-accessibility-value" => Prop(AccessibilityValue),
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
+        "aria-actions" => Prop(AccessibilityActions),
+        "aria-details" => Prop(AccessibilityDetails),
+        "speak-as" => Prop(AccessibilitySpeakAs),
+        "app-region" => Prop(AppRegion),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
         "-exact-return-presses" => Prop(ReturnPresses),
+        "-exact-button-role" => Prop(ButtonRole),
+        "-exact-severity" => Prop(Severity),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
         "aria-level" => Prop(AccessibilityHeadingLevel),
@@ -686,7 +736,9 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocapitalize" => Prop(Autocapitalize),
         "autocorrect" => Prop(Autocorrect),
         "spellcheck" => Prop(Spellcheck),
+        "writingsuggestions" => Prop(WritingSuggestions),
         "-exact-smart-quotes" => Prop(SmartQuotes),
+        "-exact-text-axis" => Prop(TextAxis),
         "-exact-smart-dashes" => Prop(SmartDashes),
         "-exact-text-replacement" => Prop(TextReplacement),
         // The viewport meta's `viewport-fit=cover`, read from the first root
@@ -718,6 +770,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // Where a virtualized list opens: at its start, or at its end (a
         // transcript), CSS Scroll Snap 2's container-level `scroll-start`.
         "scroll-start" => Prop(ScrollStart),
+        "-exact-max-zoom" => Prop(MaxZoom),
         // @ref LLP 1145 D4 — how far ahead a virtualized list's edges fire.
         "reach-margin" => Prop(ReachMargin),
         // @ref LLP 1010 §6.11 — the rows a virtualized list keeps mounted.
@@ -753,6 +806,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D1, §9 — a top-level guest's own storage, and
         // `WKWebView`'s words under the platform's key (`frames.rs`).
         "partition" => Prop(Partition),
+        "messageOrigins" => Prop(MessageOrigins),
         "apple.allowsBackForwardNavigationGestures" => {
             Prop(AppleAllowsBackForwardNavigationGestures)
         }
@@ -765,6 +819,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // platform's checkmark (D3).
         "id" => Prop(Id),
         "popover" => Prop(Popover),
+        "anchor-name" => Prop(AnchorName),
+        "position-anchor" => Prop(PositionAnchor),
         "interestfor" => Prop(Interestfor),
         "popovertarget" => Prop(Popovertarget),
         "popovertargetaction" => Prop(Popovertargetaction),
@@ -890,7 +946,12 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "y1" => Prop(Y1),
         "x2" => Prop(X2),
         "y2" => Prop(Y2),
-        _ => return None,
+        _ => Prop(
+            PropId::WIDGET_ARIA
+                .iter()
+                .find(|row| row.name == name)?
+                .prop,
+        ),
     })
 }
 
@@ -904,6 +965,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "fontStretch" => "font-stretch",
         "fontVariationSettings" => "font-variation-settings",
         "fontFeatureSettings" => "font-feature-settings",
+        "fontVariantCaps" => "font-variant-caps",
         "fontOpticalSizing" => "font-optical-sizing",
         "fontFamily" => "font-family",
         "background" | "backgroundColor" => "background-color",
@@ -956,11 +1018,11 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "ellipsizeMode" => "text-overflow",
         "textTransform" => "text-transform",
         "fontVariant" => "font-variant-numeric",
-        // UIKit's shrink-to-fit (LLP 1116.001 D1.4).
-        "adjustsFontSizeToFitWidth"
+        "-exact-fit"
+        | "adjustsFontSizeToFitWidth"
         | "adjustsFontSizeToFit"
         | "minimumScaleFactor"
-        | "minimumFontScale" => "-exact-fit",
+        | "minimumFontScale" => "text-fit",
         "justify" | "justifyContent" => "justify-content",
         "overflowX" => "overflow-x",
         "overflowY" => "overflow-y",
@@ -970,6 +1032,19 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "tabIndex" => "tabindex",
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
+        "accessibilityActions" | "accessibilityCustomActions" => "aria-actions",
+        "accessibilityCustomContent" => "aria-details",
+        "speechSpellsOutCharacters" | "speechAlwaysIncludesPunctuation" => "speak-as",
+        "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
+        "accessibilityInputLabels" | "accessibilityUserInputLabels" => "-exact-input-labels",
+        "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
+        "accessibilityValue" => "-exact-accessibility-value",
+        "neutralValue" => "-exact-neutral-value",
+        "enabledMin" => "-exact-enabled-min",
+        "enabledMax" => "-exact-enabled-max",
+        "overflow-clip-margin" | "scrollClipDisabled" => "-exact-scroll-clip-margin",
+        "severity" | "dialogSeverity" => "-exact-severity",
+        "-webkit-app-region" | "appRegion" | "WebkitAppRegion" => "app-region",
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",
@@ -1015,6 +1090,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "-exact-press-scale" | "press-scale" => ":active scale",
         "symbol-rendering" => "-exact-symbol-rendering",
         "symbol-palette" => "-exact-symbol-palette",
+        "symbol-variant" => "-exact-symbol-variant",
         "symbol-value" => "-exact-symbol-value",
         "symbol-effect" => "-exact-symbol-effect",
         "press-haptic" => "-exact-press-haptic",
@@ -1035,6 +1111,42 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Where a `scroll` opens: at the end of the one axis it scrolls along, `x`.
+fn validate_scroll_start(
+    expanded: &[contract_syntax::Attr],
+    start: &contract_syntax::Attr,
+) -> Result<(), super::LowerError> {
+    use contract_syntax::Expr;
+    if !matches!(&start.value, Expr::Str(s, _) if matches!(s.as_str(), "start" | "end")) {
+        return super::err(
+            "lower-attr-value",
+            "`scroll-start` is `start` (the default) or `end` (the scroll opens at its trailing edge)",
+            start.span,
+        );
+    }
+    if !super::overflow::Overflow::of(expanded, "scroll").clipped_horizontal() {
+        return super::err(
+            "lower-scroll-start",
+            "`scroll-start` on a `scroll` needs one that scrolls sideways only: write `overflow-x=\"scroll\" overflow-y=\"hidden\"`. A vertical transcript is a `list virtualized=true` (`contract vocab chat-thread`)",
+            start.span,
+        );
+    }
+    if let Some(offset) = expanded
+        .iter()
+        .find(|a| matches!(a.name.as_str(), "scrollLeft" | "scrollTop"))
+    {
+        return super::err(
+            "lower-scroll-start",
+            format!(
+                "`{}` and `scroll-start` both say where this scroll opens; keep one",
+                offset.name
+            ),
+            offset.span,
+        );
+    }
+    Ok(())
+}
+
 // A list's row-size estimate is the virtualized list's host policy (LLP 1010
 // §6.5); the fixed-height windowed list it once also named is deleted (LLP
 // 1070 stage 1), so a hint without `virtualized=true` says how to migrate.
@@ -1052,6 +1164,10 @@ pub(crate) fn validate_list(
     // checked with the list's, `collection.rs`).
     for name in ["initial-item-count", "scroll-start"] {
         if let Some(a) = expanded.iter().find(|a| a.name == name && !virtualized) {
+            if name == "scroll-start" && tag == "scroll" {
+                validate_scroll_start(expanded, a)?;
+                continue;
+            }
             let why =
                 format!("`{name}` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)");
             return super::err("lower-list-virtualized", why, a.span);
@@ -1095,7 +1211,7 @@ pub(crate) fn validate_list(
     {
         return super::err(
             "lower-list-virtualized",
-            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted, LLP 1070)", estimate.name),
+            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)", estimate.name),
             estimate.span,
         );
     }
@@ -1138,9 +1254,6 @@ pub(crate) fn html_tag(name: &str) -> Option<&'static str> {
     Some(match name {
         "div" => "a flex container is `column` or `row`, and a plain box `view`",
         "span" | "b" | "i" => "text is `text`",
-        "label" => {
-            "a label is `text` beside its field, and the field is named by `aria-label` (or `aria-labelledby` with the text's `id`)"
-        }
         "heading" => "a heading is `h1` (to `h6` for the level)",
         "small" | "code" | "pre" | "paragraph" | "subtitle" => {
             "text is `text`, styled by its attributes (`font-size`, `font-family`, `white-space`)"
@@ -1149,9 +1262,6 @@ pub(crate) fn html_tag(name: &str) -> Option<&'static str> {
             "there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts"
         }
         "grid" => "a grid is `view display=\"grid\"` with `grid-template-columns`, or a `column` of `row`s",
-        "details" | "summary" => {
-            "there is no `details`: keep `open` in state, show the body `if open`, and toggle it from a `button`"
-        }
         "hstack" | "vstack" | "stack" | "flex" => "a horizontal stack is `row`, a vertical one `column`",
         "container" | "card" => "a box is `view` (or `column`, `row`), styled by a `style` declared in this file",
         "spacer" => "a spacer is `view flex=1` in a `row` or `column`",
@@ -1202,141 +1312,6 @@ pub(crate) fn check_exclusion(
     Ok(())
 }
 
-/// Host transforms can address a box by its place in the expanded view, not
-/// just its attributes (LLP 1074 D1). Regions have no box. Geometry decides
-/// which siblings move at runtime, so every possible recipient contains at rest.
-pub(crate) fn host_transform_recipients(
-    lower: &crate::Lowerer<'_>,
-    nodes: &[contract_syntax::Node],
-) -> std::collections::BTreeSet<(contract_syntax::Span, u32)> {
-    use contract_syntax::{Attr, Expr, Node, Span};
-    struct BoxSite {
-        key: (Span, u32),
-        parent: Option<usize>,
-        attrs: Vec<Attr>,
-        absolute: bool,
-        maybe_absolute: bool,
-        scrolls: bool,
-        repeated: bool,
-    }
-    fn collect(
-        lower: &crate::Lowerer<'_>,
-        nodes: &[Node],
-        parent: Option<usize>,
-        repeated: bool,
-        boxes: &mut Vec<BoxSite>,
-    ) {
-        for node in nodes {
-            match node {
-                Node::Element {
-                    tag: name,
-                    attrs,
-                    children,
-                    span,
-                    instance,
-                    ..
-                } => {
-                    // Normal lowering reports class errors with its other refusals.
-                    let mut rows = lower
-                        .class_rows(attrs)
-                        .ok()
-                        .flatten()
-                        .map_or_else(Vec::new, |(_, r)| r);
-                    rows.extend_from_slice(attrs);
-                    let position = rows.iter().rev().find(|a| a.name == "position");
-                    let fixed = tag(name).is_some_and(|t| {
-                        t.fixed_styles
-                            .iter()
-                            .any(|(id, v)| *id == StyleId::PositionType && *v == "absolute")
-                    });
-                    let absolute = position.map_or(
-                        fixed,
-                        |a| matches!(&a.value, Expr::Str(v, _) if v == "absolute"),
-                    );
-                    let maybe_absolute =
-                        absolute || position.is_some_and(|a| !matches!(&a.value, Expr::Str(_, _)));
-                    let scrolls = tag(name).is_some_and(|t| t.node_type.scrolls_by_default())
-                        || crate::overflow::Overflow::of(&rows, "visible").may_scroll_y();
-                    let index = boxes.len();
-                    boxes.push(BoxSite {
-                        key: (*span, *instance),
-                        parent,
-                        attrs: rows,
-                        absolute,
-                        maybe_absolute,
-                        scrolls,
-                        repeated,
-                    });
-                    collect(lower, children, Some(index), false, boxes);
-                }
-                Node::Use { .. } | Node::Children { .. } => {}
-                node => {
-                    let repeated = repeated || matches!(node, Node::Each { .. });
-                    for list in node.child_lists() {
-                        collect(lower, list, parent, repeated, boxes);
-                    }
-                }
-            }
-        }
-    }
-    let mut boxes = Vec::new();
-    collect(lower, nodes, None, false, &mut boxes);
-    let mut recipients = std::collections::BTreeSet::new();
-    for (preview, site) in boxes.iter().enumerate() {
-        let Some(target) = site.attrs.iter().find(|a| a.name == "contextTarget") else {
-            continue;
-        };
-        let mut path = Vec::new();
-        let mut child = preview;
-        let mut panel = false;
-        // The authored root is below the host carrier: inspect it too.
-        while let Some(parent) = boxes[child].parent {
-            path.push((child, parent));
-            panel |= boxes[parent].maybe_absolute;
-            if boxes[parent].absolute {
-                break;
-            }
-            child = parent;
-        }
-        if !panel {
-            continue;
-        }
-        for (child, parent) in path {
-            // Other instances of this same template are runtime siblings.
-            // In a virtual list the flow root also shields its descendants
-            // from the generated wrapper that the host transforms.
-            if boxes[child].repeated {
-                recipients.insert(boxes[child].key);
-            }
-            for (index, sibling) in boxes.iter().enumerate() {
-                if sibling.parent == Some(parent) && index != child {
-                    recipients.insert(sibling.key);
-                }
-            }
-        }
-        // contextContent(target): the source's child of its nearest scroll
-        // ancestor moves too. Literal IDs narrow this exactly; bound IDs may
-        // name any authored ID, but never an anonymous, unrelated subtree.
-        for (source, candidate) in boxes.iter().enumerate() {
-            let Some(id) = candidate.attrs.iter().find(|a| a.name == "id") else {
-                continue;
-            };
-            if matches!((&target.value, &id.value), (Expr::Str(a, _), Expr::Str(b, _)) if a != b) {
-                continue;
-            }
-            let mut child = source;
-            while let Some(parent) = boxes[child].parent {
-                if boxes[parent].scrolls {
-                    recipients.insert(boxes[child].key);
-                    break;
-                }
-                child = parent;
-            }
-        }
-    }
-    recipients
-}
-
 /// How an element is a flex or grid container, if it is: its tag, or a
 /// literal `display` (LLP 1093 §1).
 pub(crate) fn flex_container<'a>(tag: &'a str, attrs: &[contract_syntax::Attr]) -> Option<&'a str> {
@@ -1363,8 +1338,15 @@ pub(crate) fn multicol_on_flex(
     tag: &str,
     a: &contract_syntax::Attr,
 ) -> Result<(), crate::LowerError> {
-    let multicol = matches!(
-        a.name.as_str(),
+    if multicol(&a.name) {
+        return crate::err("lower-attr-tag", format!("`{}` makes a block a multi-column container, and `{tag}` makes a flex or grid container, where CSS ignores it; write `view` (a block) for columns", a.name), a.span);
+    }
+    Ok(())
+}
+
+pub(crate) fn multicol(name: &str) -> bool {
+    matches!(
+        name,
         "columns"
             | "column-count"
             | "column-width"
@@ -1373,11 +1355,7 @@ pub(crate) fn multicol_on_flex(
             | "column-rule-width"
             | "column-rule-style"
             | "column-rule-color"
-    );
-    if multicol {
-        return crate::err("lower-attr-tag", format!("`{}` makes a block a multi-column container, and `{tag}` makes a flex or grid container, where CSS ignores it; write `view` (a block) for columns", a.name), a.span);
-    }
-    Ok(())
+    )
 }
 
 impl crate::Lowerer<'_> {
@@ -1405,6 +1383,7 @@ impl crate::Lowerer<'_> {
         parent_tag: Option<&str>,
         attrs: &[contract_syntax::Attr],
         children: &[contract_syntax::Node],
+        at: contract_syntax::Span,
         scope: &crate::Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -1413,6 +1392,12 @@ impl crate::Lowerer<'_> {
         let Some(chosen) = self.link_colour(tag, parent_tag, attrs, children) else {
             return;
         };
+        // An author's colour wins over this one. A class that is only sometimes on, and sets one,
+        // is a choice between the two.
+        let ink = attrs.iter().rfind(|a| a.name == "color");
+        if ink.is_none_or(|a| crate::control_roles::may_be(&a.value, "LinkText")) {
+            self.cx.accent_link.get_or_insert(at);
+        }
         let link = match &chosen {
             Expr::Str(word, _) if word == "LinkText" => self.fixed(true, "LinkText"),
             // A value the attribute's own lowering refuses is said there.
@@ -1484,3 +1469,9 @@ impl crate::Lowerer<'_> {
         })
     }
 }
+
+/// The layout of a `column`.
+pub(crate) const COLUMN: &[(StyleId, &str)] = &[
+    (StyleId::Display, "flex"),
+    (StyleId::FlexDirection, "column"),
+];

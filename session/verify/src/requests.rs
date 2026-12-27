@@ -174,10 +174,20 @@ impl Checks {
         walked.fixed.retain(|x| !x.starts_with("HTTP answers"));
         walked.fixed.push("one failure per path; every other HTTP reply is withheld; inspect the settled scene before more input; a release already cancelled at the turn boundary gets no failure".into());
         let mut coverage = format!("{} failure outcomes delivered for {} live HTTP releases; {} already cancelled at their release boundary", self.outcomes, self.requests, self.cancelled);
-        if calls {
+        if calls || self.app.releases > 0 {
             walked.varied.push("each live app call receives one UnknownSource, BadArguments or Unavailable failure in a separate fork".into());
-            walked.fixed.push("cached carrier answers before the chosen app-call release batch; all other app-call answers withheld from that batch onward".into());
+            walked.fixed.push(if calls {
+                "cached carrier answers before the chosen app-call release batch; all other app-call answers withheld from that batch onward"
+            } else {
+                "every other native call left waiting"
+            }.into());
             coverage += &format!("; {} app-call failure outcomes delivered for {} live app-call releases; {} already cancelled at their release boundary", self.app.outcomes, self.app.releases, self.app.cancelled);
+        }
+        if self.app.unnamed > 0 {
+            coverage += &format!(
+                "; native calls that answer nothing, which no app can show as failed: {}",
+                self.app.unnamed
+            );
         }
         let evidence = Evidence::of(walked);
         let mut obligations = vec![];
@@ -194,7 +204,7 @@ impl Checks {
             .chain(&self.app.gap)
             .map(|why| format!("unread outcome in a failure probe: {why}"))
             .collect();
-        let mut replay_gaps = std::collections::BTreeSet::new();
+        let mut replay_gaps = std::collections::BTreeMap::new();
         for failure in candidates {
             let written = match (self.seed, failure.kind) {
                 (Some(Seed::RequestWrongFailureWord), Failure::Fetch(FailureKind::Network)) => {
@@ -219,7 +229,10 @@ impl Checks {
             match failure.reproduce(replay, app, ctx, written) {
                 Ok(test) => return Claim::refuted(Fact::Requests, evidence, test, detail, limits),
                 Err(why) => {
-                    replay_gaps.insert(why);
+                    replay_gaps
+                        .entry(why)
+                        .or_insert_with(std::collections::BTreeSet::new)
+                        .insert(failure.work.target.as_str());
                     if self.seed == Some(Seed::RequestStopsAtFirstFailure) {
                         break;
                     }
@@ -227,7 +240,14 @@ impl Checks {
             }
         }
         if !replay_gaps.is_empty() {
-            let reasons = replay_gaps.into_iter().collect::<Vec<_>>().join("; ");
+            let reasons = replay_gaps
+                .into_iter()
+                .map(|(why, targets)| {
+                    let names = targets.into_iter().collect::<Vec<_>>().join(", ");
+                    format!("{why} (targets: {names})")
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
             obligations.push(format!("a replayable failure-presentation test ({reasons})"));
             coverage
                 .push_str("; no active failure presentation for at least one delivered outcome");

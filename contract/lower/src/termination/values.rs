@@ -1,5 +1,5 @@
-use super::{Bound, Input};
-use exact_plan::{Plan, StrId, TypeKind, TypesId};
+use super::{Bound, Input, LIST_STEP_LIMIT};
+use exact_plan::{DerivesId, Plan, StrId, TypeKind, TypesId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -21,7 +21,19 @@ pub(super) enum Remedy {
     Range = 2,
     Split = 4,
     Flat = 8,
+    /// `Split`, where the text must end at 256 or 64 characters to fit the rows.
+    Split256 = 16,
+    Split64 = 32,
 }
+
+/// Where a split text may end, longest first.
+const TEXT_ENDS: [(u64, Remedy); 3] = [
+    (1024, Remedy::Split),
+    (256, Remedy::Split256),
+    (64, Remedy::Split64),
+];
+/// The list length that the warnings give as an example.
+const EXAMPLE_ROWS: u64 = 256;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Remedies(u8);
@@ -115,6 +127,9 @@ enum Term {
     Charged(Quantity, Remedy),
     Rows(Quantity, Remedy),
     RangeSize(Quantity),
+    SplitText(Quantity),
+    /// The steps of a derive that a callback reads, charged at each item.
+    Repeated(Quantity, DerivesId),
 }
 
 impl Term {
@@ -126,7 +141,9 @@ impl Term {
             | Self::Project(q, _)
             | Self::Charged(q, _)
             | Self::Rows(q, _)
-            | Self::RangeSize(q) => [Some(q), None],
+            | Self::RangeSize(q)
+            | Self::SplitText(q)
+            | Self::Repeated(q, _) => [Some(q), None],
         }
     }
 
@@ -164,10 +181,29 @@ impl Visits {
     }
 }
 
+/// An open size, where split texts end, and every estimate under those two.
+type Trial = (Option<u64>, Remedy, Vec<Option<u64>>);
+
+/// An open list outside every other open list, or a size found inside an open list.
+#[derive(Clone, Copy, PartialEq)]
+enum Open {
+    List,
+    Inside,
+}
+
 pub(super) struct Graph {
     terms: Vec<Term>,
     visits: Vec<Visit>,
     remedies: Vec<Remedies>,
+    /// Every term after its inputs.
+    order: Vec<Quantity>,
+    /// Tried in this order, once a site has an unended split text.
+    trials: Vec<Trial>,
+    open: HashMap<Quantity, Open>,
+    /// Every estimate where each open list has 1, 2, 4 and so on up to 65,536 rows.
+    lengths: Vec<Vec<Option<u64>>>,
+    /// The derive named by `repeated_derive` for each quantity.
+    repeated: Vec<Option<DerivesId>>,
     causes: Vec<Cause>,
     leaves: HashMap<Input, Source>,
     pub(super) work: Visits,
@@ -182,6 +218,11 @@ impl Graph {
             ],
             visits: Vec::new(),
             remedies: Vec::new(),
+            order: Vec::new(),
+            trials: Vec::new(),
+            open: HashMap::new(),
+            lengths: Vec::new(),
+            repeated: Vec::new(),
             causes: Vec::new(),
             leaves: HashMap::new(),
             work: Visits::default(),
@@ -237,7 +278,20 @@ impl Graph {
     }
 
     pub(super) fn project(&mut self, of: Quantity, input: Input) -> Quantity {
-        self.add(Term::Project(of, input))
+        let id = self.add(Term::Project(of, input));
+        if self.open.contains_key(&of) {
+            self.open.insert(id, Open::Inside);
+        }
+        id
+    }
+
+    /// Note that `q` is the length of a list.
+    pub(super) fn list_length(&mut self, q: Quantity) {
+        self.open.entry(q).or_insert(Open::List);
+    }
+
+    pub(super) fn repeat(&mut self, steps: Quantity, derive: DerivesId) -> Quantity {
+        self.add(Term::Repeated(steps, derive))
     }
 
     pub(super) fn charge(&mut self, q: Quantity, remedy: Remedy) -> Quantity {
@@ -250,6 +304,10 @@ impl Graph {
 
     pub(super) fn range_size(&mut self, q: Quantity) -> Quantity {
         self.add(Term::RangeSize(q))
+    }
+
+    pub(super) fn split_text(&mut self, q: Quantity) -> Quantity {
+        self.add(Term::SplitText(q))
     }
 
     pub(super) fn rows(&mut self, q: Quantity) -> Quantity {
@@ -316,7 +374,9 @@ impl Graph {
                     Term::Link(to, _)
                     | Term::Charged(to, _)
                     | Term::Rows(to, _)
-                    | Term::RangeSize(to) => self.estimate(to),
+                    | Term::RangeSize(to)
+                    | Term::SplitText(to)
+                    | Term::Repeated(to, _) => self.estimate(to),
                     Term::Project(of, fallback) => match self.estimate(of) {
                         Estimate::Missing(source) => match self.causes[source] {
                             Cause::Input(input) => {
@@ -335,11 +395,15 @@ impl Graph {
                         }
                         Term::Rows(q, _) => self.remedies[q],
                         Term::Pair(_, a, b) => self.remedies[a].union(self.remedies[b]),
-                        Term::Link(q, _) | Term::RangeSize(q) => self.remedies[q],
+                        Term::Link(q, _)
+                        | Term::RangeSize(q)
+                        | Term::SplitText(q)
+                        | Term::Repeated(q, _) => self.remedies[q],
                         Term::Bound(_) | Term::Project(_, _) => Remedies::default(),
                     };
                 }
                 self.visits[*id] = Visit::Done(estimate);
+                self.order.push(*id);
                 stack.pop();
             }
         }
@@ -349,6 +413,130 @@ impl Graph {
 
     pub(super) fn remedies(&self, q: Quantity) -> Remedies {
         self.remedies[q]
+    }
+
+    /// The remedies for the steps `q` of a site that may pass the limit. Where ending each
+    /// split text is enough, that is the only remedy.
+    pub(super) fn step_remedies(&mut self, q: Quantity) -> Remedies {
+        let all = self.remedies[q];
+        if !all.contains(Remedy::Split) {
+            return all;
+        }
+        if self.trials.is_empty() {
+            for open in [None, Some(EXAMPLE_ROWS)] {
+                for (end, remedy) in TEXT_ENDS {
+                    let steps = self.estimates(Some(end), |_, _| open);
+                    self.trials.push((open, remedy, steps));
+                }
+            }
+        }
+        let fits = |(_, _, steps): &&Trial| steps[q].is_some_and(|n| n <= LIST_STEP_LIMIT);
+        match self.trials.iter().find(fits) {
+            Some((None, remedy, _)) => Remedies::default().including(*remedy),
+            Some((_, remedy, _)) => Remedies(all.0 & !(Remedy::Split as u8)).including(*remedy),
+            None => all,
+        }
+    }
+
+    /// About how many rows an open list can have before the steps `q` pass the limit. `None`
+    /// where the steps also depend on a size that is not the length of such a list.
+    pub(super) fn rows_at_limit(&mut self, q: Quantity) -> Option<u64> {
+        if self.lengths.is_empty() {
+            for power in 0..=LIST_STEP_LIMIT.ilog2() {
+                let open =
+                    |g: &Self, q| (g.open.get(&q) == Some(&Open::List)).then_some(1 << power);
+                let sizes = self.estimates(None, open);
+                self.lengths.push(sizes);
+            }
+        }
+        let steps = |power: usize| self.lengths[power][q];
+        steps(0)?;
+        let over = (0..self.lengths.len()).find(|&p| steps(p).is_some_and(|n| n > LIST_STEP_LIMIT));
+        let Some(over) = over else {
+            return Some(LIST_STEP_LIMIT);
+        };
+        // Steps grow as a power of the rows between two estimates.
+        let (Some(below), above) = (over.checked_sub(1), steps(over)? as f64) else {
+            return Some(1);
+        };
+        let start = (steps(below)?.max(1) as f64).log2();
+        let part = ((LIST_STEP_LIMIT as f64).log2() - start) / (above.log2() - start);
+        Some((below as f64 + part).exp2() as u64)
+    }
+
+    /// The derive that callbacks work out again for each item, where that is at least half of
+    /// the steps `q`.
+    pub(super) fn repeated_derive(&mut self, q: Quantity) -> Option<DerivesId> {
+        if self.repeated.is_empty() {
+            let sizes = self.estimates(None, |_, _| Some(EXAMPLE_ROWS));
+            let mut costs: Vec<Option<(u64, DerivesId)>> = vec![None; self.terms.len()];
+            for &id in &self.order {
+                let times = |of: Quantity, by: Quantity| {
+                    let (cost, derive) = costs[of]?;
+                    Some((cost.saturating_mul(sizes[by]?), derive))
+                };
+                costs[id] = match self.terms[id] {
+                    Term::Repeated(steps, derive) => {
+                        sizes[steps].filter(|n| *n > 0).map(|n| (n, derive))
+                    }
+                    Term::Pair(Op::Sum | Op::Maximum, a, b) => {
+                        let cost = |q: Quantity| costs[q].map(|(cost, _)| cost);
+                        costs[if cost(b) > cost(a) { b } else { a }]
+                    }
+                    Term::Pair(Op::Product, a, b) => times(a, b).or(times(b, a)),
+                    Term::Link(q, _) | Term::Charged(q, _) => costs[q],
+                    _ => None,
+                };
+            }
+            self.repeated = costs
+                .into_iter()
+                .zip(sizes)
+                .map(|(cost, steps)| {
+                    cost.filter(|(cost, _)| steps.is_some_and(|n| *cost >= n / 2))
+                        .map(|(_, derive)| derive)
+                })
+                .collect();
+        }
+        self.repeated[q]
+    }
+
+    /// Every estimate where each split text ends at `end` and `open` gives each open size.
+    fn estimates(
+        &mut self,
+        end: Option<u64>,
+        open: impl Fn(&Self, Quantity) -> Option<u64>,
+    ) -> Vec<Option<u64>> {
+        self.count(self.order.len());
+        let mut sizes: Vec<_> = (0..self.terms.len()).map(|q| open(self, q)).collect();
+        for &id in &self.order {
+            sizes[id] = match self.terms[id] {
+                Term::Bound(Estimate::AtMost(n)) => Some(n),
+                Term::Bound(Estimate::Missing(_)) | Term::Project(..) => sizes[id],
+                Term::SplitText(text) => match (end, self.visits[text]) {
+                    (Some(end), Visit::Done(Estimate::AtMost(n))) => Some(n.min(end)),
+                    (Some(end), _) => Some(end),
+                    (None, _) => sizes[text],
+                },
+                // What a state starts from is unknown where the host kept it.
+                Term::Link(to, _) => sizes[to].or(sizes[id]),
+                Term::Charged(to, _)
+                | Term::Rows(to, _)
+                | Term::RangeSize(to)
+                | Term::Repeated(to, _) => sizes[to],
+                Term::Pair(op, a, b) => match (op, sizes[a], sizes[b]) {
+                    (Op::Product, Some(0), _) | (Op::Product, _, Some(0)) => Some(0),
+                    (Op::Minimum, Some(a), Some(b)) => Some(a.min(b)),
+                    (Op::Minimum, a, b) => a.or(b),
+                    (_, Some(a), Some(b)) => Some(match op {
+                        Op::Sum | Op::NumberSum => a.saturating_add(b),
+                        Op::Product | Op::NumberProduct => a.saturating_mul(b),
+                        _ => a.max(b),
+                    }),
+                    _ => None,
+                },
+            };
+        }
+        sizes
     }
 
     pub(super) fn bound(&self, q: Quantity, causes: &Arc<[Cause]>) -> Bound {

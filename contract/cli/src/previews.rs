@@ -138,14 +138,21 @@ pub fn verify_previews_path_json(
     let base_types = base_checked.as_ref().map(|c| &c.types);
     let mut results = Vec::new();
     let mut all_ok = true;
+    // Each preview sizes the components that it draws.
+    let mut written = file.clone();
+    if let Some(app) = written.names.vnext_mut().unsized_app.take() {
+        written.components = app.components;
+        written.names.vnext_mut().previews = app.previews;
+    }
 
-    for p in file.previews() {
+    for p in written.previews() {
         if let Some(f) = filter {
             if !p.name.contains(f) {
                 continue;
             }
         }
-        let item = verify_one_preview(&file, base_types, strings.clone(), &srcs, &app_root, p);
+        let base = (&file, &written);
+        let item = verify_one_preview(base, base_types, strings.clone(), &srcs, &app_root, p);
         if item["status"].as_str() != Some("ok") {
             all_ok = false;
         }
@@ -188,6 +195,8 @@ fn load_multifile(
     };
 
     let mut cx = crate::cx::CompileCx::empty();
+    // A screen's own file draws with the design of the app around it.
+    cx.design_app = Some(app_root.join("app.contract")).filter(|app| app.is_file());
     for (p, t) in overlays {
         cx.contract_overlays.insert(p, Arc::<str>::from(t));
     }
@@ -288,7 +297,7 @@ fn preview_diag(id: &str, message: &str, span: Span) -> serde_json::Value {
 }
 
 fn verify_one_preview(
-    base_file: &File,
+    base: (&File, &File),
     base_types: Option<&Types>,
     strings: Option<Arc<Strings>>,
     srcs: &crate::sources::Sources,
@@ -311,8 +320,8 @@ fn verify_one_preview(
         });
     }
 
-    let synth = build_preview_file(base_file, base_types, p);
-    let plan = match compile_preview_plan(&synth, srcs, strings) {
+    let synth = build_preview_file(base, base_types, p);
+    let plan = match compile_preview_plan(&synth, srcs, app_root, strings) {
         Ok(plan) => plan,
         Err(errs) => {
             for e in errs {
@@ -429,9 +438,14 @@ fn verify_one_preview(
 
 /// Synthesize a throwaway root component (`__PreviewRoot`) wrapping `p.body` and `p.provides`,
 /// supplying noop action stubs for any omitted `action(...)` props/injects and neutralizing
-/// route-only `chrome` refusals.
-fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewDecl) -> File {
-    let mut synth = base_file.clone();
+/// route-only `chrome` refusals. `base_file` answers for the types, and `written` has the
+/// components with their calls' styles.
+fn build_preview_file(
+    (base_file, written): (&File, &File),
+    base_types: Option<&Types>,
+    p: &PreviewDecl,
+) -> File {
+    let mut synth = written.clone();
     let mut stub_actions: Vec<Action> = Vec::new();
     let mut provides = p.provides.clone();
     let mut body = p.body.clone();
@@ -445,13 +459,26 @@ fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewD
         &mut Vec::new(),
     );
 
+    let mut states = Vec::new();
+    let mut derives = Vec::new();
+    let authored = p.provides.len()..provides.len();
+    if let Some(root) = base_file.components.first() {
+        crate::dials::preview(
+            root,
+            &mut states,
+            &mut derives,
+            &mut stub_actions,
+            &mut provides,
+        );
+    }
+
     let vn = synth.names.vnext_mut();
     vn.asserts.clear();
     vn.assert_scenarios.clear();
     vn.previews.clear();
     vn.app = None;
     vn.chrome.clear();
-    vn.preview_fallbacks = p.provides.len()..provides.len();
+    vn.preview_fallbacks = authored;
 
     // Keep only components transitively referenced by `p.body` so the app's original
     // root (which may own `resource`s, `mutation`s, `task`s, and `routes`) does not fail
@@ -497,9 +524,9 @@ fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewD
         exposes: Vec::new(),
         slot: false,
         unnamed_slot: false,
-        states: Vec::new(),
+        states,
         persist: Vec::new(),
-        derives: Vec::new(),
+        derives,
         resources: root_resources,
         mutations: Vec::new(),
         actions: stub_actions,
@@ -518,8 +545,10 @@ fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewD
     // Keep the previewed screen's router binding and split rules. The app's
     // shell, guards and other screens are outside this preview.
     if let Some(mut routes) = routes.filter(|_| {
-        !synth.fns.iter().any(|f| f.name == "splitCollapsed")
-            && contract_syntax::scope::calls(&mut synth).contains("splitCollapsed")
+        let calls = contract_syntax::scope::calls(&mut synth);
+        ["splitCollapsed", "paneHidden", "showPane", "hidePane"]
+            .iter()
+            .any(|name| calls.contains(*name) && !synth.fns.iter().any(|f| f.name == *name))
     }) {
         routes.fields.clear();
         for row in &mut routes.rows {
@@ -651,7 +680,7 @@ fn stub_params_for_action(
     Vec::new()
 }
 
-fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
+pub(crate) fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
     match ty {
         Ty::Number => Some(TypeExpr::Named("number".into(), span)),
         Ty::String => Some(TypeExpr::Named("string".into(), span)),
@@ -661,11 +690,17 @@ fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
             Box::new(ty_to_type_expr(inner, span)?),
             span,
         )),
+        Ty::BoundedList(inner, bound) => Some(TypeExpr::BoundedList(
+            Box::new(ty_to_type_expr(inner, span)?),
+            std::num::NonZeroU32::new(*bound)?,
+            span,
+        )),
         Ty::Option(inner) => Some(TypeExpr::Option(
             Box::new(ty_to_type_expr(inner, span)?),
             span,
         )),
         Ty::Enum(vals) => Some(TypeExpr::Enum(vals.clone(), span)),
+        Ty::Id(name, carrier) => Some(TypeExpr::Id(name.clone(), *carrier, span)),
         _ => None,
     }
 }
@@ -673,12 +708,13 @@ fn ty_to_type_expr(ty: &Ty, span: Span) -> Option<TypeExpr> {
 fn compile_preview_plan(
     synth: &File,
     srcs: &crate::sources::Sources,
+    app_root: &Path,
     strings: Option<Arc<Strings>>,
 ) -> Result<exact_plan::Plan, Vec<CompileError>> {
     let mut normalized = synth.clone();
     contract_syntax::normalize_merged(&mut normalized)
         .map_err(|e| vec![srcs.resolve(CompileError::from(e))])?;
-    contract_syntax::inline::or_shared(&normalized, |file| {
+    crate::lowered::or_keyed(&normalized, |file| {
         let checked =
             contract_types::check_all(file, false, style, strings.clone()).map_err(|errs| {
                 errs.into_iter()
@@ -693,7 +729,7 @@ fn compile_preview_plan(
         let (plan, _) = contract_lower::lower_all(
             &checked,
             &analyzed,
-            None,
+            Some(app_root),
             contract_lower::CaptureSites::None,
             contract_lower::Profile::Web,
             None,

@@ -9,6 +9,10 @@ pub fn run_facts(provider: api::Provider) -> Result<(), String> {
         return Err("wrong Linux launch mode".into());
     }
     entry.check(&plan)?;
+    #[cfg(all(feature = "commands", feature = "wall-clock"))]
+    if provider == api::Provider::TimedCommands {
+        return windows::run::<false, _>(app, plan, entry, dev, |_| Ok(()));
+    }
     let catalogue = vector::decode(&app)?;
     resource_window(app, plan, entry, dev, catalogue, ())
 }
@@ -21,6 +25,7 @@ pub(super) fn resource_window(
     catalogue: vector::Catalogue,
     calls: impl crate::Calls + Send + 'static,
 ) -> Result<(), String> {
+    let settings = settings::open(&plan, || data_dir(&app));
     let installed = api::delivery::installed(&app).map(|v| v.facts());
     show(
         app,
@@ -29,6 +34,7 @@ pub(super) fn resource_window(
         calls,
         installed,
         Options {
+            settings,
             entry,
             dev,
             ..Default::default()
@@ -42,8 +48,9 @@ pub(super) fn show(
     catalogue: vector::Catalogue,
     calls: impl crate::Calls + Send + 'static,
     installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
-    options: Options,
+    mut options: Options,
 ) -> Result<(), String> {
+    options.hint_delays = app.hint_delays;
     window(app.name, options, move |font, channels| {
         worker::work_session::<false, _>(
             plan,

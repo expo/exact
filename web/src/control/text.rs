@@ -47,12 +47,35 @@ impl Hooks {
             include_str!("unsupported.js")
         };
         compact_parts(
-            &crate::routes::select_template(include_str!("textarea.js"), "atoms", self.atoms),
+            &crate::routes::select_template(include_str!("textarea.js"), "atoms", self.upgrades),
             &[
                 ("unsupported", unsupported),
                 ("single", pick(!plain_input, "&&n.localName==='input'")),
             ],
         )
+    }
+
+    /// The guards of a writer whose fields have parts being typed: on a repair, and on a value
+    /// published from outside the field's own event.
+    pub(super) fn typing(&self) -> [&'static str; 2] {
+        if self.typed_keys {
+            [
+                "if(controlTyping(n))return;",
+                "if(n._reading===undefined)n._keys=false;",
+            ]
+        } else {
+            [""; 2]
+        }
+    }
+
+    pub(super) fn typed_script(&self) -> String {
+        optional(self.typed_keys, || {
+            crate::events::compact_script(include_str!("typed-keys.js"))
+        })
+    }
+
+    pub(super) fn watch_keys(&self) -> &'static str {
+        pick(self.typed_keys, "controlKeys(n);")
     }
 
     pub(super) fn single_line(&self) -> bool {
@@ -108,8 +131,11 @@ impl Hooks {
         let gone = tested(&gone, "||", "return 'Dropped';");
         let live = pick(self.removable, "if(!n._retired)");
         let closed = self.closed();
-        let open = closed.map_or_else(String::new, |closed| format!("!n.matches('{closed}')"));
+        let open = closed
+            .as_ref()
+            .map_or_else(String::new, |closed| format!("!{closed}"));
         let mut runtime = self.text_writer_script()?;
+        runtime.push_str(&self.typed_script());
         runtime.push_str(&compact_parts(
             include_str!("text.js"),
             &[
@@ -127,6 +153,11 @@ impl Hooks {
                 ),
                 ("write", self.write_value()),
                 ("guard", guard),
+                ("typing", pick(self.typed_keys, "&&!controlTyping(n)")),
+                ("outside", self.typing()[1]),
+                ("reading", pick(self.typed_keys, "n._reading=true;")),
+                ("read", pick(self.typed_keys, "n._reading=undefined;")),
+                ("keys", self.watch_keys()),
                 ("hold", hold),
                 ("work", visits),
                 ("plain", plain),
@@ -140,6 +171,7 @@ impl Hooks {
                         "if(n.composing)n._heard=p.value;"
                     },
                 ),
+                ("settled", &self.settled_value()),
                 ("start", clear),
                 (
                     "observed",
@@ -161,6 +193,7 @@ impl Hooks {
             runtime.push_script(
                 &include_str!("text-adopt.js")
                     .replace("/*control.accepted*/", self.accepted_input())
+                    .replace("/*control.start*/", self.early_start())
                     .replace("/*control.live*/", live),
             );
         }
@@ -225,9 +258,9 @@ impl Hooks {
             let absent = pick(!all_read, "!read||");
             let remember = self.remember_restoration();
             // A field that cannot act is adopted as untouched, where the page can close one.
-            let disabled = closed.map_or_else(String::new, |closed| {
-                format!(",disabled=n.matches('{closed}')")
-            });
+            let disabled = closed
+                .as_ref()
+                .map_or_else(String::new, |closed| format!(",disabled={closed}"));
             let or_disabled = pick(closed.is_some(), "||disabled");
             let sampled = [(!all_read, "read"), (closed.is_some(), "!disabled")];
             let sampled = tested(&sampled, "&&", "");
@@ -283,7 +316,9 @@ impl Hooks {
              const value={value};{early}if(node.model!==value)controlPublish(node,value);"
         )
         });
-        if self.drops_controls() {
+        if self.drops_controls() && self.completion {
+            hooks.listeners.push_str("function controlDrop(n){for(const c of n._control?[n]:n.querySelectorAll('input')){c._retired=true;c._composition=null;}}");
+        } else if self.drops_controls() {
             hooks.listeners.push_str("function controlDrop(n){if(n._control)n._retired=true;else for(const c of n.querySelectorAll('input'))c._retired=true;}");
         }
     }

@@ -554,7 +554,7 @@ fn scoped(span: Span, name: &str, place: String, fix: &str) -> LowerError {
     LowerError {
         id: "forma-param-scope",
         message: format!(
-            "`param.{name}` in {place}: a param is named in its own component's rows (D15); {fix}"
+            "`param.{name}` in {place}: a param is named in its own component's rows; {fix}"
         ),
         span,
     }
@@ -623,7 +623,7 @@ pub fn rewrite(file: &mut File) -> Vec<LowerError> {
         }
         for a in &mut s.attrs {
             for (n, span) in named_in(&mut a.value) {
-                errors.push(scoped(span, &n, format!("the style `{}`", s.name), "a style is shared by every component that applies it: write the row on the component's element, or apply the style from one component alone, whose params it then reads (LLP 1139 D3)"));
+                errors.push(scoped(span, &n, format!("the style `{}`", s.name), "a style is shared by every component that applies it: write the row on the component's element, or apply the style from one component alone, whose params it then reads"));
             }
         }
     }
@@ -693,7 +693,7 @@ pub fn escaped(file: &File, owned: &[Owned]) -> Vec<LowerError> {
             if c.span != o.owner {
                 errors.push(LowerError {
                     id: "forma-param-scope",
-                    message: format!("the style `{}` names `{}`'s params, the one component in its file that applies it, but `{}` applies it too: a style is shared by every component that applies it; write the rows on `{}`'s element, or apply the style from it alone (LLP 1139 D3)", o.name, o.owner_name, c.name, o.owner_name),
+                    message: format!("the style `{}` names `{}`'s params, the one component in its file that applies it, but `{}` applies it too: a style is shared by every component that applies it; write the rows on `{}`'s element, or apply the style from it alone", o.name, o.owner_name, c.name, o.owner_name),
                     span: o.style,
                 });
             }
@@ -891,54 +891,5 @@ pub fn unused(file: &File) -> Vec<LowerError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_param_is_a_whole_word_outside_quotes_fragments_and_holes() {
-        let names = |t: &str, glued| {
-            found(t, glued, None)
-                .0
-                .into_iter()
-                .map(|(_, _, n)| n)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            names(
-                "color-mix(in oklab, param.fill 88%, x.param.fill) param.fill.y",
-                (false, false)
-            ),
-            ["fill"]
-        );
-        assert_eq!(
-            names("param.f123abcde.App.ink", (false, false)),
-            ["f123abcde.App.ink"]
-        );
-        for dotted in [
-            "https://param.example.com/icon.png",
-            "param.f123abcd.App.ink",
-            "param.f123abcdg.App.ink",
-            "param.f123abcde.App",
-            "param.f123abcde..ink",
-            "param.f123abcde.App.ink.extra",
-        ] {
-            assert!(names(dotted, (false, false)).is_empty(), "{dotted}");
-        }
-        assert!(names("\"param.fill\", system-ui", (false, false)).is_empty());
-        assert!(names("url(#param.fill)", (false, false)).is_empty());
-        assert!(names("param.fill", (true, false)).is_empty());
-        assert!(names("x param.fill", (false, true)).is_empty());
-        // A template's text after `"${face} ` is still inside the quote.
-        assert!(found("param.fill\", x", (true, false), Some('"'))
-            .0
-            .is_empty());
-        assert_eq!(found("\"${", (false, true), None).1, Some('"'));
-        let named = |n: &str| (n == "fill").then(|| "T".to_string());
-        let mut bad = Vec::new();
-        assert_eq!(
-            written("a param.fill b param.nope", PLAIN, &named, &mut bad),
-            "a T b param.nope"
-        );
-        assert_eq!(bad, ["nope"]);
-    }
-}
+#[path = "rewrite_tests.rs"]
+mod tests;

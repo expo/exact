@@ -227,6 +227,7 @@ fn hardware_pass_timestamps_report_render_and_compute_nanos_batched_and_split() 
 fn omitted_timestamp_capability_keeps_sync_none_render_and_silent_compute() {
     let mut device =
         pollster::block_on(WgpuDevice::new(Capabilities::default())).expect("default WgpuDevice");
+    assert_eq!(device.timestamp_pool(), None);
     let frame = build_timed_frame(7, 11, false);
     device.submit(SubmissionId(1), &frame);
     let mut times = Vec::new();
@@ -265,4 +266,76 @@ fn seeded_dropped_timestamps_are_refused() {
         error.contains("missing hardware nanos"),
         "refused for another reason: {error}"
     );
+}
+
+#[test]
+fn timed_bursts_exhaust_eight_slots_then_resume_after_poll() {
+    if !adapter_supports_timestamps() {
+        return;
+    }
+    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::TIMESTAMP_QUERIES)).unwrap();
+    let mut frame = build_timed_frame(22, 23, true);
+    let start = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::BeginRenderPass(_)))
+        .unwrap();
+    let Command::BeginRenderPass(desc) = frame.commands[start].clone() else {
+        unreachable!()
+    };
+    frame.commands.splice(
+        start..start,
+        (0..22).flat_map(|pass| {
+            [
+                Command::BeginRenderPass(PassDesc {
+                    pass,
+                    ..desc.clone()
+                }),
+                Command::EndRenderPass,
+            ]
+        }),
+    );
+
+    for first in [1, 10] {
+        // Hold the host drain across nine draws, independent of GPU speed.
+        for id in first..first + 9 {
+            let pool = device.timestamp_pool().unwrap();
+            assert_eq!(pool.busy_slots, (id - first) as usize);
+            assert_eq!(pool.slot_capacity, 8);
+            assert_eq!(pool.completed_submission, (first == 10).then_some(8));
+            device.submit(SubmissionId(id), &frame);
+            if id == 1 {
+                frame.commands.drain(..start);
+            }
+        }
+        let mut committed = [false; 9];
+        let mut times = [0; 9];
+        let mut measured = [false; 9];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while device.pending() {
+            assert!(Instant::now() < deadline, "stuck timestamp maps");
+            for reply in device.poll() {
+                assert_eq!(reply.generation, device.generation());
+                let draw = (reply.submission.0 - first) as usize;
+                match reply.body {
+                    ReplyBody::Committed => committed[draw] = true,
+                    ReplyBody::PassTime { pass, nanos } => {
+                        assert_eq!(pass, times[draw]);
+                        measured[draw] |= nanos.is_some();
+                        times[draw] += 1;
+                    }
+                    _ => panic!("unexpected reply {reply:?}"),
+                }
+            }
+            std::thread::yield_now();
+        }
+        let pool = device.timestamp_pool().unwrap();
+        assert_eq!(pool.busy_slots, 0);
+        assert_eq!(pool.completed_submission, Some(first + 7));
+        assert_eq!(committed, [true; 9]);
+        assert_eq!(times, [24; 9]);
+        // Individual counter pairs may be invalid, even on a timed draw.
+        assert!(measured[..8].iter().all(|&any| any));
+        assert!(!measured[8], "the ninth draw must commit without a slot");
+    }
 }

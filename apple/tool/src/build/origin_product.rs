@@ -7,10 +7,19 @@ pub(super) const RESOURCE: &str = "origin.plan";
 const ARCHIVE: &str = "exact_apple_origin";
 pub(super) const START: &str = "_exact_apple_origin_start";
 
+impl OriginArchive {
+    pub(crate) fn with_updates(mut self, updates: bool) -> Self {
+        self.code.paged |= updates;
+        self.code.rereads |= updates;
+        self.code.shared_answers |= updates;
+        self.bundle_version |= updates;
+        self
+    }
+}
+
 /// Both the registry reader and the nested account reader use this archive's code storage.
 pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArchive) {
-    let code = exact_plan::code_links::archive(archive.paged_code, archive.field_defaults);
-    cargo.env("EXACT_ORIGIN_CODE", code);
+    cargo.env("EXACT_ORIGIN_CODE", archive.code.to_string());
 }
 
 /// Link the Notebook origin product for SDK qualification and size recording.
@@ -46,27 +55,25 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
     options.link_standalone("notebook", &source, action)
 }
 
+/// Preferences belong to the app. A collection of a signed-in account would show one account's
+/// values to the next, so it gets none.
+fn keeps_settings(plan: &CoreArchivePlan) -> bool {
+    plan.root_settings && plan.piece != "account-origin"
+}
+
 pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     let markdown = plan.appkit_host && flags.contains(&"exact_native");
+    flags.extend(core_product::plan_cfgs(plan));
     flags.extend(cfgs([
-        (plan.literal_colours, "exact_no_scene_colours"),
-        (plan.appkit_host, "exact_host_appkit"),
         (
-            plan.appkit_host && plan.mac_type_select,
-            "exact_mac_type_select",
+            !(plan.system_spacing || plan.development),
+            super::NO_SYSTEM_SPACING,
         ),
-        (
-            plan.appkit_host && plan.list_selection,
-            "exact_list_selection",
-        ),
-        (plan.localized, "exact_localized"),
+        (keeps_settings(plan), "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
-        (plan.interest, "exact_interest"),
         (plan.interest, "exact_invokers"),
-        (plan.geometry_observers, "exact_geometry_observers"),
-        (plan.button_hints, "exact_advisory"),
     ]));
     flags
 }
@@ -86,22 +93,18 @@ pub fn build_target_origin_archive_with_options(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     if !flags.is_empty() || plan.debug_info {
-        let suffix: String = super::selected([
-            (plan.images, "-img"),
-            (plan.literal_colours, "-lit"),
-            (plan.appkit_host, "-mac"),
-            (flags.contains(&"exact_mac_type_select"), "-type-select"),
-            (flags.contains(&"exact_list_selection"), "-list-selection"),
-            (plan.localized, "-localized"),
-            (plan.interest, "-interest"),
-            (plan.geometry_observers, "-geometry"),
-            (plan.button_hints, "-advisory"),
-            (plan.debug_info, "-dbg"),
-        ])
-        .collect();
+        // Each set of choices has a folder of its own, so a change of plan rebuilds nothing else.
+        let choices = [
+            plan.development,
+            plan.debug_info,
+            plan.app_module_views,
+            plan.account_windows,
+        ];
+        let set = format!("{flags:?}{choices:?}");
+        let set = exact_apple_stamp::host_manifest::sha256_hex(set.as_bytes());
         directory
             .as_mut_os_string()
-            .push(format!("-{}{suffix}", plan.catalogue));
+            .push(format!("-{}-{}", plan.catalogue, &set[..12]));
     }
     let dir_str = directory
         .to_str()
@@ -118,6 +121,15 @@ pub fn build_target_origin_archive_with_options(
         if timer {
             args.extend(strings(&["--features", "timer"]));
         }
+        if plan.app_module_views {
+            args.extend(strings(&[
+                "--features",
+                "exact-apple-session/app-module-views",
+            ]));
+        }
+    }
+    if plan.account_windows {
+        args.extend(strings(&["--features", "windows"]));
     }
     if plan.debug_info {
         args.push("--config".into());
@@ -125,6 +137,7 @@ pub fn build_target_origin_archive_with_options(
     }
     flags.extend_from_slice(release_size_flags(&plan.target, plan.development));
     push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, &plan.target, plan.development);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
     select_code(&mut cargo, selected);
@@ -155,7 +168,6 @@ pub(super) fn product_archive(
     development: bool,
 ) -> Result<PathBuf> {
     let selected = origin.archive.with_updates(updates);
-    let timer = hooks.clock;
     match origin.account {
         Some(_) => delivery::build_archive(
             target,
@@ -165,20 +177,33 @@ pub(super) fn product_archive(
                 archive: selected,
                 origin,
                 button_hints: hooks.button_hints,
+                access_options: hooks.access_options,
+                access_focus: hooks.access_focus,
+                press_detail: hooks.press_detail,
+                context_events: hooks.context_events,
+                popover_side: hooks.popover_side,
+                popover_anchor: hooks.popover_anchor,
+                background_layers: hooks.background_layers,
                 live_options: hooks.live_options,
             }),
             development,
         ),
-        None => archive(out, target, catalogue, piece, (probe, selected, timer)),
+        None => archive(
+            out,
+            (target, development),
+            catalogue,
+            piece,
+            (probe, selected, hooks),
+        ),
     }
 }
 
 pub(super) fn archive(
     out: &Path,
-    target: &str,
+    target: (&str, bool),
     catalogue: &str,
     piece: &str,
-    selection: (bool, OriginArchive, bool),
+    selection: (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<PathBuf> {
     let (cargo, args) = command(out, target, (catalogue, piece), selection)?;
     core_product::run_archive(cargo, &args, ARCHIVE)
@@ -186,14 +211,80 @@ pub(super) fn archive(
 
 pub(super) fn command(
     out: &Path,
-    target: &str,
+    (target, development): (&str, bool),
     (catalogue, piece): (&str, &str),
-    (probe, selected, timer): (bool, OriginArchive, bool),
+    (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
-    reject_if!(!matches!((catalogue, piece), ("rust", "shown" | "inputs")) =>
+    let mut flags = Vec::new();
+    let images = selected.list_selection && hooks.images;
+    catalogue_flags(&mut flags, catalogue, images);
+    let supported = if selected.list_selection || selected.slider_limits {
+        flags.contains(&"exact_native")
+    } else if hooks.press_detail || hooks.context_events || hooks.access_focus {
+        catalogue == "rust-native"
+    } else if selected.system_spacing || selected.text_language {
+        // A system gap counts on the line height of a text style, which only typography measures.
+        // A text in a language is drawn there too.
+        catalogue == "rust-typography"
+    } else {
+        catalogue == "rust"
+    };
+    reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
         "origin qualification needs the shown or inputs Rust archive, but this plan selects {catalogue}/{piece}");
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
-    let directory = archive_directory(out, private.as_deref(), probe, (selected.collection, timer));
+    let mut directory = archive_directory(
+        out,
+        private.as_deref(),
+        probe,
+        (selected.collection, hooks.clock),
+    );
+    if hooks.press_detail {
+        directory.as_mut_os_string().push("-press-detail");
+    }
+    if hooks.popover_side {
+        directory.as_mut_os_string().push("-popover-side");
+    }
+    if hooks.popover_anchor {
+        directory.as_mut_os_string().push("-popover-anchor");
+    }
+    if hooks.background_layers {
+        directory.as_mut_os_string().push("-background-layers");
+    }
+    if hooks.context_events {
+        directory.as_mut_os_string().push("-context");
+    }
+    if hooks.button_hints {
+        directory.as_mut_os_string().push("-advisory");
+    }
+    if hooks.access_options {
+        directory.as_mut_os_string().push("-access");
+    }
+    if hooks.access_focus {
+        directory.as_mut_os_string().push("-access-focus");
+    }
+    if images {
+        directory.as_mut_os_string().push("-img");
+    }
+    if selected.list_selection {
+        directory
+            .as_mut_os_string()
+            .push(format!("-{catalogue}-list-selection"));
+    }
+    if selected.localized {
+        directory.as_mut_os_string().push("-localized");
+    }
+    if selected.slider_limits {
+        directory.as_mut_os_string().push("-slider-limits");
+    }
+    if selected.text_language {
+        directory.as_mut_os_string().push("-language");
+    }
+    if selected.bundle_version {
+        directory.as_mut_os_string().push("-version");
+    }
+    if selected.system_spacing {
+        directory.as_mut_os_string().push("-spacing");
+    }
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -202,9 +293,27 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
-    if timer {
+    if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }
+    flags.extend(cfgs([
+        (hooks.press_detail, "exact_press_detail"),
+        (hooks.popover_side, "exact_popover_side"),
+        (hooks.popover_anchor, "exact_popover_anchor"),
+        (hooks.background_layers, "exact_background_layers"),
+        (hooks.context_events, "exact_context_events"),
+        (hooks.button_hints, "exact_advisory"),
+        (hooks.access_options, "exact_access_options"),
+        (hooks.access_focus, "exact_access_focus"),
+        (selected.localized, "exact_localized"),
+        (selected.text_language, "exact_text_language"),
+        (selected.slider_limits, "exact_slider_limits"),
+        (selected.bundle_version, "exact_bundle_version"),
+        (!selected.system_spacing, super::NO_SYSTEM_SPACING),
+        (selected.list_selection, "exact_list_selection"),
+    ]));
+    push_rustflags(&mut args, &flags);
+    push_own_std(&mut args, target, development);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
     select_code(&mut cargo, selected);
@@ -289,10 +398,10 @@ pub(super) fn startup(
     simulator: bool,
     clock: bool,
     probe: Option<Probe<'_>>,
-    account: Option<&str>,
+    account: Option<(&str, bool)>,
 ) {
-    if let Some(record) = account {
-        return super::account_origin::startup(header, swift, sources, record);
+    if let Some((record, windows)) = account {
+        return super::account_origin::startup(header, swift, sources, record, windows);
     }
     origin_session_links(header, swift, clock);
     *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass { OriginStartup.self }

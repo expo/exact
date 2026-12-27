@@ -144,7 +144,12 @@ fn seeded_workspace_needs_real_panes_and_matching_range_inputs() {
         workspace.validate(&changed).is_err(),
         "accepted swapped input handlers"
     );
-    for (from, to) in [("width=left,", "width=216,"), ("bind=middle", "bind=left")] {
+    let pointer = "pointerdown=fresh, bind=left, aria-label";
+    for (from, to) in [
+        ("width=left,", "width=216,"),
+        ("bind=middle", "bind=left"),
+        ("bind=left, aria-label", pointer),
+    ] {
         let changed =
             contract::compile(&include_str!("workspace.contract").replace(from, to)).unwrap();
         assert!(workspace.validate(&changed).is_err(), "accepted {to}");
@@ -408,5 +413,18 @@ fn seeded_file_input_uses_commands_without_granting_a_network_origin() {
             let plan = contract::compile(&forged).unwrap();
             assert!(describe(root.path(), &plan, dev).is_err());
         }
+    }
+}
+
+#[test]
+fn a_label_selects_the_presenter_that_forwards_clicks_to_the_field() {
+    let root = tempfile::tempdir().unwrap();
+    for field in ["input", "textarea"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    label:\n      text \"Name\"\n      {field}\n"
+        ))
+        .unwrap();
+        let app = describe(root.path(), &plan, false).unwrap();
+        assert_eq!(app.provider(&plan), Provider::Commands, "{field}");
     }
 }

@@ -3,7 +3,7 @@ use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
-use exact_js_ts_build::{GrantedCapabilities, MapWriter};
+use exact_js_ts_build::{GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
@@ -84,6 +84,13 @@ impl AppModule {
 
     pub(crate) fn enabled(&self) -> bool {
         !self.asset_path.is_empty() || !self.exports.is_empty()
+    }
+
+    /// Load the module only on a page that asks one of its sources.
+    pub(crate) fn select(&mut self, sources: &BTreeSet<String>) {
+        if !self.has_owned_sources() && self.exports.is_disjoint(sources) {
+            *self = Self::default();
+        }
     }
 
     pub(crate) fn has_source(&self, name: &str) -> bool {
@@ -204,10 +211,11 @@ pub(crate) fn prepare(
         if let Some(error) = parsed.diagnostics.first() {
             return Err(format!("{name} failed to parse: {error}").into());
         }
-        if modules.is_empty() {
-            exact_js_ts_build::app_grant_export(&parsed.program, &mut grants)
-                .map_err(|e| e.message)?;
-        }
+        let granted = match modules.is_empty() {
+            true => exact_js_ts_build::app_grant_export(&parsed.program, &mut grants)
+                .map_err(|e| e.located(&name, source))?,
+            false => None,
+        };
         let semantic = oxc_semantic::SemanticBuilder::new()
             .with_build_nodes(true)
             .build(&parsed.program)
@@ -216,7 +224,7 @@ pub(crate) fn prepare(
         let mut imports = parsed.module_record.requested_modules;
         let link = |specifier: &str, names: Vec<String>| {
             imports.remove(specifier);
-            if specifier.starts_with("local/") {
+            if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
                         m.send && plan.str(m.package) == specifier && plan.str(m.declared) == name
@@ -237,15 +245,15 @@ pub(crate) fn prepare(
         };
         if !type_only {
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
-            let module = transpile_and_admit(&semantic, grants, link, positions.as_mut()).map_err(
-                |reason| {
-                    if modules.is_empty() {
-                        reason
-                    } else {
-                        format!("{name}: {reason}")
-                    }
-                },
-            )?;
+            let module =
+                transpile_and_admit(&semantic, (grants, granted), link, positions.as_mut())
+                    .map_err(|reason| {
+                        if modules.is_empty() {
+                            reason
+                        } else {
+                            format!("{name}: {reason}")
+                        }
+                    })?;
             if let (Some(maps), Some(positions)) = (&mut maps, positions) {
                 maps.push(positions.finish(&name));
             }
@@ -350,7 +358,10 @@ pub(crate) fn prepare(
     ))
 }
 
-fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
+/// The names of the consts declared above, each checked already.
+type Known = BTreeSet<String>;
+
+fn check_pure_top_const_init(expr: &ast::Expression<'_>, known: &Known) -> Result<(), String> {
     let expr = expr.get_inner_expression();
     match expr {
         ast::Expression::BooleanLiteral(_)
@@ -361,17 +372,18 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
         | ast::Expression::RegExpLiteral(_)
         | ast::Expression::ArrowFunctionExpression(_)
         | ast::Expression::FunctionExpression(_) => Ok(()),
-        ast::Expression::Identifier(id) if id.name == "undefined" => Ok(()),
-        ast::Expression::TemplateLiteral(tpl) => tpl.expressions.iter().try_for_each(check_pure_top_const_init),
-        ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument),
+        ast::Expression::Identifier(id) if id.name == "undefined" || known.contains(id.name.as_str()) => Ok(()),
+        ast::Expression::Identifier(id) => Err(format!("a top-level const in app.ts reads `{}`, which is not a const declared above it in this file; declare it above, or compute the value inside a function", id.name)),
+        ast::Expression::TemplateLiteral(tpl) => tpl.expressions.iter().try_for_each(|e| check_pure_top_const_init(e, known)),
+        ast::Expression::UnaryExpression(u) => check_pure_top_const_init(&u.argument, known),
         ast::Expression::BinaryExpression(b) => {
-            check_pure_top_const_init(&b.left)?;
-            check_pure_top_const_init(&b.right)
+            check_pure_top_const_init(&b.left, known)?;
+            check_pure_top_const_init(&b.right, known)
         }
         ast::Expression::ConditionalExpression(c) => {
-            check_pure_top_const_init(&c.test)?;
-            check_pure_top_const_init(&c.consequent)?;
-            check_pure_top_const_init(&c.alternate)
+            check_pure_top_const_init(&c.test, known)?;
+            check_pure_top_const_init(&c.consequent, known)?;
+            check_pure_top_const_init(&c.alternate, known)
         }
         ast::Expression::CallExpression(call) => {
             if let ast::Expression::StaticMemberExpression(m) = call.callee.get_inner_expression() {
@@ -380,7 +392,7 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
                     && call.arguments.len() == 1
                 {
                     if let Some(arg) = call.arguments[0].as_expression() {
-                        return check_frozen_literal(arg);
+                        return check_frozen_literal(arg, known);
                     }
                 }
             }
@@ -390,7 +402,7 @@ fn check_pure_top_const_init(expr: &ast::Expression<'_>) -> Result<(), String> {
     }
 }
 
-fn check_frozen_literal(expr: &ast::Expression<'_>) -> Result<(), String> {
+fn check_frozen_literal(expr: &ast::Expression<'_>, known: &Known) -> Result<(), String> {
     const SPREAD: &str = "spread inside top-level Object.freeze literal is forbidden in app.ts";
     match expr.get_inner_expression() {
         ast::Expression::ArrayExpression(arr) => {
@@ -399,7 +411,7 @@ fn check_frozen_literal(expr: &ast::Expression<'_>) -> Result<(), String> {
                     return Err(SPREAD.into());
                 }
                 if let Some(e) = elem.as_expression() {
-                    check_pure_top_const_init(e)?;
+                    check_pure_top_const_init(e, known)?;
                 }
             }
         }
@@ -417,15 +429,18 @@ fn check_frozen_literal(expr: &ast::Expression<'_>) -> Result<(), String> {
                             .into(),
                     );
                 }
-                check_pure_top_const_init(&p.value)?;
+                check_pure_top_const_init(&p.value, known)?;
             }
         }
-        other => return check_pure_top_const_init(other),
+        other => return check_pure_top_const_init(other, known),
     }
     Ok(())
 }
 
-fn check_top_const_decls(v: &ast::VariableDeclaration<'_>) -> Result<(), String> {
+fn check_top_const_decls(
+    v: &ast::VariableDeclaration<'_>,
+    known: &mut Known,
+) -> Result<(), String> {
     if v.kind != ast::VariableDeclarationKind::Const {
         return Err("top-level mutable state (`let`/`var`) is forbidden in app.ts".into());
     }
@@ -434,7 +449,10 @@ fn check_top_const_decls(v: &ast::VariableDeclaration<'_>) -> Result<(), String>
             .init
             .as_ref()
             .ok_or_else(|| "top-level const in app.ts needs an initializer".to_owned())?;
-        check_pure_top_const_init(init)?;
+        check_pure_top_const_init(init, known)?;
+        if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
+            known.insert(id.name.to_string());
+        }
     }
     Ok(())
 }
@@ -515,12 +533,19 @@ fn check_object_pattern_purity(
 
 fn transpile_and_admit(
     semantic: &oxc_semantic::Semantic<'_>,
-    grants: GrantedCapabilities,
+    (grants, granted): (GrantedCapabilities, Option<GrantExport>),
     mut resolve_import: impl FnMut(&str, Vec<String>) -> Result<String, String>,
     positions: Option<&mut MapWriter>,
 ) -> Result<(String, BTreeSet<String>), String> {
     let source = semantic.source_text();
-    let mut exports = BTreeSet::new();
+    if semantic
+        .nodes()
+        .iter()
+        .any(|node| matches!(node.kind(), AstKind::ImportMeta(_)))
+    {
+        return Err("app.ts reads `import.meta`; add \"modules\": [\"app-sources\"] to app.json, which runs app.ts in the page".into());
+    }
+    let (mut exports, mut consts) = (BTreeSet::new(), BTreeSet::new());
     let mut edits = Vec::new();
 
     for stmt in &semantic.nodes().program().body {
@@ -566,7 +591,7 @@ fn transpile_and_admit(
                 return Err("app.ts must use named exports matching Contract resources".into());
             }
             ast::Statement::VariableDeclaration(decl) => {
-                check_top_const_decls(decl)?;
+                check_top_const_decls(decl, &mut consts)?;
             }
             ast::Statement::ExportDeclaration(decl) => match &decl.declaration {
                 ast::Declaration::TSTypeAliasDeclaration(_)
@@ -579,7 +604,13 @@ fn transpile_and_admit(
                     }
                 }
                 ast::Declaration::VariableDeclaration(v) => {
-                    check_top_const_decls(v)?;
+                    let start = decl.span.start as usize;
+                    if granted.as_ref().is_some_and(|g| g.range.start == start) {
+                        // Its value has been read, so it is constant.
+                        consts.insert("grants".to_owned());
+                    } else {
+                        check_top_const_decls(v, &mut consts)?;
+                    }
                     for d in &v.declarations {
                         if let ast::BindingPattern::BindingIdentifier(id) = &d.id {
                             exports.insert(id.name.as_str().to_owned());
@@ -728,7 +759,7 @@ fn transpile_and_admit(
                             | ast::Expression::ArrowFunctionExpression(_)
                             | ast::Expression::ComputedMemberExpression(_)
                     ) {
-                        return Err("dynamic computed property access on non-array values is forbidden in app.ts".into());
+                        return Err("app.ts cannot index an object literal, a function or the result of another computed access, as in `rows[i][j]`; for an array, use `rows.at(i)`".into());
                     }
                 }
             }
@@ -954,19 +985,31 @@ pub(crate) fn source_arguments(
         .join(","))
 }
 
-pub(crate) fn arguments(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
-    let args = row
-        .args
+pub(crate) fn request_arguments(
+    plan: &Plan,
+    row: &ResourcesRow,
+    indexed: bool,
+) -> Result<Vec<String>, String> {
+    row.args
         .iter()
-        .map(|id| {
-            let raw = crate::expr::request_expr(plan, plan.arg(id).expr)?;
-            if plan.resource_pages.is_empty() {
-                Ok(raw)
+        .enumerate()
+        .map(|(i, id)| {
+            let value = if indexed {
+                format!("args[{i}]")
             } else {
-                Ok(format!("pageArgument({raw})"))
-            }
+                crate::expr::request_expr(plan, plan.arg(id).expr)?
+            };
+            Ok(if plan.resource_pages.is_empty() {
+                value
+            } else {
+                format!("pageArgument({value})")
+            })
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect()
+}
+
+pub(crate) fn arguments(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
+    let args = request_arguments(plan, row, false)?;
     source_arguments(plan, plan.str(row.source), &args)
 }
 
@@ -1000,32 +1043,33 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     // not make package operations exports of that module on a refresh.
     // A page can close this gate. Calls sharing its module also need to
     // wait for release so a loaded export cannot jump ahead of page zero.
-    let deferred = if plan.facts.app_module.has_owned_sources() {
-        format!("current:false,context:{},afterPages:true,", row.context)
-    } else if plan.module_named(source_name).is_some()
+    let deferred = if plan.facts.app_module.has_owned_sources()
+        || plan.module_named(source_name).is_some()
         || page_calls(plan)
         || !plan.resource_pages.is_empty()
             && plan.any_instruction(
                 crate::active::resource_inputs(plan, row).collect(),
                 |step| super::reads_page(plan, step),
-            )
-    {
-        "afterPages:true,".into()
+            ) {
+        "afterPages:true,"
     } else {
-        String::new()
+        ""
     };
-    let gate = if plan.facts.app_module.has_owned_sources() && gates.len() == 2 {
-        // A remount starts with a placeholder, even when the old key matches.
-        crate::mutation::resource_gate(&gates, &format!("(this.answered=null,{initial})"))
-    } else {
-        crate::mutation::resource_gate(&gates, &initial)
-    };
+    let gate = crate::mutation::resource_gate(&gates, &initial);
     Ok(format!(
         "{{appEsm:{},{deferred}value:{initial},pending:false,failed:false,failure:null,active:null,args:()=>[{encoded_args}],lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
         quote(source_name),
         gate,
         quote(source_name),
     ))
+}
+
+/// Whether this is an operation of a package whose calls wait for a person.
+fn waits(plan: &Plan, name: &str) -> bool {
+    plan.module_named(name).is_some_and(|row| {
+        let extension = crate::modules::row_name(plan, row);
+        plan.facts.modules.waits(extension)
+    })
 }
 
 /// Emit the lazy ESM dispatcher for app exports and typed package operations.
@@ -1050,10 +1094,15 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let mut providers = Vec::new();
     for name in &module.exports {
         if let Some(row) = plan.module_named(name) {
-            let extension = quote(plan.str(row.extension));
+            let extension = quote(crate::modules::row_name(plan, row));
             let operation = quote(plan.str(row.declared));
+            let (takes, args) = if waits(plan, name) {
+                ("a,signal", "[a],signal")
+            } else {
+                ("...a", "a")
+            };
             providers.push(format!(
-                "[{}]:(...a)=>$modHost.call({extension},{operation},a).then(answer)",
+                "[{}]:({takes})=>$modHost.call({extension},{operation},{args}).then(answer)",
                 quote(name)
             ));
         }
@@ -1107,21 +1156,18 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start, close, ask, landed) = if owned {
+    let (stream, retire_stream, start) = if owned {
         (
             include_str!("source-stream.js"),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
-            "row.current=false;row.answered=null;",
-            "row.identity=row.context?JSON.stringify(args.slice(0,-row.context)):key;row.current=row.identity===row.answered;",
-            "cur.answered=cur.identity;cur.current=true;",
         )
     } else {
-        ("", "", "settle(true,v)", "", "", "")
+        ("", "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
-    let call = crate::test_hooks::source_call(plan, "fnName", "args", call);
-    let immediate = landed.replace("cur.", "row.");
+    let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
+    let call = crate::test_hooks::source_call(plan, "fnName", "args", call, live);
     let id = request_id(plan);
     let counter = pick(!account, "$appSeq=0,");
     let retired = if account { "null" } else { id };
@@ -1129,11 +1175,19 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let current = pick(account, "seq.gen===accountGen&&");
     // A confirmation can still fail to commit. Defer even a loaded export until release.
     let confirmed = pick(account, "!accountSeenNow&&");
+    // The guards of this turn have been asked already. An answer after the commit starts a turn that
+    // asks them again.
+    let guarded = pick(
+        !crate::resource::sources::guard_sources(plan).is_empty(),
+        "!row.fenced&&",
+    );
     // A local call can change native state. Release these jobs only after the
     // app turn commits, including when the browser has already loaded the ESM.
     let (ready, loader, retire, owner) = if local {
         // Cache the JavaScript module. Each call receives its own closure so
         // a suspended continuation cannot inherit a replacement's owner.
+        let call = "h.call(pkg,op,[args],lease.signal)".to_owned();
+        let call = crate::test_hooks::operation_call(plan, "pkg", "args", call, "{imported:true}");
         let loader = format!(
             "const $appScopes=new Map();\
              async function {loader}(_name,live){{\
@@ -1142,7 +1196,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                if(live){{if(hidden||!live())throw Error('retired');$appScopes.set(lease,live);}}\
                return m.bind((pkg,op,args)=>$modReady.then(h=>{{\
                  if(lease.signal.aborted||(live&&(hidden||!live())))throw Error('retired');\
-                 return h.call(pkg,op,[args],lease.signal);\
+                 return {call};\
                }}));\
              }}"
         );
@@ -1183,6 +1237,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             answer
         }
     });
+    let misfit = crate::resource::sources::misfit(plan);
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
@@ -1196,18 +1251,18 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              const row=resources[i];\
              if(!row.appEsm)continue;\
              const enabled=row.gate();\
-             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;{close}row.seq={retired};continue;}}\
+             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;row.seq={retired};continue;}}\
              const args=row.args(),key=JSON.stringify(args);\
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
-             esmChanged=true;row.enabled=true;row.lastKey=key;{ask}\
+             esmChanged=true;row.enabled=true;row.lastKey=key;\
              const seq=row.seq={id},fnName=row.appEsm;\
-             if({confirmed}{ready}){{\
+             if({confirmed}{guarded}{ready}){{\
                try{{\
                  const fn=$appMod[fnName];\
                  if(typeof fn!=='function')throw Error('missing export '+fnName);\
                  const out={call};\
                  if(out&&typeof out.then==='function'){{row.pending=true;row.failed=false;row.failure=null;$appPending.push([i,seq,fnName,null,out]);}}\
-                 else{{try{{row.value={answer};{immediate}row.pending=false;row.failed=false;row.failure=null;}}catch(de){{row.pending=false;row.failed=true;row.failure=['shape',fnName+': '+$appMessage(de),''];}}}}\
+                 else{{try{{row.value={answer};row.pending=false;row.failed=false;row.failure=null;}}catch(de){{row.pending=false;row.failed=true;row.failure=['shape',fnName+': {misfit}'+$appMessage(de),''];}}}}\
                }}catch(e){{row.pending=false;row.failed=true;row.failure=[$appCode(e),fnName+': '+$appMessage(e),''];}}\
              }}else{{\
                row.pending=true;row.failed=false;row.failure=null;\
@@ -1225,8 +1280,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\
-                   try{{cur.value={late_answer};{landed}cur.failed=false;cur.failure=null;}}\
-                   catch(e){{cur.failed=true;cur.failure=['shape',fnName+': '+$appMessage(e),''];}}\
+                   try{{cur.value={late_answer};cur.failed=false;cur.failure=null;}}\
+                   catch(e){{cur.failed=true;cur.failure=['shape',fnName+': {misfit}'+$appMessage(e),''];}}\
                  }}else{{cur.failed=true;cur.failure=[$appCode(val),fnName+': '+$appMessage(val),''];}}\
                }});\
                const row=resources[i];\
@@ -1268,15 +1323,28 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                     "$sourceCall(mod[source],entry.request.pageArgs,mod)",
                     original,
                 );
-                let call = crate::test_hooks::source_call(plan, "source", args, call);
+                let read = "{read:entry,live:current}";
+                let call = crate::test_hooks::source_call(plan, "source", args, call, read);
                 runtime.patch(original, &call)?;
             }
             if runtime.contains("async function appMutationStart(") {
                 let original = "call(...args)";
                 let call = choose(owned, "$sourceCall(call,args)", original);
-                let call = crate::test_hooks::source_call(plan, "appSource", "args", call);
+                let call = crate::test_hooks::source_call(plan, "appSource", "args", call, "entry");
                 runtime.patch(original, &call)?;
             }
+        }
+        let exports = &plan.facts.app_module.exports;
+        let waiting: Vec<_> = exports.iter().filter(|name| waits(plan, name)).collect();
+        if !waiting.is_empty() && runtime.contains("async function appMutationStart(") {
+            // A cancelled mutation ends the call, which closes the package's window.
+            runtime.patch(
+                "const call = module[appSource];",
+                &format!(
+                    "const run=module[appSource],\
+                     call={waiting:?}.includes(appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;"
+                ),
+            )?;
         }
         if crate::resource::sources::keyed(plan) {
             runtime.after("function gates(){", "$appPending=[];")?;
@@ -1298,7 +1366,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         } else if crate::mutation::repeat_page_gates(plan) {
             // Settle key changes before release. A prior current() check
             // must not send an obsolete reply under a new identity.
-            let rows = if plan.resource_pages.is_empty() {
+            let rows = if !crate::resource::sources::tracks_inputs(plan) {
                 "do{changed=false;for(const r of resources){"
             } else {
                 "do{changed=false;for(const [index,r]of resources.entries()){"

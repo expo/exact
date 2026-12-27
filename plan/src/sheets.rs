@@ -20,6 +20,18 @@ impl Plan {
     /// A compiler-owned viewport record. Its sole field names a zero-based split row.
     pub const SPLIT_READ: &str = "@splitCollapsed";
 
+    /// A compiler-owned Boolean slot, true while the person has the pane of a split hidden. The
+    /// rest of its name is the zero-based split row.
+    pub const PANE_HIDDEN: &str = "@paneHidden:";
+
+    /// The row and the slot of every split, in an app that names a pane in one of the three calls.
+    pub fn pane_slots(&self) -> impl Iterator<Item = (usize, crate::SlotsId)> + '_ {
+        self.slots.iter().enumerate().filter_map(|(at, slot)| {
+            let split = self.str(slot.name).strip_prefix(Self::PANE_HIDDEN)?;
+            Some((split.parse().ok()?, crate::SlotsId(at as u32)))
+        })
+    }
+
     /// Whether the app reads the collapse decision of any declared split.
     pub fn reads_split(&self) -> bool {
         self.resources
@@ -59,6 +71,15 @@ impl Plan {
         (!stops.any(|s| s == word)).then_some(declared)
     }
 
+    /// Presentations and their optional widths in route order.
+    pub fn sheet_sizes(&self) -> impl Iterator<Item = (crate::RoutesId, bool, Option<f64>)> + '_ {
+        let mut widths = self.route_form_widths.iter().peekable();
+        self.route_sheet_sizes.iter().map(move |size| {
+            let width = widths.next_if(|w| w.route == size.route).map(|w| w.width);
+            (size.route, size.form, width)
+        })
+    }
+
     pub(super) fn validate_sheet_routes(&self) -> Result<(), PlanError> {
         for (i, request) in self.route_inspectors.iter().enumerate() {
             let slot = request.route.0;
@@ -91,6 +112,17 @@ impl Plan {
                     table: "route_sheet_sizes",
                     row: i as u32,
                     field: "route",
+                });
+            }
+        }
+        let mut forms = self.route_sheet_sizes.iter().filter(|s| s.form).peekable();
+        for (i, row) in self.route_form_widths.iter().enumerate() {
+            while forms.next_if(|s| s.route.0 < row.route.0).is_some() {}
+            if row.width <= 0. || forms.next_if(|s| s.route == row.route).is_none() {
+                return Err(PlanError::BadReference {
+                    table: "route_form_widths",
+                    row: i as u32,
+                    field: "width",
                 });
             }
         }

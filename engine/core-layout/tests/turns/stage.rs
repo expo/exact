@@ -214,12 +214,17 @@ fn text_and_environment_edits_roll_back_together() {
             generation: 1,
             edges: 1,
             bands: Some([[0; 4]; 4]),
+            guide: None,
         },
     );
     driver
         .set_root_font(style_ir::BodyFont::from_points(19.).unwrap())
         .unwrap();
     driver.set_text_reservation(text, Some("0000")).unwrap();
+    for page in [1, 2] {
+        driver.set_aside(stage.rows[page], true).unwrap();
+    }
+    while !driver.unmount(stage.rows[2]).unwrap() {}
     assert!(driver.set_markdown(text, true).unwrap());
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     driver.remeasure_text();
@@ -229,4 +234,47 @@ fn text_and_environment_edits_roll_back_together() {
     while stage.driver.rollback_step(&mut Budget::new(1)).is_none() {}
     assert!(stage.trees() == before.0);
     assert_eq!(stage.driver.state_text(), before.1);
+}
+
+/// A native button with a symbol, whose host reports one size for the whole face.
+#[test]
+fn a_reported_face_beside_named_titles_rolls_back_with_its_turn() {
+    let mut stage = Stage::new();
+    stage.driver.set_native_button_sizing(true);
+    let style = ComputedStyle::default();
+    stage.driver.begin();
+    let symbol = stage.mount(
+        Some(stage.button),
+        LayoutKind::Image,
+        &style,
+        "symbol:search",
+    );
+    let named = Some("press\nthe longest title");
+    stage
+        .driver
+        .set_text_reservation(stage.caption, named)
+        .unwrap();
+    let report = |stage: &mut Stage, size| stage.driver.set_intrinsic_size(symbol, size).unwrap();
+    report(&mut stage, Some((90., 34.)));
+    stage.flush(1);
+    while !stage.driver.commit_step(&mut Budget::new(1)) {}
+    stage.driver.settle();
+    let before = (stage.trees(), stage.driver.state_text());
+    let edits: [&dyn Fn(&mut Stage); 3] = [
+        &|stage| report(stage, Some((140., 34.))),
+        &|stage| report(stage, None),
+        &|stage| while !stage.driver.unmount(symbol).unwrap() {},
+    ];
+    for (at, edit) in edits.iter().enumerate() {
+        stage.driver.begin();
+        edit(&mut stage);
+        stage.flush(1);
+        let state = stage.driver.state_text();
+        assert_ne!(state, before.1);
+        // Nothing of a face is kept without a report.
+        assert_eq!(state.contains("faces [{}]"), at > 0);
+        while stage.driver.rollback_step(&mut Budget::new(1)).is_none() {}
+        assert!(stage.trees() == before.0);
+        assert_eq!(stage.driver.state_text(), before.1);
+    }
 }

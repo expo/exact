@@ -1,0 +1,490 @@
+//! `text-fit` shrinks a line to its box, and the host draws it at the size layout measured.
+use super::super::{find, host, present, VIEWPORT};
+use exact_core_engine::CoreEngine;
+use exact_engine_api::{Engine, Event, Metrics, StyledPlatform, Verdict};
+use exact_scene::{text::AxisOffer, Font, Snapshot};
+
+/// Each character is half its size wide, plus the letter spacing. A line without a line height
+/// is 1.25 times its size tall.
+struct Even;
+impl StyledPlatform for Even {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let [run] = r.runs else {
+            panic!("one run is measured");
+        };
+        let style = &run.style;
+        let advance = style.font_size / 2. + style.letter_spacing;
+        let line = advance * run.text.chars().count() as f32;
+        let width = match r.width {
+            AxisOffer::Definite(width) => line.min(width),
+            _ => line,
+        };
+        let height = style.line_height.unwrap_or(style.font_size * 1.25);
+        Metrics::new(width, height, style.font_size)
+    }
+}
+
+/// Breaks a text at any character. Each is half its size wide, and each line is as high as the
+/// largest size, or as the largest line height that is set.
+struct Lines;
+impl StyledPlatform for Lines {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let advance = |run: &exact_scene::text::TextRun<'_>| {
+            run.style.font_size / 2. * run.text.chars().count() as f32
+        };
+        let tall = r.runs.iter().map(|run| {
+            let style = &run.style;
+            style.line_height.unwrap_or(style.font_size)
+        });
+        let (all, tall) = (
+            r.runs.iter().map(advance).sum::<f32>(),
+            tall.fold(0., f32::max),
+        );
+        let (width, lines) = match r.width {
+            AxisOffer::Definite(width) => (all.min(width), (all / width - 0.0001).ceil().max(1.)),
+            AxisOffer::MinContent => (0., 1.),
+            _ => (all, 1.),
+        };
+        let shown = match r.paragraph.line_clamp {
+            0 => lines,
+            most => lines.min(most as f32),
+        };
+        Metrics::new(width, shown * tall, tall)
+    }
+}
+
+/// An app on iOS, where a text that wraps shrinks too.
+fn open_ios(source: &str) -> Result<(CoreEngine, Snapshot), String> {
+    let plan = contract::compile(source).unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.platform = Box::new(Lines);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut links = exact_core_link::dynamic(inputs.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::selected(&plan, 1, inputs, links)?;
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    Ok((engine, scene))
+}
+
+fn open(view: &str) -> (CoreEngine, Snapshot) {
+    let plan = contract::compile(&format!("component App:\n{view}")).unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.platform = Box::new(Even);
+    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    (engine, scene)
+}
+
+/// The size a text is drawn at, and the width and height of its box.
+fn drawn(engine: &mut CoreEngine, scene: &Snapshot, id: &str) -> (f32, [f32; 2]) {
+    let node = find(engine, id).unwrap();
+    let item = scene.item(node).unwrap().node;
+    (
+        scene.row::<Font>(node).unwrap().0.size,
+        [item.width, item.height],
+    )
+}
+
+#[test]
+fn a_line_shrinks_to_its_box_and_no_further_than_its_limit() {
+    // The line "Wednesday!" is five times its size wide.
+    let cases = [
+        // It stops at the limit and overflows from there.
+        (
+            "20 limit",
+            r#"font-size=20 width=80 text-fit="shrink 90%""#,
+            18.,
+        ),
+        (
+            "30 limit",
+            r#"font-size=30 width=100 text-fit="shrink 90%""#,
+            27.,
+        ),
+        (
+            "fits",
+            r#"font-size=20 width=75 text-fit="shrink 50%""#,
+            15.,
+        ),
+        (
+            "exact",
+            r#"font-size=20 width=100 text-fit="shrink 50%""#,
+            20.,
+        ),
+        (
+            "wide",
+            r#"font-size=20 width=200 text-fit="shrink 50%""#,
+            20.,
+        ),
+        (
+            "padded",
+            r#"font-size=20 width=95 box-sizing="border-box" padding-left=12 padding-right=8 text-fit="shrink 50%""#,
+            15.,
+        ),
+        // Letter spacing keeps its length: 10 of it is 20 px of the 90.
+        (
+            "spaced",
+            r#"font-size=20 width=90 letter-spacing="2px" text-fit="shrink 50%""#,
+            14.,
+        ),
+        // The limit is a share of the authored size, which has no whole number of 1/64 px.
+        (
+            "fraction",
+            r#"font-size=20.16 width=20 text-fit="shrink 90%""#,
+            18.15625,
+        ),
+        // 66.666% of 24 is just below 16, which is on the grid.
+        (
+            "third",
+            r#"font-size=24 width=80 text-fit="shrink 66.666%""#,
+            16.,
+        ),
+        // The host gets the smaller size with the ellipsis, so it cuts only what is still too wide.
+        (
+            "ellipsis",
+            r#"font-size=20 width=75 overflow="hidden" text-overflow="ellipsis" text-fit="shrink 50%""#,
+            15.,
+        ),
+        (
+            "ellipsis at the limit",
+            r#"font-size=20 width=80 overflow="hidden" text-overflow="ellipsis" text-fit="shrink 90%""#,
+            18.,
+        ),
+        // An authored size between two steps of the grid: the step below it fits.
+        (
+            "between",
+            r#"font-size=20.1 width=100.46875 text-fit="shrink 50%""#,
+            // In a Mac app a line is a whole number of points wide.
+            if cfg!(all(exact_native, exact_host_appkit)) {
+                20.
+            } else {
+                20.09375
+            },
+        ),
+        ("none", r#"font-size=20 width=75 text-fit="none""#, 20.),
+        ("plain", "font-size=20 width=75", 20.),
+    ];
+    let mut view = String::from("  view:\n    column align-items=\"start\" text-fit=\" NONE \":\n");
+    for (id, style, _) in cases {
+        view +=
+            &format!("      text \"Wednesday!\" testId=\"{id}\" white-space=\"nowrap\" {style}\n");
+    }
+    let (mut engine, scene) = open(&view);
+    for (id, _, size) in cases {
+        let (font, [_, height]) = drawn(&mut engine, &scene, id);
+        let line = f32::ceil(size * 1.25 * 64.) / 64.;
+        assert_eq!((font, height), (size, line), "{id}");
+    }
+}
+
+#[test]
+fn a_line_height_in_pixels_keeps_its_length() {
+    // Both line heights are 30 px at the authored size.
+    let (mut engine, mut scene) = open(
+        r#"  state pixels = true
+  action change:
+    pixels = !pixels
+  view:
+    column align-items="start":
+      button "Change" press=change testId="change"
+      text "Wednesday!" testId="day" font-size=20 line-height=(pixels ? "30px" : 1.5) width=75 white-space="nowrap" text-fit="shrink 50%"
+"#,
+    );
+    for height in [30., 22.5, 30.] {
+        assert_eq!(drawn(&mut engine, &scene, "day"), (15., [75., height]));
+        #[cfg(exact_typography)]
+        {
+            let node = find(&mut engine, "day").unwrap();
+            let row = scene.row::<exact_scene::TextStyle>(node).unwrap().0;
+            assert_eq!(row.line_height, height);
+        }
+        let node = find(&mut engine, "change").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+    }
+}
+
+#[test]
+fn a_live_time_shrinks_for_the_words_it_shows() {
+    // Its box is as wide as the longest words it may show, which do not fit in the row.
+    let (mut engine, scene) = open(
+        r#"  view:
+    column:
+      row width=75 align-items="start":
+        time datetime=0 format="relative" testId="short" min-width=0 font-size=20 white-space="nowrap" text-fit="shrink 50%"
+      row width=75 align-items="start":
+        time datetime=-119000 format="relative" testId="long" min-width=0 font-size=20 white-space="nowrap" text-fit="shrink 50%"
+"#,
+    );
+    for (id, words, size) in [("short", "now", 20.), ("long", "1 min. ago", 15.)] {
+        let node = find(&mut engine, id).unwrap();
+        assert_eq!(scene.row::<exact_scene::Text>(node).unwrap().1, words);
+        let (font, [width, _]) = drawn(&mut engine, &scene, id);
+        assert_eq!((font, width), (size, 75.), "{id}");
+    }
+}
+
+#[test]
+fn a_shrunk_line_follows_its_box_and_its_words() {
+    let (mut engine, mut scene) = open(
+        r#"  state narrow = true
+  state long = true
+  state padded = false
+  state shrinks = true
+  action box:
+    narrow = !narrow
+  action words:
+    long = !long
+  action edge:
+    padded = !padded
+  action style:
+    shrinks = !shrinks
+  view:
+    column align-items="start":
+      button "Box" press=box testId="box"
+      button "Words" press=words testId="words"
+      button "Edge" press=edge testId="edge"
+      button "Style" press=style testId="style"
+      column width=(narrow ? 80 : 100):
+        text (long ? "Wednesday!" : "Wed") testId="day" font-size=20 line-height=1.5 white-space="nowrap" text-fit=(shrinks ? "shrink 50%" : "none") padding-left=(padded ? 20 : 0)
+      text (long ? "Wednesday!" : "Wed") testId="fixed" font-size=20 width=80 height=30 flex-shrink=0 overflow="hidden" white-space="nowrap" text-fit="shrink 50%"
+      text "Wednesday!" testId="held" font-size=20 width=(narrow ? 80 : 100) height=30 flex-shrink=0 overflow="hidden" white-space="nowrap" text-fit="shrink 50%"
+"#,
+    );
+    let mut check = |press: &str, day: f32, fixed: f32| {
+        if !press.is_empty() {
+            let node = find(&mut engine, press).unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+        }
+        let (font, [_, height]) = drawn(&mut engine, &scene, "day");
+        assert_eq!((font, height), (day, day * 1.5), "day after {press:?}");
+        #[cfg(exact_typography)]
+        {
+            let node = find(&mut engine, "day").unwrap();
+            let row = scene.row::<exact_scene::TextStyle>(node).unwrap().0;
+            assert_eq!((row.line_height, row.baseline), (day * 1.5, day));
+        }
+        let (font, size) = drawn(&mut engine, &scene, "fixed");
+        assert_eq!((font, size), (fixed, [80., 30.]), "fixed after {press:?}");
+        let held = if press == "box" && day == 20. {
+            20.
+        } else {
+            16.
+        };
+        assert_eq!(
+            drawn(&mut engine, &scene, "held").0,
+            held,
+            "held after {press:?}"
+        );
+        #[cfg(exact_typography)]
+        for (id, size) in [("fixed", fixed), ("held", held)] {
+            let node = find(&mut engine, id).unwrap();
+            let row = scene.row::<exact_scene::TextStyle>(node).unwrap().0;
+            assert_eq!(row.baseline, size, "{id} after {press:?}");
+        }
+    };
+    check("", 16., 16.);
+    check("box", 20., 16.);
+    check("box", 16., 16.);
+    // The border box keeps its width; the line has 20 px less.
+    check("edge", 12., 16.);
+    check("edge", 16., 16.);
+    check("words", 20., 20.);
+    check("words", 16., 16.);
+    check("style", 20., 16.);
+    check("style", 16., 16.);
+}
+
+#[test]
+fn a_parent_sizes_the_box_by_the_line_at_its_own_size() {
+    let (mut engine, scene) = open(
+        r#"  view:
+    column:
+      row:
+        text "Wednesday!" testId="free" font-size=20 white-space="nowrap" text-fit="shrink 50%"
+        text "Next" testId="next" font-size=20 white-space="nowrap"
+      row width=100:
+        text "Wednesday!" testId="squeezed" font-size=20 min-width=0 white-space="nowrap" text-fit="shrink 50%"
+        text "Next" font-size=20 flex-shrink=0 white-space="nowrap"
+"#,
+    );
+    assert_eq!(drawn(&mut engine, &scene, "free"), (20., [100., 25.]));
+    assert_eq!(drawn(&mut engine, &scene, "next"), (20., [40., 25.]));
+    let (font, [width, _]) = drawn(&mut engine, &scene, "squeezed");
+    assert_eq!((font, width), (12., 60.));
+}
+
+#[test]
+fn a_host_refuses_text_fit_where_it_cannot_shrink_one_line() {
+    // A Mac app also shrinks a text that wraps and a paragraph.
+    let mac = cfg!(exact_host_appkit);
+    for (view, admitted) in [
+        (r#"text "A" text-fit="shrink 90%""#, mac),
+        (r#"text "A" white-space="pre" text-fit="shrink 90%""#, mac),
+        (
+            r#"text "**A**" markup="markdown" white-space="nowrap" text-fit="shrink 90%""#,
+            false,
+        ),
+        (
+            "text white-space=\"nowrap\" text-fit=\"shrink 90%\":\n      text \"A\"",
+            mac,
+        ),
+        (
+            "column white-space=\"nowrap\" text-fit=\"shrink 90%\":\n      text \"A\"",
+            false,
+        ),
+        ("text \"A \":\n      Day()", false),
+    ] {
+        // `Day` shrinks in a box and is one of several runs in a paragraph.
+        let source = format!(
+"component App:\n  view:\n    {view}\ncomponent Day:\n  view:\n    text \"B\" white-space=\"nowrap\" text-fit=\"shrink 90%\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let error = CoreEngine::new(&plan, 1, host(VIEWPORT)).err();
+        assert_eq!(error.is_none(), admitted, "{view}: {error:?}");
+        assert!(
+            error.is_none_or(|e| e.contains("value.style.fit")),
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn a_text_that_wraps_follows_its_words_its_box_and_its_runs() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state long = true
+  state narrow = false
+  state big = true
+  action words:
+    long = !long
+  action box:
+    narrow = !narrow
+  action run:
+    big = !big
+  view:
+    column align-items="start":
+      button "Words" press=words testId="words"
+      button "Box" press=box testId="box"
+      button "Run" press=run testId="run"
+      text (long ? "abcdefghijabcdefghijabcdefghij" : "abc") testId="card" width=(narrow ? 50 : 100) font-size=20 line-clamp=2 line-height=1.5 text-fit="shrink 50%"
+      column height=40:
+        text "abcdefghijabcdefghijabcdefghij" testId="high" width=100 min-height=0 font-size=20 text-fit="shrink 50%"
+      text testId="runs" width=40 line-clamp=1 font-size=20 text-fit="shrink 25%":
+        text "abcd" testId="same"
+        text "ef" testId="large" font-size=(big ? 40 : 20) line-height="30px"
+"#,
+    )
+    .unwrap();
+    let mut check = |press: &str, card: [f32; 2], runs: [f32; 3]| {
+        if !press.is_empty() {
+            let node = find(&mut engine, press).unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+        }
+        let (font, [_, height]) = drawn(&mut engine, &scene, "card");
+        assert_eq!([font, height], card, "after {press:?}");
+        // 30 characters fit two lines of 40 px at 13.33, and no box of the page changed.
+        assert_eq!(drawn(&mut engine, &scene, "high"), (13.328125, [100., 40.]));
+        let sizes = ["runs", "same", "large"].map(|id| {
+            let node = find(&mut engine, id).unwrap();
+            scene.row::<Font>(node).unwrap().0.size
+        });
+        assert_eq!(sizes, runs, "after {press:?}");
+    };
+    // 30 characters at half their size fit two lines of 100 px at 13.33.
+    let shrunk = [13.328125, 39.984375];
+    check("", shrunk, [10., 10., 20.]);
+    check("words", [20., 30.], [10., 10., 20.]);
+    check("words", shrunk, [10., 10., 20.]);
+    // The limit is 10, where the text needs three lines and shows two.
+    check("box", [10., 30.], [10., 10., 20.]);
+    check("box", shrunk, [10., 10., 20.]);
+    // Six characters of 13.33 fit 40 px.
+    check("run", shrunk, [13.328125, 13.328125, 13.328125]);
+    check("run", shrunk, [10., 10., 20.]);
+}
+
+#[test]
+fn a_run_follows_the_share_when_its_paragraph_keeps_the_size_it_shrank_to() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state big = false
+  action size:
+    big = !big
+  view:
+    column align-items="start":
+      button "Size" press=size testId="size"
+      text testId="all" width=20 line-clamp=1 font-size=(big ? 40 : 20) text-fit=(big ? "shrink 25%" : "shrink 50%"):
+        text "abcdef"
+        text "gh" testId="own" font-size=20
+"#,
+    )
+    .unwrap();
+    for own in [10., 5., 10.] {
+        let sizes = ["all", "own"].map(|id| {
+            let node = find(&mut engine, id).unwrap();
+            scene.row::<Font>(node).unwrap().0.size
+        });
+        assert_eq!(sizes, [10., own]);
+        let node = find(&mut engine, "size").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+    }
+}
+
+#[test]
+fn ios_refuses_text_fit_where_a_size_cannot_follow() {
+    for (text, admitted) in [
+        (r#"text "A" text-fit="shrink 50%""#, true),
+        (r#"text "A" white-space="pre-wrap" text-fit="shrink 50%""#, true),
+        (r#"text "**A**" markup="markdown" text-fit="shrink 50%""#, false),
+        (r#"column text-fit="shrink 50%""#, false),
+        (
+            "text text-fit=\"shrink 50%\":\n      text \"A\"\n      image \"symbol:star\" width=20 height=20",
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    {text}\n");
+        match open_ios(&source) {
+            Ok(_) => assert!(admitted, "{text}"),
+            Err(error) => {
+                assert!(!admitted && error.contains("value.style.fit"), "{text}: {error}")
+            }
+        }
+    }
+}
+
+/// A terminal cell has one size, so its links refuse a plan that another host shrinks.
+#[test]
+fn a_terminal_refuses_text_fit() {
+    let source = r#"component App:
+  view:
+    text "Wednesday!" white-space="nowrap" text-fit="shrink 90%"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let admission = exact_core_link::terminal().admit(&plan).unwrap();
+    assert!(admission.missing.contains_key("style.fit"));
+}
+
+#[test]
+fn a_line_shrinks_in_a_custom_button_and_in_a_link() {
+    for owner in ["button press=go", "link href=\"/\""] {
+        let (mut engine, scene) = open(&format!(
+            "  state n = 0\n  action go:\n    n = n + 1\n  view:\n    column width=75:\n      {owner}:\n        text \"Wednesday!\" testId=\"day\" font-size=20 white-space=\"nowrap\" text-fit=\"shrink 50%\"\n"
+        ));
+        assert_eq!(
+            drawn(&mut engine, &scene, "day"),
+            (15., [75., 18.75]),
+            "{owner}"
+        );
+    }
+}

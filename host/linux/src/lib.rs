@@ -26,16 +26,24 @@ macro_rules! desktop_main {
 #[cfg(feature = "web-links")]
 mod address;
 pub mod answer;
+#[cfg(feature = "app-http")]
+pub mod app_files;
+#[cfg(feature = "app-http")]
+pub mod app_http;
 #[cfg(feature = "pointing")]
 pub mod bars;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub mod desktop;
+#[cfg(feature = "event-streams")]
+pub mod event_streams;
 pub mod font;
 pub mod frame;
 pub mod host;
 #[cfg(any(
     feature = "loopback",
     feature = "web-reads",
+    feature = "app-http",
+    feature = "event-streams",
     all(target_os = "linux", feature = "http-tls")
 ))]
 mod http_agent;
@@ -49,7 +57,7 @@ pub mod live;
 pub mod local;
 mod navigation;
 pub mod paint;
-#[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+#[cfg(any(test, feature = "services"))]
 pub mod providers;
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 pub mod reads;
@@ -58,6 +66,8 @@ pub mod reads;
     not(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))
 ))]
 mod reads;
+#[cfg(all(target_os = "linux", any(feature = "desktop", feature = "frames")))]
+mod shaped;
 #[cfg(any(feature = "pointing", all(target_os = "linux", feature = "desktop")))]
 mod snap;
 #[cfg(feature = "loopback")]
@@ -76,6 +86,8 @@ pub mod record;
 pub mod remote;
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
 pub mod sends;
+#[cfg(all(target_os = "linux", any(test, feature = "desktop")))]
+mod settings;
 #[cfg(target_os = "linux")]
 pub mod wayland;
 #[cfg(feature = "script-worker")]
@@ -89,6 +101,8 @@ pub use exact_core_engine::{AudioEvent, AudioTrack};
 #[cfg(feature = "range-text")]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
 pub use frame::{Frame, Picture, Rect};
+#[cfg(all(target_os = "linux", feature = "frames"))]
+pub use host::frames;
 #[cfg(feature = "headless")]
 pub use host::headless;
 pub use host::{After, Calls, Host, Http, Keyboard, Leave, Pictures, Search, TOUCH_SLOP};

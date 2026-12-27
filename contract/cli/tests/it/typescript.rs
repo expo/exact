@@ -59,6 +59,8 @@ fn generated_request_init_names_cache_modes_and_preloads() {
     let declarations = contract::typescript(&contract::compile(CONTRACT).unwrap()).unwrap();
     assert!(declarations.contains("exactUploadProgress?: false;"));
     assert!(declarations.contains(r#"Omit<RequestInit, "exactUploadProgress"> & { exactUploadProgress?: boolean; exactStream:"#));
+    assert!(declarations
+        .contains("exactBodyFrom?: string | { path: string; start?: number; end?: number };"));
     assert!(declarations.contains("exactPreload?: string;"));
     assert!(declarations.contains("exactPrefetch?: boolean;"));
     assert!(declarations.contains(
@@ -458,5 +460,9 @@ fn field_defaults_type_nullable_tool_inputs() {
         &tool.to_string(),
     );
     let declared = contract::typescript(&b.finish().unwrap()).unwrap();
-    assert!(declared.contains("readonly [infer T, 'null'] } ? SchemaInput<{ type: T }, D> | null"));
+    // The rest of the schema holds the members of an enum, the items of a list and the fields
+    // of a record.
+    assert!(declared.contains(
+        "readonly [infer T, 'null'] } ? SchemaInput<Omit<S, 'type'> & { type: T }, D> | null"
+    ));
 }

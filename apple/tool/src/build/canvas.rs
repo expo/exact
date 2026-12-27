@@ -1,4 +1,7 @@
 use super::*;
+use crate::tool_command;
+use exact_engine_carrier::{Generated, Inputs};
+use std::process::Command;
 
 #[cfg_attr(test, derive(Default))]
 pub(super) struct CanvasProduct {
@@ -14,14 +17,30 @@ pub(super) struct CanvasProduct {
 pub(super) struct Configuration {
     pub(super) images: bool,
     pub(super) clock: bool,
+    pub(super) localized: bool,
+    pub(super) page: bool,
+    pub(super) activities: bool,
+    pub(super) system_spacing: bool,
     pub(super) markdown: bool,
     pub(super) app_http: bool,
+    pub(super) app_upload: bool,
+    pub(super) app_download: bool,
+    pub(super) app_secrets: bool,
     pub(super) button_hints: bool,
+    pub(super) access_options: bool,
+    pub(super) access_focus: bool,
+    pub(super) press_detail: bool,
+    pub(super) popover_side: bool,
+    pub(super) popover_anchor: bool,
+    pub(super) background_layers: bool,
+    pub(super) text_language: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
     pub(super) field_submit: bool,
     pub(super) field_keys: bool,
+    pub(super) key_canvas: bool,
+    pub(super) canvas_keyboard: bool,
     pub(super) hover: bool,
     pub(super) accessibility_hidden: bool,
     pub(super) status_announcements: bool,
@@ -35,7 +54,9 @@ impl Configuration {
             *header += "bool exact_canvas_deadline(void *, double, double *, double *, ExactArmedDeadline **);\n";
             *header +=
                 "bool exact_canvas_wake(void *, const ExactArmedDeadline *, double, bool *);\n";
-            *swift += "let exact_session_deadline = exact_canvas_deadline\nlet exact_session_wake = exact_canvas_wake\n";
+            *header += "bool exact_canvas_present_frames(void *, double);\n";
+            *swift += "let exact_session_deadline = exact_canvas_deadline\nlet exact_session_wake = exact_canvas_wake\n\
+                       let exact_session_present_frames = exact_canvas_present_frames\n";
         }
     }
 
@@ -63,7 +84,7 @@ impl Configuration {
         args
     }
 
-    fn for_plan(plan: &exact_plan::Plan) -> Self {
+    fn for_plan(plan: &exact_plan::Plan, resident: bool) -> Self {
         use exact_plan::EventKind::{Blur, Change, Focus, Hover};
         let field_handles = |event| crate::selection::field_handles(plan, event);
         let field_change = field_handles(Change);
@@ -71,7 +92,11 @@ impl Configuration {
         let field_keys = crate::selection::window_keys(plan);
         let hover = crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
-        let field_events = field_change
+        let press_detail = resident || plan.reads_mouse_record();
+        let access_focus = crate::selection::accessibility_focus(plan);
+        let field_events = press_detail
+            || access_focus
+            || field_change
             || field_submit
             || field_keys
             || crate::selection::separator_keys(plan)
@@ -79,33 +104,74 @@ impl Configuration {
             || image_load
             || crate::selection::field_selection(plan)
             || crate::selection::marked_input(plan)
-            || crate::selection::composition_end(plan)
+            || crate::selection::composition(plan)
             || field_handles(Blur)
             || field_handles(Focus);
         Self {
             images: crate::selection::native(plan, "Image"),
+            press_detail,
+            popover_side: resident || crate::selection::popover_side(plan),
+            popover_anchor: resident || crate::selection::popover_anchor(plan),
+            background_layers: resident || crate::selection::background_layers(plan),
+            text_language: resident || exact_core_plan::text_language(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
             field_submit,
             field_keys,
+            key_canvas: crate::selection::key_canvas(plan),
+            canvas_keyboard: crate::selection::canvas_keyboard(plan),
             hover,
             accessibility_hidden: crate::selection::accessibility_hidden(plan),
             status_announcements: crate::selection::status_announcements(plan),
             authored_inert: prebuilt::authored_inert(plan),
             prompt_fields: crate::selection::prompt_fields(plan),
             clock: crate::selection::clock(plan),
+            localized: exact_origin_state::time::reads_region(plan),
+            page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
+            activities: !resident && exact_core_plan::uses_activities(plan),
+            system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
             button_hints: crate::selection::control_hints(plan),
+            access_options: exact_core_plan::access_options(plan),
+            access_focus,
         }
     }
 
+    fn for_host(plan: &exact_plan::Plan, host: Host) -> Self {
+        let mut config = Self::for_plan(plan, matches!(host, Host::Resident(_)));
+        config.activities &= matches!(
+            host,
+            Host::Standalone {
+                declares_activities: true,
+                ..
+            }
+        );
+        config
+    }
+
     fn rust_flags(mut self, host: Host, development: bool) -> String {
-        self.app_http = matches!(host, Host::Standalone { app_http: true, .. });
+        if let Host::Standalone {
+            app_http,
+            app_upload,
+            app_download,
+            app_secrets,
+            ..
+        } = host
+        {
+            (self.app_http, self.app_upload) = (app_http, app_upload);
+            (self.app_download, self.app_secrets) = (app_download, app_secrets);
+        }
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
+            self.access_options = true;
+            self.access_focus = true;
+            self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))
     }
@@ -113,7 +179,14 @@ impl Configuration {
 
 #[derive(Clone, Copy)]
 pub(super) enum Host {
-    Standalone { ibex_carrier: bool, app_http: bool },
+    Standalone {
+        declares_activities: bool,
+        ibex_carrier: bool,
+        app_http: bool,
+        app_upload: bool,
+        app_download: bool,
+        app_secrets: bool,
+    },
     Resident(ResidentKind),
 }
 
@@ -140,8 +213,8 @@ pub(super) fn prepare(
         development,
         ..
     } = options;
-    let configuration = Configuration::for_plan(plan);
-    let (manifest, features) = write_shim(app, out, host, has_undrawn)?;
+    let configuration = Configuration::for_host(plan, host);
+    let shim = Shim::write(app, out, host, has_undrawn)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);
     // The hourly guard owns one compiler directory per row. Outside the tier,
@@ -153,6 +226,7 @@ pub(super) fn prepare(
                 .map(|products| PathBuf::from(products).with_file_name("rust-canvas-product"))
         })
         .unwrap_or_else(|| product_directory("rust-canvas-product"));
+    let target_dir = std::path::absolute(target_dir)?;
     fs::create_dir_all(&target_dir)?;
     let build_lock = fs::OpenOptions::new()
         .create(true)
@@ -167,68 +241,70 @@ pub(super) fn prepare(
         &["build", "--message-format=json-render-diagnostics"],
         target,
         &target_dir,
-        &manifest,
+        &shim.manifest,
         &flags,
     )?;
-    let workspace = root();
-    let cargo = catalogue::device_cargo(&workspace, &target_dir, &mut args)?;
-    let output = catalogue::run_recipe_command(&workspace, cargo, "cargo", &args)?;
+    push_own_std(&mut args, target, development);
+    push_quick(&mut args, development && simulator);
+    // The Canvas product unwinds, so that a panic of the app's drawer does not end the app.
+    for arg in args.iter_mut().filter(|arg| **arg == catalogue::OWN_STD[1]) {
+        arg.push_str("panic-unwind");
+    }
+    let cargo = shim.cargo(&target_dir, &mut args)?;
+    let output = catalogue::run_recipe_command(&shim.data, cargo, "cargo", &args)?;
     let archive = out.join("libexact_canvas_product.a");
-    fs::copy(product_archive(&output, &manifest)?, &archive)
+    fs::copy(product_archive(&output, &shim.manifest)?, &archive)
         .map_err(|e| format!("stage the Canvas product archive: {e}"))?;
     Ok(CanvasProduct {
         archive,
         rust_flags: flags,
-        rust_features: features.join(" "),
+        rust_features: shim.features.join(" "),
         drawers,
         configuration,
         fixture: contract::Manifest::read(app)?.id == "org.exact.resident-canvas",
     })
 }
 
-fn write_shim(
-    app: &Path,
-    out: &Path,
-    host: Host,
-    has_undrawn: bool,
-) -> Result<(PathBuf, &'static [&'static str])> {
-    let workspace = root();
-    let (data, package, source) = exact_engine_carrier::drawing_module(app)?;
-    let patches = exact_engine_carrier::patches(
-        &fs::read_to_string(workspace.join("Cargo.toml"))?,
-        &workspace,
-    )?;
-    let shim = out.join("canvas-link");
-    fs::create_dir_all(&shim)?;
-    let session_features: &[_] = match host {
-        Host::Standalone {
-            ibex_carrier: true, ..
-        } => &["canvas-draw", "ibex-carrier"],
-        _ => &["canvas-draw"],
-    };
-    let features: &[_] = if host.kind().calls() {
-        &["canvas-draw", "app-calls"]
-    } else {
-        &["canvas-draw"]
-    };
-    let manifest = format!(
-        "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
-         [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n\
-         [dependencies]\napp-data = {{ path = {data:?}, package = {package:?} }}\n\
-         exact-apple-session = {{ path = {:?}, features = {session_features:?} }}\n\
-         exact-apple-development = {{ path = {:?}, features = {features:?} }}\n\
-         exact-engine-api = {{ path = {:?} }}\n\
-         [workspace]\n\n{patches}",
-        workspace.join("apple"),
-        workspace.join("apple/development"),
-        workspace.join("engine/api"),
-    );
-    fs::write(shim.join("Cargo.toml"), manifest)?;
-    fs::copy(workspace.join("Cargo.lock"), shim.join("Cargo.lock"))?;
-    fs::write(
-        shim.join("link.rs"),
-        format!(
-            r#"
+/// The generated package that links an app's data crate into the Canvas product.
+struct Shim {
+    manifest: PathBuf,
+    features: &'static [&'static str],
+    data: PathBuf,
+    inputs: Inputs,
+}
+
+impl Shim {
+    fn write(app: &Path, out: &Path, host: Host, has_undrawn: bool) -> Result<Self> {
+        let (data, package, source) = exact_engine_carrier::drawing_module(app)?;
+        let shim = out.join("canvas-link");
+        fs::create_dir_all(&shim)?;
+        let session_features: &[_] = match host {
+            Host::Standalone {
+                ibex_carrier: true, ..
+            } => &["canvas-draw", "ibex-carrier"],
+            _ => &["canvas-draw"],
+        };
+        let features: &[_] = if host.kind().calls() {
+            &["canvas-draw", "app-calls"]
+        } else {
+            &["canvas-draw"]
+        };
+        let generated = Generated {
+            head: "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+                   [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n",
+            crates: &[
+                ("exact-apple-session", "apple", session_features),
+                ("exact-apple-development", "apple/development", features),
+                ("exact-engine-api", "engine/api", &[]),
+                ("exact-engine-carrier", "engine/carrier", &[]),
+            ],
+        };
+        let inputs = Inputs::checkout(&data, &package, &root(), &generated)?;
+        fs::write(shim.join("Cargo.toml"), inputs.manifest())?;
+        fs::write(
+            shim.join("link.rs"),
+            format!(
+                r#"
 extern crate exact_apple_development;
 use std::ffi::c_void;
 use exact_apple_session::StyledMeasure;
@@ -240,14 +316,89 @@ pub unsafe extern "C" fn exact_host_canvas_session(
     signal: extern "C" fn(usize), release: extern "C" fn(usize),
 ) -> *mut c_void {{
     exact_apple_session::canvas::create(
-        || app_data::{source}, (bytes, len), id, Viewport {{ width, height, font }},
+        || {}, (bytes, len), id, Viewport {{ width, height, font }},
         measure, links, scale, (wake, signal, release), {has_undrawn},
     )
 }}
 "#,
-        ),
-    )?;
-    Ok((shim.join("Cargo.toml").canonicalize()?, features))
+                exact_engine_carrier::construct(&source)
+            ),
+        )?;
+        Ok(Self {
+            manifest: shim.join("Cargo.toml").canonicalize()?,
+            features,
+            data,
+            inputs,
+        })
+    }
+
+    /// Cargo for `args` where the app's configuration applies, with the lock written.
+    fn cargo(&self, target_dir: &Path, args: &mut Vec<String>) -> Result<Command> {
+        let shim = self
+            .manifest
+            .parent()
+            .ok_or("canvas manifest needs a folder")?;
+        self.inputs.lock(shim, target_dir)?;
+        args.extend(self.inputs.options());
+        let flags = self.join_flags(shim, args)?;
+        let mut rustc = tool_command("rustc");
+        self.inputs.place(&mut rustc)?;
+        let sysroot = || catalogue::sysroot(&self.data, rustc);
+        let mut cargo = catalogue::device_cargo_in(sysroot, &root(), target_dir, args)?;
+        self.inputs.place(&mut cargo)?;
+        if !flags.is_empty() {
+            let flags: Vec<_> = flags.iter().map(String::as_str).collect();
+            args.extend(self.inputs.rustflags(&mut cargo, &flags)?);
+        }
+        Ok(cargo)
+    }
+
+    /// Take the compiler's flags out of `args`, if the app's configuration has flags too. Cargo
+    /// reads `build.rustflags` only where no table for the target has flags, and it cannot join a
+    /// list with a string.
+    fn join_flags(&self, shim: &Path, args: &mut Vec<String>) -> Result<Vec<String>> {
+        return_if!(!self.inputs.sets_rustflags()? => Ok(vec![]));
+        #[derive(serde::Deserialize)]
+        struct Build {
+            rustflags: Vec<String>,
+        }
+        let recipe = release_config();
+        let mut settings: toml::Table = fs::read_to_string(&recipe)?
+            .parse()
+            .map_err(|error| format!("{recipe}: {error}"))?;
+        // The caller names the compiler's wrapper itself.
+        let build = settings
+            .remove("build")
+            .ok_or("the device recipe has no flags")?;
+        let build: Build = build
+            .try_into()
+            .map_err(|error| format!("{recipe}: {error}"))?;
+        let mut flags = build.rustflags;
+        let profiles = shim.join("release.toml");
+        fs::write(
+            &profiles,
+            toml::to_string(&settings).map_err(|e| e.to_string())?,
+        )?;
+        let mut kept = Vec::new();
+        for arg in args.drain(..) {
+            if let Some(list) = arg.strip_prefix("build.") {
+                let build: Build = toml::from_str(list).map_err(|e| format!("{arg}: {e}"))?;
+                flags.extend(build.rustflags);
+                kept.pop();
+            } else if arg == recipe {
+                kept.push(profiles.to_str().ok_or("canvas path is not UTF-8")?.into());
+            } else {
+                kept.push(arg);
+            }
+        }
+        *args = kept;
+        Ok(flags)
+    }
+}
+
+/// Cargo also runs in the app's folder, so name the file by its whole path.
+fn release_config() -> String {
+    root().join(catalogue::RELEASE_CONFIG).display().to_string()
 }
 
 fn cargo_args(
@@ -259,7 +410,6 @@ fn cargo_args(
 ) -> Result<Vec<String>> {
     let mut args = strings(command);
     args.extend(strings(&[
-        "--offline",
         "--release",
         "--lib",
         "--target",
@@ -273,7 +423,7 @@ fn cargo_args(
             .to_str()
             .ok_or("canvas manifest path is not UTF-8")?,
         "--config",
-        catalogue::RELEASE_CONFIG,
+        &release_config(),
         "--config",
         &format!("build.rustflags={flags}"),
     ]));
@@ -291,13 +441,12 @@ impl Options {
         target: &str,
     ) -> Result<std::process::Command> {
         let kind = ResidentKind::for_plan(&plan.encode(), true)?;
-        let (manifest, _) = write_shim(app, out, Host::Resident(kind), false)?;
+        let shim = Shim::write(app, out, Host::Resident(kind), false)?;
         let flags =
-            Configuration::for_plan(plan).rust_flags(Host::Resident(kind), self.development);
-        let workspace = root();
-        let mut args = cargo_args(&["build"], target, target_dir, &manifest, &flags)?;
-        let mut command = catalogue::device_cargo(&workspace, target_dir, &mut args)?;
-        command.current_dir(workspace).args(args);
+            Configuration::for_plan(plan, true).rust_flags(Host::Resident(kind), self.development);
+        let mut args = cargo_args(&["build"], target, target_dir, &shim.manifest, &flags)?;
+        let mut command = shim.cargo(target_dir, &mut args)?;
+        command.args(args);
         Ok(command)
     }
 }
@@ -310,12 +459,13 @@ pub fn typecheck_caltrain_canvas_inputs(compiler: &Path) -> Result<()> {
 fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
     let (plan, map) = contract::compile_path_mapped(&app.join("app.contract"))
         .map_err(|error| Failure::Internal(format!("Caltrain fixture: {error}")))?;
-    let (canvas, _) = resident::admit(&plan, &map, app, app, Some(compiler))?;
+    let (canvas, _) = resident::admit(&plan, &map, app, app, Some(compiler), false)?;
     let kind = ResidentKind::for_plan(&plan.encode(), !canvas.drawers.is_empty())?;
-    let configuration = Configuration::for_plan(&plan);
+    let configuration = Configuration::for_plan(&plan, true);
     reject_if!(!kind.draws() || !configuration.clock =>
         "Caltrain type-check requires its Canvas field and deadline selection".into());
-    let (manifest, _) = write_shim(app, compiler, Host::Resident(kind), canvas.has_undrawn)?;
+    let compiler = &std::path::absolute(compiler)?;
+    let shim = Shim::write(app, compiler, Host::Resident(kind), canvas.has_undrawn)?;
     let clockless = Configuration {
         clock: false,
         ..configuration
@@ -326,12 +476,11 @@ fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
             &["check"],
             catalogue::target(true),
             compiler,
-            &manifest,
+            &shim.manifest,
             &case.rust_flags(Host::Resident(kind), true),
         )?;
-        let workspace = root();
-        let cargo = catalogue::device_cargo(&workspace, compiler, &mut args)?;
-        match catalogue::run_recipe_command(&workspace, cargo, "cargo", &args) {
+        let cargo = shim.cargo(compiler, &mut args)?;
+        match catalogue::run_recipe_command(&shim.data, cargo, "cargo", &args) {
             Ok(_) => eprintln!("Caltrain {name} type-check passed"),
             Err(error) => failures.push(format!("Caltrain {name}: {error}")),
         }

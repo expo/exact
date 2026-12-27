@@ -102,9 +102,13 @@ final class Snapshot {
     Array(slice { exact_snapshot_order(raw, $0) })
   }
   var hasModal: Bool { exact_snapshot_has_modal(raw) }
-  func scrollExtent(_ id: UInt32) -> CGSize {
+  func scrollExtent(_ id: UInt32, inset: CGFloat = 0) -> CGSize {
     var (w, h): (Float, Float) = (0, 0)
-    exact_snapshot_scroll_extent(raw, id, &w, &h)
+    #if SCROLL && BOX_PAINT
+      exact_snapshot_scroll_extent_inset(raw, id, Float(inset), &w, &h)
+    #else
+      exact_snapshot_scroll_extent(raw, id, &w, &h)
+    #endif
     return CGSize(width: CGFloat(w), height: CGFloat(h))
   }
   var all: [UInt32] {
@@ -148,6 +152,13 @@ final class Snapshot {
   }
   func text(_ id: UInt32) -> String { stringBytes { exact_snapshot_text(raw, id, $0) } }
   func name(_ id: UInt32) -> String { stringBytes { exact_snapshot_name(raw, id, $0) } }
+  /// An option's label row holds its value and, after a NUL, its accessible name. Without the row
+  /// the text is the value.
+  func option(_ id: UInt32) -> (value: String, name: String?) {
+    guard (row(id, .label) as ExactSceneLabel?) != nil else { return (text(id), nil) }
+    let parts = name(id).split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
+    return (String(parts[0]), parts.count > 1 ? String(parts[1]) : nil)
+  }
   func role(_ id: UInt32) -> SceneRole {
     SceneRole(rawValue: exact_snapshot_role(raw, id)) ?? .none
   }

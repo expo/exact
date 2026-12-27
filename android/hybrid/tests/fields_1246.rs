@@ -139,12 +139,10 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
         "hideSoftInputFromWindow(edit.windowToken, 0)",
         "override fun finishComposingText()",
         "BaseInputConnection.getComposingSpanStart",
-        "val value = edit.text ?: \"\"",
-        "!android.text.TextUtils.equals(value, binding.lastDispatchedText)",
-        "dispatchLiveTextEdit(id, binding, target, value.toString())",
+        "android.text.TextUtils.equals(live, binding.lastDispatchedText)",
         "binding.suppressWatch = true",
         "binding.suppressWatch = false",
-        "val secureAtCapture = binding.isSecure",
+        "onDispatchText(binding.id, scene.revision, target.generation, value, binding.isSecure, binding)",
         "edit.isEnabled = !disabled",
         "node.isReadonlyField",
         "EditorInfo.IME_NULL",
@@ -166,11 +164,10 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
         .split_once("edit.setOnEditorActionListener")
         .unwrap()
         .0;
-    assert!(!watcher.contains("s?.toString()"));
-    assert!(watcher.contains("android.text.TextUtils.equals(value, binding.changeDraftOriginal)"));
-    assert!(watcher.contains("if (composing) return"));
-    assert!(watcher.contains("android.text.TextUtils.equals(value, binding.lastDispatchedText)"));
-    assert!(watcher.contains("dispatchLiveTextEdit(id, binding, target, value.toString())"));
+    assert!(!watcher.contains("toString()"));
+    assert!(watcher.contains("binding.changeDraftOriginal)"));
+    assert!(watcher.contains("if (edit.inImeBatchEdit) return"));
+    assert!(watcher.contains("dispatchLiveTextEdit(binding)"));
 
     let retire = host.split_once("private fun retireExcept(").unwrap().1;
     let clear = retire
@@ -180,7 +177,7 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
     assert!(before_clear.contains("edit.pendingWindowFocus = null"));
     assert!(before_clear.contains("edit.onCompositionChanged = null"));
     assert!(before_clear.contains("scene.nodes[id]?.generation == binding.generation"));
-    assert!(before_clear.contains("flushChangeDraft(id, binding)"));
+    assert!(before_clear.contains("finishChange(id, binding)"));
     assert!(before_clear.contains(r#"recordEngineText(binding, "")"#));
 
     // ExactActivity syncs native fields whenever live editable nodes exist so ancestor shifts / overlays update EditText.
@@ -197,7 +194,7 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
 }
 
 #[test]
-fn input_alignment_preserves_the_resolved_edges_and_native_default() {
+fn alignment_preserves_the_resolved_edges_and_native_default() {
     let plan = compile_plan(
         r#"component App:
   view:
@@ -211,6 +208,10 @@ fn input_alignment_preserves_the_resolved_edges_and_native_default() {
       textarea text-align="right" aria-label="area-right" testId="area-right"
       textarea text-align="start" aria-label="area-start" testId="area-start"
       input direction="rtl" text-align="end" aria-label="end" testId="end"
+      text "Left" text-align="left" testId="text-left"
+      text "Right" text-align="right" testId="text-right"
+      text "Start" text-align="start" testId="text-start"
+      text "Rtl" direction="rtl" testId="text-rtl"
 "#,
     );
     let mut session = Session::boot(
@@ -233,6 +234,10 @@ fn input_alignment_preserves_the_resolved_edges_and_native_default() {
         ("right", 2),
         ("left", 3),
         ("end", 3),
+        ("text-left", 3),
+        ("text-right", 2),
+        ("text-start", 0),
+        ("text-rtl", 2),
     ] {
         assert_eq!(
             scene.nodes[&scene.by_test_id(name).unwrap()].text_align,
@@ -446,6 +451,106 @@ component App:
     assert_eq!(mirror.nodes[&pw_id].text, "hunter2");
 }
 
+/// The host sends each edit, and one settled text when the person leaves the field.
+#[cfg(exact_native)]
+#[test]
+fn a_field_with_both_handlers_hears_the_text_that_was_left_in_it() {
+    use exact_scene::NativeEvent::ControlChange;
+    let activity = include_str!("../app/src/main/java/exact/android/ExactActivity.kt");
+    let constant = format!("const val NATIVE_EVENT_CHANGE = {}\n", ControlChange as u32);
+    assert!(activity.contains(&constant));
+    let plan = compile_plan(
+        r#"component App:
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action save(value: string):
+    saved = value
+  view:
+    column:
+      input value=draft input=edit change=save aria-label="Name" testId="name"
+      text `Saved ${saved}` testId="saved"
+"#,
+    );
+    let mut session = Session::boot(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let name = mirror.by_test_id("name").unwrap();
+    let generation = mirror.nodes[&name].generation;
+    let shown = mirror.revision;
+    assert!(session.text_with_capture(shown, name, generation, "Ada".into(), false, 1));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let saved = mirror.by_test_id("saved").unwrap();
+    assert_eq!(mirror.nodes[&saved].text, "Saved ");
+    // The screen can still show the revision before the last edit.
+    let kind = ControlChange as u32;
+    assert!(session.native_event(shown, name, generation, kind, "Ada".into(), 2));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(mirror.nodes[&saved].text, "Saved Ada");
+    // A text that was hidden when the person left it says so.
+    let edits = include_str!("../app/src/main/java/exact/android/FieldEdits.kt");
+    assert!(edits.contains("ExactActivity.NATIVE_EVENT_CHANGE or (1 shl 8)"));
+    let hidden = kind | 1 << 8;
+    assert!(session.native_event(shown, name, generation, hidden, "Eve".into(), 3));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(mirror.nodes[&saved].text, "Saved Eve");
+}
+
+/// The keyboard still marks the text of an edit that the host sends as `marked-input`.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_composition)))]
+#[test]
+fn an_input_during_a_composition_says_so() {
+    use exact_core_link::plan_uses_composition;
+    use exact_scene::NativeEvent::MarkedInput;
+    let composition = include_str!("../app/src/main/java/exact/android/fields/Composition.kt");
+    let constant = format!("const val MARKED_INPUT = {}\n", MarkedInput as u32);
+    assert!(composition.contains(&constant));
+    let app = |parameters: &str, value: &str| {
+        let source = format!(
+            r#"component App:
+  state draft = ""
+  action edit({parameters}):
+    draft = {value}
+  view:
+    input value=draft input=edit aria-label="Word" testId="word"
+"#
+        );
+        contract::compile(&source).unwrap()
+    };
+    // Only an app that asks links the code that tells it.
+    assert!(!plan_uses_composition(&app("value: string", "value")));
+    let kind = app("value: string, e: InputEvent", "e.inputType + value");
+    assert!(!plan_uses_composition(&kind));
+    let plan = app(
+        "value: string, e: InputEvent",
+        "e.isComposing ? `${value}?` : value",
+    );
+    assert!(plan_uses_composition(&plan));
+
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan.encode(), 1, viewport(), insets, FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let word = mirror.by_test_id("word").unwrap();
+    let generation = mirror.nodes[&word].generation;
+    let shown = mirror.revision;
+    let marked = MarkedInput as u32;
+    assert!(session.native_event(shown, word, generation, marked, "か".into(), 1));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(mirror.nodes[&word].text, "か?");
+    assert!(session.text_with_capture(shown, word, generation, "仮".into(), false, 2));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(mirror.nodes[&word].text, "仮");
+}
+
 #[cfg(exact_native)]
 #[test]
 fn field_hints_omit_an_absent_limit_and_round_trip_zero() {
@@ -563,6 +668,9 @@ component App
         search,
         false,
         true,
+        #[cfg(exact_dynamic_colours)]
+        false,
+        #[cfg(exact_dynamic_colours)]
         None,
     );
     assert_eq!(
@@ -577,6 +685,9 @@ component App
         search,
         false,
         false,
+        #[cfg(exact_dynamic_colours)]
+        false,
+        #[cfg(exact_dynamic_colours)]
         None,
     );
     assert_eq!(
@@ -1017,6 +1128,146 @@ fn caret_colour_follows_the_nearest_scope_and_the_fields_scheme() {
     }
 }
 
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn an_invalid_open_colour_leaves_the_android_session_usable() {
+    for row in [
+        "caret-color",
+        "color",
+        "background-color",
+        "border-top-color",
+    ] {
+        let source = format!(
+            r##"type Palette = {{ ink: string }}
+component App:
+  state palette = Palette(ink="invalid-colour")
+  action fix:
+    palette = Palette(ink="#123456")
+  action spoil:
+    palette = Palette(ink="invalid-colour")
+  view:
+    column {row}=palette.ink border-top-width=2:
+      text palette.ink testId="status"
+      input aria-label="Name" testId="name"
+      button "Fix" press=fix testId="fix"
+      button "Spoil" press=spoil testId="spoil"
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(
+            exact_core_link::android_presenter_refusals(&plan)
+                .any(|r| r.key == "host.android.initial-colour"),
+            "{row}"
+        );
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap_or_else(|err| panic!("{row}: {err}"));
+        let mut scene = Mirror::default();
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let fix = scene.by_test_id("fix").unwrap();
+        assert!(session.press(scene.revision, fix, scene.nodes[&fix].generation, 10));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(
+            scene.nodes[&scene.by_test_id("status").unwrap()].text,
+            "#123456",
+            "{row}"
+        );
+        // The development text reader unsets invalid ink. Paint uses the product's refusal path.
+        if row != "color" {
+            let spoil = scene.by_test_id("spoil").unwrap();
+            assert!(
+                !session.press(scene.revision, spoil, scene.nodes[&spoil].generation, 20),
+                "{row}"
+            );
+            assert!(session.take_delta().is_none(), "{row}");
+        }
+        if row == "caret-color" {
+            assert_eq!(
+                scene.nodes[&scene.by_test_id("name").unwrap()].caret_color,
+                Some(0xff123456)
+            );
+        }
+    }
+}
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn caret_roles_follow_the_device_and_the_nearest_accent() {
+    use exact_android::dynamic_colours::{MaterialRole, DYNAMIC_PALETTE_WORDS, DYNAMIC_ROLE_COUNT};
+    let plan = contract::compile(
+        r##"type Palette = { ink: string }
+component App:
+  state palette = Palette(ink="AccentColor")
+  state tint = false
+  action flip:
+    tint = !tint
+  view:
+    column caret-color=palette.ink:
+      input aria-label="Device" testId="device"
+      column accent-color=(tint ? "#112233" : "auto"):
+        textarea aria-label="Scoped" testId="scoped" color-scheme="dark"
+        input aria-label="Native" testId="native" caret-color="auto"
+      button "Flip" press=flip testId="flip"
+"##,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    assert!(links.contains("caret_role("));
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = Mirror::default();
+    let mut words = [0; DYNAMIC_PALETTE_WORDS];
+    for (step, color) in [0xff22_3344u32, 0xff55_6677].into_iter().enumerate() {
+        let night = color ^ 0x00ff_ffff;
+        words[MaterialRole::Primary as usize] = color as i32;
+        words[DYNAMIC_ROLE_COUNT + MaterialRole::Primary as usize] = night as i32;
+        assert!(session.set_dynamic_palette(&words).unwrap());
+        let delta = session
+            .take_and_acknowledge_delta()
+            .unwrap_or_else(|| panic!("palette {step}: {}", session.last_error()));
+        scene.apply(&delta);
+        let [device, scoped, native, flip] =
+            ["device", "scoped", "native", "flip"].map(|id| scene.by_test_id(id).unwrap());
+        assert_eq!(scene.nodes[&device].caret_color, Some(color));
+        assert_eq!(scene.nodes[&scoped].caret_color, Some(night));
+        assert_eq!(scene.nodes[&native].caret_color, None);
+        for (time, tint) in [(1, 0xff11_2233), (2, night)] {
+            assert!(session.press(
+                scene.revision,
+                flip,
+                scene.nodes[&flip].generation,
+                time + 2 * step as u64
+            ));
+            let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert!(!delta.whole);
+            assert_eq!(scene.nodes[&scoped].caret_color, Some(tint));
+            assert!(!delta.masks.contains_key(&device));
+            assert!(!delta.masks.contains_key(&native));
+        }
+    }
+}
+
 #[cfg(all(exact_native, exact_scene_admission))]
 #[test]
 fn field_scheme_tracks_its_scope_across_window_and_local_changes() {
@@ -1063,4 +1314,110 @@ fn field_scheme_tracks_its_scope_across_window_and_local_changes() {
         assert_eq!(field.field_hints.unwrap().keyboard, 7);
         assert_eq!(field.caret_color, None);
     }
+}
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn caret_ink_tracks_the_composited_accent() {
+    let plan = compile_plan(
+        r##"component App:
+  state night = true
+  action flip:
+    night = !night
+  view:
+    column background-color=(night ? "#000" : "#fff") caret-color="AccentColorText":
+      input aria-label="Name" testId="name" appearance="none" accent-color="#0001"
+      button "Flip" press=flip testId="flip"
+"##,
+    );
+    let mut session =
+        Session::boot(&plan, 1, viewport(), Default::default(), FixedMeasure).unwrap();
+    let mut scene = Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let field = scene.by_test_id("name").unwrap();
+    let flip = scene.by_test_id("flip").unwrap();
+    assert_eq!(scene.nodes[&field].caret_color, Some(0xffffffff));
+    assert!(session.press(scene.revision, flip, scene.nodes[&flip].generation, 10));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.nodes[&field].caret_color, Some(0xff000000));
+}
+
+#[cfg(exact_android_canvas)]
+#[test]
+fn android_product_recovers_invalid_text_ink_only_at_mount() {
+    use exact_core_link::ANDROID_STYLES;
+    use exact_core_plan::{bind_scalar_style, parse_scalar_open_with, Links, StyleUnit};
+    use exact_plan::{ActionsId, Value};
+
+    const PRODUCT: Links = Links {
+        styles: Some(&StyleUnit {
+            parse: parse_scalar_open_with::<true>,
+            bind: Some(bind_scalar_style),
+            ..*ANDROID_STYLES.styles.unwrap()
+        }),
+        ..ANDROID_STYLES
+    };
+    let plan = contract::compile(
+        r#"component App:
+  state ink = "bad-ink"
+  action set(next: string):
+    ink = next
+  view:
+    text "Hello" color=ink
+"#,
+    )
+    .unwrap();
+    let mut session =
+        exact_core_plan::boot_selected(&plan, 1, Default::default(), "/", 0., PRODUCT).unwrap();
+    assert_eq!(session.journal().len(), 1);
+    assert!(session.journal()[0].contains("using inherited ink"));
+    session
+        .action(ActionsId(0), &[Value::str("#123456")])
+        .unwrap();
+    assert!(session
+        .action(ActionsId(0), &[Value::str("bad-ink")])
+        .is_err());
+    assert_eq!(
+        session.reader().node_at(0).unwrap().layout.unwrap().color,
+        0x123456ff
+    );
+    assert_eq!(session.journal().len(), 1);
+}
+
+#[cfg(exact_android_canvas)]
+#[test]
+fn a_field_without_a_size_follows_the_text_size_of_the_phone() {
+    let plan = compile_plan(
+        r#"component App:
+  state name = ""
+  action typed(next: string):
+    name = next
+  view:
+    column:
+      text "Name" testId="text"
+      input value=name input=typed aria-label="Line" testId="line" height=48
+      textarea value=name input=typed aria-label="Area" testId="area" height=96
+      input value=name input=typed aria-label="Sized" testId="sized" height=48 font-size=20
+"#,
+    );
+    let mut session =
+        Session::boot(&plan, 1, viewport(), Default::default(), FixedMeasure).unwrap();
+    let mut scene = Mirror::default();
+    let mut sizes = |session: &mut Session| {
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        ["text", "line", "area", "sized"]
+            .map(|id| scene.nodes[&scene.by_test_id(id).unwrap()].font_size)
+    };
+    assert_eq!(sizes(&mut session), [16., 16., 16., 20.]);
+    let larger = Viewport {
+        font: 28.,
+        ..viewport()
+    };
+    assert!(session.resize(larger, SafeAreaInsets::default(), 1));
+    assert_eq!(sizes(&mut session), [28., 28., 28., 20.]);
 }

@@ -31,8 +31,6 @@ pub(super) fn write(plan: &Plan, slot: SlotsId, value: &Value) -> Write {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Capture each write's source before the next handler replaces the write PCs.
     pub(super) fn append_writes(&mut self, slots: &[SlotsId], writes: &mut Vec<Write>) {
@@ -47,6 +45,29 @@ where
             let row = self.inspect.locate_write(row, session.last_write_pc(slot));
             row
         }));
+        // The next handler can move or clear a password this one just set.
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.sample_passwords();
+    }
+
+    /// Keep the values that the next recorded turn wrote, if nothing needs their text now:
+    /// hiding a password searches it, and a development build shows it.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn hold_writes(&mut self, slots: &[SlotsId]) -> bool {
+        #[cfg(any(exact_native, exact_engine_development))]
+        if cfg!(exact_engine_development) || self.log.passwords.is_some() {
+            return false;
+        }
+        if slots.is_empty() {
+            return true;
+        }
+        let session = self.session.as_ref().expect("committed session");
+        let value = |slot| session.slot(slot).expect("committed slot").clone();
+        let held = slots.iter().map(|&slot| (slot, value(slot))).collect();
+        let index = self.log.next_index();
+        let frames = self.log.frames.get_or_insert_default();
+        frames.held.push((index, held));
+        true
     }
 
     pub(super) fn record_with_arrival(
@@ -72,21 +93,27 @@ where
         writes: Vec<Write>,
         arrival: Option<Arrival>,
     ) -> Verdict {
-        #[cfg(exact_native)]
+        #[cfg(any(
+            exact_native,
+            exact_engine_development,
+            exact_swipe_toggles,
+            not(exact_core_product)
+        ))]
+        let mut writes = writes;
+        #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         #[cfg(exact_mac_focus)]
-        let (verdict, writes) = {
-            let mut writes = writes;
-            (self.flush_removed_focus(verdict, &mut writes), writes)
-        };
+        let verdict = self.flush_removed_focus(verdict, &mut writes);
+        #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+        let verdict = self.close_gone_swipes(verdict, &mut writes);
+        #[cfg(exact_dynamic_host)]
+        if verdict == Verdict::Accepted {
+            self.settle_closed_dialogs(&mut writes);
+        }
         #[cfg(exact_engine_development)]
-        let (verdict, writes) = {
-            let mut writes = writes;
-            let verdict = self.present_authored(verdict, &mut writes);
-            (verdict, writes)
-        };
-        #[cfg(exact_native)]
-        let writes = self.without_passwords(writes);
+        let verdict = self.present_authored(verdict, &mut writes);
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.mask_passwords(&mut writes);
         // Observe every committed interval, even if a later turn undoes it before the host reads.
         #[cfg(any(exact_orientationlock, feature = "development"))]
         if verdict == Verdict::Accepted {

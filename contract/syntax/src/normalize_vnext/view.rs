@@ -75,9 +75,34 @@ pub const STYLE_SHORTHANDS: &[&str] = &[
     "view-timeline",
 ];
 
+/// Props of an element that a style can hold. They have no absent value.
+pub const STYLE_PROPS: &[&str] = &[
+    "backgroundMaterial",
+    "buttonStyle",
+    "glassGroup",
+    "listStyle",
+];
+
+/// Whether `value` could be `none`, as far as its form tells.
+fn can_be_absent(value: &Expr) -> bool {
+    match value {
+        Expr::Str(..)
+        | Expr::Number(..)
+        | Expr::Bool(..)
+        | Expr::Template(..)
+        | Expr::Unary(..)
+        | Expr::Binary(..)
+        | Expr::Some(..) => false,
+        Expr::Ternary(_, yes, no, _) => can_be_absent(yes) || can_be_absent(no),
+        Expr::Match { some, none, .. } => can_be_absent(some) || can_be_absent(none),
+        Expr::Let { body, .. } => can_be_absent(body),
+        _ => true,
+    }
+}
+
 /// Whether a class's `row` holds in the arm of a conditional style that omits it: a literal of a
 /// property that no other attribute writes, in a form that every element takes in a condition.
-fn outlives_condition(row: &Attr) -> bool {
+pub(super) fn outlives_condition(row: &Attr) -> bool {
     match row.name.as_str() {
         "background-color" | "box-sizing" | "color" => matches!(row.value, Expr::Str(..)),
         "height" | "max-height" | "max-width" | "min-height" | "min-width" | "opacity"
@@ -89,7 +114,7 @@ fn outlives_condition(row: &Attr) -> bool {
 /// The class rows that can hold where a conditional style omits a property. There are none unless
 /// the class is one style without states or shorthands, and none on a module tag, whose
 /// attributes can be props of its view.
-fn rows_to_keep<'s>(
+pub(super) fn rows_to_keep<'s>(
     tag: &str,
     attrs: &[Attr],
     styles: &'s BTreeMap<String, StyleDecl>,
@@ -267,8 +292,14 @@ fn expand_style_list_attrs(
     if let Some(cls) = static_class {
         out.push(cls);
     }
-    let merged = merge_attrs(&overrides, &explicit);
-    out.extend(merged);
+    // Types are not known yet. Where the element's own value can be absent, keep the list's
+    // row before it; lowering takes the last one present.
+    let kept = |row: &Attr| {
+        let own = explicit.iter().find(|a| a.name == row.name);
+        !STYLE_PROPS.contains(&row.name.as_str()) && own.is_some_and(|a| can_be_absent(&a.value))
+    };
+    out.extend(overrides.iter().filter(|row| kept(row)).cloned());
+    out.extend(merge_attrs(&overrides, &explicit));
     Ok(out)
 }
 
@@ -286,7 +317,7 @@ fn effective_host_looks(base: &[Attr], extra: &[Attr]) -> BTreeMap<String, Expr>
     out
 }
 
-fn resolve_style_item(
+pub(super) fn resolve_style_item(
     expr: &Expr,
     prior: &[Attr],
     kept: &[Attr],
@@ -341,14 +372,12 @@ fn resolve_style_item(
                     span: *span,
                 });
             }
-            // Parameter bindings nest. Rename only in the style body so a later
+            // Parameter bindings nest. Rename only in the style body so that another
             // argument still reads the caller's value under the original name.
             let mut names = BTreeMap::new();
             for (i, p) in decl.params.iter().enumerate() {
-                if args[i + 1..]
-                    .iter()
-                    .any(|arg| expr_mentions_free(arg, &p.name))
-                {
+                let mut others = args.iter().enumerate().filter(|(j, _)| *j != i);
+                if others.any(|(_, arg)| expr_mentions_free(arg, &p.name)) {
                     names.insert(p.name.clone(), format!("@arg:{}", p.name));
                 }
             }
@@ -475,7 +504,7 @@ fn resolve_style_item(
     }
 }
 
-fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
+pub(super) fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
     if !expr_mentions_free(expr, name) {
         return;
     }
@@ -488,7 +517,7 @@ fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
     };
 }
 
-fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
+pub(super) fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
     match expr {
         Expr::Ident(n, _) => n == target,
         Expr::Member(obj, _, _) => expr_mentions_free(obj, target),

@@ -1,6 +1,7 @@
 //! Child state lives with its row, arm or root instance. An inlined task
 //! needs root state. A keyed child runs its tasks in its own frame.
 
+mod constant_conditions;
 mod keyed;
 mod mutations;
 
@@ -884,8 +885,8 @@ component Send:
         (ask, 8, "Twice():\n        Send()", 0, 1),
         // An arm owns the result of its mutation, so this page expands too.
         (ask, 8, "Fold(start=false):\n        Send()", 0, 1),
-        // A state at the root cannot start from a view `let`.
-        (ask, 8, "Fold(start=shut):\n        Ask()", 9, 10),
+        // A state takes the value of a view `let` with it, so this page expands.
+        (ask, 8, "Fold(start=shut):\n        Ask()", 0, 1),
         // A state that a request reads cannot start from another request's answer.
         (ask, 8, "Fold(start=late.length > 0):\n        Ask()", 9, 10),
         // A request that keeps its answer cannot read the state of the arm around it.
@@ -1186,6 +1187,118 @@ component App:
     }
 }
 
+/// Wrappers that cannot be shared multiply what they hold. The expansion stops at a limit.
+#[test]
+fn nested_wrappers_that_copy_too_much_are_refused_by_name() {
+    let page = |depth: usize| {
+        let calls: String = (0..depth)
+            .map(|i| format!("{}Wrap(a=a):\n", "  ".repeat(3 + i)))
+            .collect();
+        format!(
+            "component App:
+  state a = false
+  view:
+    column:
+{calls}{}Plain():
+{}text(\"leaf\")
+component Plain:
+  slot
+  view:
+    column:
+      children
+component Wrap(a: bool):
+  slot
+  view:
+    column(role=\"group\", aria-label=\"wrap\"):
+      if a:
+        children
+        children
+      else:
+        children
+        children
+",
+            "  ".repeat(3 + depth),
+            "  ".repeat(4 + depth)
+        )
+    };
+    contract::compile(&page(5)).unwrap();
+    let refused = contract::compile(&page(8)).unwrap_err();
+    assert_eq!(refused.id, "syntax-inline-copies");
+    assert!(
+        refused.message.contains("several places: `Wrap`."),
+        "{refused}"
+    );
+    assert!(!refused.message.contains("`Plain`"), "{refused}");
+    // Each copy of a component that wraps its own content adds to one count.
+    let split = page(4)
+        .replace("text(\"leaf\")", "Mid(a=a)")
+        .replace("Plain():", "row:")
+        .replace(
+            "component Plain:",
+            &format!(
+                "component Mid(a: bool):\n  view:\n    column:\n{}              text(\"leaf\")\ncomponent Plain:",
+                (0..4)
+                    .map(|i| format!("{}Wrap(a=a):\n", "  ".repeat(3 + i)))
+                    .collect::<String>()
+            ),
+        );
+    let refused = contract::compile(&split).unwrap_err();
+    assert_eq!(refused.id, "syntax-inline-copies");
+    assert!(
+        refused.message.contains("several places: `Wrap`."),
+        "{refused}"
+    );
+    // One draw at each of many uses is no copy.
+    let uses = "      Label()\n".repeat(5_000);
+    let many = format!(
+        "component App:
+  view:
+    column:
+{uses}component Label:
+  view:
+    Group():
+      text(\"x\")
+component Group:
+  slot
+  view:
+    column(role=\"group\", aria-label=\"g\"):
+      children
+"
+    );
+    contract::compile_inline(&many).unwrap();
+}
+
+/// Each place that draws `children` asks for itself, on a route's screen too.
+#[test]
+fn a_route_screens_request_has_a_row_at_each_place_that_draws_it() {
+    let src = "type P = {
+  n: number,
+}
+routes nav:
+  home \"/\" Home
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      Twice():
+        Ask()
+component Twice():
+  slot
+  view:
+    column:
+      children
+      children
+component Ask:
+  resource rows = wait() as shape P[]
+  view:
+    text(rows.length.toString())
+";
+    assert_eq!(boot(src).take_requests().len(), 2);
+}
+
 /// `Twice` shows its `children` two times. The `Fold` it holds expands for its own
 /// child, so `Twice` expands too and each copy keeps its own state. In `Wrap`, that
 /// expansion reaches a second component with state.
@@ -1331,7 +1444,7 @@ fn a_childs_task_cannot_run_outside_its_owner() {
     for site in [
         "component App\n  view\n    for row in [1, 2] key=row\n      Clock()",
         "component App\n  view\n    match some(1)\n      case some(n)\n        Clock()\n      case none\n        text \"none\"",
-        "component App\n  view\n    main navigationKey=\"tabs\"\n      column role=\"tabpanel\"\n        Clock()",
+        "component App\n  view\n    main navigationKey=\"tabs\"\n      column role=\"tabpanel\"\n        if true\n          Clock()",
         "routes nav\n  home \"/\" Clock\ncomponent App\n  view\n    main\n      outlet",
     ] {
         let src = format!("{site}\ncomponent Clock\n  state n = 0\n  action tick\n    n = n + 1\n  task refresh mount\n    every(1000, tick)\n  view\n    text n.toString()\n");

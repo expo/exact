@@ -32,3 +32,42 @@ fn video_controls_on_appkit() {
         include_str!("VideoControlsWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "opens the system's floating video window on an unlocked screen"]
+fn a_video_floats_above_other_apps() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "VideoPicture",
+            include_str!("video_picture.contract"),
+            include_str!("VideoPictureWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "plays, moves, loops and breaks a video that reports its playback"]
+fn a_video_reports_what_its_player_does() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "VideoReports",
+            include_str!("video_reports.contract"),
+            include_str!("VideoReportsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "plays parts of a video whose frames show their numbers"]
+fn a_video_plays_one_part_of_its_file_and_then_the_next() {
+    for worker in [true, false] {
+        exercise_list_fixture(
+            worker,
+            "VideoPart",
+            include_str!("video_part.contract"),
+            include_str!("VideoPartWindow.swift"),
+        );
+    }
+}

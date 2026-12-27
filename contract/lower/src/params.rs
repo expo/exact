@@ -367,7 +367,7 @@ pub fn declared(params: &[ParamToken]) -> (Vec<LowerError>, Vec<usize>) {
                 errors.push(refuse(
                     "forma-param-control",
                     format!(
-                        "param `{}`: a {} takes `control=` {}, not `{c}` (D15)",
+                        "param `{}`: a {} takes `control=` {}, not `{c}`",
                         t.full,
                         p.kind,
                         controls(&p.kind).join(", ")
@@ -522,7 +522,7 @@ pub fn folded_in(
                 let n = match (p.kind.as_str(), v) {
                     ("length", Value::Length(Length::Px(n))) => *n,
                     ("length", other) => {
-                        errors.push(refuse("forma-range-unit", format!("param `{}` is `{}`: a ranged length is px, so its range is checked at build; a `rem`, `em` or text style is not (D15)", t.full, other.css())));
+                        errors.push(refuse("forma-range-unit", format!("param `{}` is `{}`: a ranged length is px, so its range is checked at build; a `rem`, `em` or text style is not", t.full, other.css())));
                         break;
                     }
                     (_, Value::Number(n)) | (_, Value::Duration(n)) => *n,
@@ -633,7 +633,8 @@ pub fn written_ranges(
         }
         // Each dial read once beside them, so a probe that clears the `when` lines reading
         // one doesn't leave it moving no token (`forma-dial-inert` would fail the probe and
-        // drop range diagnostics even on single-entry probes).
+        // drop range diagnostics even on single-entry probes). Only a colour can read a
+        // run-time dial.
         for (k, d) in design.dials.iter().enumerate() {
             let at = |value: String| exact_forma::At {
                 value,
@@ -643,7 +644,11 @@ pub fn written_ranges(
             probe.tokens.push(exact_forma::Token {
                 name: at(format!("{stem}.dial{k}")),
                 kind: None,
-                value: at(d.name.value.clone()),
+                value: at(if d.runtime {
+                    format!("oklch(0.5 0.1 {})", d.name.value)
+                } else {
+                    d.name.value.clone()
+                }),
                 whens: Vec::new(),
                 meta: Vec::new(),
             });
@@ -841,7 +846,7 @@ pub fn unknown(
             Err(e) if e.id == "forma-param-unknown" => Some(LowerError {
                 id: "forma-param-unknown",
                 message: format!(
-                    "`{}` in the design's `params` block names no param of this app, so its value applies to nothing: was its declaring file moved or renamed (a new identity, D15)?",
+                    "`{}` in the design's `params` block names no param of this app, so its value applies to nothing: was its declaring file moved or renamed (a new identity)?",
                     entry.name.value
                 ),
                 span: Span::at(entry.name.line, entry.name.col, entry.name.col + entry.name.value.len() as u32, source_id),
@@ -968,109 +973,5 @@ pub fn number(v: &ParamValue) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_param_is_named_by_its_identity() {
-        let t = token_name("post.contract#PostButton", "radius");
-        assert!(
-            t.starts_with("param.f") && t.ends_with(".PostButton.radius"),
-            "{t}"
-        );
-        assert_ne!(t, token_name("screens/post.contract#PostButton", "radius"));
-    }
-
-    #[test]
-    fn two_files_whose_names_hash_alike_are_refused_naming_both() {
-        // Two paths with one hash, found by the birthday bound.
-        let mut seen = std::collections::HashMap::new();
-        let (a, b) = (0..1_000_000u32)
-            .find_map(|i| {
-                let file = format!("f{i}.contract");
-                seen.insert(file_hash(&file), file.clone())
-                    .filter(|other| *other != file)
-                    .map(|other| (other, file))
-            })
-            .expect("a collision");
-        let token = |file: &str| ParamToken {
-            token: token_name(&format!("{file}#C"), "x"),
-            full: full_name(&format!("{file}#C"), "x"),
-            identity: format!("{file}#C"),
-            param: ComponentParam {
-                name: "x".into(),
-                kind: "length".into(),
-                default: "1px".into(),
-                default_span: Span::default(),
-                attrs: Vec::new(),
-                span: Span::default(),
-            },
-            package: None,
-            root: None,
-        };
-        let e = collisions(&[token(&a), token(&b)]);
-        assert_eq!(e.len(), 1);
-        assert_eq!(e[0].id, "forma-param-collision");
-        assert!(
-            e[0].message.contains(&a) && e[0].message.contains(&b),
-            "{}",
-            e[0].message
-        );
-        assert!(
-            collisions(&[token(&a), token(&a)]).is_empty(),
-            "one file twice is one identity"
-        );
-    }
-
-    /// `shown` by lookup at each token's start gives what a replace per param, longest first,
-    /// gave: tokens that prefix others, repeats, a token twice in the list, text around and
-    /// between.
-    #[test]
-    fn shown_by_lookup_is_the_replace_per_param() {
-        let old = |message: &str, params: &[ParamToken]| {
-            let mut out = message.to_string();
-            let mut by_len: Vec<&ParamToken> = params.iter().collect();
-            by_len.sort_by_key(|p| std::cmp::Reverse(p.token.len()));
-            for p in by_len {
-                out = out.replace(&p.token, &p.full);
-            }
-            out
-        };
-        let token = |identity: &str, name: &str| ParamToken {
-            token: token_name(identity, name),
-            full: full_name(identity, name),
-            identity: identity.into(),
-            param: ComponentParam {
-                name: name.into(),
-                kind: "length".into(),
-                default: "1px".into(),
-                default_span: Span::default(),
-                attrs: Vec::new(),
-                span: Span::default(),
-            },
-            package: None,
-            root: None,
-        };
-        let params = vec![
-            token("a.contract#Card", "gap"),
-            token("a.contract#Card", "gap2"),
-            token("a.contract#Card", "g"),
-            token("b.contract#Row", "gap"),
-            token("a.contract#Card", "gap"),
-        ];
-        let t = |i: usize| params[i].token.clone();
-        for message in [
-            String::from("no params here"),
-            format!("`{}` and `{}`", t(0), t(1)),
-            format!("{}{}{} param. {}", t(2), t(1), t(0), t(3)),
-            format!("calc({} + {}) param.x {}", t(0), t(0), t(2)),
-            format!("param.{}", t(3)),
-        ] {
-            assert_eq!(
-                shown(&message, &params),
-                old(&message, &params),
-                "{message}"
-            );
-        }
-    }
-}
+#[path = "params_tests.rs"]
+mod tests;

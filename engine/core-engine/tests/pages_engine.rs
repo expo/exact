@@ -10,7 +10,7 @@ fn only_demand_advances_the_live_chain() {
 }
 
 #[test]
-fn window_changes_restart_only_the_feed_that_reads_the_changed_field() {
+fn window_changes_restart_only_the_feed_that_asks_with_the_changed_field() {
     let plan = contract::compile(
         r#"
 type Window = { hasFocus: bool }
@@ -24,6 +24,7 @@ component App:
     pages cursor: string
     next p => some(p)
     limit 3
+    when window.hasFocus || history.restores < 9
   resource local = load(window.hasFocus ? "active" : "inactive", cursor ?? "first")
     pages cursor: string
     next p => some(p)
@@ -83,12 +84,18 @@ component App:
     assert_eq!(next.len(), 1);
     assert!(next[0].url.ends_with("/all/last"));
 
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert_eq!(engine.take_cancelled(), [next[0].capability.ticket()]);
     let restored = engine.take_work();
     assert_eq!(restored.len(), 1);
     assert!(restored[0].url.ends_with("/restored/first"));
-    assert_eq!(engine.set_window_page(false, false, 1), Verdict::Accepted);
+    assert_eq!(
+        engine.set_window_page(false, false, false, 1),
+        Verdict::Accepted
+    );
     assert!(engine.take_work().is_empty());
     assert!(engine.take_cancelled().is_empty());
 }
@@ -200,11 +207,57 @@ component App:
 }
 
 #[test]
-fn page_share_support_survives_a_focus_change() {
+fn a_page_of_the_wrong_type_is_refused_as_such_without_room_for_it() {
+    use exact_engine_api::Calls;
+    use exact_plan::{bytecode::MAX_STRING, Value};
+
+    let page = |text: &str, tags: &[&str]| {
+        let tags = tags.iter().copied().map(Value::str).collect();
+        Value::record(vec![Value::str(text), Value::list(tags)])
+    };
+    let first = page(&"x".repeat(MAX_STRING - 4), &[]);
+    for (reply, verdict) in [
+        (page("large", &[]), Verdict::CommitRefused),
+        // Too many tags as well. The page limit is the reason that stands.
+        (page("", &["private", "private"]), Verdict::CommitRefused),
+        (
+            Value::list(vec![Value::str("private")]),
+            Verdict::CommitRefused,
+        ),
+        (Value::str("large"), Verdict::ReplyRefused),
+        (Value::some(Value::str("large")), Verdict::ReplyRefused),
+    ] {
+        let mut engine = boot(
+            r#"
+type Page = { text: string, tags: string[1] }
+component App:
+  resource feed = fetch(cursor) pages cursor: string next p => some("next") limit 3 as shape Page
+  action advance:
+    more feed
+  view:
+    column:
+      text `${feed.length} ${failedMore(feed)}`
+      button "More" press=advance testId="more"
+"#,
+        );
+        assert!(present(&mut engine));
+        for (page, verdict) in [(&first, Verdict::Accepted), (&reply, verdict)] {
+            let [call] = engine.take_calls().try_into().ok().expect("one call");
+            assert_eq!(
+                engine.deliver(&call.capability, Reply::Called(Ok(page.to_bytes()))),
+                verdict
+            );
+            press(&mut engine, "more");
+        }
+    }
+}
+
+#[test]
+fn page_support_survives_a_focus_change() {
     use exact_plan::Value;
     let mut engine = boot(
         r#"
-type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool }
+type PageFacts = { canShare: bool, canShareFiles: bool, hasFocus: bool, canSharePictures: bool, pictureInPictureEnabled: bool }
 component App:
   resource page = exactPage() as shape PageFacts
   view:
@@ -218,10 +271,18 @@ component App:
         let Some(Value::Record(page)) = engine.resource_by_name("page") else {
             panic!("missing page facts");
         };
-        let available = cfg!(any(exact_host_appkit, target_os = "ios"));
+        let available = cfg!(any(
+            exact_host_appkit,
+            exact_android_share,
+            target_os = "ios"
+        ));
         assert_eq!(page[0], Value::Bool(available));
         assert_eq!(page[1], Value::Bool(false));
         assert_eq!(page[2], Value::Bool(focused));
+        // Android shares no picture.
+        let pictures = available && !cfg!(exact_android_share);
+        assert_eq!(page[3], Value::Bool(pictures));
+        assert_eq!(page[4], Value::Bool(cfg!(exact_video_picture)));
     }
 }
 

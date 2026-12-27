@@ -1,12 +1,29 @@
+#[path = "publication_tests/constant_conditions_tests.rs"]
+mod constant_conditions;
+
+#[path = "publication_tests/background_tests.rs"]
+mod backgrounds;
+#[path = "publication_tests/early_media_tests.rs"]
+mod early_media;
+
 #[test]
 fn appending_tab_keys_does_not_double_a_large_document() {
     let size = 256 * 1024;
     let mut html = vec![b'x'; size];
     let script = crate::tab_keys::Script {
         keys: Some(crate::tab_keys::Keys::Tabs),
+        press: false,
         menu: false,
+        fieldset: false,
+        inert: Default::default(),
+        replace: false,
+        menu_ends: false,
+        widgets: false,
+        grid: false,
+        own_grid: false,
+        own_groups: false,
     };
-    crate::tab_keys::emit(&mut html, None, script);
+    crate::tab_keys::emit(&mut html, None, script, None);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());
     assert!(html.capacity() < 2 * size);
 }
@@ -49,7 +66,7 @@ fn computed_image_paths_must_reach_published_files() {
     let entry = request.app.join("app.contract");
     let assets = request.app.join("assets");
     fs::create_dir(&assets).unwrap();
-    for color in ["red", "blue", "green"] {
+    for color in ["blue", "green"] {
         fs::write(assets.join(format!("{color}.png")), color).unwrap();
     }
     let missing = crate::build_unmeasured(&request);
@@ -66,6 +83,7 @@ fn computed_image_paths_must_reach_published_files() {
         assert!(d.fixes[0].title.contains("literal"), "{d:?}");
     }
 
+    fs::write(assets.join("red.png"), "red").unwrap();
     let fixed = source.replace(
         "`assets/${name}.png`",
         r#"name == "red" ? "assets/red.png" : "assets/blue.png""#,
@@ -83,13 +101,14 @@ fn computed_image_paths_must_reach_published_files() {
         assert!(html.contains(file(color)));
     }
 
+    fs::rename(assets.join("red.png"), assets.join("unused.png")).unwrap();
     let routed = format!(
         r#"routes nav:
   home "/" render=build
   page "/:area/assets/red.png" render=build pages=["proxy"]
   photo "/:dir/{}" render=request
   redirect "/proxy/:dir/%72ed.png" -> photo
-  redirect "/:dir/%72ed.png" -> photo
+  redirect "/old/../:dir/%72ed.png" -> photo
   redirect "/old/../assets/red.png" -> home
   notfound render=build
 component App:
@@ -112,7 +131,7 @@ component App:
         serde_json::to_vec(&built).unwrap(),
     )
     .unwrap();
-    let run = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import {{staticPublication}} from './serve/static-publication.mjs';
 const serve = staticPublication({});
 if ((await serve('/assets/red.png?v=1')).redirect !== '/?v=1')
@@ -127,11 +146,6 @@ if ((await serve(path)).found.route !== '/proxy/assets/red.png/index.html' ||
         serde_json::json!(request.out),
         file("green.")
     ));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
     // A computed path may name the published file directly.
     let direct = routed.replace("r%65d", file("green.").strip_suffix(".png").unwrap());
     assert!(crate::check_source(&entry, &direct).is_empty());
@@ -302,12 +316,8 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
         .unwrap();
     for app in ["hello", "notes"] {
         let temp = tempfile::tempdir().unwrap();
-        let result = crate::build(&crate::Build {
-            app: root.join("apps").join(app),
-            out: temp.path().join("site"),
-            development: false,
-            fragment: None,
-        });
+        let source = root.join("apps").join(app);
+        let result = crate::build(&crate::tests::options(&source, &temp.path().join("site")));
         assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
         let files = result.result["files"].as_array().unwrap();
         // Notes publishes three documents, its route table and four shared modules.
@@ -352,12 +362,11 @@ fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
             "if false:\n        button `${count}` press=pick(2, 3)",
             false,
         ),
-        // Without a length bound to state, the action still counts.
         (
             "column",
             scale,
             "if false:\n        button `${count}` press=pick(2, 3)",
-            true,
+            false,
         ),
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
@@ -414,7 +423,7 @@ component App:
 }
 
 #[test]
-fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows() {
+fn a_page_adopts_the_rows_of_a_fixed_list() {
     let rows = "for row in [1, 2] key=row:\n        input aria-label=`Note ${row}`";
     let feed = "source read(kind: string) -> number[]:\n  url \"https://rows.example/{kind}\"\n\n";
     let read = "\n  resource feed = read(\"a\") as shape number[] else empty()";
@@ -424,13 +433,16 @@ fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows()
     let failed = image.replace("load=pick(1, 1)", "error=fail");
     let outside =
         "for row in [1, 2] key=row:\n        text `${row}`\n      input aria-label=\"Note\"";
-    for (name, source, state, part, keeps) in [
+    let never = "if false:\n        for row in [1, 2] key=row:\n          text `${row}`";
+    for (name, source, state, part, adopts) in [
         ("rows", "", "", rows, true),
         ("restored state", "", " persist", rows, false),
         ("a resource", feed, read, late.as_str(), false),
-        ("a load", "", "", image.as_str(), false),
-        ("an error", "", "", failed.as_str(), false),
-        ("a field outside the rows", "", "", outside, false),
+        ("a load", "", "", image.as_str(), true),
+        ("an error", "", "", failed.as_str(), true),
+        ("a field outside the rows", "", "", outside, true),
+        ("rows that are never drawn", "", "", never, false),
+        ("no rows", "", "", "input aria-label=\"Note\"", false),
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
             r#"{source}component App:
@@ -441,7 +453,7 @@ fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows()
     picked = 0
   view:
     column:
-      button "Pick" press=pick(2, 3)
+      button "Pick" press=pick(2, 3) -exact-press-haptic="selection"
       {part}
       text `${{picked}}`
 "#
@@ -449,17 +461,66 @@ fn a_page_whose_first_view_is_the_published_one_keeps_text_typed_into_its_rows()
         request.development = false;
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let waits = html.contains("if(r._log?.length)adopt(r,view())");
-        assert_eq!(!waits, keeps, "{name}");
-        assert_eq!(html.contains("n.value!==n.defaultValue)"), keeps, "{name}");
-        if keeps {
-            // An embed writes its markup and starts at once, so nobody can type before it.
+        assert!(html.contains("adopt(r,view());"), "{name}");
+        let waits = "if(r._log?.length)adopt(r,view());";
+        assert_eq!(!html.contains(waits), adopts, "{name}");
+        // The haptic's script stands among the elements that adoption counts.
+        let leaves = html.contains("document.currentScript.remove();</script>");
+        assert_eq!(leaves, adopts, "{name}");
+        if name == "rows" {
             let built = crate::build_embed(&request, &Default::default());
             assert_eq!(built.exit_code, 0, "{:?}", built.findings);
             let module = std::fs::read_to_string(request.out.join("index.js")).unwrap();
-            assert!(!module.contains("n.defaultValue"));
+            assert!(module.contains(waits), "an embed");
         }
     }
+}
+
+#[test]
+fn an_anchor_script_leaves_the_boxes_that_a_restored_page_adopts() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state picked = 0 persist
+  action pick:
+    picked = picked + 1
+  view:
+    column:
+      button "Pick" press=pick
+      text `${picked}`
+      for row in [1, 2] key=row:
+        input aria-label=`Note ${row}`
+      row anchor-name="--field":
+        button "Choose" popovertarget="panel"
+      column id="panel" popover="auto" position-anchor="--field":
+        text "Shown"
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // A press before activation makes the page adopt its boxes by their places.
+    assert!(html.contains("if(r._log?.length)adopt(r,view());"));
+    let (script, _) = html
+        .split_once("setProperty('position-anchor'")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap();
+    assert!(script.ends_with("document.currentScript.remove();"));
+}
+
+#[test]
+fn a_tab_script_leaves_the_boxes_that_a_split_page_adopts() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/navigation-forms");
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["settings/index.html"]).unwrap();
+    let (_, imports) = html.split_once("import(\"regions/").unwrap();
+    let (_, tabs) = imports.split_once("[role=tab]").unwrap();
+    let (script, _) = tabs.split_once("</script>").unwrap();
+    assert!(script.ends_with("document.currentScript.remove();"));
 }
 
 #[test]
@@ -573,179 +634,59 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
     assert!(!quoted.contains("color-mix("));
 }
 
-/// Without the page's own link or accent colour, a link is a pair that meets WCAG AA as text. A fill
-/// keeps the browser's accent, which its ink, `AccentColorText`, belongs to.
+/// The page can hold both branches of a pointer condition and hide the boxes of one. A component or
+/// a fill at the top of a branch has no box to hide and would show in both.
 #[test]
-fn a_link_without_a_colour_is_readable_and_a_fill_keeps_the_browsers_accent() {
-    let page = crate::expr_tests::build(
-        r##"component App:
-  view:
-    column accent-color="#224466":
-      link href="https://example.org":
-        text "Link"
-      text "Fill" background-color="AccentColor" color="AccentColorText"
-"##,
-    )
-    .unwrap();
-    for css in [
-        "accent-color:#224466ff;",
-        "color:var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)));",
-        "background-color:var(--exact-accent, AccentColor);color:var(--exact-accent-text, AccentColorText);",
-    ] {
-        assert!(page.contains(css), "{css} in {page}");
-    }
-}
-
-#[test]
-fn the_body_takes_the_opaque_background_of_the_root() {
-    let publish = |root: &str| {
-        crate::expr_tests::build(&format!(
-            r##"keyframes appear:
-  from opacity=0
-  to opacity=1
-
-style Faint:
-  :hover:
-    opacity=0.5
-
-style Pressed:
-  :active:
-    background-color="#00000000"
-
-component App:
-  state on = false
-  action flip:
-    on = !on
-  view:
-    {root}
-"##
-        ))
-        .unwrap()
-    };
-    let choice = |other: &str| format!("background-color=(on ? \"{other}\" : \"#f0b429\")");
-    let fixed = r##"background-color="#102a43""##;
-    let check = |root: &str, body: &str, follows: bool| {
-        let page = publish(&format!(
-            "column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")"
-        ));
-        let sheet = page.split_once("</style>").unwrap().0;
-        assert_eq!(
-            sheet.matches("body{").count(),
-            1 + usize::from(!body.is_empty()),
-            "{root}"
-        );
-        assert!(sheet.contains(&format!("body{{{body}")), "{root}: {sheet}");
-        assert_eq!(page.contains("new MutationObserver("), follows, "{root}");
-    };
-    check(fixed, "background-color:#102a43ff", false);
-    check(
-        &format!(r#"width="100%" margin=0 position="relative" top=0 resize="vertical" {fixed}"#),
-        "background-color:#102a43ff",
-        false,
-    );
-    check(
-        r#"color-scheme="dark" background-color="light-dark(#fff, #000)""#,
-        "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
-        false,
-    );
-    // A root that clears its color or scheme also clears the variable, so neither is a fallback.
-    let chosen = "--exact-ground:#f0b429ff;background-color:var(--exact-ground)}";
-    for other in ["#102a43", "#00000000", "unset", ""] {
-        check(&choice(other), chosen, true);
-    }
-    check(
-        &format!(r#"color-scheme=(on ? "light" : "dark") {fixed}"#),
-        "--exact-scheme:dark;color-scheme:var(--exact-scheme);background-color:#102a43ff}",
-        true,
-    );
-    // The body would show through these, or show where they end.
-    check(&choice("#102a4380"), "", false);
-    check(&choice("color(--rec709 1 0 0 / 0.5)"), "", false);
-    let platform =
-        r#""-exact-platform-color(ios systemBackgroundColor, web rgb(0 0 0 / 50%), #fff)""#;
-    check(&format!("background-color={platform}"), "", false);
-    check(
-        &format!(r##"background-color=(on ? {platform} : "#f0b429")"##),
-        "",
-        false,
-    );
-    let fading = format!(
-        r#"transition="background-color 1s" {}"#,
-        choice("#00000000")
-    );
-    check(&fading, "", false);
-    check(r##"background-color="#102a4380""##, "", false);
-    check(r#"background-color="transparent""#, "", false);
-    check(r#"background-color="light-dark(#fff, #0008)""#, "", false);
-    check("padding=8", "", false);
-    for panel in [
-        r#"popover="manual""#,
-        r#"position="absolute" inset=16"#,
-        r#"position="absolute""#,
-        r#"position="relative" left=8"#,
-        r#"aspect-ratio="2 / 1""#,
-        r#"position="relative" inset-inline-start=8"#,
-        r#"background-clip="content-box" padding=8"#,
-        r#"width="50%""#,
-        r#"width=(on ? "50%" : "100%")"#,
-        r#"display="none""#,
-        r#"display="unset""#,
-        r#"display=(on ? "unset" : "flex")"#,
-        r#"overflow="auto" resize="horizontal""#,
-        r#"overflow="auto" resize="both""#,
-        r#"overflow="auto" resize="inline""#,
-        "margin=8",
-        r#"margin="1em" font-size=(on ? 16 : 0)"#,
-        "border-radius=8",
-        "opacity=0.5",
-        r#"filter="opacity(0.5)""#,
-        r#"animation="appear 1s""#,
-        "class=Faint",
-        "class=Pressed",
-    ] {
-        check(&format!("{panel} {fixed}"), "", false);
-    }
-    // The browser gives a picture a size of its own, a list a margin above and below, and a
-    // margin in `em` a width that the publisher computes as zero.
-    for page in [
-        format!("svg viewBox=\"0 0 4 4\" {fixed}:\n      path d=\"M0 0h4v4z\""),
-        format!("ul {fixed}:\n      li:\n        text \"Page\""),
-        format!("ol {fixed}:\n      li:\n        text \"Page\""),
-        format!("column font-size=\"4vw\" margin=\"1em\" {fixed}:\n      text \"Page\""),
-    ] {
-        assert_eq!(publish(&page).matches("body{").count(), 1, "{page}");
-    }
-}
-
-#[test]
-fn a_media_query_can_change_the_root_background_or_coverage() {
-    for (props, follows) in [
-        (
-            r##"background-color=(device.pointer == "coarse" ? "#102a43" : "#f0b429")"##,
-            false,
-        ),
-        (
-            r##"width=(device.pointer == "coarse" ? "50%" : "100%") background-color="#f0b429""##,
-            false,
-        ),
-        (
-            r##"padding=(device.pointer == "coarse" ? 20 : 8) background-color="#f0b429""##,
-            true,
-        ),
+fn a_pointer_condition_draws_a_component_in_its_own_branch_only() {
+    for (branch, held, drawn) in [
+        ("text \"Tap\"", true, 2),
+        ("column:\n          Dot()", true, 3),
+        ("column:\n          if true:\n            Dot()", true, 3),
+        ("Dot()", false, 2),
     ] {
         let page = crate::expr_tests::build(&format!(
             r#"type Device = {{ pointer: string }}
 component App:
   resource device = exactViewport() as shape Device
   view:
-    column {props}:
-      text "Page"
+    column:
+      Dot()
+      Dot()
+      if device.pointer == "coarse":
+        {branch}
+      else:
+        text "Click"
+component Dot:
+  view:
+    text "dot"
 "#
         ))
         .unwrap();
-        assert!(page.contains("@media (pointer: coarse)"));
-        assert_eq!(page.contains("body{background-color:"), follows, "{props}");
+        assert_eq!(page.contains("@media (pointer: coarse)"), held, "{branch}");
+        assert_eq!(page.matches(">dot<").count(), drawn, "{branch}");
     }
+    let page = crate::expr_tests::build(
+        r#"type Device = { pointer: string }
+component App:
+  view:
+    column:
+      Touch():
+        text "first"
+      Touch():
+        text "second"
+component Touch:
+  slot
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+      if device.pointer == "coarse":
+        children
+      else:
+        text "Click"
+"#,
+    )
+    .unwrap();
+    assert!(!page.contains(">first<") && !page.contains(">second<"));
 }
 
 #[test]
@@ -769,7 +710,7 @@ fn server_driven_documents_do_not_copy_the_hoisted_background() {
 }
 
 #[test]
-fn only_a_markdown_move_command_selects_the_block_editor() {
+fn markdown_selects_only_the_requested_block_controls() {
     use base64::Engine;
     let publish = |action: &str, markup: &str| {
         crate::expr_tests::build(&format!(
@@ -810,238 +751,112 @@ fn only_a_markdown_move_command_selects_the_block_editor() {
     assert!(!moves.contains(&editor));
     assert!(moves.contains("move_block"));
     assert!(!moves.contains("fieldCommand"));
+    let handles = |option: &str| publish(down, &format!("{markup} -exact-block-handles={option}"));
+    assert_eq!(moves, handles("false").unwrap());
+    assert!(!moves.contains("Move block up"));
+    assert!(handles("true").unwrap().contains("Move block up"));
+    for result in [handles("body"), publish(down, "-exact-block-handles=true")] {
+        assert!(result.is_err_and(|e| e.contains("-exact-block-handles=true")));
+    }
 }
 
 #[test]
-fn a_document_records_early_media_events_and_an_embed_does_not() {
-    let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
-    let video = r#"video src="https://example.com/a.mp4""#;
-    let choice = r#"(heard > 0 ? "https://example.com/b.svg" : "https://example.com/a.svg")"#;
-    let moved = choice.replace("heard", "at");
-    let row = |list: &str| {
-        let card = |url| format!("Photo(card=Card(image={url}), loaded=hear)");
-        format!(
-            r#"if heard > 0:
-        text "Loaded"
-      for url in {list} key=url:
-        {}
-      {}"#,
-            card("url"),
-            card(r#""https://example.com/b.svg""#)
-        )
-    };
-    let still = "Still(start=`https://example.com/${heard}.svg`, loaded=hear)";
-    let plays = format!("{video} paused=true play=hear");
-    let moves = format!("{video} currentTime=at timeupdate=move");
-    let beside = |first: &str, second: &str| format!("{first}\n      {second}");
-    let automatic = format!("{video} autoplay=true paused=true");
-    let replaced = format!("video src={choice} paused=true");
-    // With the types it records, whether an element gets commands and whether its source changes.
-    for (element, types, commands, sources) in [
-        (image, r#""load""#, false, false),
-        (r#"image same alt="" load=hear"#, r#""load""#, false, false),
-        (
-            &format!(r#"image {choice} alt="" load=hear"#),
-            r#""load""#,
-            false,
-            true,
-        ),
-        (
-            &format!("{video} paused=true canplay=hear"),
-            r#""canplay", "pause", "play""#,
-            true,
-            false,
-        ),
-        (&format!("{video} play=hear"), r#""play""#, false, false),
-        (&plays, r#""pause", "play""#, true, false),
-        (
-            &format!("{video} error=fail timeupdate=move durationchange=move"),
-            r#""durationchange", "error", "timeupdate""#,
-            false,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=true paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=true paused=(heard > 0) play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=true paused=false play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=false paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=(heard == 0) paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=(heard > 0) paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (&moves, r#""seeking", "timeupdate""#, true, false),
-        // An action can also control a player beside the element that reported the event.
-        (
-            &beside(&plays, &automatic),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (&beside(&plays, &replaced), r#""pause", "play""#, true, true),
-        (
-            &beside(&moves, &format!("video src={moved} currentTime=at")),
-            r#""seeking", "timeupdate""#,
-            true,
-            true,
-        ),
-        (
-            &beside(image, &automatic),
-            r#""load", "pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &beside(image, &replaced),
-            r#""load", "pause", "play""#,
-            true,
-            true,
-        ),
-        // A row keeps its source when its list does, also behind a component's prop.
-        (
-            &row(r#"["https://example.com/a.svg"]"#),
-            r#""load""#,
-            false,
-            false,
-        ),
-        (&row(&format!("[{choice}]")), r#""load""#, false, true),
-        // A component keeps the source that it starts with.
-        (
-            &format!("if heard > 0:\n        {still}\n      {still}"),
-            r#""load""#,
-            false,
-            false,
-        ),
-        // The document has only the image.
-        (
-            &format!(
-                "{image}\n      if heard > 0:\n        {video} currentTime=at timeupdate=move"
-            ),
-            r#""load""#,
-            false,
-            false,
-        ),
-    ] {
-        let (_dir, request) = crate::regressions_tests::fixture(&format!(
-            r#"type Card = {{ image: string }}
-component App:
-  state heard = 0
-  state at = 0
-  state same = "https://example.com/a.svg"
-  action fail(message: string):
-    heard = heard + 1
-  action hear:
-    heard = heard + 1
-  action move(currentTime: number):
-    at = currentTime
-  view:
-    column:
-      {element}
-      text `${{heard}} ${{at}} ${{same}}`
-component Photo(card: Card, loaded: action()):
-  view:
-    column:
-      image card.image alt="" load=loaded
-component Still(start: string, loaded: action()):
-  state source = start
-  view:
-    image source alt="" load=loaded
-"#
-        ));
-        let site = crate::prepare(&request).unwrap();
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        assert!(
-            html.contains("r._media=[];") && html.contains("if(r._media&&!r._media.due)"),
-            "{element}"
-        );
-        assert!(
-            html.contains(&format!("for(const type of [{types}])")),
-            "{element}"
-        );
-        assert_eq!(html.contains("_early"), commands, "{element}");
-        assert_eq!(html.contains("_load"), commands || sources, "{element}");
-        assert_eq!(
-            html.contains("new MutationObserver(renew)"),
-            sources,
-            "{element}"
-        );
-        assert_eq!(html.contains("r._sources=null;"), sources, "{element}");
-        let starts = ["autoplay=true", "heard == 0"].map(|start| element.contains(start));
-        let starts = commands && starts.contains(&true) && !element.contains("paused=false");
-        for part in ["userActivation", "stopImmediatePropagation"] {
-            assert_eq!(html.contains(part), starts, "{element}: {part}");
-        }
+fn an_embed_carries_the_state_that_its_visits_keep() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"routes nav
+  home "/" Page
+  far "/far" Page
+  notfound Page
+component App
+  provide
+    open = open
+  action open
+    nav = push(nav, path("far"))
+  view
+    column
+      outlet
+component Page
+  inject
+    open: action
+  state count = 0
+  action add
+    count = count + 1
+  view
+    column
+      button "Open" press=open
+      button count.toString() press=add
+"#,
+    );
+    for development in [false, true] {
+        request.development = development;
+        request.out = request.out.with_file_name(format!("site-{development}"));
         let built = crate::build_embed(&request, &Default::default());
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
-        for recorder in ["r._media", "e._media", "_early", "_load"] {
-            assert!(!js.contains(recorder), "{element}: {recorder}");
-        }
+        assert!(js.contains("keptVersion===version"), "{development}");
+        assert!(js.contains("let keptVersion=0"), "{development}");
     }
-    // Their modules send the `load` of a native view and of a frame, and the `error` of a canvas.
-    let (_dir, request) = crate::regressions_tests::fixture(
-        r#"type Hud = { count: number }
-component App:
-  resource hud = exactSurface("world") as shape Hud
-  state heard = 0
-  action hear:
-    heard = heard + 1
-  action fail(message: string):
-    heard = heard + 1
-  view:
-    column:
-      map-view load=hear
-      iframe src="https://example.com/a" sandbox="" title="A" load=hear
-      canvas surface=world() width=20 height=20 error=fail
-      text `${heard} ${hud.count}`
-"#,
-    );
-    let module = "export const abi = 1, roster = {'map-view': {}}, create = (tag, el) => ({el});";
-    for (file, text) in [
-        (
-            "app.json",
-            r#"{"name": "Map", "app": {"id": "test.map", "name": "Map"}, "modules": ["map-view"], "web_previews": {"origin": "https://example.com"}, "web_worlds": {"world": {"dir": "preview"}}}"#,
-        ),
-        ("modules/web/index.js", module),
-        ("preview/bridge.json", r#"{"files": ["embed.mjs"]}"#),
-        ("preview/embed.mjs", "export const mount = () => ({});"),
+}
+
+/// A visit keeps one value for each of its states. A component in a slot that shows more
+/// than once has a state for each place.
+#[test]
+fn a_visit_keeps_the_state_of_a_slot_that_shows_once() {
+    let app = r#"routes nav
+  home "/" Home
+    render=build
+  far "/far" Far
+    render=build
+  notfound Miss
+    render=build
+component App
+  action open
+    nav = push(nav, path("far"))
+  action leave
+    nav = back(nav)
+  view
+    column
+      button "Open" press=open
+      button "Leave" press=leave
+      outlet
+component Frame
+  slot
+  view
+    column
+      CHILDREN
+component Counter
+  state count = 0
+  action add
+    count = count + 1
+  view
+    button count.toString() press=add
+component Home
+  view
+    column
+      Frame()
+        Counter()
+component Far
+  view
+    column
+      Frame()
+        Counter()
+component Miss
+  view
+    text "Miss"
+"#;
+    for (children, kept) in [
+        ("children", true),
+        ("row\n        children", true),
+        ("for n in [\"a\", \"b\"] key=n\n        children", false),
+        ("children\n      children", false),
     ] {
-        let path = request.app.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        let source = app.replace("CHILDREN", children);
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let page = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(page.contains("function keptValue("), kept, "{children}");
     }
-    let site = crate::prepare(&request).unwrap();
-    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-    for sender in ["_modEvents", "gameOpen", "/exact-preview.mjs"] {
-        assert!(html.contains(sender), "{sender}");
-    }
-    assert!(!html.contains("r._media"));
 }
 
 #[test]
@@ -1127,9 +942,9 @@ fn only_a_design_with_an_accent_writes_one() {
     request.fragment = Some("host".into());
     let html = page(&request);
     for part in [
-        "<style data-exact-mode-sheet>",
+        "<style data-exact-sheet>@scope (#host)",
         ":scope{accent-color:var(--exact-accent)}",
-        "if(n!==modeSheet)",
+        "if(node!==sheet)",
     ] {
         assert!(html.contains(part), "{part}\n{html}");
     }
@@ -1183,10 +998,11 @@ component App:
           column navigationKey=`${entry.id}`:
             button "Edit" press=edit
 "#;
+    let opening = crate::routes::requests::guard_opening(false, false, false);
     for (app, first, early) in [
         (COMPARED, "let s0=", true),
         (&later, "let s0=", false),
-        (guarded, "routeGuardEnforce();", true),
+        (guarded, opening.as_str(), true),
     ] {
         for development in [false, true] {
             let (_dir, mut request) = crate::regressions_tests::fixture(app);
@@ -1198,4 +1014,334 @@ component App:
             assert_eq!(helper < html.find(first).unwrap(), early, "{app}");
         }
     }
+}
+
+#[test]
+fn a_guarded_page_that_cannot_change_still_asks_its_guard() {
+    const APP: &str = r#"routes nav:
+  home "/" render=request
+  private "/private" render=request
+    when "no" == "yes" else redirect home
+component App:
+  view:
+    column:
+      h1 top(nav).name
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(APP);
+    let site = crate::prepare(&request).unwrap();
+    let page = std::str::from_utf8(&site.files["private/index.html"]).unwrap();
+    assert!(page.contains(&crate::routes::requests::guard_opening(false, false, false)));
+}
+
+#[test]
+fn markdown_documents_above_a_page_with_an_open_guard_are_published_settled() {
+    const APP: &str = r#"routes nav:
+  home "/" render=client
+    when fragment(top(nav)) == "" else redirect login
+  article "/a/:slug" render=build pages=["first", "second"]
+  login "/login" render=client
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "home"
+      elif top(nav).name == "article":
+        text(top(nav).params.slug, markup="markdown")
+      else:
+        h1 "login"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(APP);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    for slug in ["first", "second"] {
+        let article = &site.files[&format!("a/{slug}/index.html")];
+        let article = std::str::from_utf8(article).unwrap();
+        let end = format!("<span>{slug}</span></div></div></body></html>");
+        assert!(article.ends_with(&end), "{article}");
+    }
+}
+
+#[test]
+fn two_apps_on_one_origin_keep_their_own_scripts() {
+    let temp = tempfile::tempdir().unwrap();
+    let [first, second] = ["first", "second"].map(|name| {
+        let app = temp.path().join(name);
+        std::fs::create_dir_all(app.join("modules/web")).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(app.join(file), text).unwrap();
+        let id = format!("dev.exact.{name}");
+        let manifest = serde_json::json!({"app": {"id": id, "name": name}, "modules": ["map-view"]});
+        write("app.json", &manifest.to_string());
+        write("modules/web/index.js", "export * from './helper.js';\n");
+        write("modules/web/helper.js", &format!("export const roster = '{name}';\n"));
+        write("modules/web/map.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        write(
+            "app.contract",
+            "component App:\n  view:\n    column:\n      map-view testId=\"map\"\n      image \"/exact-app-modules/map.svg\" alt=\"Map\"\n",
+        );
+        let out = temp.path().join(format!("{name}-site"));
+        let html = crate::tests::publish(&app, &out);
+        let entry = crate::tests::addressed(&out, "exact-app-modules/*/index.js").unwrap();
+        let directory = entry.parent().unwrap().strip_prefix(&out).unwrap();
+        assert!(html.contains(&format!("import(\"./{}/index.js\")", directory.display())));
+        assert!(out.join(directory).join("helper.js").is_file());
+        assert!(out.join("exact-app-modules/map.svg").is_file());
+        directory.to_owned()
+    });
+    // The entries are alike. The scripts that they load are not.
+    assert_ne!(first, second);
+}
+
+#[test]
+fn scripts_that_import_one_another_move_together() {
+    let mut modules = crate::modules::Modules::default();
+    let local = format!("exact-pkg/local/clock/{}.mjs", "a".repeat(64));
+    for (name, path) in [
+        ("notes", "exact-pkg/notes.mjs"),
+        ("cache", "exact-pkg/cache.mjs"),
+        ("push", "exact-pkg/notifications/push.mjs"),
+        ("clock", &local),
+        ("app", "exact-app-modules/index.mjs"),
+    ] {
+        modules.loaders.insert(name.into(), path.into());
+    }
+    let kept = [
+        crate::modules::PUSH_WORKER,
+        &local,
+        "exact-app-modules/img/Map.SVG",
+        "assets/a.mjs",
+    ];
+    let mut assets: std::collections::BTreeMap<String, Vec<u8>> = modules
+        .loaders
+        .values()
+        .map(String::as_str)
+        .chain(kept)
+        .chain(["exact-app-modules/work.mjs"])
+        .map(|path| (path.to_owned(), path.into()))
+        .collect();
+    modules.address(&mut assets);
+    for (name, path) in &modules.loaders {
+        assert!(assets.contains_key(path), "{name}: {path}");
+    }
+    let beside = |name: &str, file: &str| {
+        let (directory, _) = modules.loaders[name].rsplit_once('/').unwrap();
+        assets.contains_key(&format!("{directory}/{file}"))
+    };
+    assert!(beside("notes", "cache.mjs") && !beside("notes", "push.mjs"));
+    assert!(beside("app", "work.mjs") && beside("app", "img/Map.SVG"));
+    assert_eq!(modules.loaders["clock"], local);
+    for path in kept {
+        assert!(assets.contains_key(path), "{path}");
+    }
+}
+
+#[test]
+fn computed_poster_publishes_the_initial_file_or_points_to_the_video() {
+    use std::fs;
+    let source = r#"component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      video src="/movie.mp4" poster=`/assets/${k}.png`
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let missing = crate::build_unmeasured(&request);
+    assert_eq!(missing.exit_code, 1, "{:?}", missing.findings);
+    let d = &missing.findings[0];
+    assert!(d.message.contains("/assets/red.png"), "{d:?}");
+    assert_eq!(d.range.as_ref().unwrap().line, 7);
+    assert!(!request.out.exists());
+
+    fs::create_dir(request.app.join("assets")).unwrap();
+    fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
+    let poster = html
+        .split_once("poster=\"/")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(poster.starts_with("assets/red."));
+    assert_eq!(fs::read(request.out.join(poster)).unwrap(), b"red");
+}
+
+#[test]
+fn computed_image_spellings_share_the_published_file() {
+    use sha2::Digest;
+    let source = r#"component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      image `./assets/${k}.png?v=1#top` alt="Relative"
+      image `assets/${k}.png?v=1#top` alt="Plain"
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    std::fs::create_dir(request.app.join("assets")).unwrap();
+    std::fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let file = crate::assets::hashed_path(
+        "assets/red.png",
+        &format!("{:x}", sha2::Sha256::digest(b"red")),
+    );
+    assert_eq!(
+        html.matches(&format!(r#"src="/{file}?v=1#top""#)).count(),
+        2
+    );
+    assert_eq!(std::fs::read(request.out.join(&file)).unwrap(), b"red");
+
+    // A live update resolves the same spellings in the page.
+    let at = html.find("const $imageAssets=").unwrap();
+    let (guard, _) = html[at..].split_once(":s;}").unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"{guard}:s;}}
+for (const source of ['./assets/red.png', 'assets/red.png', '/assets/red.png']) {{
+  const found = $image(source + '?v=1#top');
+  if (found !== '/{file}?v=1#top') throw Error(source + ' gives ' + found);
+}}"#
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn dot_relative_fonts_share_the_published_file() {
+    let app = "component App:\n  view:\n    text \"Hello\"\n";
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(contract::compile(app).unwrap());
+    builder.font_family(
+        "Book",
+        &[exact_plan::builder::Face {
+            source: "assets/Book.ttf",
+            weight: [400, 400],
+            stretch: [1000, 1000],
+            italic: false,
+        }],
+    );
+    let relative = builder.str("./assets/Book.ttf");
+    let mut compiled = builder.finish().unwrap();
+    compiled.faces[0].source = relative;
+    let mut plan = crate::plan::Plan::new(&compiled);
+    let published = ("assets/Book.ttf".into(), "assets/Book.1.woff2".into());
+    plan.facts.asset_urls = std::sync::Arc::new([published].into());
+    let css = crate::projection::styles::font_faces(&plan).unwrap();
+    assert!(css.contains("/assets/Book.1.woff2"), "{css}");
+}
+
+#[test]
+fn image_diagnostics_name_the_script_or_font_type() {
+    let source = r#"component App:
+  state k = "foo"
+  view:
+    column:
+      image "/app.js" alt="Script"
+      image "assets/face.woff2" alt="Font"
+      image `icons/${k}.js?v=1` alt="Relative"
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    std::fs::create_dir(request.app.join("assets")).unwrap();
+    std::fs::write(request.app.join("assets/face.woff2"), "font").unwrap();
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    for (line, path, kind) in [
+        (5, "/app.js", "text/javascript"),
+        (6, "/assets/face.", "font/woff2"),
+        (7, "icons/foo.js", "text/javascript"),
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.range.as_ref().is_some_and(|at| at.line == line)
+                    && d.message.contains(&format!("requests {path}"))
+                    && d.message.contains(kind)),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
+fn capture_redirect_uses_the_canonical_positions() {
+    let source = r#"routes nav:
+  home "/" render=build
+  photo "/:dir/green.64abf93fb4c1.png" render=request
+  redirect "/old/../:dir/%72ed.png" -> photo
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text "Ready"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    std::fs::write(
+        request.out.with_extension("json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"import {{staticPublication}} from './serve/static-publication.mjs';
+const serve = staticPublication({});
+const result = await serve('/assets/red.png?v=1');
+if (result.redirect !== '/assets/green.64abf93fb4c1.png?v=1') throw Error(JSON.stringify(result));"#,
+        serde_json::json!(request.out)
+    ));
+    let checked = contract::check_path(&request.app.join("app.contract"));
+    assert!(
+        checked.ok && run.status.success(),
+        "{:?} {}",
+        checked.diagnostics,
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn a_capture_redirect_that_loses_its_capture_is_not_found() {
+    let source = r#"routes nav:
+  home "/" render=build
+  photo "/photos/:dir" render=request
+  redirect "/:dir/../fixed/:other" -> photo
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text "Ready"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    std::fs::write(
+        request.out.with_extension("json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"import {{staticPublication}} from './serve/static-publication.mjs';
+const result = await staticPublication({})('/fixed/cats');
+if (JSON.stringify(result) !== '{{"status":404}}') throw Error(JSON.stringify(result));"#,
+        serde_json::json!(request.out)
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

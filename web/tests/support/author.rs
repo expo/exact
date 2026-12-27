@@ -120,16 +120,21 @@ fn admission() -> String {
         let mut printed: Vec<_> = targets
             .iter()
             .map(|id| match styles::disposition(*id) {
+                _ if *id == StyleId::PlaceholderColor => "Color of the field’s `::placeholder`".into(),
                 _ if styles::part(*id).is_some() => {
-                    "Literal color on the control’s CSS state or part".into()
+                    "Literal value on the control’s CSS state or part".into()
                 }
                 _ if *id == StyleId::PressHaptic => "Requests vibration on primary pointer-down on an enabled control when the browser supports it".into(),
+                _ if *id == StyleId::DragTimeline => "Names the drag of an element, for the animations that follow it".into(),
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),
+                styles::Disposition::Behaviour(why) if !nodes::keep_style("div", *id as u16, true) => {
+                    format!("Accepted without effect ({why})")
+                }
                 _ if matches!(id, StyleId::Translate | StyleId::TranslatePercent | StyleId::TranslateZ) => {
                     "CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset".into()
                 }
-                styles::Disposition::RemovalOrLayout if *id == StyleId::ExitAnimation => "Plays two-factor scale exits on plain boxes leaving an `if` branch".into(),
-                styles::Disposition::RemovalOrLayout => "Accepted on ordinary elements. Layout changes are immediate".into(),
+                styles::Disposition::RemovalOrLayout if *id == StyleId::ExitAnimation => "Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover".into(),
+                styles::Disposition::RemovalOrLayout => "Plays when an ordinary element takes another place or size. A dialog or popover changes immediately".into(),
                 styles::Disposition::MergedInto(owner) => format!("`{}`", styles::css_name(owner)),
                 styles::Disposition::Print(_) => format!("`{}`", styles::css_name(*id)),
                 styles::Disposition::Behaviour(why) | styles::Disposition::NotYet(why) => {
@@ -392,18 +397,34 @@ fn author_static_translate_requires_a_zero_z_offset() {
 }
 
 #[test]
-fn author_inline_link_example_publishes() {
+fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [example] = blocks(&reference, "contract")
+    let [link, listbox, label, disclosure] = blocks(&reference, "contract")
         .try_into()
-        .expect("inline-link example in the element reference");
+        .expect("the link, listbox, label and disclosure examples in the element reference");
+    let markdown = guide();
+    let manifest = blocks(&markdown, "json")[0];
+    checked_site(manifest, label, false).unwrap();
+    let section = checked_site(manifest, disclosure, false).unwrap();
+    contains(
+        &section.path().join("site"),
+        "index.html",
+        &["<details", "<summary", r#"data-exact-open="false""#],
+    )
+    .unwrap();
+    let options = checked_site(manifest, listbox, false).unwrap();
+    contains(
+        &options.path().join("site"),
+        "index.html",
+        &[r#"role="option""#, r#"aria-setsize="200""#],
+    )
+    .unwrap();
     let mut source = String::from("component App:\n  view:\n    main:\n");
-    for line in example.lines() {
+    for line in link.lines() {
         source.push_str(&format!("      {line}\n"));
     }
-    let markdown = guide();
-    let work = checked_site(blocks(&markdown, "json")[0], &source, false).unwrap();
+    let work = checked_site(manifest, &source, false).unwrap();
     let html = fs::read_to_string(work.path().join("site/index.html")).unwrap();
     let (_, anchor) = html
         .split_once(r#"See </span><a href="https://example.org/details""#)

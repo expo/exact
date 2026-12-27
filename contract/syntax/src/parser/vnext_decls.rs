@@ -38,7 +38,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `fragment ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `fragment name(...):` with an indented body",
+                "braced `fragment ... { ... }` was retired in Contract Slate v1: write `fragment name(...):` with an indented body",
             );
         }
         self.eat_block_colon_newline()?;
@@ -304,7 +304,7 @@ impl Parser<'_> {
             if self.at_ident("if") {
                 return self.err(
                     "syntax-legacy-else-if",
-                    "`else if` was retired in Contract Slate v1 (LLP 1248): write `elif <cond>:`",
+                    "`else if` was retired in Contract Slate v1: write `elif <cond>:`",
                 );
             }
             self.eat_block_colon_newline()?;
@@ -342,11 +342,17 @@ impl Parser<'_> {
         // Form 1: `style Child = Base with:` + indented rows
         if self.eat_punct("=") {
             let (base, _) = self.ident()?;
+            if self.at_punct("(") {
+                return self.err(
+                    "syntax-expected",
+                    format!("a style with parameters cannot be extended: write `style {name}:` with only the rows it adds, and apply both with `style=[{base}(…), {name}]`"),
+                );
+            }
             self.expect_word("with")?;
             if self.at_punct("{") {
                 return self.err(
                     "syntax-legacy-brace-block",
-                    "braced `style ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `style Child = Base with:` with indented rows",
+                    "braced `style ... { ... }` was retired in Contract Slate v1: write `style Child = Base with:` with indented rows",
                 );
             }
             self.eat_block_colon_newline()?;
@@ -381,10 +387,16 @@ impl Parser<'_> {
                 }
             }
             self.expect_punct(")")?;
+            if self.at_punct("=") {
+                return self.err(
+                    "syntax-expected",
+                    format!("a style with parameters cannot extend another: write `style {name}(…):` with only the rows it adds, and apply both with `style=[Base, {name}(…)]`"),
+                );
+            }
             if self.at_punct("{") {
                 return self.err(
                     "syntax-legacy-brace-block",
-                    "braced `style ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `style name(...):` with indented rows",
+                    "braced `style ... { ... }` was retired in Contract Slate v1: write `style name(...):` with indented rows",
                 );
             }
             self.eat_block_colon_newline()?;
@@ -406,7 +418,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `style Name { ... }` was retired in Contract Slate v1 (LLP 1248): write `style Name:` with indented rows",
+                "braced `style Name { ... }` was retired in Contract Slate v1: write `style Name:` with indented rows",
             );
         }
         self.eat_block_colon_newline()?;
@@ -525,6 +537,7 @@ impl Parser<'_> {
                 );
             }
         };
+        Self::check_property_owner(&aname, aspan, owner)?;
         self.next(); // `=`
         let value = self.attr_value()?;
         let value = self.apply_physical_unit(value)?;
@@ -582,7 +595,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `&:state { ... }` was retired in Contract Slate v1 (LLP 1248): write `:state:` with indented rows",
+                "braced `&:state { ... }` was retired in Contract Slate v1: write `:state:` with indented rows",
             );
         }
         self.eat_block_colon_newline()?;
@@ -855,16 +868,29 @@ impl Parser<'_> {
                     }
                 } else {
                     let line = SourceLine { key, words, span: kspan };
-                    if line.key == SourceForm::Refusal.word() {
+                    let refusal = line.key == SourceForm::Refusal.word();
+                    if refusal || line.key == SourceForm::Timeout.word() {
                         let invalid = |message: &str| SyntaxError {
                             id: "syntax-source-line",
                             message: message.into(),
                             span: kspan,
                         };
                         if shared_lines.iter().any(|l| l.key == line.key) {
-                            return Err(invalid("Keep only one `refusal` default on an `api`."));
+                            let twice = format!("Keep only one `{}` default on an `api`.", line.key);
+                            return Err(invalid(&twice));
                         }
-                        line.refusal_field(true).map_err(invalid)?;
+                        if refusal {
+                            line.refusal_field(true).map_err(invalid)?;
+                        } else {
+                            line.timeout_ms(true).map_err(invalid)?;
+                        }
+                    }
+                    if line.key == SourceForm::Live.word() {
+                        return Err(SyntaxError {
+                            id: "syntax-source-line",
+                            message: "Move `live` from the `api` to each source whose answer must stay up to date.".into(),
+                            span: kspan,
+                        });
                     }
                     shared_lines.push(line);
                 }
@@ -884,7 +910,7 @@ impl Parser<'_> {
                 words.extend(path.map(|p| SourceWord::Quoted(p.to_owned())));
                 return words;
             }
-            vec![SourceWord::api_url(&base_url, path)]
+            vec![SourceWord::Quoted(SourceWord::api_url(&base_url, path))]
         };
         for (ep_name, params, shape, ep_lines, sspan) in endpoints {
             let lowered_name = format!("{api_name}__{ep_name}");
@@ -955,6 +981,7 @@ impl Parser<'_> {
                 profile: SourceProfile::Shape,
                 shape,
                 lines: merged_lines,
+                streamed: false,
                 span: sspan,
             });
         }
@@ -973,6 +1000,9 @@ impl Parser<'_> {
                 .cloned()
             {
                 Ok(lowered)
+            } else if first.contains('-') {
+                // Only the tag of a module's view has a hyphen. This is a command of that view.
+                Ok(format!("{first}.{ep}"))
             } else {
                 Ok(format!("{first}__{ep}"))
             }
@@ -1151,7 +1181,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `preview ... { ... }` was retired in Contract Slate v1 (LLP 1248): write `preview \"Name\":` with an indented body",
+                "braced `preview ... { ... }` was retired in Contract Slate v1: write `preview \"Name\":` with an indented body",
             );
         }
         let mut provides = Vec::new();

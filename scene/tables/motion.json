@@ -2,6 +2,8 @@
   "magic_ascii": "EXKA",
   "magic_bytes": [69, 88, 75, 65],
   "version": 1,
+  "timeline_version": 2,
+  "max_linear_stops": 64,
   "max_anims": 8,
   "max_stops": 32,
   "max_direction": 3,
@@ -10,7 +12,16 @@
     "has_opacity": 1,
     "opacity_absolute": 2,
     "has_scale": 4,
-    "has_bg": 8
+    "has_bg": 8,
+    "up_shift": 4
+  },
+  "hover_flags": {
+    "has_opacity": 1,
+    "has_scale": 2,
+    "has_bg": 4,
+    "has_ink": 8,
+    "has_side_shift": 4,
+    "ink_side_shift": 8
   },
   "anim_flags": {
     "has_enter": 1,
@@ -25,7 +36,8 @@
     "translate": 2,
     "scale": 4,
     "rotate": 8,
-    "background": 16
+    "background": 16,
+    "scale_y": 32
   },
   "easing_kinds": [
     "linear",
@@ -33,7 +45,22 @@
     "ease_in",
     "ease_out",
     "ease_in_out",
-    "cubic_bezier"
+    "cubic_bezier",
+    "piecewise_linear"
+  ],
+  "timeline_axis_flags": {
+    "horizontal": 1,
+    "drag": 2
+  },
+  "timeline": [
+    ["source", "u32"],
+    ["consumer", "u32"],
+    ["axis_flags", "u8"],
+    ["percent_mask", "u8"],
+    ["start", "f32"],
+    ["end", "f32"],
+    ["scope_count", "u16"],
+    ["scope", "u32[scope_count]"]
   ],
   "header": {
     "bytes": 7,

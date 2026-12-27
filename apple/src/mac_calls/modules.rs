@@ -57,7 +57,7 @@ pub(super) struct Jobs {
     #[cfg(feature = "data-actor")]
     pub(super) actor: Actor,
     live: BTreeMap<u64, (Ticket, LocalCall)>,
-    dispatch: mpsc::Sender<Dispatch>,
+    pub(super) dispatch: mpsc::Sender<Dispatch>,
 }
 
 impl Jobs {
@@ -98,7 +98,7 @@ impl Jobs {
                 continue;
             };
             #[cfg(feature = "data-actor")]
-            if self.actor.name == call.source {
+            if self.actor.sources.find(&call.source).is_some() {
                 answers.extend(self.actor.start(ibex, call, &lease, &self.dispatch));
                 continue;
             }

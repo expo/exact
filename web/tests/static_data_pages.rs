@@ -2,7 +2,7 @@
 //! (data-driven static route prerendering, closed-domain parity, settled Markdown,
 //! mixed-site 0-JS delivery, and `--previous` URL continuity).
 
-use exact_static_web::{build, build_record::Recording, build_recorded, Build};
+use exact_static_web::{build_record::Recording, build_recorded, build_unmeasured as build, Build};
 use std::fs;
 use std::path::Path;
 
@@ -244,6 +244,7 @@ component App:
         toolchain: "test-toolchain-1",
         previous: None,
         app_source_maps: false,
+        surfaces: None,
     };
     let res1 = build_recorded(
         &Build {
@@ -262,6 +263,7 @@ component App:
         toolchain: "test-toolchain-1",
         previous: Some(&v1_out),
         app_source_maps: false,
+        surfaces: None,
     };
     let res2 = build_recorded(
         &Build {
@@ -669,7 +671,7 @@ component App:
     let html = fs::read_to_string(out.join("index.html")).unwrap();
     assert!(
         html.contains("data-exact-layout=\"r\"")
-            && html.contains(":where([data-exact-layout=r]){width:100%}"),
+            && html.contains("[data-exact-layout=r]{width:100%}"),
         "bare <hr> must emit LayoutDefaults rule r: {html}"
     );
     assert!(
@@ -1160,7 +1162,7 @@ if (b.score !== 1 || b.label !== "Weak") throw Error("unexpected weak: " + JSON.
 fn bare_list_resource_with_mutation_and_split_virtualized_list_paint_on_load() {
     let tmp = tempfile::tempdir().unwrap();
 
-    // 1. Bare T[] resource + mutation refreshes <list_resource> must build (no "mutation routes" refusal).
+    // 1. Bare T[] resource + mutation refreshes <list_resource> must build.
     let list_app = tmp.path().join("list-mut");
     let list_out = tmp.path().join("list-mut-out");
     write(
@@ -1458,3 +1460,5 @@ component App:
 
 #[path = "support/app_imports.rs"]
 mod app_imports;
+#[path = "static_data_pages/atoms.rs"]
+mod atoms;

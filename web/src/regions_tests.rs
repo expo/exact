@@ -38,6 +38,51 @@ component App:
 }
 
 #[test]
+fn split_scripts_adopt_the_rows_already_in_a_virtualized_list() {
+    let source = r##"routes nav:
+  home "/" render=build
+  item "/item/:id" render=request
+component App:
+  state more = false
+  action show:
+    more = true
+  view:
+    column:
+      button "Show" press=show
+      if top(nav).name == "home":
+        link "Item" href="/item/a"
+        list virtualized=true height=200:
+          for name in (more ? ["b"] : []) key=name:
+            text name
+      if top(nav).name == "item":
+        link "Home" href="/"
+        list virtualized=true height=200:
+          for name in (more ? ["b"] : ["a"]) key=name:
+            text name
+"##;
+    let (dir, built) = crate::tests::build_app(
+        r#"{"app":{"id":"test.lists","name":"Lists"}}"#,
+        source,
+        false,
+    );
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let read = |path: &str| fs::read_to_string(dir.path().join("out").join(path)).unwrap();
+    let continuation = built.result["regions"]["continuation"].as_str().unwrap();
+    for (path, published, adopts) in [
+        ("routes/1.html", true, true),
+        // This list is empty in the markup, so its first script has nothing to adopt.
+        ("index.html", false, false),
+        (continuation.trim_start_matches('/'), false, true),
+    ] {
+        let text = read(path);
+        assert_eq!(text.contains("data-window-item="), published, "{path}");
+        assert_eq!(text.contains("windowAdopt(state,rows);"), adopts, "{path}");
+        let retires = text.contains("regionState.retire=()=>{hidden=true;windowDropTree(r);");
+        assert_eq!(retires, path.ends_with(".html"), "{path}");
+    }
+}
+
+#[test]
 fn cold_timers_use_the_full_route_table_for_parameter_positions() {
     let source = r#"routes nav
   home "/" render=build
@@ -53,7 +98,7 @@ component App
     let late = prelude.timer_route(&plan, 2);
     let early = prelude.timer_route(&plan, 1);
     let local = late.replace("coldParams[0]", "coldParams[2]");
-    let run = crate::tests::bun::run(&format!(
+    let run = crate::tests::run_js(&format!(
         r#"
         function early(location){{{early}return routeTop()[4]}}
         function late(location){{{late}return routeTop()[4]}}
@@ -62,12 +107,7 @@ component App
         console.log(JSON.stringify([late(visit),early({{pathname:'/early/east/mo',search:''}}),local(visit)]));
     "#
     ));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    let values: Vec<Vec<String>> = serde_json::from_slice(&run.stdout).unwrap();
+    let values: Vec<Vec<String>> = serde_json::from_slice(&run).unwrap();
     assert_eq!(values[0], ["west", "tu", "noon"]);
     assert_eq!(values[1], ["east", "mo", ""]);
     assert_eq!(values[2], ["", "tu", "west"]);

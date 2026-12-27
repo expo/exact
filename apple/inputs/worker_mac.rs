@@ -1,8 +1,8 @@
 //! AppKit projections and queued input for the Apple engine owner (LLP 1252 §8).
 use super::*;
-#[cfg(all(exact_native, exact_host_appkit))]
-use exact_apple_session::host_command_wire;
 use exact_apple_session::host_viewport;
+#[cfg(all(exact_native, exact_host_appkit))]
+use exact_apple_session::{host_command_wire, HostCommand};
 #[path = "worker_identifiers.rs"]
 mod names;
 pub use names::exact_worker_identifiers;
@@ -238,6 +238,14 @@ pub(super) fn apply_window(
         WindowEvent::Sheet(id, sample, geometry) => {
             core.loaded.engine.update_sheet(id, sample, *geometry)
         }
+        #[cfg(exact_mac_split_resize)]
+        WindowEvent::SplitWidth(route, width) => {
+            match core.loaded.engine.set_split_width(route, width) {
+                // A queued collapse or tab change can retire the divider.
+                Verdict::AppRefused => return Verdict::StaleGeneration,
+                verdict => verdict,
+            }
+        }
         #[cfg(exact_native)]
         WindowEvent::Inspector(visit, id, attached) => {
             core.loaded.engine.attach_inspector(visit, id, attached)
@@ -255,10 +263,15 @@ pub(super) fn apply_window(
         WindowEvent::TextScale(scale) => core.loaded.engine.set_text_scale(scale),
         WindowEvent::Page {
             focused,
+            hidden,
             kept,
             restores,
         } if exact_apple_session::PAGE_LINKED => {
-            return match core.loaded.engine.set_window_page(focused, kept, restores) {
+            return match core
+                .loaded
+                .engine
+                .set_window_page(focused, hidden, kept, restores)
+            {
                 Verdict::Accepted => core.run(),
                 other => other,
             };
@@ -309,9 +322,9 @@ worker_ffi! {
     /// # Safety
     /// The caller owns this live worker session on the main thread.
     #[cfg(exact_host_appkit)]
-    unsafe fn exact_worker_window_page(&mut session, focused: bool, kept: bool, restores: u16) -> i32 {
+    unsafe fn exact_worker_window_page(&mut session, focused: bool, hidden: bool, kept: bool, restores: u16) -> i32 {
         session.post_window("window page", (0, -1), |worker| {
-            worker.set_window_page(focused, kept, restores)
+            worker.set_window_page(focused, hidden, kept, restores)
         })
     }
 }
@@ -322,7 +335,7 @@ pub(super) enum WindowUpdate {
     Host((u32, u32)),
     Decision(exact_scene::NativeDecision),
     Menu(u64),
-    Shortcut(u64),
+    Shortcut((u64, bool)),
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -334,10 +347,15 @@ pub(super) struct WindowRequests {
     aiming: Option<u64>,
     menu: Option<u64>,
     pub(super) shortcut: Option<u64>,
-    projected_shortcut: Option<u64>,
+    projected_shortcut: Option<(u64, bool)>,
     pub(super) probe_press: bool,
     in_flight: bool,
-    #[cfg(any(exact_mac_selection, exact_mac_replacements))]
+    #[cfg(any(
+        exact_mac_selection,
+        exact_mac_replacements,
+        exact_composition,
+        exact_select_control
+    ))]
     pub(super) input_through: Option<u64>,
 }
 
@@ -395,6 +413,12 @@ impl WorkerCore {
         }
     }
 
+    fn take_shortcut(&mut self) -> Option<(u64, bool)> {
+        let request = self.requests.shortcut.take()?;
+        let prevented = self.loaded.engine.take_prevented_key() == Some(request);
+        Some((request, prevented))
+    }
+
     pub(super) fn acknowledge_window(&mut self, ack: Acknowledgement) -> Verdict {
         let commands = match self.loaded.engine.acknowledge_dialogs(ack) {
             Ok(commands) => commands,
@@ -402,12 +426,19 @@ impl WorkerCore {
         };
         self.requests.in_flight = false;
         let host = self.loaded.engine.take_acknowledged_host_commands(ack);
-        let shortcut = self.requests.projected_shortcut.take().filter(|&request| {
-            !commands.is_empty()
-                || !host.is_empty()
-                || self.meta.0.lock().unwrap().appkit.keys.finish(request)
-        });
+        let shortcut = self
+            .requests
+            .projected_shortcut
+            .take()
+            .filter(|&(request, prevented)| {
+                // Even if AppKit has yet to register a waiter, it must see the veto.
+                prevented
+                    || !commands.is_empty()
+                    || !host.is_empty()
+                    || self.meta.0.lock().unwrap().appkit.keys.finish(request)
+            });
         let dialogs = commands.into_iter().map(WindowUpdate::Dialog);
+        self.publish_opens_before_close(&host);
         let effects = host.into_iter().flat_map(host_command_wire);
         self.publish_updates(
             dialogs
@@ -417,12 +448,23 @@ impl WorkerCore {
         Verdict::Accepted
     }
 
+    /// The main thread opens the windows of a turn before it closes this one. The update that
+    /// carries the close wakes it.
+    fn publish_opens_before_close(&mut self, host: &[HostCommand]) {
+        #[cfg(exact_core_product)]
+        if host.contains(&HostCommand::CloseWindow) {
+            self.publish_window_intents();
+        }
+        #[cfg(not(exact_core_product))]
+        let _ = host;
+    }
+
     // A take with no revision can mean an older frame still awaits acknowledgement.
     // Release menus and keyboard input only after AppKit has applied the scene and focus.
     pub(super) fn finish_window_projection(&mut self, has_frame: bool) {
         if has_frame {
             // Acknowledge this shortcut with its own frame even if the next turn draws again.
-            if let Some(request) = self.requests.shortcut.take() {
+            if let Some(request) = self.take_shortcut() {
                 self.requests.projected_shortcut = Some(request);
             }
             self.requests.in_flight = true;
@@ -433,18 +475,35 @@ impl WorkerCore {
         }
         // Command-only turns can wake AppKit before the mailbox is drained.
         // Cover only inputs consumed by this projection, never newer queued edits.
-        #[cfg(any(exact_mac_selection, exact_mac_replacements))]
+        #[cfg(any(
+            exact_mac_selection,
+            exact_mac_replacements,
+            exact_composition,
+            exact_select_control
+        ))]
         if let Some(through) = self.requests.input_through.take() {
-            self.meta.0.lock().unwrap().appkit.settle_edits(through);
+            let mut meta = self.meta.0.lock().unwrap();
+            let pending = meta.appkit.edits.len();
+            meta.appkit.settle_edits(through);
+            // A handler can leave the binding unchanged. AppKit still owes the held write.
+            let held = cfg!(any(exact_composition, exact_select_control));
+            if held && meta.appkit.edits.len() < pending {
+                let wake = meta.wake.clone();
+                drop(meta);
+                if let Some(wake) = wake {
+                    wake.call();
+                }
+            }
         }
         // No older frame is holding up publication. A resize without
         // a visual delta must not suppress the next authored transition.
         self.requests.resized = false;
         self.refresh_displayed_frame();
         let host = self.loaded.engine.take_host_commands();
+        self.publish_opens_before_close(&host);
         let effects = host.into_iter().flat_map(host_command_wire);
         let menu = self.requests.menu.take().map(WindowUpdate::Menu);
-        let key = self.requests.shortcut.take().map(WindowUpdate::Shortcut);
+        let key = self.take_shortcut().map(WindowUpdate::Shortcut);
         self.publish_updates(effects.map(WindowUpdate::Host).chain(menu).chain(key));
     }
 
@@ -571,7 +630,7 @@ worker_ffi! {
     /// A non-null, readable receipt selects just the instant reveals for that scene.
     /// Kind zero carries a dialog command (request zero) or a close decision.
     /// Kind 4 releases a context menu request. Host commands include text commands 61 to 73.
-    /// Kind 9 releases input following a keyboard shortcut.
+    /// Kind 9 releases ordered input. Its argument vetoes the editor action when set.
     #[cfg(all(exact_native, exact_host_appkit))]
     unsafe fn exact_worker_take_window_updates(
         &session,
@@ -591,7 +650,7 @@ worker_ffi! {
             match update {
                 WindowUpdate::Host((kind, arg)) => receive(ctx, kind, arg, 0, 0, 0, 0, 0),
                 WindowUpdate::Menu(request) => receive(ctx, 4, 0, 0, request, 0, 0, 0),
-                WindowUpdate::Shortcut(request) => receive(ctx, 9, 0, 0, request, 0, 0, 0),
+                WindowUpdate::Shortcut((request, prevented)) => receive(ctx, 9, u32::from(prevented), 0, request, 0, 0, 0),
                 WindowUpdate::Dialog(c) => {
                     let (action, generation, source, mount) = c.native_arguments();
                     receive(ctx, 0, c.target, action, 0, generation, source, mount)
@@ -726,6 +785,8 @@ mod reader {
             NativeEvent::Message | NativeEvent::Load | NativeEvent::Close => Some(*target),
             #[cfg(exact_reader_links)]
             NativeEvent::Navigate => Some(*target),
+            #[cfg(exact_reader_place)]
+            NativeEvent::DocumentScroll => Some(*target),
             _ => None,
         }
     }
@@ -882,7 +943,7 @@ pub(super) struct Projection {
     #[cfg(any(exact_native, test))]
     shown_reveals: Option<FrameReveals>,
     #[cfg(exact_native)]
-    bound: Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>>,
+    pub(super) bound: Option<fn(exact_scene::NativeEvent, usize) -> Result<(), &'static str>>,
     #[cfg(exact_native)]
     pub(super) updates: Vec<WindowUpdate>,
     #[cfg(exact_native)]
@@ -918,7 +979,7 @@ pub(super) struct Frame {
     has_lists: bool,
     pub(super) quiet: Arc<[(u32, (f64, f64))]>,
     #[cfg(exact_native)]
-    revision: u64,
+    pub(super) revision: u64,
     #[cfg(exact_native)]
     cover: bool,
     #[cfg(exact_native)]
@@ -1226,6 +1287,7 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
                 let token = WorkerCapability {
                     ticket: info.ticket,
                     info,
+                    limit: 0,
                     app_call: Some(cap),
                     #[cfg(exact_mac_modules)]
                     module: None,
@@ -1279,7 +1341,7 @@ pub unsafe extern "C" fn exact_worker_resize_with_insets(
 exact_apple_session::appkit_window_entries!(
     "exact_worker_",
     exact_worker_resize_with_window_insets,
-    exact_worker_resize_with_window_insets_and_scheme,
+    exact_worker_resize_with_window_insets_and_preferences,
     post_viewport
 );
 
@@ -1301,45 +1363,6 @@ unsafe fn post_viewport(
 }
 
 worker_ffi! {
-    /// # Safety
-    /// The session and shown target are live. The value is readable and queued is writable.
-    #[cfg(exact_native)]
-    unsafe fn exact_worker_native(
-        &mut s,
-        target: *const Target,
-        identity: *const ShownIdentity,
-        kind: u32,
-        request: u64,
-        value: *const u8,
-        len: usize,
-        queued: *mut bool,
-    ) -> bool {
-        *queued = false;
-        let (bound, _shown_rev) = {
-            let meta = s.meta.0.lock().unwrap();
-            (
-                meta.appkit.bound,
-                meta.appkit.visible.as_ref().map(|frame| frame.revision),
-            )
-        };
-        match exact_apple_session::captured_session::native_input(
-            *target, kind, request, value, len, bound,
-        ) {
-            #[cfg(exact_mac_selection)]
-            // A shared field editor can detach while a newer scene is being applied.
-            Ok(Event::Native {
-                target,
-                kind:
-                    exact_scene::NativeEvent::SelectionChange | exact_scene::NativeEvent::RangeReplacement,
-                ..
-            }) if _shown_rev != Some(target.revision) => false,
-            Ok(input) => s.queue_input(*target, identity, input, queued),
-            Err(error) => {
-                s.error = error;
-                false
-            }
-        }
-    }
 
     /// # Safety
     /// The caller holds the live session and shown target. queued is writable.

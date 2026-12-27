@@ -12,9 +12,10 @@ pub fn extract_applier_animation_helpers(applier_swift: &str) -> String {
     let end = rest
         .find("\n#endif\nfinal class SessionView:")
         .expect("closing #endif before SessionView in Applier.swift");
-    // Standalone probes omit the hierarchy reader emitted by the window hooks.
+    // Standalone probes omit the hierarchy reader emitted by the window hooks. Their page fills
+    // the session.
     format!(
-        "import UIKit\n\ntypealias RouteStack = UINavigationController\n{}\n",
+        "import UIKit\n\ntypealias RouteStack = UINavigationController\nextension SessionView {{ var contentRect: CGRect {{ bounds }} }}\n{}\n",
         &rest[..end]
     )
 }
@@ -30,6 +31,23 @@ pub fn extract_applier_departing_methods(applier_swift: &str) -> String {
     let end = rest
         .find("\n  #else\n    @inline(__always) func clearDepartingLayers()")
         .expect("end of NAVIGATION || ALERTS departing methods in Applier.swift");
+    format!(
+        "import UIKit\n\nextension SessionView {{\n{}\n}}\n",
+        &rest[..end]
+    )
+}
+
+/// Extracts `SessionView`'s sibling order methods (`behind`, `reordered`, `keeping`) from
+/// `Applier.swift`.
+#[allow(dead_code)]
+pub fn extract_applier_order_methods(applier_swift: &str) -> String {
+    let start = applier_swift
+        .find("  private func childPositions<")
+        .expect("childPositions in Applier.swift");
+    let rest = &applier_swift[start..];
+    let end = rest
+        .find("\n}\n")
+        .expect("end of SessionView in Applier.swift");
     format!(
         "import UIKit\n\nextension SessionView {{\n{}\n}}\n",
         &rest[..end]

@@ -284,11 +284,13 @@ fn a_design_edit_preserves_the_mounted_row_and_component_blur() {
   state query = "Cedar"
   state items = ["Lake"]
   state effect = " blur(4px) "
+  state cast = " drop-shadow(2px 0 accent) "
   state effects = [" blur(5px) "]
   action change:
     let clear = query == "Cedar"
     query = clear ? " " : "Cedar"
     effect = clear ? " unset " : " blur(4px) "
+    cast = clear ? " none " : " drop-shadow(2px 0 accent) "
     effects = clear ? [" blur(6px) "] : [" blur(5px) "]
   view:
     column:
@@ -298,6 +300,10 @@ fn a_design_edit_preserves_the_mounted_row_and_component_blur() {
         text "Leaf" testId="leaf" filter=(fx.trim())
       Tag(q=query, fx=effect)
       text "Open" testId="open" filter=(effect.trim())
+      text "Cast" testId="cast" filter=(cast.trim())
+      column color="-exact-system-red":
+        text "7" testId="glyph" text-shadow="0 2px 4px"
+        text "8" testId="drop" filter="drop-shadow(0 2px currentcolor)"
       button "Change" press=change testId="change"
 component Tag(q: string, fx: string):
   view:
@@ -322,7 +328,16 @@ component Tag(q: string, fx: string):
     super::present(&mut engine, &mut scene);
     let [node, row, tag, open, leaf, prop] = ["change", "row", "tag", "open", "leaf", "prop"]
         .map(|id| super::find(&mut engine, id).unwrap());
-    let check = |scene: &Snapshot, choices, effect| {
+    let cast = super::find(&mut engine, "cast").unwrap();
+    for name in ["glyph", "drop"] {
+        let id = super::find(&mut engine, name).unwrap();
+        let (ink, _) = scene.row::<exact_scene::TextColour>(id).unwrap();
+        let (_, wire) = scene.row::<exact_scene::BoxShadow>(id).unwrap();
+        let shade = exact_scene::shadow::decode_base64_wire(wire).unwrap()[0];
+        assert_ne!(ink.light, ink.dark);
+        assert_eq!([shade.light_rgba, shade.dark_rgba], [ink.light, ink.dark]);
+    }
+    let check = |scene: &Snapshot, choices, effect, ink| {
         let radius = |id| {
             scene
                 .row::<exact_scene::ForegroundBlur>(id)
@@ -330,20 +345,42 @@ component Tag(q: string, fx: string):
         };
         assert_eq!([row, tag, leaf].map(|id| radius(id).unwrap()), choices);
         assert_eq!([open, prop].map(radius), [effect; 2]);
+        let shadow = scene
+            .row::<exact_scene::BoxShadow>(cast)
+            .map(|(_, wire)| exact_scene::shadow::decode_base64_wire(wire).unwrap()[0].light_rgba);
+        assert_eq!(shadow, effect.map(|_| ink));
     };
-    check(&scene, [2., 3., 5.], Some(4.));
-    for (colour, expected, effect) in [
-        ("#abcdef", [0., 0., 6.], None),
-        ("#123456", [2., 3., 5.], Some(4.)),
+    let invalid = design("not-a-color").encode();
+    let error = engine.replace_design_plan(&invalid).unwrap_err();
+    assert!(error.contains("filter"), "{error}");
+    let mut previous = ([2., 3., 5.], Some(4.));
+    check(&scene, previous.0, previous.1, 0x123456ff);
+    for (colour, ink, expected, effect) in [
+        ("#abcdef", 0xabcdefff, [0., 0., 6.], None),
+        ("#123456", 0x123456ff, [2., 3., 5.], Some(4.)),
     ] {
-        super::replace_layout(&mut engine, &mut scene, &design(colour).encode());
+        let bytes = design(colour).encode();
+        if previous.1.is_none() {
+            // A cached choice that is no longer mounted cannot block a palette edit.
+            super::replace_layout(&mut engine, &mut scene, &invalid);
+        }
+        if previous.1.is_some() {
+            engine.replace_design_plan(&bytes).unwrap();
+            super::present(&mut engine, &mut scene);
+        } else {
+            super::replace_layout(&mut engine, &mut scene, &bytes);
+        }
+        check(&scene, previous.0, previous.1, ink);
+        previous = (expected, effect);
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
         super::present(&mut engine, &mut scene);
-        check(&scene, expected, effect);
+        check(&scene, expected, effect, ink);
     }
 }
 
+// AppKit plays the cue, so there its value needs no proof that it stays silent.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn a_silent_press_cue_needs_only_the_calls_in_its_condition() {
     let source = include_str!("../../../core-plan/tests/fixtures/silent-cue.contract");
@@ -743,5 +780,60 @@ fn check_display_window(plan: &exact_plan::Plan, first: [f32; 2], last: [f32; 2]
         );
         assert_eq!(engine.run(), Verdict::Accepted);
         assert_eq!(check(&mut engine, row, absent, heights), node);
+    }
+}
+
+#[cfg(not(any(exact_core_product, exact_native)))]
+#[test]
+fn hostless_control_input_that_hides_or_covers_the_control_stops_change_and_later_presses() {
+    let plan = contract::compile(
+        r#"component App:
+  state shown = true
+  state changes = 0
+  action edit(next: number):
+    if next == 7:
+      shown = false
+    else:
+      showModal("confirm")
+  action commit(next: number):
+    changes = changes + 1
+  action pick(next: string):
+    changes = changes + 1
+  view:
+    column:
+      column display=(shown ? "flex" : "none"):
+        input type="range" input=edit change=commit aria-label="Level" testId="level"
+        input type="radio" change=pick aria-label="Pick" testId="pick"
+      dialog id="confirm":
+        input type="radio" change=pick aria-label="Inside" testId="inside"
+"#,
+    )
+    .unwrap();
+    for (value, modal) in [("7", false), ("8", true)] {
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let node = super::find(&mut engine, "level").unwrap();
+        let pick = super::find(&mut engine, "pick").unwrap();
+        let edit = Event::Text {
+            node,
+            text: value.into(),
+        };
+        assert_eq!(engine.post(edit), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(
+            engine.slot_by_name("shown"),
+            Some(&exact_plan::Value::Bool(modal))
+        );
+        assert_eq!(
+            engine.slot_by_name("changes"),
+            Some(&exact_plan::Value::Number(0.))
+        );
+        assert_eq!(engine.post(Event::Press { node: pick }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Dropped);
+        if modal {
+            let node = super::find(&mut engine, "inside").unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
     }
 }

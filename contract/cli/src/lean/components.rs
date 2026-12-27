@@ -21,32 +21,36 @@ pub fn lean_components(src: &str, name: &str) -> Result<String, CompileError> {
     crate::compile(src)?;
     let mut file = contract_syntax::parse(src)?;
     crate::params(&mut file)?;
-    emit_file(&file, name, None)
+    emit_file(file, name, None)
 }
 
 /// [`lean_components`] for a file, resolving its `use`s.
 pub fn lean_components_path(path: &Path, name: &str) -> Result<String, CompileError> {
     let src = read(path)?;
     crate::compile_path_source(path, &src)?;
-    emit_file(&load(path, &src)?, name, strings_beside(path)?)
+    emit_file(load(path, &src)?, name, strings_beside(path)?)
 }
 
 fn emit_file(
-    file: &File,
+    mut file: File,
     name: &str,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
 ) -> Result<String, CompileError> {
-    let checked = contract_types::check_all(file, false, contract_lower::tags::style, strings)
-        .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
-    let e = Emitter {
-        out: String::new(),
-        checked: &checked,
-        root: checked.expanded.root.clone(),
-        merged: None,
-        format_used: Default::default(),
-        records: Default::default(),
-    };
-    e.components(name)
+    contract_syntax::scope::qualify_data(&mut file)?;
+    contract_syntax::inline::or_shared(&file, |file| {
+        let style = contract_lower::tags::style;
+        let checked = contract_types::check_all(file, false, style, strings.clone())
+            .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
+        let e = Emitter {
+            out: String::new(),
+            checked: &checked,
+            root: checked.expanded.root.clone(),
+            merged: None,
+            format_used: Default::default(),
+            records: Default::default(),
+        };
+        e.components(name)
+    })
 }
 
 /// The next node number.

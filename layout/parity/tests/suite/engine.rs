@@ -860,15 +860,20 @@ fn layout(
         .collect();
     super::buttons::check_font(case, &tree, &keys, &hidden)?;
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
-        registry.register_measured_leaves();
-        exact_layout_flex::register_flex(&mut registry);
-        exact_layout_grid::register_grid(&mut registry);
-        exact_layout_columns::register_columns(&mut registry);
+        let solvers = || {
+            let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+            registry.register_measured_leaves();
+            exact_layout_flex::register_flex(&mut registry);
+            exact_layout_grid::register_grid(&mut registry);
+            exact_layout_columns::register_columns(&mut registry);
+            registry
+        };
+        let registry = solvers();
         let (flex, grid) = (registry.flex, registry.grid);
         let faces = Rc::new(faces);
         let metrics = faces.clone();
         let kernel_publication = case.kernel_publication;
+        let inline_labels = case.inline_button_labels;
         let fractional_font_metrics = case.fractional_font_metrics;
         // A button's frame, and whether its automatic inline size fits its
         // content, by the rule the corpus uses.
@@ -925,11 +930,18 @@ fn layout(
                     ))
                 }
             };
+            let button = |frame: exact_layout_block::ButtonFrame| -> Box<dyn SolverFrame> {
+                Box::new(if inline_labels {
+                    frame.with_inline_labels()
+                } else {
+                    frame
+                })
+            };
             let frame: Box<dyn SolverFrame> = match (question.solver, buttons.get(&node)) {
                 (Solver::Columns, Some(true)) => {
                     return Some(exact_layout_columns::fitted_button(node, &question.kind))
                 }
-                (Solver::Block, Some(&fits)) => Box::new(exact_layout_block::ButtonFrame::new(
+                (Solver::Block, Some(&fits)) => button(exact_layout_block::ButtonFrame::new(
                     &question.kind,
                     fits,
                     move |kind| Ok(block(kind)),
@@ -940,7 +952,7 @@ fn layout(
                     } else {
                         grid
                     };
-                    Box::new(exact_layout_block::ButtonFrame::new(
+                    button(exact_layout_block::ButtonFrame::new(
                         &question.kind,
                         fits,
                         move |kind| factory(node, kind),
@@ -951,23 +963,24 @@ fn layout(
             };
             Some(Ok(frame))
         });
-        let mut job = LayoutReleases::default().into_job(1, 1, tree, configure(registry));
         let mut space = ConstraintSpace::root(case.offer, EnvRevision(1));
-        let style = job.tree().style(root);
+        let style = tree.style(root);
         space.writing = style.writing;
         // The generated worlds offer a containing rectangle to a root box.
         // Its own margins shrink the offer and place its resulting border box.
         let margins = if case.root_margins
-            && job.tree().parent(keys[&case.nodes[0].id]).is_none()
+            && tree.parent(keys[&case.nodes[0].id]).is_none()
             && style.display != Display::None
         {
             Some(
-                RootMargins::resolve(style, &mut space, job.tree().calc_table())
+                RootMargins::resolve(style, &mut space, tree.calc_table())
                     .map_err(LayoutRefusal::InvalidLength)?,
             )
         } else {
             None
         };
+        let tree = super::fast_path::check(tree, &[(root, space, root_solver)], solvers, || None);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, configure(registry));
         let sticky_offer = if read_effects && case.sticky.is_some() {
             let [Available::Definite(width), Available::Definite(height)] = case.offer else {
                 return Err(LayoutRefusal::UnsupportedSpace);

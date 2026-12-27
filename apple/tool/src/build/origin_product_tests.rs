@@ -2,15 +2,49 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
-fn appkit_origin_uses_the_installed_keyboard_hints_layout() {
-    for mac_type_select in [false, true] {
+fn only_a_collection_on_the_device_gets_the_preference_store() {
+    for (root_settings, piece, kept) in [
+        (true, "origin", true),
+        (false, "origin", false),
+        (true, "account-origin", false),
+    ] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
-            appkit_host: true,
+            root_settings,
+            piece: piece.into(),
             catalogue: "rust-native".into(),
-            mac_type_select,
             ..Default::default()
         });
-        assert_eq!(flags.contains(&"exact_mac_type_select"), mac_type_select);
+        assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
+    }
+}
+
+#[test]
+fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
+    let parts: [(fn(&mut CoreArchivePlan), &str); 11] = [
+        (|p| p.mac_table = true, "exact_mac_table"),
+        (|p| p.mac_type_select = true, "exact_mac_type_select"),
+        (|p| p.mac_key_groups = true, "exact_mac_key_groups"),
+        (|p| p.font_smoothing = true, "exact_font_smoothing"),
+        (|p| p.mac_swipes = true, "exact_mac_swipes"),
+        (|p| p.mac_focus = true, "exact_mac_focus"),
+        (|p| p.mac_characters = true, "exact_mac_characters"),
+        (|p| p.select_control = true, "exact_select_control"),
+        (|p| p.slider_limits = true, "exact_slider_limits"),
+        (|p| p.list_selection = true, "exact_list_selection"),
+        (|p| p.bundle_version = true, "exact_bundle_version"),
+    ];
+    for (select, flag) in parts {
+        let mut plan = CoreArchivePlan {
+            appkit_host: true,
+            catalogue: "rust-native".into(),
+            ..Default::default()
+        };
+        assert!(!origin_product::target_flags(&plan).contains(&flag));
+        select(&mut plan);
+        assert!(
+            origin_product::target_flags(&plan).contains(&flag),
+            "{flag}"
+        );
     }
 }
 
@@ -30,6 +64,93 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
         let actual =
             origin_product::archive_directory(out, Some(target), probe, (collection, timer));
         assert_eq!(actual, target.join(name));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn origin_archive_matches_the_swift_readers() {
+    let out = tempfile::tempdir().unwrap();
+    for (press_detail, context_events, access_focus, background_layers, popover) in [
+        (false, false, false, false, false),
+        (true, false, false, false, false),
+        (false, true, false, false, false),
+        (false, false, true, false, false),
+        (false, false, false, true, false),
+        (true, false, false, false, true),
+    ] {
+        let mut hooks = swift_hooks::SwiftHooks {
+            press_detail,
+            context_events,
+            access_focus,
+            background_layers,
+            popover_side: popover,
+            popover_anchor: popover,
+            ..Default::default()
+        };
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        let mut selected = crate::selection::OriginArchive {
+            collection: OriginCollection::Flat,
+            list_selection: false,
+            geometry: false,
+            code: Default::default(),
+            localized: false,
+            bundle_version: false,
+            system_spacing: false,
+            text_language: false,
+            slider_limits: false,
+        };
+        let native = press_detail || context_events || access_focus;
+        let catalogue = if native { "rust-native" } else { "rust" };
+        let mut command = |list_selection, images| {
+            selected.list_selection = list_selection;
+            hooks.images = images;
+            let (_, args) = origin_product::command(
+                out.path(),
+                (catalogue::target(true), false),
+                (catalogue, "shown"),
+                (false, selected, &hooks),
+            )
+            .unwrap();
+            args
+        };
+        let args = command(false, false);
+        assert_eq!(args, command(false, true));
+        if native {
+            let mut directory = |images| {
+                let args = command(true, images);
+                assert_eq!(
+                    args.iter().any(|arg| arg.contains("exact_canvas_images")),
+                    images
+                );
+                args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone()
+            };
+            assert_ne!(directory(false), directory(true));
+        }
+        assert_eq!(swift.contains("tapCount"), press_detail);
+        for (flag, selected) in [
+            ("exact_press_detail", press_detail),
+            ("-press-detail", press_detail),
+            ("exact_context_events", context_events),
+            ("-context", context_events),
+            ("exact_access_focus", access_focus),
+            ("-access-focus", access_focus),
+            ("exact_background_layers", background_layers),
+            ("-background-layers", background_layers),
+            ("exact_popover_side", popover),
+            ("-popover-side", popover),
+            ("exact_popover_anchor", popover),
+            ("-popover-anchor", popover),
+            ("exact_native", native),
+            ("exact_typography", native),
+        ] {
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                selected,
+                "{args:?}"
+            );
+        }
     }
 }
 
@@ -707,10 +828,10 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     let selected = crate::selection::OriginArchive::for_envelope(&envelope)?;
     let archive = origin_product::archive(
         out,
-        catalogue::target(RELEASE.simulator),
+        (catalogue::target(RELEASE.simulator), RELEASE.development),
         "rust",
         "shown",
-        (false, selected, false),
+        (false, selected, &Default::default()),
     )?;
     assert!(archive.is_file());
     let seed = SeedDirectory::new("wrong-archive")?;
@@ -1012,7 +1133,7 @@ fn archive_argument(args: &mut [String]) -> Result<&mut String> {
 }
 
 #[test]
-fn list_selection_requires_an_appkit_binding() {
+fn list_selection_follows_the_binding_on_both_apple_hosts() {
     for appkit_host in [false, true] {
         for list_selection in [false, true] {
             let flags = origin_product::target_flags(&CoreArchivePlan {
@@ -1021,10 +1142,9 @@ fn list_selection_requires_an_appkit_binding() {
                 catalogue: "rust-native".into(),
                 ..Default::default()
             });
-            assert_eq!(
-                flags.contains(&"exact_list_selection"),
-                appkit_host && list_selection
-            );
+            assert_eq!(flags.contains(&"exact_list_selection"), list_selection);
+            // Without this choice the engine keeps every resolver, also that of `aria-actions`.
+            assert!(!flags.contains(&"exact_core_product"));
         }
     }
 }

@@ -39,8 +39,11 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
 }
 
 @MainActor struct MacBoxBorder: Equatable {
-  private let widths, x, y: SIMD4<Float>
+  let widths, x, y: SIMD4<Float>
   let colors: SIMD4<UInt32>
+  init(x: SIMD4<Float>, y: SIMD4<Float>) {
+    (self.x, self.y, widths, colors) = (x, y, .zero, .zero)
+  }
   init(p: ExactScenePaint, dark: Bool) {
     widths = pointwiseMax(SIMD4(p.top, p.right, p.bottom, p.left), .zero)
     x = pointwiseMax(SIMD4(p.top_left_x, p.top_right_x, p.bottom_right_x, p.bottom_left_x), .zero)
@@ -55,8 +58,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   private var bottom: CGFloat { CGFloat(widths[2]) }
   private var left: CGFloat { CGFloat(widths[3]) }
   var sameRadius: Bool { x.min() == x.max() && y == x }
-  var maxXRadius: CGFloat { CGFloat(x.max()) }
-  var maxRadius: CGFloat { max(maxXRadius, CGFloat(y.max())) }
+  var maxRadius: CGFloat { CGFloat(max(x.max(), y.max())) }
   var anyRadius: Bool { maxRadius > 0 }
   var uniform: Bool {
     widths.min() == widths.max() && sameRadius && (top == 0 || colors.min() == colors.max())
@@ -75,9 +77,17 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   ) {
     if target.backgroundColor !== bg && target.backgroundColor != bg { target.backgroundColor = bg }
     if target.cornerRadius != radius { target.cornerRadius = radius }
-    if radius > 0 && target.cornerCurve != curve { target.cornerCurve = curve }
     if target.borderWidth != width { target.borderWidth = width }
     if target.borderColor !== border && target.borderColor != border { target.borderColor = border }
+    fitCurve(target, curve)
+  }
+
+  // A continuous corner reaches 1.53 radii along each edge. Drawn into an image where two do not
+  // fit, its border leaves a straight line outside the curve.
+  static func fitCurve(_ target: CALayer, _ curve: CALayerCornerCurve = .continuous) {
+    let reach = target.cornerRadius * (target.borderWidth > 0 ? 3.06 : 2)
+    let curve = reach < min(target.bounds.width, target.bounds.height) ? curve : .circular
+    if reach > 0 && target.cornerCurve != curve { target.cornerCurve = curve }
   }
 
   @discardableResult

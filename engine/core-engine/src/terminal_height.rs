@@ -1,5 +1,5 @@
 //! Bind a height handle to the same mounted owner for layout and release.
-use crate::{terminal_menus::Occurrence, CoreEngine, DataPath, TerminalCompanion};
+use crate::{terminal_menus::Occurrence, CoreEngine, TerminalCompanion};
 use exact_core::SlotId;
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_scene::Snapshot;
@@ -16,8 +16,6 @@ pub struct Binding {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub fn terminal_height_binding(
         &self,
@@ -42,11 +40,12 @@ where
         let slot = session.height_owner(handle_slot)?;
         let owner_node = self.view.numbers.held(slot)?;
         let name = companion.nodes.get(&owner_node)?.id.as_deref()?;
-        let owner = companion.resolve_id(scene, handle, name, |n| {
-            covered(n)
-                || !std::iter::successors(scene.parent(node), |&id| scene.parent(id))
-                    .any(|id| id == n)
-        })?;
+        let encloses =
+            |n| std::iter::successors(scene.parent(node), |&id| scene.parent(id)).any(|id| id == n);
+        // A sheet around the whole stack is in reach of a handle on every page.
+        let window = |to: Occurrence| to.visit.is_none();
+        let owner =
+            companion.resolve_id(scene, handle, name, window, |n| covered(n) || !encloses(n))?;
         if owner.node != owner_node {
             return None;
         }

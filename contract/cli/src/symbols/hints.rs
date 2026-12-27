@@ -1,12 +1,55 @@
 //! Authored action spelling hints walked only on refusal (`LLP 1089`, `LLP 1035.005.000`).
 
 use crate::{CompileError, RelatedLocation};
-use contract_syntax::{scope::STATUS_CALLS, Component, Expr, File, Node, Span, TypeExpr};
+use contract_syntax::{scope::STATUS_CALLS, Attr, Component, Expr, File, Node, Span, TypeExpr};
+use std::collections::BTreeMap;
+
+pub(crate) fn authored_action_hints<E: Into<CompileError>>(
+    file: &File,
+    all: Vec<E>,
+) -> Vec<CompileError> {
+    let mut supplied = BTreeMap::new();
+    let mut errors = all
+        .into_iter()
+        .map(|error| action_hint(file, error.into(), &mut supplied))
+        .collect::<Vec<_>>();
+    // Only the handler establishes that a supplied value needs an action.
+    // Its binding can precede the handler in the diagnostic list.
+    for error in &mut errors {
+        if matches!(
+            error.id.as_str(),
+            "type-unknown-name" | "type-unknown-function"
+        ) {
+            if let Some(candidate) = supplied.get(&error.span) {
+                suggest(error, candidate.as_deref());
+            }
+        }
+    }
+    errors
+}
+
+fn suggest(error: &mut CompileError, candidate: Option<&str>) {
+    if let Some(at) = error.message.find("; did you mean `") {
+        error.message.truncate(at);
+    }
+    if let Some(candidate) = candidate {
+        error
+            .message
+            .push_str(&format!("; did you mean `{candidate}`?"));
+    }
+}
 
 // Expansion lifts child declarations into the root. Only the original tree
 // can say which action spellings the author can use at a failing handler.
 // Walk it on refusal only; successful compilation does no diagnostic work.
-pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> CompileError {
+fn action_hint(
+    file: &File,
+    mut error: CompileError,
+    supplied_hints: &mut BTreeMap<Span, Option<String>>,
+) -> CompileError {
+    if file.components.is_empty() {
+        return error;
+    }
     // An ambiguous call (LLP 1089 D1): the declaration it collides with.
     if error.id == contract_syntax::inline::calls::Ambiguous::ID {
         let found = contract_syntax::inline::calls::ambiguous(file);
@@ -30,13 +73,15 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
     struct HintContext<'a> {
         refused: &'a str,
         call: bool,
-        provider: bool,
     }
     let context = HintContext {
         refused: &refused,
         call: error.id == "type-unknown-function",
-        provider: false,
     };
+    /// The action that a handler of an element names, also where a condition turns it off.
+    fn action(handler: &Attr) -> &Expr {
+        contract_syntax::switched_handler(&handler.name, &handler.value).0
+    }
     fn action_type(file: &File, ty: &Option<TypeExpr>) -> bool {
         matches!(ty, Some(TypeExpr::Action(..)))
             || (matches!(ty, Some(TypeExpr::Named(name, _)) if name == "action")
@@ -105,8 +150,12 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
                             .any(|p| p.name == attr.name && action_type(file, &p.ty)),
                         None => contract_analyze::HANDLERS.contains(&attr.name.as_str()),
                     };
-                    if is_action && attr.value.span() == span {
-                        if let Expr::Ident(name, _) | Expr::Call(name, _, _) = &attr.value {
+                    let value = match target {
+                        Some(_) => &attr.value,
+                        None => action(attr),
+                    };
+                    if is_action && value.span() == span {
+                        if let Expr::Ident(name, _) | Expr::Call(name, _, _) = value {
                             if name != context.refused
                                 || c.props.iter().chain(&c.injects).any(|p| p.name == *name)
                             {
@@ -182,7 +231,7 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
         context: HintContext<'_>,
     ) -> Option<(String, Option<String>)> {
         let b = c.provider_bindings().find(|b| b.expr.span() == span)?;
-        (context.provider && expression_name(&b.expr) == Some(context.refused)).then(|| {
+        (expression_name(&b.expr) == Some(context.refused)).then(|| {
             (
                 context.refused.to_owned(),
                 suggestion(file, c, context.refused, &[], false, context.call).map(str::to_owned),
@@ -201,11 +250,12 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
         }
         let mut found = None;
         Node::walk(&c.view).for_each(|node| {
-            if let Node::Element { attrs, .. } | Node::Use { args: attrs, .. } = node {
-                if let Some(a) = attrs.iter().find(|a| a.value.span() == span) {
-                    found = Some(&a.value);
-                }
-            }
+            let value = match node {
+                Node::Element { attrs, .. } => attrs.iter().map(action).find(|v| v.span() == span),
+                Node::Use { args, .. } => args.iter().map(|a| &a.value).find(|v| v.span() == span),
+                _ => None,
+            };
+            found = value.or(found);
         });
         found
     }
@@ -314,14 +364,7 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
         if let Some((_name, candidate)) = found {
             // A similarly spelled global function cannot repair an action-valued
             // position. Replace only the old hint, retaining the refusal and span.
-            if let Some(at) = error.message.find("; did you mean `") {
-                error.message.truncate(at);
-            }
-            if let Some(candidate) = candidate {
-                error
-                    .message
-                    .push_str(&format!("; did you mean `{candidate}`?"));
-            }
+            suggest(&mut error, candidate.as_deref());
             return error;
         }
     }
@@ -335,17 +378,24 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
                 {
                     if attrs.iter().any(|a| {
                         contract_analyze::HANDLERS.contains(&a.name.as_str())
-                            && a.value.span() == error.span
-                            && expression_name(&a.value) == Some(refused.as_str())
+                            && action(a).span() == error.span
+                            && expression_name(action(a)) == Some(refused.as_str())
                     }) {
                         sites.push(*instance);
                     }
                 }
             });
             if !sites.is_empty() {
-                if let Some(at) = error.message.find("; did you mean `") {
-                    error.message.truncate(at);
+                // A bare handler can expand to a call with the binding's own span.
+                if let Some((_, candidate)) = file
+                    .components
+                    .iter()
+                    .find_map(|c| provided(file, c, error.span, context))
+                {
+                    supplied_hints.insert(error.span, candidate);
+                    return error;
                 }
+                suggest(&mut error, None);
             }
             let mut resolved = Vec::new();
             for instance in sites {
@@ -359,27 +409,21 @@ pub(crate) fn authored_action_hint(file: &File, mut error: CompileError) -> Comp
                     .iter()
                     .find(|c| c.name == expanded.instances[owner as usize].component)
                     .unwrap();
-                let context = HintContext {
-                    provider: true,
-                    ..context
-                };
                 let Some((_, Some(candidate))) = provided(file, c, span, context)
                     .or_else(|| view(file, c, &c.view, span, &mut Vec::new(), context))
                 else {
+                    // A standard function cannot repair a supplied action.
+                    supplied_hints.entry(span).or_default();
                     return error;
                 };
                 resolved.push((span, candidate));
             }
             if let Some((_, candidate)) = resolved.first() {
                 if resolved.iter().all(|(_, name)| name == candidate) {
-                    if let Some(at) = error.message.find("; did you mean `") {
-                        error.message.truncate(at);
-                    }
-                    error
-                        .message
-                        .push_str(&format!("; did you mean `{candidate}`?"));
+                    suggest(&mut error, Some(candidate));
                     let mut related = error.related.into_vec();
-                    for (span, _) in resolved {
+                    for (span, name) in resolved {
+                        supplied_hints.insert(span, Some(name));
                         if !related.iter().any(|r| r.span == span) {
                             related.push(RelatedLocation {
                                 span,

@@ -18,14 +18,17 @@ fn check_app_files(program: &str) -> std::process::Output {
 #[test]
 #[ignore = "compiles the AppKit image loader once for each seeded mutation"]
 fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
-    let mut program = exact_apple_tool::build::image_data_swift(false);
+    let mut program = exact_apple_tool::build::image_loader_swift(false, false);
     program.push_str(concat!(
         include_str!("../../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../../swift/ActualSize.swift"),
         include_str!("../../swift/IdentifiedView.swift"),
         include_str!("../../swift/Borders.swift"),
+        include_str!("../../../../modules/apple-runtime/ExactAppModules.swift"),
+        include_str!("../../swift/ImageOriginal.swift"),
         include_str!("../../swift/Images.swift"),
+        include_str!("../../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("AppImageFiles.swift"),
         "MainActor.assumeIsolated { try! MacImageLoader.checkAppFiles() }\n",
     ));
@@ -44,9 +47,33 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         ),
         (
             "shared pending read",
-            r#"appFile ? "app:/\(UUID())" : relPath"#,
-            "relPath",
+            r#"appFile ? CacheKey("app:/\(UUID())", pixels, fit, bundled: true) : kept"#,
+            "kept",
             "a replaced file stayed cached",
+        ),
+        (
+            "every view reads the file again",
+            "!appFile || img.file?.isCurrent == true",
+            "!appFile",
+            "an unchanged file was read again",
+        ),
+        (
+            "held pixels without a look at the file",
+            "cached.file?.isCurrent != false",
+            "true",
+            "a recycled row showed the file before this one",
+        ),
+        (
+            "whole seconds",
+            "a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec",
+            "a.tv_sec == b.tv_sec",
+            "a rewritten file stayed held",
+        ),
+        (
+            "a link to the held file",
+            "AT_SYMLINK_NOFOLLOW_ANY",
+            "0",
+            "held pixels were reached through a link",
         ),
         (
             "recycled app file",
@@ -77,6 +104,37 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
             "== mode_t(S_IFREG)\n",
             "== mode_t(S_IFREG), info.st_size <= 16 << 20\n",
             "a player has the size limit of an image",
+        ),
+        (
+            "any file at the same path",
+            "let now, file.same(now)\n",
+            "now != nil\n",
+            "export read a replacement file",
+        ),
+        (
+            "bytes kept for a moved file",
+            "      else { return nil }\n      return bytes\n",
+            "      else { return files.url(name) == nil ? Data() : nil }\n      return bytes\n",
+            "export read a moved file",
+        ),
+        (
+            "bytes that outlive their picture",
+            concat!(
+                "guard kind == 1, currentImage != nil, rasterTarget != nil else { return nil }\n",
+                "    return original.read(source)\n  }\n\n",
+                "  private func clearImage() {\n    original = MacImageOriginal()\n",
+            ),
+            concat!(
+                "guard currentImage != nil else { return nil }\n",
+                "    return original.read(source)\n  }\n\n  private func clearImage() {\n",
+            ),
+            "a symbol exported the last file",
+        ),
+        (
+            "no check after the read",
+            "fstat(file.fileDescriptor, &now) == 0 && read.same(now) ? read : nil",
+            "fstat(file.fileDescriptor, &now) == 0 ? read : nil",
+            "a file can change while it is read",
         ),
     ];
     std::thread::scope(|scope| {
@@ -183,4 +241,37 @@ component App:
             false,
         );
     }
+}
+
+#[test]
+#[ignore = "loads a complete image URL supplied through an AppKit input in a release window"]
+fn image_source_from_input() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Picture","id":"org.example.picture"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state url = ""
+  action edit(value: string):
+    url = value
+  view:
+    column:
+      input value=url input=edit aria-label="Image URL" testId="source"
+      column width=224 height=178 padding=16 gap=8 background-color="white" testId="card":
+        text "Preview" color="black" font-size=14
+        image (url) width=192 height=128 alt="Preview" testId="preview"
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-image-input"),
+        "Picture",
+        include_str!("ImageInput.swift"),
+        false,
+    );
 }

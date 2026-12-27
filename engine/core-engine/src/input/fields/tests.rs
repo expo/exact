@@ -55,6 +55,17 @@ impl Fields {
         self.engine.slot_by_name(name).unwrap().as_str().unwrap()
     }
 
+    #[cfg(exact_engine_development)]
+    fn type_text(&mut self, text: &str) {
+        let node = self.node("field");
+        let event = Event::Text {
+            node,
+            text: text.into(),
+        };
+        assert_eq!(self.engine.post(event), Verdict::Queued);
+        assert_eq!(self.engine.run(), Verdict::Accepted);
+    }
+
     pub fn present(&mut self) {
         while let Some(revision) = self.engine.take_revision().unwrap() {
             let h = revision.header;
@@ -90,6 +101,19 @@ impl Fields {
     #[cfg(exact_native)]
     pub fn edit(&mut self, id: &str, text: &str) -> Verdict {
         self.shown(id, |t| ShownInput::text(t.node, text.into(), false))
+    }
+
+    /// The text that a person leaves in a field with an `input` and a `change` handler.
+    #[cfg(exact_native)]
+    fn settle(&mut self, id: &str, text: &str, hidden: bool) -> Verdict {
+        self.shown(id, |target| {
+            ShownInput::from(Event::Native {
+                target,
+                kind: exact_scene::NativeEvent::ControlChange,
+                request: u64::from(hidden),
+                value: text.into(),
+            })
+        })
     }
 }
 
@@ -250,6 +274,61 @@ fn a_password_that_looks_like_punctuation_leaves_the_record_whole() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_settled_password_reaches_its_reader_and_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action save(value: string):
+    saved = value
+  view:
+    input type="password" value=draft input=edit change=save aria-label="Password" testId="field"
+"#,
+    );
+    assert_eq!(fields.edit("field", "sample secret"), Verdict::Accepted);
+    fields.present();
+    assert_eq!(
+        fields.settle("field", "sample secret", false),
+        Verdict::Accepted
+    );
+    assert_eq!(fields.state("saved"), "sample secret");
+    let record = format!("{:?}", fields.engine.turns(0));
+    assert!(!record.contains("secret"), "{record}");
+}
+
+/// A person can leave a password just before the app reveals the field.
+#[cfg(exact_native)]
+#[test]
+fn a_password_that_was_hidden_when_it_was_left_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state revealed = false
+  state saved = ""
+  action save(value: string):
+    saved = value
+  action reveal:
+    revealed = true
+  view:
+    column:
+      input type=(revealed ? "text" : "password") change=save aria-label="Password" testId="field"
+      button "Reveal" press=reveal testId="reveal"
+"#,
+    );
+    fields.press("reveal");
+    fields.present();
+    assert_eq!(
+        fields.settle("field", "sample secret", true),
+        Verdict::Accepted
+    );
+    assert_eq!(fields.state("saved"), "sample secret");
+    let record = format!("{:?}", fields.engine.turns(0));
+    assert!(!record.contains("secret"), "{record}");
+}
+
 /// The app shows the text on screen, so the record of it is ordinary too.
 #[cfg(exact_native)]
 #[test]
@@ -314,6 +393,7 @@ fn an_edit_for_a_field_that_became_read_only_is_dropped() {
         })
     });
     assert_eq!(marked, Verdict::Dropped);
+    assert_eq!(fields.settle("note", "late", false), Verdict::Dropped);
     let node = fields.node("note");
     let settled = exact_scene::Observation {
         session: 7,
@@ -335,7 +415,7 @@ fn an_edit_for_a_field_that_became_read_only_is_dropped() {
 }
 
 #[cfg(exact_native)]
-fn found<const SELECT: u32>(field: &str) -> usize {
+fn found<const SELECT: u32>(field: &str) -> bool {
     let source = format!(
         r#"component App:
   state draft = ""
@@ -348,7 +428,7 @@ fn found<const SELECT: u32>(field: &str) -> usize {
     );
     let plan = contract::compile(&source).unwrap();
     assert!(exact_core_plan::needs_property_words(&plan));
-    super::declared::<SELECT>(&plan).len()
+    super::declared::<SELECT>(&plan).is_some()
 }
 
 /// A release product selects the bits that its plan needs. One with a fixed
@@ -356,7 +436,7 @@ fn found<const SELECT: u32>(field: &str) -> usize {
 #[cfg(exact_native)]
 #[test]
 fn a_product_with_only_a_fixed_password_field_finds_it() {
-    assert_eq!(found::<PROPERTY_WORDS>(r#"input type="password""#), 1);
+    assert!(found::<PROPERTY_WORDS>(r#"input type="password""#));
 }
 
 #[cfg(exact_native)]
@@ -368,8 +448,295 @@ fn fields_that_can_never_hide_their_text_are_no_password_fields() {
         r#"textarea type="password""#,
         r#"input type=(draft == "password" ? "search" : "text")"#,
     ] {
-        assert_eq!(found::<CARRIED>(field), 0, "{field}");
+        assert!(!found::<CARRIED>(field), "{field}");
     }
     let toggled = r#"input type=(open ? "text" : "password")"#;
-    assert_eq!(found::<CARRIED>(toggled), 1);
+    assert!(found::<CARRIED>(toggled));
+}
+
+#[cfg(exact_engine_development)]
+#[test]
+fn screen_and_target_mask_the_same_password() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = "sample secret"
+  state revealed = false
+  action reveal:
+    revealed = true
+  view:
+    column:
+      input type=(revealed ? "text" : "password") value=draft aria-label="Password" testId="field"
+      button "Reveal" press=reveal testId="reveal"
+"#,
+    );
+    let check = |fields: &mut Fields, expected: &str| {
+        let node = fields.node("field");
+        let read = fields.engine.sync(Question::Text { node }).unwrap();
+        assert_eq!(read, Answered::Texts(vec![expected.into()]));
+        assert_eq!(fields.engine.screen().unwrap(), [expected, "Reveal"]);
+        let scene = fields.engine.walk().unwrap().unwrap();
+        assert_eq!(scene.sides.texts[&u64::from(node)].1, expected);
+    };
+    check(&mut fields, "•••");
+    fields.press("reveal");
+    fields.present();
+    check(&mut fields, "sample secret");
+}
+
+#[cfg(any(exact_native, exact_engine_development))]
+#[test]
+fn a_password_hidden_between_turns_stays_out_of_the_timer_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = "sample secret"
+  state revealed = true
+  state sent = ""
+  action changed(e: KeyboardGeometryEvent):
+    revealed = e.height > 0
+  action send:
+    sent = draft
+    draft = ""
+  task late mount:
+    after(10, send)
+  view:
+    main keyboardgeometrychange=changed:
+      input type=(revealed ? "text" : "password") value=draft aria-label="Password"
+"#,
+    );
+    let engine = &mut fields.engine;
+    for height in [200., 0.] {
+        let mut sample = engine.viewport_sample();
+        sample.keyboard_height = height;
+        engine.resize_placed(sample, height);
+        assert_eq!(engine.keyboard_settled(height), Verdict::Accepted);
+    }
+    engine.post(Event::Clock { by_ms: Some(10.) });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(fields.state("sent"), "sample secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let sent = turn.writes.iter().find(|w| w.slot == "sent").unwrap();
+    assert_eq!(sent.value, "\"•••\"", "{turn:?}");
+    assert!(!format!("{turn:?}").contains("secret"));
+    #[cfg(exact_engine_development)]
+    assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_password_trimmed_and_sent_in_one_turn_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = " sample secret "
+  state sent = ""
+  action tidy:
+    draft = draft.trim()
+  action send:
+    sent = draft
+    draft = ""
+  view:
+    column focusout=send:
+      input type="password" value=draft blur=tidy aria-label="Password" testId="field"
+"#,
+    );
+    let blurred = fields.shown("field", |target| {
+        ShownInput::from(Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::Blur,
+            request: 0,
+            value: String::new(),
+        })
+    });
+    assert_eq!(blurred, Verdict::Accepted);
+    assert_eq!(fields.state("sent"), "sample secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let sent = turn.writes.iter().find(|w| w.slot == "sent").unwrap();
+    assert_eq!(sent.value, "\"•••\"", "{turn:?}");
+    assert!(!format!("{turn:?}").contains("secret"));
+    #[cfg(exact_engine_development)]
+    assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
+}
+
+#[cfg(any(exact_native, exact_engine_development))]
+#[test]
+fn an_unmounted_email_or_text_field_keeps_its_value_readable() {
+    let fields = Fields::open(
+        r#"component App:
+  state draft = "plain text"
+  state mounted = false
+  view:
+    column:
+      if mounted:
+        input type=(draft.includes("@") ? "email" : "text") value=draft aria-label="Draft"
+"#,
+    );
+    let turn = fields.engine.latest_turn().unwrap();
+    let draft = turn.writes.iter().find(|w| w.slot == "draft").unwrap();
+    assert_eq!(draft.value, "\"plain text\"");
+    assert!(fields.engine.log.passwords.is_none());
+}
+
+#[cfg(exact_engine_development)]
+#[test]
+fn a_password_edit_preserves_other_writes_and_their_old_values() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = ""
+  state dirty = false
+  state error = "Try again"
+  state sent = ""
+  state message = ""
+  action edit(value: string):
+    if dirty:
+      sent = value
+      draft = ""
+    else:
+      draft = value
+    dirty = true
+    error = ""
+    message = "PIN=" + value
+  view:
+    input type="password" value=draft input=edit aria-label="Password" testId="field"
+"#,
+    );
+    fields.type_text("first secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let old = &fields.engine.detail(turn.index).unwrap().old;
+    let change = |i: usize| {
+        let w = &turn.writes[i];
+        (
+            w.slot.as_str(),
+            old[i].as_deref().unwrap(),
+            w.value.as_str(),
+        )
+    };
+    assert_eq!(change(0), ("draft", "\"\"", "\"•••\""));
+    assert_eq!(change(1), ("dirty", "false", "true"));
+    assert_eq!(change(2), ("error", "\"Try again\"", "\"\""));
+    assert_eq!(change(3), ("message", "\"\"", "\"•••\""));
+    fields.type_text("next secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let detail = fields.engine.detail(turn.index).unwrap();
+    assert_eq!(fields.state("sent"), "next secret");
+    let draft = turn.writes.iter().position(|w| w.slot == "draft").unwrap();
+    assert_eq!(detail.old[draft].as_deref(), Some("\"•••\""));
+    assert!(!format!("{turn:?} {detail:?}").contains("secret"));
+}
+
+#[cfg(exact_engine_development)]
+#[test]
+fn forgetting_the_edit_keeps_password_copies_hidden_until_replaced() {
+    let mut fields = Fields::open(
+        r#"type Form = { user: string, pin: string }
+
+component App:
+  state form = Form(user="reader", pin="")
+  state sent = ""
+  state hint = ""
+  action edit(value: string):
+    form = Form(user=form.user, pin="PIN=" + value)
+    sent = value.trim()
+    hint = "At least 8 characters"
+  action update(e: KeyboardGeometryEvent):
+    form = Form(user="updated", pin=form.pin)
+  action clear:
+    form = Form(user=form.user, pin="")
+    sent = ""
+  view:
+    main keyboardgeometrychange=update:
+      input type="password" input=edit aria-label="Password" testId="field"
+      button "Clear" press=clear testId="clear"
+"#,
+    );
+    fields.type_text("a");
+    let turn = fields.engine.latest_turn().unwrap();
+    let hint = turn.writes.iter().find(|w| w.slot == "hint").unwrap();
+    assert_eq!(hint.value, "\"At least 8 characters\"");
+    fields.type_text(" sample secret ");
+    assert_eq!(fields.state("sent"), "sample secret");
+    let engine = &mut fields.engine;
+    let turn = engine.latest_turn().unwrap();
+    assert!(!format!("{turn:?}").contains("secret"), "{turn:?}");
+    assert_eq!(turn.writes[0].value, "[\"reader\",\"•••\"]");
+    let mut sample = engine.viewport_sample();
+    sample.keyboard_height = 200.;
+    engine.resize_placed(sample, 200.);
+    assert_eq!(engine.keyboard_settled(200.), Verdict::Accepted);
+    engine.post(Event::Clock { by_ms: Some(1.) });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    engine.forget_turns(engine.next_turn_index());
+    assert_eq!(engine.turns(0).len(), 1);
+    engine.replace_design_plan(&engine.plan().encode()).unwrap();
+    fields.press("clear");
+    let turn = fields.engine.latest_turn().unwrap();
+    let old = &fields.engine.detail(turn.index).unwrap().old;
+    assert_eq!(old[0].as_deref(), Some("[\"updated\",\"•••\"]"));
+    assert_eq!(old[1].as_deref(), Some("\"•••\""));
+    assert_eq!(turn.writes[0].value, "[\"updated\",\"\"]");
+}
+
+/// A desktop window posts what it shows. Its dialog takes input while the page is inert.
+#[cfg(not(exact_native))]
+#[test]
+fn a_field_in_an_open_dialog_takes_input_while_its_page_is_inert() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state note = ""
+  action write(value: string):
+    note = value
+  action mark(word: string):
+    note = note + word
+  action open:
+    showModal("editor")
+  view:
+    column:
+      button "Open" press=open testId="open"
+      column inert=true:
+        input value=note change=write aria-label="Page" testId="page"
+        button "Behind" press=mark("behind") testId="behind"
+        dialog id="editor" testId="editor" close=mark(" closed"):
+          button "Add" press=mark(" added") testId="add"
+          input value=note change=write aria-label="Note" testId="note"
+          input value=note change=write inert=true aria-label="Off" testId="off"
+"#,
+    );
+    let write = |fields: &mut Fields, id: &str| {
+        fields.shown(id, |t| {
+            let action = exact_engine_api::FieldAction::Change(id.into());
+            let node = t.node;
+            Event::Field { node, action }.into()
+        })
+    };
+    assert_eq!(write(&mut fields, "note"), Verdict::Dropped);
+    fields.press("open");
+    fields.present();
+    assert_eq!(write(&mut fields, "page"), Verdict::Dropped);
+    assert_eq!(write(&mut fields, "off"), Verdict::Dropped);
+    assert_eq!(write(&mut fields, "note"), Verdict::Accepted);
+    fields.present();
+    let press =
+        |fields: &mut Fields, id: &str| fields.shown(id, |t| Event::Press { node: t.node }.into());
+    assert_eq!(press(&mut fields, "behind"), Verdict::Dropped);
+    assert_eq!(press(&mut fields, "add"), Verdict::Accepted);
+    fields.present();
+    assert_eq!(fields.state("note"), "note added");
+    #[cfg(feature = "form-controls")]
+    {
+        // The window takes the `showModal` call when it shows the dialog.
+        assert!(fields.engine.take_terminal_dialog_change());
+        let dismissed = fields.shown("editor", |t| {
+            let input = exact_engine_api::DialogInput {
+                release: None,
+                command: None,
+                name: "editor".into(),
+                dialog: t.node,
+                generation: t.generation,
+                top: Some("editor".into()),
+            };
+            let action = exact_engine_api::FieldAction::Dialog(Box::new(input));
+            let node = t.node;
+            Event::Field { node, action }.into()
+        });
+        assert_eq!(dismissed, Verdict::Accepted);
+        assert_eq!(fields.state("note"), "note added closed");
+    }
 }

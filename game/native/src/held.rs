@@ -13,6 +13,9 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod timings;
+pub use timings::{FrameTimes, Measurement, PassTimes};
+
 /// One script line. A held control describes the initial state. The remaining
 /// steps send device events or encoded game arguments, or draw at a phase.
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +221,8 @@ pub(crate) fn timed_input(lines: Vec<(u64, Line)>) -> Result<VecDeque<(u64, Even
 /// and its report; the world's hash.
 pub struct Drawn {
     pub frames: Vec<(u64, f32, u64)>,
+    /// One timing record per entry in frames when requested.
+    pub gpu_timings: Option<Vec<FrameTimes>>,
     pub picture: Option<Vec<u8>>,
     pub report: LookReport,
     /// Counts from the final draw when `--report` was requested.
@@ -363,7 +368,14 @@ pub fn run_on_with<E: crate::Executor, G: Game>(
     window: Option<(Box<dyn Display>, &Receiver<Event>)>,
     time: &mut dyn Time,
 ) -> Result<(World, Drawn), String> {
-    let offscreen = &mut |pixels| Ok(Box::new(E::offscreen(pixels)?) as Box<dyn Display>);
+    let offscreen = &mut |pixels| {
+        let gpu = if command.gpu_timings {
+            E::timed_offscreen(pixels)?
+        } else {
+            E::offscreen(pixels)?
+        };
+        Ok(Box::new(gpu) as Box<dyn Display>)
+    };
     run_on_by(options, command, window, time, offscreen)
 }
 
@@ -461,8 +473,29 @@ pub(crate) fn run_on_by<G: Game>(
             "script tick {at} has run; fix: start the script at tick {start}"
         ));
     }
-    let mut draw = |world: &mut World, phase: f32, read: bool, frames: &mut Vec<_>| {
+    struct History {
+        frames: Vec<(u64, f32, u64)>,
+        timings: Option<Vec<FrameTimes>>,
+    }
+    let mut history = History {
+        frames: vec![],
+        timings: command.gpu_timings.then(Vec::new),
+    };
+    if command.gpu_timings {
+        world.session.take_pass_names();
+        let supported = world
+            .display
+            .pass_times()
+            .is_some_and(|batch| batch.supported);
+        if !command.gpu_producers.is_empty() {
+            world
+                .session
+                .profile_producers(&command.gpu_producers, supported)?;
+        }
+    }
+    let mut draw = |world: &mut World, phase: f32, read: bool, history: &mut History| {
         let mut render_workload = None;
+        let mut slot_wait = command.wait_for_gpu_slot.then_some(Duration::ZERO);
         let (mut frame, tick) = (None, now(world));
         let (deadline, skips) = (
             time.now() + Duration::from_secs(10),
@@ -470,6 +503,9 @@ pub(crate) fn run_on_by<G: Game>(
         );
         while time.now() < deadline {
             if skips || world.display.ready()? {
+                if let Some(wait) = &mut slot_wait {
+                    *wait += world.display.wait_for_gpu_slot()?;
+                }
                 let shown = world.draw(phase, read, &mut |f| {
                     frame.get_or_insert(digest(f));
                     if read && command.report.is_some() {
@@ -479,7 +515,18 @@ pub(crate) fn run_on_by<G: Game>(
                 })?;
                 match shown {
                     Shown::Done(picture) => {
-                        frames.push((tick, phase, frame.unwrap_or_default()));
+                        if let Some(times) = &mut history.timings {
+                            FrameTimes::shown(
+                                times,
+                                world.session.take_pass_names(),
+                                world.session.take_producer_ranges(),
+                                world.display.pass_times(),
+                                slot_wait,
+                            );
+                        }
+                        history
+                            .frames
+                            .push((tick, phase, frame.unwrap_or_default()));
                         return Ok((picture, render_workload));
                     }
                     Shown::Again if events.is_some() => {}
@@ -502,12 +549,12 @@ pub(crate) fn run_on_by<G: Game>(
         }
         Err("the frame was not shown in a held run (one cause is a locked screen, which no public interface reports); fix: run it again in the console session, unlocked".to_string())
     };
-    let mut capture = |stop: u64, frames: &mut Vec<_>| -> Result<Drawn, String> {
+    let mut capture = |stop: u64, history: &mut History| -> Result<Drawn, String> {
         loop {
             while let Some((at, line)) = lines.next_if(|(at, _)| *at == now(&world)) {
                 match line {
                     Line::Draw(phase) => {
-                        draw(&mut world, phase, false, frames)?;
+                        draw(&mut world, phase, false, history)?;
                     }
                     Line::Held { line, .. } => return Err(misplaced(line, "follows another step")),
                     Line::Event(event) => world.apply(event).and_then(|()| world.follow())?,
@@ -547,10 +594,11 @@ pub(crate) fn run_on_by<G: Game>(
                 "script tick {at} is past the run's end at {end}; fix: raise --ticks to {ticks}"
             ));
         }
-        let (picture, render_workload) = draw(&mut world, 1.0, true, frames)?;
+        let (picture, render_workload) = draw(&mut world, 1.0, true, history)?;
         let (report, hash) = (world.session.report(VIEW, 1.0)?, world.session.hash()?);
         Ok(Drawn {
-            frames: std::mem::take(frames),
+            gpu_timings: history.timings.take(),
+            frames: std::mem::take(&mut history.frames),
             picture,
             report,
             render_workload,
@@ -558,14 +606,13 @@ pub(crate) fn run_on_by<G: Game>(
             sound: None,
         })
     };
-    let mut frames = vec![];
     #[cfg(debug_assertions)]
     for &tick in &command.capture_at {
         if tick == command.ticks {
             break;
         }
         // Each stop draws as a run's end does, after the script's events through its tick.
-        let drawn = capture(start + tick, &mut frames)?;
+        let drawn = capture(start + tick, &mut history)?;
         let suffix = |path: &Path| path.with_added_extension(tick.to_string());
         write_capture(
             &drawn,
@@ -574,11 +621,18 @@ pub(crate) fn run_on_by<G: Game>(
             seeded(Seed::ScreenshotFlipped),
         )?;
         println!("exact-inspect {} {:016x}", drawn.report.tick.0, drawn.hash);
-        frames = drawn.frames;
+        history.frames = drawn.frames;
+        history.timings = drawn.gpu_timings;
         // Keep the script's draws in every report. Each shot has its own final draw.
-        frames.pop();
+        history.frames.pop();
+        if let Some(times) = &mut history.timings {
+            times.pop();
+        }
     }
-    let mut drawn = capture(end, &mut frames)?;
+    let mut drawn = capture(end, &mut history)?;
+    if !command.gpu_producers.is_empty() {
+        world.session.profile_producers(&[], false)?;
+    }
     drawn.sound = world.finish();
     Ok((world, drawn))
 }
@@ -658,13 +712,9 @@ fn format_owner(owner: &Owner) -> String {
     match owner {
         Owner::Entity(e) => format!("entity:{}:{}", e.index, e.generation),
         Owner::Instance { scope, key } => {
-            if key.len() >= 4 {
-                let len = u32::from_le_bytes([key[0], key[1], key[2], key[3]]) as usize;
-                if len == key.len() - 4 {
-                    if let Ok(name) = std::str::from_utf8(&key[4..]) {
-                        return format!("instance:{}:{}:{name}", scope.0, scope.1);
-                    }
-                }
+            let mut reader = data::Reader::new(key);
+            if let (Ok(name), true) = (reader.str(), reader.is_empty()) {
+                return format!("instance:{}:{}:{name}", scope.0, scope.1);
             }
             let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
             format!("instance:{}:{}:0x{hex}", scope.0, scope.1)
@@ -684,23 +734,28 @@ pub fn json(drawn: &Drawn) -> String {
         *counts.entry([p[0], p[1], p[2], p[3]]).or_insert(0u64) += 1;
     }
     let join = |items: Vec<String>| items.join(",");
-    let frames = drawn.frames.iter().map(|(tick, phase, digest)| {
-        format!(
-            "{{\"tick\":{tick},\"phase\":{},\"digest\":\"{digest:016x}\"}}",
-            json_f32(*phase)
-        )
-    });
+    let frames = drawn
+        .frames
+        .iter()
+        .enumerate()
+        .map(|(i, (tick, phase, digest))| {
+            let timing = drawn
+                .gpu_timings
+                .as_ref()
+                .map_or_else(String::new, |times| times[i].json());
+            format!(
+                "{{\"tick\":{tick},\"phase\":{},\"digest\":\"{digest:016x}\"{timing}}}",
+                json_f32(*phase)
+            )
+        });
     let colour = |(rgba, n)| format!("{{\"rgba\":{rgba:?},\"drawn\":{n}}}");
     let colours = counts.iter().map(colour);
     let records = drawn.report.seen.iter().map(|s| {
-        let (rect, rgba, depth) = (s.placed.rect, s.placed.tint, s.placed.depth);
+        let [l, t, r, b] = s.placed.rect.map(json_f32);
+        let rgba = s.placed.tint;
         format!(
-            "{{\"rect\":[{},{},{},{}],\"rgba\":{rgba:?},\"depth\":{}}}",
-            json_f32(rect[0]),
-            json_f32(rect[1]),
-            json_f32(rect[2]),
-            json_f32(rect[3]),
-            json_f32(depth)
+            "{{\"rect\":[{l},{t},{r},{b}],\"rgba\":{rgba:?},\"depth\":{}}}",
+            json_f32(s.placed.depth)
         )
     });
     let (tick, hash, pixels) = (drawn.report.tick.0, drawn.hash, drawn.report.pixels);
@@ -716,24 +771,16 @@ pub fn json(drawn: &Drawn) -> String {
         let part = *entry;
         *entry += 1;
         let [l, t, r, b] = s.placed.rect;
-        let on_screen = l.is_finite()
-            && t.is_finite()
-            && r.is_finite()
-            && b.is_finite()
-            && r > l
-            && b > t
-            && r > 0.0
-            && b > 0.0
+        let on_screen = s.placed.rect.into_iter().all(f32::is_finite)
+            && r > l.max(0.0)
+            && b > t.max(0.0)
             && l < vw
             && t < vh;
+        let [l, t, r, b] = s.placed.rect.map(json_f32);
         format!(
-            "{{\"producer\":{},\"owner\":{},\"part\":{part},\"screen_bounds\":[{},{},{},{}],\"on_screen\":{on_screen}}}",
+            "{{\"producer\":{},\"owner\":{},\"part\":{part},\"screen_bounds\":[{l},{t},{r},{b}],\"on_screen\":{on_screen}}}",
             json_escape(s.producer),
             json_escape(&owner),
-            json_f32(l),
-            json_f32(t),
-            json_f32(r),
-            json_f32(b),
         )
     });
     let head = format!("\"tick\":{tick},\"hash\":\"{hash:016x}\",\"pixels\":{pixels:?}");
@@ -741,34 +788,25 @@ pub fn json(drawn: &Drawn) -> String {
     for r in &drawn.report.rejected {
         *counts.entry((r.producer, r.reason)).or_insert(0usize) += 1;
     }
-    let rejections = counts
-        .into_iter()
-        .map(|((producer, code), count)| {
-            format!(
-                r#"{{"producer":{},"code":{},"count":{count}}}"#,
-                json_escape(producer),
-                json_escape(code)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let capacities = drawn
-        .report
-        .capacities
-        .iter()
-        .map(|s| {
-            format!(
-                r#"{{"producer":{},"code":{},"used":{},"peak":{},"capacity":{},"refused":{}}}"#,
-                json_escape(s.producer),
-                json_escape(s.code),
-                s.used,
-                s.peak,
-                s.capacity,
-                s.refused
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
+    let rejections = counts.into_iter().map(|((producer, code), count)| {
+        format!(
+            r#"{{"producer":{},"code":{},"count":{count}}}"#,
+            json_escape(producer),
+            json_escape(code)
+        )
+    });
+    let capacities = drawn.report.capacities.iter().map(|s| {
+        format!(
+            r#"{{"producer":{},"code":{},"used":{},"peak":{},"capacity":{},"refused":{}}}"#,
+            json_escape(s.producer),
+            json_escape(s.code),
+            s.used,
+            s.peak,
+            s.capacity,
+            s.refused
+        )
+    });
+    let (rejections, capacities) = (join(rejections.collect()), join(capacities.collect()));
     let workload = drawn.render_workload.as_ref().map_or_else(String::new, |w| {
         format!(
             ",\"render_workload\":{{\"render_passes\":{},\"draws\":{},\"direct_indices\":{},\"direct_vertices\":{},\"indirect_draws\":{}}}",
@@ -812,10 +850,7 @@ pub fn frame_metrics(rgba: &[u8], width: u32, height: u32) -> FrameMetrics {
     );
     let mut hist = [0u64; 256];
     let mut sum = 0.0f64;
-    let mut left_sum = 0.0f64;
-    let mut right_sum = 0.0f64;
-    let mut left_n = 0u64;
-    let mut right_n = 0u64;
+    let mut halves = [0.0f64; 2];
     let mut clipped = 0u64;
     let half_w = (width as usize) / 2;
     for y in 0..height as usize {
@@ -829,15 +864,10 @@ pub fn frame_metrics(rgba: &[u8], width: u32, height: u32) -> FrameMetrics {
             let bin = (luma.round() as usize).min(255);
             hist[bin] += 1;
             sum += luma;
-            if x < half_w {
-                left_sum += luma;
-                left_n += 1;
-            } else {
-                right_sum += luma;
-                right_n += 1;
-            }
+            halves[usize::from(x >= half_w)] += luma;
         }
     }
+    let left_pixels = half_w * height as usize;
     let percentile = |pct: f64| -> f32 {
         let target = ((total as f64 * pct).ceil() as u64).max(1);
         let mut acc = 0u64;
@@ -856,16 +886,8 @@ pub fn frame_metrics(rgba: &[u8], width: u32, height: u32) -> FrameMetrics {
         p95: percentile(0.95),
         p99: percentile(0.99),
         clipped_pct: (clipped as f64 * 100.0 / total as f64) as f32,
-        left_mean_luma: if left_n > 0 {
-            (left_sum / left_n as f64) as f32
-        } else {
-            0.0
-        },
-        right_mean_luma: if right_n > 0 {
-            (right_sum / right_n as f64) as f32
-        } else {
-            0.0
-        },
+        left_mean_luma: (halves[0] / left_pixels.max(1) as f64) as f32,
+        right_mean_luma: (halves[1] / (total - left_pixels) as f64) as f32,
     }
 }
 

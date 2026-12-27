@@ -4,15 +4,10 @@ use exact_module_schema::closure::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[test]
-fn local_only_links_zero_push_entitlements_and_remote_tap_without_navigate_is_preserved() {
-    let s = schema();
-    s.validate().unwrap();
-
-    // Closure-scoped P9 check: local-only app gets zero aps-environment / NSE / push grants.
-    let plan = AppModulePlan {
+fn plan_for(name: &str, target: Target) -> AppModulePlan {
+    AppModulePlan {
         app_id: "app.example".into(),
-        target: Target::Ios,
+        target,
         profile: DistributionProfile::AppStore,
         embed_mode: EmbedMode::Standalone,
         selected_providers: BTreeMap::new(),
@@ -23,12 +18,41 @@ fn local_only_links_zero_push_entitlements_and_remote_tap_without_navigate_is_pr
             id: "main".into(),
             reached_symbols: vec![SymbolRef::Operation {
                 package_id: PACKAGE_ID.into(),
-                name: "scheduleLocal".into(),
+                name: name.into(),
             }],
             link_ahead_slices: vec![],
             opted_in_activation_roots: vec![],
         }],
-    };
+    }
+}
+
+#[test]
+fn push_closure_checks_the_web_key_only_on_web() {
+    let s = schema();
+    let mut plan = plan_for("subscribePush", Target::Ios);
+    solve_closure(&[&s], &plan).unwrap();
+    plan.target = Target::Web;
+    for key in ["", "bad"] {
+        plan.config_values.insert(
+            PACKAGE_ID.into(),
+            BTreeMap::from([(local::WEB_VAPID.into(), key.into())]),
+        );
+        let errors = solve_closure(&[&s], &plan).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.fix.contains(local::WEB_VAPID)),
+            "{errors:?}"
+        );
+    }
+    let app: Json = serde_json::from_str(include_str!("../tests/alerts/app.json")).unwrap();
+    plan.config_values = serde_json::from_value(app["config"].clone()).unwrap();
+    solve_closure(&[&s], &plan).unwrap();
+}
+
+#[test]
+fn local_only_links_zero_push_entitlements_and_remote_tap_without_navigate_is_preserved() {
+    let s = schema();
+    s.validate().unwrap();
+    let plan = plan_for("scheduleLocal", Target::Ios);
     let local_only = solve_closure(&[&s], &plan).unwrap();
     assert!(local_only
         .linked_slices
@@ -487,7 +511,7 @@ fn queued_calls_resume_once_cancel_cleanly_and_push_is_refused_in_real_host() {
         request_id: cancelled
     }));
 
-    // The push slice is deferred to 1.0 GA: the Real host refuses it loudly.
+    // The native host serves local notifications only.
     for op in ["subscribePush", "unsubscribePush"] {
         let refused = host.call_through_door(
             &mut door,
@@ -499,7 +523,7 @@ fn queued_calls_resume_once_cancel_cleanly_and_push_is_refused_in_real_host() {
         );
         assert!(
             matches!(&refused, Err(DoorError::Custom { code, message })
-                if code == "DeferredToGa" && message.contains("1.0 GA")),
+                if code == "UnsupportedOperation" && message.contains(op)),
             "{op}: {refused:?}"
         );
     }
@@ -1134,7 +1158,7 @@ fn android_destroy_cancels_every_posted_tag_and_fences_in_flight_alarms() {
 fn ios_router_join_leave_and_delegate_install_run_on_the_main_actor() {
     let swift = include_str!("../swift/ExactNotifications.swift");
     let attach = body_of(swift, "  @MainActor\n  static func attach(", "  ");
-    let detach = body_of(swift, "  @MainActor\n  func detach(_ proxy:", "  ");
+    let detach = body_of(swift, "  @MainActor\n  func detach(\n", "  ");
     assert!(attach.contains("center.delegate as? ExactNotificationsCenterRouter"));
     assert!(attach.contains("center.delegate = router"));
     assert!(detach.contains("center.delegate = prior"));

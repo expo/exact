@@ -6,6 +6,7 @@ use exact_plan::{ArmsId, BindingKind, Code, NodesId};
 use crate::active;
 use crate::expr::Scope;
 use crate::plan::Plan;
+use crate::routes::split::is_placeholder;
 
 type Checked<T> = Result<T, String>;
 
@@ -29,6 +30,10 @@ pub(crate) fn heading_tag(
             Ok(crate::lowering::Expr::Number(n)) => exact_plan::Value::Number(n),
             Ok(crate::lowering::Expr::Text(s)) => exact_plan::Value::str(&s),
             _ if b.id == PropId::AccessibilityRole as u16 => {
+                // A widget's live role stays an attribute, even when supplied by a row.
+                if crate::press_keys::widget(plan, node) {
+                    return Ok(None);
+                }
                 let mut scope = scope.clone();
                 scope.finite_items = true;
                 crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
@@ -53,7 +58,7 @@ pub(crate) fn heading_tag(
     crate::projection::heading_tag(&props)
 }
 
-// A container made solely of visit rows shares their collective inertness.
+// An empty detail follows its tab. A generated outlet already sets panel inertness.
 pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     fn visits(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<bool> {
         let mut found = false;
@@ -64,15 +69,14 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
             }
         }
         let (child_nodes, child_regions) = plan.children(parent, arm);
-        for &ni in child_nodes {
+        for &ni in child_nodes.iter().filter(|&&i| !is_placeholder(plan, i)) {
             let node = plan.node(NodesId(ni as u32));
             crate::plan::first_prop(plan, &node, PropId::NavigationKey)?;
             found = true;
         }
         for &ri in child_regions {
-            let region = &plan.regions[ri];
             let selected = plan.route_arm(ri as u32);
-            for (n, arm) in region.arms.iter().enumerate() {
+            for (n, arm) in plan.regions[ri].arms.iter().enumerate() {
                 if plan.baked_arm(arm) && selected.is_none_or(|selected| selected == n) {
                     found |= visits(plan, None, Some(arm))?;
                 }
@@ -82,6 +86,7 @@ pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     }
     let node = plan.node(id);
     node.handlers.is_empty()
+        && crate::plan::first_prop(plan, &node, PropId::Inert).is_none_or(|b| b.written)
         && crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_none()
         && visits(plan, Some(id), node.arm) == Some(true)
 }

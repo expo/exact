@@ -1,6 +1,7 @@
 //! A sweep visits root derives, declared resources, then the member rows that
 //! existed at its start. Each read is of a value settled in this turn.
 use super::*;
+use exact_core::SmallSort;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Row {
@@ -48,13 +49,9 @@ impl<
                 return None;
             }
             let derives = self.derive_cells.get_or_init(|| {
-                (0..)
-                    .map_while(roots)
-                    .enumerate()
-                    .filter_map(|(binding, root)| {
-                        root.derive.map(|(cell, index)| (cell, (index, binding)))
-                    })
-                    .collect()
+                exact_core::small_map((0..).map_while(roots).enumerate().filter_map(
+                    |(binding, root)| root.derive.map(|(cell, index)| (cell, (index, binding))),
+                ))
             });
             let &(index, binding) = derives.get(&cell)?;
             return Some((binding, Row::Derive(index)));
@@ -96,7 +93,7 @@ pub(super) fn order<
         .filter(|(_, edit)| appends(&edit.live))
         .map(|(i, _)| (data.resources[*i].binding, Row::Resource(*i)))
         .collect();
-    let candidates: BTreeMap<_, _> = edits.iter().map(|(i, e)| (*i, &e.live)).collect();
+    let candidates = exact_core::small_map(edits.iter().map(|(i, e)| (*i, &e.live)));
     let mut bindings = BTreeMap::new();
     while let Some((binding, row)) = needed.pop() {
         if bindings.insert(binding, row).is_none() {
@@ -137,5 +134,5 @@ pub(super) fn order<
         };
         settled.insert(binding, sweep);
     }
-    edits.sort_unstable_by_key(|(index, _)| (joins.get(index).copied().unwrap_or(0), *index));
+    edits.small_sort_by_key(|(index, _)| (joins.get(index).copied().unwrap_or(0), *index));
 }

@@ -27,6 +27,10 @@ private fun aligned(
     }
 }
 
+// Where a box is in its parent, with its CSS translation and its column in a split view.
+private fun SceneState.placedX(node: SceneNode) = node.x + transforms.dx(node) + (columnOf(node.id)?.colX ?: 0f)
+private fun SceneState.placedY(node: SceneNode) = node.y + transforms.dy(node)
+
 private data class ListStep(val owner: SceneNode, val left: Float, val top: Float)
 
 private class RowReveal(
@@ -43,10 +47,12 @@ private class RowReveal(
         val row = scene.nodes[id] ?: return emptyList()
         if (row.generation != generation || row.width <= 0f || row.height <= 0f) return emptyList()
         val margin = edges[id]
-        var x = row.x - (margin?.get(3) ?: 0f)
-        var y = row.y - (margin?.get(0) ?: 0f)
-        val width = (row.width + row.x - x + (margin?.get(1) ?: 0f)).coerceAtLeast(0f)
-        val height = (row.height + row.y - y + (margin?.get(2) ?: 0f)).coerceAtLeast(0f)
+        val before = margin?.get(3) ?: 0f
+        val above = margin?.get(0) ?: 0f
+        var x = scene.placedX(row) - before
+        var y = scene.placedY(row) - above
+        val width = (row.width + before + (margin?.get(1) ?: 0f)).coerceAtLeast(0f)
+        val height = (row.height + above + (margin?.get(2) ?: 0f)).coerceAtLeast(0f)
         val steps = ArrayList<ListStep>()
         val attached = scene.walkScrollChain(row, root) { node ->
             if (node !== row) {
@@ -75,8 +81,8 @@ private class RowReveal(
                     x -= if (settled) node.scrollX else left
                     y -= if (settled) node.scrollY else top
                 }
-                x += node.x
-                y += node.y
+                x += scene.placedX(node)
+                y += scene.placedY(node)
             }
         }
         return if (attached) steps else emptyList()
@@ -142,6 +148,7 @@ internal fun startListScroll(scroller: OverScroller, node: SceneNode, x: Float, 
         node.scrollX = node.scrollX.coerceIn(x - node.width / 4f, x + node.width / 4f)
         node.scrollY = node.scrollY.coerceIn(y - node.height / 4f, y + node.height / 4f)
     }
+    node.glideX = 0f
     val sx = (node.scrollX * density).roundToInt()
     val sy = (node.scrollY * density).roundToInt()
     scroller.startScroll(sx, sy, (x * density).roundToInt() - sx, (y * density).roundToInt() - sy)

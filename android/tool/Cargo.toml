@@ -6,18 +6,28 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
+exact-pkg-contacts = { path = "../../modules/packages/contacts" }
+exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
+exact-pkg-local-auth = { path = "../../modules/packages/local-auth" }
+exact-pkg-local-network = { path = "../../modules/packages/local-network" }
+exact-pkg-location = { path = "../../modules/packages/location" }
+exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-toolchain-api = { path = "../../toolchain/api" }
+exact-surface-build = { path = "../../toolchain/surfaces" }
 exact-core-link = { path = "../../engine/core-link" }
-exact-core-route = { path = "../../engine/core-route" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
+exact-native-cache = { path = "../../js/native-cache" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-loader = { path = "../../loader" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan = { path = "../../plan" }
+exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 flate2 = "1"
 libc = "0.2"
@@ -31,9 +41,10 @@ toml = "1"
 contract = { path = "../../contract/cli", default-features = false }
 
 [dev-dependencies]
+# An app with an app.ts compiles only with this feature.
+contract = { path = "../../contract/cli", features = ["ts-imports"] }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 ring = "0.17"
-exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 
 [target.'cfg(windows)'.dependencies]
 dunce = "1"

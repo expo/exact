@@ -5,6 +5,8 @@ use exact_core_plan::lists::program::{RowKey, Snapshot, Visit};
 pub(in crate::desktop) struct Port {
     pub extent: (i32, i32),
     pub hide_bars: bool,
+    /// The content starts at its right edge and continues to the left.
+    pub leftward: bool,
     pub joins_press: bool,
     pub quiet: Option<(f64, f64)>,
     pub rows: Option<(i32, i32)>,
@@ -97,9 +99,17 @@ pub(in crate::desktop) struct Jump {
 
 impl Action {
     pub(super) fn activates(&self) -> bool {
+        #[cfg(feature = "context-menus")]
+        if matches!(self, Action::Context(..)) {
+            return true;
+        }
         matches!(
             self,
-            Action::Press(_) | Action::Menu(..) | Action::Back(_) | Action::Jump(_)
+            Action::Press(_)
+                | Action::Click(..)
+                | Action::Menu(..)
+                | Action::Back(_)
+                | Action::Jump(_)
         )
     }
 }
@@ -116,19 +126,25 @@ pub(in crate::desktop) enum Action {
     Transfer(Box<drag::Event>),
     #[cfg(feature = "world-trial")]
     Canvas(world::Event),
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     Approve(Box<reader::Grant>, futures_channel::oneshot::Sender<bool>),
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     Measured(Box<reader::Measurement>),
-    #[cfg(feature = "guest-trial")]
+    #[cfg(feature = "reader")]
     Message(Box<reader::Message>),
+    #[cfg(feature = "surfaces")]
+    Drawn(Box<surface::Event>),
     #[cfg(feature = "commands")]
     Active(bool),
     #[cfg(feature = "commands")]
     Open(u64, String),
+    #[cfg(feature = "notifications")]
+    Reminder(String),
     Presented(u64),
     Appearance(appearance::System),
-    Image(String, u64, Option<api::Raster>),
+    /// Whether the window fills its display.
+    Screen(bool),
+    Image(String, u64, raster::Loaded),
     Wake,
     #[cfg(feature = "origin")]
     Retry(u64),
@@ -141,11 +157,21 @@ pub(in crate::desktop) enum Action {
     Scroll(Target, exact_engine_api::ScrollPosition),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
+    Click(Target, exact_engine_api::MouseRelease),
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
     Link(Target, origin::links::Request),
-    Menu(Target, Box<layers::Command>),
+    Menu(
+        Target,
+        Box<layers::Command>,
+        Option<exact_engine_api::MouseRelease>,
+    ),
     Dismiss(u64, u64, usize),
+    /// Ask for the context menu of a control, from this place in the window.
+    #[cfg(feature = "context-menus")]
+    Context(Target, [i32; 4]),
+    /// Show the hint of a button, or none.
+    Hint(Option<Target>),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]
@@ -155,7 +181,15 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Control(Target, exact_core_engine::forms::ControlEdit),
     #[cfg(feature = "commands")]
+    Contact(Target, Box<exact_engine_api::Contact>),
+    #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
+    /// Press a status item or a row of its menu: its node and generation.
+    #[cfg(feature = "tray")]
+    Status(u32, u32),
+    /// The window hid behind its status item, or came back for this many times.
+    #[cfg(feature = "tray")]
+    Kept(bool, u16),
     Submit(Target, u64),
     Hover(Target, bool),
     Height(Target, Box<height::Event>),
@@ -164,7 +198,9 @@ pub(in crate::desktop) enum Action {
     FieldKey(Target, String),
     #[cfg(feature = "origin")]
     Change(Target, String),
-    Editor(Target, u64, bool),
+    /// A field gains or loses the focus. The last value is the node and generation of the
+    /// element that had the focus before or gets it now.
+    Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
     End,
@@ -263,7 +299,7 @@ pub(super) fn intercept_press(
     if meta.has_press || !api::web_link(url) {
         return false;
     }
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     if _host.provider().documents().is_some() {
         return true;
     }

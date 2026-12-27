@@ -87,6 +87,16 @@ const LIBRARIES: &[Linked] = &[Linked {
     },
 }];
 
+#[cfg(test)]
+pub(super) fn opened(
+    library: PathBuf,
+    plan: &exact_plan::Plan,
+    module: Vec<u8>,
+    binding: api::documents::Binding,
+) -> Result<impl crate::Calls + use<>, String> {
+    open_linked(library, plan.clone(), module, binding, LIBRARIES)
+}
+
 fn open_linked(
     root: PathBuf,
     plan: exact_plan::Plan,
@@ -101,5 +111,5 @@ fn open_linked(
     binding.check(&plan, std::slice::from_ref(&entry.spec))?;
     let path = root.join(format!("{}-v{}", entry.spec.name, entry.spec.version));
     let call = (entry.mount)(path)?;
-    script::Worker::<true>::open(plan, module, Some((binding.sources, call)))
+    script::Worker::<true>::open(plan, module, Some((binding.sources, call)), ())
 }

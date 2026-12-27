@@ -4,6 +4,8 @@ use exact_schema::{NodeType, PropId, StyleId, SCHEMA_DIGEST};
 use serde_json::Value;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
+#[path = "src/optional.rs"]
+mod optional;
 #[path = "src/paint_field.rs"]
 mod paint_field;
 #[path = "../../plan/build/product.rs"]
@@ -12,10 +14,57 @@ mod product;
 fn properties() -> impl Iterator<Item = PropId> {
     let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
+    let invokers = opens_invokers() || env::var_os("CARGO_CFG_EXACT_INVOKERS").is_some();
     PropId::ALL
         .into_iter()
         .filter(move |&id| interest || id != PropId::Interestfor)
+        .filter(move |&id| {
+            invokers
+                || !matches!(
+                    id,
+                    PropId::AccessibilityActions | PropId::AccessibilityDetails
+                )
+        })
 }
+
+/// Builds that are not made for one plan always resolve the buttons an element names.
+fn opens_invokers() -> bool {
+    env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
+}
+
+// Shared development engines accept catalogs. Fixed products and mobile
+// session archives select the reader with the app's locale slot.
+fn localized() -> bool {
+    env::var_os("CARGO_CFG_EXACT_LOCALIZED").is_some()
+        || (env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_none() && opens_any_plan())
+}
+
+fn opens_any_plan() -> bool {
+    optional::opens_any_plan(
+        env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_some(),
+        &env::var("CARGO_CFG_TARGET_OS").unwrap(),
+    )
+}
+
+// A tool checks and links plans for every host. A device archive reads radial and
+// layered backgrounds only when its app paints one (LLP 1066).
+fn gradient_layers() -> bool {
+    let set = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
+    let device = matches!(
+        env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("ios" | "android")
+    ) || env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+        || (set("HOST_APPKIT") && set("CORE_PRODUCT"));
+    set("BACKGROUND_LAYERS") || !device
+}
+
+/// The styles that a run's face carries beside `tabular-nums`.
+const FACE_OPTIONS: [StyleId; 3] = [
+    StyleId::FontVariantCaps,
+    StyleId::SymbolVariant,
+    StyleId::AllowsTightening,
+];
 
 macro_rules! admission {
     (
@@ -25,6 +74,7 @@ macro_rules! admission {
         scene_readers { $(($scene_bit:literal, [$($scene_reader:ident),*]),)* }
         native_tables { $($shown:ident,)* }
         scene_nodes { $($node:ident => $kind:ident,)* }
+        inline_sides { $($side:ident => $edge:ident,)* }
         constructs { $(($key:literal, $lower:expr),)* }
         unread { $($unread:ident,)* }
         plain_text_none { $($none:ident $(=> uikit($uikit_node:ident))?,)* }
@@ -37,7 +87,18 @@ macro_rules! admission {
         appkit_selection { $($selection:literal,)* }
         field_events { $($field:literal,)* }
     ) => {
-        fn admission(image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
+        fn styles() -> Vec<StyleId> {
+            let [inline, grid_rows, order, text_fit, face_options] = product::style_readers();
+            StyleId::ALL.into_iter()
+                .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
+                .filter(|id| order || *id != StyleId::Order)
+                .filter(|id| text_fit || *id != StyleId::Fit)
+                .filter(|id| face_options || !FACE_OPTIONS.contains(id))
+                .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
+                .collect()
+        }
+
+        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool, results: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -72,35 +133,66 @@ macro_rules! admission {
                 };
                 emit(&format!("prop.{}", prop.name()), rule);
             }
-            let vectors = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-                || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
+            let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
+            let gradients = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_GRADIENTS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
                 paint_field::field::<false>
             };
-            for id in StyleId::ALL {
+            let appkit = env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some();
+            let modes = product::marked("exact_theme_modes", product::code_links::THEME_MODES);
+            for &id in styles {
                 let name = id.name();
+                // Mounting reads this table without a host, so only an AppKit build parses it.
+                if matches!(id, StyleId::Cursor | StyleId::FontSmoothing) && !appkit {
+                    emit(&format!("style.{name}"), "Metadata");
+                    continue;
+                }
                 let text = match id {
+                    $(StyleId::$side => Some(stringify!($edge)),)*
                     StyleId::LineHeight => Some("LINE_HEIGHT"),
                     StyleId::FontStyle => Some("FONT_STYLE"),
                     StyleId::FontVariantNumeric => Some("FONT_VARIANT_NUMERIC"),
                     StyleId::FontFamily => Some("FONT_FAMILY"),
+                    StyleId::Mode if modes => Some("MODE"),
                     _ => None,
                 };
                 if let Some(prop) = text {
                     emit(&format!("style.{name}"), &format!("Style(P::{prop})"));
-                } else if field(name).is_some() {
+                } else if field(name).is_some_and(|f| host_tool || native || !f.is_timeline()) {
                     emit(&format!("style.{name}"), &format!("Paint({})", id as u16));
                 }
             }
             let geometry = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
-            $(if (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+            let localized = localized();
+            let grid_rows = styles.contains(&StyleId::GridTemplateRows);
+            let order = styles.contains(&StyleId::Order);
+            let text_fit = styles.contains(&StyleId::Fit);
+            let face_options = styles.contains(&StyleId::FontVariantCaps);
+            $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
+                && (results || $key != "table.route_results")
+                && (dates || $key != "table.date_styles")
+                && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+                && (grid_rows || $key != "style.grid_template_rows")
+                && (order || $key != "style.order")
+                && (text_fit || $key != "style.fit")
+                && (face_options || !matches!($key, "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"))
                 && (image_nodes || $key != "node.Image")
-                && (vectors || $key != "style.transform") {
+                && (vectors || $key != "style.transform")
+                && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.clip_path" | "style.svg_mask"))
+                && (gradients || !matches!($key, "node.SvgLinearGradient" | "node.SvgRadialGradient" | "node.SvgStop" | "style.stop_color" | "style.stop_opacity"))
+                && (clips || gradients || $key != "node.SvgDefs") {
                 emit($key, stringify!($lower));
             })*
+            if modes {
+                for key in ["command.setMode", "table.axes", "table.theme_slices"] {
+                    emit(key, "Metadata");
+                }
+            }
             if native { $(emit($native, "Metadata");)* }
             if metadata || !native {
                 $(emit(&format!("node.{}", NodeType::$node.name()), concat!("Node(LayoutKind::", stringify!($kind), ")"));)*
@@ -109,15 +201,22 @@ macro_rules! admission {
             out.push_str("];\n");
             let props: Vec<_> = properties().map(|v| (v as u16, v.name())).collect();
             binding_index(&mut out, &keys, "prop", &props);
-            binding_index(&mut out, &keys, "style", &StyleId::ALL.map(|v| (v as u16, v.name())));
+            let rows: Vec<_> = styles.iter().map(|&v| (v as u16, v.name())).collect();
+            binding_index(&mut out, &keys, "style", &rows);
             binding_index(&mut out, &keys, "node", &NodeType::ALL.map(|v| (v as u16, v.name())));
             writeln!(out, "pub(crate) const VISIBILITY_ID: u16 = {};\npub(crate) const VISIBILITY_KEY: &str = \"style.{}\";",
                 HIDDEN_TEXT_STYLE as u16, HIDDEN_TEXT_STYLE.name()).unwrap();
             out.push_str("#[cfg(exact_native)] pub(crate) fn native_reader(prop: u16) -> u8 { match prop {\n");
             let field_length = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_FIELD_LENGTH").is_some();
+            let writing = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                || env::var_os("CARGO_CFG_EXACT_WRITING_SUGGESTIONS").is_some();
             let readers = |out: &mut String| {
-                $($(if field_length || PropId::$reader != PropId::Maxlength {
+                $($(if match PropId::$reader {
+                    PropId::Maxlength => field_length,
+                    PropId::WritingSuggestions => writing,
+                    _ => true,
+                } {
                     writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();
                 })*)*
             };
@@ -172,27 +271,71 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
     let missing = keys.len();
     let len = rows.iter().map(|r| usize::from(r.0) + 1).max().unwrap_or(0);
     let mut index = vec![missing; len];
+    let mut unlinked = String::new();
     for &(id, name) in rows {
         let key = format!("{kind}.{name}");
-        index[id as usize] = keys.iter().position(|k| k == &key).unwrap_or(missing);
+        if let Some(rule) = keys.iter().position(|k| k == &key) {
+            index[id as usize] = rule;
+        } else if kind == "style" {
+            index[id as usize] = missing + unlinked.len();
+            unlinked.push_str(name);
+            unlinked.push('\0');
+        }
+    }
+    if kind == "style" {
+        writeln!(out, "const UNLINKED_STYLES: &str = {unlinked:?};").unwrap();
     }
     let table = kind.to_uppercase();
     writeln!(out, "const {table}_RULES: &[u16] = &{index:?};").unwrap();
 }
 
+/// Only a release that takes any expression compares an update's kinds with its own. The
+/// build of its core or of a tool reads the list, and every other product stays as it is.
+fn update_kinds() {
+    println!("cargo:rustc-check-cfg=cfg(exact_update_kinds)");
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    let linked = match env::var_os("EXACT_CORE_LINKS").map(PathBuf::from) {
+        Some(links) => {
+            println!("cargo:rerun-if-changed={}", links.display());
+            fs::read_to_string(links)
+                .expect("read the generated core links")
+                .contains(product::code_links::KINDS)
+        }
+        None => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none(),
+    };
+    if linked {
+        println!("cargo:rustc-cfg=exact_update_kinds");
+    }
+}
+
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
+    println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
+    println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
+    product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
+    product::marked("exact_first_day", product::code_links::FIRST_DAY);
+    update_kinds();
+    product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
-    if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() {
+    println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");
+    if localized() {
         println!("cargo:rustc-cfg=exact_localized");
+        product::marked("exact_locale_choice", product::code_links::LOCALE_CHOICE);
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
+    println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_text_popover)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
-    if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-        || env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
-    {
+    if opens_invokers() {
         println!("cargo:rustc-cfg=exact_invokers");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
@@ -221,17 +364,44 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_delivery_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
+    println!("cargo:rustc-check-cfg=cfg(exact_paste)");
+    println!("cargo:rustc-check-cfg=cfg(exact_writing_suggestions)");
+    println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
+    println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
+    println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
+    println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
+    println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
+    println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_activities)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
+    println!("cargo:rustc-check-cfg=cfg(gradient_layers)");
+    if gradient_layers() {
+        println!("cargo:rustc-cfg=gradient_layers");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_gradients)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
     println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tile_reorder)");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
+    if opens_any_plan() {
+        println!("cargo:rustc-cfg=exact_list_selection");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
@@ -242,9 +412,19 @@ fn main() {
     let vectors = env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
     let image_nodes =
         images && (!vectors || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
+    let styles = styles();
+    let selected = product::selected("../../plan");
     fs::write(
         output.join("admission.rs"),
-        admission(image_nodes, native, field_events, metadata),
+        admission(
+            &styles,
+            image_nodes,
+            native,
+            field_events,
+            metadata,
+            selected.dates,
+            selected.route_results,
+        ),
     )
     .unwrap();
     writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
@@ -303,15 +483,34 @@ fn main() {
         "PROPS",
         properties().map(|v| (v as u16, v.name())),
     );
+    // Tests compare the product's admission keys with every schema row.
+    out.push_str("#[cfg(test)]\n");
     names(
         &mut out,
         "STYLES",
-        StyleId::ALL.map(|v| (v as u16, v.name())),
+        styles.into_iter().map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults) = product::selected("../../plan");
-    if !field_defaults {
+    if !selected.zones {
+        tables.retain(|t| t["name"] != "time_zones");
+    }
+    if !selected.dates {
+        tables.retain(|t| t["name"] != "date_styles");
+    }
+    if !selected.dials {
+        tables.retain(|t| t["name"] != "dials");
+    }
+    if !selected.functions {
+        tables.retain(|t| t["function_extension"] != true);
+    }
+    if !selected.field_defaults {
         tables.retain(|t| t["default_extension"] != true);
+    }
+    if !selected.live {
+        tables.retain(|t| t["live_extension"] != true);
+    }
+    if !selected.timeouts {
+        tables.retain(|t| t["timeout_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);

@@ -51,7 +51,7 @@ fn next_deadline(previous: Option<Duration>, now: Duration, period: Duration) ->
 }
 
 /// How long the end of a timing run waits to hear of its last frames.
-const SETTLES: Duration = Duration::from_millis(100);
+pub(crate) const SETTLES: Duration = Duration::from_millis(100);
 
 /// The one view a native host draws.
 pub const VIEW: ViewId = ViewId(0);
@@ -256,6 +256,15 @@ pub trait Display {
     /// late replies. Return `None` for a display without presentation feedback.
     fn presents(&mut self, _ended: bool) -> Option<Presents<'_>> {
         None
+    }
+    /// Start collecting on the first call. Drain all submissions' pass times
+    /// on each call without waiting for outstanding queries.
+    fn pass_times(&mut self) -> Option<held::PassTimes<'_>> {
+        None
+    }
+    /// Time spent polling a full timestamp pool before a held draw.
+    fn wait_for_gpu_slot(&mut self) -> Result<Duration, String> {
+        Ok(Duration::ZERO)
     }
     /// The adapter and the surface, for a report.
     fn describe(&self) -> String;

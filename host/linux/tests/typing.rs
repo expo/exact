@@ -211,6 +211,29 @@ fn tab_scrolls_the_focus_into_view() {
 }
 
 #[test]
+fn seeded_a_stop_taller_than_the_page_shows_its_start() {
+    let mut host = boot(
+        r#"component App
+  view
+    scroll height=100
+      button "First" height=30
+      button "Tall" height=300
+      button "Last" height=30
+"#,
+    );
+    let mut offsets = Vec::new();
+    for back in [false, false, false, true] {
+        if back {
+            chord(&mut host, SHIFT, TAB);
+        } else {
+            tab(&mut host);
+        }
+        offsets.push(host.presented().unwrap().scrollers[0].offset);
+    }
+    assert_eq!(offsets, [0., 30., 260., 30.]);
+}
+
+#[test]
 fn keys_type_into_the_focused_field_and_backspace_takes_the_last() {
     let mut host = boot(FORM);
     assert_eq!(tab(&mut host), "name");
@@ -276,7 +299,7 @@ fn a_field_keeps_its_typing_from_a_plain_chord_and_not_from_a_control_chord() {
 
 #[test]
 fn a_chord_is_its_modifiers_exactly_and_a_held_one_presses_once() {
-    let mut host = boot(FORM);
+    let mut host = boot(&FORM.replace("Control+S", "Mod+S"));
     host.key_down(CONTROL, false).unwrap();
     host.key_down(SHIFT, false).unwrap();
     strike(&mut host, S);
@@ -490,4 +513,95 @@ fn a_long_field_matches_the_full_line_clipped_at_the_caret() {
             "{name} differs from the clipped line"
         );
     }
+}
+
+#[test]
+fn editing_a_shortcut_list_keeps_chords_separated_by_whitespace() {
+    let source = FORM.replace("aria-keyshortcuts=\"Control+S\"", "aria-keyshortcuts=name");
+    let mut host = boot(&source);
+    host.enter(host.find("name").unwrap(), "Mod+H\u{a0}Mod+S\u{b}/".into())
+        .unwrap();
+    host.frame().unwrap();
+    chord(&mut host, CONTROL, S);
+    assert_eq!(text(&host, "log"), "save;");
+}
+
+#[test]
+fn computed_shortcuts_ignore_bad_chords_and_keep_the_rest_of_the_list() {
+    let source = FORM
+        .replace(
+            "state log",
+            "state keys = \"FooMod+K  Shift+Ctrl+Mod+K Mod+Control+H Mod+ Shift+Mod  + Mod++ Mod+Plus Shift+Mod+Control Shift+Mod+Mod+K Mod+S /\"\n  state log",
+        )
+        .replace("aria-keyshortcuts=\"Control+S\"", "aria-keyshortcuts=keys");
+    let mut host = boot(&source);
+    let save = host
+        .companion()
+        .nodes
+        .values()
+        .find(|m| m.test_id.as_deref() == Some("save"))
+        .unwrap();
+    assert_eq!(
+        save.aria_keyshortcuts.as_deref(),
+        Some("+ Control++ Control+Plus Shift+Control+Control Shift+Control+Control+K Control+S /")
+    );
+    chord(&mut host, CONTROL, H);
+    assert_eq!(text(&host, "log"), "");
+    chord(&mut host, CONTROL, S);
+    assert_eq!(text(&host, "log"), "save;");
+}
+
+#[test]
+fn typing_stops_at_a_fields_maxlength() {
+    let page = r#"component App
+  state name = ""
+  state inputs = 0
+  action rename(v: string)
+    name = v
+    inputs = inputs + 1
+  view
+    column gap=4 padding=8
+      input value=name input=rename maxlength=3 aria-label="Name" testId="name"
+      input maxlength=3 aria-label="Free" testId="free"
+      input type="number" maxlength=1 aria-label="Count" testId="count"
+      text name testId="shown"
+      text `${inputs}` testId="inputs"
+"#;
+    let mut host = boot(page);
+    focus(&mut host, "name");
+    for code in [H, I, D, S, Z] {
+        strike(&mut host, code);
+    }
+    assert_eq!(text(&host, "shown"), "hid");
+    assert_eq!(
+        text(&host, "inputs"),
+        "3",
+        "a key that does not fit sends no input"
+    );
+    strike(&mut host, BACKSPACE);
+    strike(&mut host, Z);
+    assert_eq!(
+        text(&host, "shown"),
+        "hiz",
+        "a deleted character makes room again"
+    );
+    focus(&mut host, "free");
+    for code in [H, I, D, S] {
+        strike(&mut host, code);
+    }
+    let free = host.find("free").unwrap();
+    assert_eq!(
+        host.field_text(free),
+        "hid",
+        "a field no handler reads keeps the limit too"
+    );
+    focus(&mut host, "count");
+    strike(&mut host, ONE);
+    strike(&mut host, ONE);
+    let count = host.find("count").unwrap();
+    assert_eq!(
+        host.field_text(count),
+        "11",
+        "HTML gives a number field no maxlength"
+    );
 }

@@ -7,7 +7,7 @@ use contract_syntax::ast::vnext::{MatchPattern, OutcomeSubject};
 use contract_syntax::{Attr, Expr, Node, Span, ViewMatchArm};
 use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
-use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Value};
+use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Stdlib, TypeKind, Value};
 
 /// Inherited/contextual properties applied to immediate child containers by `with style(...)`.
 const CONTAINER_INHERITED: &[&str] = &["color-scheme", "direction"];
@@ -226,16 +226,16 @@ pub(crate) fn emit_pattern_cond(
                 let slot_id = l.mutation_slots[*index];
                 match variant.as_str() {
                     "Pending" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                     }
                     "Failed" => {
-                        asm.failed_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                     }
                     "Ok" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_mutation(mut_id);
+                            l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                             asm.simple(Opcode::Not);
                             emit_and_then(asm, |asm| {
                                 emit_slot_is_some(asm, slot_id);
@@ -244,10 +244,10 @@ pub(crate) fn emit_pattern_cond(
                         })?;
                     }
                     "Idle" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_mutation(mut_id);
+                            l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                             asm.simple(Opcode::Not);
                             emit_and_then(asm, |asm| {
                                 emit_slot_is_some(asm, slot_id);
@@ -445,7 +445,7 @@ pub(crate) fn emit_arm_binding_value(
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::MutationFailure(idx) => {
-            asm.failure_mutation(l.mutations[*idx]);
+            l.mutation_read(asm, l.mutations[*idx], Opcode::FailureMutation);
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::EnumField(field_idx) => {
@@ -466,19 +466,23 @@ impl Lowerer<'_> {
         owner: Option<ArmsId>,
         span: Span,
     ) -> Result<(u32, DerivesId), LowerError> {
+        let (index, row) = self.push_view_derive(name, ty, body, span)?;
+        self.b.set_derive_unsettled(row, owner);
+        Ok((index, row))
+    }
+
+    pub(crate) fn push_view_derive(
+        &mut self,
+        name: String,
+        ty: &Ty,
+        body: Code,
+        span: Span,
+    ) -> Result<(u32, DerivesId), LowerError> {
         let type_id = self.ty_id(ty)?;
         let row = self.b.derive(&name, type_id, body);
-        self.b.set_derive_unsettled(row, owner);
         let idx = self.derives.len() as u32;
         self.derives.push(row);
-        if let Some(sites) = &mut self.sites {
-            sites.derives.push(crate::sites::Declared {
-                name,
-                span,
-                instance: self.sharing.instance,
-                component: None,
-            });
-        }
+        self.derive_site(name, span, self.sharing.instance);
         Ok((idx, row))
     }
 
@@ -719,7 +723,8 @@ impl Lowerer<'_> {
             &inner,
             locals,
             parent_tag,
-        )
+        );
+        Ok(())
     }
 
     /// Lower view-local `Node::Let`, threading sibling `next_order` without introducing any wrapper node
@@ -740,9 +745,8 @@ impl Lowerer<'_> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        let uses = count_ident_reads_in_nodes(body, name);
         let mut inner = scope.clone();
-        if uses == 0 {
+        if !nodes_read_name(body, name) {
             // Still compile once to preserve any lowering-time expression validation,
             // without adding a dead derive row to the plan (`P9`).
             let _ = self.typed_code(value, scope, locals)?;
@@ -752,7 +756,8 @@ impl Lowerer<'_> {
                 self.push_unsettled_derive(format!("__let_{name}"), &ty, code, arm, span)?;
             inner.push(vec![(name.to_owned(), Ref::Derive(d_idx), ty)]);
         }
-        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag)
+        self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag);
+        Ok(())
     }
 
     /// Lower `Node::WithStyle`, pushing inherited defaults onto `self.inherited_styles` and threading
@@ -771,9 +776,9 @@ impl Lowerer<'_> {
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
         self.inherited_styles.push(attrs.to_vec());
-        let res = self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
+        self.nodes_ordered(body, parent, arm, next_order, scope, locals, parent_tag);
         self.inherited_styles.pop();
-        res
+        Ok(())
     }
 
     /// Collect applicable defaults from active `with style(...)` frames for `tag` under `parent_tag`,
@@ -821,28 +826,50 @@ impl Lowerer<'_> {
     }
 }
 
-/// Count unshadowed reads of `name` inside `nodes` (for dead-`let` elision).
-fn count_ident_reads_in_nodes(nodes: &[Node], name: &str) -> usize {
-    let mut total = 0usize;
-    for node in nodes {
-        for e in node.exprs() {
-            total += count_ident_reads_in_expr(e, name);
-        }
-        for (children, binds) in node.scoped_child_lists() {
-            if !binds.contains(name) {
-                total += count_ident_reads_in_nodes(children, name);
-            }
-        }
-    }
-    total
+/// Does the body read the binding outside a scope that shadows it?
+fn nodes_read_name(nodes: &[Node], name: &str) -> bool {
+    nodes.iter().any(|node| {
+        node.exprs().any(|e| expr_reads_name(e, name))
+            || node
+                .scoped_child_lists()
+                .any(|(children, binds)| !binds.contains(name) && nodes_read_name(children, name))
+    })
 }
 
-fn count_ident_reads_in_expr(e: &Expr, name: &str) -> usize {
-    let mut count = usize::from(matches!(e, Expr::Ident(n, _) if n == name));
-    for (child, binds) in e.scoped_operands() {
-        if !binds.contains(name) {
-            count += count_ident_reads_in_expr(child, name);
+fn expr_reads_name(e: &Expr, name: &str) -> bool {
+    matches!(e, Expr::Ident(n, _) if n == name)
+        || e.scoped_operands()
+            .any(|(child, binds)| !binds.contains(name) && expr_reads_name(child, name))
+}
+
+impl Lowerer<'_> {
+    pub(crate) fn mutation_read<'a>(
+        &mut self,
+        asm: &'a mut Asm,
+        id: exact_plan::MutationsId,
+        op: Opcode,
+    ) -> &'a mut Asm {
+        match (op, self.b.plan().mutation_status(id.0 as usize)) {
+            (Opcode::PendingMutation, Some([slot, _])) => {
+                asm.load_slot(slot);
+                let slot = self.b.plan().slot(slot);
+                if self.b.plan().type_(slot.ty).kind == TypeKind::List {
+                    asm.call(Stdlib::Length).number(0.).simple(Opcode::Ne);
+                }
+                asm
+            }
+            (Opcode::FailureMutation, Some([_, slot])) => {
+                self.b.read_failure_payload(id, slot);
+                asm.load_slot(slot)
+            }
+            (Opcode::FailedMutation, Some([_, slot])) => {
+                emit_slot_is_some(asm, slot);
+                asm
+            }
+            (Opcode::PendingMutation, None) => asm.pending_mutation(id),
+            (Opcode::FailureMutation, None) => asm.failure_mutation(id),
+            (Opcode::FailedMutation, None) => asm.failed_mutation(id),
+            _ => unreachable!(),
         }
     }
-    count
 }

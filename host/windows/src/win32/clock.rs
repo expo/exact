@@ -16,7 +16,7 @@ fn ticks(time: FILETIME) -> i64 {
 }
 
 /// The date, zone and languages that Windows is set to.
-pub fn place() -> Result<Place, String> {
+pub fn place<const LOCALIZED: bool>() -> Result<Place, String> {
     let (mut now, mut local) = (FILETIME::default(), FILETIME::default());
     let (mut utc, mut wall) = (SYSTEMTIME::default(), SYSTEMTIME::default());
     // Both of these lose the same part of a millisecond.
@@ -36,11 +36,27 @@ pub fn place() -> Result<Place, String> {
     let calendar = Calendar::new().map_err(failed)?;
     let languages = GlobalizationPreferences::Languages().map_err(failed)?;
     let format = calendar.ResolvedLanguage().map_err(failed)?;
+    let mut format_locale = format.to_string();
+    if exact_core_plan::FIRST_DAY {
+        // Sunday is 0 in Windows and 7 for the runner.
+        let day = match GlobalizationPreferences::WeekStartsOn().map_err(failed)?.0 {
+            0 => 7,
+            day => day as u8,
+        };
+        format_locale = exact_plan::strings::with_first_day(&format_locale, day);
+    }
+    let mut preferred_languages = Vec::new();
+    if LOCALIZED {
+        for i in 0..languages.Size().map_err(failed)? {
+            preferred_languages.push(languages.GetAt(i).map_err(failed)?.to_string());
+        }
+    }
     Ok(Place {
+        preferred_languages,
         epoch: (ticks(now) - UNIX) as f64 / 10_000.,
         offset: (ticks(local) - ticks(whole)) as f64 / 600_000_000.,
         zone: calendar.GetTimeZone().map_err(failed)?.to_string(),
         locale: languages.GetAt(0).map_err(failed)?.to_string(),
-        format_locale: format.to_string(),
+        format_locale,
     })
 }

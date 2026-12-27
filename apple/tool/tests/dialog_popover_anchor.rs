@@ -15,6 +15,10 @@
 
 #[path = "navigation/applier_helpers.rs"]
 mod applier_helpers;
+#[path = "dialog_popover_anchor/apps.rs"]
+mod apps;
+#[path = "support/ui.rs"]
+mod ui;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,7 +50,10 @@ impl Drop for SimulatorLease {
     }
 }
 
-fn create_ephemeral_simulator(name: &str) -> exact_apple_tool::Result<Option<SimulatorLease>> {
+fn create_ephemeral_simulator(
+    name: &str,
+    pad: bool,
+) -> exact_apple_tool::Result<Option<SimulatorLease>> {
     let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let rt_out = Command::new("xcrun")
         .args(["simctl", "list", "runtimes", "-j"])
@@ -83,22 +90,22 @@ fn create_ephemeral_simulator(name: &str) -> exact_apple_tool::Result<Option<Sim
         };
         ver(b).cmp(&ver(a))
     });
-    let Some(runtime) = avail.first().copied() else {
+    if avail.is_empty() {
         return Ok(None);
-    };
-    let runtime_id = runtime["identifier"].as_str().ok_or("missing runtime id")?;
-    let device_type = runtime["supportedDeviceTypes"]
-        .as_array()
-        .and_then(|arr| {
-            arr.iter()
-                .find(|d| {
-                    d["identifier"]
-                        .as_str()
-                        .is_some_and(|id| id.contains("iPhone"))
-                })
-                .and_then(|d| d["identifier"].as_str())
+    }
+    let model = if pad { "iPad-Pro-11" } else { "iPhone" };
+    let (runtime_id, device_type) = avail
+        .into_iter()
+        .find_map(|runtime| {
+            let device = runtime["supportedDeviceTypes"]
+                .as_array()?
+                .iter()
+                .filter_map(|d| d["identifier"].as_str())
+                .find(|id| id.contains(model))?;
+            Some((runtime["identifier"].as_str()?, device))
         })
-        .ok_or("no iPhone device type for runtime")?;
+        .ok_or("no matching device type for runtime")?;
+    eprintln!("{device_type} on {runtime_id}");
     let created = Command::new("xcrun")
         .args(["simctl", "create", name, device_type, runtime_id])
         .output()
@@ -168,14 +175,14 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "-swift-version".to_owned(),
         "5".to_owned(),
     ];
-    for file in ["FieldCommands.swift", "ShareRequest.swift", "Share.swift"] {
-        args.push(
-            repo_root()
-                .join("apple/swift")
-                .join(file)
-                .display()
-                .to_string(),
-        );
+    for file in [
+        "swift/FieldCommands.swift",
+        "swift/ShareRequest.swift",
+        "swift/Share.swift",
+        "excerpt/Excerpt.swift",
+        "excerpt/Sheet.swift",
+    ] {
+        args.push(repo_root().join("apple").join(file).display().to_string());
     }
     for f in files {
         args.push(f.to_str().unwrap().to_owned());
@@ -197,6 +204,7 @@ const DIALOG_TYPES: &str = r##"
 import Foundation
 import UIKit
 
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
 struct ExactScenePaint {
   var background_light: UInt32 = 0
@@ -214,7 +222,7 @@ struct ExactSceneNode {
   var width: Float
   var height: Float
 }
-struct ExactSceneDialog { var node: UInt32 = 0; var kind: UInt32 = 0; var commanded: UInt32 = 1; var closedby: UInt32 = 1; var has_detents: UInt32 = 0; var grabber: UInt32 = 0 }
+struct ExactSceneDialog { var node: UInt32 = 0; var kind: UInt32 = 0; var commanded: UInt32 = 1; var closedby: UInt32 = 1; var has_detents: UInt32 = 0; var grabber: UInt32 = 0; var side: UInt32 = 0 }
 struct ExactSceneDialogPart { var node: UInt32 = 0; var owner: UInt32 = 0; var part: UInt32 = 0; var style: UInt32 = 0 }
 struct ExactSceneInvocation { var target: UInt32 = 0; var command: UInt32 = 0 }
 struct ExactSceneNativeDecision { var request: UInt64 = 0; var node: UInt32 = 0; var generation: UInt32 = 0; var allowed: UInt32 = 0 }
@@ -238,7 +246,7 @@ final class Snapshot {
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [:]
-  func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (200, 160)
@@ -307,6 +315,7 @@ final class SessionView: UIView {
 }
 
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -415,6 +424,7 @@ struct DialogPopoverAnchorMain {
       hero.isHidden = false
       host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
       check(child.shares.count == 2, "no partial request or stale delivery")
+      checkExcerpt(in: host)
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil
@@ -693,7 +703,9 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     )
     .unwrap();
     fs::write(&dialogs_path, &dialogs_src).unwrap();
-    fs::write(&harness_path, [DIALOG_TYPES, ALERT_ANCHOR_HARNESS].concat()).unwrap();
+    let excerpt = include_str!("ExcerptShare.swift");
+    let harness = [DIALOG_TYPES, ALERT_ANCHOR_HARNESS, excerpt].concat();
+    fs::write(&harness_path, harness).unwrap();
 
     // Verify Dialogs.swift never attaches popoverPresentationController to `.alert` (`r.kind == 0`),
     // and never passes `host.bounds` as a popover `sourceRect`.
@@ -719,7 +731,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         (
             "clip",
             dialogs_src.replacen(
-                "if view.clipsToBounds || view is UIScrollView {",
+                "if view.clipsToBounds || scrolls && view is UIScrollView {",
                 "if false {",
                 1,
             ),
@@ -759,25 +771,17 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         ),
         (
             "item",
-            dialogs_src.replacen(
-                "          if !wasClipped {\n            popover.sourceView = nil\n            popover.sourceRect = .null\n            popover.sourceItem = anchor\n          } else {",
-                "          if false {\n            popover.sourceView = nil\n            popover.sourceRect = .null\n            popover.sourceItem = anchor\n          } else {",
-                1,
-            ),
+            dialogs_src.replacen("    if whole {", "    if false {", 1),
             "invoker-triggered popover must bind sourceItem",
         ),
         (
             "stale-rect",
-            dialogs_src.replacen("            popover.sourceRect = .null\n", "", 1),
+            dialogs_src.replacen("      popover.sourceRect = .null\n", "", 1),
             "must clear sourceRect to .null",
         ),
         (
             "partial-clip",
-            dialogs_src.replacen(
-                "          if !wasClipped {\n            popover.sourceView = nil\n            popover.sourceRect = .null\n            popover.sourceItem = anchor\n          } else {",
-                "          if true {\n            popover.sourceView = nil\n            popover.sourceRect = .null\n            popover.sourceItem = anchor\n          } else {",
-                1,
-            ),
+            dialogs_src.replacen("    if whole {", "    if true {", 1),
             "partially clipped invoker must anchor to its visible rect",
         ),
     ];
@@ -793,13 +797,15 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         seed_targets.push((*name, src_path, bin_path, *expected));
     }
 
+    let update_path = repo_root().join("apple/swift/AlertUpdate.swift");
+    let compile = |dialogs: &Path, bin: &Path| {
+        compile_swift(&[&anim_path, dialogs, &update_path, &harness_path], bin)
+    };
     std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| compile_swift(&[&anim_path, &dialogs_path, &harness_path], &bin));
+        let ctrl = scope.spawn(|| compile(&dialogs_path, &bin));
         let built: Vec<_> = seed_targets
             .iter()
-            .map(|(_, src_path, bin_path, _)| {
-                scope.spawn(|| compile_swift(&[&anim_path, src_path, &harness_path], bin_path))
-            })
+            .map(|(_, src_path, bin_path, _)| scope.spawn(|| compile(src_path, bin_path)))
             .collect();
         ctrl.join().unwrap();
         for handle in built {
@@ -807,10 +813,11 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         }
     });
 
-    let Some(sim) =
-        create_ephemeral_simulator(&format!("dialog-popover-anchor-{}", std::process::id()))
-            .expect("simulator setup failed")
-    else {
+    let Some(sim) = create_ephemeral_simulator(
+        &format!("dialog-popover-anchor-{}", std::process::id()),
+        false,
+    )
+    .expect("simulator setup failed") else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
     };
@@ -840,7 +847,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
 }
 
 const ALERT_POPOVER_LIFECYCLE_HARNESS: &str = r##"
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "Notice" }
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "medium large" }
 
 final class Snapshot {
   let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
@@ -852,8 +859,10 @@ final class Snapshot {
     2: ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 1),
     3: ExactSceneDialog(node: 3, kind: 1, commanded: 1, closedby: 1),
   ]
+  var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [2: (260, 140)]
-  func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func parent(_: UInt32) -> Int64 { -1 }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (260, 140)
     return ExactSceneNode(node: id, generation: 1, width: size.0, height: size.1)
@@ -865,7 +874,8 @@ final class Snapshot {
     NativeTarget(target: ExactSceneTarget(revision: 1, node: id, generation: 1))
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    table == .dialog ? (dialogs[id] as? T) : nil
+    if table == .invocation, id == 50 { return ExactSceneInvocation(target: 2, command: 4) as? T }
+    return table == .dialog ? (dialogs[id] as? T) : parts[id] as? T
   }
 }
 
@@ -873,6 +883,9 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? = nil
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
+  // The boxes that only lay out their children.
+  var boxes: [UInt32: CGRect] = [:]
+  func placement(_ id: UInt32) -> (UIView, CGRect)? { boxes[id].map { (self, $0) } }
   var departingLayers = Set<CALayer>()
   lazy var dialogues = DialogHost(self)
   func worked(_ name: String, _ id: UInt32) {}
@@ -880,10 +893,19 @@ final class SessionView: UIView {
   @discardableResult func nativeInput(
     _ t: NativeTarget, _ k: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
-  ) -> Bool { true }
+  ) -> Bool {
+    if k == .activate && t.target.node == 50 {
+      DispatchQueue.main.async {
+        self.snapshot?.dialogs[2]?.side = 3
+        self.dialogues.refresh(replaced: [])
+      }
+    }
+    return true
+  }
 }
 
 extension DialogHost {
+  func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
   func allowsRetiredAlertHandler() -> Bool { false }
   func auditDialogDetached(_ host: SessionView) {}
   func auditDialogInnerCover(_ content: SceneContent) {}
@@ -902,6 +924,14 @@ extension DialogHost {
 }
 
 @MainActor final class LifecycleRootController: UIViewController {
+  var skipOnce = false
+  override func present(_ vc: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
+    if skipOnce {
+      skipOnce = false
+      return
+    }
+    super.present(vc, animated: animated, completion: completion)
+  }
   var onAppear: (() -> Void)?
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
@@ -938,9 +968,10 @@ extension DialogHost {
     root.onAppear = {
       Task { @MainActor in
         var failures: [String] = []
+        var frames: [String] = []
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         func writeState(_ phase: String) {
-          let data = try! JSONSerialization.data(withJSONObject: ["phase": phase, "failures": failures])
+          let data = try! JSONSerialization.data(withJSONObject: ["phase": phase, "failures": failures, "frames": frames])
           try! data.write(to: docs.appendingPathComponent("lifecycle.json"), options: .atomic)
         }
         writeState("start")
@@ -957,6 +988,14 @@ extension DialogHost {
           return false
         }
 
+        if UIDevice.current.userInterfaceIdiom == .pad {
+          var samples: [String] = []
+          await checkSides(w, host, anchor, d, &samples, check, require)
+          await checkNamedBox(w, host, anchor, d, &samples, check, require)
+          frames = samples
+          writeState("done")
+          return
+        }
         check(
           w.traitCollection.horizontalSizeClass == .compact,
           "expected compact horizontal size class for popover adaptation check"
@@ -1137,8 +1176,19 @@ extension DialogHost {
 #[test]
 #[ignore = "runs a UIWindowScene probe on an owned ephemeral simulator to verify alert animation, popover reopen, live resize, sourceItem tracking, and partial clipping with W1 seeds"]
 fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Result<()> {
+    lifecycle(false)
+}
+
+#[test]
+#[ignore = "measures native popover frames in a regular-width iPad window"]
+fn popover_position_area() -> exact_apple_tool::Result<()> {
+    lifecycle(true)
+}
+
+fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
-    let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
+    let dialogs_path = repo_root().join("apple/swift/Dialogs.swift");
+    let dialogs_src = fs::read_to_string(&dialogs_path).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let anim_path = tmp.path().join("AnimHelpers.swift");
     let harness_path = tmp.path().join("LifecycleHarness.swift");
@@ -1149,7 +1199,13 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
     .unwrap();
     fs::write(
         &harness_path,
-        [DIALOG_TYPES, ALERT_POPOVER_LIFECYCLE_HARNESS].concat(),
+        [
+            DIALOG_TYPES,
+            ALERT_POPOVER_LIFECYCLE_HARNESS,
+            include_str!("PopoverSides.swift"),
+            include_str!("PopoverNamedBox.swift"),
+        ]
+        .concat(),
     )
     .unwrap();
 
@@ -1164,15 +1220,18 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
         1,
     );
     // Move the same delegate installation past UIKit's adaptation decision.
-    let delegate = "        panel.presentationController?.delegate = self\n";
+    let delegate = "panel.presentationController?.delegate = self";
     let after_present = "      presented[id] = (nextSeq, presentedTarget)\n";
     let without_delegate = dialogs_src.replacen(delegate, "", 1);
     assert_ne!(
         without_delegate, dialogs_src,
         "W1 pre-present delegate seed missed"
     );
-    let delegate_seed =
-        without_delegate.replacen(after_present, &format!("{after_present}      if let panel = controller as? ContentController, panel.modalPresentationStyle != .overFullScreen {{\n{delegate}      }}\n"), 1);
+    let delegate_seed = without_delegate.replacen(
+        after_present,
+        &format!("{after_present}      if let panel = controller as? ContentController {{ {delegate} }}\n"),
+        1,
+    );
     assert_ne!(
         delegate_seed, without_delegate,
         "W1 post-present delegate seed missed"
@@ -1182,13 +1241,9 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
         "",
         1,
     );
-    let frozen_rect_seed = dialogs_src.replacen(
-        "          if !wasClipped {\n            popover.sourceView = nil\n            popover.sourceRect = .null\n            popover.sourceItem = anchor\n          } else {",
-        "          if false {\n            popover.sourceView = nil\n            popover.sourceRect = .null\n            popover.sourceItem = anchor\n          } else {",
-        1,
-    );
-    let stale_rect_seed = dialogs_src.replacen("            popover.sourceRect = .null\n", "", 1);
-    let seeds: [(&str, String, &str); 6] = [
+    let frozen_rect_seed = dialogs_src.replacen("    if whole {", "    if false {", 1);
+    let stale_rect_seed = dialogs_src.replacen("      popover.sourceRect = .null\n", "", 1);
+    let seeds = vec![
         (
             "anim-off",
             anim_off_seed,
@@ -1216,8 +1271,22 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
             "first popover drifted from sourceItem",
         ),
     ];
-    for (tag, src, _) in &seeds {
-        assert_ne!(src, &dialogs_src, "W1 {tag} seed anchor missed");
+    // The iPad mutations change only the placement files.
+    let folder = |file: &str| match file {
+        "PopoverAnchor.swift" => repo_root().join("apple/controls"),
+        _ => repo_root().join("apple/swift"),
+    };
+    let read = |file: &str| fs::read_to_string(folder(file).join(file)).unwrap();
+    let files = ["Dialogs.swift", "PopoverSide.swift", "PopoverAnchor.swift"];
+    let files = &files[..if pad { 3 } else { 1 }];
+    let seeds: Vec<_> = if pad {
+        apps::placement_seeds(read)
+    } else {
+        let seeds = seeds.into_iter();
+        seeds.map(|seed| ("Dialogs.swift", seed)).collect()
+    };
+    for (file, (tag, src, _)) in &seeds {
+        assert_ne!(src, &read(file), "W1 {tag} seed anchor missed");
     }
 
     let pid = std::process::id();
@@ -1231,10 +1300,11 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
         "x86_64-apple-ios16.0-simulator"
     };
     let build_app = |tag: &str,
-                     d_src: &str|
+                     changed: &str,
+                     src: &str|
      -> exact_apple_tool::Result<exact_apple_tool::build::Product> {
-        let d_path = tmp.path().join(format!("Dialogs-{tag}.swift"));
-        fs::write(&d_path, d_src).map_err(|e| e.to_string())?;
+        let changed_path = tmp.path().join(format!("{tag}-{changed}"));
+        fs::write(&changed_path, src).map_err(|e| e.to_string())?;
         let bundle = tmp.path().join(format!("Lifecycle-{tag}.app"));
         fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
         let id = format!("org.exact.dialog-lifecycle.{pid}.{tag}");
@@ -1248,7 +1318,7 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>MinimumOSVersion</key><string>16.0</string><key>UIDeviceFamily</key><array><integer>1</integer></array>
+<key>MinimumOSVersion</key><string>16.0</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict>
   <key>UIApplicationSupportsMultipleScenes</key><false/>
@@ -1264,26 +1334,31 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
         );
         fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
         let exec = bundle.join("Lifecycle");
-        exact_apple_tool::run_swift(
-            &exact_apple_tool::strings(&[
-                "swiftc",
-                "-parse-as-library",
-                "-sdk",
-                &sdk,
-                "-target",
-                triple,
-                "-swift-version",
-                "5",
-                "-module-name",
-                "Lifecycle",
-                &anim_path.display().to_string(),
-                &d_path.display().to_string(),
-                &harness_path.display().to_string(),
-                "-o",
-                &exec.display().to_string(),
-            ]),
-            tmp.path(),
-        )?;
+        let mut args = exact_apple_tool::strings(&[
+            "swiftc",
+            "-parse-as-library",
+            "-sdk",
+            &sdk,
+            "-target",
+            triple,
+            "-swift-version",
+            "5",
+            "-module-name",
+            "Lifecycle",
+            &anim_path.display().to_string(),
+            &changed_path.display().to_string(),
+            &repo_root()
+                .join("apple/swift/AlertUpdate.swift")
+                .display()
+                .to_string(),
+            &harness_path.display().to_string(),
+            "-o",
+            &exec.display().to_string(),
+        ]);
+        for file in files.iter().filter(|file| **file != changed) {
+            args.push(folder(file).join(file).display().to_string());
+        }
+        exact_apple_tool::run_swift(&args, tmp.path())?;
         exact_apple_tool::run(
             "/usr/bin/codesign",
             &exact_apple_tool::strings(&["--force", "--sign", "-", &bundle.display().to_string()]),
@@ -1299,10 +1374,13 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
     };
 
     let (control, built_seeds) = std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| build_app("control", &dialogs_src));
+        let ctrl = scope.spawn(|| build_app("control", "Dialogs.swift", &dialogs_src));
         let handles: Vec<_> = seeds
             .iter()
-            .map(|(tag, src, expected)| (*tag, *expected, scope.spawn(|| build_app(tag, src))))
+            .map(|(file, (tag, src, expected))| {
+                let app = scope.spawn(move || build_app(tag, file, src));
+                (*tag, *expected, app)
+            })
             .collect();
         let control = ctrl.join().unwrap();
         let mut built = Vec::with_capacity(handles.len());
@@ -1317,7 +1395,7 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
         seed_apps.push((tag, expected, prod?));
     }
 
-    let sim = create_ephemeral_simulator(&format!("dialog-lifecycle-{pid}"))?
+    let sim = create_ephemeral_simulator(&format!("dialog-lifecycle-{pid}"), pad)?
         .ok_or("no available iOS simulator runtime")?;
     let run_one =
         |prod: &exact_apple_tool::build::Product| -> exact_apple_tool::Result<Vec<String>> {
@@ -1358,7 +1436,7 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
                 .split_whitespace()
                 .last()
                 .and_then(|s| s.parse::<u32>().ok());
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             let mut last_phase = String::from("none");
             let parsed: exact_apple_tool::Result<serde_json::Value> = loop {
                 if let Ok(bytes) = fs::read(&report) {
@@ -1387,6 +1465,9 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
                     .output();
             }
             let row: serde_json::Value = parsed?;
+            if pad {
+                eprintln!("{} {}", prod.identifier, row["frames"]);
+            }
             Ok(row["failures"]
                 .as_array()
                 .ok_or("missing failures")?

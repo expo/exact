@@ -14,10 +14,8 @@ const TICKS: &str = r#"component App:
 
 #[test]
 fn clock_until_checks_the_current_value_without_moving_time() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), TICKS).unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
+    let outcome = run_fixture(
+        TICKS,
         r#"test "already true"
   clock until state ready == true within 10000
   expect state ready == true
@@ -29,25 +27,19 @@ fn clock_until_checks_the_current_value_without_moving_time() {
   clock +200
   clock until state ticks == 3 within 1
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 
 #[test]
 fn a_state_wait_reads_the_settled_value_after_a_batch_of_ticks() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), TICKS).unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
+    let outcome = run_fixture(
+        TICKS,
         r#"test "both ticks have committed"
   clock +200
   clock until state ticks == 1 within 1
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     let rows = failures(&outcome);
     assert_eq!(rows[0].1.len(), 1, "{rows:?}");
     assert!(rows[0].1[0].ends_with("last seen: 2"), "{rows:?}");
@@ -139,9 +131,7 @@ fn clock_until_times_out_without_scheduled_work_and_keeps_literal_types_distinct
 
 #[test]
 fn clock_until_reads_scalar_paths_and_quoted_text() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let outcome = run_fixture(
         r#"type Item = { title: string }
 type Row = { score: number? }
 source item(id: string) -> Item:
@@ -153,10 +143,6 @@ component App:
   view:
     text shown.title
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"test "reply"
   answer fetch "https://cards.example/items/a" with 200 {"title":"A == B within \"quotes\""}
   clock until state rows.0.score == -1.5 within 1
@@ -164,9 +150,7 @@ component App:
   clock until state shown.title == "A == B within \"quotes\"" within 100
   expect state id == "a"
 "#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 
@@ -186,14 +170,15 @@ component App:
 "#
     );
     std::fs::write(dir.0.join("app.contract"), app).unwrap();
-    let socket = Dir::fresh().unwrap();
+    let session = Dir::fresh().unwrap();
     let case = Case {
         faults: Faults::default(),
         settings: None,
         clock: None,
+        locale: None,
     };
     let Started::New(handle) = crate::start_chosen(
-        &socket.0,
+        &session.0,
         &dir.0,
         (
             Hosts::default(),
@@ -208,7 +193,7 @@ component App:
     .unwrap() else {
         panic!("expected a fresh session")
     };
-    let client = Client::connect(&socket.0).unwrap();
+    let client = Client::local(&handle);
     open(&client, "/", false).unwrap();
     let step = contract::tests(&format!("test \"wait\"\n  clock until state {condition}\n"))
         .unwrap()
@@ -217,7 +202,7 @@ component App:
         .remove(0);
     // A second client can commit an update without advancing the app clock.
     let worker = changed.then(|| {
-        let update = Client::connect(&socket.0).unwrap();
+        let update = Client::local(&handle);
         std::thread::spawn(move || {
             let tap = contract::tests("test \"reply\"\n  tap \"update\"\n")
                 .unwrap()
@@ -234,7 +219,7 @@ component App:
     let Answer::Progress(progress) = call(&client, Op::Progress).unwrap() else {
         panic!("expected the clock reading");
     };
-    crate::close(&socket.0).unwrap();
+    crate::close_client(&client).unwrap();
     handle.join();
     (progress.now_ms, errors)
 }

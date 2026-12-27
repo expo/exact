@@ -226,7 +226,7 @@ function flatProbe(s,excess=false){
  s=once(s,'<script>(()=>{',"<script>(()=>{globalThis.flatWork={rows:0,scans:0,repairs:0,unrelated:0};const query=Element.prototype.querySelectorAll;Element.prototype.querySelectorAll=function(...args){const result=query.apply(this,args);flatWork.scans+=result.length;return result};");
  s=once(s,'let cursor=parent.firstElementChild;for(const row of rows){','let cursor=parent.firstElementChild;for(const row of rows){flatWork.rows++;');
  s=once(s,'function controlRepair(n,write=false){',"function controlRepair(n,write=false){flatWork.repairs++;if(n.dataset.testid==='retained')flatWork.unrelated++;");
- if(s.includes('const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));'))s=once(s,'const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));','const old=new Map(Array.from(parent.children,n=>(flatWork.scans++,[n.dataset.k,n])));');else s=once(s,'for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);','for(const n of parent.children){flatWork.scans++;old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);}');
+ s=once(s,'for(const node of [...parent.children])','for(const node of [...parent.children].map(n=>(flatWork.scans++,n)))');
  if(excess)s=once(s,settlement(s),"for(const c of r.querySelectorAll('input'))controlRepair(c)");return s;
 }
 function flatFails(r){return r.rows>1||r.scans>1||r.repairs!==1||r.unrelated!==0}
@@ -405,24 +405,16 @@ async function countInList(e,send,windowed=false){
  if(windowed)await e('new Promise(resolve=>requestAnimationFrame(resolve))');
  expect(await listCount(e)).toBe('1');
 }
-function copiedLeaf(s){
- const row=s.match(/kept\('n7',k,\[(?:hostStyles,)?s0\],.+?(?=,kept\('n8')/)?.[0];
- expect(row).toContain('"count"');
- const kept=row.includes('[hostStyles,s0]')?'hostStyles':'';
- const inputs=kept?`${kept},s0`:'s0';
- const leaf=once(row,`kept('n7',k,[${inputs}],`,`leaf('n7',k,()=>[${inputs}],`).slice(0,-1)+',[0])';
- s=once(once(s,'const leafInputs=[1];','const leafInputs=[0,1];'),row,leaf);
- for(const n of ['n0','n6'])s=once(s,`kept('${n}',k,[${inputs}],`,`kept('${n}',k,[${kept}],`);
- return s;
-}
+// A virtual list copies its rows, so each row names what it reads.
+const unreadCounter=s=>once(s,"kept('n7',k,[s0,","kept('n7',k,[");
 for(const mode of ['release','development']){
  test(`${mode} counter directly in a copied list row updates and agrees with a cold rebuild`,async()=>{
   await page('list-counter',mode,countInList);
   await page('list-counter-styled',mode,(e,send)=>countInList(e,send,true));
   for(const mutate of [undefined,coldMarkup])expect(await page('list-counter-rebuilt',mode,listCount,mutate)).toBe('1');
  });
- test(`${mode} subscribing a copied list row freezes the counter`,async()=>{
-  await expect(page('list-counter',mode,countInList,copiedLeaf)).rejects.toThrow('Received: "0"');
+ test(`${mode} a copied list row that does not name the counter freezes it`,async()=>{
+  await expect(page('list-counter-styled',mode,(e,send)=>countInList(e,send,true),unreadCounter)).rejects.toThrow('Received: "0"');
  });
 }
 

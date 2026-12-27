@@ -12,7 +12,7 @@ const HOOK: usize = 4;
 
 #[test]
 #[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
-fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
+fn every_line_has_the_height_that_its_fonts_give() {
     let read = |name: &str| fs::read_to_string(repo_root().join("apple").join(name)).unwrap();
     let worker = read("worker/CoreTextMeasure.swift");
     let host = worker
@@ -22,19 +22,29 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
         .find("@inline(__always) private func workerLabelText")
         .unwrap();
     let sources = [
-        read("swift/TextMeasurement.swift"),
+        ["TextMeasurement", "FittingWidth"]
+            .map(|name| read(&format!("swift/{name}.swift")))
+            .join("\n"),
         read("swift/TextMeasureTypography.swift"),
         [
             "swift/Typography",
             "swift/TextBox",
             "swift/TextSelectionLayout",
             "fonts/LineHeight",
+            "fonts/NormalBox",
             "fonts/NormalLine",
+            "fonts/LineRoom",
         ]
         .map(|name| read(&format!("{name}.swift")))
         .join("\n"),
         [&worker[..host], &worker[hooks..]].concat(),
-        format!("import UIKit\n{}", read("worker/NormalLine.swift")),
+        [
+            "import UIKit\n",
+            &read("worker/NormalLine.swift"),
+            &read("worker/PrewrapHints.swift"),
+            &read("worker/LineRoom.swift"),
+        ]
+        .concat(),
         read("swift/TextStyle.swift"),
         [
             &HARNESS.replace(
@@ -43,6 +53,9 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             ),
             include_str!("NaturalLines.swift"),
             include_str!("LineGap.swift"),
+            include_str!("MixedLines.swift"),
+            include_str!("LineRoom.swift"),
+            include_str!("../../../tests/swift/NarrowestWidths.swift"),
         ]
         .concat(),
     ];
@@ -68,26 +81,241 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
     }
 
     for (at, find, replace, expected) in [
-        (LABELS, "font.leading > 0", "font.leading > 99", "FAIL: line gap over"),
-        (LABELS, "label.font, line, label", "label.font, height, label", "FAIL: line gap drew"),
-        (LABELS, "paragraph = styled(line)", "paragraph = styled(nil)", "FAIL: line gap drew"),
-        (LABELS, "height ?? normalLineHeight(font)", "height", "FAIL: line gap below"),
-        (LABELS, "if line != next {", "if false {", "FAIL: mixed line gap"),
-        (MEASURE, "p.field == 0, ", "", "FAIL: text area"),
         (
-            MEASURE,
-            "normalLineHeight(paragraph)",
-            "normalLineHeight(runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) })",
+            LABELS,
+            "CTFontGetLeading(font) > 0",
+            "CTFontGetLeading(font) > 99",
             "FAIL: line gap over",
         ),
-        (WORKER, "spacing, lineHeight: sharedLH", "spacing", "FAIL: worker line height"),
+        (
+            LABELS,
+            "label.font, line, label",
+            "label.font, height, label",
+            "FAIL: line gap drew",
+        ),
+        (
+            LABELS,
+            "strutted(paragraph, strut())",
+            "paragraph",
+            "FAIL: mixed line",
+        ),
+        (
+            LABELS,
+            "if line == nil { content = strutted(content, trimmed ? nil : label.font) }",
+            "",
+            "FAIL: mixed line",
+        ),
+        (
+            LABELS,
+            "return lines.draw(rect.origin)",
+            "",
+            "FAIL: mixed line",
+        ),
+        (
+            LABELS,
+            "fonts.contains(where: { CTFontGetLeading($0) > 0 })",
+            "false",
+            "FAIL: mixed line",
+        ),
+        (
+            LABELS,
+            "container.maximumNumberOfLines > 1, ",
+            "false, ",
+            "FAIL: mixed line",
+        ),
+        (
+            LABELS,
+            "baselineOffset.pointee = box.above",
+            "",
+            "FAIL: mixed line",
+        ),
+        (
+            LABELS,
+            "height == 0 || font.leading <= 0",
+            "true",
+            "FAIL: text area",
+        ),
+        (
+            LABELS,
+            "guard height > 0, height ==",
+            "guard height < 0, height ==",
+            "FAIL: text area",
+        ),
+        (
+            LABELS,
+            ") ?? normalLineHeight(font)",
+            ")",
+            "FAIL: line gap below",
+        ),
+        (
+            MEASURE,
+            "p.field != 0 || p.trim != 0",
+            "p.trim != 0",
+            "FAIL: field 1",
+        ),
+        (
+            MEASURE,
+            "p.field != 0 || p.trim != 0",
+            "p.field != 0",
+            "FAIL: trimmed lines of an emoji",
+        ),
+        (
+            LABELS,
+            "(label.attributedText, label.numberOfLines) = (content, numberOfLines)",
+            "(label.attributedText, label.numberOfLines) = (content, numberOfLines)
+             label.lineBreakMode = .byTruncatingTail",
+            "FAIL: projected lines",
+        ),
+        (
+            LABELS,
+            "let trimmed = (row?.trim ?? 0) != 0",
+            "let trimmed = false",
+            "FAIL: trimmed lines of an emoji",
+        ),
+        (
+            LABELS,
+            "(trimmed ? 1 << 58 : 0)",
+            "0",
+            "FAIL: trimmed lines of an emoji",
+        ),
+        (
+            WORKER,
+            "field: paragraph.field != 0)\n          if",
+            "field: false)\n          if",
+            "FAIL: field",
+        ),
+        (
+            WORKER,
+            "ctFont, field: paragraph.field != 0",
+            "ctFont, field: false",
+            "FAIL: field",
+        ),
+        (
+            MEASURE,
+            "paragraph = strutted(paragraph, strut())",
+            "",
+            "FAIL: mixed line",
+        ),
+        (
+            HOOK,
+            "text = strutted(content, strut)",
+            "",
+            "FAIL: worker mixed line",
+        ),
+        (
+            WORKER,
+            "clamp == 0 && !boxes",
+            "clamp == 0",
+            "FAIL: worker mixed line",
+        ),
+        (
+            WORKER,
+            "boxes && oneLine ? 1_000_000 : maxW",
+            "maxW",
+            "FAIL: one line of mixed text",
+        ),
+        (
+            WORKER,
+            "first = box.above",
+            "first = baseAscender",
+            "FAIL: worker mixed line",
+        ),
+        (
+            WORKER,
+            "spacing, lineHeight: height",
+            "spacing",
+            "FAIL: worker line height",
+        ),
         (
             WORKER,
             "floor((fixedLH + a.rounded() - d.rounded()) / 2)",
             "a + (fixedLH - a - d) / 2",
             "FAIL: worker line gap over",
         ),
-        (HOOK, "func workerNormalLine", "func unusedLine", "FAIL: worker line gap over"),
+        (
+            HOOK,
+            "func workerNormalLine",
+            "func unusedLine",
+            "FAIL: worker line gap over",
+        ),
+        (
+            WORKER,
+            "(offer.sign == .plus || nowrap || preserveNoWrap)",
+            "true",
+            "FAIL: off-main: latin",
+        ),
+        (
+            WORKER,
+            "wrap: offer == 0 ? paragraph.wrap : 0",
+            "wrap: 0",
+            "FAIL: off-main: one word",
+        ),
+        (
+            HOOK,
+            "func workerParagraph",
+            "func unusedParagraph",
+            "FAIL: off-main: a pre-wrapped path",
+        ),
+        (
+            MEASURE,
+            "paragraph, gap)",
+            "paragraph, 0)",
+            "FAIL: line room over",
+        ),
+        (
+            LABELS,
+            "paragraphText(content, white), gap)",
+            "paragraphText(content, white), 0)",
+            "FAIL: line room drew",
+        ),
+        (
+            LABELS,
+            "spaceLines(paragraph, gap)",
+            "spaceLines(paragraph, 0)",
+            "FAIL: line room drew",
+        ),
+        (
+            LABELS,
+            "? wholeLines(fit, line, gap)",
+            "? wholeLines(fit, line, 0)",
+            "FAIL: line room drew",
+        ),
+        (
+            LABELS,
+            "fixedLine(height) ?? normalLineHeight(font)",
+            "height ?? normalLineHeight(font)",
+            "FAIL: line room between",
+        ),
+        (
+            LABELS,
+            "?.lineSpacing = lineRoom(height)",
+            "?.lineSpacing = 0",
+            "FAIL: text area with room",
+        ),
+        (
+            LABELS,
+            "? nil : CGFloat(line) / 64",
+            "? nil : nil",
+            "FAIL: line room over",
+        ),
+        (
+            WORKER,
+            "if gap > 0 {",
+            "if false {",
+            "FAIL: worker line room",
+        ),
+        (
+            WORKER,
+            "lines + gap * CGFloat(n - 1)",
+            "lines",
+            "FAIL: worker line room",
+        ),
+        (
+            MEASURE,
+            "minimum ? width : Float(measured.width)",
+            "Float(measured.width)",
+            "FAIL: main thread: a clamp that hides it",
+        ),
     ] {
         let seed = sources[at].replace(find, replace);
         assert_ne!(seed, sources[at], "{find}");

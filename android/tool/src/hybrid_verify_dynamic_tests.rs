@@ -17,6 +17,7 @@ fn seeded_hybrid_verify_enforces_dynamic_colour_p9_isolation_and_strict_exports(
         manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -182,6 +183,7 @@ fn seeded_hybrid_verify_refuses_malformed_dex_tables_and_secondary_dex() {
         manifest: None,
         package: "com.exact.dyn".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -574,6 +576,50 @@ fn seeded_backdrop_requires_matching_plan_library_and_reader() {
     }
 }
 
+#[test]
+fn seeded_bound_shapes_require_matching_plan_library_and_reader() {
+    let chart = contract::compile(
+        "component App:\n  state n = 1\n  view:\n    svg width=9 height=9:\n      circle r=n\n",
+    )
+    .unwrap()
+    .encode();
+    for (plan, selected) in [(&chart[..], true), (minimal_plan_bytes(), false)] {
+        check_wire_pair(
+            "BoundShapes",
+            "EXACT_BOUND_SHAPES",
+            "bound SVG shapes",
+            plan,
+            Some(selected),
+        );
+    }
+}
+
+#[test]
+fn seeded_bound_dashes_require_matching_plan_library_and_reader() {
+    let drawing = |root: &str, circle: &str| {
+        contract::compile(&format!(
+            "component App:\n  state n = 1\n  view:\n    svg width=9 height=9 stroke=\"red\"{root}:\n      circle {circle}\n"
+        ))
+        .unwrap()
+        .encode()
+    };
+    let dashed = "r=4 stroke-dasharray=n";
+    for (root, circle, selected) in [
+        ("", dashed, true),
+        // UIKit refuses this drawing.
+        (" transition=\"r 1s\"", dashed, true),
+        ("", "r=n", false),
+    ] {
+        check_wire_pair(
+            "BoundDashes",
+            "EXACT_BOUND_DASHES",
+            "bound SVG dashes",
+            &drawing(root, circle),
+            Some(selected),
+        );
+    }
+}
+
 fn check_wire_pair(class: &str, marker: &str, label: &str, plan: &[u8], selected: Option<bool>) {
     let opts = HybridVerifyOptions::default();
     let expected = resolve_expectations(&opts).unwrap();
@@ -581,6 +627,15 @@ fn check_wire_pair(class: &str, marker: &str, label: &str, plan: &[u8], selected
     let mut activity = minimal_dex("Lexact/android/ExactActivity;");
     set_marker(&mut activity, "R8", expected.min_sdk);
     let order = minimal_dex(&format!("Lexact/android/{class};"));
+    let decoded = exact_plan::Plan::decode(plan).unwrap();
+    let drawings = exact_core_link::plan_uses_vectors(&decoded)
+        .then(|| exact_vector::bake_android(&decoded).unwrap());
+    // Bound dashes also need the reader of bound shapes.
+    let shapes = class == "BoundDashes";
+    let shape = minimal_dex("Lexact/android/BoundShapes;");
+    // A transition also needs the gesture controller.
+    let gestures = crate::needs_gestures(&decoded);
+    let controller = minimal_dex("Lexact/android/GestureController$StyleSlot;");
     for reader in [false, true] {
         let mut entries = vec![
             ("AndroidManifest.xml", b"manifest".as_slice(), 0),
@@ -589,12 +644,31 @@ fn check_wire_pair(class: &str, marker: &str, label: &str, plan: &[u8], selected
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
             ("classes.dex", &activity, 0),
         ];
-        if reader {
-            entries.push(("classes2.dex", &order, 0));
+        if let Some(drawings) = &drawings {
+            entries.push(("assets/vectors.bin", drawings, 0));
         }
+        let classes = [(shapes, &shape), (gestures, &controller), (reader, &order)];
+        let linked = classes.into_iter().filter(|(on, _)| *on);
+        let names = ["classes2.dex", "classes3.dex", "classes4.dex"];
+        entries.extend(
+            names
+                .into_iter()
+                .zip(linked)
+                .map(|(n, (_, dex))| (n, &dex[..], 0)),
+        );
         let apk = build_zip(&entries, true);
         for encoder in [false, true] {
             let mut tools = MockTools::plain(&expected.package, false);
+            if shapes {
+                let export = "EXACT_BOUND_SHAPES R 00003000 00000001\n";
+                tools.android_exports.push_str(export);
+            }
+            if gestures {
+                tools.android_symbols.push_str(
+                    "00002000 T Java_exact_android_Native_gestureCreate\n\
+                     00002010 T Java_exact_android_Native_gestureSetBoxStyle\n",
+                );
+            }
             if encoder {
                 tools
                     .android_exports

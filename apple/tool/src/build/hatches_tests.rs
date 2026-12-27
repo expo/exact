@@ -50,7 +50,7 @@ fn hatch_only_products_select_exact_hatches_and_revert_when_unprovided() {
         .iter()
         .any(|s| s.ends_with("native-views/HatchHost.swift")));
     let base_archive = base.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(!base_archive.hatches);
+    assert!(!base_archive.uikit.hatches);
     let base_args = core_archive_recipe("out", &base_archive, Some("links.rs")).unwrap();
     assert!(!base_args.iter().any(|a| a.contains("exact_hatches")));
     let (base_header, base_swift) = base.scene_headers(false, false, false, false, false);
@@ -86,7 +86,7 @@ fn hatch_only_products_select_exact_hatches_and_revert_when_unprovided() {
         .iter()
         .any(|s| s.ends_with("native-views/HatchHost.swift")));
     let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(archive.hatches);
+    assert!(archive.uikit.hatches);
     assert!(core_archive_recipe("out", &archive, None).is_err());
     let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
     assert!(args.iter().any(|a| a.contains("exact_hatches")));
@@ -196,7 +196,7 @@ fn hatch_with_select_uses_production_selector_and_non_standalone_products_agree_
         "hatch+select must bypass SessionArchive"
     );
     let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-    assert!(archive.hatches);
+    assert!(archive.uikit.hatches);
     let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
     assert!(args.iter().any(|a| a.contains("exact_hatches")));
     let (header, swift) = own.scene_headers(false, false, true, true, false);
@@ -310,7 +310,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
         links += "func appLinks(_ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n";
         links += "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
         links += &create_app_session("exact_session_create", "measureText", false);
-        SwiftHooks::default().select_menus(&mut links, &mut Vec::new(), false, false, false, false);
+        SwiftHooks::default().select_menus(&mut links, &mut Vec::new(), false, false, false);
         if hatches {
             links += "@MainActor func exactAppHatch(_ name: String) -> ExactModule.Type? { name == \"marker\" ? exactModule : nil }\n";
         }
@@ -343,6 +343,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             r.join("apple/swift/Applier.swift"),
             r.join("apple/swift/ApplierTake.swift"),
             r.join("apple/swift/ApplierApply.swift"),
+            r.join("apple/swift/ApplierMount.swift"),
             r.join("apple/swift/Snapshot.swift"),
             r.join("apple/scene/SceneReads.swift"),
             r.join("apple/swift/Reports.swift"),
@@ -351,7 +352,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             r.join("apple/swift/Control.swift"),
             r.join("apple/swift/NativeAppearance.swift"),
             r.join("apple/swift/NativeInput.swift"),
-            r.join("apple/swift/KeyboardHost.swift"),
+            r.join("apple/keyboard/KeyboardHost.swift"),
             r.join("apple/tabs/TabBarHost.swift"),
         ];
         if colour_scopes {
@@ -361,9 +362,10 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             let access_swift = dir.join("SceneAccessibility.swift");
             std::fs::write(&access_swift, exact_scene::ACCESSIBILITY_SWIFT).unwrap();
             sources.push(access_swift);
-            sources.push(r.join("apple/swift/Accessibility.swift"));
+            sources.push(r.join("apple/accessibility/Accessibility.swift"));
             sources.push(r.join("apple/swift/Dialogs.swift"));
-            sources.push(r.join("apple/swift/TestIdentifiers.swift"));
+            sources.push(r.join("apple/swift/AlertUpdate.swift"));
+            sources.push(r.join("apple/accessibility/TestIdentifiers.swift"));
             super::super::captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut bridge,
@@ -387,6 +389,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
         if hatches {
             sources.push(r.join("apple/native-views/HatchHost.swift"));
         }
+        super::super::link_moments(&dir, &mut sources).unwrap();
 
         let mut args: Vec<String> = vec![
             "--sdk",
@@ -536,6 +539,7 @@ component App:
     assert!(own.is_core());
     assert!(
         own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true)
+            .uikit
             .hatches
     );
     let (header, swift) = own.scene_headers(false, false, true, false, false);

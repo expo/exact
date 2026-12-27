@@ -67,10 +67,12 @@ public final class ExactSDKReply<Value: Sendable> {
 /// lives in static storage.
 @MainActor
 public final class ExactSDKHost {
-  private struct Request {
+  fileprivate struct Request {
     let call: CallContext
     let live: () -> Bool
+    let wait: (() async -> Void)?
     var resolve: ((_ starting: Bool) -> ExactPresenter?)?
+    var define: ((_ term: String) -> Bool)?
     var presenting = false
     var ownsPresentation: Bool { !presenting || resolve?(false) != nil }
     var module: ObjectIdentifier?
@@ -86,7 +88,7 @@ public final class ExactSDKHost {
   }
 
   private static let presenterKey = NSObject()
-  private weak var anchor: ExactNativeView?
+  private(set) weak var anchor: ExactNativeView?
 
   // Multiple sessions can share a window. Reserve the presenting surface
   // even before the SDK has installed its sheet or child controller.
@@ -104,18 +106,25 @@ public final class ExactSDKHost {
       objc_setAssociatedObject(window, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
   }
-  private var requests: [UInt64: Request] = [:]
+  #if os(macOS)
+    fileprivate var window: NSWindow? { anchor?.window }
+  #endif
+  fileprivate var requests: [UInt64: Request] = [:]
   private var slots: [String: Slot] = [:]
+  private var waiting = false
   private var closed = false
 
   public init() { self.anchor = nil }
   public init(anchor: ExactNativeView) { self.anchor = anchor }
 
   public func begin(
-    _ call: CallContext, resolve: ((Bool) -> ExactPresenter?)? = nil, live: @escaping () -> Bool
+    _ call: CallContext, wait: (() async -> Void)? = nil,
+    resolve: ((Bool) -> ExactPresenter?)? = nil, define: ((String) -> Bool)? = nil,
+    live: @escaping () -> Bool
   ) {
     guard !closed, requests[call.requestId] == nil else { return }
-    requests[call.requestId] = Request(call: call, live: live, resolve: resolve)
+    requests[call.requestId] = Request(
+      call: call, live: live, wait: wait, resolve: resolve, define: define)
   }
 
   public func ownsPresentation(_ ticket: UInt64) -> Bool {
@@ -146,6 +155,7 @@ public final class ExactSDKHost {
   public func close() {
     closed = true
     for ticket in Array(requests.keys) { retire(ticket) }
+    closePickedFiles(self)
     anchor = nil
   }
 
@@ -169,9 +179,18 @@ public final class ExactSDKHost {
     }
   }
 
+  /// The press of a call can also change which screen is in front. The first call waits for that.
+  fileprivate func waitForScreen(_ call: CallContext, module: ExactModuleContext) async throws {
+    guard let wait = requests[call.requestId]?.wait else { return }
+    guard !waiting else { throw ModuleCallError.busy(resource: "presentation") }
+    waiting = true
+    defer { waiting = false }
+    await wait()
+    try require(call, module: module)
+  }
+
   fileprivate func reservePresenter(_ call: CallContext) throws -> (ExactPresenter, () -> Void) {
-    let inactive = ModuleCallError.declaredRefusal(
-      reason: "Presentation needs a live foreground user action")
+    let inactive = ModuleCallError.presentationRefused
     guard call.userActivation, call.foreground, let anchor else { throw inactive }
     #if os(macOS)
       guard let window = anchor.window else { throw inactive }
@@ -256,6 +275,14 @@ extension ExactModuleContext {
     try await sdk(call).run(call, module: self, key: "sdk." + facility, start: start)
   }
 
+  #if os(macOS)
+    /// Show the system dictionary's entry over a word of the element that the call names, or that
+    /// was pressed. False if that element has gone or is out of sight.
+    public func define(_ call: CallContext, _ term: String) throws -> Bool {
+      try sdk(call).requests[call.requestId]?.define?(term) ?? false
+    }
+  #endif
+
   /// Present from the originating foreground scene only. The returned action
   /// dismisses the SDK screen when the engine revokes the request.
   public func present<Value: Sendable>(
@@ -263,6 +290,7 @@ extension ExactModuleContext {
     start: @MainActor (ExactPresenter, ExactSDKReply<Value>) throws -> () -> Void
   ) async throws -> Value {
     let host = try sdk(call)
+    try await host.waitForScreen(call, module: self)
     let (presenter, release) = try host.reservePresenter(call)
     defer { release() }
     return try await host.run(call, module: self, key: "presentation") { reply in
@@ -270,3 +298,19 @@ extension ExactModuleContext {
     }
   }
 }
+
+#if os(macOS)
+  extension ExactModuleContext {
+    /// The app's own window that shows the calling page, while the call is live. No press has to
+    /// precede it, so do not activate the app or bring the window forward.
+    public func window(_ call: CallContext) throws -> NSWindow {
+      guard let window = try sdk(call).window else {
+        throw ModuleCallError.declaredRefusal(reason: "The page has no window.")
+      }
+      return window
+    }
+  }
+#endif
+
+// The file provider supplies the concrete overload only for apps with a temporary file grant.
+private func closePickedFiles(_: some AnyObject) {}

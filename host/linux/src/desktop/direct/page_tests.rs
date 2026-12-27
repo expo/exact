@@ -15,7 +15,12 @@ const PAGES: usize = 3;
 
 impl Window {
     fn open(source: &str, scale: u32) -> Self {
+        Self::launch(source, scale, None)
+    }
+
+    fn launch(source: &str, scale: u32, data: Option<&std::path::Path>) -> Self {
         let plan = contract::compile(source).unwrap();
+        let settings = settings::open(&plan, || data.map(Into::into).ok_or("no home".into()));
         assert!(supports(&plan));
         let (wake, woken) = UnixStream::pair().unwrap();
         let waker = Arc::new(Signal(wake)).into();
@@ -32,6 +37,9 @@ impl Window {
             scale: 1,
             whole: true,
             drain_on_close: false,
+            #[cfg(feature = "event-streams")]
+            streams: String::new(),
+            settings,
             system: Default::default(),
             entry: LaunchUrl::default(),
             #[cfg(feature = "commands")]
@@ -124,6 +132,87 @@ impl Drop for Window {
     }
 }
 
+#[test]
+fn a_reader_of_a_painted_page_gets_the_place_in_an_own_list_box() {
+    let window = Window::open(
+        r##"component App
+  view
+    column
+      column role="listbox" aria-label="Days" aria-multiselectable=true aria-roledescription="day picker"
+        for day in range(4).slice(1) key=day
+          text `Day ${day}` role="option" aria-posinset=day aria-setsize=200
+"##,
+        1,
+    );
+    let mut shown = access::Shown::default();
+    let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+    let named = |name: &str| {
+        let mut nodes = update.nodes.iter();
+        &nodes.find(|(_, n)| n.label() == Some(name)).unwrap().1
+    };
+    let days = named("Days");
+    assert!(days.is_multiselectable());
+    assert_eq!(days.role_description(), Some("day picker"));
+    // AT-SPI adds 1 to the position and reads the size from the list box.
+    assert_eq!(days.size_of_set(), Some(200));
+    assert_eq!(named("Day 3").position_in_set(), Some(2));
+}
+
+#[test]
+fn a_reader_of_a_painted_list_gets_each_row_and_the_total_from_the_list() {
+    let years = (0..10).map(|i| format!(r#""Year {i}""#));
+    let source = r##"component App
+  state picked = -1
+  action choose(n: number)
+    picked = n
+  view
+    list virtualized=true listStyle="none" estimated-item-height=48 width="100%" height="100%"
+      for year, i in [YEARS] key=i
+        button display="flex" press=choose(i) width="100%" height=48 flex-shrink=0 appearance="none" align-items="center" justify-content="center" background-color=(picked == i ? "#ff0000" : "#445566")
+          text year color="#fff" font-size=14 text-align="center"
+"##;
+    let years = years.collect::<Vec<_>>().join(", ");
+    let window = Window::open(&source.replace("YEARS", &years), 1);
+    let list = &window.host.frame.controls[0];
+    assert!(list.port.as_ref().unwrap().program.is_some());
+    let mut shown = access::Shown::default();
+    let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+    let mut nodes = update.nodes.iter();
+    let (row, year) = nodes.find(|(_, n)| n.label() == Some("Year 1")).unwrap();
+    assert_eq!(year.position_in_set(), Some(1));
+    // AT-SPI gives the size of an element to everything inside it.
+    let mut sized = update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.size_of_set().is_some());
+    let (_, list) = sized.next().unwrap();
+    assert_eq!(list.role(), accesskit::Role::List);
+    assert_eq!(list.size_of_set(), Some(10));
+    assert!(list.children().contains(row) && sized.next().is_none());
+}
+
+#[test]
+fn a_reader_gets_no_total_where_the_sets_of_one_container_differ() {
+    let window = Window::open(
+        r##"component App
+  view
+    column
+      text "Alone" role="option" aria-posinset=1 aria-setsize=9
+      column role="listbox" aria-label="Mixed"
+        text "Two" role="option" aria-posinset=1 aria-setsize=2
+        text "Five" role="option" aria-posinset=1 aria-setsize=5
+        text "Two again" role="option" aria-posinset=2 aria-setsize=2
+      column role="listbox" aria-label="Known and unknown"
+        text "Known" role="option" aria-posinset=1 aria-setsize=2
+        text "Unknown" role="option" aria-posinset=2 aria-setsize=-1
+"##,
+        1,
+    );
+    let mut shown = access::Shown::default();
+    let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+    assert!(update.nodes.iter().all(|(_, n)| n.size_of_set().is_none()));
+}
+
 const CARDS: &str = r##"component App
   state liked = false
   state wide = false
@@ -172,7 +261,11 @@ fn seeded_partial_painting_leaves_the_pixels_of_a_full_repaint() {
 
 #[test]
 fn seeded_a_click_repaints_its_button_alone() {
-    let mut window = Window::open(CARDS, ONE);
+    let source = CARDS.replace(
+        "action like\n    liked = !liked",
+        "action like(e: MouseEvent)\n    liked = e.offsetX == 22 && e.offsetY == 12 && e.detail == 1",
+    );
+    let mut window = Window::open(&source, ONE);
     assert_eq!(window.pixel(12, 20), 0xdddddd);
     window.host.press(30., 20., true);
     window.host.press(30., 20., false);
@@ -325,4 +418,200 @@ fn seeded_input_belongs_to_the_page_on_display() {
     assert!(!liked(&window.host));
     window.host.turn().unwrap();
     assert!(liked(&window.host));
+}
+
+#[test]
+fn seeded_click_count_belongs_to_a_completed_target() {
+    let source = FORM
+        .replace("action first", "action first(e: MouseEvent)")
+        .replace("action second", "action second(e: MouseEvent)");
+    let mut window = Window::open(&source, ONE);
+    let (tx, rx) = mpsc::channel();
+    let host = &mut window.host;
+    let worker = std::mem::replace(&mut host.input, tx);
+    for (down, up) in [
+        (58., 58.),
+        (58., 58.),
+        (58., 58.),
+        (58., 58.),
+        (61., 61.),
+        (61., 58.),
+        (61., 61.),
+    ] {
+        host.press(down, 40., true);
+        host.press(up, 40., false);
+    }
+    host.input = worker;
+    let counts: Vec<_> = rx
+        .try_iter()
+        .filter_map(|a| match a {
+            Action::Click(_, release) => Some(release.detail),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(counts, [1, 2, 3, 4, 1, 1]);
+}
+
+#[test]
+fn seeded_click_in_a_scrolled_page() {
+    let source = FORM.replace(
+        "action note\n    noted = true",
+        "action note(e: MouseEvent)\n    noted = e.offsetY == 15 && e.clientY == 205",
+    );
+    let mut window = Window::open(&source, ONE);
+    window.host.scroll_by(10., 100., Amount::Pixels(2000.));
+    window.paint();
+    window.click(10., 205.);
+    assert!(window
+        .host
+        .frame
+        .controls
+        .iter()
+        .any(|c| c.title == "Noted just now"));
+}
+
+#[test]
+fn seeded_a_read_only_window_announces_that_settings_will_not_be_saved() {
+    let source = CARDS.replace("liked = false", "liked = false persist");
+    let data = tempfile::tempdir().unwrap();
+    let first = Window::launch(&source, ONE, Some(data.path()));
+    assert_eq!(first.host.title(), "Test");
+    assert_eq!(first.host.accessible_window().label(), Some("Test"));
+    let warning = "Settings won’t be saved in this window";
+    for dir in [Some(data.path()), None] {
+        let other = Window::launch(&source, ONE, dir);
+        assert_eq!(other.host.title(), warning);
+        assert_eq!(other.host.accessible_window().label(), Some(warning));
+    }
+}
+
+#[test]
+fn seeded_a_relaunched_window_paints_the_saved_state_first() {
+    let source = CARDS.replace("liked = false", "liked = false persist");
+    assert_ne!(source, CARDS);
+    let data = tempfile::tempdir().unwrap();
+    let mut window = Window::launch(&source, ONE, Some(data.path()));
+    let plain = window.pixel(38, 10);
+    window.click(38., 20.);
+    let liked = window.pixel(38, 10);
+    assert_ne!(plain, liked);
+    drop(window);
+    let window = Window::launch(&source, ONE, Some(data.path()));
+    assert_eq!(window.pixel(38, 10), liked);
+}
+
+const SECTION: &str = r##"component App
+  state open = false
+  state draft = ""
+  action changed(e: ToggleEvent)
+    open = e.newState == "open"
+  state saved = false
+  action edit(value: string)
+    draft = value
+  action shut
+    open = false
+  action save(value: string)
+    saved = value == "a"
+  view
+    column width="100%" height="100%" background-color="#ffffff"
+      button appearance="none" press=shut width=60 height=30 background-color=(saved ? "#112233" : "#ccddee")
+        text "Shut" font-size=12
+      details open=open toggle=changed width="100%"
+        summary display="flex" height=30 background-color=(open ? "#22aa44" : "#aa2244")
+          text "Note" font-size=12
+        input value=draft input=edit change=save aria-label="Draft" width="100%" height=30 background-color="#eeeeee"
+"##;
+
+#[test]
+fn seeded_a_section_that_closes_returns_the_focus_and_keeps_its_draft() {
+    let mut window = Window::open(SECTION, ONE);
+    let key = |symbol, text| keyboard::Key {
+        symbol,
+        text,
+        shift: false,
+        control: false,
+        reserved: false,
+    };
+    let (open, closed) = (0x22aa44, 0xaa2244);
+    assert_eq!(window.pixel(200, 45), closed);
+    window.click(200., 45.);
+    assert_eq!(window.pixel(200, 45), open);
+    let summary = window.host.focused;
+    // A held key opens and closes it once.
+    window.host.stroke(key(0x20, Some(' ')), 0, false);
+    window.next();
+    assert_eq!(window.pixel(200, 45), closed);
+    window.host.stroke(key(0x20, Some(' ')), 0, true);
+    window.host.stroke(key(0xff0d, None), 0, false);
+    window.next();
+    assert_eq!(window.pixel(200, 45), open);
+
+    window.host.press(100., 75., true);
+    window.host.press(100., 75., false);
+    window.host.stroke(key(97, Some('a')), 0, false);
+    window.next();
+    let field = window.host.editor.as_ref().unwrap().target;
+    // The state closes the section while its field has the focus.
+    let shut = window.host.frame.controls.iter().find(|c| c.name == "Shut");
+    let shut = shut.unwrap().target;
+    window.host.input.send(Action::Press(shut)).unwrap();
+    window.next();
+    assert_eq!(window.pixel(200, 45), closed);
+    assert_eq!(window.host.focused, summary);
+    assert!(window.host.editor.is_none());
+    // The edit ends with the focus, and the app hears of the change.
+    assert_eq!(window.pixel(57, 2), 0xccddee);
+    window.next();
+    assert_eq!(window.pixel(57, 2), 0x112233);
+
+    window.host.stroke(key(0xff0d, None), 0, false);
+    window.next();
+    window.host.focus(Some(Hit::Control(field)));
+    let editor = window.host.editor.as_mut().unwrap();
+    assert_eq!(editor.value, "a");
+    assert!(editor.replay(false), "the undo is lost");
+    assert_eq!(editor.value, "");
+}
+
+#[test]
+fn seeded_an_app_hears_that_the_desktop_fills_the_display() {
+    let source = r##"type Window = { fullscreen: bool }
+component App
+  resource window = exactViewport() as shape Window
+  view
+    column width="100%" height="100%" background-color=(window.fullscreen ? "#cc2244" : "#dddddd")
+      text "Page"
+"##;
+    let mut window = Window::open(source, ONE);
+    for (full, color) in [(true, 0xcc2244), (false, 0xdddddd)] {
+        window.host.fill(full).unwrap();
+        window.next();
+        assert_eq!(window.pixel(200, 100), color);
+    }
+}
+
+#[test]
+fn seeded_an_action_closes_the_direct_window() {
+    let source = r##"component App
+  action leave:
+    close()
+  view
+    button press=leave appearance="none" width="100%" height="100%" background-color="#dddddd"
+      text "Leave"
+"##;
+    let mut window = Window::open(source, ONE);
+    window.host.press(100., 100., true);
+    window.host.press(100., 100., false);
+    window.paint();
+    while !window.host.closed {
+        use std::io::Read;
+        let _ = (&window.host.woken)
+            .read(&mut [0; 64])
+            .expect("the window stays open");
+        window.host.receive().unwrap();
+        if window.host.next.is_some() {
+            window.host.turn().unwrap();
+            window.paint();
+        }
+    }
 }

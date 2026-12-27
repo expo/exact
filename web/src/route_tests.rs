@@ -87,6 +87,78 @@ component App:
     assert!(html.contains("[data-exact-material=glass]"));
 }
 
+/// The document of a live reader or an editor carries a policy, also when it has no inline
+/// script. The editor's small page keeps early presses, because it is painted before its file
+/// arrives.
+#[test]
+fn seeded_client_shell_with_live_markdown_names_its_script_under_its_policy() {
+    let lines: String = (0usize..600)
+        .map(|n| {
+            let text = crate::chunk_api::digest(&n.to_le_bytes());
+            format!("      text \"{text}\"\n")
+        })
+        .collect();
+    let reader = r#"
+type Reply = { text: string }
+source answer() -> Reply:
+  url "https://feed.example/answer"
+component App:
+  state n = 0
+  state asked = false
+  resource reply = answer() when asked as shape Reply else empty()
+  action ask:
+    asked = true
+  action add:
+    n = n + 1
+  view:
+    column:
+      button `Add ${n}` press=add
+      button "Ask" press=ask
+      text reply.text markup="markdown"
+"#;
+    let editor = r#"
+component App:
+  state n = 0
+  state draft = ""
+  action add:
+    n = n + 1
+  action edit(v: string):
+    draft = v
+  view:
+    column:
+      button `Add ${n}` press=add
+      textarea value=draft input=edit markup="markdown" aria-label="Draft"
+"#;
+    for (app, lines, queue) in [(reader, lines.as_str(), false), (editor, "", true)] {
+        let source = format!("routes nav:\n  home \"/\"\n    item \"/items/:id\"\n{app}{lines}");
+        let (_temp, mut request) = regressions_tests::fixture(&source);
+        request.development = false;
+        std::fs::write(
+            request.app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.test","name":"Test"},"web_live_markdown":true,"web_routes":{"client_shell":true}}"#,
+        )
+        .unwrap();
+        let site = prepare(&request).unwrap();
+        let session = |(name, _): &(&String, _)| name.starts_with("assets/session.");
+        let (path, script) = site.files.iter().find(session).unwrap();
+        let integrity = crate::chunk_api::inline_digest(script);
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains(&format!(
+            r#"<script src="/{path}" integrity="sha256-{integrity}"></script>"#
+        )));
+        assert_eq!(html.contains("const q=r._log=[];"), queue);
+        let script = std::str::from_utf8(script).unwrap();
+        assert_eq!(script.contains("function drain("), queue);
+        let policies = site.reader_policies.unwrap().0;
+        let policy = policies["index.html"].as_str().expect("a policy");
+        assert!(policy.starts_with("script-src 'self' "), "{policy}");
+        let inline = html.matches("<script").count() - 1;
+        assert_eq!(policy.matches("'sha256-").count(), inline);
+        assert_eq!(inline, usize::from(queue));
+        assert!(!policy.contains(&integrity));
+    }
+}
+
 #[test]
 fn request_routes_preserve_the_full_session_from_entry() {
     let scalar = include_str!("../tests/routes/history-commits-scalar.contract");
@@ -407,40 +479,106 @@ fn route_projection_threads_share_constant_guards() {
 }
 
 /// A document of a shared publication carries its own route's rules, so the last route's
-/// template brings the material that the other documents lack.
+/// template brings the rules that the other documents lack.
 #[test]
-fn seeded_shared_route_template_brings_its_material() {
+fn seeded_shared_route_template_brings_its_rules() {
     let mut source = String::from("routes nav:\n  home \"/\" render=request\n");
     for n in 1..=9 {
         source += &format!("  s{n} \"/s{n}/:id\" render=request\n");
     }
-    source += r#"component App:
+    source += r##"component App:
   derive page = top(nav).name
   state on = false
+  state height = 30
   action toggle:
     on = !on
+  action edit(next: number):
+    height = next
   action follow(url: string):
     nav = go(nav, url)
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
       if page == "s9":
         button "Toggle" press=toggle backgroundMaterial=(on ? "glass" : "none")
-"#;
+        if on:
+          input type="range" value=height input=edit aria-label="Height":
+            ::slider-fill
+              background-color="#112233"
+"##;
     for n in 1..=8 {
         source += &format!("      if page == \"s{n}\":\n        link \"Last\" href=\"/s9/x\"\n");
     }
     let (_temp, mut request) = regressions_tests::fixture(&source);
     request.development = false;
     let site = crate::prepare_recorded(&request, &mut crate::census::Census::default()).unwrap();
-    let has = |file: &str| {
+    let has = |file: &str, part: &str| {
         let text = std::str::from_utf8(&site.files[file]).unwrap();
-        text.contains(":where([data-exact-material=glass])")
+        text.contains(part)
     };
-    assert!(!has("routes/2.html") && has("routes/9.html"));
-    assert!(site
-        .files
-        .keys()
-        .any(|file| file.starts_with("regions/") && has(file)));
+    assert!(has(
+        "routes/9.html",
+        "document.currentScript.remove();</script>"
+    ));
+    let guarded = |file: &String| has(file, "if(!r._rangePaint){");
+    assert!(site.files.keys().any(guarded), "one painter for a page");
+    for part in [
+        ":where([data-exact-material=glass])",
+        "--exact-slider-fill:#112233",
+        "._rangePaint = paint",
+    ] {
+        assert!(
+            !has("routes/2.html", part) && has("routes/9.html", part),
+            "{part}"
+        );
+        let mut files = site.files.keys();
+        let brings = |file: &String| file.starts_with("regions/") && has(file, part);
+        assert!(files.any(brings), "{part}");
+    }
+}
+
+/// A document that loads its navigation code later carries its own rules and leaves those of
+/// other routes to their files.
+#[test]
+fn a_document_leaves_the_rules_of_other_routes_to_their_files() {
+    let paragraphs = "        text \"A paragraph long enough for a file.\"\n".repeat(45);
+    let source = format!(
+        r##"routes nav
+  home "/"
+  second "/second"
+component App
+  derive page = top(nav).name
+  state on = false
+  state height = 30
+  action flip
+    on = !on
+  action edit(next: number)
+    height = next
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    column navigationKey=`${{top(nav).id}}` navigate=follow
+      if page == "home"
+        link "Second" href="/second"
+{paragraphs}      if page == "second"
+        button "Show" press=flip
+        if on
+          input type="range" value=height input=edit aria-label="Height"
+            ::slider-fill
+              background-color="#112233"
+{paragraphs}"##
+    );
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare_recorded(&request, &mut crate::census::Census::default()).unwrap();
+    for part in ["--exact-slider-fill:#112233", "._rangePaint = paint"] {
+        let carries = |(name, bytes): (&String, &Vec<u8>)| {
+            std::str::from_utf8(bytes)
+                .is_ok_and(|text| text.contains(part))
+                .then(|| name.split('/').next().unwrap().to_owned())
+        };
+        let files: Vec<_> = site.files.iter().filter_map(carries).collect();
+        assert_eq!(files, ["regions", "second"], "{part}");
+    }
 }
 
 /// Every name in the table keeps its own filter and tints, and a state that nothing writes
@@ -487,6 +625,21 @@ fn seeded_materials_publish_their_table_rows() {
     assert_eq!(publish("(fixed ? \"none\" : \"glass\")"), glass);
 }
 
+#[test]
+fn progressive_blur_radius_needs_the_material_on_its_box() {
+    for other in ["", r#" backgroundMaterial="glass""#] {
+        let source = format!("component App:\n  view:\n    row{other} progressiveBlurRadius=24\n");
+        let (_temp, request) = regressions_tests::fixture(&source);
+        let findings = crate::check_source(&request.app.join("app.contract"), &source);
+        let diagnostic = findings
+            .iter()
+            .find(|d| d.message.contains("progressive-blur"))
+            .expect("missing material");
+        let at = diagnostic.range.as_ref().unwrap();
+        assert_eq!(&source[at.start..at.end], "progressiveBlurRadius");
+    }
+}
+
 /// The blur of a `progressive-blur` box fades out in a layer under the box's content, at the
 /// authored radius or the table's.
 #[test]
@@ -525,11 +678,16 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
             r#"[data-exact-blur="{shown}"]{{--exact-blur:{shown}px}}"#
         )));
     }
+    assert!(publish(
+        r#"row backgroundMaterial=(on ? "progressive-blur" : "none") progressiveBlurRadius=24"#
+    )
+    .is_ok());
     // Neither a radius without end nor an element without a layer can be published.
     assert!(publish(&format!("row {blur} progressiveBlurRadius=many")).is_err());
     for (element, name) in [
         ("input value=\"A\" aria-label=\"A\"", "input"),
         ("scroll height=80", "scroll"),
+        ("scroll height=80 scroll-restoration=\"manual\"", "scroll"),
         ("column height=80 overflow-y=\"auto\"", "scroll"),
     ] {
         let refused = format!("{:?}", publish(&format!("{element} {blur}")).unwrap_err());
@@ -537,4 +695,72 @@ fn seeded_progressive_blur_fades_in_its_own_layer() {
         assert!(refused.contains(&expected), "{refused}");
     }
     publish(&format!("column overflow=\"hidden\" {blur}")).unwrap();
+}
+
+/// A static page holds the state rules of its own controls. Controls whose rules are the same
+/// share them, and the declarations of one state share a block.
+#[test]
+fn static_documents_carry_only_their_rendered_control_paint() {
+    let source = include_str!("../tests/routes/static-control-paint.contract");
+    let (_temp, mut request) = regressions_tests::fixture(source);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let page = |path: &str| std::str::from_utf8(&site.files[path]).unwrap();
+    assert!(!page("index.html").contains(":hover{"));
+    let links = page("links/index.html");
+    let rules: Vec<_> = links
+        .split(":hover{")
+        .skip(1)
+        .map(|rest| rest.split_once('}').unwrap().0)
+        .collect();
+    assert_eq!(rules.len(), 2, "{links}");
+    let card = rules.iter().find(|css| css.contains("#eeeeee")).unwrap();
+    for side in ["top", "right", "bottom", "left"] {
+        assert!(card.contains(&format!("border-{side}-color:")), "{card}");
+    }
+    assert!(rules.iter().any(|css| css.contains("#ddeeff")), "{links}");
+}
+
+/// A script can show a control that the document does not hold yet, in another arm or on the route
+/// that a link opens. Its rules have to be on the page already.
+#[test]
+fn scripted_documents_carry_the_paint_of_controls_shown_later() {
+    let source = include_str!("../tests/routes/static-control-paint.contract")
+        .replace(" activate=never", "")
+        .replace(
+            "  view:\n    column:\n",
+            "  state open = false\n  action show:\n    open = true\n  view:\n    column:\n      button \"Show\" press=show\n      if open:\n        link href=\"/links\" class=Card:\n          text \"All links\"\n",
+        );
+    let (_temp, mut request) = regressions_tests::fixture(&source);
+    request.development = false;
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert_eq!(html.matches(":hover{").count(), 2, "{html}");
+    let owners = html.split_once(":is([data-exact-control=").unwrap().1;
+    let owners = owners.split_once(')').unwrap().0;
+    assert_eq!(owners.matches(",[data-exact-control=").count(), 2, "{html}");
+}
+
+#[test]
+fn seeded_read_only_window_link_needs_no_command_queue() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/" render=build
+component App:
+  view:
+    link "Home" href="/" window="new"
+"#,
+    )
+    .unwrap();
+    let plan = plan::Plan::new(&compiled);
+    // Keep an openWindow command in the selection even though this script has no handlers.
+    plan.facts.commands.get_or_init(|| {
+        let mut selection = crate::commands::Selection::default();
+        selection.open_window = true;
+        selection
+    });
+    let mut page = projection::Page::default();
+    routes::script(&plan, &mut page, &mut census::Census::default()).unwrap();
+    assert!(page.activation.contains("function routeOpenWindow("));
+    assert!(!page.activation.contains("browserCommands"));
 }

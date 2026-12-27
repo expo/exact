@@ -6,13 +6,20 @@
 
 pub(crate) mod actions;
 mod cell;
+pub(crate) use cell::value_row;
+pub(crate) mod count;
 mod inputs;
 mod inset;
-pub(crate) use inset::{list_bottom, sheet, CARD_INSET};
+pub(crate) use inset::{list_space, section_bottoms, sheet, CARD_INSET};
+use inset::{look, Look};
 mod lines;
 mod messages;
 pub(crate) use messages::folds;
 mod native;
+mod pair;
+mod part;
+mod required;
+pub(crate) use required::REQUIRES;
 pub(crate) mod shadow;
 mod title;
 mod value;
@@ -21,6 +28,7 @@ use cell::{lines as cell_lines, one_line, stacks, standard, text_stack};
 use inputs::{column_row, field_beside_label, field_kind, hidden, switch, text_field, Field};
 use native::native_row;
 pub(crate) use native::{margins_said, native_rows};
+use part::{part, Count, Place};
 use value::{grows, sized};
 
 use crate::{err, swipe_rows, tags, LowerError};
@@ -43,9 +51,6 @@ pub(crate) fn declaration_arms(ex: &Expanded) -> HashSet<(u32, u8)> {
     }
     out
 }
-
-/// `listStyle`'s names (D2), UIKit's three list appearances.
-pub(crate) const STYLES: &[&str] = &["inset-grouped", "grouped", "plain"];
 
 /// The colours the sheet writes that are one role on every platform (LLP
 /// 1095 D2, LLP 1115 §3, LLP 1115.000 D3.1): its labels. The ones a
@@ -71,13 +76,19 @@ const SUBHEADLINE: &str = "-exact-subheadline";
 use crate::metrics::grouped as metric;
 use actions::{action_cell, disclosure};
 use lines::{stack_lines, stack_of_lines};
-use title::{title_button, title_face};
+pub(crate) use title::Follow;
+use title::{line_start, starts_line, title_button, title_face};
 
 /// The style a grouped list's attributes ask for: `None` for any other
 /// element, and for a `list` of its author's own rows (`listStyle="none"`).
 /// `listStyle` is a literal on `list` (it decides what the node is); a list's
 /// `appearance` is no projection choice and is refused, naming `listStyle`.
 pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, LowerError> {
+    Ok(looks(tag, attrs)?.map(|look| look.style))
+}
+
+/// [`style`] with the words after it.
+pub(crate) fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerError> {
     if tag == "list" {
         if let Some(a) = attrs.iter().rev().find(|a| a.name == "appearance") {
             let written = match &a.value {
@@ -114,27 +125,14 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
     if named_style == "none" {
         return Ok(None);
     }
-    if let Some(a) = attrs
-        .iter()
-        .find(|a| a.name == "virtualized" && !matches!(a.value, Expr::Bool(false, _)))
-    {
+    if crate::collection::is_virtual_list(tag, attrs) && crate::collection::row_list(attrs) {
         return err(
             "lower-grouped-list",
-            "a grouped list builds every row (a settings screen, not a feed); it is never `virtualized`",
-            a.span,
+            "A virtualized grouped list must stack sections vertically. Remove `display=\"flex\"` from the list.",
+            named.span,
         );
     }
-    match STYLES.iter().find(|s| **s == named_style) {
-        Some(s) => Ok(Some(s)),
-        None => err(
-            "lower-grouped-list",
-            format!(
-                "`listStyle=\"{named_style}\"` is not a list style; styles: {}, or `none` for rows of your own drawing",
-                STYLES.join(", ")
-            ),
-            named.span,
-        ),
-    }
+    look(named_style, named.span).map(Some)
 }
 
 /// A sheet row's name mark: the lowering takes marked rows out before an
@@ -142,12 +140,18 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
 /// attribute, replaces the sheet. No authored name can carry it.
 pub(crate) const MARK: &str = "ua:";
 const BUTTON_CONTEXT: &str = "ua:button-context";
+// A swipe moves the separator to its scroll. This mark stays on the authored row.
+pub(crate) const ROW: &str = "ua:grouped-row";
 const SEPARATED: &str = "ua:grouped-row-separator";
 
-/// Whether the sheet asks for the platform's separator under this row: the
-/// lowering sets `groupedRowSeparator`, which no author can write.
-pub(crate) fn row_separator(attrs: &[Attr]) -> bool {
-    attrs.iter().any(|a| a.name == SEPARATED)
+/// What the sheet says of the platform's separator: `true` on the row it is under, `false` on the
+/// title it starts at (`title::line_start`). The lowering sets `groupedRowSeparator`, which no
+/// author can write.
+pub(crate) fn row_separator(attrs: &[Attr]) -> Option<bool> {
+    attrs
+        .iter()
+        .find(|a| a.name == SEPARATED)
+        .map(|a| matches!(a.value, Expr::Bool(true, _)))
 }
 
 /// Rows and their detail accessories belong to the grouped list's press
@@ -198,7 +202,15 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
     let mut rest = Vec::with_capacity(attrs.len());
     for a in attrs {
         if let Some(stripped) = a.name.strip_prefix(MARK) {
-            if ![BUTTON_CONTEXT, SEPARATED, actions::ACTION_MARK].contains(&a.name.as_str()) {
+            if ![
+                BUTTON_CONTEXT,
+                ROW,
+                SEPARATED,
+                actions::ACTION_MARK,
+                pair::PAIR,
+            ]
+            .contains(&a.name.as_str())
+            {
                 sheet.push(Attr {
                     name: stripped.to_owned(),
                     value: a.value.clone(),
@@ -241,7 +253,14 @@ pub(crate) fn may_cover_viewport(roots: &[Node]) -> bool {
 
 /// The list's own sheet, before its author's rows; `listStyle` is always
 /// written, so a host finds a grouped list by its prop.
-pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[Attr]) -> Vec<Attr> {
+pub(crate) fn list_rows(
+    list: inset::Sheet,
+    span: Span,
+    cover: bool,
+    attrs: &[Attr],
+    children: &[Node],
+) -> Vec<Attr> {
+    let style = list.look.style;
     let ground = if style == "plain" {
         "ground-plain"
     } else {
@@ -251,14 +270,26 @@ pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[A
         m("background-color", ground, span),
         s("listStyle", style, span),
     ];
-    if let Some((_, value)) = list_bottom(Some(style), span) {
-        sheet.push(attr("padding-bottom", value, span));
+    for (row, value) in list_space(list.look, children, span) {
+        let name = crate::vocab::style_longhand(row).expect("a padding has a name");
+        sheet.push(attr(name, value, span));
+    }
+    // Start with one section in the list's 512-point bootstrap window.
+    // A single-row estimate could build the entire feed before measurement.
+    if crate::collection::is_virtual_list("list", attrs)
+        && !attrs.iter().any(|a| a.name == "estimated-item-height")
+    {
+        sheet.push(n("estimated-item-height", 512., span));
     }
     if cover {
         sheet.extend(side_rows(attrs, &[], span));
     }
     let mut rows = split(&sheet).0;
     rows.extend(attrs.iter().filter(|a| a.name != CARD_INSET).cloned());
+    // A host reads the style without the words after it.
+    for a in rows.iter_mut().filter(|a| a.name == "listStyle") {
+        a.value = Expr::Str(style.into(), a.value.span());
+    }
     rows
 }
 
@@ -266,16 +297,20 @@ pub(crate) fn list_rows(style: &'static str, span: Span, cover: bool, attrs: &[A
 /// literal projection only when the two arms agree.
 pub(crate) fn grouped_choice(attrs: &[Attr], a: &[Attr], b: &[Attr]) -> Result<bool, LowerError> {
     if attrs.iter().any(|attr| attr.name == "listStyle") {
-        return Ok(style("list", attrs)?.is_some());
+        return Ok(looks("list", attrs)?.is_some());
     }
-    let first = style("list", a)?;
-    Ok(first.is_some() && first == style("list", b)?)
+    let first = looks("list", a)?;
+    Ok(first.is_some() && first == looks("list", b)?)
 }
 
 pub(crate) fn side_rows(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<Attr> {
     let mut sheet = Vec::new();
     // Leaving both sides to scroll insets gives full-width rows sideways travel.
     let rows: Vec<_> = attrs.iter().chain(class).flat_map(tags::rows).collect();
+    // Either inline edge can occupy either side after a direction change.
+    if rows.contains(&StyleId::PaddingInlineStart) || rows.contains(&StyleId::PaddingInlineEnd) {
+        return sheet;
+    }
     let left = !rows.contains(&StyleId::PaddingLeft);
     let right = !rows.contains(&StyleId::PaddingRight);
     let sized = rows
@@ -347,8 +382,11 @@ type ResolveClassRows<'a> = dyn Fn(&[Attr]) -> Result<Option<(String, Vec<Attr>)
 #[derive(Clone, Copy)]
 pub(crate) struct ClassRows<'a> {
     pub(crate) rows: &'a ResolveClassRows<'a>,
+    pub(crate) inspect: bool,
     pub(crate) without_inherited: &'a dyn Fn(&[Attr]) -> Option<Vec<Attr>>,
     pub(crate) cx: Option<&'a crate::cx::LowerCx>,
+    /// Which titles the separators of these rows start at.
+    pub(crate) follow: Follow,
 }
 
 impl ClassRows<'_> {
@@ -362,6 +400,19 @@ impl ClassRows<'_> {
             None => std::borrow::Cow::Borrowed(attrs),
         }
     }
+
+    /// What an element's class writes.
+    pub(crate) fn classed(&self, attrs: &[Attr]) -> Vec<Attr> {
+        let class = self.expand(&self.own(attrs)).ok().flatten();
+        class.map(|(_, rows)| rows).unwrap_or_default()
+    }
+
+    /// What an element's class and then its own attributes write; the last of a name counts.
+    pub(crate) fn written(&self, attrs: &[Attr]) -> Vec<Attr> {
+        let mut rows = self.classed(attrs);
+        rows.extend(self.own(attrs).iter().cloned());
+        rows
+    }
 }
 
 /// The list's children with the sheet written into them: each `section`'s
@@ -374,7 +425,7 @@ pub(crate) fn sections(
     class: ClassRows<'_>,
     declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Vec<Node>, LowerError> {
-    children
+    let mut sections = children
         .iter()
         .enumerate()
         .map(|(i, child)| {
@@ -385,7 +436,12 @@ pub(crate) fn sections(
                 section(list, node, first, class, declaration_arms)
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    // The other hosts have no readable width.
+    if list.look.readable && class.cx.and_then(|cx| cx.shortcut_platform) == Some("ios") {
+        inset::widen(&mut sections);
+    }
+    Ok(sections)
 }
 
 /// `node` with `f` applied to each element it is or holds through `if`,
@@ -428,7 +484,7 @@ fn section(
         unreachable!("`over` passes elements")
     };
     let span = *span;
-    let style = list.style;
+    let style = list.look.style;
     if tag != "section" {
         return err(
             "lower-grouped-list",
@@ -462,7 +518,62 @@ fn section(
             span,
         );
     }
-    let rows = &children[head..children.len() - tail];
+    let (above, last) = children.split_at(children.len() - tail);
+    let rows = &above[head..];
+    let plain = style == "plain";
+    // The margin below a conditional footer, or below the rows without it, is an empty
+    // box's: it collapses with the footer's own and through the section. An authored
+    // margin of the section replaces both.
+    let authors_bottom = || {
+        let written = class.written(attrs);
+        written
+            .iter()
+            .any(|a| tags::rows(a).contains(&StyleId::MarginBottom))
+    };
+    let spaces = (!plain && !last.is_empty() && !authors_bottom()).then(|| {
+        ["section-bottom-footer", list.gap("section-bottom")].map(|metric| Node::Element {
+            tag: "view".into(),
+            positional: Vec::new(),
+            attrs: vec![m("margin-bottom", metric, span)],
+            children: Vec::new(),
+            span,
+            instance: *instance,
+        })
+    });
+    // A windowed host gives each section a slot, where an empty box's margin collapses with
+    // nothing. The section takes the margin by the footer's own conditions.
+    let boxes = spaces.as_ref().filter(|_| !list.windowed);
+    let conditional = last
+        .first()
+        .and_then(|footer| messages::conditional_footer(footer, boxes, declaration_arms));
+    let moved = conditional.is_some() && boxes.is_some();
+    let shown = if list.windowed && conditional.is_some() && spaces.is_some() {
+        let Some(shown) = messages::footer_shown(&last[0], declaration_arms) else {
+            return err(
+                "lower-grouped-list",
+                "a `virtualized` list reads from the section whether this `footer` has a text, and here a condition inside a component with a `state`, `resource` or `mutation` decides it: move that condition out of the component, or give the component a `text` for every case",
+                last[0].span(),
+            );
+        };
+        // In a slot, a margin inside the section adds to the section's own.
+        let spaced = Node::walk(last).find_map(|node| match node {
+            Node::Element { attrs, .. } => class
+                .written(attrs)
+                .into_iter()
+                .find(|a| tags::rows(a).contains(&StyleId::MarginBottom)),
+            _ => None,
+        });
+        if let Some(margin) = spaced {
+            return err(
+                "lower-grouped-list",
+                "in a `virtualized` list, a `footer` that comes and goes leaves the space below it to its section: use `padding-bottom` in the `footer`, or set `margin-bottom` on the `section`",
+                margin.span,
+            );
+        }
+        Some(shown)
+    } else {
+        None
+    };
     if let Some(stray) = rows.iter().find_map(stray_label) {
         return err(
             "lower-grouped-list",
@@ -470,10 +581,8 @@ fn section(
             stray.span,
         );
     }
-    for label in children[..head]
-        .iter()
-        .chain(&children[children.len() - tail..])
-    {
+    let always = if conditional.is_some() { &[] } else { last };
+    for label in children[..head].iter().chain(always) {
         if let Node::Element {
             tag,
             children,
@@ -482,8 +591,8 @@ fn section(
         } = label
         {
             if !messages::text_label(tag, children) {
-                let message = messages::label(tag, children);
-                return err("lower-grouped-list", message, *span);
+                let (message, at) = messages::label(tag, children, *span);
+                return err("lower-grouped-list", message, at);
             }
         }
     }
@@ -492,7 +601,6 @@ fn section(
     // leaves none beside a header or a footer, whose own padding is the
     // space; the Mac's form spaces a header and a footer by the section. A
     // plain list's sections meet.
-    let plain = style == "plain";
     let mut sheet = if plain {
         vec![n("margin-top", 0.0, span), n("margin-bottom", 0.0, span)]
     } else {
@@ -500,16 +608,26 @@ fn section(
             (true, true) => "section-top-header-first",
             (true, false) => "section-top-header",
             (false, true) => "section-top-first",
-            (false, false) => "section-top",
+            (false, false) => list.gap("section-top"),
         };
-        let bottom = if tail == 1 {
-            "section-bottom-footer"
+        let bottom = if moved {
+            n("margin-bottom", 0.0, span)
+        } else if let Some(shown) = shown {
+            let value = Expr::Ternary(
+                Box::new(shown),
+                Box::new(mv("section-bottom-footer", span)),
+                Box::new(mv(list.gap("section-bottom"), span)),
+                span,
+            );
+            attr("margin-bottom", value, span)
+        } else if tail == 1 {
+            m("margin-bottom", "section-bottom-footer", span)
         } else {
-            "section-bottom"
+            m("margin-bottom", list.gap("section-bottom"), span)
         };
         vec![
             m("margin-top", top, span),
-            m("margin-bottom", bottom, span),
+            bottom,
             // Where a platform's form has a widest (the Mac's, centred),
             // the section is that wide at most; no row elsewhere.
             m("width", "section-width", span),
@@ -610,6 +728,11 @@ fn section(
             unreachable!("a header or footer is an element")
         };
         let span = *span;
+        let (font, ink) = if list.heads(children) {
+            ("heading-font", "heading-color")
+        } else {
+            ("header-font", "header-color")
+        };
         let mut rows = vec![
             s("box-sizing", "border-box", span),
             list.padding("padding-left", span),
@@ -626,8 +749,8 @@ fn section(
             [
                 m("padding-top", "header-padding-top", span),
                 m("padding-bottom", "header-padding-bottom", span),
-                m("font-size", "header-font", span),
-                m("color", "header-color", span),
+                m("font-size", font, span),
+                m("color", ink, span),
             ]
         });
         if !footer {
@@ -675,8 +798,14 @@ fn section(
     // where it has one shape for both (the Mac's form), its inset and its
     // corners are the inset list's, and are no row elsewhere.
     let (edge, corner) = match style {
-        "inset-grouped" => (Some("card-inset"), Some("card-radius")),
-        "grouped" => (Some("edge-inset"), Some("edge-radius")),
+        "inset-grouped" => (
+            Some("card-inset"),
+            Some(("card-radius", "card-corner-shape")),
+        ),
+        "grouped" => (
+            Some("edge-inset"),
+            Some(("edge-radius", "edge-corner-shape")),
+        ),
         _ => (None, None),
     };
     if let Some(edge) = edge {
@@ -685,10 +814,12 @@ fn section(
             list.margin("margin-right", edge, span),
         ]);
     }
-    // No card, no card corners to clip a header image to; their curve is the platform's (the Mac's continuous).
-    if let Some(corner) = corner.filter(|_| !cardless) {
-        let shape = m("corner-shape", "card-corner-shape", span);
-        group.extend([m("border-radius", corner, span), shape]);
+    // No card, no card corners to clip a header image to; their curve is the platform's.
+    if let Some((radius, shape)) = corner.filter(|_| !cardless) {
+        group.extend([
+            m("border-radius", radius, span),
+            m("corner-shape", shape, span),
+        ]);
     }
     // Where a platform's separator stands between two rows and takes no
     // height from either (the Mac's), the rows are that far apart and the
@@ -703,11 +834,15 @@ fn section(
         group.extend(shadow::card(attrs, &authored));
         group.push(shadow::mark(true, span));
     }
-    let mut styled = |n: &Node| {
-        Ok(swipe_rows::grouped(n, &|n, swiped| {
-            row(n, !cardless, swiped, class)
-        }))
+    let class = ClassRows {
+        follow: if cardless {
+            Follow::Never
+        } else {
+            Follow::on(class.cx.and_then(|cx| cx.shortcut_platform), style)
+        },
+        ..class
     };
+    let mut styled = |n: &Node| Ok(swipe_rows::grouped(n, &|n| row(n, !cardless, class)));
     let body = rows
         .iter()
         .map(|r| over(r, &mut styled))
@@ -721,11 +856,15 @@ fn section(
         span,
         instance: *instance,
     });
-    out.extend(
-        children[children.len() - tail..]
-            .iter()
-            .map(|f| label(f, true)),
-    );
+    if let Some(footer) = conditional.as_ref().or(last.first()) {
+        out.push(over(footer, &mut |node| {
+            Ok(if is(node, "footer") {
+                label(node, true)
+            } else {
+                node.clone()
+            })
+        })?);
+    }
     Ok(Node::Element {
         tag: tag.clone(),
         positional: positional.clone(),
@@ -869,16 +1008,7 @@ fn flagged(attrs: &[Attr], name: &str, yes: Expr, otherwise: Expr, span: Span) -
 
 /// The sheet's request for the platform's separator under a row.
 fn separator(separated: bool, span: Span) -> Option<Attr> {
-    separated.then(|| Attr {
-        name: SEPARATED.into(),
-        value: Expr::Bool(true, span),
-        span,
-        written: crate::IMPLIED,
-    })
-}
-
-fn s_val(value: &str, span: Span) -> Expr {
-    Expr::Str(value.into(), span)
+    separated.then(|| attr("grouped-row-separator", Expr::Bool(true, span), span))
 }
 
 /// A row and its direct parts: a cell's metrics (on iOS 52 high, 16 in, the
@@ -887,18 +1017,120 @@ fn s_val(value: &str, span: Span) -> Expr {
 /// accessory's size and colour, and what a `destructive` row is: red text
 /// where the platform's list shows that, the platform's push button where
 /// its form shows one (the Mac's, LLP 1115.002 D6).
-/// `swiped`: the row is a swipe's content, which the platform's list
-/// carries as a custom row.
 /// A grouped list's row: the sheet's rows, without the look of an element
 /// that yields it to the row (`row_look`).
-pub(crate) fn row(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> Node {
+pub(crate) fn row(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
+    let adjusted = actions::setting_row(class, node);
+    let node = adjusted.as_ref().unwrap_or(node);
+    let paired = pair::laid_out(node, class);
+    let node = paired.as_ref().unwrap_or(node);
     match crate::row_look::yielded(node) {
-        Some(own) => styled(&own, separated, swiped, class),
-        None => styled(node, separated, swiped, class),
+        Some(own) => styled(&own, separated, class),
+        None => styled(node, separated, class),
     }
 }
 
-fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> Node {
+/// A `details` is one row: its summary is the cell, and its content stands under it at the
+/// cell's inset. On iOS a line stands between the two, as between UIKit's cells. The other hosts
+/// have none.
+fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<Attr>) -> Node {
+    let span = node.span();
+    sheet.extend(separator(separated, span));
+    let mut out = with(node, sheet);
+    let Node::Element {
+        children, instance, ..
+    } = &mut out
+    else {
+        return out;
+    };
+    // `Lowerer::disclosure` refuses any other first child.
+    if !children.first().is_some_and(|n| is(n, "summary")) {
+        return out;
+    }
+    let content = children.split_off(1);
+    children[0] = row(&children[0], false, class);
+    if class.cx.is_some_and(|cx| !cx.native_scene) {
+        // A browser draws its marker only while the summary is a list item.
+        let flex =
+            ["display", "flex-direction", "align-items", "gap"].map(|n| format!("{MARK}{n}"));
+        if let Node::Element { attrs, .. } = &mut children[0] {
+            attrs.retain(|a| !flex.contains(&a.name));
+        }
+    }
+    if !content.is_empty() {
+        let lined = class.cx.and_then(|cx| cx.shortcut_platform) == Some("ios");
+        let (left, right) = if lined {
+            ("margin-left", "margin-right")
+        } else {
+            ("padding-left", "padding-right")
+        };
+        let mut attrs = vec![
+            s("box-sizing", "border-box", span),
+            m(left, "row-inset", span),
+            m(right, "row-padding-end", span),
+            m("padding-bottom", "row-padding-block", span),
+            s("font-size", BODY, span),
+            s("color", LABEL, span),
+        ];
+        if lined {
+            attrs.extend([
+                m("padding-top", "row-padding-block", span),
+                n("border-top-width", 1.0, span),
+                s("border-top-style", "solid", span),
+                m("border-top-color", "separator", span),
+            ]);
+        }
+        children.push(Node::Element {
+            tag: "column".into(),
+            positional: Vec::new(),
+            attrs,
+            children: content,
+            span,
+            instance: *instance,
+        });
+    }
+    out
+}
+
+/// Lay a native `summary` out under its author's own rows, with the label beside the indicator
+/// if it is `drawn`. A cell has its layout. The result is the gap between the children.
+pub(crate) fn summary(attrs: &mut Vec<Attr>, drawn: bool, host: Option<&str>, span: Span) -> f64 {
+    let cell = attrs.iter().any(|a| a.name.starts_with(MARK));
+    // `grouped-row-gap` is the same on each host.
+    let gap = if cell { 8.0 } else { 4.0 };
+    if !cell {
+        let mut sheet = vec![s("text-align", "start", span)];
+        if drawn {
+            sheet.extend([
+                s("display", "flex", span),
+                s("flex-direction", "row", span),
+                s("align-items", "center", span),
+                n("gap", gap, span),
+            ]);
+        }
+        // Android's smallest touch target, and WinUI's chevron button. Padding counts toward it.
+        let least = match host {
+            Some("android") => Some(48.0),
+            Some("windows") if drawn => Some(32.0),
+            _ => None,
+        };
+        if let Some(least) = least {
+            sheet.extend([
+                s("box-sizing", "border-box", span),
+                n("min-height", least, span),
+            ]);
+        }
+        attrs.splice(0..0, sheet);
+    }
+    // A host centres a button's caption under a `direction` unless the alignment is written.
+    let align = format!("{MARK}text-align");
+    for a in attrs.iter_mut().filter(|a| a.name == align) {
+        a.written = true;
+    }
+    gap
+}
+
+fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     let Node::Element {
         tag,
         attrs,
@@ -910,11 +1142,16 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         return node.clone();
     };
     let span = *span;
-    let context = if tag == "button" {
-        vec![s("button-context", "grouped-list row", span)]
-    } else {
-        Vec::new()
-    };
+    let mut context = Vec::new();
+    if class.inspect || attrs.iter().any(|a| a.name == REQUIRES) {
+        context.push(attr("grouped-row", Expr::Bool(true, span), span));
+    }
+    if tag == "button" {
+        context.push(s("button-context", "grouped-list row", span));
+    }
+    if tag == "details" {
+        return disclosed(node, separated, class, context);
+    }
     // A native button row (LLP 1069.011) is the platform's control: only
     // the rows a native button takes, and its face left alone.
     let native = attrs
@@ -959,15 +1196,16 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // its push button: the button's height, its title at the button's
     // padding and no wider than its words, and `appearance`, which is how a
     // host is told the platform draws it. Elsewhere each is the row's own.
-    let destructive = tag == "button" && attrs.iter().any(|a| a.name == "destructive");
-    let button = |row: &str, pushed: &str, plain: Expr| -> Attr {
-        attr(
-            row,
-            flagged(attrs, "destructive", mv(pushed, span), plain, span),
-            span,
-        )
-    };
-    let unset = || Expr::Str("unset".into(), span);
+    // A button keeps one shape while the app runs: under a computed flag the
+    // row keeps its own, and only its ink changes.
+    let destructive = tag == "button"
+        && matches!(
+            attrs.iter().rev().find(|a| a.name == "destructive"),
+            Some(Attr {
+                value: Expr::Bool(true, _),
+                ..
+            })
+        );
     // The row's content starts at its inset; a leading symbol stands there
     // and its text after it, where the line under the row starts too
     // (`Kernel::grouped_separator`), so an author's start padding moves all
@@ -1033,14 +1271,14 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // A label beside a field: the row wraps, so where both do not fit (the accessibility text
     // sizes) the field goes under the label, as in a `Form`, rather than squeezing the label
     // to nothing.
-    let field = field_beside_label(children);
+    let field = field_beside_label(tag, children);
     let mut sheet = vec![
         s("display", "flex", span),
         s("flex-direction", "row", span),
         s("align-items", "center", span),
         m("gap", "row-gap", span),
         if destructive {
-            button("min-height", "button-min-height", row_height)
+            m("min-height", "button-min-height", span)
         } else {
             attr("min-height", row_height, span)
         },
@@ -1068,30 +1306,12 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // button's box instead, at the row's inset and the button's padding.
     if destructive {
         sheet.extend([
-            button("box-sizing", "button-box-sizing", s_val("border-box", span)),
-            button("margin-left", "button-margin-inline", unset()),
-            button("margin-right", "button-margin-inline", unset()),
-            attr(
-                "padding-left",
-                flagged(
-                    attrs,
-                    "destructive",
-                    mv("button-padding-start", span),
-                    start,
-                    span,
-                ),
-                span,
-            ),
-            button(
-                "padding-right",
-                "button-padding-end",
-                mv("row-padding-end", span),
-            ),
-            button(
-                "appearance",
-                "button-appearance",
-                Expr::Str("none".into(), span),
-            ),
+            m("box-sizing", "button-box-sizing", span),
+            m("margin-left", "button-margin-inline", span),
+            m("margin-right", "button-margin-inline", span),
+            m("padding-left", "button-padding-start", span),
+            m("padding-right", "button-padding-end", span),
+            m("appearance", "button-appearance", span),
         ]);
     } else {
         sheet.extend([
@@ -1106,17 +1326,10 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // The title grows to push a value to the far edge; a push button's is
     // as wide as its words.
     let title_grow = || {
-        let grows = Expr::Number(1.0, span);
         if destructive {
-            flagged(
-                attrs,
-                "destructive",
-                mv("button-title-grow", span),
-                grows,
-                span,
-            )
+            mv("button-title-grow", span)
         } else {
-            grows
+            Expr::Number(1.0, span)
         }
     };
     let mut texts = Count::Known(0);
@@ -1126,6 +1339,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     let last = shown.len().saturating_sub(1);
     let mut at_shown = 0;
     let titled = title_button(class.cx, children);
+    let counted = children.iter().any(count::is);
     let mut parts = Vec::with_capacity(children.len());
     let mut counts = Vec::with_capacity(children.len());
     for (k, child) in children.iter().enumerate() {
@@ -1144,6 +1358,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
             lines,
             field,
             titled: titled == Some(k),
+            counted,
             tint: &tint,
             grow: &title_grow,
         };
@@ -1151,7 +1366,27 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         parts.push(part(child, at, &mut texts));
         counts.push((before, texts.clone()));
     }
-    let parts = value::boxed(children, parts, &counts, swiped, lines, title_grow(), span);
+    if let Some(k) = line_start(children, class) {
+        parts[k] = starts_line(&parts[k]);
+    }
+    let written = class.written(attrs);
+    let parts = if cell::own_layout(&written).is_some() {
+        parts
+    } else {
+        let align = written.into_iter().rfind(|a| a.name == "align-items");
+        let mut parts = value::boxed(
+            children,
+            parts,
+            &counts,
+            class,
+            align,
+            lines,
+            title_grow(),
+            span,
+        );
+        value::label(&mut parts, class, span);
+        parts
+    };
     let Node::Element {
         tag,
         positional,
@@ -1172,325 +1407,5 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
         children: parts.iter().map(|n| disclosure(class.cx, n)).collect(),
         span: *span,
         instance: *instance,
-    }
-}
-
-/// A row's part at `i` of `last + 1`: a leading icon, a trailing
-/// accessory, the title and its value, a subtitle stack. An `if` is read
-/// through, so a checkmark shown by a condition is styled as one.
-#[derive(Clone, Copy)]
-struct Place<'a> {
-    i: usize,
-    last: usize,
-    /// Whether a `column` here is the row's text stack (`text_stack`).
-    stack: bool,
-    row_attrs: &'a [Attr],
-    class: ClassRows<'a>,
-    /// Whether a stack of lines here takes the cell's margins (`stacks`).
-    lines: bool,
-    /// The field beside the row's label, if it is such a row.
-    field: Option<Field>,
-    /// Whether this part is the button that holds the row's title (D4).
-    titled: bool,
-    /// The row's ink over a colour: its destructive or disabled one.
-    tint: &'a dyn Fn(Expr) -> Expr,
-    /// The title's `flex-grow`.
-    grow: &'a dyn Fn() -> Expr,
-}
-
-/// How many texts come before a part: known, or chosen by one `if`'s
-/// condition (then, otherwise). Deeper choices count the fewer.
-#[derive(Clone)]
-enum Count {
-    Known(usize),
-    Cond(Expr, usize, usize),
-}
-
-impl Count {
-    fn low(&self) -> usize {
-        match self {
-            Count::Known(n) => *n,
-            Count::Cond(_, a, b) => *a.min(b),
-        }
-    }
-}
-
-fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
-    let Place {
-        i,
-        last,
-        stack,
-        row_attrs,
-        class,
-        lines,
-        field,
-        titled,
-        tint,
-        grow: title_grow,
-    } = at;
-    if let Node::When {
-        tag,
-        cond,
-        then,
-        otherwise,
-        span,
-    } = child
-    {
-        let start = Count::Known(texts.low());
-        *texts = start.clone();
-        let then: Vec<Node> = then.iter().map(|c| part(c, at, texts)).collect();
-        let after_then = std::mem::replace(texts, start);
-        let otherwise: Vec<Node> = otherwise.iter().map(|c| part(c, at, texts)).collect();
-        *texts = match (after_then, texts.clone()) {
-            (Count::Known(a), Count::Known(b)) if a == b => Count::Known(a),
-            (Count::Known(a), Count::Known(b)) => Count::Cond(cond.clone(), a, b),
-            (a, b) => Count::Known(a.low().min(b.low())),
-        };
-        return Node::When {
-            tag: *tag,
-            cond: cond.clone(),
-            then,
-            otherwise,
-            span: *span,
-        };
-    }
-    if let Node::Match {
-        tag,
-        subject,
-        some,
-        none,
-        span,
-    } = child
-    {
-        // A `match` has no condition to choose by: its arms count the
-        // fewer, and a symbol in first place there is not a leading one.
-        let at = Place {
-            i: if i == 0 { usize::MAX } else { i },
-            ..at
-        };
-        let start = Count::Known(texts.low());
-        *texts = start.clone();
-        let arm: Vec<Node> = some.1.iter().map(|c| part(c, at, texts)).collect();
-        let after_some = std::mem::replace(texts, start);
-        let none: Vec<Node> = none.iter().map(|c| part(c, at, texts)).collect();
-        *texts = Count::Known(after_some.low().min(texts.low()));
-        return Node::Match {
-            tag: *tag,
-            subject: subject.clone(),
-            some: (some.0.clone(), arm),
-            none,
-            span: *span,
-        };
-    }
-    let Node::Element { tag, span: at, .. } = child else {
-        return child.clone();
-    };
-    let at = *at;
-    match (tag.as_str(), symbol(class.cx, child)) {
-        // LLP 1116.021 D4: the button that holds the title is the title.
-        _ if titled => {
-            *texts = Count::Known(1);
-            title_face(child)
-        }
-        // The leading symbol: at the row's inset, in UIKit's cell and the
-        // Mac's form alike, its text after it. Its tint is the platform's too.
-        ("image", Some(name)) if i == 0 && accessory(name).is_none() => with(
-            child,
-            vec![
-                m("width", "symbol-width", at),
-                m("height", "symbol-height", at),
-                s("object-fit", "contain", at),
-                m("margin-right", "symbol-gap", at),
-                n("flex-shrink", 0.0, at),
-                m("color", "symbol-tint", at),
-                attr("-exact-tint-color", tint(mv("symbol-tint", at)), at),
-            ],
-        ),
-        ("image", Some(name)) if i == last && accessory(name).is_some() => {
-            let check = accessory(name) == Some("checkmark");
-            let (width, height) = if check {
-                ("checkmark-width", "checkmark-height")
-            } else {
-                ("chevron-width", "chevron-height")
-            };
-            with(
-                child,
-                vec![
-                    m("width", width, at),
-                    m("height", height, at),
-                    s("object-fit", "contain", at),
-                    m("font-weight", "accessory-weight", at),
-                    n("flex-shrink", 0.0, at),
-                    // A checkmark's ink is the platform's: the tint in
-                    // UIKit's cell, the label's in the Mac's form. A
-                    // symbol is drawn in its `color` (LLP 1081 stage 2),
-                    // which a custom row's chevron or checkmark shows.
-                    if check {
-                        m("color", "checkmark-tint", at)
-                    } else {
-                        s("color", TERTIARY, at)
-                    },
-                ],
-            )
-        }
-        // Not shown, not counted, as the kernel reads it (D4).
-        ("text", _) if hidden(child) => child.clone(),
-        ("text", _) => {
-            // The first text is the title: it grows, in the row's colour;
-            // a later one is the value, in the secondary colour.
-            let grow = |title: bool| {
-                if title {
-                    title_grow()
-                } else {
-                    Expr::Number(0.0, at)
-                }
-            };
-            let colour = |title: bool| {
-                if title {
-                    tint(Expr::Str(LABEL.into(), at))
-                } else {
-                    Expr::Str(SECONDARY.into(), at)
-                }
-            };
-            let choose = |c: &Expr, a: Expr, b: Expr| {
-                Expr::Ternary(Box::new(c.clone()), Box::new(a), Box::new(b), at)
-            };
-            // Beside a field the title keeps its words' width, and the row
-            // wraps instead (`field_beside_label`).
-            let squeeze = || field.is_none().then(|| n("min-width", 0.0, at));
-            let (sheet, next) = match texts.clone() {
-                Count::Known(count) => (
-                    if count == 0 {
-                        [Some(attr("flex-grow", grow(true), at)), squeeze()]
-                            .into_iter()
-                            .flatten()
-                            .collect()
-                    } else {
-                        vec![attr("color", colour(false), at)]
-                    },
-                    Count::Known(count + 1),
-                ),
-                Count::Cond(c, a, b) => (
-                    [
-                        Some(attr(
-                            "flex-grow",
-                            choose(&c, grow(a == 0), grow(b == 0)),
-                            at,
-                        )),
-                        squeeze(),
-                        Some(attr(
-                            "color",
-                            choose(&c, colour(a == 0), colour(b == 0)),
-                            at,
-                        )),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .collect(),
-                    Count::Cond(c, a + 1, b + 1),
-                ),
-            };
-            *texts = next;
-            with(child, sheet)
-        }
-        ("button", _)
-            if i == last
-                && matches!(child, Node::Element { children, .. }
-            if matches!(children.as_slice(), [only] if symbol(class.cx, only).is_some_and(|s| s == "info.circle" || s == "info.circle.fill"))) =>
-        {
-            with(
-                child,
-                vec![s("button-context", "grouped-list detail accessory", at)],
-            )
-        }
-        // A control beside the title, where the platform's form draws it
-        // its own way (the Mac's: the small switch, a field's text at the
-        // far edge); no row elsewhere.
-        ("input", _) if i == last && switch(child) => {
-            with(child, vec![m("-exact-control-size", "switch-size", at)])
-        }
-        // A text field beside its label is 8rem at the far edge, so the
-        // fields of a section line up and the label, the author's `flex=1`
-        // one too, keeps the rest; 8rem and a short label fit on one line up
-        // to the largest size before the accessibility ones, and past it the
-        // row wraps the field under the label. A date, time or menu keeps its
-        // own width. Under the label either is as narrow as the line. An
-        // author's `flex=1` on the field (the number-field recipe writes it)
-        // grows it from the same basis: CSS's `1 1 0%` let the label squeeze
-        // it to "…" at the accessibility sizes instead of wrapping.
-        ("input", _) if texts.low() >= 1 && text_field(child) => with(
-            &grown_field(child).unwrap_or_else(|| child.clone()),
-            vec![
-                m("text-align", "field-align", at),
-                n("flex-grow", 0.0, at),
-                n("flex-shrink", 1.0, at),
-                s("flex-basis", "8rem", at),
-                n("min-width", 0.0, at),
-            ],
-        ),
-        // An author's `flex=1` on a menu or date grows it from its own width, as on a text
-        // field: from CSS's 0% basis the row never wrapped it under its label, and at the
-        // accessibility sizes it took a sliver its title broke into letters in.
-        ("input" | "select", _) if texts.low() >= 1 && field_kind(child) == Some(Field::Picker) => {
-            with(
-                &grown_field(child).unwrap_or_else(|| child.clone()),
-                vec![n("min-width", 0.0, at)],
-            )
-        }
-        ("column", _) if stack => cell::column(child, row_attrs, class),
-        // A column around the title's one text is the title, as a stack of lines is: a text
-        // after it is the value at the far edge, not a second title sharing the row's room.
-        _ if !stack && matches!(texts, Count::Known(0)) && one_line(child) => {
-            *texts = Count::Known(1);
-            if sized(child) {
-                child.clone()
-            } else {
-                with(
-                    child,
-                    vec![attr("flex-grow", title_grow(), at), n("min-width", 0.0, at)],
-                )
-            }
-        }
-        _ if !stack && stacks(child) => {
-            let mut margins = if lines {
-                vec![
-                    m("margin-top", "lines-padding-block", at),
-                    m("margin-bottom", "lines-padding-block", at),
-                ]
-            } else {
-                Vec::new()
-            };
-            // LLP 1116.020 D5: a stack before any text is the title, and grows as a title
-            // does, so a text after it is the value at the far edge (`RowText` straight in a
-            // section drew it mid-row). A stack its author sized is laid out as written:
-            // three `flex=1` columns of figures keep CSS's `min-width: auto`, and a first one
-            // given `min-width: 0` here was squeezed under its caption's width at the largest
-            // text size.
-            if matches!(texts, Count::Known(0)) {
-                if !sized(child) {
-                    margins.extend([attr("flex-grow", title_grow(), at), n("min-width", 0.0, at)]);
-                }
-                *texts = Count::Known(1);
-            }
-            // A control's lines are its label, in its own colour.
-            match tag.as_str() {
-                "button" | "link" => with(child, margins),
-                _ => stack_of_lines(child, margins),
-            }
-        }
-        // The row's one part, a box the author laid its content out in (a button's face in a
-        // `row`), fills the cell, as a hand-built cell pins its stack to its content view's
-        // edges. As wide as its content, a bar in it was a share of its label's width.
-        ("row" | "column" | "view", _) if i == 0 && last == 0 && !sized(child) => with(
-            child,
-            vec![attr("flex-grow", title_grow(), at), n("min-width", 0.0, at)],
-        ),
-        // A box its author grows (`flex=1`) before any text is the title, the text after it
-        // the value: as a second title, water-tracker's "Goal met" squeezed its bar.
-        ("row" | "column" | "view", _) if matches!(texts, Count::Known(0)) && grows(child) => {
-            *texts = Count::Known(1);
-            child.clone()
-        }
-        _ => child.clone(),
     }
 }

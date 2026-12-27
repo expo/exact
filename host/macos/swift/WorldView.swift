@@ -11,7 +11,7 @@ private final class MacWorldWake {
   init(_ view: MacWorldView) {
     let s = DispatchSource.makeUserDataAddSource(queue: .main)
     s.setEventHandler { [weak view] in
-      MainActor.assumeIsolated { view?.drainOutputs() }
+      MainActor.assumeIsolated { view?.drainWorldOutputs() }
     }
     s.resume()
     self.source = s
@@ -23,7 +23,7 @@ private final class MacWorldWake {
 }
 
 @MainActor
-final class MacWorldView: NSView, WorldGamepadHost {
+class MacWorldView: NSView, WorldGamepadHost {
   var surfaceName = ""
   var onRecord: ((String) -> Void)?
   var onRefusal: ((String) -> Void)?
@@ -64,7 +64,9 @@ final class MacWorldView: NSView, WorldGamepadHost {
       readMacWorldSnapshot(
         handle, &w, &h, &gen, raw.bindMemory(to: UInt8.self).baseAddress, byteCount)
     }
-    guard copied == byteCount else { return false }
+    // A frame from before a resize would fill the picture stretched.
+    guard copied == byteCount, metalLayer.drawableSize == CGSize(width: Int(w), height: Int(h))
+    else { return false }
     let info = CGBitmapInfo(
       rawValue: CGBitmapInfo.byteOrder32Little.rawValue
         | CGImageAlphaInfo.premultipliedFirst.rawValue)
@@ -121,6 +123,8 @@ final class MacWorldView: NSView, WorldGamepadHost {
 
   private static let wantsSnapshotCapture =
     ProcessInfo.processInfo.arguments.contains("--exact-snapshot-png")
+    || macWorldSnapshotSupported()
+      && ProcessInfo.processInfo.arguments.contains("--exact-control-socket")
   private static let isOffscreenBackgroundProbe =
     wantsSnapshotCapture && ProcessInfo.processInfo.arguments.contains("--exact-background")
 
@@ -177,14 +181,14 @@ final class MacWorldView: NSView, WorldGamepadHost {
     guard let mounted else {
       // Release retained wake object if mount returned null before taking ownership.
       Unmanaged<MacWorldWake>.fromOpaque(wakePtr).release()
-      return finish("exact_world_mount returned null for surface \(surfaceName)")
+      return fail("exact_world_mount returned null for surface \(surfaceName)")
     }
     handle = mounted
     if Self.wantsSnapshotCapture {
       enableMacWorldSnapshot(mounted, offscreenProbe: Self.isOffscreenBackgroundProbe)
     }
     if let window { reportWindow(window) }
-    drainOutputs()
+    drainWorldOutputs()
   }
 
   private func reportWindow(_ window: NSWindow) {
@@ -263,6 +267,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
   }
 
   private func removeLifecycleObservers() {
+    heldModifiers = 0
     for (center, token) in observers { center.removeObserver(token) }
     observers.removeAll(keepingCapacity: true)
   }
@@ -287,6 +292,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
     on(NSWindow.didDeminiaturizeNotification, window) { $0.setSuspended(false) }
     on(NSWindow.didChangeOcclusionStateNotification, window) { $0.setVisible($0.windowVisible) }
     on(NSWindow.didResignKeyNotification, window) {
+      $0.heldModifiers = 0
       if let h = $0.handle { _ = exact_world_set_focus(h, false) }
       $0.gamepads.input?.setActive(false, running: $0.visible && !$0.suspended)
     }
@@ -343,6 +349,13 @@ final class MacWorldView: NSView, WorldGamepadHost {
     if !sendKeyEvent(event, down: false) { super.keyUp(with: event) }
   }
 
+  // A release belongs to the world that saw the press, even after a field takes focus.
+  private var heldModifiers: UInt64 = 0
+
+  override func flagsChanged(with event: NSEvent) {
+    if !sendKeyEvent(event, down: false) { super.flagsChanged(with: event) }
+  }
+
   private func postPointer(phase: UInt8, event: NSEvent) {
     guard let handle else { return }
     let pt = convert(event.locationInWindow, from: nil)
@@ -350,34 +363,37 @@ final class MacWorldView: NSView, WorldGamepadHost {
   }
 
   func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
-    guard let handle else { return false }
-    var w3cCode = Self.w3cCodeForKeyEvent(event)
-    guard !w3cCode.isEmpty else { return false }
+    guard let handle, case (var w3cCode, let down)? = Self.worldKey(event, down: down) else {
+      return false
+    }
+    if event.type == .flagsChanged {
+      let key = UInt64(1) << event.keyCode
+      if down {
+        guard let window = window as? ExactWindow, let host = window.sessionView,
+          !(window.firstResponder is NSTextView), window.attachedSheet == nil,
+          host.routeSheets.front == nil, appOpenDialogsCount(host) == 0
+        else { return false }
+        heldModifiers |= key
+      } else {
+        guard heldModifiers & key != 0 else { return false }
+        heldModifiers &= ~key
+      }
+    }
     w3cCode.withUTF8 {
       exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)
     }
     return true
   }
 
-  private static let specialW3CCodes: [String: String] = [
-    " ": "Space", "\r": "Enter", "\n": "Enter", "\t": "Tab", "\u{1B}": "Escape",
-    "\u{7F}": "Backspace", "\u{F700}": "ArrowUp", "\u{F701}": "ArrowDown", "\u{F702}": "ArrowLeft",
-    "\u{F703}": "ArrowRight",
-  ]
-
-  private static func w3cCodeForKeyEvent(_ event: NSEvent) -> String {
-    let (_, mapped) = macKeyCodeToW3C(event.keyCode)
-    if !mapped.isEmpty { return mapped }
-    guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return "" }
-    if let special = specialW3CCodes[chars] { return special }
-    if chars.count == 1, let ch = chars.first, ch.isASCII {
-      if ch.isLetter { return "Key\(ch.uppercased())" }
-      if ch.isNumber { return "Digit\(ch)" }
-    }
-    return chars
+  /// Name a key by its physical code.
+  static func worldKey(_ event: NSEvent, down: Bool) -> (String, Bool)? {
+    let code = macKeyCodeToW3C(event.keyCode).1
+    guard !code.isEmpty else { return nil }
+    guard event.type == .flagsChanged else { return (code, down) }
+    return macModifierIsDown(event).map { (code, $0) }
   }
 
-  func drainOutputs() {
+  func drainWorldOutputs() {
     guard let handle else { return }
     if gamepads.attachIfReady(self) {
       // The first focus notification may have preceded input readiness.
@@ -409,15 +425,21 @@ final class MacWorldView: NSView, WorldGamepadHost {
       audio.stop()
       removeLifecycleObservers()
       exact_world_close(handle)
-      return finish(lastRefusal ?? "the world ended", reasons)
+      return fail(lastRefusal ?? "the world ended", reasons)
     }
     for reason in reasons { onRefusal?(reason) }
   }
 
-  private func finish(_ message: String, _ reasons: [String] = []) {
+  func fail(_ message: String, _ reasons: [String] = []) {
     guard failure == nil else { return }
     failure = message
     if reasons.isEmpty { onRefusal?(message) }
     for reason in reasons { onRefusal?(reason) }
+  }
+}
+
+extension SessionView {
+  override func flagsChanged(with event: NSEvent) {
+    if !forwardMacWorldKey(self, event: event, down: false) { super.flagsChanged(with: event) }
   }
 }

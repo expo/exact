@@ -9,6 +9,7 @@ use crate::simple_inline::support::{
     can_reuse_prebuilt, col_span_area_x, insert_or_reuse_childless, positioned_item_offset,
     record_grid_child_obs, solve_childless_item,
 };
+use crate::style::ContentAlign;
 use crate::tracks::Track;
 use exact_layout::*;
 
@@ -42,7 +43,7 @@ pub(super) fn recover_extent(
     let style = tree.style(node);
     let margin = |side: usize| {
         let length = style.margin[side];
-        if length == LengthValue::Auto || column.is_none() && length.reads_basis(calc) {
+        if length.is_auto() || column.is_none() && length.reads_basis(calc) {
             return None;
         }
         Some(
@@ -63,9 +64,9 @@ pub(super) fn recover_extent(
     let stretched = (align == AlignSelf::Stretch
         || (align == AlignSelf::Normal && style.aspect_ratio.is_none()))
         && !style.leaf_sizing.is_replaced()
-        && style.size[axis] == LengthValue::Auto
-        && (style.min_size[axis] == LengthValue::Auto || style.min_size[axis].is_zero_px())
-        && style.max_size[axis] == LengthValue::Auto
+        && style.size[axis].is_auto()
+        && (style.min_size[axis].is_auto() || style.min_size[axis].is_zero_px())
+        && style.max_size[axis].is_auto()
         && (column.is_some() || !style.padding.iter().any(|p| p.reads_basis(calc)));
     if !stretched || fixed <= box_edges(style, column, calc).ok()?[axis] {
         return None;
@@ -122,7 +123,11 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
 
     pub(super) fn item_eligible(&self, ch: NodeKey, cinfo: &NodeInfo<'_>) -> Option<(bool, bool)> {
         let (tree, s) = (self.ctx.tree, self.s);
-        Some(self.solvers.eligible(tree, s, self.calc, ch, cinfo)?.0)
+        Some(
+            self.solvers
+                .eligible((tree, self.ctx.arena), s, self.calc, ch, cinfo)?
+                .0,
+        )
     }
 
     pub(super) fn expected_offset(
@@ -219,11 +224,22 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             }
             let probe = prebuilt.take_if(|&mut (id, fixed_x, _)| {
                 let height = arena.with(id, |f| f.size.height);
-                can_reuse_prebuilt(self.ctx.tree, ch, cinfo, fixed_x, &fgeo.space, height)
+                can_reuse_prebuilt(
+                    (self.ctx.tree, arena),
+                    ch,
+                    cinfo,
+                    fixed_x,
+                    &fgeo.space,
+                    height,
+                )
             });
             let (id, run, in_slot) = if let Some((id, _, run)) = probe {
                 (id, run, false)
             } else {
+                if let Some((measured, _, run)) = prebuilt.filter(|_| cold.recording_obs()) {
+                    cold.keep_layout(ch, cs.display.child_solver(), measured);
+                    cold.note_measured(measured, run);
+                }
                 let prev = Some(old_frag);
                 cold.layout_child(self.ctx, (ch, cinfo), fgeo.space, slot, prev, budget)?
             };
@@ -241,7 +257,8 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         };
         // Removing a projection can change the exported line without resizing the item.
         let (height, lines) = (child.size.height, child.baselines);
-        super::record_baselines(baselines, idx, self.last_item, flow[1], height, lines);
+        let ends = [0, self.last_item];
+        super::record_baselines(baselines, idx, ends, flow[1], height, lines);
         Some(PatchedItem {
             id,
             child,
@@ -250,6 +267,15 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             in_slot,
             fitted,
         })
+    }
+
+    /// Whether the first row starts at the content edge and only the gap separates the rows:
+    /// `align-content` has moved none.
+    pub(super) fn rows_are_packed(&self) -> bool {
+        let aligned = self.geom.align[1];
+        matches!(aligned, ContentAlign::Start | ContentAlign::Stretch)
+            || self.geom.basis[1].is_none()
+                && self.geom.limits[1] == [LayoutUnit::ZERO, LayoutUnit::MAX]
     }
 
     pub(super) fn recover_cell_row(
@@ -282,10 +308,10 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         if let Some(pser) = self.prev_serial.filter(|_| !item.in_slot) {
             let cell = self.cells[idx];
             record_grid_child_obs(
-                arena,
+                self.ctx,
                 cold,
                 (self.ctx.node, pser),
-                (self.kids[idx], self.ctx.tree.style(self.kids[idx]).display),
+                self.kids[idx],
                 self.cols,
                 (
                     usize::from(cell.col_start),
@@ -294,6 +320,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                 ),
                 (item.id, item.run),
                 (item.fitted, false),
+                None,
             );
         }
         list.replace(

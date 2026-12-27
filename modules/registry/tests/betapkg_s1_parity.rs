@@ -143,7 +143,8 @@ fn l1_run<R: L1Reducer>(
 }
 
 fn assert_parity(pkg: &str, l0: &[DoorTraceEvent], l1: &[DoorTraceEvent], real: &[DoorTraceEvent]) {
-    compare_door_traces(l0, l1).unwrap_or_else(|e| panic!("{pkg} L0/L1: {e}"));
+    // Two doubles that each match the real trace also match each other.
+    compare_door_traces(l0, real).unwrap_or_else(|e| panic!("{pkg} L0/Real: {e}"));
     compare_door_traces(l1, real).unwrap_or_else(|e| panic!("{pkg} L1/Real: {e}"));
     let completed = real
         .iter()
@@ -303,6 +304,7 @@ fn wifi() -> exact_pkg_device::NetworkSnapshot {
         is_internet_reachable: Some(true),
         save_data: false,
         expensive: false,
+        revision: 1,
     }
 }
 
@@ -400,6 +402,7 @@ fn an_export_pdf_reply_carrying_a_byte_length_object_is_refused() {
         callbacks: vec![],
         durable: None,
         grants: vec![],
+        read_only: false,
         requires_user_activation: false,
         requires_foreground: false,
         doc: String::new(),

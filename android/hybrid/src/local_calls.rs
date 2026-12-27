@@ -3,7 +3,7 @@
 use crate::Session;
 #[cfg(feature = "ibex-carrier")]
 use exact_core_engine::ibex_carrier::LocalCall;
-use exact_core_engine::{Capability, DataPath};
+use exact_core_engine::Capability;
 use exact_engine_api::{CallFailure, CallFailureKind, Engine, Reply, Verdict};
 use std::collections::BTreeMap;
 
@@ -14,6 +14,9 @@ pub(crate) struct LocalCalls {
     active: BTreeMap<u64, Capability>,
     sequences: BTreeMap<u64, u64>,
     account_change: Option<u64>,
+    /// The mount that each pressed call stays with, as a node and its generation.
+    #[cfg(feature = "app-modules")]
+    mounts: BTreeMap<u64, (u32, u32)>,
     pending: Vec<(u64, Vec<u8>)>,
     #[cfg(feature = "ibex-carrier")]
     scripts: BTreeMap<u64, (Capability, LocalCall)>,
@@ -22,10 +25,30 @@ pub(crate) struct LocalCalls {
 }
 
 fn unavailable() -> Reply {
-    Reply::Called(Err(CallFailure::new(
+    Reply::Called(Err(failed(None)))
+}
+
+/// The app reads `code` from the failure, or `error` without one. A reason can follow the code
+/// after a space.
+fn failed(failure: Option<&str>) -> CallFailure {
+    let (code, reason) = match failure.map(|text| text.split_once(' ').unwrap_or((text, ""))) {
+        Some((code, reason)) => (Some(code), reason),
+        None => (None, ""),
+    };
+    let message = match code {
+        _ if !reason.is_empty() => reason,
+        Some("targetGone") => "View command target is gone",
+        Some("TooLarge") => "The call is too large for Android to pass on",
+        Some("PermissionDenied") => {
+            "The app has no permission for this call. The person can allow it in Settings"
+        }
+        _ => "Android module operation failed",
+    };
+    CallFailure::with_source_code(
         CallFailureKind::Unavailable,
-        "Android module operation failed",
-    )))
+        message,
+        code.map(str::to_owned),
+    )
 }
 
 impl LocalCalls {
@@ -38,7 +61,7 @@ impl LocalCalls {
         self.serial
     }
 
-    fn issue(
+    pub(crate) fn issue(
         &mut self,
         cap: Capability,
         package: &str,
@@ -101,13 +124,23 @@ impl Session {
     pub(crate) fn pump_with_local_calls(&mut self, now_ms: u64) {
         for _ in 0..16 {
             self.engine.sync_auth_fence();
+            #[cfg(exact_app_http)]
+            let mut progressed = self.drain_app_http();
+            #[cfg(not(exact_app_http))]
+            let mut progressed = false;
             let _ = self
                 .loader
                 .pump(&mut self.engine, &mut self.transport, now_ms);
-            let calls = self.engine.released_calls();
+            #[cfg(feature = "app-modules")]
+            let calls = self.engine.take_module_calls(false);
+            #[cfg(not(feature = "app-modules"))]
+            let calls = self
+                .engine
+                .released_calls()
+                .into_iter()
+                .map(|c| (c, false, None::<u32>));
             let activation = std::mem::take(&mut self.local_calls.activation);
-            let mut progressed = false;
-            for call in calls {
+            for (call, _, _origin) in calls {
                 if self.engine.sync_auth_fence() {
                     progressed = true;
                     break;
@@ -149,15 +182,23 @@ impl Session {
                             &call.args,
                             activated,
                         );
+                        #[cfg(feature = "app-modules")]
+                        if let Some(mount) = _origin.and_then(|at| self.surviving_mount(at)) {
+                            self.local_calls.mounts.insert(id, mount);
+                        }
                         if row.live {
                             self.local_calls.sequences.insert(id, 0);
                         }
                         continue;
                     }
                 }
+                #[cfg(exact_app_http)]
+                let Some(call) = self.send_app_http(call, activated) else {
+                    continue;
+                };
                 #[cfg(feature = "ibex-carrier")]
                 let reply = if let Some(carrier) = self.ibex.as_mut() {
-                    if plan.modules.is_empty() {
+                    if self.engine.plan().modules.is_empty() {
                         carrier.answer(&call, call.capability.info().kind())
                     } else {
                         let script =
@@ -185,6 +226,18 @@ impl Session {
                 break;
             }
         }
+    }
+
+    /// The nearest mount around a press that its own turn left in place. That turn can
+    /// replace the button with a spinner.
+    #[cfg(feature = "app-modules")]
+    fn surviving_mount(&self, at: exact_engine_api::ContentOwnerId) -> Option<(u32, u32)> {
+        let around = |&(node, _): &(u32, u32)| {
+            let parent = self.snapshot.parent(node)?;
+            Some((parent, self.snapshot.item(parent)?.node.generation))
+        };
+        std::iter::successors(Some((at.node, at.generation)), around)
+            .find(|&(node, generation)| self.engine.node_generation(node) == Some(generation))
     }
 
     /// Pending local work, omitting calls whose owner retired before dispatch.
@@ -219,10 +272,22 @@ impl Session {
                 bytes.extend_from_slice(&frame);
             }
         }
+        // A second word says that the call lives but the screen that asked is gone.
+        #[cfg(feature = "app-modules")]
+        calls.mounts.retain(|id, &mut (node, generation)| {
+            let live = self.engine.node_generation(node) == Some(generation);
+            if !live && calls.active.contains_key(id) {
+                bytes.extend_from_slice(&16u32.to_le_bytes());
+                bytes.extend_from_slice(&(-(*id as i64)).to_le_bytes());
+                bytes.extend_from_slice(&1u64.to_le_bytes());
+            }
+            live && calls.active.contains_key(id)
+        });
         bytes
     }
 
-    /// One sample may be outstanding. Refusals leave the expected sequence unchanged.
+    /// Return a verdict to drain only when the sample committed or a due timer ran.
+    /// A refused sample leaves the expected sequence unchanged.
     #[cfg(feature = "app-modules")]
     pub fn publish_local_sample(
         &mut self,
@@ -230,31 +295,38 @@ impl Session {
         sequence: u64,
         bytes: &[u8],
         now_ms: u64,
-    ) -> bool {
+    ) -> Option<Verdict> {
         self.engine.sync_auth_fence();
-        let calls = &mut self.local_calls;
-        let Some(cap) = calls.active.get(&id) else {
-            return false;
-        };
-        let Some(previous) = calls.sequences.get_mut(&id) else {
-            return false;
-        };
-        if previous.checked_add(1) != Some(sequence) {
-            return false;
+        let cap = self.local_calls.active.get(&id)?;
+        let previous = self.local_calls.sequences.get_mut(&id)?;
+        if previous.checked_add(1)? != sequence {
+            return None;
         }
-        let Ok(value) = exact_plan::Value::from_bytes(bytes) else {
-            return false;
-        };
-        if self.engine.publish_module_value(cap, sequence, value) != Verdict::Accepted {
-            return false;
+        let value = exact_plan::Value::from_bytes(bytes).ok()?;
+        let before = self.engine.next_turn_index();
+        let verdict = self.engine.publish_module_value(cap, sequence, value);
+        if verdict == Verdict::Accepted {
+            *previous = sequence;
+        } else if self.engine.next_turn_index() == before {
+            return None;
         }
-        *previous = sequence;
         self.pump_loader(now_ms);
-        true
+        Some(verdict)
     }
 
     /// Consume the ticket before delivering, including cancellation and decoding failures.
+    /// An empty reply clears the call without running a handler: its presenting screen is gone.
     pub fn complete_local_call(&mut self, id: u64, bytes: Option<Vec<u8>>, now_ms: u64) -> bool {
+        self.answer_local_call(id, bytes.ok_or(None), now_ms)
+    }
+
+    /// The error is the code of the failure, if the call has one, and can have a reason after a space.
+    pub fn answer_local_call(
+        &mut self,
+        id: u64,
+        bytes: Result<Vec<u8>, Option<&str>>,
+        now_ms: u64,
+    ) -> bool {
         let Some(cap) = self.local_calls.active.remove(&id) else {
             return false;
         };
@@ -263,17 +335,23 @@ impl Session {
         if self.engine.check_reply_admitted(&cap).is_err() {
             return false;
         }
-        let reply = bytes.map_or_else(unavailable, |b| Reply::Called(Ok(b)));
+        #[cfg(feature = "app-modules")]
+        if bytes.as_ref().is_ok_and(Vec::is_empty) {
+            let verdict = self.engine.retire_module_call(&cap);
+            self.pump_loader(now_ms);
+            return verdict == Verdict::Accepted;
+        }
+        let result = bytes.map_err(failed);
+        #[cfg(exact_app_http)]
+        if self.complete_app_http(id, &result) {
+            return true;
+        }
         #[cfg(feature = "ibex-carrier")]
         let reply = if let Some((script, request)) = self.local_calls.continuations.remove(&id) {
             let Some((_, mut call)) = self.local_calls.scripts.remove(&script) else {
                 return false;
             };
-            let result = match reply {
-                Reply::Called(Ok(bytes)) => Ok(bytes),
-                _ => Err("Android module operation failed".to_owned()),
-            };
-            if call.complete(request, result).is_err() {
+            if call.complete_reply(request, result).is_err() {
                 unavailable()
             } else if let Some(reply) = self.local_calls.advance(script, &cap, call, 0) {
                 reply
@@ -281,8 +359,10 @@ impl Session {
                 return true;
             }
         } else {
-            reply
+            Reply::Called(result)
         };
+        #[cfg(not(feature = "ibex-carrier"))]
+        let reply = Reply::Called(result);
         let verdict = self.engine.deliver(&cap, reply);
         if self.local_calls.account_change == Some(id) {
             self.local_calls.account_change = None;

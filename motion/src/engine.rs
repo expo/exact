@@ -523,8 +523,12 @@ impl Engine {
 
     /// Toggle session-scoped stillness for scrub frames (LLP 1121, LLP 1214.001 D1).
     /// While `still` is `true`, observed changes jump directly to their target and
-    /// stop any running curve on that property; animations play on.
+    /// stop any running curve on that property. Gesture returns finish immediately.
+    /// Held input and keyframe animations continue.
     pub fn set_still(&mut self, still: bool) {
+        if still && !self.still {
+            self.finish_returns();
+        }
         self.still = still;
     }
 
@@ -839,15 +843,16 @@ impl Engine {
     }
 
     /// Snap an unheld property immediately to `value`, cancelling any active
-    /// running curve (even if `target` already equals `value`) without
+    /// running curve, a release too (even if `target` already equals `value`), without
     /// mutating global stillness (`LLP 1215.004`).
     pub fn snap(&mut self, node: u64, property: Property, value: Value) -> Result<(), EngineError> {
         validate_value(property, value)?;
         let key = (node, property);
         if let Some(slot) = self.slots.get_mut(&key) {
-            if slot.owner().is_some() {
+            if matches!(slot.owner(), Some(Owner::Held(_))) {
                 return Ok(());
             }
+            slot.set_owner(None);
             slot.set_running(None);
             slot.set_target(value);
             slot.set_presented(value);
@@ -1074,11 +1079,14 @@ impl Engine {
 
 /// What an animation samples over when the property has no value of its
 /// own: its numeric initial value, or for a colour with none (paint `none`)
-/// transparent, so keyframes that give both ends still play.
+/// transparent, so keyframes that give both ends still play. Keyframes read
+/// both factors of a scale, of which the identity has one.
 fn base(property: Property) -> Option<Value> {
-    property
-        .identity()
-        .or_else(|| property.is_color().then_some(Value::ZERO))
+    match property {
+        Property::Scale => Some(Value::new(1.0, 1.0)),
+        _ if property.is_color() => Some(Value::ZERO),
+        _ => property.identity(),
+    }
 }
 
 fn validate_value(property: Property, value: Value) -> Result<(), EngineError> {

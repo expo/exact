@@ -31,7 +31,7 @@ fn interim_lookup_checks_the_mounted_contract_revision_after_a_disk_edit() {
     let mut host = Interim::launch(&app, &host_dir).unwrap();
     host.send(Record::Open("/".into())).result.unwrap();
     let copy = host_dir.join("app");
-    let read = || Sources::read(&copy).unwrap();
+    let read = || Sources::read(&copy, None).unwrap();
     let mounted = read();
     std::fs::write(
         copy.join("app.contract"),
@@ -587,6 +587,39 @@ fn ios_lookup_reports_its_carriers_checkpoint_when_an_import_is_unreadable() {
         mounted["result"]["checkpoint"]
     );
     assert_eq!(support::exact(app, &["close"]).unwrap()["verdict"], "pass");
+}
+
+#[test]
+fn ios_inspect_checks_the_mounted_row_before_compiling_an_edit() {
+    let scratch = Scratch::new("ios-inspect-row");
+    let app = &scratch.0;
+    let entry = app.join("app.contract");
+    let source = r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row testId="meaning":
+          text "Meaning"
+          text "Cat"
+"#;
+    std::fs::write(&entry, source).unwrap();
+    open_lookup_carrier(app);
+    let inspect = || support::exact(app, &["inspect", "ios", "meaning"]).unwrap();
+    let mounted = inspect();
+    assert_eq!(
+        mounted["result"]["presentation"]["layout"], "value-row",
+        "{mounted}"
+    );
+    for replacement in ["(", "unknownValue"] {
+        std::fs::write(&entry, source.replace("\"Cat\"", replacement)).unwrap();
+        let stale = inspect();
+        assert_eq!(stale["findings"][0]["id"], "session.refused", "{stale}");
+        assert!(
+            stale["findings"].to_string().contains("reopen the app"),
+            "{stale}"
+        );
+    }
+    support::exact(app, &["close"]).unwrap();
 }
 
 #[test]

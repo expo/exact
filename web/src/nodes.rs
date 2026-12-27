@@ -1,11 +1,11 @@
 //! Every generated kind has a web disposition. The element's namespace is
 //! data in both the static markup and the live row (LLP 1172.011 E3).
-use exact_kernel_style::{NodeType, PropId, PropList};
+use exact_kernel_style::{NodeType, PropId, PropList, StyleId};
 use exact_plan::{EventKind, NodesRow, Opcode};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
-pub(crate) const SELECT_ROLE: &str = "combobox";
+const SELECT_ROLE: &str = "combobox";
 pub(crate) const FILE_INPUT: &str =
     "file inputs need picker and file-record delivery; use an app web module with pickFiles";
 
@@ -24,8 +24,27 @@ pub(crate) fn heading_tag(props: &exact_kernel_style::PropList) -> Result<Option
     Ok(level.map(|n| format!("h{n}")))
 }
 
-pub(crate) fn default_css(kind: NodeType, explicit_overflow: bool) -> &'static str {
+/// The compiler colours a link of text. Any other is the author's row or button, which inherits
+/// (LLP 1115). A `role="link"` that the author writes keeps the browser's colour; every link has
+/// that role unwritten.
+pub(crate) fn inherits_ink(
+    plan: &crate::plan::Plan,
+    site: usize,
+    node: &NodesRow,
+    tag: &str,
+) -> bool {
+    tag == "a"
+        && crate::mode::style(plan, node, StyleId::TextColor).is_none()
+        && !super::props::binding(plan, site, PropId::AccessibilityRole)
+            .is_some_and(|b| b.written && crate::plan::literal_string(plan, b.expr) == Some("link"))
+}
+
+pub(crate) fn default_css(kind: NodeType, tag: &str, explicit_overflow: bool) -> &'static str {
     match (kind, explicit_overflow) {
+        (NodeType::View, _) if tag == "fieldset" => {
+            "margin:0;padding:0;border:0;min-inline-size:0;"
+        }
+        (NodeType::View, _) if tag == "legend" => "padding:0;",
         (NodeType::List | NodeType::ScrollView, false) => "overflow-y:auto;",
         (NodeType::Canvas, _) => crate::drawing::WRAPPER,
         _ => "",
@@ -82,18 +101,16 @@ pub(crate) enum Target {
     Field,
     Value,
     Button,
-    HtmlButton,
     Dialog,
-    Html(&'static str),
+    Html(&'static [&'static str]),
     Image,
-    Media,
-    Video,
     Link,
     Svg(&'static str),
 }
 
 impl Target {
     pub(super) fn accepts(self, tag: &str, namespace: &str) -> bool {
+        let form_control = || matches!(tag, "input" | "textarea" | "button" | "select");
         match self {
             Target::Any => true,
             Target::Input => matches!(tag, "input" | "textarea"),
@@ -101,21 +118,17 @@ impl Target {
                 tag,
                 "feColorMatrix" | "feTurbulence" | "feFuncR" | "feFuncG" | "feFuncB" | "feFuncA"
             ),
-            Target::Type | Target::FormControl => {
-                matches!(tag, "input" | "textarea" | "button" | "select")
-            }
+            Target::Type => form_control() || tag == "source",
+            Target::FormControl => form_control(),
             Target::Disableable => {
-                matches!(tag, "input" | "textarea" | "button" | "select" | "option")
+                form_control() || matches!(tag, "option" | "optgroup" | "fieldset")
             }
             Target::Field => matches!(tag, "input" | "textarea" | "select"),
             Target::Value => matches!(tag, "input" | "textarea" | "select" | "option" | "progress"),
             Target::Button => matches!(tag, "button" | "input"),
-            Target::HtmlButton => tag == "button" && namespace == HTML,
             Target::Dialog => tag == "dialog",
-            Target::Html(name) => tag == name && namespace == HTML,
+            Target::Html(tags) => namespace == HTML && tags.contains(&tag),
             Target::Image => tag == "img",
-            Target::Media => matches!(tag, "video" | "audio") && namespace == HTML,
-            Target::Video => tag == "video" && namespace == HTML,
             Target::Link => matches!(tag, "a" | "use" | "image"),
             Target::Svg(tags) => {
                 namespace == SVG && tags.split_ascii_whitespace().any(|t| t == tag)
@@ -125,7 +138,7 @@ impl Target {
 }
 
 pub(crate) fn is_void(tag: &str) -> bool {
-    matches!(tag, "input" | "img" | "hr")
+    matches!(tag, "input" | "img" | "hr" | "source")
 }
 
 pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
@@ -145,7 +158,15 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
     }
     match (tag, written) {
         (_, true) => true,
-        ("option", false) => id != exact_kernel_style::StyleId::Display as u16,
+        ("option" | "optgroup" | "datalist" | "source", false) => {
+            id != exact_kernel_style::StyleId::Display as u16
+        }
+        // The browser fixes an open modal dialog to the viewport.
+        // It also scrolls a tall one, which a native sheet leaves to its `scroll`.
+        ("dialog", false) => !matches!(
+            StyleId::from_bit(id.into()),
+            Some(StyleId::PositionType | StyleId::Display | StyleId::FlexDirection)
+        ),
         ("hr", false) => false,
         _ => true,
     }
@@ -158,7 +179,7 @@ fn control_row(kind: exact_kernel_style::ControlKind) -> Result<&'static str, St
         Button => "button",
         Progress | ProgressBar => "progress",
         Select => "select",
-        Checkbox | Switch | File | Range | Date | Time | DateTimeLocal => "input",
+        Checkbox | Switch | File | Range | Stepper | Date | Time | DateTimeLocal | Color => "input",
         Radio => {
             return Err(
                 "control Radio projection: radio needs controlled group selection; use a select"
@@ -168,16 +189,36 @@ fn control_row(kind: exact_kernel_style::ControlKind) -> Result<&'static str, St
     })
 }
 
+/// Whether the element is a `select multiple`, whose options hold its state. Its `change` listener
+/// keeps the browser's selection to them, so the control writer leaves it alone.
+pub(crate) fn several(plan: &exact_plan::Plan, site: usize) -> bool {
+    super::props::binding(plan, site, PropId::Multiple).is_some()
+        && super::props::direct(plan, site, PropId::Type) == Some("select")
+}
+
+/// Whether the document can show a `select multiple`. Its script starts with the page: at the next
+/// press, a choice made before the script would come too late for that press's action.
+pub(crate) fn shows_several(plan: &crate::plan::Plan) -> bool {
+    let mut nodes = plan.nodes.iter().enumerate();
+    nodes.any(|(site, node)| several(plan, site) && crate::regions::emitted_node(plan, &node))
+}
+
+/// The role that the browser gives a select.
+pub(crate) fn select_role(plan: &crate::plan::Plan, site: usize) -> &'static str {
+    crate::control_emission::choose(several(plan, site), "listbox", SELECT_ROLE)
+}
+
 // Returning to the implicit role must clear the previous attribute on a retained select.
 pub(crate) fn live_select_role(
     plan: &crate::plan::Plan,
     code: exact_plan::Code,
+    implicit: &str,
     scope: &crate::expr::Scope,
 ) -> Result<String, String> {
     let mut scope = scope.clone();
     scope.finite_items = true;
     let (role, _) = crate::expr::finite(plan, code, &scope, &mut |v| match v.as_str() {
-        Some(SELECT_ROLE) => Ok("null".into()),
+        Some(role) if role == implicit => Ok("null".into()),
         Some(role) => Ok(crate::resource::quote(role)),
         None => Err("A select role needs text".into()),
     })?;
@@ -192,6 +233,21 @@ pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
         "div" => "span",
         _ => tag,
     }
+}
+
+/// The semantic tags that name their own HTML element.
+const SEMANTIC: &[&str] = &[
+    "a", "option", "optgroup", "datalist", "time", "hr", "main", "label", "section", "article",
+    "aside", "nav", "source", "header", "footer", "dialog", "progress", "ul", "ol", "li", "span",
+    "strong", "em", "table", "caption", "form", "fieldset", "legend", "details", "summary",
+    "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
+];
+
+/// Why the web refuses a canvas whose surface has no drawer. The document and its script both ask.
+pub(crate) fn undrawn(plan: &crate::plan::Plan, node: &NodesRow) -> Option<String> {
+    let surface = plan.surface(node.surface?);
+    let drawn = plan.facts.drawings.admits(plan, node) || plan.facts.worlds.admits(plan, node);
+    (!drawn).then(|| contract::surfaces::undrawn(plan.str(surface.name)))
 }
 
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {
@@ -243,38 +299,7 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
         if semantic == "widget-surface" {
             return Ok(("div", HTML));
         }
-        if ns != HTML
-            || !matches!(
-                semantic,
-                "a" | "option"
-                    | "time"
-                    | "hr"
-                    | "main"
-                    | "section"
-                    | "article"
-                    | "aside"
-                    | "nav"
-                    | "header"
-                    | "footer"
-                    | "dialog"
-                    | "progress"
-                    | "ul"
-                    | "ol"
-                    | "li"
-                    | "span"
-                    | "strong"
-                    | "em"
-                    | "table"
-                    | "caption"
-                    | "form"
-                    | "thead"
-                    | "tbody"
-                    | "tfoot"
-                    | "tr"
-                    | "th"
-                    | "td"
-            )
-        {
+        if ns != HTML || !SEMANTIC.contains(&semantic) {
             return Err(format!("semantic element {semantic} needs its web cases"));
         }
         return Ok((semantic, ns));
@@ -309,6 +334,9 @@ pub(crate) fn needs_control(
         return false;
     };
     if tag != "select" && !(tag == "input" && node.node_type == NodeType::Control as u8) {
+        return false;
+    }
+    if several(plan, site) {
         return false;
     }
     // A file change needs the real FileList, not the control writer's value snapshot.
@@ -368,6 +396,7 @@ pub(crate) fn input_attributes(
     plan: &crate::plan::Plan,
     id: exact_plan::NodesId,
     tag: &str,
+    role: Option<&str>,
     mut emit: impl FnMut(&str, &str),
 ) {
     if tag == "iframe" {
@@ -378,6 +407,21 @@ pub(crate) fn input_attributes(
     crate::height_drag::attributes(plan, id, |name, target| emit(name, &target.to_string()));
     if let Some(name) = crate::press_haptic::marker(plan, id, tag) {
         emit(name, "");
+    }
+    let site = id.0 as usize;
+    if crate::press_keys::widget(plan, &plan.node(id))
+        && (role.is_some() || !super::props::has_prop(plan, site, PropId::AccessibilityRole))
+    {
+        let applied = role.and_then(crate::press_keys::applied);
+        emit(
+            "data-exact-press",
+            if applied == Some("link") { "link" } else { "" },
+        );
+        if crate::press_keys::tab_stop(applied)
+            && !super::props::has_prop(plan, site, PropId::TabIndex)
+        {
+            emit("tabindex", "0");
+        }
     }
 }
 
@@ -450,10 +494,14 @@ pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
     pub needs_href: bool,
+    pub shortcuts: bool,
     pub motion: bool,
+    pub exits: bool,
     pub symbols: bool,
     pub artwork: bool,
+    pub file_mask: bool,
     pub kept: bool,
+    pub lines: bool,
 }
 
 impl LiveRows {
@@ -478,10 +526,14 @@ impl LiveRows {
             image: self.has_image() && other.has_image(),
             media: self.media && other.media,
             needs_href: self.needs_href && other.needs_href,
+            shortcuts: self.shortcuts && other.shortcuts,
             motion: self.motion && other.motion,
+            exits: self.exits && other.exits,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
+            file_mask: self.file_mask && other.file_mask,
             kept: false,
+            lines: self.lines && other.lines,
         }
     }
 
@@ -510,8 +562,14 @@ impl LiveRows {
         if self.needs_href && !shared.needs_href {
             helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
         }
+        if self.shortcuts && !shared.shortcuts {
+            helpers.push_str(&crate::shortcuts::runtime());
+        }
         if self.motion && !shared.motion {
             helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);
+        }
+        if self.lines && !shared.lines {
+            helpers.push_str(crate::option_lines::RUNTIME);
         }
         helpers
     }
@@ -524,6 +582,7 @@ pub(crate) fn specialize(
     dom: &mut String,
 ) -> Result<(), String> {
     runtime(plan, dom)?;
+    plan.facts.motion.wire_exits(plan, dom)?;
     page.boot.rows = plan.facts.live_rows.take();
     page.row_helpers = page.boot.rows.helpers(plan, LiveRows::default(), false);
     Ok(())
@@ -555,6 +614,24 @@ pub(crate) fn split_artwork(plan: &crate::plan::Plan) -> &'static str {
     } else {
         crate::region_tx::Writer::PAINT
     }
+}
+
+/// The branch that paints a symbol in a row that a list draws in an element of another row.
+pub(crate) fn reused_artwork(plan: &crate::plan::Plan, rows: LiveRows) -> &'static str {
+    if rows.has_artwork() {
+        ART
+    } else if plan.facts.tx_split {
+        crate::region_tx::Writer::REUSE
+    } else {
+        ""
+    }
+}
+
+// Contract has already checked these literals, including negative counts and some(false).
+pub(crate) fn widget_literal(plan: &crate::plan::Plan, code: exact_plan::Code) -> bool {
+    use Opcode::{Bool, Neg, Number, Return, Some, Str};
+    exact_plan::bytecode::instructions(plan.code(code))
+        .all(|i| i.is_ok_and(|i| matches!(i.op, Bool | Str | Number | Neg | Some | Return)))
 }
 
 pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), String> {
@@ -594,10 +671,12 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         Some(PropId::AccessibilityRole) => {
             crate::plan::literal_string(plan, b.expr).is_none()
                 && (crate::grouped::part(plan, site).wrapper.is_some()
+                    || crate::press_keys::auto_index(plan, site)
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
-        Some(id) if super::props::is_presence(id) => {
+        Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),
+        Some(id) if super::props::is_presence(plan, site, id) => {
             id == PropId::Inert && crate::routes::joined(plan)
                 || !exact_plan::bytecode::instructions(plan.code(b.expr))
                     .all(|i| i.is_ok_and(|i| matches!(i.op, Opcode::Bool | Opcode::Return)))
@@ -660,7 +739,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
 }
 
 /// Element selection is fixed at build. An authored link still selects an
-/// anchor when its destination is live. A routed text editor may switch
+/// anchor when its destination is live. A text editor may switch
 /// between text and password while remaining the same element.
 pub(crate) fn plan_element(
     plan: &crate::plan::Plan,
@@ -685,30 +764,32 @@ pub(crate) fn plan_element_in(
         }
         if id == PropId::ImageSource {
             let source = crate::lowering::text(plan, b.expr).ok().flatten();
-            if !plan.icons.is_empty() && source.is_none() {
+            if super::props::artwork::dynamic(plan, node) {
                 return Ok(("img".into(), HTML));
             }
-            let mut symbol = None;
+            let symbol = |source: &str| super::props::artwork::is_symbol(plan, source);
             if let Some(value) = source {
-                symbol = value.starts_with("symbol:").then_some(value);
+                if symbol(&value) {
+                    return Ok(("svg".into(), SVG));
+                }
             } else if let Some(scope) = scope {
-                let mut other_source = false;
+                let (mut art, mut url) = (false, false);
                 let choices = crate::expr::finite(plan, b.expr, scope, &mut |value| {
-                    if let Some(name) = value.as_str().filter(|s| s.starts_with("symbol:")) {
-                        symbol.get_or_insert_with(|| name.to_owned());
+                    if value.as_str().is_some_and(symbol) {
+                        art = true;
                     } else {
-                        other_source = true;
+                        url = true;
                     }
                     Ok(String::new())
                 });
-                if symbol.is_some() && (choices.is_err() || other_source) {
+                if art && (choices.is_err() || url) {
                     return Err(
                         "Use separate image nodes for symbol and browser URL sources".into(),
                     );
                 }
-            }
-            if let Some(source) = symbol {
-                props.set(id, source.into());
+                if art {
+                    return Ok(("svg".into(), SVG));
+                }
             }
         }
         if matches!(id, PropId::SemanticTag | PropId::Fe)
@@ -716,12 +797,8 @@ pub(crate) fn plan_element_in(
         {
             let value = match crate::lowering::text(plan, b.expr) {
                 Ok(Some(value)) => value,
-                _ if id == PropId::Type
-                    && node.node_type == NodeType::TextInput as u8
-                    && plan.router.is_some() =>
-                {
-                    continue;
-                }
+                // Every type a text field may change to is an `input`.
+                _ if id == PropId::Type && node.node_type == NodeType::TextInput as u8 => continue,
                 other => {
                     other?;
                     return Err(format!("element selection needs constant {}", id.name()));
@@ -738,7 +815,6 @@ pub(crate) fn plan_element_in(
         return Err(FILE_INPUT.into());
     }
     if kind == NodeType::Image
-        && props.str(PropId::ImageSource).is_none()
         && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());
@@ -754,6 +830,9 @@ pub(crate) fn plan_element_in(
     } else {
         kind
     };
+    if let Some(why) = undrawn(plan, node) {
+        return Err(why);
+    }
     let (tag, ns) = element(kind, &props)?;
     Ok((tag.into(), if ns == SVG { SVG } else { HTML }))
 }

@@ -1,53 +1,225 @@
 //! The wire reader and admission catalog must agree about which tables exist.
 #[path = "../src/code_links.rs"]
 #[allow(dead_code)] // The engine reads the rest.
-mod code_links;
+pub mod code_links;
 
-/// Whether code is flat, then whether the product links the Ibex URL binding, the Ibex
-/// digests, the page source and the field defaults.
-pub fn selected(plan: &str) -> (bool, bool, bool, bool, bool) {
+#[allow(dead_code)] // Only the plan crate reads every field.
+pub struct Selection {
+    pub flat: bool,
+    pub url: bool,
+    pub digest: bool,
+    pub normalize: bool,
+    pub page: bool,
+    pub field_defaults: bool,
+    pub functions: bool,
+    pub live: bool,
+    pub rereads: bool,
+    pub shared_answers: bool,
+    pub shared_derives: bool,
+    pub zones: bool,
+    pub timeouts: bool,
+    pub scalars: bool,
+    pub dates: bool,
+    pub route_results: bool,
+    pub send_keys: bool,
+    pub dials: bool,
+}
+
+impl Selection {
+    /// What a fixed product links, read from its generated core links.
+    pub fn fixed(links: &str) -> Self {
+        Self {
+            flat: links.starts_with(code_links::header(false)),
+            url: !links.contains(code_links::NO_URL),
+            digest: !links.contains(code_links::NO_DIGEST),
+            normalize: !links.contains(code_links::NO_NORMALIZE),
+            page: links.contains(".with_page()"),
+            field_defaults: links.contains(code_links::FIELD_DEFAULTS),
+            functions: links.contains(code_links::FUNCTIONS),
+            live: links.contains(code_links::LIVE_READS),
+            rereads: links.contains(code_links::REREADS),
+            shared_answers: links.contains(code_links::SHARED_ANSWERS),
+            shared_derives: code_links::shares_derives(links),
+            scalars: links.contains("op::count_scalars")
+                || links.contains("lower: exact_core_eval::lower"),
+            zones: links.contains("calls::utc_offset_at")
+                || links.contains("calls::timestamp_at")
+                || links.contains("lower: exact_core_eval::lower"),
+            timeouts: links.contains(code_links::TIMEOUTS),
+            dates: links.contains(code_links::DATE_STYLES),
+            route_results: links.contains(code_links::ROUTE_RESULTS),
+            send_keys: links.contains(code_links::SEND_KEYS),
+            dials: links.contains(code_links::DIALS),
+        }
+    }
+}
+
+pub fn selected(plan: &str) -> Selection {
+    println!("cargo:rustc-check-cfg=cfg(exact_ibex_raw_only)");
     let selection = readers(plan);
     println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
-    if selection.4 {
+    if selection.field_defaults {
         println!("cargo:rustc-cfg=exact_field_defaults");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_functions)");
+    if selection.functions {
+        println!("cargo:rustc-cfg=exact_functions");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_live_reads)");
+    if selection.live {
+        println!("cargo:rustc-cfg=exact_live_reads");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_rereads)");
+    if selection.rereads {
+        println!("cargo:rustc-cfg=exact_rereads");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_shared_answers)");
+    if selection.shared_answers {
+        println!("cargo:rustc-cfg=exact_shared_answers");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_shared_derives)");
+    if selection.shared_derives {
+        println!("cargo:rustc-cfg=exact_shared_derives");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_count_scalars)");
+    if selection.scalars {
+        println!("cargo:rustc-cfg=exact_count_scalars");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_time_zones)");
+    if selection.zones {
+        println!("cargo:rustc-cfg=exact_time_zones");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_timeouts)");
+    if selection.timeouts {
+        println!("cargo:rustc-cfg=exact_timeouts");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_route_results)");
+    if selection.route_results {
+        println!("cargo:rustc-cfg=exact_route_results");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_send_keys)");
+    if selection.send_keys {
+        println!("cargo:rustc-cfg=exact_send_keys");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_dials)");
+    if selection.dials {
+        println!("cargo:rustc-cfg=exact_dials");
     }
     selection
 }
 
-fn readers(plan: &str) -> (bool, bool, bool, bool, bool) {
+fn readers(plan: &str) -> Selection {
+    use code_links::Archive;
+    let whole = |code: Archive, zones| Selection {
+        flat: !code.paged,
+        url: true,
+        digest: true,
+        normalize: true,
+        page: true,
+        field_defaults: code.defaults,
+        functions: code.functions,
+        live: code.live,
+        rereads: code.rereads,
+        shared_answers: code.shared_answers,
+        shared_derives: code.shared_derives,
+        zones,
+        timeouts: code.timeouts,
+        scalars: code.scalars,
+        dates: code.dates,
+        route_results: code.route_results,
+        send_keys: code.send_keys,
+        dials: code.dials,
+    };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
     println!("cargo:rerun-if-changed={plan}/build/product.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        for paged in [false, true] {
-            for defaults in [false, true] {
-                if storage == code_links::archive(paged, defaults) {
-                    return (!paged, true, true, true, defaults);
-                }
-            }
-        }
-        panic!("regenerate the archive with flat or paged code");
+        let code =
+            Archive::parse(&storage).expect("regenerate the archive with flat or paged code");
+        return whole(code, true);
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        // Hello emits its links in the final crate, after its plan dependencies build.
-        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-            println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
-            if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return (false, true, true, true, false);
-            }
-        }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
-        return (false, true, true, true, defaults);
+        let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
+        let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
+        let rereads = std::env::var_os("CARGO_CFG_EXACT_NO_REREADS").is_none();
+        let shared_answers = std::env::var_os("CARGO_CFG_EXACT_NO_SHARED_ANSWERS").is_none();
+        let timeouts = std::env::var_os("CARGO_CFG_EXACT_NO_TIMEOUTS").is_none();
+        let scalars = std::env::var_os("CARGO_CFG_EXACT_NO_COUNT_SCALARS").is_none();
+        let dates = std::env::var_os("CARGO_CFG_EXACT_NO_DATE_STYLES").is_none();
+        let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
+        let route_results =
+            general && std::env::var_os("CARGO_CFG_EXACT_NO_ROUTE_RESULTS").is_none();
+        let send_keys = general && std::env::var_os("CARGO_CFG_EXACT_NO_SEND_KEYS").is_none();
+        let code = Archive {
+            paged: true,
+            defaults,
+            functions,
+            live,
+            rereads,
+            timeouts,
+            scalars,
+            dates,
+            full_dates: dates,
+            file_sizes: true,
+            first_day: true,
+            locale_choice: true,
+            route_results,
+            shared_answers,
+            send_keys,
+            shared_derives: true,
+            run_room: true,
+            text_language: true,
+            accent_roles: true,
+            theme_modes: true,
+            dials: general,
+        };
+        return whole(code, general);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
     let links = std::fs::read_to_string(path).expect("read the generated core links");
-    (
-        links.starts_with(code_links::header(false)),
-        !links.contains(code_links::NO_URL),
-        !links.contains(code_links::NO_DIGEST),
-        links.contains(".with_page()"),
-        links.contains(code_links::FIELD_DEFAULTS),
-    )
+    if links.contains(code_links::NO_STATELESS_PROFILE) {
+        println!("cargo:rustc-cfg=exact_ibex_raw_only");
+    }
+    Selection::fixed(&links)
+}
+
+/// Set `flag` when the product's links or its archive have `marker`. A build without either
+/// serves every plan, except the session of one fixed literal, which declares no marked feature.
+#[allow(dead_code)]
+pub fn marked(flag: &str, marker: &str) -> bool {
+    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    println!("cargo:rustc-check-cfg=cfg({flag})");
+    let enabled = if let Some(path) = std::env::var_os("EXACT_CORE_LINKS") {
+        let path = std::path::Path::new(&path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let links = std::fs::read_to_string(path).expect("read the generated core links");
+        links.contains(marker)
+    } else if std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_some() {
+        false
+    } else {
+        std::env::var("EXACT_ORIGIN_CODE")
+            .ok()
+            .and_then(|code| code_links::Archive::parse(&code))
+            .is_none_or(|archive| archive.links(marker))
+    };
+    if enabled {
+        println!("cargo:rustc-cfg={flag}");
+    }
+    enabled
+}
+
+/// The cascade and the admission table must select the same properties.
+#[allow(dead_code)]
+pub fn style_readers() -> [bool; 5] {
+    [
+        marked("exact_inline_sides", code_links::INLINE_SIDES),
+        marked("exact_grid_rows", code_links::GRID_ROWS),
+        marked("exact_item_order", code_links::ITEM_ORDER),
+        marked("exact_text_fit", code_links::TEXT_FIT),
+        marked("exact_face_options", code_links::FACE_OPTIONS),
+    ]
 }

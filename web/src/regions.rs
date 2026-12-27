@@ -17,9 +17,11 @@ mod press;
 #[path = "scalar_region.rs"]
 mod scalar;
 use press::PressRows;
+mod below;
+pub(crate) use below::{draws_stack, every_tab, opened_stack};
 mod data_arms;
-pub(crate) use data_arms::RouteTargets;
-mod data_library;
+pub(crate) use data_arms::{reads_route, RouteTargets};
+pub(crate) mod data_library;
 pub(crate) mod data_split;
 mod eligibility;
 mod loader;
@@ -28,25 +30,36 @@ mod name_guards;
 pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
-    admit_stack_entry, can_defer, changes_router, data_eligible, eligible, guarded_frames,
-    own_selection, share_url, stack_views,
+    admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
+    guarded_frames, guarded_page, opening_guards, own_selection, reads_entry_fragment, share_url,
+    stack_views,
 };
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    every_page_lists, one_page, route_candidates, selection, unmatched_name_guard, NameGuards,
+    beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
+    route_selections, route_views, selection, skip_undrawn, unmatched_name_guard, LiveViews,
+    NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
+pub(crate) enum SiteKey {
+    Bare,
+    Qualified,
+    Repeated,
+}
+
 pub(crate) struct Document {
     pub activation: std::ops::Range<usize>,
     pub shape_bytes: usize,
     pub cold: crate::control::ColdControls,
     pub rebind_controls: bool,
     pub stamp_keys: bool,
+    /// The markup holds the first rows of a virtualized list.
+    pub window_baked: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
-    pub sites: BTreeMap<exact_plan::NodesId, bool>,
+    pub sites: BTreeMap<exact_plan::NodesId, SiteKey>,
     pub covered: bool,
     pub pattern_shell: bool,
     pub deferred_href: bool,
@@ -89,7 +102,7 @@ impl Draft {
         let name = route_name(runner)?;
         let arms = selection(plan, runner);
         let mut selected = plan.selection();
-        selected.facts.route_arms = Some(arms.clone());
+        selected.facts.route_arms = Some(arms.clone()).into();
         let timers = cold_timers(&selected, runner, true);
         Ok(Self { name, arms, timers })
     }
@@ -165,6 +178,8 @@ struct Handoff<'a> {
     covering: String,
     keep_covering: bool,
     route_url: &'a str,
+    /// A scalar script left the published keys, which rows and component calls share.
+    published_keys: bool,
     /// The route-to-template manifest, the module's first statement: the host reads it
     /// there and the continuation opens each later route's template by it.
     paths: &'a str,
@@ -220,6 +235,7 @@ fn continuation(
         covering,
         keep_covering: _,
         route_url,
+        published_keys,
         paths,
     } = handoff;
     let mut js = String::new();
@@ -230,7 +246,7 @@ fn continuation(
     js.push_str(if redirects { ",regionHints" } else { ",signal" });
     js.push_str(concat!(
         "}){",
-        "let regionSetup=[];const regionListen=(target,...args)=>regionSetup?regionSetup.push(()=>target.addEventListener(...args)):target.addEventListener(...args),",
+        "let regionSetup=[],regionArrive;const regionListen=(target,...args)=>regionSetup?regionSetup.push(()=>target.addEventListener(...args)):target.addEventListener(...args),",
         "addEventListener=(...args)=>regionListen(window,...args);"
     ));
     for edit in edits {
@@ -283,13 +299,20 @@ fn continuation(
         "const setup=regionSetup;regionSetup=null;for(const start of setup)start();",
         "published=nav;record=null;",
         "regionState.depart=null;",
-        "patch(r,source);",
     ));
+    // Adoption goes by position, and a scalar script never moves a row. Without the row keys, the
+    // patch would replace the rows and lose what a person typed.
+    js.push_if(
+        published_keys,
+        "if(regionState.publishedKeys){for(const n of r.querySelectorAll(':scope>script'))n.remove();adopt(r,source);}",
+    );
+    js.push_str("patch(r,source);");
     js.push_if(document.early_controls, crate::control::COLD_MODELS);
     js.push_if(document.rebind_controls, "source=null;");
     js.push_if(!redirects, "return ()=>{");
     // The browser has committed the URL. Keep the source mounted until the entry accepts its stamp.
-    js.push_str("traversing='install';try{");
+    // An entry with a record is one that Back or Forward went to.
+    js.push_str("traversing='install';try{if(current().router)regionArrive({navigationType:'traverse'});else ");
     js.push_str(if literal_build {
         "paint();"
     } else if redirects {
@@ -362,7 +385,7 @@ fn scalar_cold_script(
 ) -> cold::ColdScript {
     let entry = cold::cold_entry(press);
     let origin = crate::admission::clock::cold_origin(plan, timers);
-    let recorder = document.cold.activation();
+    let recorder = document.cold.replay(plan);
     let finish = pick(document.cold.actions(), "drain();");
     cold::ColdScript::inline(format!(
         "<script>(()=>{{const r=document.currentScript.parentElement,regionState={{slots:[]{entry}}};{origin}{recorder}{js}{finish}"
@@ -414,11 +437,12 @@ pub(crate) fn split(
 }
 
 pub(crate) fn record_policies(
-    _plan: &Plan,
+    plan: &Plan,
     census: &mut Census,
     split: &crate::native_route::SplitOutcome,
     files: &Files,
     import_map: &crate::chunk_api::ImportMap,
+    head: &crate::chunk_api::HeadSources,
 ) -> Result<(), String> {
     if let Some(regions) = &mut census.regions {
         regions["policies"] = crate::chunk_api::policies(
@@ -426,12 +450,13 @@ pub(crate) fn record_policies(
             files,
             import_map,
             split.verified_template_modules,
-            false,
-            false,
+            plan.facts.motion.links_wasm(),
+            plan.facts.modules.local_workers,
+            head,
         )?;
         #[cfg(test)]
         {
-            regions["publication_work"]["index_visits"] = _plan.facts.route_index_work.get().into();
+            regions["publication_work"]["index_visits"] = plan.facts.route_index_work.get().into();
         }
     }
     Ok(())
@@ -475,10 +500,11 @@ pub(crate) fn redirects(plan: &Plan) -> bool {
 
 pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, String> {
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(selection(plan, runner));
+    selected.facts.route_arms = Some(selection(plan, runner)).into();
     let timers = cold_timers(&selected, runner, false);
     let stack_views = stack_views(&selected);
-    Ok(!stack_views.is_empty()
+    Ok(guarded_page(plan, runner)
+        || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
         || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?
             .is_some_and(|js| js.is_empty()))
@@ -496,7 +522,15 @@ fn inline(value: &Value) -> String {
 
 pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<String, String> {
     let ops = active::reached(plan);
-    if !(ops.tab || ops.record || ops.stack || ops.depth) {
+    // A component can key a sheet by visit without reading the stack itself.
+    let sheet = crate::routes::split::has_form_width(plan)
+        && !crate::routes::split::top_only(plan)
+        && plan.view_nodes().any(|(site, node)| {
+            emitted_node(plan, &node) && crate::routes::split::owns_modal_presentation(plan, site)
+        });
+    let record = ops.record || sheet && crate::routes::expanded(plan);
+    let stack = ops.stack || sheet && !record;
+    if !(ops.tab || record || stack || ops.depth) {
         return if ops.top {
             fixed_entry(runner, None)
         } else {
@@ -508,17 +542,17 @@ pub(crate) fn fixed_reads(plan: &Plan, runner: &DevStyleSnapshot) -> Result<Stri
     if ops.depth {
         js.push_str(&format!("const visitCount={};", tab.stack.len()));
     }
-    if ops.record {
+    if record {
         js.push_str(&format!("const nav={};", inline(tab.router)));
-        if ops.stack || ops.top {
+        if stack || ops.top {
             js.push_str(&format!("nav.stack=nav[1][{}][1];", tab.index));
         }
-    } else if ops.stack || ops.tab {
+    } else if stack || ops.tab {
         let mut fields = Vec::new();
         if ops.tab {
             fields.push(format!("0:{}", inline(tab.name)));
         }
-        if ops.stack || ops.top {
+        if stack || ops.top {
             fields.push(format!("stack:{}", inline(&Value::List(tab.stack.clone()))));
         }
         js.push_str(&format!("const nav={{{}}};", fields.join(",")));
@@ -622,7 +656,8 @@ fn cold_timers(plan: &Plan, runner: &DevStyleSnapshot, dynamic_url: bool) -> Vec
                 plan,
                 runner,
                 t.gate,
-                varying_url,
+                // The publisher knows no fragment. The page can open with one.
+                varying_url || reads_entry_fragment(plan, vec![t.gate]),
                 #[cfg(test)]
                 &entry,
             );
@@ -777,14 +812,14 @@ pub(crate) fn included(
     parent: Option<exact_plan::NodesId>,
     arm: Option<ArmsId>,
 ) -> bool {
-    let excluded = plan
-        .facts
-        .excluded_def_arms
-        .get_or_init(|| excluded_def_arms(plan));
-    let visible = |arm| {
-        plan.arm_path(arm)
-            .all(|(id, region)| !excluded.contains(&id) && selected_arm(plan, id, region))
-    };
+    let included = plan.facts.route_arms.included.get_or_init(|| {
+        let excluded = plan
+            .facts
+            .excluded_def_arms
+            .get_or_init(|| excluded_def_arms(plan));
+        plan.arms_where(|id, region| !excluded.contains(&id) && selected_arm(plan, id, region))
+    });
+    let visible = |arm: Option<ArmsId>| arm.is_none_or(|arm| included[arm.0 as usize]);
     // A component use can also inherit its caller's arm.
     visible(arm)
         && parent.is_none_or(|id| {
@@ -805,14 +840,18 @@ pub(crate) fn emitted_handlers<'a>(
     nodes.flat_map(|n| n.handlers.iter())
 }
 
-fn handler_events<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
+/// The handlers that the script of this plan installs.
+pub(crate) fn planned_handlers<'a>(
+    plan: &'a Plan<'_>,
+) -> impl Iterator<Item = exact_plan::HandlersId> + 'a {
     let cold = plan.facts.cold_region.is_some();
     emitted_handlers(plan)
-        .map(|h| plan.handler(h).event)
-        .filter(move |&e| !cold || e != exact_plan::EventKind::Navigate)
+        .filter(move |&h| !cold || plan.handler(h).event != exact_plan::EventKind::Navigate)
 }
 pub(crate) fn handlers(plan: &Plan) -> Vec<exact_plan::EventKind> {
-    handler_events(plan).collect()
+    planned_handlers(plan)
+        .map(|h| plan.handler(h).event)
+        .collect()
 }
 pub(crate) fn handler_count(plan: &Plan) -> usize {
     if !pruned(plan) {
@@ -821,7 +860,7 @@ pub(crate) fn handler_count(plan: &Plan) -> usize {
     *plan
         .facts
         .route_handlers
-        .get_or_init(|| handler_events(plan).count())
+        .get_or_init(|| planned_handlers(plan).count())
 }
 pub(crate) fn codes(plan: &Plan) -> Vec<Code> {
     codes_for(plan, plan.facts.cold_region.is_some(), &BTreeSet::new())

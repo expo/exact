@@ -1,5 +1,5 @@
-use super::tests::extract_scripts;
-use crate::{build_unmeasured, Build};
+use super::tests::{component_page, extract_scripts};
+use crate::build_unmeasured;
 use std::path::Path;
 
 #[test]
@@ -46,20 +46,13 @@ component Quote(points: number):
 "#;
     let publish = |source: &str, out: &Path| {
         std::fs::write(app.path().join("app.contract"), source).unwrap();
-        build_unmeasured(&Build {
-            app: app.path().to_path_buf(),
-            out: out.to_path_buf(),
-            development: false,
-            fragment: None,
-        })
+        build_unmeasured(&crate::tests::options(app.path(), out))
     };
     let out = app.path().join("dist");
     let result = publish(source, &out);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    assert!(
-        html.contains(".e1{display:flex;box-sizing:border-box;font-size:1.25rem;appearance:auto;}")
-    );
+    assert!(html.contains(r#"<button data-k="n1" type="button" style="font-size:1.25rem;">"#));
     let js = extract_scripts(&html);
     assert!(js.contains("function _c0("), "component factory");
     let style = |label: &str| {
@@ -170,19 +163,11 @@ component Quote(points: number):
         ),
     ];
     let styles = cases.map(|(label, _)| format!("($p) => {}", style(label)));
-    let output = std::process::Command::new("bun")
-        .args(["-e", &format!(
+    let output = crate::tests::run_js(&format!(
             "const styles = [{}]; console.log(JSON.stringify(styles.map(style => [12, 16, 20].map(points => style([points])))));",
             styles.join(","),
-        )])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let actual: Vec<[String; 3]> = serde_json::from_slice(&output.stdout).unwrap();
+        ));
+    let actual: Vec<[String; 3]> = serde_json::from_slice(&output).unwrap();
     assert_eq!(actual.len(), cases.len());
     for ((label, expected), actual) in cases.into_iter().zip(actual) {
         assert_eq!(actual, expected, "{label} at 12, 16 and 20 points");
@@ -382,4 +367,699 @@ buttons(root)[1].onclick(ev());
 assert.deepEqual(walk(root), ['1:1', '2:1', '1', '1:0', '2:0', '0']);
 "#,
     );
+}
+
+/// An action that a component runs for its caller acts on the event of the component's
+/// handler: bound to it or called by a local action, also through a second component.
+#[test]
+fn a_callers_action_cancels_the_event_in_a_component() {
+    use super::component_dom::{extract_scripts, run};
+    let source = r#"component App:
+  state log = ""
+  action cancel(name: string, by: number):
+    log = `${log}${name}${by} `
+    preventDefault()
+    stopPropagation()
+  action late:
+    preventDefault()
+  task once mount:
+    after(100, late)
+  view:
+    column:
+      text log
+      Step(name="a", step=cancel("a"))
+      Step(name="b", step=cancel("b"))
+
+component Step:
+  props:
+    name: string
+    step: action(number)
+  action double(by: number):
+    step(by * 2)
+  view:
+    column:
+      Inner(name=name, run=step)
+      Inner(name=name, run=double)
+
+component Inner:
+  props:
+    name: string
+    run: action(number)
+  state taps = 0
+  action tap:
+    taps = taps + 1
+    run(5)
+  task once mount:
+    after(50, tap)
+  view:
+    row:
+      button appearance="none" press=run(3):
+        text name
+      button appearance="none" press=tap:
+        text name
+"#;
+    let js = extract_scripts(&super::tests::component_page(CALLS, source));
+    assert_eq!(js.matches("function _c").count(), 2);
+    run(
+        &js,
+        r#"
+const event = (calls) => ({ preventDefault: () => calls.push('prevent'), stopPropagation: () => calls.push('stop') });
+for (const at of [4, 5, 6, 7]) {
+  const calls = [];
+  buttons(root)[at].onclick(event(calls));
+  // A press never bubbles; the action adds its own two calls.
+  if (calls.join() !== 'stop,prevent,stop') throw Error(`button ${at}: ${calls}`);
+}
+const log = () => walk(root)[0];
+if (log() !== 'b3 b5 b6 b10 ') throw Error(log());
+// A timer runs the same actions without an event.
+advance(100);
+if (log() !== 'b3 b5 b6 b10 a5 a10 b5 b10 ') throw Error(log());
+"#,
+    );
+}
+
+/// A shared component lets the keys through that its caller's action does not stop, as one
+/// that is written in place does. Another use of it, whose action acts on no key, stops them.
+#[test]
+fn a_component_lets_the_keys_through_that_its_caller_does_not_stop() {
+    let page = |uses: &str| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action only(name: string):
+    last = name
+    if name == "Enter":
+      stopPropagation()
+  action note(name: string):
+    last = name
+  view:
+    column:
+      text last
+{uses}
+component Box:
+  props:
+    act: action(string)
+  view:
+    column tabindex=0 keydown=act:
+      text "box"
+"#
+        );
+        super::tests::component_page(CALLS, &source)
+    };
+    let [only, note] = ["only", "note"].map(|name| format!("      Box(act={name})\n"));
+    for (uses, shared) in [(only.clone(), false), (only.repeat(2), true)] {
+        let html = page(&uses);
+        assert_eq!(html.contains("function _c0("), shared);
+        let (before, _) = html.split_once(r#",event:["keydown""#).unwrap();
+        let (_, handler) = before.rsplit_once("press:e=>{").unwrap();
+        assert!(handler.starts_with("turn("), "{handler}");
+        assert!(!html.contains("e?.stopPropagation();"));
+    }
+    let mixed = page(&(only + &note));
+    assert_eq!(mixed.matches("(p0,e)=>{e?.stopPropagation();").count(), 1);
+}
+
+/// A press goes on to the elements around a shared component from every use of it.
+#[test]
+fn a_component_passes_a_press_on_when_another_caller_acts_on_it() {
+    let page = |event: &str| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action only(name: string):
+    last = name
+    preventDefault()
+  action note(name: string):
+    last = name
+  view:
+    column:
+      text last
+      Box(act=only)
+      Box(act=note)
+component Box:
+  props:
+    act: action(string)
+  view:
+    column {event}=act("box"):
+      text "box"
+"#
+        );
+        super::tests::component_page(CALLS, &source)
+    };
+    let passes = "(p0,e)=>{/r(down|up)$/.test(e?.type)||e?.stopPropagation();";
+    for (event, expected) in [("pointerdown", 1), ("pointerup", 1), ("contextmenu", 0)] {
+        let html = page(event);
+        assert_eq!(html.matches(passes).count(), expected, "{event}");
+        assert_eq!(
+            html.matches("(p0,e)=>{e?.stopPropagation();").count(),
+            1 - expected,
+            "{event}"
+        );
+    }
+}
+
+/// Neither a shared component nor one written in place takes an event that the commands
+/// cannot act on, also when an input runs as a press. A focus event ignores the command.
+#[test]
+fn a_component_refuses_events_that_cannot_be_acted_on() {
+    let page = |uses: usize, development: bool, field: &str| {
+        let uses = "        Field(act=cancel)\n".repeat(uses);
+        let source = format!(
+            r#"routes nav:
+  tab home "/"
+  tab other "/other"
+component App:
+  state text = ""
+  action cancel(name: string):
+    text = name
+    preventDefault()
+  view:
+    column navigationKey=top(nav).id:
+      if top(nav).name == "home":
+{uses}        text text
+component Field:
+  props:
+    act: action(string)
+  view:
+    {field}
+"#
+        );
+        crate::tests::build_app(CALLS, &source, development).1
+    };
+    let focus = "column tabindex=0 focus=act(\"box\"):\n      text \"box\"";
+    let input = "input type=\"text\" aria-label=\"Name\" input=act";
+    assert_eq!(page(1, false, focus).exit_code, 0);
+    for (uses, development) in [(1, false), (2, false), (2, true)] {
+        let result = page(uses, development, input);
+        let messages: Vec<_> = result.findings.iter().map(|f| f.message.as_str()).collect();
+        let refused = messages.iter().any(|m| m.contains("preventDefault needs"));
+        assert!(refused, "{uses} {development}: {messages:?}");
+    }
+}
+
+const CALLS: &str =
+    r#"{"name":"calls","id":"com.example.calls","app":{"id":"com.example.calls","name":"calls"}}"#;
+
+#[test]
+fn seeded_release_badges_share_literals_but_keep_their_own_state() {
+    let calls = "      Badge(title=\"Open the path list\", paths=[\"M0 0L1 1\", \"M2 2L3 3\"])\n"
+        .repeat(12);
+    let source = format!(
+        r#"component App:
+  state status = ""
+  action ready:
+    status = "function turn(body"
+  task load mount:
+    after(10, ready)
+  view:
+    column:
+      text status
+{calls}      for n in [1, 2] key=n:
+        Editor(seed=n)
+
+component Editor(seed: number):
+  state value = seed
+  action add:
+    value = value + 1
+  view:
+    button `${{value}}` press=add
+
+component Badge(title: string, paths: string[]):
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button title press=toggle
+      if open:
+        for path in paths key=path:
+          text path
+"#
+    );
+    let js = extract_scripts(&crate::expr_tests::build(&source).unwrap());
+    assert_eq!(js.matches("..._c0(").count(), 12);
+    assert!(!js.contains("regionCache") && !js.contains("deriveCache"));
+    assert_eq!(js.matches("M0 0L1 1").count(), 1);
+    assert_eq!(js.matches("Open the path list").count(), 1);
+    assert!(!js.contains("){return []}"));
+    let js = js.replacen(
+        "function routeLocal(",
+        "globalThis.probe={turn,routeLocal};function routeLocal(",
+        1,
+    );
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const {turn,routeLocal} = probe;
+const k='[[0,"1:0"],["u",4],[1,"row:1"]]';
+let reads=0;
+const parse=JSON.parse;
+JSON.parse=(text,...args)=>{if(text===k)reads++;return parse(text,...args)};
+const read=()=>{
+  assert.equal(routeLocal(0,k),routeLocal(0,'[[0,"1:0"]]'));
+  assert.equal(routeLocal(1,k),routeLocal(1,'[[0,"1:0"],["u",4]]'));
+};
+assert.equal(turn(()=>{
+  read();
+  assert.equal(turn(()=>{read();read();throw Error("refuse")}),"CommitRefused");
+  read();
+}),"Accepted");
+assert.equal(reads,2);
+assert.equal(turn(()=>{read();throw Error("refuse")}),"CommitRefused");
+assert.equal(turn(read),"Accepted");
+assert.equal(reads,4);
+JSON.parse=parse;
+buttons(root)[4].onclick(ev());
+const expected = Array(12).fill("Open the path list");
+expected.splice(5,0,"M0 0L1 1","M2 2L3 3");
+expected.push("1","2");
+assert.deepEqual(walk(root),expected);
+advance(10);
+assert.deepEqual(walk(root),["function turn(body",...expected]);
+"#,
+    );
+}
+
+#[test]
+fn literal_arguments_do_not_capture_route_frames() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab away "/away"
+  notfound
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button `${n}` press=add
+      view:
+        Badge(label="items indices", count=n)
+        Badge(label="Second", count=n)
+      for name, i in ["one", "two"] key=name:
+        text `${name} ${i}`
+component Badge(label: string, count: number):
+  view:
+    text `${label} ${count}`
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    let row = js
+        .split("function ")
+        .find(|f| f.contains("items indices"))
+        .unwrap();
+    assert!(row.contains("(_,k){") && !row.contains("env.at("), "{row}");
+}
+
+#[test]
+fn a_loop_in_a_slot_keeps_the_callers_row_key() {
+    let source = r#"component App:
+  state names = ["A", "B"]
+  view:
+    column:
+      Frame(label="Start"):
+        Tally(label="Start")
+      for name in names key=name:
+        Frame(label=name):
+          for n in [1, 2] key=n:
+            Tally(label=name)
+
+component Frame(label: string):
+  slot
+  view:
+    column:
+      text label
+      children
+
+component Tally(label: string):
+  state taps = 0
+  action add:
+    taps = taps + 1
+  view:
+    button `${label} ${taps}` press=add
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const counts = () => buttons(root).map(b => walk(b).join(''));
+assert.deepEqual(counts(), ['Start 0', 'A 0', 'A 0', 'B 0', 'B 0']);
+buttons(root)[3].onclick(ev());
+assert.deepEqual(counts(), ['Start 0', 'A 0', 'A 0', 'B 1', 'B 0']);
+"#,
+    );
+}
+
+/// `Dot` twice under a button of `App`. `dot` is the rest of `Dot` after its prop `name`.
+fn two_dots(first: &str, dot: &str) -> String {
+    format!(
+        r#"component App:
+  state hue = "red"
+  action change:
+    hue = "green"
+  view:
+    column:
+      button "App" press=change
+      Dot(name={first})
+      Dot(name="blue")
+
+component Dot(name: string):
+{dot}"#
+    )
+}
+
+/// A state that nothing changes is a constant of its occurrence. Both occurrences show their own
+/// value, the page has no script, and a live page accepts the same component.
+#[test]
+fn a_state_that_nothing_changes_needs_no_script_in_a_shared_component() {
+    let manifest = r#"{"name":"Dots","app":{"id":"com.example.dots","name":"Dots"}}"#;
+    for (dot, first, second) in [
+        (
+            r#"  state ink = "red"
+  view:
+    column width=9 background-color=ink
+"#,
+            "background-color:#ff0000",
+            "background-color:#ff0000",
+        ),
+        (
+            r#"  state ink = name
+  view:
+    column width=9 background-color=ink
+"#,
+            "background-color:#ff0000",
+            "background-color:#0000ff",
+        ),
+        (
+            r#"  state ink = name
+  derive back = ink == "red" ? "blue" : "red"
+  view:
+    column width=9 background-color=back
+"#,
+            "background-color:#0000ff",
+            "background-color:#ff0000",
+        ),
+        (
+            r#"  state size = 40
+  view:
+    column width=size
+"#,
+            "width:40px",
+            "width:40px",
+        ),
+        (
+            r#"  state ink = name
+  view:
+    column:
+      if ink == "red":
+        text "warm"
+      else:
+        text "cold"
+"#,
+            ">warm<",
+            ">cold<",
+        ),
+        (
+            r#"  state inks = [name, "white"]
+  view:
+    column:
+      for ink in inks key=ink:
+        text ink
+"#,
+            ">red</div><div>white<",
+            ">blue</div><div>white<",
+        ),
+        (
+            r#"  state ink = name
+  view:
+    text ink aria-label=`a ${ink} dot`
+"#,
+            r#"aria-label="a red dot">red<"#,
+            r#"aria-label="a blue dot">blue<"#,
+        ),
+    ] {
+        let source = two_dots("\"red\"", dot).replace("      button \"App\" press=change\n", "");
+        let page = component_page(manifest, &source);
+        assert!(!page.contains("<script"), "{dot}{page}");
+        let (_, rest) = page.split_once(first).expect(&page);
+        assert!(rest.contains(second), "{dot}{page}");
+        let (_dir, live) = crate::tests::build_app(manifest, &source, true);
+        assert_eq!(live.exit_code, 0, "{dot}{live:?}");
+    }
+}
+
+/// What a press or the caller can still change keeps its binding beside a state that stays.
+#[test]
+fn a_shared_component_keeps_the_bindings_that_can_change() {
+    let source = two_dots(
+        r#"hue == "red" ? "red" : "green""#,
+        r#"  state start = name
+  state own = 0
+  action add:
+    own = own + 1
+  view:
+    column:
+      button `${start} ${name} ${own}` press=add
+      if name == start:
+        text "same"
+      else:
+        text "changed"
+"#,
+    );
+    super::component_dom::run(
+        &extract_scripts(&crate::expr_tests::build(&source).unwrap()),
+        r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['App', 'red red 0', 'same', 'blue blue 0', 'same']);
+buttons(root)[2].onclick(ev());
+assert.deepEqual(walk(root), ['App', 'red red 0', 'same', 'blue blue 1', 'same']);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root), ['App', 'red green 0', 'changed', 'blue blue 1', 'same']);
+"#,
+    );
+}
+
+/// A state that nothing writes still starts from the prop of the moment when its component mounts.
+#[test]
+fn a_shared_component_that_mounts_later_starts_from_the_prop_of_that_time() {
+    let source = r#"component App:
+  state hue = "red"
+  state shown = 0
+  action change:
+    hue = "green"
+  action show:
+    shown = shown + 1
+  view:
+    column:
+      button "Change" press=change
+      button "Show" press=show
+      Dot(name=hue)
+      if shown > 0:
+        Dot(name=hue)
+      for n in range(shown) key=n:
+        Dot(name=hue)
+
+component Dot(name: string):
+  state ink = name
+  view:
+    text ink aria-label=ink
+"#;
+    super::component_dom::run(
+        &extract_scripts(&crate::expr_tests::build(source).unwrap()),
+        r#"
+const assert = require('node:assert/strict');
+const inks = () => walk(root).slice(2);
+assert.deepEqual(inks(), ['red']);
+buttons(root)[0].onclick(ev());
+buttons(root)[1].onclick(ev());
+assert.deepEqual(inks(), ['red', 'green', 'green']);
+"#,
+    );
+}
+
+/// Give each call of `name` a declaration of its own, which no other call can share.
+fn apart(source: &str, name: &str) -> String {
+    let (page, declaration) = source.split_once(&format!("\ncomponent {name}")).unwrap();
+    let call = format!("{name}(");
+    let mut calls = page.split(&call);
+    let mut out = calls.next().unwrap().to_owned();
+    let mut declarations = String::new();
+    for (i, call) in calls.enumerate() {
+        out += &format!("{name}{i}({call}");
+        declarations += &format!("\ncomponent {name}{i}{declaration}");
+    }
+    out + &declarations
+}
+
+/// Run `events` on a page whose calls share a declaration and on one where each has its own,
+/// and compare the elements after each `show()`.
+fn runs_alike(name: &str, source: &str, uses: usize, events: &str) {
+    use super::component_dom::{extract_scripts, run};
+    let pages = [source.to_owned(), apart(source, name)].map(|source| {
+        let page = super::tests::component_page(CALLS, &source);
+        let style = page.split_once("<style>").unwrap().1;
+        let style = serde_json::to_string(style.split_once("</style>").unwrap().0).unwrap();
+        (extract_scripts(&page), style)
+    });
+    assert_eq!(pages[0].0.matches("..._c0(").count(), uses, "{name}");
+    assert!(!pages[1].0.contains("function _c"), "{name} is expanded");
+    let [shown, expanded] = pages.map(|(script, style)| {
+        // A literal style is in a class, and one that a call can change is on the element.
+        let checks = format!(
+            r#"
+const rules = new Map([...{style}.matchAll(/\.(\w+)\{{([^}}]*)\}}/g)].map(rule => rule.slice(1)));
+const look = n => (n.getAttribute('class') || '').split(' ').map(c => rules.get(c) || '')
+  .concat(n.getAttribute('style') || '').join('').split(';').filter(Boolean).sort();
+const tree = n => [n.localName, look(n), n.textContent,
+  [...n.attributes].filter(([k]) => !/^(class|style|data-exact.*)$/.test(k)), n.children.map(tree)];
+const show = () => console.log(JSON.stringify(root.children.map(tree)));
+show();
+{events}
+"#
+        );
+        run(&script, &checks)
+    });
+    assert_eq!(shown, expanded, "{name}");
+    assert!(shown.lines().count() > 1, "{shown}");
+}
+
+#[test]
+fn a_shared_row_runs_the_bare_actions_of_its_call() {
+    let source = r#"component App:
+  state log = ""
+  action pick(id):
+    log = `${log}p${id} `
+  action over(id, on):
+    log = `${log}h${id}${on ? 1 : 0} `
+  action zone(at: number, n):
+    log = `${log}z${at}${n} `
+  view:
+    column:
+      text log
+      for id in ["a", "b"] key=id:
+        Row(id=id, pick=pick, hover=over, zone=zone(7))
+      Row(id="c", pick=pick, hover=over, zone=zone(8))
+component Row(id: string, pick: action, hover: action, zone: action):
+  view:
+    row:
+      button press=pick(id) hover=hover(id) appearance="none":
+        text id
+      for n in [1, 2] key=n:
+        button press=zone(n) appearance="none":
+          text `${n}`
+"#;
+    runs_alike(
+        "Row",
+        source,
+        2,
+        r#"
+const all = buttons(root);
+for (const at of [1, 5, 8]) { all[at].onclick(ev()); show(); }
+for (const at of [0, 6]) { all[at].emit('click'); show(); }
+for (const at of [0, 6]) for (const type of ['pointerenter', 'pointerleave']) {
+  all[at].emit(type); frame(clockNow + 16); show();
+}
+require('node:assert/strict').equal(walk(root)[0], 'z71 z72 z82 pa pc ha1 ha0 hc1 hc0 ');
+"#,
+    );
+}
+
+#[test]
+fn a_shared_icon_draws_the_arm_of_its_call() {
+    let source = icons(20);
+    let flip = "buttons(root)[0].onclick(ev()); show();\n";
+    runs_alike("Icon", &source, 21, &flip.repeat(3));
+}
+
+/// Four such icons share a body in a plan (`icons.rs`). A page needs sixteen drawings, and the
+/// call that follows a state has three.
+#[test]
+fn a_page_shares_an_icon_only_when_its_calls_repay_the_function() {
+    for (literal, shares) in [(3, false), (12, false), (13, true)] {
+        let page = super::tests::component_page(CALLS, &icons(literal));
+        assert_eq!(page.contains("function _c0("), shares, "{literal}");
+    }
+}
+
+/// A page with one icon that follows a state and `literal` that do not.
+fn icons(literal: usize) -> String {
+    let calls: String = (0..literal)
+        .map(|i| {
+            format!(
+                "      Icon(name=\"{}\", size={i})\n",
+                ["home", "cart"][i % 2]
+            )
+        })
+        .collect();
+    format!(
+        r#"component App:
+  state on = "home"
+  action flip:
+    on = on == "home" ? "cart" : on == "cart" ? "gone" : "home"
+  view:
+    column:
+      button "Flip" press=flip
+      Icon(name=on, size=30)
+{calls}
+component Icon(name: string, size: number):
+  view:
+    svg width=size height=size viewBox="0 0 24 24" fill="none" stroke="currentColor":
+      if name == "home":
+        path d="M3 10.5 12 3l9 7.5V20z"
+      elif name == "cart":
+        circle cx=11 cy=11 r=7
+        path d="M6 7h12l-1 13H7z"
+"#
+    )
+}
+
+#[test]
+fn a_shared_component_with_an_if_at_its_root_shows_the_arm_of_its_call() {
+    let source = r#"component App:
+  state on = true
+  state items = ["a", "b"]
+  state log = ""
+  action flip:
+    on = !on
+  action add:
+    items = items.concat(["c"])
+  action pick(id: string):
+    log = `${log}${id}`
+  view:
+    column:
+      text log
+      button "Flip" press=flip
+      button "Add" press=add
+      Card(title="A", on=on, pick=pick)
+      text "between"
+      Card(title="B", on=!on, pick=pick)
+      Card(title="C", on=!on, pick=pick)
+      list:
+        for item in items key=item:
+          Card(title=item, on=on, pick=pick)
+      for item in items key=item:
+        Card(title=item, on=!on, pick=pick)
+
+component Card(title: string, on: bool, pick: action(string)):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+    pick(title)
+  view:
+    if on:
+      row padding=4:
+        button press=tap appearance="none":
+          text `${title}${taps}`
+        text title aria-label=title
+    elif taps > 1:
+      text `${title} was pressed ${taps}`
+"#;
+    let events = "
+const press = (...at) => { for (const i of at) { buttons(root)[i].onclick(ev()); show(); } };
+press(2, 2, 3, 1, 0, 2, 3, 0, 2, 1, 5);
+require('node:assert/strict').match(walk(root)[0], /^AAa/);
+";
+    runs_alike("Card", source, 4, events);
 }

@@ -61,9 +61,15 @@ struct Table {
     #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
+    live_extension: bool,
+    #[serde(default)]
+    timeout_extension: bool,
+    #[serde(default)]
     timer_extension: bool,
     #[serde(default)]
     default_extension: bool,
+    #[serde(default)]
+    function_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -75,6 +81,8 @@ struct Field {
 
 #[derive(Deserialize)]
 struct Opcode {
+    #[serde(skip)]
+    wire_id: usize,
     name: String,
     operands: Vec<String>,
     format_extension: Option<String>,
@@ -87,14 +95,19 @@ struct StdlibEntry {
     /// The trailing parameters a call may omit, as the constant each
     /// defaults to (LLP 1088 D2), in JavaScript's spelling: for a `number`
     /// only `Number.MAX_VALUE`, an index past any end, since a plan's
-    /// number constants are finite; for a literal choice only `""`, which
-    /// no call can write (LLP 1116 D8: `formatNumber`'s currency code).
+    /// number constants are finite; for a literal choice one of the choices,
+    /// or `""`, which no call can write (LLP 1116 D8: `formatNumber`'s
+    /// currency code).
     #[serde(default)]
     optional: Vec<String>,
     /// Whether a call carries the format locale after its parameters, a
     /// string the compiler fills and no call writes (LLP 1054.000.003 D6).
     #[serde(default)]
     locale: bool,
+    #[serde(default)]
+    platform: bool,
+    #[serde(default)]
+    page: bool,
     returns: String,
 }
 
@@ -108,6 +121,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         "Router" => "(Record, router(plan)?)",
         "Entry" => "(Record, entry(plan)?)",
         "list<Entry>" => "(List, entry(plan)?)",
+        "list<Grapheme>" => "(List, grapheme(plan)?)",
         "list<number>" => "(List, Scalar(Number))",
         "list<string>" => "(List, Scalar(String))",
         "option<number>" => "(Optional, Scalar(Number))",
@@ -119,7 +133,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         .params
         .iter()
         .map(String::as_str)
-        .chain(f.locale.then_some("string"));
+        .chain((f.locale || f.platform || f.page).then_some("string"));
     for param in params.rev() {
         let pattern = match param {
             "bool" => "(Bool, _)",
@@ -339,10 +353,19 @@ fn validate(schema: &Schema) {
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
+                + usize::from(t.live_extension)
+                + usize::from(t.timeout_extension)
                 + usize::from(t.timer_extension)
-                + usize::from(t.default_extension),
-            usize::from(i > base_len && t.name != "page_targets"),
-            "only list_maxima and page_targets extend the base decoder"
+                + usize::from(t.default_extension)
+                + usize::from(t.function_extension),
+            usize::from(
+                i > base_len
+                    && !matches!(
+                        t.name.as_str(),
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials"
+                    )
+            ),
+            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys and dials extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -466,10 +489,12 @@ fn validate(schema: &Schema) {
                             | "SharedFiles"
                             | "list<Router>"
                             | "list<Entry>"
+                            | "list<Grapheme>"
                             | "list<string>"
                             | "list<number>"
                             | "option<string>"
                             | "option<number>"
+                            | "option<ScrollMetrics>"
                     ),
                 "format: stdlib `{}` type `{t}`",
                 f.name
@@ -485,9 +510,9 @@ fn validate(schema: &Schema) {
                     .all(|(p, d)| match d.as_str() {
                         "Number.MAX_VALUE" => p == "number",
                         "\"\"" => p.starts_with('"'),
-                        _ => false,
+                        d => d.starts_with('"') && p.split(" | ").any(|choice| choice == d),
                     }),
-            "format: stdlib `{}` optional defaults must be trailing: `Number.MAX_VALUE` for a number, `\"\"` for a literal choice",
+            "format: stdlib `{}` optional defaults must be trailing: `Number.MAX_VALUE` for a number, `\"\"` or one of the choices for a literal choice",
             f.name
         );
     }
@@ -506,7 +531,24 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
-    let (flat, url, ibex_digest, page, field_defaults) = product::selected(".");
+    let product::Selection {
+        flat,
+        url,
+        digest: ibex_digest,
+        normalize,
+        page,
+        field_defaults,
+        functions,
+        live,
+        zones,
+        timeouts,
+        scalars,
+        dates,
+        route_results,
+        send_keys,
+        dials,
+        ..
+    } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -518,16 +560,74 @@ fn main() {
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
     let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
     let mut schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
-    // Pruning a decoder must leave every later table at its original wire ID.
+    validate(&schema);
+    // These literals belong to the optional table's digest. The core call keeps
+    // its wire signature so a plan without the table still runs on earlier hosts.
+    let date_table = value["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "date_styles")
+        .unwrap();
+    let styles: Vec<String> = serde_json::from_value(date_table["styles"].clone()).unwrap();
+    let date = schema
+        .stdlib
+        .iter_mut()
+        .find(|f| f.name == "formatDate")
+        .unwrap();
+    for style in &styles {
+        write!(date.params[2], " | {style:?}").unwrap();
+    }
+    // Pruning a decoder must preserve the wire IDs of later tables and instructions.
     for (i, t) in schema.tables.iter_mut().enumerate() {
         t.wire_id = i;
+    }
+    for (i, op) in schema.opcodes.iter_mut().enumerate() {
+        op.wire_id = i;
     }
     if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         schema.tables.retain(|t| !t.timer_extension);
     }
+    if !zones {
+        schema.tables.retain(|t| t.name != "time_zones");
+    }
     if !page {
         println!("cargo:rustc-cfg=exact_no_page");
         schema.tables.retain(|t| t.name != "page_targets");
+    }
+    if !scalars {
+        schema.tables.retain(|t| t.name != "scalar_counts");
+    }
+    product::marked("exact_full_dates", product::code_links::FULL_DATES);
+    product::marked("exact_file_sizes", product::code_links::FILE_SIZES);
+    println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
+    if dates {
+        println!("cargo:rustc-cfg=exact_date_styles");
+    } else {
+        schema.tables.retain(|t| t.name != "date_styles");
+    }
+    if !functions {
+        schema.tables.retain(|t| !t.function_extension);
+    }
+    if !route_results {
+        schema.tables.retain(|t| t.name != "route_results");
+    }
+    if !send_keys {
+        schema.tables.retain(|t| t.name != "send_keys");
+    }
+    if !dials {
+        schema.tables.retain(|t| t.name != "dials");
+    }
+    schema.opcodes.retain(|op| {
+        op.format_extension
+            .as_ref()
+            .is_none_or(|name| schema.tables.iter().any(|t| t.name == *name))
+    });
+    if !live {
+        schema.tables.retain(|t| !t.live_extension);
+    }
+    if !timeouts {
+        schema.tables.retain(|t| !t.timeout_extension);
     }
     // Leave the row type available to shared callers even in a product with no reader.
     let unlinked = if field_defaults {
@@ -576,6 +676,8 @@ fn main() {
         schema.format_version
     );
     let _ = writeln!(w);
+    writeln!(w, "/// Additional formatDate styles, in mask order.").unwrap();
+    writeln!(w, "pub const DATE_STYLES: [&str; 4] = {styles:?};").unwrap();
     codec::write_table_ids(&mut w, &schema, &table_digests);
 
     // ---- enums ------------------------------------------------------------
@@ -629,7 +731,7 @@ fn main() {
             let _ = writeln!(
                 w,
                 "    pub(crate) fn fixed_result(self, plan: &Plan, mut pop: impl FnMut() -> Option<crate::bytecode::stack::Operand>) -> Option<crate::bytecode::stack::Operand> {{
-        use crate::bytecode::stack::{{entry, router, Detail::{{Empty, Plain, Scalar}}}};
+        use crate::bytecode::stack::{{entry, grapheme, router, Detail::{{Empty, Plain, Scalar}}}};
         use TypeKind::{{Bool, List, Number, Option as Optional, Record, String}};
         match self {{"
             );
@@ -642,29 +744,39 @@ fn main() {
             let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
-                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale of a [`Stdlib::localized`] entry."
+                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale, platform or page language when the compiler supplies one."
             );
             let _ = writeln!(
                 w,
-                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized()) }}"
+                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform() || self.paged()) }}"
             );
-            let _ = writeln!(
-                w,
-                "    /// Whether a call carries the format locale as its last argument, which\n    /// the compiler fills and no call writes (LLP 1054.000.003 D6)."
-            );
-            let _ = writeln!(w, "    pub fn localized(self) -> bool {{ {} }}", {
-                let names: Vec<String> = schema
+            for (method, argument, select) in [
+                (
+                    "localized",
+                    "format locale",
+                    (|f: &StdlibEntry| f.locale) as fn(&StdlibEntry) -> bool,
+                ),
+                ("platform", "platform", |f| f.platform),
+                ("paged", "page language", |f| f.page),
+            ] {
+                let names: Vec<_> = schema
                     .stdlib
                     .iter()
-                    .filter(|f| f.locale)
-                    .map(|f| format!("Stdlib::{}", pascal(&f.name)))
+                    .filter(|f| select(f))
+                    .map(|f| format!("Self::{}", pascal(&f.name)))
                     .collect();
-                if names.is_empty() {
-                    "false".to_string()
-                } else {
-                    format!("matches!(self, {})", names.join(" | "))
-                }
-            });
+                writeln!(
+                    w,
+                    "    /// Whether the compiler supplies the {argument} last."
+                )
+                .unwrap();
+                writeln!(
+                    w,
+                    "    pub fn {method}(self) -> bool {{ matches!(self, {}) }}",
+                    names.join(" | ")
+                )
+                .unwrap();
+            }
             let _ = writeln!(
                 w,
                 "    /// Declared parameter types, as the table spells them."
@@ -700,12 +812,12 @@ fn main() {
                 "    pub fn defaults(self) -> &'static [StdlibDefault] {{ match self {{"
             );
             for f in schema.stdlib.iter().filter(|f| !f.optional.is_empty()) {
-                let ds: Vec<&str> = f
+                let ds: Vec<String> = f
                     .optional
                     .iter()
                     .map(|d| match d.as_str() {
-                        "Number.MAX_VALUE" => "StdlibDefault::Number(f64::MAX)",
-                        _ => "StdlibDefault::Str(\"\")",
+                        "Number.MAX_VALUE" => "StdlibDefault::Number(f64::MAX)".into(),
+                        text => format!("StdlibDefault::Str({text})"),
                     })
                     .collect();
                 let _ = writeln!(
@@ -745,7 +857,7 @@ fn main() {
         if name == "Stdlib" {
             let _ = writeln!(
                 w,
-                "/// The constant a trailing optional parameter takes when a call omits it\n/// (LLP 1088 D2): a number, or the empty string no call can write for a\n/// literal choice (LLP 1116 D8).\n#[derive(Debug, Clone, Copy, PartialEq)]\npub enum StdlibDefault {{\n    /// A number constant.\n    Number(f64),\n    /// A string constant.\n    Str(&'static str),\n}}\n"
+                "/// The constant a trailing optional parameter takes when a call omits it\n/// (LLP 1088 D2): a number, or for a literal choice one of the choices or the\n/// empty string, which no call can write (LLP 1116 D8).\n#[derive(Debug, Clone, Copy, PartialEq)]\npub enum StdlibDefault {{\n    /// A number constant.\n    Number(f64),\n    /// A string constant.\n    Str(&'static str),\n}}\n"
             );
         }
     }
@@ -760,7 +872,9 @@ fn main() {
     let _ = writeln!(w, "pub enum Opcode {{");
     let mut names = String::new();
     let mut offsets = vec![0];
-    for (i, op) in schema.opcodes.iter().enumerate() {
+    for op in &schema.opcodes {
+        let i = op.wire_id;
+        offsets.resize(i + 1, names.len());
         let _ = writeln!(w, "    /// `{}` {:?}", op.name, op.operands);
         let _ = writeln!(w, "    {} = {i},", op.name);
         names.push_str(&op.name);
@@ -786,6 +900,8 @@ fn main() {
         "pub enum Operand {{ U8, U16, U32, F64, Str, Enum(&'static str), Idx(&'static str) }}"
     );
     let _ = writeln!(w, "impl Opcode {{");
+    let wire_count = schema.opcodes.last().unwrap().wire_id + 1;
+    let _ = writeln!(w, "    /// Wire slots, including gaps for unlinked instructions.\n    pub const WIRE_COUNT: usize = {wire_count};");
     let _ = writeln!(w, "    /// Every opcode, in wire order.");
     let _ = writeln!(
         w,
@@ -799,10 +915,16 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    let _ = writeln!(
-        w,
-        "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
-    );
+    w.push_str("    pub fn from_wire(v: u8) -> Option<Self> { ");
+    if wire_count == schema.opcodes.len() {
+        let _ = writeln!(w, "Self::ALL.get(v as usize).copied() }}");
+    } else {
+        let mut by_byte = vec!["None".to_owned(); wire_count];
+        for op in &schema.opcodes {
+            by_byte[op.wire_id] = format!("Some(Opcode::{})", op.name);
+        }
+        let _ = writeln!(w, "const BY_BYTE: &[Option<Opcode>] = &[{}]; BY_BYTE.get(v as usize).copied().flatten() }}", by_byte.join(", "));
+    }
     let pages = schema
         .opcodes
         .iter()
@@ -812,13 +934,14 @@ fn main() {
         .join(" | ");
     let _ = writeln!(
         w,
-        "    fn requires_pages(self) -> bool {{ matches!(self, {pages}) }}"
+        "    /** Whether the instruction reads the `resource_pages` table. */ pub fn requires_pages(self) -> bool {{ matches!(self, {pages}) }}"
     );
     let _ = writeln!(w, "    /// The operand layout.");
     let _ = writeln!(
         w,
         "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
+    let mut layouts = vec![String::new(); wire_count];
     for op in &schema.opcodes {
         let ops: Vec<String> = op
             .operands
@@ -834,7 +957,10 @@ fn main() {
                 _ => unreachable!(),
             })
             .collect();
-        let _ = writeln!(w, "        &[{}],", ops.join(", "));
+        layouts[op.wire_id] = ops.join(", ");
+    }
+    for layout in layouts {
+        let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
     let _ = writeln!(w, "}}");
@@ -1006,9 +1132,12 @@ fn main() {
     // one validated body at a time (LLP 1054.000.003 D8). Plain loops and a
     // `dyn` callback: this is in every web core, and an iterator chain or a
     // generic callback is compiled once per table.
-    let _ = writeln!(w, "    /// Call `f` with every code range a table row names, table by table: each one a validated body, so a walk of each is a walk of every instruction a run can reach.");
-    let _ = write!(w, "    pub fn each_code(&self, f: &mut dyn FnMut(Code)) {{");
-    for t in &schema.tables {
+    let _ = writeln!(w, "    /// Visit every body lowered to evaluator steps.");
+    let _ = write!(
+        w,
+        "    pub fn each_step_body(&self, f: &mut dyn FnMut(Code)) {{"
+    );
+    for t in schema.tables.iter().filter(|t| !t.function_extension) {
         for fl in t
             .fields
             .iter()
@@ -1071,14 +1200,19 @@ fn main() {
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
     writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
-    let body = if url { "$($item)*" } else { "" };
-    writeln!(
-        w,
-        "/// Link the native URL binding for a program that can use it.
-        #[macro_export]
-        macro_rules! link_ibex_url {{ ($($item:tt)*) => {{ {body} }} }}"
-    )
-    .unwrap();
+    for (name, binding, linked) in [
+        ("url", "URL binding", url),
+        ("normalize", "`normalize` method", normalize),
+    ] {
+        let body = if linked { "$($item)*" } else { "" };
+        writeln!(
+            w,
+            "/// Link the native {binding} for a program that can use it.
+            #[macro_export]
+            macro_rules! link_ibex_{name} {{ ($($item:tt)*) => {{ {body} }} }}"
+        )
+        .unwrap();
+    }
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
 }

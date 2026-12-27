@@ -41,6 +41,17 @@ struct AppRouteOwners {
     return mount.pane
   }
 
+  // A new split can already have a scene waiting at the measured width.
+  func needsFirstFit(since previous: Self, views: [UInt32: NSView]) -> Bool {
+    mounts.contains { node, mount in
+      guard let pane = mount.pane, pane.splitOwner != nil,
+        previous.pane(node, mount.generation) !== pane,
+        let page = views[node], page.superview === pane
+      else { return false }
+      return abs(page.frame.width - pane.bounds.width) > 0.5
+    }
+  }
+
   // A document change can leave every sheet's own bounds and insets unchanged.
   func fitChanged() {
     for mount in mounts.values { mount.pane?.onLayout?() }
@@ -53,7 +64,11 @@ struct AppRouteOwners {
 
   // Before the first sheet sample the scene still carries document coordinates.
   func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint {
-    admitted[id]?.generation == generation ? origin : .zero
+    guard let (owner, sample) = admitted[id], owner == generation else { return .zero }
+    let room = mounts[id]?.pane?.room ?? .zero
+    return CGPoint(
+      x: room.width > 0 ? max(0, sample.safe.left) : origin.x,
+      y: room.height > 0 ? max(0, sample.safe.top) : origin.y)
   }
 
   private var admitted: [UInt32: (generation: UInt32, allocation: Allocation)] = [:]
@@ -80,9 +95,14 @@ struct AppRouteOwners {
     var allocation: Allocation?
     if let content {
       guard let window = host.window, content.belongs(to: window, owner: id) else { return nil }
-      let bounds = content.bounds
+      var bounds = content.bounds
       guard !bounds.intersection(content.safeAreaRect).isEmpty else { return nil }
       let safe = content.safeAreaInsets
+      let room = content.room
+      if room.width > 0 { bounds.size.width = room.width }
+      if room.height > 0 {
+        bounds.size.height = room.height + max(0, safe.top) + max(0, safe.bottom)
+      }
       let cover =
         content.dialog
         ? content.window?.styleMask.contains(.fullSizeContentView) == true : host.viewport.cover
@@ -143,6 +163,9 @@ final class AppRoutePane: NSView {
   var onLayout: (() -> Void)?
 
   var dialog = false
+  // The size to report for a dialog, where it follows its content. A percentage of the
+  // sheet's own size would shrink on every pass. Zero reports the sheet's own.
+  var room = CGSize.zero
   var splitOwner: ExactContentOwnerId?
   weak var split: NSSplitView?
 

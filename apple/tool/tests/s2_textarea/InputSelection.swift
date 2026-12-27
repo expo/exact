@@ -25,6 +25,9 @@ private final class SelectionSearchField: UISearchTextField, SelectionEditor {
   override var isFirstResponder: Bool { active }
 }
 
+extension SearchEvents {
+  func syncSearchControls(_ host: SessionView, _ bar: UISearchBar, _ scene: Snapshot) {}
+}
 private typealias SearchListOrigin = Never
 private func hatchFace(_ host: SessionView, _ id: UInt32, replacing: UIView) {}
 private func revealSearchResults(_ host: SessionView, _ bar: UISearchBar) {}
@@ -116,6 +119,24 @@ extension TextAreaProbeMain {
         }
       }
       field.active = true
+      if field === bar.editor {
+        // A composition listener would settle the text itself.
+        scene.hints[1]!.editor_events = 0
+        scene.hints[1]!.max_length_plus_one = 4
+        scene.texts[1] = ""
+        host.fieldFace(1)
+        host.settleFields()
+        field.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+        edit()
+        scene.texts[1] = "hello"
+        host.fieldFace(1)
+        host.settleFields()
+        host.posts.removeAll()
+        commitFromTimer(field, blur: nil)
+        check(host.posts.map(\.1) == ["hel"], "header must limit a commit without a report")
+        scene.hints[1]!.max_length_plus_one = 0
+        scene.hints[1]!.editor_events = 3
+      }
       guard let field = field as? UITextField else { continue }
       if let line = field as? SelectionField {
         #if SCROLL

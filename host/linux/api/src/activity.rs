@@ -55,8 +55,10 @@ pub fn report(app: &App) -> serde_json::Value {
 }
 
 pub struct Local {
+    pub dev: bool,
     pub images: super::Images,
     pub name: String,
+    pub hint_delays: super::hints::Delays,
     pub plan: Plan,
     pub placements: Vec<Placement>,
     pub installed: Option<delivery::Identity>,
@@ -699,11 +701,13 @@ pub(super) fn local(mut app: App, plan: Plan) -> Result<Local, String> {
         _ => return Err("missing activity placement".into()),
     };
     Ok(Local {
+        dev: app.dev,
         images: app.images,
         #[cfg(feature = "page-activities")]
         page,
         installed,
         name: app.name,
+        hint_delays: app.hint_delays,
         plan,
         placements,
     })
@@ -720,7 +724,13 @@ pub fn fact(kind: &str, id: &str, state: &str) -> serde_json::Value {
 }
 
 pub fn facts(items: Vec<serde_json::Value>) -> String {
-    json!({"activities": items, "frequentPushesEnabled": false}).to_string()
+    json!({
+        "activities": items,
+        "frequentPushesEnabled": false,
+        "pushToStartActivities": [],
+        "pushToStartToken": null
+    })
+    .to_string()
 }
 
 fn fields(plan: &Plan, ty: TypesId) -> Result<Vec<(&str, TypeKind)>, String> {
@@ -763,7 +773,7 @@ impl Placement {
             || plan.snapshot_entry != kind
             || plan.app_id != owner.app_id
             || !owner.snapshot_entry.is_empty()
-            || !super::viewport_only(&plan)
+            || !super::viewport_only(&plan, false)
             || plan.resources.iter().any(|r| !viewport(&plan, r))
             || !plan.mutations.is_empty()
             || !plan.modules.is_empty()
@@ -824,6 +834,7 @@ fn admit(
     _installed: Option<&delivery::Identity>,
     push: Option<&str>,
 ) -> Result<(), String> {
+    super::presenter::refuse_close(p)?;
     #[cfg(feature = "activity-queries")]
     let services = queries.then(|| live::services(p, &[], false, true, _installed));
     #[cfg(not(feature = "activity-queries"))]

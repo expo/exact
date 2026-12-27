@@ -41,7 +41,8 @@ pub(crate) fn container(
 }
 
 pub(crate) fn scroll_container(
-    ctx: &StepContext<'_>,
+    tree: &dyn LayoutTree,
+    node: NodeKey,
     metrics: &Metrics,
     s: &BoxStyle,
     space: &ConstraintSpace,
@@ -50,6 +51,8 @@ pub(crate) fn scroll_container(
     // trailing edge enters only at publication, once the port has a height.
     s.is_scroll_container()
         && plain_flow(s, space)
+        // In an orthogonal flow, percentage padding reads the basis of percentage heights.
+        && !space.orthogonal_flow
         && s.scrollbar_gutter == LayoutSides::default()
         && !space.content_block_limits(s).any()
         && metrics.definite == [true; 2]
@@ -57,13 +60,11 @@ pub(crate) fn scroll_container(
             space.fixed,
             [Some((_, Definite(true))), Some((_, Definite(true)))]
         )
-        && ctx.tree.children(ctx.node).len() <= CHUNK_SIZE * 64
-        && ctx.tree.deps(ctx.node).viewport == 0
-        && (!ctx.tree.deps(ctx.node).reads_basis(1, false) || {
-            // The parent has fixed the port's height. Check descendants at each row.
-            let own = s.dependencies(ctx.tree.calc_table());
-            own.percentage[1] == u32::from(s.size[1].is_percentage()) && own.calc[1] == 0
-        })
+        && tree.children(node).len() <= CHUNK_SIZE * 64
+        && tree.deps(node).viewport == 0
+        // The parent has fixed the port's height. Check descendants at each row.
+        && (!tree.deps(node).reads_basis(1, false)
+            || s.only_height_reads_block_basis(tree.calc_table()))
 }
 
 pub(crate) fn independent_height(
@@ -82,8 +83,8 @@ pub(crate) fn independent_height(
         && s.position == Position::Static
         && s.size == [LengthValue::Auto; 2]
         && !s.uses_intrinsic_keyword(0)
-        && s.min_size[1] == LengthValue::Auto
-        && s.max_size[1] == LengthValue::Auto
+        && s.min_size[1].is_auto()
+        && s.max_size[1].is_auto()
         && s.aspect_ratio.is_none()
         && s.block.is_none()
         && s.overflow == [Overflow::Visible; 2]
@@ -116,11 +117,17 @@ pub(crate) fn child_placed_ok(
     inner_w: U,
     left: U,
 ) -> bool {
+    f.out_of_flow.is_empty()
+        && f.provisional.is_none()
+        && f.exclusions_out.is_none()
+        && child_fits(&ChildSummary::new(f, cs), m, x, inner_w, left)
+}
+
+/// `child_placed_ok` for a child that the fast path has answered.
+#[inline]
+pub(crate) fn child_fits(f: &ChildSummary, m: LayoutSides, x: U, inner_w: U, left: U) -> bool {
     if f.self_collapsing
-        || !f.out_of_flow.is_empty()
-        || f.provisional.is_some()
         || f.proof == HeightProof::Unproved
-        || f.exclusions_out.is_some()
         || m.top < Z
         || m.bottom < Z
         // A descendant's negative margin moves the box, or ends the content inside it.
@@ -129,7 +136,7 @@ pub(crate) fn child_placed_ok(
     {
         return false;
     }
-    let r = f.overflow_for_parent(cs);
+    let r = f.overflow;
     r.y >= Z
         && i64::from(r.y.raw()) + i64::from(r.height.raw()) <= i64::from(f.size.height.raw())
         && i64::from(x.raw()) + i64::from(r.x.raw()) >= i64::from(left.raw())
@@ -501,7 +508,7 @@ impl Resuming for Resume {
         let block = if cs.display == Display::Block
             && space.needs_orthogonal_fallback(ctx.tree.deps(key))
         {
-            space.available[1]
+            space.orthogonal_fallback()
         } else {
             Available::MaxContent
         };
@@ -601,7 +608,6 @@ impl super::MeasuredBlockFrame {
                 self.has_content = true;
                 self.adjoins = false;
                 self.independent = true;
-                self.measured = true;
                 self.phase = super::Phase::Publish;
                 FrameStep::Continue
             }
@@ -620,7 +626,6 @@ impl super::MeasuredBlockFrame {
                 self.baselines = Baselines::default();
                 self.overflow = LayoutRect::default();
                 self.independent = false;
-                self.measured = true;
                 self.phase = super::Phase::Children;
                 FrameStep::Continue
             }

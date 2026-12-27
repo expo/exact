@@ -14,3 +14,67 @@ fn selecting_a_product_section_in_appkit() {
     );
     fs::copy(home.path().join("tabs.png"), out.join("tabs.png")).unwrap();
 }
+
+#[test]
+#[ignore = "drives symbol segments, an optional date and a pulled list in AppKit offscreen"]
+fn choices_dates_and_refresh_use_the_controls_of_appkit() {
+    let out = workspace_root().join("target/macos-choices-window");
+    let home = exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tabs/choices"),
+        &out,
+        "Choices",
+        include_str!("ChoicesWindow.swift"),
+        false,
+    );
+    for name in ["choices.png", "dated.png"] {
+        fs::copy(home.path().join(name), out.join(name)).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "drives the sidebar of a Mac window with symbol tabs in AppKit"]
+fn the_root_tabs_are_a_sidebar_of_the_window() {
+    let out = workspace_root().join("target/macos-sidebar-window");
+    let home = exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tabs/sidebar"),
+        &out,
+        "Sidebar",
+        concat!(
+            include_str!("SidebarChecks.swift"),
+            include_str!("SidebarWindow.swift")
+        ),
+        true,
+    );
+    fs::copy(home.path().join("tabs.png"), out.join("tabs.png")).unwrap();
+}
+
+#[test]
+#[ignore = "opens menus of sidebar tabs and drops a card on them in AppKit offscreen"]
+fn a_sidebar_tab_opens_its_menu_and_takes_a_drop() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tabs/sidebar-targets"),
+        &workspace_root().join("target/macos-sidebar-targets"),
+        "Targets",
+        concat!(
+            include_str!("SidebarChecks.swift"),
+            include_str!("SidebarTargets.swift")
+        ),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "launches a Mac app with two sidebars twice in AppKit"]
+fn each_window_finds_its_sidebar_as_it_was() {
+    let home = exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tabs/sidebar-windows"),
+        &workspace_root().join("target/macos-sidebar-windows"),
+        "Sidebars",
+        concat!(
+            include_str!("SidebarChecks.swift"),
+            include_str!("SidebarWindows.swift")
+        ),
+        true,
+    );
+    run_window(&home, "Sidebars", Some("again"));
+}

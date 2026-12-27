@@ -1,7 +1,7 @@
 use std::fs;
 
 #[test]
-fn macos_refuses_press_feedback_and_unsupported_keyframes_even_with_opacity_and_box_shadow() {
+fn macos_accepts_press_feedback_and_refuses_unsupported_keyframes() {
     let press_src = r#"component App:
   view:
     column opacity=0.9 box-shadow="0 2px 6px rgba(0, 0, 0, 0.12)":
@@ -34,49 +34,36 @@ component App:
     let inert_plan = contract::compile(inert_src).unwrap();
     exact_macos::admit::admit_plan(&inert_plan, &tmp, false)
         .expect("static animation=none and -exact-press-opacity=1 must stay admitted on macOS");
+    let press_plan = contract::compile(press_src).unwrap();
+    exact_macos::admit::admit_plan(&press_plan, &tmp, false)
+        .expect("macOS draws the press feedback of a button");
 
-    for (slug, src, key, needle) in [
-        (
-            "press",
-            press_src,
-            "host.macos.press-feedback",
-            "Table::PressFeedback",
-        ),
-        (
-            "anim",
-            anim_src,
-            "host.macos.keyframe-animations",
-            "Table::KeyframeAnim",
-        ),
-    ] {
-        let dir = tmp.join(slug);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("app.contract"), src).unwrap();
-        let plan = contract::compile(src).unwrap();
-        let refusals = exact_macos::admit::admit_plan(&plan, &dir, false).unwrap_err();
-        assert!(
-            refusals.iter().any(|r| r.key.as_deref() == Some(key)
+    let dir = tmp.join("anim");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("app.contract"), anim_src).unwrap();
+    let plan = contract::compile(anim_src).unwrap();
+    let refusals = exact_macos::admit::admit_plan(&plan, &dir, false).unwrap_err();
+    let needle = "Table::KeyframeAnim";
+    assert!(
+        refusals.iter().any(
+            |r| r.key.as_deref() == Some("host.macos.keyframe-animations")
                 && r.message.contains(needle)
                 && r.guidance
                     .as_deref()
-                    .is_some_and(|g| g.ends_with("or target iOS") && !g.contains("/ web"))),
-            "admit_plan({slug}) must refuse with key {key}, got: {refusals:?}"
-        );
-        // Admission is portable. Both build commands check the host SDK first.
-        if !cfg!(target_os = "macos") {
-            continue;
+                    .is_some_and(|g| g.ends_with("or target iOS") && !g.contains("/ web"))
+        ),
+        "admit_plan must refuse the keyframes, got: {refusals:?}"
+    );
+    // Admission is portable. Both build commands check the host SDK first.
+    if cfg!(target_os = "macos") {
+        let build = exact_macos::build::build_app(&dir, &Default::default()).map(drop);
+        let dev = exact_macos::build::build_or_stamp_dev_host(&dir, &tmp.join("cache")).map(drop);
+        for refused in [build.unwrap_err(), dev.unwrap_err()] {
+            assert!(
+                refused.contains(needle) && refused.contains("fix:"),
+                "a build must refuse the keyframes and name the fix, got: {refused}"
+            );
         }
-        let build_err = exact_macos::build::build_app(&dir, &Default::default()).unwrap_err();
-        assert!(
-            build_err.contains(needle) && build_err.contains("fix:"),
-            "build_app({slug}) must refuse fail-fast with {needle} + fix, got: {build_err}"
-        );
-        let dev_err =
-            exact_macos::build::build_or_stamp_dev_host(&dir, &tmp.join("cache")).unwrap_err();
-        assert!(
-            dev_err.contains(needle) && dev_err.contains("fix:"),
-            "build_or_stamp_dev_host({slug}) must refuse fail-fast with {needle} + fix, got: {dev_err}"
-        );
     }
 
     let _ = fs::remove_dir_all(&tmp);
@@ -154,9 +141,28 @@ component App:
         true,
     ));
     assert!(
-        swift.contains("CAValueFunction(name: .rotateZ)") && swift.contains("CAKeyframeAnimation")
+        swift.contains("CAValueFunction(name: axis ?? .rotateZ)")
+            && swift.contains("CAKeyframeAnimation")
     );
     assert!(swift.contains("let macScaleKeyframes: Bool = true"));
+    assert!(swift.contains("let macScalePairs: Bool = false"));
+    let pair = contract::compile(&source.replace("scale=0.5", "scale=\"0.4 0.55\"")).unwrap();
+    exact_macos::admit::admit_plan(&pair, dir.path(), false).unwrap();
+    let config = MacosAppConfig::defaults_for("Motion");
+    let (_, swift) = emit_links(&select_for_plan(&pair, &config, true));
+    assert!(swift.contains("let macScalePairs: Bool = true"));
+    // A keyframe with one factor still takes the box's own two.
+    for (scale, pairs) in [("0.5", false), ("\"1 1\"", false), ("\"1 0.5\"", true)] {
+        let plan = contract::compile(
+            &source.replace("view width=20", &format!("view scale={scale} width=20")),
+        )
+        .unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert!(
+            swift.contains(&format!("let macScalePairs: Bool = {pairs}")),
+            "{scale}"
+        );
+    }
     for unsupported in [
         source.replace("scale=0.5", "background-color=\"green\""),
         source.replace("to opacity=0", "to opacity=0 background-color=\"red\""),
@@ -174,6 +180,27 @@ component App:
             contract::compile(&source).is_err(),
             "{axis} must stay refused"
         );
+    }
+}
+
+#[test]
+fn macos_refuses_a_mirrored_box() {
+    let dir = tempfile::tempdir().unwrap();
+    for (scale, admitted) in [
+        ("\"1 0.5\"", true),
+        ("-1", true),
+        ("\"-1 -0.5\"", true),
+        ("\"0 1\"", true),
+        ("\"-1 1\"", false),
+        ("(on ? \"1 -1\" : \"1\")", false),
+    ] {
+        let source = format!("component App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    button aria-label=\"Flip\" press=flip:\n      box width=20 height=20 scale={scale}\n");
+        let plan = contract::compile(&source).unwrap();
+        let result = exact_macos::admit::admit_plan(&plan, dir.path(), false);
+        assert_eq!(result.is_ok(), admitted, "{scale}: {result:?}");
+        if let Err(errors) = result {
+            assert_eq!(errors[0].key.as_deref(), Some("host.macos.mirrored-scale"));
+        }
     }
 }
 

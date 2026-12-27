@@ -11,6 +11,7 @@ use core::{
 };
 use exact_core::keyed::tree::{self, Node, Placed};
 use exact_core::Directory;
+use exact_core::SmallSort;
 use exact_core_regions::template::{
     address, window_inputs, within, Keyed, RowStyle, SoleSite, WindowRead,
 };
@@ -25,11 +26,15 @@ mod invalidation;
 pub use feedback::WindowFeedback;
 use invalidation::EnclosingChange;
 mod nodes;
+mod place;
 mod placement;
 pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
-#[cfg(any(not(exact_core_product), exact_list_selection))]
+mod section;
+#[cfg(exact_list_selection)]
 mod selection;
+mod tall;
+mod visible;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
@@ -52,6 +57,9 @@ struct RowFacts {
 pub(crate) struct List {
     site: Rc<SoleSite>,
     options: Options,
+    section_space: Option<crate::lists::cells::SectionSpace>,
+    #[cfg(all(target_os = "ios", exact_list_selection))]
+    editing: bool,
     #[cfg(not(exact_core_product))]
     keep_initial_page: bool,
     items: Rc<Vec<Keyed>>,
@@ -73,6 +81,7 @@ pub(crate) struct List {
     /// Whether any kept row carries a numbered duplicate identity (`d<n>:...`).
     duplicates: bool,
     index: Rc<RefCell<SizeIndex>>,
+    sections: section::Sections,
     subject: Rc<BTreeSet<usize>>,
     subject_props: Rc<BTreeSet<u32>>,
     subject_enclosing: bool,
@@ -102,7 +111,7 @@ pub(crate) struct List {
     remeasure: bool,
     mounts: Rc<generations::Mounts>,
     /// Pending native reorder drop for scroll-anchor preservation (`LLP 1215.004`).
-    pending_reorder_drop: Option<(String, Option<String>)>,
+    pending_reorder_drop: Option<BTreeSet<String>>,
     /// An opening edge can cover consecutive clip movements before any velocity is known.
     opening_reserve: Option<u8>,
     /// Discontinuous jumps use a smaller buffer until movement resumes (LLP 1250.001 D4).
@@ -114,6 +123,8 @@ pub(crate) struct List {
     nearby_images: core::cell::OnceCell<bool>,
     /// A clipped buffer or a jump may keep adjacent mounted rows.
     retain_rows: bool,
+    /// A tall row kept past its window until a row enters.
+    passed: Option<usize>,
     #[cfg(test)]
     whole_invalidations: u64,
 }
@@ -257,6 +268,7 @@ struct Patch {
 struct RenderedChild {
     node: Node<Value>,
     facts: RowFacts,
+    section: Option<section::Section>,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -319,8 +331,31 @@ struct PreparedList {
 }
 
 impl PreparedList {
+    #[allow(clippy::too_many_arguments)]
+    fn realize(
+        &mut self,
+        old: &List,
+        program: &rows::Program<'_>,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        changed: &BTreeSet<usize>,
+        previous: &Instances<Value>,
+        writes: &LocalWrites<Value>,
+        limit: usize,
+    ) -> Result<Realized, Trap> {
+        loop {
+            let (window, enclosing) = (self.next.children()?, self.enclosing_changed);
+            let realized = self.next.realize(
+                window, old, program, p, scope, changed, previous, writes, enclosing, limit,
+            )?;
+            if !self.follow_section(old, &realized).map_err(corrupt)? {
+                return Ok(realized);
+            }
+        }
+    }
+
     fn place(
-        self,
+        mut self,
         realized: Realized,
         old: &List,
         program: &rows::Program<'_>,
@@ -332,6 +367,13 @@ impl PreparedList {
             count.keys_compared += self.work.0;
             count.rows_visited += self.work.1;
         });
+        // A returning key can bring a measurement from a different wrapper.
+        if !self.next.remeasure {
+            let index = self.next.index.borrow();
+            self.next.remeasure = realized.children.iter().any(|(child, prior, _)| {
+                matches!(child, Child::Row(i) if prior.is_none() && index.stale_height(*i).is_some())
+            });
+        }
         let mut patch = self
             .next
             .place(old, program, turn, parent, previous, realized)?;
@@ -367,6 +409,7 @@ pub(super) fn select(
     link
 }
 const FNS: rows::Fns = rows::Fns {
+    around: false,
     whole: |program, p, region, scope, previous, writes, live| {
         let site = SoleSite::root(region);
         let (nodes, list) = List::new(
@@ -387,7 +430,7 @@ const FNS: rows::Fns = rows::Fns {
             list(stored).stage(program, p, turn, parent, scope, changed, previous, writes)?;
         Ok(Some(Box::new(patch)))
     },
-    install: |stored, patch, live| {
+    install: |stored, patch, live, _| {
         (*patch.downcast::<Patch>().expect("window patch")).install(list_mut(stored), live);
     },
     staged: |patch| patch.downcast_ref::<Patch>().map(|p| &p.live),
@@ -481,11 +524,12 @@ impl List {
         live: &mut Instances<Value>,
         limit: usize,
     ) -> Result<(Vec<Node<Value>>, Self), Trap> {
+        let parent = p.regions[site.region as usize]
+            .parent
+            .ok_or(Trap::Malformed { pc: 0 })?;
         let options = Options::read(
             p,
-            p.regions[site.region as usize]
-                .parent
-                .ok_or(Trap::Malformed { pc: 0 })?,
+            parent,
             crate::AdmissionHost::CURRENT,
             crate::lists::Follow::Mount(program.bodies),
         )
@@ -493,8 +537,11 @@ impl List {
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
+            section_space: crate::lists::cells::section_spacing(program.program, parent),
             site,
             options,
+            #[cfg(all(target_os = "ios", exact_list_selection))]
+            editing: false,
             #[cfg(not(exact_core_product))]
             keep_initial_page: false,
             items: Default::default(),
@@ -509,6 +556,7 @@ impl List {
             #[cfg(all(test, debug_assertions))]
             compare_unchanged: false,
             index: Rc::new(RefCell::new(index)),
+            sections: section::Sections::new(p, parent),
             subject: Default::default(),
             subject_props: Default::default(),
             subject_enclosing: false,
@@ -534,16 +582,19 @@ impl List {
             lead_mult: [1.0, 1.0],
             nearby_images: Default::default(),
             retain_rows: false,
+            passed: None,
             #[cfg(test)]
             whole_invalidations: 0,
         };
+        #[cfg(all(target_os = "ios", exact_list_selection))]
+        list.read_editing(p, scope)?;
         list.read_follow(p, scope)?;
         list.replace(program, p, scope, false)?;
         list.fold();
         let window = list.children()?;
         let mut nodes = Vec::with_capacity(window.len());
         let mut mounted = Vec::with_capacity(window.len());
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         let initial = core::cell::OnceCell::new();
         for child in window {
             let left = limit.saturating_sub(list.bytes);
@@ -556,11 +607,14 @@ impl List {
                 writes,
                 live,
                 left,
-                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                #[cfg(exact_list_selection)]
                 Some(&initial),
             )?;
             Rc::make_mut(&mut list.body_reads).extend(r.facts.reads());
             list.bytes = list.charge_row(list.bytes, r.facts.bytes, limit)?;
+            if let Child::Row(row) = child {
+                list.take_section(row, r.section);
+            }
             nodes.push(r.node);
             mounted.push(Mounted {
                 child,
@@ -632,6 +686,8 @@ impl List {
         }) {
             next.read_follow(p, scope)?;
         }
+        #[cfg(all(target_os = "ios", exact_list_selection))]
+        next.read_editing(p, scope)?;
         let refresh_all = enclosing_changed
             || !writes.is_empty() && next.enclosing_reads(self.body_cells(), writes);
         let body_changed = refresh_all || self.body_reads_any(changed);
@@ -642,6 +698,7 @@ impl List {
         if subject_changed || body_changed {
             next.quiet_origin = None;
             next.retain_rows = false;
+            next.passed = None;
         }
         let index_turn = (subject_changed || body_changed).then(|| IndexTurn::arm(self));
         let work = if subject_changed {
@@ -681,20 +738,19 @@ impl List {
         writes: &LocalWrites<Value>,
     ) -> Result<Patch, rows::Failure> {
         within(&self.site.frames, scope, |scope| {
-            let p_list = self.prepare(None, program, p, scope, changed, writes)?;
-            let (win, ec) = (p_list.next.children()?, p_list.enclosing_changed);
-            let realized = p_list.next.realize(
-                win, self, program, p, scope, changed, previous, writes, ec, MAX_STRING,
+            let mut p_list = self.prepare(None, program, p, scope, changed, writes)?;
+            let realized = p_list.realize(
+                self, program, p, scope, changed, previous, writes, MAX_STRING,
             )?;
             p_list.place(realized, self, program, turn, parent, previous)
         })
     }
 
-    fn apply_anchor(&mut self, (offset, shift): (f64, f64)) {
-        self.offset = offset;
-        self.anchor_shift += shift;
+    fn apply_anchor(&mut self, to: placement::Restored) {
+        self.offset = to.offset;
+        self.anchor_shift += to.shift;
         if const { PLACES } {
-            self.placement.displace(shift);
+            self.placement.displace(to.displacement);
         }
     }
 
@@ -810,7 +866,7 @@ impl List {
         let mut index = geometry.borrow_mut();
         let mut anchor = self
             .port
-            .map(|(port, ..)| index.capture_anchor(self.offset, port, self.options.follow_end))
+            .map(|(port, ..)| index.capture_anchor(self.offset, port, self.follow_anchor()))
             .transpose()
             .map_err(corrupt)?;
         let old_len = self.len();
@@ -829,12 +885,15 @@ impl List {
                     || (old_start == removed
                         && removed <= self.prefix.len() - self.staged_pop_front));
             if grows || trims {
+                let front = old_start != 0 || new_start != 0;
+                if trims || body_changed || front {
+                    self.remember_rows(&index, self.offset);
+                }
                 if let Some(anchor) = &mut anchor {
                     index.retarget_anchor(anchor, |old| {
                         (count > 0).then(|| old.clamp(old_start, old_start + count - 1))
                     });
                 }
-                let front = old_start != 0 || new_start != 0;
                 let ran = if grows { found.keyed.len() as u64 } else { 0 };
                 if trims {
                     for row in found.len..old_len {
@@ -877,14 +936,19 @@ impl List {
                     || front && (program.positions || !self.measured_reads.rows.is_empty())
                 {
                     self.invalidate(&mut index).map_err(corrupt)?;
+                } else if count > 0 {
+                    for at in [0, count - 1] {
+                        if self.changed_edge((old_start + at, old_len), (new_start + at, found.len))
+                        {
+                            self.invalidate_row(&mut index, &self.row(new_start + at).identity)
+                                .map_err(corrupt)?;
+                        }
+                    }
                 }
                 if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
                     let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));
-                    self.apply_anchor(
-                        index
-                            .restore_anchor(&anchor, port, resolve)
-                            .map_err(corrupt)?,
-                    );
+                    let restored = self.restore_edit(&index, self.offset, port, &anchor, resolve);
+                    self.apply_anchor(restored.map_err(corrupt)?);
                 }
                 return Ok((ran, visits));
             }
@@ -895,6 +959,9 @@ impl List {
             && found.runs.is_none()
             && (found.keyed.iter()).all(|(i, row)| row.identity == self.row(*i).identity);
         if stands {
+            if body_changed || !found.keyed.is_empty() {
+                self.remember_rows(&index, self.offset);
+            }
             if found.len == 0 {
                 self.start_armed = true;
                 self.edge_armed = true;
@@ -911,7 +978,8 @@ impl List {
                 }
             }
             if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-                self.apply_anchor(index.restore_anchor(&anchor, port, Some).map_err(corrupt)?);
+                let restored = self.restore_edit(&index, self.offset, port, &anchor, Some);
+                self.apply_anchor(restored.map_err(corrupt)?);
             }
             let ran = found.keyed.len() as u64;
             self.fresh = found.keyed;
@@ -941,6 +1009,7 @@ impl List {
             visits += kept.len() as u64;
             items.extend(kept.map(|i| self.row(i).clone()));
         }
+        self.remember_rows(&index, self.offset);
         let summary = index
             .replace_key_strs(items.iter().map(|r| r.identity.as_str()), anchor.as_mut())
             .map_err(corrupt)?;
@@ -959,7 +1028,9 @@ impl List {
         } else if !summary.survived_measured.is_empty() {
             for (old_idx, new_idx) in summary.survived_measured {
                 let old = self.row(old_idx);
-                if !exact_core_eval::equivalent(&old.item, &items[new_idx].item) {
+                if self.changed_edge((old_idx, old_len), (new_idx, items.len()))
+                    || !exact_core_eval::equivalent(&old.item, &items[new_idx].item)
+                {
                     self.invalidate_row(&mut index, &old.identity)
                         .map_err(corrupt)?;
                     if prefix_same {
@@ -969,17 +1040,21 @@ impl List {
             }
         }
         if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-            let moved = self.pending_reorder_drop.take().is_some_and(|(source, _)| {
-                (0..old_len).position(|i| self.row(i).identity == source)
-                    != items.iter().position(|r| r.identity == source)
+            let moved = self.pending_reorder_drop.take().is_some_and(|mut rows| {
+                let left = (0..old_len).any(|i| {
+                    let key = &self.row(i).identity;
+                    rows.remove(key) && index.position(key) != Some(i)
+                });
+                left || rows.iter().any(|key| index.position(key).is_some())
             });
             if moved {
+                self.placement.shown = None;
+                self.placement.moves.set(false);
                 self.offset = self.offset.clamp(-index.leading(), index.max_offset(port));
             } else {
-                let restored = index
-                    .restore_anchor(&anchor, port, |old| index.position(&self.row(old).identity))
-                    .map_err(corrupt)?;
-                self.apply_anchor(restored);
+                let restore = |old| index.position(&self.row(old).identity);
+                let restored = self.restore_edit(&index, self.offset, port, &anchor, restore);
+                self.apply_anchor(restored.map_err(corrupt)?);
             }
         }
         let keys = items.len() as u64;
@@ -990,34 +1065,10 @@ impl List {
         (self.staged_pop_front, self.staged_pop_back) = (0, 0);
         Ok((keys, visits))
     }
-    fn revive(&self, index: &mut SizeIndex, key: &str) -> Result<(), IndexError> {
-        if let Some(i) = index.position(key) {
-            let token = index
-                .measurement_token_at(i)
-                .expect("position has an epoch");
-            index.set_measured_height_at(i, token, self.options.estimate)?;
-        }
-        Ok(())
-    }
-    fn invalidate(&mut self, index: &mut SizeIndex) -> Result<(), IndexError> {
-        self.measured_reads = MeasuredReads {
-            reset: true,
-            ..MeasuredReads::default()
-        };
-        #[cfg(test)]
-        {
-            self.whole_invalidations += 1;
-        }
-        let keys = self.zeroes.borrow_mut().take();
-        for key in &keys {
-            self.revive(index, key)?;
-        }
-        index.invalidate_all()
-    }
     fn children(&self) -> Result<Vec<Child>, Trap> {
         self.window_children().map(|(children, _)| children)
     }
-    fn window_children(&self) -> Result<(Vec<Child>, [Range<usize>; 2]), Trap> {
+    fn window_children(&self) -> Result<(Vec<Child>, [Range<usize>; 4]), Trap> {
         let index = self.index.borrow();
         if index.total_height() * 64. > f64::from(i32::MAX) {
             return Err(
@@ -1029,16 +1080,19 @@ impl List {
         #[cfg(not(exact_core_product))]
         let port = port.filter(|_| !self.keep_initial_page || index.len() > self.options.initial);
         let initial = 0..self.options.initial.min(index.len());
-        let mut host = 0..0;
-        let (ranges, overscan) = match port {
-            None => (vec![initial.clone()], initial),
+        let (ranges, measured) = match port {
+            None => (vec![initial.clone()], [initial, 0..0, 0..0, 0..0]),
             Some((port, ..)) => {
                 let mut window = self.row_window(&index, port).map_err(corrupt)?;
-                if let Some(at) = self.deferred_offset() {
-                    let band = index.host_band(at, port).map_err(corrupt)?;
-                    host = index.cover(&mut window, band);
+                if let Some(row) = self.passed.filter(|_| tall::ROWS) {
+                    index.cover(&mut window, row..row + 1);
                 }
-                (window.segments, window.overscan)
+                if let Some(row) = self.goal(&index) {
+                    index.cover(&mut window, row..row + 1);
+                }
+                let bands = self.deferred_bands(&index, port).map_err(corrupt)?;
+                let [host, shown, other] = bands.map(|band| index.cover(&mut window, band));
+                (window.segments, [window.overscan, host, shown, other])
             }
         };
         let rows = ranges.iter().map(Range::len).sum::<usize>();
@@ -1055,7 +1109,7 @@ impl List {
             children.extend((start..end).map(Child::Row));
             cursor = end;
         }
-        Ok((children, [overscan, host]))
+        Ok((children, measured))
     }
     fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
         let slots = turn.collection(parent).expect("list collection").iter();
@@ -1109,7 +1163,7 @@ impl List {
         } else {
             Vec::new()
         };
-        entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        entries.small_sort_by(|(a, _), (b, _)| a.cmp(b));
         let mounts = |want_row| {
             old.mounted
                 .iter()
@@ -1188,6 +1242,7 @@ impl List {
                         (self.compare_unchanged && !self.fresh.is_empty()).then(|| self.row(b))
                     });
                     a != b && program.positions
+                        || self.changed_edge((a, old.len()), (b, self.len()))
                         || incoming.is_some_and(|row| {
                             #[cfg(debug_assertions)]
                             {
@@ -1204,6 +1259,7 @@ impl List {
                             && held.is_some_and(|m| {
                                 m.facts.changed(self, b, p, scope, &mut scratch, changed)
                             }))
+                        || !self.section_stands(b)
                 }
                 (a, b) => a != Some(b),
             };
@@ -1218,7 +1274,7 @@ impl List {
                     writes,
                     &mut live,
                     left,
-                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    #[cfg(exact_list_selection)]
                     None,
                 )?)
             } else {
@@ -1236,186 +1292,6 @@ impl List {
             live,
             #[cfg(debug_assertions)]
             item_comparisons,
-        })
-    }
-
-    fn place(
-        mut self,
-        old: &List,
-        program: &rows::Program<'_>,
-        turn: &mut Turn<'_>,
-        parent: SlotId,
-        previous: &Instances<Value>,
-        realized: Realized,
-    ) -> Result<Patch, rows::Failure> {
-        #[cfg(test)]
-        let mut rendered = 0;
-        let Realized {
-            children,
-            bytes,
-            mut live,
-            #[cfg(debug_assertions)]
-            item_comparisons,
-        } = realized;
-        #[cfg(debug_assertions)]
-        turn.table_work()
-            .count(|count| count.window_item_comparisons += item_comparisons);
-        self.bytes = bytes;
-        let (mut survivors, mut rendered_rows, mut in_order, mut last_prior) = (0, 0, true, None);
-        for (_, prior, fresh) in &children {
-            if let Some(at) = *prior {
-                in_order &= last_prior.is_none_or(|prev| prev < at);
-                last_prior = Some(at);
-                survivors += 1;
-            }
-            rendered_rows += usize::from(fresh.is_some());
-        }
-        let retained = (!in_order).then(|| {
-            let mut flags = vec![false; old.mounted.len()];
-            children
-                .iter()
-                .filter_map(|(_, p, _)| *p)
-                .for_each(|at| flags[at] = true);
-            flags
-        });
-        let (track_removed, departed) = (previous.len() > 0, old.mounted.len() - survivors);
-        let mut order = Vec::with_capacity(if in_order { 0 } else { survivors });
-        let mut removed = Vec::with_capacity(if track_removed { departed } else { 0 });
-        let mut dropped = Vec::with_capacity(departed * 8);
-        let mut edits = Vec::with_capacity(departed + rendered_rows);
-        let (mut walk, mut updated, mut updated_nodes) =
-            (generations::Walk::default(), Vec::new(), Vec::new());
-        let mut kept = children.iter().filter_map(|(_, p, _)| *p).peekable();
-        for (at, m) in old.mounted.iter().enumerate() {
-            let id = m.slot.unwrap();
-            if in_order && kept.next_if_eq(&at).is_some() {
-                continue;
-            }
-            if retained.as_ref().is_some_and(|flags| flags[at]) {
-                order.push(id);
-                continue;
-            }
-            edits.push(Placed::Delete(id));
-            dropped.extend(walk.subtree(turn, id));
-            if track_removed {
-                if let Child::Row(i) = m.child {
-                    removed.push(address(&self.site.path, &old.row(i).identity));
-                }
-            }
-        }
-        let mut mounted = Vec::with_capacity(children.len());
-        let (mut saw_same_as_old, mut next_reads, mut rank) = (false, None::<BTreeSet<usize>>, 0);
-        for (i, (child, prior, fresh)) in children.into_iter().enumerate() {
-            let held = prior.map(|at| &old.mounted[at]);
-            let slot = held.and_then(|m| m.slot);
-            if let Some(id) = slot.filter(|_| !in_order) {
-                if order[rank] != id {
-                    let offset = order[rank..].iter().position(|v| *v == id).unwrap();
-                    order[rank..=rank + offset].rotate_right(1);
-                    edits.push(Placed::Move { id, to: i as u32 });
-                }
-                rank += 1;
-            }
-            let facts = if let Some(RenderedChild { node, facts }) = fresh {
-                if let (Some(id), Child::Row(i)) = (slot, child) {
-                    if track_removed {
-                        removed.push(address(&self.site.path, &self.row(i).identity));
-                    }
-                    let start = updated_nodes.len();
-                    updated_nodes.extend(walk.subtree(turn, id));
-                    updated.push((id, start..updated_nodes.len()));
-                    self.remeasure = true;
-                }
-                #[cfg(test)]
-                {
-                    rendered += rows::subtree_size(core::slice::from_ref(&node));
-                }
-                edits.push(match slot {
-                    Some(id) => Placed::Update { id, node },
-                    None => Placed::Insert { at: i as u32, node },
-                });
-                turn.table_work()
-                    .count(|c| c.rows_rendered += u64::from(matches!(child, Child::Row(_))));
-                Rc::new(facts)
-            } else {
-                if let (Some(Child::Row(a)), Child::Row(b)) = (held.map(|m| m.child), child) {
-                    if a != b || self.len() != old.len() {
-                        tree::publish_fields(
-                            turn,
-                            slot.unwrap(),
-                            nodes::fields(&self, child),
-                            previous,
-                            &mut live,
-                            crate::held,
-                            program.publish,
-                        )?;
-                    }
-                }
-                Rc::clone(&held.unwrap().facts)
-            };
-            let reads = facts.reads();
-            if !reads.is_empty() {
-                if next_reads.is_none() && *reads == *self.body_reads {
-                    saw_same_as_old = true;
-                } else {
-                    next_reads
-                        .get_or_insert_with(|| {
-                            saw_same_as_old
-                                .then(|| (*self.body_reads).clone())
-                                .unwrap_or_default()
-                        })
-                        .extend(reads);
-                }
-            }
-            mounted.push(Mounted { child, slot, facts });
-        }
-        match next_reads {
-            None if saw_same_as_old || self.body_reads.is_empty() => {}
-            None => self.body_reads = Default::default(),
-            Some(reads) if reads == *self.body_reads => {}
-            Some(reads) => self.body_reads = Rc::new(reads),
-        }
-        let inserted = tree::place_prepared(
-            turn,
-            parent,
-            edits,
-            previous,
-            &mut live,
-            Value::text,
-            crate::held,
-            program.publish,
-            None::<fn(&str, SlotId) -> bool>,
-            program.literals,
-        )?;
-        if !inserted.is_empty() || !dropped.is_empty() || !updated.is_empty() {
-            let mounts = Rc::make_mut(&mut self.mounts);
-            let mut after = Vec::new();
-            for (root, range) in updated {
-                after.clear();
-                for id in walk.subtree(turn, root) {
-                    after.push(id);
-                    mounts.keep_or_take(id);
-                }
-                let before = &updated_nodes[range];
-                if before != after.as_slice() {
-                    after.sort_unstable();
-                    dropped.extend(
-                        before
-                            .iter()
-                            .copied()
-                            .filter(|id| after.binary_search(id).is_err()),
-                    );
-                }
-            }
-            mounts.exchange(&mut mounted, inserted, &dropped, &mut walk, turn);
-        }
-        self.mounted = Rc::new(mounted);
-        Ok(Patch {
-            index_turn: None,
-            #[cfg(test)]
-            rendered,
-            list: self,
-            live: previous.staged(&removed, &dropped, live),
         })
     }
 
@@ -1439,6 +1315,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.state.as_ref()?.region.as_ref()?.windows()
     }
 
+    /// A live scroll mounts rows at the input sample even when it has no listener.
+    #[inline]
+    pub fn measure_window_at(
+        &mut self,
+        id: SlotId,
+        offset: f64,
+        target: crate::lists::WindowTarget,
+        now: Option<f64>,
+    ) -> Result<WindowFeedback, ActionError> {
+        if now.is_none() {
+            return self.measure_window(id, offset, target);
+        }
+        let missing = ActionError::Event(EventError::UnknownTarget(id));
+        self.sampled(now, missing, |s| s.measure_window(id, offset, target))
+    }
+
     pub fn shown_target(
         &self,
         numbers: &exact_core::scene_names::NodeNumbers,
@@ -1460,5 +1352,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 mod follow_tests;
 #[cfg(test)]
 mod revealed_tests;
+#[cfg(test)]
+mod section_tests;
 #[cfg(test)]
 mod work_tests;

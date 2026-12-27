@@ -2,32 +2,6 @@ use super::*;
 use crate::plan::Plan;
 
 #[test]
-fn a_windowed_row_reaches_live_length_selection() {
-    for virtualized in [false, true] {
-        let compiled = contract::compile(&format!(
-            r#"component Dimensions
-  state wide = false
-  action toggle
-    wide = !wide
-  view
-    column
-      button press=toggle
-        text "Toggle"
-      list virtualized={virtualized} height=64
-        for row in [0] key=row
-          box width=(wide ? "60px" : "30px") height=32
-"#
-        ))
-        .expect("the length is the row's only live style");
-        let plan = Plan::new(&compiled);
-        assert!(
-            crate::bindings::reachable_length(&plan),
-            "virtualized={virtualized}: a mounted row's bound length must select live style"
-        );
-    }
-}
-
-#[test]
 fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
     let pad: String = (0..45).map(|i| format!("      text \"P{i}\"\n")).collect();
     let src = format!(
@@ -144,4 +118,31 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
         html.contains("kept("),
         "LoadDerive / list-equality / structural region must still retain kept()"
     );
+}
+
+#[test]
+fn shared_arithmetic_counts_toward_the_scalar_leaf_limit() {
+    let source = r#"type Row = { x: number }
+fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state rows = [Row(x=1)]
+  view:
+    column:
+      for row in rows key=row.x:
+        text `${score(row.x, 1)}`
+        text `${score(row.x, 1) + score(row.x, 2) + score(row.x, 3)}`
+"#;
+    let compiled = contract::compile(source).unwrap();
+    assert_eq!(compiled.functions.len(), 1);
+    let plan = Plan::new(&compiled);
+    let leaves: Vec<_> = plan
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Text as u16
+        })
+        .map(|b| is_proven_o1_scalar_leaf(&plan, b.expr))
+        .collect();
+    assert_eq!(leaves, [true, false]);
 }

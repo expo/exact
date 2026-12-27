@@ -680,7 +680,7 @@ impl Columns {
         self.refs.push(child.fragment);
         self.children.push(PlacedChild { offset, ..child });
         if fragment.index == 0 && child_style.display == Display::Block {
-            for entry in &fragment.out_of_flow {
+            for entry in fragment.out_of_flow.iter() {
                 if ctx.tree.parent(entry.node) == Some(fragment.node)
                     && entry.containing_block.is_none()
                     && (fragment.size.height == ZERO
@@ -726,7 +726,7 @@ impl Columns {
         let tracks = self.tracks.as_ref().unwrap();
         let style = ctx.tree.style(ctx.node);
         let origin = self.metrics.start;
-        for e in &content.out_of_flow {
+        for e in content.out_of_flow.iter() {
             let tree = ctx.tree;
             let positioned = tree.style(e.node);
             let inset = positioned.inset;
@@ -907,13 +907,8 @@ impl Columns {
                 },
             );
         }
-        let scroll = self
-            .scroll
-            .finish(style, self.size, style.writing.reversed_physical_axes());
-        let overflow = scroll.as_deref().map_or_else(
-            || self.scroll.border_overflow(self.size),
-            |scroll| scroll.border_overflow(self.size),
-        );
+        let axes = style.writing.reversed_physical_axes();
+        let (scroll, overflow) = self.scroll.finish_box(style, self.size, axes);
         let id = ctx.arena.insert(Fragment {
             node: ctx.node,
             key: ctx.key.unwrap(),

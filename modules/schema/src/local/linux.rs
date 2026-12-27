@@ -10,6 +10,19 @@ pub enum LinuxAccess {
 
 pub fn linux_access(schema: &ModuleSchema) -> Result<LinuxAccess, String> {
     let id = &schema.package_id;
+    if id == NOTIFICATIONS
+        && schema.kind == ModuleKind::FirstParty
+        && !schema.slices.is_empty()
+        && schema
+            .slices
+            .iter()
+            .all(|s| matches!(s.name.as_str(), "local" | "dismiss"))
+    {
+        return Ok(LinuxAccess::Plain);
+    }
+    if id == clipboard::PACKAGE_ID && schema.kind == ModuleKind::FirstParty {
+        return Ok(LinuxAccess::Plain);
+    }
     let [slice] = schema.slices.as_slice() else {
         return Err(format!("{id} requires a single local slice"));
     };
@@ -17,6 +30,21 @@ pub fn linux_access(schema: &ModuleSchema) -> Result<LinuxAccess, String> {
         [] => return Ok(LinuxAccess::Plain),
         [GrantSpec::Capability { name }] if name == "clipboard.write" => {
             LinuxAccess::ClipboardWrite
+        }
+        [GrantSpec::Capability { name }] if name == PROCESS_RUN => {
+            let operations = schema.operations.iter().map(|op| (&op.name, &op.args));
+            let streams = schema.streams.iter().map(|st| (&st.name, &st.args));
+            for (name, args) in operations.chain(streams) {
+                let names = |arg: &FieldDecl| {
+                    arg.name == PROGRAM && matches!(arg.ty, TypeRef::String { .. })
+                };
+                if !args.iter().any(names) {
+                    return Err(format!(
+                        "`{name}` of {id} requires {PROCESS_RUN}. Give it the argument `{PROGRAM}: string`, which the grant is compared with"
+                    ));
+                }
+            }
+            return Ok(LinuxAccess::Plain);
         }
         [GrantSpec::Capability { name }] if name == "media.camera" => LinuxAccess::Camera,
         other => return Err(format!("{id} requires unsupported Linux grants {other:?}")),
@@ -64,21 +92,38 @@ impl Release {
         let mut grants = BTreeSet::new();
         for schema in schemas {
             linux_access(schema)?;
-            let digest =
-                crate::digest::target_schema_digest(schema, "default", "core", self.target)?;
-            let mut exports = self
+            let mut digests = BTreeMap::new();
+            for slice in &schema.slices {
+                let digest = crate::digest::target_schema_digest(
+                    schema,
+                    "default",
+                    &slice.name,
+                    self.target,
+                )?;
+                digests.insert(&slice.name, digest);
+                grants.extend(slice.grants.iter().cloned());
+            }
+            let mut seen = BTreeSet::new();
+            for entry in self
                 .surface
                 .entries
                 .iter()
                 .filter(|e| e.package_id == schema.package_id)
-                .peekable();
-            if exports.peek().is_none() || exports.any(|e| e.target_schema_digest != digest) {
+            {
+                if digests.get(&entry.slice) != Some(&entry.target_schema_digest) {
+                    return Err(format!(
+                        "Linux package schema changed for {}",
+                        schema.package_id
+                    ));
+                }
+                seen.insert(&entry.slice);
+            }
+            if seen.len() != digests.len() {
                 return Err(format!(
-                    "Linux package schema changed for {}",
+                    "Linux package exports changed for {}",
                     schema.package_id
                 ));
             }
-            grants.extend(schema.slices[0].grants.iter().cloned());
         }
         if grants != self.grants {
             return Err("Linux module permissions and release disagree".into());

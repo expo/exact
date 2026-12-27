@@ -66,7 +66,8 @@ impl Runtime {
             #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
             http: Default::default(),
             #[cfg(feature = "ibex-carrier")]
-            ibex: IbexAppCarrier::from_bytes(plan, bytecode, Default::default()),
+            ibex: IbexAppCarrier::from_bytes(plan, bytecode, Default::default())
+                .and_then(crate::ibex_carrier::keep_secrets),
             #[cfg(exact_mac_store)]
             store: app_store::Store::open(library.into()),
         }
@@ -125,6 +126,8 @@ pub(crate) mod actor;
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     Configure(url_session::Sender<Ticket>),
+    #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
+    Fetched(exact_js_ibex::actor::http::FetchReply, actor::Lease, Ticket),
     #[cfg(feature = "data-actor")]
     Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
@@ -139,6 +142,10 @@ enum Request {
 struct Worker {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     http: std::sync::Arc<Calls>,
+    #[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
+    upload: Option<url_session::upload::Upload>,
+    #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+    download: Option<url_session::download::Download>,
     requests: mpsc::Sender<Request>,
     replies: mpsc::Receiver<Answers>,
     #[cfg(feature = "data-actor")]
@@ -156,7 +163,7 @@ impl Worker {
         bytecode: Vec<u8>,
         library: String,
         wake: Wake,
-        #[cfg(feature = "data-actor")] source: &'static str,
+        #[cfg(feature = "data-actor")] sources: actor::Sources,
     ) -> Result<Self, String> {
         let (requests, receive) = mpsc::channel();
         let (send, replies) = mpsc::channel();
@@ -166,11 +173,13 @@ impl Worker {
         let scope = actor::Scope::default();
         #[cfg(feature = "data-actor")]
         let initial = scope.clone();
+        #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
+        let resume = requests.clone();
         thread::Builder::new()
             .name("exact.mac.calls".into())
             .spawn(move || {
                 #[cfg(feature = "data-actor")]
-                let Ok(actor) = actor::Actor::new(source, initial, &bytecode) else {
+                let Ok(actor) = actor::Actor::new(sources, initial, &bytecode) else {
                     wake.post(true);
                     return;
                 };
@@ -190,6 +199,8 @@ impl Worker {
                     let answers = match request {
                         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
                         Request::Configure(sender) => {
+                            #[cfg(feature = "data-actor")]
+                            jobs.actor.configure_http(&sender, resume.clone());
                             runtime.http = sender.owner.clone();
                             runtime.ibex = runtime.ibex.and_then(|ibex| {
                                 ibex.with_http_transport(std::sync::Arc::new(sender))
@@ -198,6 +209,10 @@ impl Worker {
                                 wake.post(true);
                             }
                             continue;
+                        }
+                        #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
+                        Request::Fetched(reply, lease, cap) => {
+                            jobs.actor.fetched(reply, lease, cap, &jobs.dispatch)
                         }
                         #[cfg(feature = "data-actor")]
                         Request::Reset(scope) => jobs.actor.reset(scope),
@@ -254,9 +269,13 @@ impl Worker {
             replies,
             #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
             http: Default::default(),
+            #[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
+            upload: None,
+            #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+            download: None,
             waiting: 0,
             #[cfg(feature = "data-actor")]
-            issued: actor::Issued::new(source),
+            issued: actor::Issued::new(sources),
             #[cfg(feature = "data-actor")]
             scope,
             #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -435,8 +454,50 @@ pub unsafe extern "C" fn exact_http_sender_install(
         owner: std::sync::Arc::downgrade(&worker.http),
         start,
         control,
+        #[cfg(any(exact_app_upload, test))]
+        upload: worker.upload,
+        #[cfg(any(exact_app_download, test))]
+        download: worker.download.clone(),
     };
     worker.requests.send(Request::Configure(sender)).is_ok()
+}
+
+/// Let the sender that is installed next send app files.
+///
+/// # Safety
+/// As for [`exact_http_sender_install`]. The path and the descriptor are borrowed for the call.
+#[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_http_upload_install(
+    raw: *mut c_void,
+    open: url_session::upload::Open,
+    start: url_session::upload::Start,
+) {
+    if let Some(worker) = raw.cast::<Worker>().as_mut() {
+        worker.upload = Some(url_session::upload::Upload { open, start });
+    }
+}
+
+/// Let the sender that is installed next write replies below `folder`.
+///
+/// # Safety
+/// As for [`exact_http_sender_install`]. The folder is `len` bytes of UTF-8 for the call.
+#[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_http_download_install(
+    raw: *mut c_void,
+    folder: *const u8,
+    len: usize,
+    start: url_session::Start,
+) {
+    if folder.is_null() {
+        return;
+    }
+    let folder = std::str::from_utf8(std::slice::from_raw_parts(folder, len));
+    if let (Some(worker), Ok(folder)) = (raw.cast::<Worker>().as_mut(), folder) {
+        let folder = std::path::Path::new(folder).into();
+        worker.download = Some(url_session::download::Download { folder, start });
+    }
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
@@ -509,7 +570,7 @@ pub unsafe extern "C" fn exact_mac_calls_start(
         library,
         wake,
         #[cfg(feature = "data-actor")]
-        option_env!("EXACT_DATA_ACTOR").unwrap_or(""),
+        actor::Sources(option_env!("EXACT_DATA_ACTOR").unwrap_or("")),
     )
     .map_or(std::ptr::null_mut(), |worker| {
         Box::into_raw(Box::new(worker)).cast()

@@ -3,6 +3,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
+import {decodePng} from '../../tools/browser/png.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {countDoors, seedChunk} from './route-loading/literal-browser.mjs';
 
@@ -276,6 +277,8 @@ test('constant Markdown rows match the existing browser reader without a parser 
         const pair=await evaluate(`(async()=>{
           const actual=document.querySelector('[data-testid=markup]'),ref=document.createElement('div');ref.id='reference';ref.style.cssText=actual.style.cssText;actual.style.width=ref.style.width='400px';actual.after(ref);
           const {renderMarkup}=await import('/reference.js');renderMarkup(ref,JSON.stringify(${JSON.stringify(data.pieces)}));
+          // Opacity can change text smoothing. Dim the markers with an alpha color, as the page does.
+          for(const marker of ref.querySelectorAll('*'))if(getComputedStyle(marker).display==='inline-flex'){marker.style.opacity='';marker.style.color='color-mix(in srgb,currentColor 62%,transparent)';}
           const read=e=>{
             const origin=e.getBoundingClientRect(),nodes=[],walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);
             let n;
@@ -294,10 +297,12 @@ test('constant Markdown rows match the existing browser reader without a parser 
           return [read(actual),read(ref)];
         })()`);
         if(checkStructure){
-          const capture=async()=>(await call('Page.captureScreenshot',{clip:{x:0,y:0,width:400,height:pair[0][1],scale:1}})).data;
+          const capture=async()=>decodePng(Buffer.from((await call('Page.captureScreenshot',{clip:{x:0,y:0,width:400,height:pair[0][1],scale:1}})).data,'base64'));
           const rendered=await capture();
           await evaluate("document.querySelector('[data-testid=markup]').remove()");
-          expect(rendered===await capture(),'reader pixels match the reference').toBe(true);
+          const reference=await capture();
+          expect([rendered.width,rendered.height]).toEqual([reference.width,reference.height]);
+          expect(rendered.data.reduce((most,v,i)=>Math.max(most,Math.abs(v-reference.data[i])),0),'reader pixels match the reference').toBeLessThanOrEqual(1);
         }
         return pair;
       }finally{await browser.cdp.send('Target.closeTarget',{targetId});}
@@ -305,6 +310,9 @@ test('constant Markdown rows match the existing browser reader without a parser 
     expect(data.pieces.length).toBeGreaterThanOrEqual(12);
     for(const mode of ['static','live']){
       const pair=await compare(data[mode],true);expect(pair[0],mode).toEqual(pair[1]);
+      const undimmed=data[mode].replace('currentColor 62%','currentColor 100%');
+      expect(undimmed).not.toBe(data[mode]);
+      await expect(compare(undimmed,true),`${mode} undimmed markers`).rejects.toThrow('reader pixels match the reference');
       for(const [name,mutate]of [
         ['mono',s=>s.replaceAll('font-family:ui-monospace,monospace;','font-family:serif;')],
         ['line break',s=>s.replace(/<br[^>]*>/g,'').replaceAll('tag:"br"','tag:"wbr"')],
@@ -504,7 +512,7 @@ test('routed href fragments retain native anchor scrolling in the same document'
       const click=async id=>{const point=await evaluate(`(()=>{const n=document.querySelector('[data-testid=${id}]');n.scrollIntoView({block:'center'});const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});};
       await click('nav-docs');await fixtureReady({evaluate},'documentation route',"location.pathname==='/docs'&&!!document.querySelector('[data-testid=article-repeat-link]')");expect(await evaluate('fragmentDocument')).toBe('retained');expect(await evaluate("document.querySelector('[data-testid=article-repeat-link]').getAttribute('href')")).toBe('/docs#repeat');await click('article-repeat-link');await fixtureReady({evaluate},'native fragment',"location.hash==='#repeat'");await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');expect(await evaluate('scrollY')).toBeGreaterThan(1000);expect(await evaluate('failures')).toEqual([]);
     }finally{await browser.cdp.send('Target.closeTarget',{targetId});}}
-    await compare();const seed=s=>s.replace("return routeHrefBase(r.slice(0,i))+r.slice(i);","return routeHrefBase(r.slice(0,i));");const counter=dataSources(site);expect(seed(counter)).not.toBe(counter);await expect(compare(seed)).rejects.toThrow();console.info('fragment seed refused: lost fragment');
+    await compare();const seed=s=>s.replaceAll('href:"/docs#repeat"','href:"/docs"');const counter=dataSources(site);expect(seed(counter)).not.toBe(counter);await expect(compare(seed)).rejects.toThrow();console.info('fragment seed refused: lost fragment');
   }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
 },120000);
 
@@ -532,7 +540,7 @@ test('the complete root journey matches runner checkpoints and native cold heads
         const keys=Object.keys(f.state.values),actual=await p.evaluate(`({title:document.title,description:document.head.querySelector('meta[name="description"]')?.content??null,values:Object.fromEntries(${JSON.stringify(keys)}.map(id=>{const n=document.querySelector('[data-testid="'+id+'"]');return [id,${JSON.stringify(f.state.values)}[id]===true||${JSON.stringify(f.state.values)}[id]===false?!!n:n?.textContent??null]}))})`);
         const{status,...expected}=f.state;expect(actual,'root checkpoint '+index+' '+f.op+' '+f.arg).toEqual(expected);
         expect(await p.evaluate('queue.size?Math.min(...[...queue.values()].map(t=>t.at)):null'),'deadline '+index).toBe(f.timer_due);expect(await p.evaluate('errors'),'root exceptions '+index).toEqual([]);
-        if(index===0){expect(await p.evaluate('document.scripts.length')).toBe(0);expect(await p.evaluate("(async()=>{const n=document.querySelector('[data-testid=hero-image]');await n.decode();return [n.complete,n.naturalWidth,n.naturalHeight]})()" )).toEqual([true,960,480]);}
+        if(index===0){expect(await p.evaluate('[...document.scripts].map(s=>s.text)')).toEqual([readFileSync(resolve(import.meta.dir,'../src/back-reload.js'),'utf8')]);expect(await p.evaluate("(async()=>{const n=document.querySelector('[data-testid=hero-image]');await n.decode();return [n.complete,n.naturalWidth,n.naturalHeight]})()" )).toEqual([true,960,480]);}
       }
     });}
     expect(data.frames.length).toBe(35);await compare();

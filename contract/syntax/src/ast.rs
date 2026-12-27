@@ -2,11 +2,11 @@
 pub use crate::colours::{ColorProfileDecl, DesignSource, ThemeDecl};
 pub use crate::tap::{DragOffer, TapForm};
 pub use crate::test_steps::{
-    DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutOperand, StateComparison, Step, TestDecl,
+    DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutBox, LayoutOperand, StateComparison, Step,
+    TestDecl,
 };
 use crate::Span;
 use std::collections::{BTreeMap, HashMap};
-use std::num::NonZeroU32;
 
 pub mod vnext;
 pub use vnext::*;
@@ -15,13 +15,22 @@ pub use controls::*;
 mod collections;
 pub(crate) use collections::CollectionSyntax;
 pub use collections::{
-    CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionPartition,
-    CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord, COMPOSITE_KEY,
+    pointer_ok, CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp,
+    CollectionPartition, CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord,
+    COMPOSITE_KEY,
 };
+mod expr;
 #[cfg(test)]
 mod extent_tests;
+pub use expr::{BinOp, Expr, TemplatePart, UnOp};
 mod spelling;
 pub use spelling::{edit_distance, one_spelling_edit, suggestion};
+/// The complete scalar count expression. Dots keep it distinct from authored function names.
+pub const ARRAY_FROM_LENGTH: &str = "Array.from(...).length";
+/// Internal call encoding one row key as a segment of a private target path.
+pub const LOCAL_ID_KEY: &str = "local id key";
+/// Implicit component argument carrying the path to a private focus target.
+pub const LOCAL_ID_PATH: &str = "@mount";
 /// Authored source ranges beside the AST's diagnostic spans.
 /// Compiler tooling consumes these; they never enter an executable plan.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -166,6 +175,9 @@ pub struct File {
     pub atoms: Vec<StyleDecl>,
     /// Loaded files' visible atom aliases, by source identity.
     pub atom_scopes: BTreeMap<u32, Vec<(String, String)>>,
+    /// The shapes, enums and calls a loaded file sees under a name other than their
+    /// program-unique one, as `(local, unique)`, by source identity.
+    pub call_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// `keyframes` declarations, in order (LLP 1055 D5): CSS `@keyframes`,
     /// scoped to their file as in CSS Modules (LLP 1091 D5).
     pub keyframes: Vec<KeyframesDecl>,
@@ -310,6 +322,9 @@ pub struct SourceDecl {
     pub shape: TypeExpr,
     /// The request's lines, in order, as written; lowering reads them.
     pub lines: Vec<SourceLine>,
+    /// Whether `event_streams` in `app.json` names every resource that reads it. The compiler
+    /// sets this once it holds the manifest.
+    pub streamed: bool,
     /// Where.
     pub span: Span,
 }
@@ -333,6 +348,8 @@ pub struct UseDecl {
     pub names: Vec<UseName>,
     /// The file, relative to this one.
     pub path: String,
+    /// `by platform`: a target's own sibling of the file replaces it (LLP 1091).
+    pub by_platform: bool,
     /// Where.
     pub span: Span,
 }
@@ -586,7 +603,7 @@ impl Component {
         let missing = self
             .props
             .iter()
-            .filter(|prop| !args.iter().any(|arg| arg.name == prop.name))
+            .filter(|prop| prop.is_authored() && !args.iter().any(|arg| arg.name == prop.name))
             .map(|prop| format!("`{}`", prop.name))
             .collect::<Vec<_>>()
             .join(", ");
@@ -774,6 +791,8 @@ pub struct Effect<'a> {
     pub span: Span,
     /// `send`, not an assignment.
     pub send: bool,
+    /// Whether this send supplies a local key.
+    pub keyed: bool,
     /// The outermost call it is made through (the callee, the call's
     /// span), when a called action makes it (LLP 1089 D5).
     pub call: Option<(&'a str, Span)>,
@@ -794,12 +813,14 @@ impl Action {
                         target,
                         span: *span,
                         send: false,
+                        keyed: false,
                         call,
                     }),
                     Stmt::Send { target, span, .. } => out.push(Effect {
                         target,
                         span: *span,
                         send: true,
+                        keyed: stmt.send_key().is_some(),
                         call,
                     }),
                     Stmt::If {
@@ -872,6 +893,8 @@ pub enum Stmt {
         source: String,
         /// Arguments.
         args: Vec<Expr>,
+        /// Local identity for a parallel send, separate from the request.
+        key: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -975,6 +998,14 @@ impl Stmt {
         result
     }
 
+    /// The local expression evaluated after the source arguments.
+    pub fn send_key(&self) -> Option<&Expr> {
+        match self {
+            Self::Send { key, .. } => key.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The statement's span.
     pub fn span(&self) -> Span {
         match self {
@@ -993,7 +1024,7 @@ impl Stmt {
     }
 }
 
-/// `task name mount` (or `when cond [key=expr]`, or `key=expr`) with
+/// `task name mount` (or `when cond`, `key=expr` or both) with
 /// `every(ms, action)`, `every(frame, action)`, `after(ms, action)` or keyed `change(action)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Task {
@@ -1221,275 +1252,4 @@ pub struct Attr {
     /// Whether the author wrote it (LLP 1115.000 D2): the parser's are; a
     /// row the compiler adds to an element (a sheet's, an implied one) is not.
     pub written: bool,
-}
-
-/// A binary operator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BinOp {
-    /// `+`
-    Add,
-    /// `-`
-    Sub,
-    /// `*`
-    Mul,
-    /// `/`
-    Div,
-    /// `%`
-    Rem,
-    /// `==`
-    Eq,
-    /// `!=`
-    Ne,
-    /// `<`
-    Lt,
-    /// `<=`
-    Le,
-    /// `>`
-    Gt,
-    /// `>=`
-    Ge,
-    /// `and` / `&&`
-    And,
-    /// `or` / `||`
-    Or,
-}
-
-/// A unary operator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnOp {
-    /// `-`
-    Neg,
-    /// `not` / `!`
-    Not,
-}
-
-/// An expression.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
-    /// A number literal.
-    Number(f64, Span),
-    /// A string literal.
-    Str(String, Span),
-    /// A template string: literal and expression parts in order.
-    Template(Vec<TemplatePart>, Span),
-    /// `true` / `false`.
-    Bool(bool, Span),
-    /// `none`.
-    None(Span),
-    /// `[a, b, c]`: a list of its items, which unify as the arms of `?:`
-    /// do (LLP 1088 §9.1). `[]`'s element type comes from where it is
-    /// written (the other arm of a `match` or `?:`, a declared `T[]`,
-    /// a write into the state it initializes).
-    List(Vec<Expr>, Span),
-    /// `some(expr)`.
-    Some(Box<Expr>, Span),
-    /// A name.
-    Ident(String, Span),
-    /// `expr.field`.
-    Member(Box<Expr>, String, Span),
-    /// `base with { field: expr, ... }`: immutable nominal record update (`LLP 1249` D1).
-    RecordUpdate {
-        /// Base record expression (inferred as `Ty::Record(shape)`).
-        base: Box<Expr>,
-        /// Updated fields stored as `Expr::NamedArg(field, value, field_span)` in source order.
-        fields: Vec<Expr>,
-        /// Span anchored at `with`.
-        span: Span,
-    },
-    /// `name(args)`.
-    Call(String, Vec<Expr>, Span),
-    /// An authored named surface argument.
-    NamedArg(String, Box<Expr>, Span),
-    /// A unary operation.
-    Unary(UnOp, Box<Expr>, Span),
-    /// A binary operation.
-    Binary(BinOp, Box<Expr>, Box<Expr>, Span),
-    /// `cond ? a : b`.
-    Ternary(Box<Expr>, Box<Expr>, Box<Expr>, Span),
-    /// `match subject { case some(x) => a, case none => b }`.
-    Match {
-        /// Subject.
-        subject: Box<Expr>,
-        /// Bound name in the `some` arm.
-        var: String,
-        /// `some` arm.
-        some: Box<Expr>,
-        /// `none` arm.
-        none: Box<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// Explicit ingress cast `parseId<Entity[, string|number]>(expr)` (LLP 1196 D2a).
-    ParseId {
-        /// Entity tag name.
-        entity: String,
-        /// Wire carrier.
-        carrier: IdCarrier,
-        /// Underlying raw value expression.
-        expr: Box<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// Tagged enum constructor `Enum.Variant` or `Enum.Variant(args…)` (LLP 1196 D2b).
-    EnumVariant {
-        /// Enum type name.
-        enum_name: String,
-        /// Variant name.
-        variant: String,
-        /// Positional payload arguments (empty for a unit variant).
-        args: Vec<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// Exhaustive `match subject { case Variant(a, b) => expr, … }` over a payload enum,
-    /// string-vocab enum, or `Outcome` (LLP 1196 D2b, LLP 1223.001 D6).
-    EnumMatch {
-        /// Subject expression.
-        subject: Box<Expr>,
-        /// Populated during normalization when matching an unshadowed `resource` or `mutation`.
-        outcome: Option<Box<OutcomeSubject>>,
-        /// Match arms in source order.
-        arms: Vec<EnumMatchArm>,
-        /// Where.
-        span: Span,
-    },
-    /// Dev-only typed hole `?` (`LLP 1223.001` D1).
-    Hole(Span),
-    /// First-class `expr is Ok|Pending|Failed|Idle` predicate (`LLP 1223.001` D1/D6).
-    OutcomeIs {
-        /// Subject expression.
-        subject: Box<Expr>,
-        /// Variant tested.
-        variant: OutcomeVariant,
-        /// Where.
-        span: Span,
-    },
-    /// `(item, index) => body`: a callback, only ever the second argument
-    /// of `map`, `filter` or `sortBy` (LLP 1017.003 D1, LLP 1116.016 §5). Its
-    /// zero to two parameters are the item and its index.
-    Arrow {
-        /// Parameter names, in order.
-        params: Vec<String>,
-        /// The one expression it returns.
-        body: Box<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// `value` evaluated once and bound to `name` in `body`. Compiler-only:
-    /// no surface syntax spells it. Expansion introduces it so a child's
-    /// derive read twice, or a `fn` call repeated, is computed and emitted
-    /// once rather than copied into every place it is read.
-    Let {
-        /// The bound name.
-        name: String,
-        /// Evaluated first, once.
-        value: Box<Expr>,
-        /// Where `name` is in scope.
-        body: Box<Expr>,
-        /// Where.
-        span: Span,
-    },
-    /// `value` as the declared type it fills. Compiler-only: no surface
-    /// syntax spells it. Expansion wraps a use's argument that holds a
-    /// `none` or a `[]` in the prop's declared type, so `C(o=none)` for
-    /// `o: option<number>` is an `option<number>` wherever the child reads it.
-    Typed(Box<Expr>, TypeExpr, Span),
-}
-
-/// One part of a template string.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TemplatePart {
-    /// Literal text.
-    Text(String),
-    /// `${expr}`.
-    Expr(Expr),
-}
-
-impl Expr {
-    pub(crate) fn expression_id(&self) -> Option<NonZeroU32> {
-        match self {
-            Self::Let { .. } | Self::Typed(..) => None,
-            _ => self.site().expression,
-        }
-    }
-
-    /// The existing token range used by diagnostics and source identities.
-    pub fn span(&self) -> Span {
-        self.site().token()
-    }
-
-    /// `$` avoids authored names. An `@` prefix would exempt the payload from argument checks.
-    pub const BIND_PARAM: &str = "__bind$";
-
-    /// Generated option binders contain `$`, which cannot occur in an authored
-    /// identifier. Inlining can append a suffix without losing this distinction.
-    pub const OPT_BINDER: &str = "__opt$";
-
-    /// The value unwrapped by `?.` or a field read from that value.
-    pub fn in_optional_chain(&self) -> bool {
-        let mut e = self;
-        while let Expr::Member(obj, ..) = e {
-            e = obj;
-        }
-        matches!(e, Expr::Ident(name, _) if name.starts_with(Self::OPT_BINDER))
-    }
-
-    pub(crate) fn mark_expression(&mut self, id: NonZeroU32) {
-        match self {
-            Expr::Number(_, s)
-            | Expr::Str(_, s)
-            | Expr::Template(_, s)
-            | Expr::Bool(_, s)
-            | Expr::None(s)
-            | Expr::List(_, s)
-            | Expr::Some(_, s)
-            | Expr::Ident(_, s)
-            | Expr::Member(_, _, s)
-            | Expr::RecordUpdate { span: s, .. }
-            | Expr::Call(_, _, s)
-            | Expr::NamedArg(_, _, s)
-            | Expr::Unary(_, _, s)
-            | Expr::Binary(_, _, _, s)
-            | Expr::Ternary(_, _, _, s)
-            | Expr::Match { span: s, .. }
-            | Expr::ParseId { span: s, .. }
-            | Expr::EnumVariant { span: s, .. }
-            | Expr::EnumMatch { span: s, .. }
-            | Expr::Hole(s)
-            | Expr::OutcomeIs { span: s, .. }
-            | Expr::Arrow { span: s, .. } => s.expression = Some(id),
-            Expr::Let { .. } | Expr::Typed(..) => {
-                unreachable!("the parser emits authored expressions")
-            }
-        }
-    }
-
-    fn site(&self) -> &Span {
-        match self {
-            Expr::Number(_, s)
-            | Expr::Str(_, s)
-            | Expr::Template(_, s)
-            | Expr::Bool(_, s)
-            | Expr::None(s)
-            | Expr::List(_, s)
-            | Expr::Some(_, s)
-            | Expr::Ident(_, s)
-            | Expr::Member(_, _, s)
-            | Expr::RecordUpdate { span: s, .. }
-            | Expr::Call(_, _, s)
-            | Expr::NamedArg(_, _, s)
-            | Expr::Unary(_, _, s)
-            | Expr::Binary(_, _, _, s)
-            | Expr::Ternary(_, _, _, s)
-            | Expr::Match { span: s, .. }
-            | Expr::ParseId { span: s, .. }
-            | Expr::EnumVariant { span: s, .. }
-            | Expr::EnumMatch { span: s, .. }
-            | Expr::Hole(s)
-            | Expr::OutcomeIs { span: s, .. }
-            | Expr::Arrow { span: s, .. }
-            | Expr::Let { span: s, .. }
-            | Expr::Typed(_, _, s) => s,
-        }
-    }
 }

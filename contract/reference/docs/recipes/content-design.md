@@ -21,6 +21,12 @@ Give a screen a clear focal point with native controls and the parts in `exact:c
   tracker, a timer): a focused column, centred, with a `max-width`. A list and its detail, or a
   dashboard of cards: two columns (`flex="1 1 320px"` in a
   wrapping row).
+- **Labels and titled groups are parts to copy.** `parts.contract` beside the
+  [dashboard pattern](../patterns/dashboard/parts.contract) has two. `IconLabels(items=stats)`
+  starts every title on one edge, whatever the shapes of the symbols. `GroupBox(title="Activity"):`
+  puts a heading over any controls, and a link inside keeps its own focus. Import the `IconLabel`
+  shape too, and build `stats` from it. Linux needs that list as a constant `derive`, or data
+  from a declared origin.
 - **A value is shown once:** a card with a number and a second, larger copy beside it is a slip.
 
 The centred column
@@ -89,11 +95,12 @@ component Quiz:
 
 ## Keep the Next button in place
 
-On iOS, let both native button titles contribute to the width of the
-middle column. If the middle button can fill the rest of a full-width
-row, give it `flex=1 min-width=0` and omit the column and alternate button.
+Name every title the middle button can show in `-exact-sizing-titles`. The
+button keeps the width of the longest one, so Next stays where it is. If the
+middle button can fill the rest of a full-width row, give it
+`flex=1 min-width=0` instead.
 
-**Targets** iOS, Android, macOS. The native sizing described here is for iOS.
+**Targets** Web, iOS, Android, macOS, Linux. Windows takes the property too.
 
 ```contract
 component Exercise:
@@ -110,23 +117,15 @@ component Exercise:
       text (revealed ? character : "?") font="-exact-large-title"
       row gap=6 align-items="center":
         button "Previous" press=move(-1) disabled=(index == 1)
-        column align-items="stretch":
-          button (revealed ? "Reveal character" : "Hide")
-            buttonStyle="bordered"
-            -exact-control-size="regular"
-            height=0
-            opacity=0
-            inert=true
-            aria-hidden=true
-          button (revealed ? "Hide" : "Reveal character")
-            buttonStyle="bordered"
-            -exact-control-size="regular"
-            press=toggle
+        button (revealed ? "Hide" : "Reveal character") press=toggle
+          -exact-sizing-titles=["Hide", "Reveal character"]
         button "Next" press=move(1) disabled=(index == 2)
 ```
 
-Use the same localized titles in opposite order. Match the style and
-control size so both measurements include the native insets and follow
-Dynamic Type. The first button in the column adds no height. Keep it
-transparent, inert and hidden from VoiceOver. Put `press=toggle` only on
-the second button.
+A symbol beside the changing title counts once in the width, with the `gap`
+you give the button. Write its `image` outside every `if`, with one literal
+source, such as `image "symbol:sf/book.closed"` before the `text`.
+
+In a localized app, name the same messages as the title does. The width follows
+the language, the button's style and control size, and Dynamic Type. Assistive
+tools, copy and find see only the title on the button.

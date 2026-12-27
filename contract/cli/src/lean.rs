@@ -13,6 +13,7 @@ use contract_syntax::{
     BinOp, Component, Expr, File, Node, Span, Stmt, TaskKind, TemplatePart, UnOp,
 };
 use contract_types::{Checked, Ty};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -20,6 +21,7 @@ mod sharing;
 pub use sharing::shared_expressions;
 
 mod components;
+mod nodes;
 pub use components::{lean_components, lean_components_path};
 
 /// Compile one source text and emit `def <name> : Contract.Program`.
@@ -51,13 +53,13 @@ fn lean_source(src: &str, name: &str, ascribed: bool) -> Result<String, CompileE
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     crate::params(&mut file)?;
-    emit_file(&file, name, None, ascribed)
+    emit_file(file, name, None, ascribed)
 }
 
 fn lean_file(path: &Path, name: &str, ascribed: bool) -> Result<String, CompileError> {
     let src = read(path)?;
     crate::compile_path_source(path, &src)?;
-    emit_file(&load(path, &src)?, name, strings_beside(path)?, ascribed)
+    emit_file(load(path, &src)?, name, strings_beside(path)?, ascribed)
 }
 
 /// The strings tables beside the root source, as the compile reads them.
@@ -104,13 +106,22 @@ fn read(path: &Path) -> Result<String, CompileError> {
 }
 
 fn emit_file(
-    file: &File,
+    mut file: File,
     name: &str,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     ascribed: bool,
 ) -> Result<String, CompileError> {
-    let checked = contract_types::check_all(file, false, contract_lower::tags::style, strings)
-        .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
+    contract_syntax::scope::qualify_data(&mut file)?;
+    // The compiler can share a call that it cannot expand. The semantics run every call expanded.
+    let style = contract_lower::tags::style;
+    let checked =
+        contract_types::check_all_expanded(&file, false, style, strings).map_err(|mut all| {
+            let e = all.swap_remove(0);
+            refuse(
+                format!("This page compiles with a component shared, and the semantics expand it. `contract lean --components` embeds it as written. Expanding it is refused: {}", e.message),
+                e.span,
+            )
+        })?;
     if ascribed {
         emit_checked(&checked, name)
     } else {
@@ -221,9 +232,9 @@ pub fn ty(t: &Ty) -> String {
         Ty::Bool => ".bool".into(),
         Ty::Unit => ".unit".into(),
         Ty::Option(t) => format!("(.option {})", ty(t)),
-        Ty::List(t) => format!("(.list {})", ty(t)),
+        Ty::List(t) | Ty::BoundedList(t, _) => format!("(.list {})", ty(t)),
         Ty::Record(s) | Ty::TaggedEnum(s) => format!("(.record {})", string(s)),
-        Ty::BoundedList(..) | Ty::Action(_) | Ty::Unknown => ".unknown".into(),
+        Ty::Action(_) | Ty::Unknown => ".unknown".into(),
     }
 }
 
@@ -284,7 +295,7 @@ fn quoted_after(text: &str, prefix: &str) -> Vec<String> {
 fn record_names(t: &Ty, out: &mut Vec<String>) {
     match t {
         Ty::Record(s) | Ty::TaggedEnum(s) => out.push(s.clone()),
-        Ty::Option(t) | Ty::List(t) => record_names(t, out),
+        Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) => record_names(t, out),
         Ty::Action(ts) => ts.iter().flatten().for_each(|t| record_names(t, out)),
         _ => {}
     }
@@ -653,6 +664,17 @@ impl Emitter<'_> {
                 *span,
             ));
         }
+        let takes = |name: &str| {
+            let action = self.root.actions.iter().find(|a| a.name == name);
+            action.is_some_and(|a| !a.params.is_empty())
+        };
+        let mut thens = self.root.mutations.iter().filter_map(|m| m.then.as_ref());
+        if let Some((_, span)) = thens.find(|(name, _)| takes(name)) {
+            return Err(refuse(
+                "Lean cannot represent a `then` action that takes the answer. Check the handler with a hostless test",
+                *span,
+            ));
+        }
         Ok(())
     }
 
@@ -720,6 +742,15 @@ impl Emitter<'_> {
     fn tasks_list(&self, root: &Component) -> Result<String, CompileError> {
         let mut tasks = Vec::new();
         for t in &root.tasks {
+            let mount = t.gate.is_none() && t.key.is_none();
+            let delay = &t.timer.0;
+            let computed = !matches!(delay, Expr::Number(..));
+            if computed && (t.kind == TaskKind::Every || t.kind == TaskKind::After && mount) {
+                return Err(refuse(
+                    "Lean represents a computed delay only in `after` on a task with `when` or `key=`. Check this task with a hostless test",
+                    delay.span(),
+                ));
+            }
             let kind = match t.kind {
                 TaskKind::Every => ".every",
                 TaskKind::After => ".after",
@@ -789,7 +820,7 @@ impl Emitter<'_> {
                 let pres = row_decl
                     .and_then(|row| row.presentation.as_deref())
                     .map(|p| match p {
-                        "modal" | "sheet" => "sheet",
+                        "modal" | "sheet" | "inspector" => "sheet",
                         "fullscreen" => "fullscreen",
                         "modal-on-compact" | "modalOnCompact" => "modalOnCompact",
                         _ => "push",
@@ -833,6 +864,54 @@ impl Emitter<'_> {
         })
     }
 
+    /// The semantics has no file data table. Embed the checked value, including
+    /// its declared type so empty lists and absent options retain their types.
+    fn data_value(
+        &self,
+        value: &exact_plan::Value,
+        t: &Ty,
+        span: Span,
+    ) -> Result<String, CompileError> {
+        use exact_plan::Value;
+        let shapes = &self.checked.types.shapes;
+        let invalid = || refuse(format!("cannot embed file data of type `{t}`"), span);
+        Ok(match (value, t) {
+            (Value::Number(n), _) => format!("(.num 0x{:016x})", n.to_bits()),
+            (Value::Bool(b), _) => format!("(.bool {b})"),
+            (v, _) if v.is_str() => format!("(.str {})", string(v.as_str().ok_or_else(invalid)?)),
+            (Value::Option(None), _) => ".none".into(),
+            (Value::Option(Some(v)), Ty::Option(inner)) => {
+                format!("(.some {})", self.data_value(v, inner, span)?)
+            }
+            (Value::List(items), Ty::List(inner) | Ty::BoundedList(inner, _)) => {
+                let items = list(items, |v| self.data_value(v, inner, span))?;
+                format!("(.list {items})")
+            }
+            (Value::Record(values), Ty::Record(name) | Ty::TaggedEnum(name)) => {
+                let fields = shapes
+                    .map
+                    .get(name)
+                    .cloned()
+                    .or_else(|| shapes.enum_record_fields(name))
+                    .filter(|fields| fields.len() == values.len())
+                    .ok_or_else(invalid)?;
+                let fields = fields
+                    .iter()
+                    .zip(values.iter())
+                    .map(|((field, t), v)| {
+                        Ok(format!(
+                            "({}, {})",
+                            string(field),
+                            self.data_value(v, t, span)?
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, CompileError>>()?;
+                format!("(.record {} .none [{}])", string(name), fields.join(", "))
+            }
+            _ => return Err(invalid()),
+        })
+    }
+
     fn expr(&self, e: &Expr) -> Result<String, CompileError> {
         let shapes = &self.checked.types.shapes;
         Ok(match e {
@@ -860,6 +939,14 @@ impl Emitter<'_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.template [{}])", ps.join(", "))
+            }
+            Expr::Ident(name, span) if name.ends_with('@') => {
+                let (t, bytes) = shapes
+                    .data(name)
+                    .ok_or_else(|| refuse("missing file data", *span))?;
+                let value = exact_plan::Value::from_bytes(bytes)
+                    .map_err(|_| refuse("invalid file data", *span))?;
+                format!("(.typed {} {})", self.data_value(&value, t, *span)?, ty(t))
             }
             Expr::Ident(name, _) => format!("(.var {})", string(name)),
             Expr::Member(obj, field, _) => {
@@ -892,6 +979,23 @@ impl Emitter<'_> {
                 )
             }
             Expr::Call(name, args, _) if self.is_text_call(name, args) => {
+                let chooses = |table: &BTreeMap<String, String>| {
+                    let Expr::Str(key, _) = &args[0] else {
+                        return false;
+                    };
+                    let text = table.get(key).map_or("", |text| text.trim_start());
+                    text.starts_with('.')
+                };
+                if shapes
+                    .strings
+                    .iter()
+                    .any(|s| s.tables.values().any(chooses))
+                {
+                    return Err(refuse(
+                        "a plural message is outside the model",
+                        args[0].span(),
+                    ));
+                }
                 // `t("key", name=value, …)` as the compiler lowers it: the
                 // locale slot, the key, then each placeholder's name and its
                 // value as `toString` prints it.
@@ -904,6 +1008,9 @@ impl Emitter<'_> {
                     parts.push(format!("(.call \"toString\" [{}])", self.expr(v)?));
                 }
                 format!("(.call \"t\" [{}])", parts.join(", "))
+            }
+            Expr::Call(name, args, span) if name == "pending" && args.len() == 2 => {
+                return Err(refuse("keyed pending reads are outside the model", *span))
             }
             // `pending(x)`/`failed(x)` name a resource or a mutation: a
             // prop's ascription around the name is not an expression here.
@@ -922,7 +1029,7 @@ impl Emitter<'_> {
             {
                 format!("(.member {} {})", self.expr(&args[0])?, string(name))
             }
-            Expr::Call(name, args, _) => {
+            Expr::Call(name, args, span) => {
                 let mut parts = args
                     .iter()
                     .map(|a| self.expr(a))
@@ -942,6 +1049,18 @@ impl Emitter<'_> {
                             }
                             exact_plan::StdlibDefault::Str(s) => format!("(.str {})", string(s)),
                         });
+                    }
+                    if f.paged() {
+                        return Err(refuse(
+                            "a read of the mounted tree is outside the model",
+                            *span,
+                        ));
+                    }
+                    if f.platform() {
+                        parts.push(format!(
+                            "(.str {})",
+                            string(exact_plan::page::HOST_PLATFORM)
+                        ));
                     }
                     // The format locale, last, as lowering passes it.
                     if f.localized() {
@@ -1172,6 +1291,12 @@ impl Emitter<'_> {
             Stmt::Assign { target, expr, .. } => {
                 format!("(.assign {} {})", string(target), self.expr(expr)?)
             }
+            Stmt::Command { args, .. } if contract_lower::expr::command_then(args).is_some() => {
+                return Err(refuse(
+                    "the result of a command is outside the model",
+                    s.span(),
+                ))
+            }
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`
                 // where a named one is left to its default.
@@ -1184,6 +1309,12 @@ impl Emitter<'_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.command {} [{}])", string(name), parts.join(", "))
+            }
+            Stmt::Send { key: Some(key), .. } => {
+                return Err(refuse("keyed sends are outside the model", key.span()))
+            }
+            Stmt::Send { source, span, .. } if source == exact_plan::SHARE_SEND => {
+                return Err(refuse("the outcome of a share is outside the model", *span))
             }
             Stmt::Send {
                 target,
@@ -1236,116 +1367,6 @@ impl Emitter<'_> {
                     *span,
                 ))
             }
-        })
-    }
-
-    /// An element's attributes: its values, and its handlers as (event,
-    /// action, curried arguments).
-    fn attrs(
-        &self,
-        attrs: &[contract_syntax::Attr],
-    ) -> Result<(Vec<String>, Vec<String>), CompileError> {
-        let mut props = Vec::new();
-        let mut handlers = Vec::new();
-        for a in attrs {
-            match contract_lower::tags::attr_valued(&a.name, &a.value) {
-                Some(contract_lower::tags::AttrTarget::Handler(event)) => {
-                    let (action, args): (&str, &[Expr]) = match &a.value {
-                        Expr::Ident(action, _) => (action, &[]),
-                        Expr::Call(action, args, _) => (action, args),
-                        _ => return Err(refuse("a handler names an action", a.span)),
-                    };
-                    handlers.push(format!(
-                        "({}, {}, {})",
-                        string(event),
-                        string(action),
-                        list(args, |x| self.expr(x))?
-                    ));
-                }
-                _ => props.push(format!("({}, {})", string(&a.name), self.expr(&a.value)?)),
-            }
-        }
-        Ok((props, handlers))
-    }
-
-    fn nodes(&self, nodes: &[Node]) -> Result<String, CompileError> {
-        list(nodes, |n| self.node(n))
-    }
-
-    fn node(&self, n: &Node) -> Result<String, CompileError> {
-        Ok(match n {
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                ..
-            } => {
-                let (props, handlers) = self.attrs(attrs)?;
-                format!(
-                    "(.element {} {} [{}] [{}] {})",
-                    string(tag),
-                    list(positional, |x| self.expr(x))?,
-                    props.join(", "),
-                    handlers.join(", "),
-                    self.nodes(children)?
-                )
-            }
-            Node::When {
-                tag,
-                cond,
-                then,
-                otherwise,
-                ..
-            } => format!(
-                "(.when {tag} {} {} {})",
-                self.expr(cond)?,
-                self.nodes(then)?,
-                self.nodes(otherwise)?
-            ),
-            Node::Each {
-                tag,
-                var,
-                index,
-                list: items,
-                key,
-                body,
-                ..
-            } => format!(
-                "(.each {tag} {} {} {} {} {})",
-                string(var),
-                match index {
-                    Some(i) => format!("(.some {})", string(i)),
-                    None => ".none".into(),
-                },
-                self.expr(items)?,
-                self.expr(key)?,
-                self.nodes(body)?
-            ),
-            Node::Match {
-                tag,
-                subject,
-                some,
-                none,
-                ..
-            } => format!(
-                "(.matchN {tag} {} {} {} {})",
-                self.expr(subject)?,
-                string(&some.0),
-                self.nodes(&some.1)?,
-                self.nodes(none)?
-            ),
-            Node::Use { name, span, .. } => {
-                return Err(refuse(format!("`{name}` was not expanded"), *span))
-            }
-            Node::Children { span } => return Err(refuse("`children` was not expanded", *span)),
-            Node::MatchArms { span, .. }
-            | Node::Let { span, .. }
-            | Node::WithStyle { span, .. }
-            | Node::Empty(span)
-            | Node::Section { span, .. }
-            | Node::Slot { span, .. }
-            | Node::Hole(span) => return Err(refuse("vNext node is not emitted to Lean", *span)),
         })
     }
 }

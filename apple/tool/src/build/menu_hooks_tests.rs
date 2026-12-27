@@ -38,10 +38,10 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
             ..Default::default()
         };
         let mut no_menus = String::new();
-        hooks.select_menus(&mut no_menus, &mut sources, true, false, false, false);
+        hooks.select_menus(&mut no_menus, &mut sources, true, false, false);
         assert!(sources.is_empty() && !no_menus.contains("settleBarSelection"));
         assert!(no_menus.contains("func bindButtonMenu"));
-        hooks.select_menus(&mut plain, &mut sources, false, true, false, false);
+        hooks.select_menus(&mut plain, &mut sources, false, true, false);
         assert!(!plain.contains("BarPop"));
         assert_eq!(
             sources,
@@ -49,7 +49,9 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         );
         let mut routed = String::new();
         sources.clear();
-        hooks.select_menus(&mut routed, &mut sources, true, true, false, true);
+        hooks.images = true;
+        hooks.select_menus(&mut routed, &mut sources, true, true, false);
+        hooks.images = false;
         assert!(routed.contains("host.buttonSymbol"));
         assert!(!plain.contains("host.buttonSymbol"));
         assert!(routed.contains("BarPop.settle(host, accepted)"));
@@ -74,7 +76,7 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
             ("context_menus", |h, _| {
                 let mut reg = String::new();
                 let mut srcs = Vec::new();
-                h.select_menus(&mut reg, &mut srcs, false, true, true, false);
+                h.select_menus(&mut reg, &mut srcs, false, true, true);
             }),
         ];
         for (name, enable) in cases {
@@ -135,6 +137,20 @@ fn filled_button_without_effects_omits_visual_style_and_disabled_styled_selects_
 }
 
 #[test]
+fn a_pressable_box_that_can_be_disabled_selects_its_fade() {
+    for (button, fades) in [
+        (r##"background-color="#06f" disabled=true"##, true),
+        (r##"background-color="#06f""##, false),
+        ("disabled=true", false),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    button {button}:\n      text \"Save\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(swift_hooks::fades_disabled(&plan), fades, "{button}");
+    }
+}
+
+#[test]
 fn invoker_code_is_selected_independently_of_dialogs() {
     for (button, target, selected) in [
         ("", "dialog", false),
@@ -158,7 +174,7 @@ fn invoker_code_is_selected_independently_of_dialogs() {
             ..Default::default()
         };
         archive
-            .emit_links(&plan, false, Some(true), false, &mut Default::default())
+            .emit_links(&plan, false, Some(true), &mut Default::default())
             .unwrap();
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(
@@ -167,4 +183,88 @@ fn invoker_code_is_selected_independently_of_dialogs() {
             "{button}"
         );
     }
+}
+
+#[test]
+fn a_header_default_needs_no_button_face() {
+    let editor = include_str!("../../tests/navigation_forms/back_guards.contract");
+    for enabled in [false, true] {
+        let plain = editor.replace(r#" -exact-return-presses="default""#, "");
+        let plan = contract::compile(if enabled { editor } else { &plain }).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks {
+            button: true,
+            ..Default::default()
+        };
+        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("item.style = .prominent"), enabled);
+        assert!(!links.contains("ButtonFaceOverride.borderedProminent"));
+    }
+}
+
+/// Contract accepts the role in a stack that the app walks itself, so a release links its button.
+#[test]
+fn a_header_button_with_a_role_is_linked_for_any_routes() {
+    let editor = r#"routes nav:
+  home "/"
+component App:
+  action finish:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            text "Editor" role="heading"
+            button press=finish aria-label="Done" -exact-button-role="confirm"
+"#;
+    for (source, linked) in [
+        (editor.to_owned(), true),
+        (
+            editor.replace(r#" -exact-button-role="confirm""#, " width=44 height=44"),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert!(crate::selection::navigation_chrome(&plan) == linked && plan.router.is_some());
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        assert_eq!(hooks.header_default, linked);
+    }
+}
+
+#[test]
+fn a_paragraph_that_owns_its_selection_takes_touches() {
+    for (source, owns) in [
+        ("text user-select=\"text\":\n      text \"Run\"", true),
+        ("text \"Run\" user-select=\"text\"", false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {source}\n")).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        let sources = &mut Vec::new();
+        swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, &plan, false, false, sources);
+        let mut out = String::new();
+        hooks.emit(&mut out);
+        let label = if owns {
+            " && !showsSelection(view)"
+        } else {
+            ""
+        };
+        let expected = format!(
+            "func isNonInteractiveTextView(_ view: UIView) -> Bool {{ view is UILabel{label} }}"
+        );
+        assert!(out.contains(&expected), "{source}");
+    }
+}
+
+#[test]
+fn a_symbol_in_a_paragraph_selects_its_room() {
+    let hints = |parent: &str| {
+        let source = format!(
+            "component App:\n  view:\n    {parent}:\n      text \"Uses \"\n      image \"symbol:star\" width=12 height=10 aria-hidden=true\n"
+        );
+        crate::selection::native_hints(&contract::compile(&source).unwrap())
+    };
+    assert!(hints("text") && !hints("row"));
 }

@@ -1,6 +1,6 @@
 //! Account packages bind one application, login configuration and origin (LLP 1231.000 D24).
 use super::*;
-pub use exact_auth_oauth::AuthConfig;
+pub use exact_auth_oauth::{AuthConfig, Grant};
 use exact_auth_oauth::{
     AuthError, HttpsTokenTransport, LoopbackHttpTransport, TokenResponse, TokenTransport,
 };
@@ -68,7 +68,7 @@ pub struct Account {
 pub fn links(plan: &Plan) -> exact_core_plan::Links {
     exact_core_plan::Links {
         data: exact_core_link::development(plan, exact_core_plan::StyleColumn::Neutral, true).data,
-        ..desktop_links()
+        ..window_links(plan)
     }
 }
 
@@ -122,16 +122,20 @@ impl Account {
         let auth = &self.auth;
         auth.validate()
             .map_err(|_| "Invalid sign-in configuration")?;
-        if auth.callback_uri != format!("{}:/oauth", plan.app_id) {
+        let code = auth.grant == Grant::Code;
+        if code && auth.callback_uri != format!("{}:/oauth", plan.app_id) {
             return Err("Set auth.callback to the app ID followed by :/oauth".into());
         }
         let issuer = &auth.issuer;
         Transport::for_issuer(issuer)?;
-        if auth.authorization_endpoint != format!("{issuer}/oauth/authorize")
-            || auth.token_endpoint != format!("{issuer}/oauth/token")
-            || auth.scopes.is_empty()
+        if auth.token_endpoint != format!("{issuer}/oauth/token") {
+            return Err("Set auth.tokenEndpoint to /oauth/token at the issuer.".into());
+        }
+        if code
+            && (auth.authorization_endpoint != format!("{issuer}/oauth/authorize")
+                || auth.scopes.is_empty())
         {
-            return Err("Set auth endpoints to /oauth/authorize and /oauth/token at the issuer and declare scopes.".into());
+            return Err("Set auth.authorizationEndpoint to /oauth/authorize at the issuer and declare scopes.".into());
         }
         let profile = format!("{issuer}/api/me");
         let bearer = format!("Bearer {{secret:{}}}", auth.access_secret);
@@ -152,7 +156,7 @@ impl Account {
             if !exact_core_plan::has_app_sources(plan) || !plan.modules.is_empty() {
                 return Err("Use declared application calls without native modules for Linux account scripts.".into());
             }
-            script::IbexAppCarrier::verify_plan_exports(plan, module)?;
+            script::verify(plan, module, &[])?;
         }
         for (i, source) in plan.sources.iter().enumerate() {
             let name = plan.str(source.name);

@@ -1,11 +1,17 @@
-use exact_core_link::{emit, emit_appkit, emit_uikit, emit_uikit_development};
+use exact_core_link::{
+    emit, emit_appkit, emit_appkit_development, emit_uikit, emit_uikit_development,
+};
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
 
+#[path = "tests/support/android_cases.rs"]
+mod android_cases;
 #[path = "tests/support/border_cases.rs"]
 mod border_cases;
+#[path = "tests/support/height_cases.rs"]
+mod height_cases;
 #[path = "tests/support/indexed_plans.rs"]
 mod indexed_plans;
 #[path = "tests/support/selection_cases.rs"]
@@ -42,12 +48,17 @@ fn main() {
     for (name, links) in [
         ("themed", mac(&themed)),
         ("mac", mac(&form)),
+        (
+            "mac-development",
+            emit_appkit_development(&form, true, false, false, false),
+        ),
         ("ios", emit_uikit(&form, false, false, false, false)),
     ] {
         fs::write(output.join(format!("apple-form-{name}.rs")), links.unwrap()).unwrap();
     }
 
     indexed_plans::write(&output);
+    any_expression(&output);
 
     let engine = "../core-engine/tests/fixtures";
     let link = "../core-link/tests/fixtures";
@@ -62,6 +73,7 @@ fn main() {
         ("live-font", "fixtures", "live-font"),
         ("grouped-button", "fixtures", "grouped-button"),
         ("list", "fixtures", "list-product"),
+        ("optional-footer", "fixtures", "optional-footer"),
         ("display-fill", plan, "display-length-fill"),
         ("display-nested", plan, "display-length-nested"),
         ("route", "fixtures", "route-product"),
@@ -89,30 +101,141 @@ fn main() {
     for (name, plan) in fixtures.chain(selection_cases::length_aliases(&output)) {
         let native = matches!(
             name,
-            "line-clamp" | "grouped-button" | "direct" | "alias" | "override"
+            "line-clamp" | "grouped-button" | "optional-footer" | "direct" | "alias" | "override"
         );
+        if name == "optional-footer" {
+            let mac = emit_appkit(&plan, false, false, true, false).unwrap();
+            fs::write(output.join("optional-footer.mac.rs"), mac).unwrap();
+            let android = exact_core_link::emit_android(&plan).unwrap();
+            fs::write(output.join("optional-footer.android.rs"), android).unwrap();
+        }
+        if name == "grouped-button" {
+            let mac = emit_appkit(&plan, false, false, true, false).unwrap();
+            fs::write(output.join("grouped-button.mac.rs"), mac).unwrap();
+            let mac = emit_appkit_development(&plan, false, false, true, false).unwrap();
+            fs::write(output.join("grouped-button.mac-development.rs"), mac).unwrap();
+        }
         write(name, "links", plan, native);
     }
-    let tokens = Path::new("fixtures/number-tokens");
-    println!("cargo:rerun-if-changed={}", tokens.display());
-    let tokens = contract::compile_path(&tokens.join("app.contract")).unwrap();
-    let android = exact_core_link::emit_android(&tokens).unwrap();
-    fs::write(output.join("number-tokens.android.rs"), android).unwrap();
-    write("number-tokens", "links", tokens, true);
+    for name in ["number-tokens", "modes"] {
+        let app = Path::new("fixtures").join(name);
+        println!("cargo:rerun-if-changed={}", app.display());
+        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let android = exact_core_link::emit_android(&plan).unwrap();
+        fs::write(output.join(format!("{name}.android.rs")), android).unwrap();
+        write(name, "links", plan, true);
+    }
+    println!("cargo:rerun-if-changed=fixtures/dials");
+    let dials = contract::compile_path("fixtures/dials/app.contract".as_ref()).unwrap();
+    write("dials", "links", dials, false);
+    for (name, plan) in android_cases::products() {
+        let links = exact_core_link::emit_android(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
+        fs::write(output.join(format!("{name}.links.rs")), links).unwrap();
+    }
     for (name, plan) in border_cases::products() {
         let links = exact_core_link::emit_android(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
         fs::write(output.join(format!("{name}.links.rs")), links).unwrap();
     }
     for (cases, native) in [
         (selection_cases::CASES, false),
+        (height_cases::HEIGHTS, false),
         (selection_cases::UIKIT, true),
     ] {
         for &(name, source, fragment, replacement) in cases {
             let without = source.replace(fragment, replacement);
             for (variant, source) in [("with", source), ("without", without.as_str())] {
                 let plan = selection_cases::compile(&output, name, variant, source);
+                if name == "mounted-leading" && variant == "with" {
+                    write(name, "uikit", plan.clone(), true);
+                }
                 write(name, variant, plan, native);
             }
+        }
+    }
+}
+
+/// Releases that link any expression, beside those of the same apps that do not, and updates
+/// with expressions that the apps lack.
+fn any_expression(output: &Path) {
+    use exact_core_link::{emit_apple_with_sites, Reach};
+    let path = "fixtures/any-expression.contract";
+    println!("cargo:rerun-if-changed={path}");
+    let update = contract::compile(&fs::read_to_string(path).unwrap()).unwrap();
+    fs::write(output.join("any-expression.plan"), update.encode()).unwrap();
+    let text = "component App:\n  state count = 1\n  view:\n    text (count > 0 && count < 3 ? \"Today\" : \"Away\")\n";
+    let text = contract::compile(text).unwrap();
+    fs::write(output.join("any-text.plan"), text.encode()).unwrap();
+    // Updates with kinds that the app lacks, beside one that brings none.
+    let views = [
+        ("none", "text \"New\" testId=\"new\""),
+        ("field", "input aria-label=\"Name\""),
+        ("date", "input type=\"date\" aria-label=\"Day\""),
+        (
+            "switch",
+            "input type=\"checkbox\" role=\"switch\" aria-label=\"On\"",
+        ),
+        ("run", "text:\n        text \"a\"\n        text \"b\""),
+        (
+            "padding",
+            "text:\n        text \"a\"\n        text \"b\" padding-left=4",
+        ),
+        (
+            "border",
+            "text:\n        text \"a\"\n        text \"b\" border-left-width=1",
+        ),
+    ];
+    let lone = "component App:\n  view:\n    text \"Hello\"\n";
+    let app = r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      button "More" aria-label="More" press=more
+      text (count == 1 ? "Today" : "Away")
+"#;
+    let every: String = views.map(|(_, view)| format!("      {view}\n")).concat();
+    for (name, view) in views {
+        let update = contract::compile(&format!("{app}      {view}\n")).unwrap();
+        fs::write(
+            output.join(format!("any-{name}.kind.plan")),
+            update.encode(),
+        )
+        .unwrap();
+    }
+    let every = format!("{app}{every}");
+    fs::write(
+        output.join("any-every.kind.plan"),
+        contract::compile(&every).unwrap().encode(),
+    )
+    .unwrap();
+    // A release that shares the census keys of controls and paragraphs with looks that it lacks.
+    let plain = format!(
+        r#"{app}      header:
+        text "Title" letter-spacing=1 white-space="pre-wrap"
+      input type="text" aria-label="Name"
+      input type="checkbox" role="checkbox" aria-label="On"
+      input type="range" min=0 max=10 step=1 aria-label="Level"
+      text "-" aria-hidden=true
+      box width=4 height=4 background-color="green" border-width=1
+      text:
+        text "a"
+        text "b" padding-left=4
+"#
+    );
+    for (kind, source) in [
+        ("expression", app),
+        ("text", lone),
+        ("every", &every),
+        ("plain", &plain),
+    ] {
+        let app = contract::compile(source).unwrap();
+        for (name, reach) in [("own", Reach::Plan), ("any", Reach::Expressions)] {
+            let mut gaps = Default::default();
+            let host = exact_core_plan::AdmissionHost::UIKit;
+            let (links, _) =
+                emit_apple_with_sites(&app, false, false, host, None, reach, &mut gaps).unwrap();
+            fs::write(output.join(format!("any-{kind}.{name}.rs")), links).unwrap();
         }
     }
 }

@@ -23,7 +23,7 @@ pub(crate) struct Ground {
 
 /// A short page can fill the canvas. A panel with gutters or holes cannot, nor can one that moves
 /// or fades. `None` is for a style that changes none of this, whatever its value.
-fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
+pub(crate) fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
     let value = style.get(id);
     // `1em` is zero while the font is.
     let absolute = style.relative.get(id).is_none_or(|(_, n)| n == 0.);
@@ -48,6 +48,8 @@ fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
         | MarginRight
         | MarginBottom
         | MarginLeft
+        | MarginInlineStart
+        | MarginInlineEnd
         | BorderRadiusTopLeft
         | BorderRadiusTopRight
         | BorderRadiusBottomRight
@@ -156,7 +158,11 @@ pub(crate) fn of(
     let popover = crate::plan::first_prop(plan, &node, PropId::Popover).is_some();
     // A server-driven document holds the root's paint in a class, which the script can't read.
     let page = census.embed.is_none() && census.fragment.is_none() && !census.sdui_document;
-    let page = page && !popover && wide(plan, &node);
+    let media = census
+        .pointer
+        .marker(site.0)
+        .is_some_and(|(_, paint)| paint.blocks_ground);
+    let page = page && !popover && !media && wide(plan, &node);
     let fades = declared(Transition).is_some();
     let (Some(background), Some(initial)) = (
         declared(BackgroundColor).filter(|_| page),
@@ -172,12 +178,7 @@ pub(crate) fn of(
         let id = StyleId::from_bit(b.id.into()).expect("validated style");
         let mut passes =
             |style: Option<&StyleProps>| style.is_none_or(|style| covers(id, style) != Some(false));
-        // The page follows no look or media query that paints the root. The binding of a media
-        // query has only its value for a mouse left.
-        let media = census.pointer.style(site.0, id);
-        let paints = matches!(id, BackgroundColor | ColorScheme) && (look || media);
-        !paints
-            && !(media && covers(id, style).is_some())
+        !(look && matches!(id, BackgroundColor | ColorScheme))
             && (look || passes(Some(style)))
             && (!(look || modes || state(b)) || always(plan, b, &tuples, &mut passes))
     };
@@ -212,9 +213,11 @@ pub(crate) fn of(
     // even when a single button changes the mode without a live template.
     let window = crate::plan::style_literal(plan, background.expr)
         .filter(|_| !state(&background) && !pinned && !edited);
+    // The colour at the default does not tell that a token follows a dial.
+    let dials = crate::dial::enabled(plan);
     let mut follow = String::new();
     let paint = match window {
-        _ if !changes && !edited => styles::declaration(style, BackgroundColor, plan)?,
+        _ if !changes && !edited && !dials => styles::declaration(style, BackgroundColor, plan)?,
         Some(value) => {
             mode::leaf(plan, &background, &value, &tuples, census)?
                 .0
@@ -271,10 +274,15 @@ pub(crate) fn of(
     }
     let css = format!("body{{{scheme}{fill}{}}}", paint.trim_end_matches(';'));
     let mode = pick(pinned, ",'data-exact-mode'");
+    // A pin's variable is read as text, which holds the dial's value already.
+    let dial = pick(
+        pinned && dials,
+        "new MutationObserver(f).observe(document.documentElement,{attributeFilter:['style']});",
+    );
     // Only scripts stand beside the root, which stays for the life of the page. This one leaves,
     // so that the activation finds what it expects there.
     let script = optional(!follow.is_empty(), || {
-        let body = crate::sanitize::escape_inline_script(&format!("{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});document.currentScript.remove();}}"));
+        let body = crate::sanitize::escape_inline_script(&format!("{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});{dial}document.currentScript.remove();}}"));
         format!("<script>{body}</script>")
     });
     Ok(Ground { css, script })

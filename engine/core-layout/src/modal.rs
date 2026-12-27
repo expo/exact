@@ -25,7 +25,12 @@ impl CoreLayoutDriver {
     }
 
     /// Dialogs fit the block axis. Popovers fit both axes.
-    pub(crate) fn fit_top_layer(out: &mut BoxStyle, kind: LayoutKind, space: Constraints) {
+    pub(crate) fn fit_top_layer(
+        &self,
+        out: &mut BoxStyle,
+        kind: LayoutKind,
+        space: Constraints,
+    ) -> Result<(), CoreFault> {
         let positioned = out.position == Position::Absolute;
         let dialog = kind == LayoutKind::Dialog;
         if !dialog {
@@ -45,14 +50,10 @@ impl CoreLayoutDriver {
             out.inset[1] = LengthValue::Px(0.);
             out.inset[3] = LengthValue::Px(0.);
         }
-        let resolve = |value, basis, fallback| match value {
-            LengthValue::Px(n) => n,
-            LengthValue::AuthoredPercent(p) => p.fraction() as f32 * basis,
-            LengthValue::Percent(p) => p * basis,
-            _ => fallback,
-        };
-        let width = space.width as f32 / 64.;
-        for (axis, basis) in [width, space.height as f32 / 64.].into_iter().enumerate() {
+        let calc = self.job.tree().calc_table();
+        let width = LayoutUnit::from_raw(space.width);
+        let height = LayoutUnit::from_raw(space.height);
+        for (axis, basis) in [width, height].into_iter().enumerate() {
             if axis == 0 && dialog {
                 continue;
             }
@@ -71,20 +72,33 @@ impl CoreLayoutDriver {
                     out.margin[side] = LengthValue::Px(0.);
                 }
             }
-            if matches!(out.size[axis], LengthValue::Auto) {
-                let edges = if dialog && out.box_sizing == BoxSizing::ContentBox {
-                    resolve(out.padding[0], width, 0.)
-                        + resolve(out.padding[2], width, 0.)
-                        + out.border.top.to_f64() as f32
-                        + out.border.bottom.to_f64() as f32
+            if out.size[axis] == LengthValue::Auto {
+                let edges = if out.box_sizing == BoxSizing::ContentBox {
+                    pad_and_edges(&out.padding, out.border, Some(width), calc)
+                        .map_err(|_| CoreFault::OutOfBounds)?
+                        .1[axis]
                 } else {
-                    0.
+                    LayoutUnit::ZERO
                 };
-                let limit = (basis - edges).max(0.);
-                let own = resolve(out.max_size[axis], basis, limit);
-                out.max_size[axis] = LengthValue::Px(own.min(limit));
+                let limit = (basis - edges).max(LayoutUnit::ZERO);
+                let own = if out.max_size[axis].is_intrinsic_keyword() {
+                    // An automatic width is already at most its max-content width, and an
+                    // automatic height is its content's. Only min-content is a smaller limit.
+                    if axis == 0 && out.max_size[0] == LengthValue::Keyword(SizeKeyword::MinContent)
+                    {
+                        out.size[0] = out.max_size[0];
+                    }
+                    limit
+                } else {
+                    resolve_length(out.max_size[axis], Some(basis), calc)
+                        .map_err(|_| CoreFault::OutOfBounds)?
+                        .unwrap_or(limit)
+                };
+                out.max_size[axis] =
+                    LengthValue::Px(own.clamp(LayoutUnit::ZERO, limit).to_f64() as f32);
             }
         }
+        Ok(())
     }
 
     pub(crate) fn styled_for(
@@ -109,6 +123,7 @@ impl CoreLayoutDriver {
             self.undo.push(DriverUndo::Covered(id, !covered));
         }
         self.restyle_slot(id)?;
+        system_spacing! { self.mark_spacing(id); }
         Ok(())
     }
 
@@ -188,6 +203,7 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.root = NodeMeta::root(Some(space), Some(viewport));
             if !self.roots.contains(&id) {
+                self.top_layer.push(id);
                 self.roots.push(id);
                 if self.txn_active {
                     self.undo.push(DriverUndo::RootAdded(id));
@@ -230,8 +246,9 @@ impl CoreLayoutDriver {
             }
             let mut cur = find(Some(parent));
             while let Some((p, pm)) = cur {
-                // A hidden box has no place to subtract.
-                if !pm.participates {
+                // A hidden box has no place to subtract. Nested top-layer boxes
+                // share the document viewport, even when a sheet reports its own insets.
+                if !pm.participates || pm.kind.is_top_layer() {
                     return meta.placed_offset;
                 }
                 let step = self.dom_offset(p, pm);
@@ -250,24 +267,24 @@ impl CoreLayoutDriver {
         let mut cur = find(Some(parent));
         while let Some((p, pm)) = cur.filter(|(_, pm)| pm.key != placed_parent) {
             let (next_parent, mut step) = self.placement_past_tables(pm);
+            let mut above = next_parent.and_then(|key| self.key_to_slot.find(&key).copied());
             if pm.parent.is_none() || pm.viewport().is_some() {
                 step = self.dom_offset(p, pm);
+                above = None;
             }
             at.x = at.x - step.x;
             at.y = at.y - step.y;
             if next_parent == placed_parent {
                 break;
             }
-            cur = find(self.table_placing(p).or(pm.parent));
+            cur = find(above.or(pm.parent));
         }
         at
     }
 
     pub(crate) fn scene_slot(&self, key: SceneKey) -> Option<SlotId> {
-        if key.1 != 0 || key.0.is_anonymous_text() {
-            return None;
-        }
-        self.key_to_slot.find(&key.0).copied()
+        let named = key.1 == 0 && !key.0.is_anonymous_text();
+        named.then(|| self.key_to_slot.find(&key.0).copied())?
     }
 
     pub(crate) fn apply_geometry_op(

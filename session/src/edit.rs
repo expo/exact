@@ -101,6 +101,7 @@ pub(crate) struct SelectedSite {
 
 pub(crate) fn selected_site(
     app: &Path,
+    platform: Option<&str>,
     selected: exact_session_host::selection::Selected,
     file: String,
     site: &exact_engine_api::Site,
@@ -111,7 +112,7 @@ pub(crate) fn selected_site(
         return Err(no_selection("The selected declaration changed"));
     }
     let refused = |error| Refusal::Compile(error).diagnostic();
-    let sources = Sources::read(app).map_err(refused)?;
+    let sources = Sources::read(app, platform).map_err(refused)?;
     sources
         .verify(&selected.source_revision, &place.file)
         .map_err(refused)?;
@@ -203,6 +204,8 @@ pub(crate) struct StyleTarget<'a> {
     pub revision: Option<&'a str>,
     pub component: Option<(usize, exact_plan::ComponentUsesId)>,
     pub call: Option<&'a SourceIdentity>,
+    /// The target whose files the edited page is built from.
+    pub platform: Option<&'a str>,
 }
 
 impl<'a> StyleTarget<'a> {
@@ -218,6 +221,7 @@ impl<'a> StyleTarget<'a> {
             revision: selected.map(|site| site.revision.as_str()),
             component: selected.and_then(|site| site.component),
             call: selected.and_then(|site| site.call.as_ref()),
+            platform: None,
         }
     }
 }
@@ -772,10 +776,14 @@ pub(crate) fn check_target<'a>(
     value: impl Into<StyleChange<&'a str>>,
     host: Option<&str>,
 ) -> Result<Edit, Refusal> {
+    let platform = target.platform;
     let edit = locate_in_with(app, target, property, value, &[], None, host)?;
-    edit.entry_only()?;
+    // The portable preview replays edits to the entry alone.
+    if platform.is_none() {
+        edit.entry_only()?;
+    }
     compile(&edit, "compile edit preflight", |entry, texts| {
-        let mut session = contract::CompileSession::new();
+        let mut session = contract::CompileSession::for_target(platform);
         session.set_contract_overlays(texts);
         session.compile_path(entry)
     })
@@ -811,6 +819,7 @@ pub fn locate_record(
     place: Option<&Place>,
     overlays: &[(PathBuf, String)],
     design: Option<(&Path, &str)>,
+    platform: Option<&str>,
     host: Option<&str>,
 ) -> Result<Edit, Refusal> {
     let exact_session_host::Record::SetStyle {
@@ -823,6 +832,7 @@ pub fn locate_record(
     };
     let target = StyleTarget {
         place,
+        platform,
         ..StyleTarget::from(test_id.as_str())
     };
     locate_in_with(app, target, property, value, overlays, design, host)
@@ -844,6 +854,7 @@ fn locate_in_with<'a>(
         revision,
         component,
         call,
+        platform,
     } = selection;
     let value = value.into();
     let app = app
@@ -860,7 +871,7 @@ fn locate_in_with<'a>(
         })
         .collect::<Vec<_>>();
     let compile_error = |error| compile_refusal(error, &app, host);
-    let graph = Sources::read_contracts(&app, &overlays, |error| {
+    let graph = Sources::read_contracts(&app, &overlays, platform, |error| {
         compile_error(error).message().to_owned()
     })
     .map_err(Refusal::Compile)?;
@@ -894,7 +905,7 @@ fn locate_in_with<'a>(
             .expect("an authored source has a public name")
     };
     let compile_before = || {
-        let mut session = contract::CompileSession::new();
+        let mut session = contract::CompileSession::for_target(platform);
         for (path, (text, _)) in &files {
             session.set_contract_overlay(path.clone(), *text);
         }
@@ -1126,7 +1137,7 @@ impl Edit {
         ))
     }
 
-    pub(crate) fn place(&self) -> crate::api::EditPlace {
+    pub fn place(&self) -> crate::api::EditPlace {
         let file = self.relative(&self.path).expect("an edit stays in the app");
         crate::api::EditPlace {
             file: file.to_string_lossy().into_owned(),

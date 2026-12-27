@@ -39,8 +39,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Inspect a plan once for all windows opened from the result.
     pub fn admit(plan: impl IntoPlan, mut links: Links) -> Result<Admitted<DATA, SELECT>, String> {
@@ -64,6 +62,10 @@ where
     ) -> Result<Self, String> {
         let inputs = inputs(size, platform);
         let mut engine = CoreEngine::with_admission(|| Self::admit(plan, links), session, inputs)?;
+        #[cfg(all(target_os = "linux", feature = "desktop"))]
+        if engine.plan().locale.is_some() {
+            crate::desktop::language::tell(&mut engine);
+        }
         configure(&mut engine);
         Self::opened(engine, url, (calls, http), size)
     }
@@ -91,12 +93,18 @@ where
         (calls, http): (C, H),
         size: (u32, u32),
     ) -> Self {
+        let clicks = engine.plan().reads_mouse_record().then(Box::default);
         Self {
+            #[cfg(feature = "status-item")]
+            placed: status::uses(engine.plan()).then(Default::default),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
+            windowed: false,
             #[cfg(feature = "contrast")]
             contrast: None,
+            #[cfg(feature = "clear-ground")]
+            clear: false,
             #[cfg(feature = "toggles")]
             opened: None,
             #[cfg(feature = "place")]
@@ -109,6 +117,8 @@ where
             http,
             #[cfg(feature = "loopback")]
             loopback: None,
+            #[cfg(feature = "event-streams")]
+            streams: None,
             #[cfg(feature = "copy-output")]
             copy: None,
             #[cfg(feature = "web-links")]
@@ -146,6 +156,8 @@ where
             across: HashMap::new(),
             #[cfg(feature = "pointing")]
             pointing: Default::default(),
+            #[cfg(feature = "pointer-events")]
+            mouse: Default::default(),
             #[cfg(feature = "follow-end")]
             follow: Default::default(),
             typed: HashMap::new(),
@@ -157,9 +169,17 @@ where
             native_aim: None,
             #[cfg(feature = "range-text")]
             replacement: None,
+            #[cfg(any(feature = "pages", feature = "reader"))]
+            asks: Vec::new(),
+            #[cfg(feature = "pages")]
+            entry: Default::default(),
             editor: None,
             blur: None,
             closed: false,
+            #[cfg(feature = "kept-window")]
+            asked_window: None,
+            #[cfg(feature = "full-screen")]
+            asked_screen: None,
             stale: true,
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),
@@ -177,6 +197,7 @@ where
             slop: TOUCH_SLOP,
             pressed: None,
             click_canceled: false,
+            clicks,
             #[cfg(feature = "slider")]
             slider: None,
             #[cfg(feature = "places")]

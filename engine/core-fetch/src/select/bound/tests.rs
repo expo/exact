@@ -45,10 +45,13 @@ fn a_page_refuses_the_first_excess_item_before_reserving_or_expanding_it() {
     let too_many = decode(body, 5).unwrap_err();
     assert_eq!(
         too_many.message(),
-        Some("read: list exceeds the declared maximum 1")
+        Some("read: the answer does not fit its type: list exceeds the declared maximum 1")
     );
     let wrong = decode(br#"{"data":{"rows":[false,{}]}}"#, 5).unwrap_err();
-    assert_eq!(wrong.message(), Some("read: the reply does not match Page"));
+    assert_eq!(
+        wrong.message(),
+        Some("read: the answer does not fit its type: the reply does not match Page")
+    );
     assert_eq!(
         crate::page::<false>(&p, row, ty, body, (5, 0))
             .unwrap_err()
@@ -78,7 +81,7 @@ fn a_refused_page_reports_the_envelope_without_projecting_its_data_again() {
     );
     assert_eq!(
         decode(b"{}").message(),
-        Some("read: the reply has nothing at `/data`")
+        Some("read: the answer does not fit its type: the reply has nothing at `/data`")
     );
     assert!(decode(b"{")
         .message()
@@ -707,6 +710,20 @@ fn field_defaults_match_explicit_values_in_both_collection_readers() {
     let null = r#"[{"pin":null}]"#;
     assert_eq!(both(&p, null), (None, None));
     assert!(matches!(mapped(null), Some(Err(e)) if e.actual == "null"));
+}
+
+#[test]
+fn field_defaults_fill_none_and_an_empty_list() {
+    let p = source(
+        "type Row = { note: string? = none, tags: string[] = [] }",
+        "Row[]",
+        "",
+    );
+    let row = Value::record(vec![Value::NONE, Value::list(Vec::new())]);
+    for body in ["[{}]", r#"[{"note":null,"tags":[]}]"#] {
+        let expected = Some(Value::list(vec![row.clone()]));
+        assert_eq!(both(&p, body), (expected.clone(), expected), "{body}");
+    }
 }
 
 #[test]

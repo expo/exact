@@ -57,6 +57,7 @@ struct ExactSceneNode {
   var generation: UInt32 = 1
 }
 
+@MainActor func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
@@ -71,8 +72,11 @@ func exact_snapshot_side_text(
   return nil
 }
 
+func exact_session_run(_ session: UnsafeMutableRawPointer) -> Bool { true }
+
 final class Snapshot {
   var raw: UnsafeMutableRawPointer? = nil
+  let header = (revision: UInt64(1), generation: UInt32(1))
   var entries: [ExactSceneEntry] = []
   var chromes: [UInt32: ExactSceneChrome] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
@@ -93,6 +97,7 @@ final class ModalState {
 }
 
 final class SessionView: UIView {
+  var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
   var controllers: [UInt64: UIViewController] = [:]
@@ -114,6 +119,10 @@ final class SessionView: UIView {
   func nativeInput(
     _ target: NativeTarget, _ kind: SceneNativeEvent, value: String, reportError: Bool = true
   ) -> Bool { true }
+  func postNativeInput(
+    _ target: NativeTarget, _ kind: SceneNativeEvent, value: String, reportError: Bool
+  ) -> Bool { true }
+  func take() {}
   func reportNativeIntrinsicSize(_ id: UInt32, _ size: CGSize) {}
   func scheduleDeferredNativeMount(_ id: UInt32, _ container: SceneNativeViewContainer) {}
   func refuse(_ message: String) {

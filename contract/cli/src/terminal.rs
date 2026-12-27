@@ -58,6 +58,33 @@ pub fn admission(row: StyleId) -> Option<Admission> {
     column().get(row.name()).copied()
 }
 
+/// Whether one of the literals has this word.
+fn says(value: &Expr, word: &str) -> bool {
+    let has =
+        |e: &Expr| matches!(e, Expr::Str(text, _) if text.to_ascii_lowercase().contains(word));
+    value.walk().any(has)
+}
+
+/// What to write for a target that cuts a line only at its end.
+pub(crate) fn no_middle_ellipsis(target: &str) -> String {
+    format!("`{target}` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow=\"ellipsis\"`.")
+}
+
+/// What to write for a target that does not know the box around a corner.
+pub(crate) fn no_concentric_corner(target: &str) -> String {
+    format!("`{target}` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.")
+}
+
+/// What to write for a target whose host does not report the display's corners yet.
+pub(crate) fn no_display_corner(target: &str) -> String {
+    format!("`{target}` does not report the corner radius of the display yet, so it has no `env(-exact-display-corner-radius)`. Write a length of your own there, such as `border-radius=44`, or `border-radius=\"-exact-concentric\"` for a box in a card with round corners.")
+}
+
+/// What to write for a target that cannot put room between lines.
+pub(crate) fn no_line_gap(target: &str) -> String {
+    format!("`{target}` cannot put room between lines that keep their height. Write a height for every line, such as `line-height=1.5`.")
+}
+
 /// Tags with no terminal form, and why.
 fn refused_tag(tag: &str) -> Option<&'static str> {
     Some(match tag {
@@ -170,10 +197,14 @@ impl Scope<'_> {
             for row in rows.iter() {
                 match admission(*row) {
                     None => {
+                        let instead = match row {
+                            StyleId::Fit => ". A cell has one size: cut a long line off with `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`",
+                            _ => "",
+                        };
                         errors.push(refusal(
                             "terminal-refused",
                             format!(
-                                "`{}` on `{tag}`: a terminal entry cannot draw `{}` (LLP 1101 §4)",
+                                "`{}` on `{tag}`: a terminal entry cannot draw `{}`{instead}",
                                 a.name,
                                 row.name().replace('_', "-")
                             ),
@@ -188,13 +219,22 @@ impl Scope<'_> {
                             errors.push(refusal(
                             "terminal-length",
                             format!(
-                                "`{}={first}` on `{tag}`: a terminal length is in cells — `Nch` (columns), `Nlh` (rows), a percentage, `auto` or 0; a number is pixels (LLP 1101 D3)",
+                                "`{}={first}` on `{tag}`: a terminal length is in cells — `Nch` (columns), `Nlh` (rows), a percentage, `auto` or 0; a number is pixels",
                                 a.name
                             ),
                             a.span,
                         ));
                             break;
                         }
+                    }
+                    Some(_) if says(&a.value, "-exact-middle") => {
+                        let message = no_middle_ellipsis("terminal");
+                        errors.push(refusal("terminal-refused", message, a.span));
+                    }
+                    Some(_) if says(&a.value, "-exact-concentric") => {
+                        let message = no_concentric_corner("terminal");
+                        errors.push(refusal("terminal-refused", message, a.span));
+                        break;
                     }
                     Some(Admission::Admit | Admission::Quantize) => {}
                 }
@@ -301,6 +341,13 @@ mod tests {
                 "terminal-tag"
             ]
         );
+    }
+
+    /// A windowed row's margin is a length before layout. A terminal's line is one row.
+    #[test]
+    fn a_windowed_row_takes_a_margin_in_lines() {
+        let list = "component A\n  view\n    list virtualized=true height=\"10lh\" width=\"20ch\"\n      for x in range(40) key=x\n        column height=\"1lh\" margin-bottom=\"calc(1lh)\"\n          text `${x}`\n";
+        crate::compile_terminal(list).unwrap_or_else(|e| panic!("{e}"));
     }
 
     #[test]

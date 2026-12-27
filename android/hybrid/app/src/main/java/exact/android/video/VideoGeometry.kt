@@ -1,10 +1,17 @@
 package exact.android
 
+import android.graphics.Canvas
+import android.graphics.Outline
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewOutlineProvider
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal class VideoProjection(
@@ -22,6 +29,7 @@ internal class VideoProjection(
     val localClipBottomDp: Float,
     val alpha: Float,
     val scale: Float,
+    val scaleY: Float,
     val rotationDeg: Float,
 )
 
@@ -124,7 +132,6 @@ internal fun projectMediaGeometry(
     }
 
     val m = VideoAffine2D()
-    var effRotate = 0f
     var clipLeft = Float.NEGATIVE_INFINITY
     var clipTop = Float.NEGATIVE_INFINITY
     var clipRight = Float.POSITIVE_INFINITY
@@ -143,10 +150,9 @@ internal fun projectMediaGeometry(
         if (pgt != null && pgt.hasNonIdentity()) {
             if (pgt.rotateDeg != 0f) {
                 m.preRotate(pgt.rotateDeg, p.shownWidth * 0.5f, pH * 0.5f)
-                effRotate += pgt.rotateDeg
             }
-            if (pgt.scale != 1f) {
-                m.preScale(pgt.scale, pgt.scale, p.shownWidth * 0.5f, pH * 0.5f)
+            if (pgt.scaled) {
+                m.preScale(pgt.scale, pgt.scaleY, p.shownWidth * 0.5f, pH * 0.5f)
             }
         }
         if (col != null && col.colW > 0f) {
@@ -159,7 +165,7 @@ internal fun projectMediaGeometry(
             m.mapRectBounds(0f, 0f, p.shownWidth, pH, bounds)
             m.preTranslate(-p.scrollX, -scene.shownScrollY(p))
         } else if (p.clipEnabled) {
-            m.mapRectBounds(p.clipX, p.clipY, p.clipX + p.clipW, p.clipY + p.clipH, bounds)
+            m.mapRectBounds(p.clipX, p.clipY, p.clipX + p.shownClipW, p.clipY + p.shownClipH, bounds)
         } else {
             continue
         }
@@ -180,8 +186,8 @@ internal fun projectMediaGeometry(
         val scroll = node.isScrollable
         val x = if (scroll) node.scrollX else node.clipX
         val y = if (scroll) scene.shownScrollY(node) else node.clipY
-        val w = if (scroll) node.shownWidth else node.clipW
-        val h = if (scroll) effH else node.clipH
+        val w = if (scroll) node.shownWidth else node.shownClipW
+        val h = if (scroll) effH else node.shownClipH
         if (scroll) m.preTranslate(-x, -y)
         localClipL = max(0f, x)
         localClipT = max(0f, y)
@@ -200,6 +206,9 @@ internal fun projectMediaGeometry(
     // Use the view's center pivot only for scale and rotation. Adding and subtracting
     // half a fractional size can shift a translated edge by a pixel.
     val effScale = hypot(m.a.toDouble(), m.b.toDouble()).toFloat().coerceAtLeast(0.0001f)
+    // A mirrored box has a negative determinant.
+    val effScaleY = (m.a * m.d - m.b * m.c) / effScale
+    val effRotate = Math.toDegrees(atan2(m.b.toDouble(), m.a.toDouble())).toFloat()
     val translated = m.a == 1f && m.b == 0f && m.c == 0f && m.d == 1f
     val halfW = node.shownWidth * 0.5f
     val halfH = effH * 0.5f
@@ -238,6 +247,220 @@ internal fun projectMediaGeometry(
         localClipBottomDp = localClipB,
         alpha = effAlpha.coerceIn(0f, 1f),
         scale = effScale,
+        scaleY = effScaleY,
         rotationDeg = effRotate,
     )
+}
+
+// Clear the enclosing canvas before a translucent ancestor opens its own layer.
+// Clearing only that layer would leave an opaque background over the media.
+internal fun punchMediaDescendants(
+    canvas: Canvas,
+    scene: SceneState,
+    container: SceneNode,
+    wPx: Float,
+    hPx: Float,
+    density: Float,
+    viewHeightPx: Float,
+    hiddenReorderRowId: Int,
+    transformFor: (Int) -> GestureController.TransformState?,
+    ancestorCheck: (Int) -> Boolean,
+    punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
+    depth: Int = 0,
+) {
+    if (depth >= MAX_SCENE_DEPTH || container.children.isEmpty()) return
+    val scSave = canvas.save()
+    if (container.isScrollable) {
+        canvas.clipRect(0f, 0f, wPx, hPx)
+        canvas.translate(
+            -(container.scrollX * density).roundToInt().toFloat(),
+            -(scene.shownScrollY(container) * density).roundToInt().toFloat(),
+        )
+    } else if (container.clipEnabled) {
+        canvas.clipRect(
+            container.clipX * density,
+            container.clipY * density,
+            (container.clipX + container.shownClipW) * density,
+            (container.clipY + container.shownClipH) * density,
+        )
+    }
+    for (cid in container.children) {
+        val child = scene.nodes[cid] ?: continue
+        if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || child.id == hiddenReorderRowId) continue
+        val surface = child.kind == KIND_VIDEO || (WEB_FRAMES && child.kind == KIND_FRAME)
+        val isAncestor = ancestorCheck(child.id)
+        if (!surface && !isAncestor) continue
+        val cgt = transformFor(child.id)
+        if (cgt != null && cgt.opacity <= 0f) continue
+        val colEntry = scene.columnOf(child.id)
+        val cxPx = (child.shownX + scene.transforms.dx(child) + (colEntry?.colX ?: 0f)) * density
+        val cyPx = (child.shownY + scene.transforms.dy(child)) * density
+        val cwPx = child.shownWidth * density
+        val cEffH = cgt.heightOr(child.shownHeight)
+        val chPx = cEffH * density
+        val cSave = canvas.save()
+        if (cgt != null && cgt.hasNonIdentity()) {
+            canvas.translate(cxPx + cgt.tx * density, cyPx + cgt.ty * density)
+            if (cgt.rotateDeg != 0f) canvas.rotate(cgt.rotateDeg, cwPx * 0.5f, chPx * 0.5f)
+            if (cgt.scaled) canvas.scale(cgt.scale, cgt.scaleY, cwPx * 0.5f, chPx * 0.5f)
+        } else {
+            canvas.translate(cxPx, cyPx)
+        }
+        if (colEntry != null && colEntry.colW > 0f) {
+            canvas.clipRect(0f, 0f, colEntry.colW * density, chPx.coerceAtLeast(viewHeightPx))
+        }
+        if (surface) punchLeaf(canvas, child, cwPx, chPx)
+        if (isAncestor) {
+            punchMediaDescendants(
+                canvas,
+                scene,
+                child,
+                cwPx,
+                chPx,
+                density,
+                viewHeightPx,
+                hiddenReorderRowId,
+                transformFor,
+                ancestorCheck,
+                punchLeaf,
+                depth + 1,
+            )
+        }
+        canvas.restoreToCount(cSave)
+    }
+    canvas.restoreToCount(scSave)
+}
+
+/** Collect the videos in paint order. Return the number of nodes visited so tests can check subtree pruning. */
+internal fun collectVideoPaintOrder(
+    scene: SceneState,
+    videoIds: Set<Int>,
+    ancestors: Set<Int>,
+    out: MutableList<Int>,
+    hiddenReorderRowId: Int = 0,
+): Int {
+    if (videoIds.isEmpty()) return 0
+    var stackIds = IntArray(64)
+    var stackDepths = IntArray(64)
+    var sp = 0
+    fun push(id: Int, depth: Int) {
+        if (sp == stackIds.size) {
+            stackIds = stackIds.copyOf(stackIds.size * 2)
+            stackDepths = stackDepths.copyOf(stackDepths.size * 2)
+        }
+        stackIds[sp] = id
+        stackDepths[sp] = depth
+        sp++
+    }
+    for (i in scene.roots.size - 1 downTo 0) {
+        val rootId = scene.roots[i]
+        if (!videoIds.contains(rootId) && !ancestors.contains(rootId)) continue
+        push(rootId, 0)
+    }
+    var visited = 0
+    while (sp > 0) {
+        sp--
+        val id = stackIds[sp]
+        val depth = stackDepths[sp]
+        if (depth >= MAX_SCENE_DEPTH) continue
+        val node = scene.nodes[id] ?: continue
+        visited++
+        if (node.isCovered || node.isDialogRoot || node.opacity <= 0f || (hiddenReorderRowId != 0 && id == hiddenReorderRowId)) continue
+        if (node.kind == KIND_VIDEO && videoIds.contains(id)) {
+            out.add(id)
+        }
+        if (ancestors.contains(id) && node.children.isNotEmpty() && depth + 1 < MAX_SCENE_DEPTH) {
+            val children = node.children
+            for (i in children.size - 1 downTo 0) {
+                val cid = children[i]
+                if (!videoIds.contains(cid) && !ancestors.contains(cid)) continue
+                push(cid, depth + 1)
+            }
+        }
+    }
+    return visited
+}
+
+/**
+ * Assign strictly increasing negative `View.z` values in paint order so visible video
+ * `TextureView`s reorder without `removeViewAt`/`addView` detaching surfaces while
+ * staying behind `ExactCanvasView` (`z = 0f`).
+ */
+internal fun computeVideoStackZ(orderedLiveIds: List<Int>): Map<Int, Float> {
+    val count = orderedLiveIds.size
+    if (count == 0) return emptyMap()
+    val out = LinkedHashMap<Int, Float>(count)
+    for (i in 0 until count) {
+        out[orderedLiveIds[i]] = -(count - i).toFloat()
+    }
+    return out
+}
+
+/**
+ * How much of a [tw] by [th] box a [vw] by [vh] picture takes. [fit] is that of
+ * `SceneVideoMedia`: 0 = platform default (contain), 1 = fill, 2 = contain, 3 = cover,
+ * 4 = none, 5 = scale-down.
+ */
+internal fun fitScale(fit: Int, vw: Float, vh: Float, tw: Float, th: Float): FloatArray {
+    val contain = min(tw / vw, th / vh)
+    val scale = when (fit) {
+        1 -> return floatArrayOf(1f, 1f)
+        3 -> max(tw / vw, th / vh)
+        4 -> 1f
+        5 -> min(1f, contain)
+        else -> contain
+    }
+    return floatArrayOf(vw * scale / tw, vh * scale / th)
+}
+
+/** A video that can float, with the [place] of its picture in the window. */
+internal class Film(val width: Int, val height: Int, val place: Rect?)
+
+/** The seen part of a [vw] by [vh] picture in the [w] by [h] box of [view], from the corner of the window. */
+internal fun picturePlace(view: View, w: Int, h: Int, clip: Rect?, fit: Int, vw: Int, vh: Int): Rect? {
+    val (sx, sy) = fitScale(fit, vw.toFloat(), vh.toFloat(), w.toFloat(), h.toFloat())
+    val dx = max(0f, w * (1f - sx) * 0.5f).roundToInt()
+    val dy = max(0f, h * (1f - sy) * 0.5f).roundToInt()
+    val place = Rect(dx, dy, w - dx, h - dy)
+    if (clip != null && !place.intersect(clip)) return null
+    val at = IntArray(2)
+    view.getLocationInWindow(at)
+    place.offset(at[0], at[1])
+    return place
+}
+
+internal fun computeVideoAncestors(scene: SceneState, videoIds: Set<Int>): HashSet<Int> {
+    val next = HashSet<Int>(videoIds.size.coerceAtLeast(4) * 4)
+    for (vid in videoIds) {
+        var cur = scene.nodes[vid]?.parentId ?: 0
+        var depth = 0
+        while (cur != 0 && depth < MAX_SCENE_DEPTH) {
+            if (!next.add(cur)) break
+            cur = scene.nodes[cur]?.parentId ?: 0
+            depth++
+        }
+    }
+    return next
+}
+
+internal fun SceneNode.videoRadius(density: Float): Float {
+    // The canvas clips asymmetric corners through the hole it clears.
+    val uniform = abs(radiusTL - radiusTR) < 0.01f &&
+        abs(radiusTR - radiusBR) < 0.01f &&
+        abs(radiusBR - radiusBL) < 0.01f
+    return if (uniform) radiusTL * density else 0f
+}
+
+internal fun View.applyVideoOutline(radiusPx: Float) {
+    if (radiusPx > 0.5f) {
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+            }
+        }
+        clipToOutline = true
+    } else {
+        clipToOutline = false
+        outlineProvider = ViewOutlineProvider.BACKGROUND
+    }
 }

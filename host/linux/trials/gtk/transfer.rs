@@ -13,8 +13,12 @@ fn main() -> Result<(), String> {
         binding: None,
         payload: None,
         world: None,
+        surfaces: None,
+        streams: String::new(),
+        drag_reads: String::new(),
         images: Default::default(),
         vectors: Default::default(),
+        hint_delays: Default::default(),
     };
     exact_linux::desktop::present(app, plan, false, move |_| Ok(()))
 }

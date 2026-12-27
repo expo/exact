@@ -3,13 +3,26 @@
 The Material controls in `android/hybrid/app/src/material/controls` replace
 `ExactControlsStub.kt` in a host that selects them. This Gradle project compiles
 them with the canvas host and runs their tests on APIs 29, 36 and 37. It needs
-JDK 21, Gradle 9.4 or newer and the Android 36 SDK in `ANDROID_HOME`. Run from
+JDK 21, Gradle 9.6 or newer and the Android 36 SDK in `ANDROID_HOME`. Run from
 the repository root:
 
 ```sh
 gradle -p android/hybrid/tests/material \
     --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
 ```
+
+The hourly unit `android-hybrid-jvm` runs the same command.
+
+Run the command again with `-PplainHost` after changing field composition or dark mode.
+That build links the stubs for `maxlength` and colour schemes. No scheduled unit runs it.
+On API 29, `WindowEdgesTest` changes the mode of a paused activity. Both hosts wait for the
+scene in the new mode.
+
+`MinContentTest` and `LanguageTest` measure text here too, because they need Android's own line
+breaker and fonts.
+`DocumentsTest` runs the installed `documents` module here, because it needs Android's own document contract
+and URI grants.
+`WindowEdgesTest` runs here on API 29 because the window's own decor decides which insets reach the page.
 
 `build.sh` always uses the stub. A host that selects the controls also needs
 these inputs:

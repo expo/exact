@@ -26,7 +26,13 @@ fn app() -> (tempfile::TempDir, exact_plan::Plan) {
     fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.sdk","name":"SDK"},"packages":["local/one","local/two"],"link":["local/one","local/two"]}"#).unwrap();
     fs::write(
         root.join("app.contract"),
-        "component App:\n  view:\n    text \"SDK\"\n",
+        r#"routes nav:
+  home "/"
+  open "/open" ?url: string = ""
+component App:
+  view:
+    text "SDK"
+"#,
     )
     .unwrap();
     let plan = contract::compile_path(&root.join("app.contract")).unwrap();
@@ -54,18 +60,38 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
 
+pub(super) mod python;
+
 pub(super) fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(name)
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    finish(Command::new(name).args(args).current_dir(dir))
+}
+
+/// The output of a command that has to succeed.
+pub(super) fn finish(command: &mut Command) -> Vec<u8> {
+    let out = python::output(command).unwrap();
     assert!(
         out.status.success(),
-        "{name}: {}",
+        "{:?}: {}",
+        command.get_program(),
         String::from_utf8_lossy(&out.stderr)
     );
     out.stdout
+}
+
+/// An empty class file. The names have slashes: `app/User` or `app/User extends app/Base`.
+pub(super) fn class_file(name: &str) -> Vec<u8> {
+    let (name, base) = name
+        .split_once(" extends ")
+        .unwrap_or((name, "java/lang/Object"));
+    let mut class = b"\xca\xfe\xba\xbe\0\0\0\x34\0\x05".to_vec();
+    for (text, index) in [(name, 1), (base, 3)] {
+        class.extend([1, 0, text.len() as u8]);
+        class.extend(text.as_bytes());
+        class.extend([7, 0, index]);
+    }
+    class.extend(b"\0\x21\0\x02\0\x04");
+    class.extend([0; 8]);
+    class
 }
 
 fn repository(dir: &Path) {
@@ -160,6 +186,17 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
     let dir = tmp.path();
     let root = dir.join("app");
     repository(dir);
+    fs::create_dir_all(dir.join("META-INF/proguard")).unwrap();
+    fs::write(
+        dir.join("META-INF/proguard/scan.pro"),
+        "-keep class vendor.Leaf",
+    )
+    .unwrap();
+    run(
+        dir,
+        "jar",
+        &["uf", "Scan.jar", "META-INF/proguard/scan.pro"],
+    );
     for slug in ["one", "two"] {
         sdk(dir, slug);
     }
@@ -190,6 +227,23 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
                 serde_json::json!(["vendor.Leaf"])
             );
         }
+        let rules = inventory["rules"].as_array().unwrap();
+        let (defaults, rules) = rules.split_last().unwrap();
+        // The default rules reach the classes of every library and of both modules.
+        assert_eq!(defaults["scope"].as_array().unwrap().len(), 5);
+        assert!(!rules.is_empty());
+        for rule in rules {
+            let scope = rule["scope"].as_array().unwrap();
+            assert_eq!(scope.len(), 3);
+            for key in ["example:Leaf", "example:Scan"] {
+                let dep = records.iter().find(|r| r["module"] == key).unwrap();
+                assert!(scope.contains(&dep["digest"]));
+            }
+            // The product of the module uses both. The product of the other module does not count.
+            let product =
+                |r: &&serde_json::Value| r["module"].is_null() && scope.contains(&r["digest"]);
+            assert_eq!(records.iter().filter(product).count(), 1);
+        }
         assert_eq!(fs::read_to_string(dir.join("compiled")).unwrap(), expected);
         assert!(!root.join("modules/one/android/SDK/build").exists());
         assert!(!root.join("modules/one/android/SDK/.gradle").exists());
@@ -199,6 +253,12 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
         )
         .unwrap();
     }
+    // Another build of a shared library is one fault, however many classes it has.
+    run(dir, "jar", &["uf", "Leaf.jar", "Leaf.java"]);
+    sdk(dir, "two");
+    let err = stage_android_native_views(&plan, &root, &dir.join("split")).unwrap_err();
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("SDK pins for example:Leaf"), "{err}");
     let tampered = root.join("modules/one/android/SDK/repo/example/Leaf/1/Leaf-1.jar");
     fs::copy(dir.join("Scan.jar"), tampered).unwrap();
     let err = stage_android_native_views(&plan, &root, &dir.join("bad")).unwrap_err();
@@ -352,11 +412,23 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
     fs::rename(android.join("widgets.aar"), android.join("common.aar")).unwrap();
     aar(&root, "one", "example.second", files, "Terms", "");
     aar(&root, "two", "example.third", files, "Leaf:\nTerms", "");
+    let two = root.join("modules/two/android");
+    fs::rename(two.join("widgets.aar"), two.join("play.aar")).unwrap();
+    let mut expected = String::from("common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n");
+    for (i, file) in ["LICENSE", "LICENSE.txt", "NOTICE", "NOTICE.txt"]
+        .iter()
+        .enumerate()
+    {
+        let (package, text) = (format!("example.other{i}"), format!("Terms of {file}"));
+        aar(&root, "two", &package, file, &text, "");
+        fs::rename(two.join("widgets.aar"), two.join(format!("w{i}.aar"))).unwrap();
+        expected.push_str(&format!("w{i}.aar\n{text}\n"));
+    }
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     assert_eq!(
         fs::read_to_string(out.join("ExactNotices.txt")).unwrap(),
-        "common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n"
+        expected
     );
 }
 
@@ -476,6 +548,130 @@ assert "example/first/R$string.class" in entries and "example/third/R$layout.cla
         files,
         fs::read_to_string(shifted.join("ExactResources.json")).unwrap()
     );
+
+    // A channel's sound joins the libraries' resources, stored as the final link stores it.
+    fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.sdk","name":"SDK"},"packages":["local/one","local/two","@exact/notifications"],
+"link":["local/one","local/two"],"grants":["notifications.deliver"],"permissions":{"android.permission.POST_NOTIFICATIONS":"Tells you about an alarm."},
+"host":{"android":{"notificationChannels":[{"id":"alarms","name":"Alarms","sound":"assets/alarm.wav"}]}}}"#).unwrap();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("assets/alarm.wav"), [0; 4096]).unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use scheduleLocal from "@exact/notifications"
+component App:
+  resource volume = ask("speaker") as shape string else empty()
+  action remind:
+    scheduleLocal(id="a", title="Look", channelId="alarms")
+  view:
+    button volume press=remind
+"#,
+    )
+    .unwrap();
+    let ringing = tmp.path().join("ringing");
+    let entry = root.join("app.contract");
+    let build = contract::compile_path_for_build(&entry, Default::default(), Some("android"));
+    let plan = build.unwrap().compiled.0.unwrap().0;
+    stage_android_native_views(&plan, &root, &ringing).unwrap();
+    let files = fs::read_to_string(ringing.join("ExactResources.json")).unwrap();
+    let inventory: serde_json::Value = serde_json::from_str(&files).unwrap();
+    let sound = inventory["files"]["res/raw/exact_sound_423c13f0ca66593d.wav"].as_str();
+    assert!(
+        sound.is_some_and(|entry| entry.starts_with("0:")),
+        "{files}"
+    );
+
+    // So does the network security configuration of an app that may send plain HTTP.
+    let module = super::network::tests::module(&["net.fetch local-network"]);
+    let sending = tmp.path().join("sending");
+    super::stage_hybrid(&plan, &root, &sending, Some(&module)).unwrap();
+    let files = fs::read_to_string(sending.join("ExactResources.json")).unwrap();
+    assert!(files.contains(super::network::FILE), "{files}");
+    let manifest = fs::read_to_string(sending.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("@xml/exact_network"), "{manifest}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, aapt2 and javac"]
+fn seeded_library_resources_link_as_in_a_gradle_build() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let turn = r#"<animated-vector xmlns:aapt="http://schemas.android.com/aapt"
+      xmlns:android="http://schemas.android.com/apk/res/android"><aapt:attr name="android:drawable">
+      <vector android:width="1dp" android:height="1dp" android:viewportWidth="1" android:viewportHeight="1"/>
+    </aapt:attr></animated-vector>"#;
+    aar(
+        &root,
+        "one",
+        "example.turn",
+        "res/drawable/turn.xml",
+        turn,
+        "",
+    );
+    let libraries = root.join("modules/one/android");
+    fs::rename(libraries.join("widgets.aar"), libraries.join("turn.aar")).unwrap();
+    aar(
+        &root,
+        "one",
+        "example.form",
+        "res/layout/form.xml",
+        "<example.form.Field/>",
+        "",
+    );
+    fs::rename(libraries.join("widgets.aar"), libraries.join("form.aar")).unwrap();
+    let library = |owner, namespace, attributes: &str| {
+        let values = format!(
+            r#"<resources><declare-styleable name="Search">{attributes}</declare-styleable></resources>"#
+        );
+        aar(
+            &root,
+            owner,
+            namespace,
+            "res/values/values.xml",
+            &values,
+            "",
+        );
+    };
+    library(
+        "one",
+        "example.first",
+        r#"<attr name="android:hint"/><attr name="icon" format="reference"/>"#,
+    );
+    library(
+        "two",
+        "example.second",
+        r#"<attr name="icon"/><attr name="caption" format="string"/>"#,
+    );
+    let out = tmp.path().join("stage");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let files = fs::read_to_string(out.join("ExactResources.json")).unwrap();
+    assert!(files.contains("res/drawable/$turn__0.xml"), "{files}");
+    let rules = fs::read_to_string(out.join("layouts.pro")).unwrap();
+    assert!(
+        rules.contains("-keep class example.form.Field { <init>("),
+        "{rules}"
+    );
+    for class in ["example.first.R$styleable", "example.second.R$styleable"] {
+        let result = std::process::Command::new("javap")
+            .current_dir(&out)
+            .args(["-constants", "-classpath", "resources.jar", class])
+            .output()
+            .unwrap();
+        let fields = String::from_utf8(result.stdout).unwrap();
+        for attribute in ["android_hint", "caption", "icon"] {
+            assert!(
+                fields.contains(&format!(" Search_{attribute} = ")),
+                "{fields}"
+            );
+        }
+    }
+
+    library(
+        "two",
+        "example.second",
+        r#"<attr name="icon" format="color"/>"#,
+    );
+    let error = stage_android_native_views(&plan, &root, &tmp.path().join("refused")).unwrap_err();
+    assert!(error.contains("attr/icon"), "{error}");
 }
 
 #[test]
@@ -507,37 +703,7 @@ component App:
     .unwrap();
     let out = temp.path().join("staged");
     stage_android_native_views(&plan, &app, &out).unwrap();
-    let file = out.join("AndroidManifest.xml");
-    let xml = fs::read_to_string(&file).unwrap();
-    fs::write(file, xml.replace("EXACT_PACKAGE", "dev.exact.orders")).unwrap();
-
-    let aapt = std::env::var("EXACT_AAPT2").unwrap();
-    let jar = std::env::var("EXACT_ANDROID_JAR").unwrap();
-    run(
-        &out,
-        &aapt,
-        &[
-            "link",
-            "-I",
-            &jar,
-            "--manifest",
-            "AndroidManifest.xml",
-            "-o",
-            "app.apk",
-        ],
-    );
-    let dump = run(
-        &out,
-        &aapt,
-        &[
-            "dump",
-            "xmltree",
-            "app.apk",
-            "--file",
-            "AndroidManifest.xml",
-        ],
-    );
-    let tree = String::from_utf8(dump).unwrap();
+    let tree = linked_manifest(&out, "dev.exact.orders");
     let library = "          E: uses-library ";
     let name = crate::verify::attribute(&tree, library, "name(0x01010003)").unwrap();
     assert!(
@@ -547,9 +713,20 @@ component App:
     assert_eq!(required, ["false"]);
 
     let expected = exact_module_schema::local::protocol_routes(&app).unwrap();
-    let check = |xml: &str| verify(xml, "exact.android.ExactActivity", expected.clone(), true);
-    check(&tree).unwrap();
-    assert!(check(&tree.replace("orders+payment", "undeclared")).is_err());
+    let check = |xml: &str| {
+        verify(
+            xml,
+            "exact.android.ExactActivity",
+            expected.clone(),
+            true,
+            false,
+        )
+    };
+    let with_provider = format!("{tree}          E: provider (line=40)\n");
+    let (digest, host) = crate::hybrid_verify::component_tree(&with_provider);
+    assert!(digest.is_some());
+    check(&host).unwrap();
+    assert!(check(&host.replace("orders+payment", "undeclared")).is_err());
     assert!(check(&tree.replace("ExactDocumentActivity", "ExactActivity")).is_err());
     assert!(
         check(&tree.replace("exported(0x01010010)=false", "exported(0x01010010)=true")).is_err()
@@ -561,6 +738,10 @@ fn seeded_runtime_shares_identical_jars_and_refuses_a_second_class_owner() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let out = tmp.path().join("stage");
+    for name in ["Decoder", "Encoder"] {
+        let data = class_file(&format!("vendor/{name}"));
+        fs::write(root.join(format!("{name}.class")), data).unwrap();
+    }
     run(
         &root,
         "python3",
@@ -570,16 +751,17 @@ fn seeded_runtime_shares_identical_jars_and_refuses_a_second_class_owner() {
             r#"
 from pathlib import Path
 import zipfile
+decoder, encoder = Path("Decoder.class").read_bytes(), Path("Encoder.class").read_bytes()
 one = Path("modules/one/android/core-3.5.3.jar")
 with zipfile.ZipFile(one, "w") as jar:
-    jar.writestr("vendor/Decoder.class", b"shared")
-    jar.writestr("vendor/Encoder.class", b"shared")
+    jar.writestr("vendor/Decoder.class", decoder)
+    jar.writestr("vendor/Encoder.class", encoder)
 with zipfile.ZipFile("modules/two/android/sdk.aar", "w") as aar:
     aar.writestr("AndroidManifest.xml", "<manifest/>")
     aar.writestr("libs/core.jar", one.read_bytes())
 with zipfile.ZipFile("modules/two/android/different.jar", "w") as jar:
-    jar.writestr("vendor/Decoder.class", b"other")
-    jar.writestr("vendor/Encoder.class", b"other")
+    jar.writestr("vendor/Decoder.class", decoder + b"other")
+    jar.writestr("vendor/Encoder.class", encoder + b"other")
 manifest = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application><activity android:name="vendor.Missing" android:exported="false"/></application>
 </manifest>'''
@@ -667,5 +849,534 @@ with zipfile.ZipFile("runtime.jar") as src, zipfile.ZipFile("vendor.jar", "w") a
         "vendor.jar",
     ] {
         assert!(err.contains(expected), "{err}");
+    }
+}
+
+#[test]
+fn seeded_component_preview_must_match_the_packaged_tree() {
+    use super::{check_release_class, release_class};
+    use crate::hybrid_verify::component_tree;
+    let tree = r#"  E: manifest (line=2)
+    A: package="example.app" (Raw: "example.app")
+      E: queries (line=7)
+          E: package (line=8)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.store"
+      E: permission (line=8)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.app.PRIVATE"
+      E: application (line=9)
+        A: http://schemas.android.com/apk/res/android:appComponentFactory(0x0101057a)="example.Factory"
+          E: provider (line=10)
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+            A: http://schemas.android.com/apk/res/android:authorities(0x01010018)="example.sync"
+              E: meta-data (line=11)
+                A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.Initializer"
+          E: receiver (line=12)
+            A: http://schemas.android.com/apk/res/android:permission(0x01010006)="android.permission.DUMP"
+              E: intent-filter (line=13)
+                  E: action (line=14)
+                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.INSTALL"
+"#;
+    assert!(component_tree("      E: permission (line=2)\n").0.is_some());
+    let device_library = |name: &str| {
+        let name =
+            format!("http://schemas.android.com/apk/res/android:name(0x01010003)=\"{name}\"");
+        format!("      E: application (line=2)\n          E: uses-library (line=3)\n            A: {name}\n")
+    };
+    assert!(component_tree(&device_library("sdk.scanner")).0.is_some());
+    let host = component_tree(&device_library("androidx.window.extensions"));
+    assert!(host.0.is_none());
+    let (digest, host) = component_tree(tree);
+    assert!(
+        host.contains("example.store")
+            && !host.contains("example.sync")
+            && !host.contains("PRIVATE"),
+        "{host}"
+    );
+    let marker = release_class(b"app", None, None, digest, &Default::default(), None);
+    let classes = [format!("exact.android.app.{marker}")].into();
+    let verify = |xml: &str| {
+        check_release_class(
+            &classes,
+            Some(b"app"),
+            None,
+            None,
+            component_tree(xml).0,
+            &Default::default(),
+            None,
+        )
+    };
+    verify(tree).unwrap();
+    verify(&tree.replace("line=10", "line=11")).unwrap();
+    assert!(verify("").is_err());
+    for field in [
+        "example.app",
+        "false",
+        "example.sync",
+        "Initializer",
+        "DUMP",
+        "INSTALL",
+        "example.store",
+        "PRIVATE",
+        "Factory",
+    ] {
+        assert!(verify(&tree.replace(field, "changed")).is_err(), "{field}");
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
+    use crate::hybrid_fixture::zip;
+    use crate::hybrid_verify::{component_tree, normalize_package};
+    let package = normalize_package(&std::env::var("EXACT_ANDROID_PACKAGE").unwrap()).unwrap();
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    let approval = root.join("android/AndroidManifest.xml");
+    fs::create_dir(root.join("android")).unwrap();
+    let xml = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+        <permission android:name="${applicationId}.PRIVATE" android:protectionLevel="signature"/>
+        <application android:supportsRtl="true" android:appComponentFactory="sdk.Init">
+          <provider android:name="androidx.startup.InitializationProvider" android:exported="false"
+            android:authorities="${applicationId}.sync">
+            <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
+            <meta-data android:name="sdk.mode" android:value="local"/>
+          </provider>
+          <activity android:name="sdk.Callback" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https" android:host="${applicationId}.login"/></intent-filter>
+          </activity>
+        </application></manifest>"#;
+    let jar = component_jar(tmp.path(), "public");
+    let library = |text: &str| {
+        let aar = zip(
+            &[
+                ("AndroidManifest.xml", text.as_bytes(), 0),
+                ("classes.jar", &jar, 0),
+            ],
+            false,
+            None,
+        );
+        fs::write(root.join("modules/one/android/auth.aar"), aar).unwrap();
+        fs::write(&approval, text).unwrap();
+    };
+    library(xml);
+    fs::write(&approval, xml.replace(r#" android:supportsRtl="true""#, "")).unwrap();
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(error.contains("supportsRtl"), "{error}");
+
+    let duplicate = format!(
+        r#"<provider android:name="sdk.Init" android:authorities="{package}.sync" android:exported="false"/>"#
+    );
+    library(&xml.replace("</application>", &format!("{duplicate}</application>")));
+    let error = stage_android_native_views(&plan, &root, &out).unwrap_err();
+    assert!(
+        error.contains(&format!("Duplicate provider authority {package}.sync")),
+        "{error}"
+    );
+
+    library(xml);
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let keep = fs::read_to_string(out.join("activities.pro")).unwrap();
+    assert!(!keep.contains("sdk.mode"));
+    for class in [
+        "androidx.startup.InitializationProvider",
+        "sdk.Init",
+        "sdk.Callback",
+    ] {
+        assert!(keep.contains(&format!("-keep class {class} {{ public <init>(); }}")));
+    }
+    let manifest = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains(r#"android:supportsRtl="true""#));
+    assert!(manifest.contains(&format!(r#"android:authorities="{package}.sync""#)));
+    assert!(manifest.contains(&format!(r#"android:host="{package}.login""#)));
+    assert_eq!(manifest.matches(&format!("{package}.PRIVATE")).count(), 2);
+    assert!(manifest.contains(r#"android:appComponentFactory="sdk.Init""#));
+    let tree = linked_manifest(&out, &package);
+    let (digest, _) = component_tree(&tree);
+    assert!(digest.is_some());
+    let release = fs::read(out.join("ExactModules.json")).unwrap();
+    let receipt = fs::read(out.join("ExactKeep.json")).unwrap();
+    let services = Default::default();
+    let expected = super::release_class(&release, None, None, digest, &services, Some(&receipt));
+    assert!(fs::read_to_string(out.join("release.kt"))
+        .unwrap()
+        .contains(&expected));
+}
+
+const RECORDER: &str = r#"<service android:name="exact.local.one.Recorder$Service" android:exported="false" android:foregroundServiceType="location|mediaPlayback" android:stopWithTask="false">"#;
+
+/// Write the manifest of module one and the one of the app.
+fn declare_service(root: &Path, module: &str, app: &str) {
+    for (file, service) in [("modules/one/android", module), ("android", app)] {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application>{service}</service></application></manifest>"#
+        );
+        fs::create_dir_all(root.join(file)).unwrap();
+        fs::write(root.join(file).join("AndroidManifest.xml"), xml).unwrap();
+    }
+}
+
+#[test]
+fn seeded_a_module_declares_a_service_that_the_app_approves() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let check = |module: &str, app: &str| {
+        declare_service(&root, module, app);
+        crate::check_manifests(&plan, &root, 29)
+    };
+    check(RECORDER, RECORDER).unwrap();
+    for approved in [
+        RECORDER.replace("location|", ""),
+        RECORDER.replace("Recorder$", "Player$"),
+    ] {
+        let error = check(RECORDER, &approved).unwrap_err();
+        // The refusal prints the element and the manifest that asks for it.
+        assert!(error.contains(RECORDER), "{error}");
+        assert!(
+            error.contains("modules/one/android/AndroidManifest.xml"),
+            "{error}"
+        );
+    }
+    // A module cannot declare a service of another module, or be vague about its own.
+    for (value, changed) in [
+        ("local.one", "local.two"),
+        ("one.Recorder", "onerous.Recorder"),
+        ("location|", "|"),
+        ("location|", "${kind}|"),
+        (r#"exported="false""#, r#"exported="true""#),
+    ] {
+        let service = RECORDER.replace(value, changed);
+        let error = check(&service, &service).unwrap_err();
+        assert!(
+            error.contains("local/one -> AndroidManifest.xml"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn seeded_the_build_creates_the_service_of_a_module() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let package = crate::hybrid_verify::normalize_package("dev.exact.sdk").unwrap();
+    let service = RECORDER.replace("location|", "location|specialUse|")
+        + r#"<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the user's &quot;ride&quot; &amp; map"/>"#;
+    declare_service(&root, &service, &service);
+    let out = tmp.path().join("stage");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let tree = linked_manifest(&out, &package);
+    assert!(
+        tree.contains("foregroundServiceType(0x01010599)=0x4000000a"),
+        "{tree}"
+    );
+    assert_eq!(tree.matches("E: property ").count(), 1, "{tree}");
+    assert!(
+        tree.contains(r#"value(0x01010024)="Keeps the user's "ride" & map""#),
+        "{tree}"
+    );
+    let source = fs::read_to_string(out.join("release.kt")).unwrap();
+    let created = "listOf<android.app.Service>(`exact`.`local`.`one`.`Recorder`.`Service`())";
+    assert!(source.contains(created), "{source}");
+    let keep = fs::read_to_string(out.join("activities.pro")).unwrap();
+    assert!(keep.contains("-keep class exact.local.one.Recorder$Service "));
+}
+
+fn linked_manifest(out: &Path, package: &str) -> String {
+    let file = out.join("AndroidManifest.xml");
+    let xml = fs::read_to_string(&file).unwrap();
+    fs::write(file, xml.replace("EXACT_PACKAGE", package)).unwrap();
+    let aapt = std::env::var("EXACT_AAPT2").unwrap();
+    let jar = std::env::var("EXACT_ANDROID_JAR").unwrap();
+    run(
+        out,
+        &aapt,
+        &[
+            "link",
+            "-I",
+            &jar,
+            "--manifest",
+            "AndroidManifest.xml",
+            "-o",
+            "app.apk",
+        ],
+    );
+    let dump = run(
+        out,
+        &aapt,
+        &[
+            "dump",
+            "xmltree",
+            "app.apk",
+            "--file",
+            "AndroidManifest.xml",
+        ],
+    );
+    String::from_utf8(dump).unwrap()
+}
+
+fn approve_library(root: &Path, components: &str, jar: &[u8]) {
+    let xml = format!(
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+        <application>{components}</application></manifest>"#
+    );
+    fs::create_dir_all(root.join("android")).unwrap();
+    fs::write(root.join("android/AndroidManifest.xml"), &xml).unwrap();
+    let aar = crate::hybrid_fixture::zip(
+        &[
+            ("AndroidManifest.xml", xml.as_bytes(), 0),
+            ("classes.jar", jar, 0),
+        ],
+        false,
+        None,
+    );
+    fs::write(root.join("modules/one/android/auth.aar"), aar).unwrap();
+}
+
+#[test]
+fn seeded_startup_reference_cannot_hide_an_initializer() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    approve_library(
+        &root,
+        r#"<provider android:name="androidx.startup.InitializationProvider"
+        android:authorities="${applicationId}.startup" android:exported="false">
+        <meta-data android:name="sdk.Init" android:value="@string/androidx_startup"/>
+    </provider>"#,
+        &[],
+    );
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    for text in [
+        "local/one -> auth.aar",
+        "sdk.Init",
+        "@string/androidx_startup",
+        "write the literal value",
+    ] {
+        assert!(error.contains(text), "{error}");
+    }
+}
+
+#[test]
+fn seeded_callback_cannot_take_an_app_protocol() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let path = root.join("app.json");
+    let mut app: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    app["protocol_handlers"] = serde_json::json!([{"protocol":"Clerk","url":"/open?url=%s"}]);
+    fs::write(path, app.to_string()).unwrap();
+    let callback = r#"<activity android:name="sdk.Callback" android:exported="true">
+        <intent-filter><action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="clerk" android:host="${applicationId}.callback"/></intent-filter>
+    </activity>"#;
+    approve_library(&root, &callback.replace("clerk", "other"), &[]);
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    approve_library(&root, callback, &[]);
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    for text in ["sdk.Callback", "protocol_handlers", "clerk"] {
+        assert!(error.contains(text), "{error}");
+    }
+}
+
+#[test]
+fn seeded_preflight_resolves_provider_authorities() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    approve_library(
+        &root,
+        r#"
+        <provider android:name="sdk.Sync" android:exported="false" android:authorities="${applicationId}.sync"/>
+        <provider android:name="sdk.Other" android:exported="false" android:authorities="dev.exact.sdk.sync"/>"#,
+        &[],
+    );
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(
+        error.contains("Duplicate provider authority dev.exact.sdk.sync"),
+        "{error}"
+    );
+    let path = root.join("app.json");
+    let mut app: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    app["host"]["android"]["applicationId"] = "dev.exact.other".into();
+    fs::write(path, app.to_string()).unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+}
+
+fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
+    for (name, package, body) in [
+        ("InitializationProvider", "androidx.startup", ""),
+        ("Callback", "sdk", ""),
+        (
+            "Sync",
+            "sdk",
+            "public Sync(int x) {} public void start() {}",
+        ),
+        ("Install", "sdk", "private Install() {}"),
+        ("Hidden", "sdk", "private Hidden() {}"),
+        ("Init", "sdk", &format!("{init_access} Init() {{}}")),
+    ] {
+        fs::write(
+            dir.join(format!("{name}.java")),
+            format!("package {package}; public class {name} {{ {body} }}"),
+        )
+        .unwrap();
+    }
+    run(
+        dir,
+        "javac",
+        &[
+            "-d",
+            ".",
+            "Sync.java",
+            "Install.java",
+            "Hidden.java",
+            "Init.java",
+            "InitializationProvider.java",
+            "Callback.java",
+        ],
+    );
+    run(dir, "jar", &["cf", "classes.jar", "sdk", "androidx"]);
+    fs::read(dir.join("classes.jar")).unwrap()
+}
+
+#[test]
+#[ignore = "requires a JDK"]
+fn seeded_components_require_public_no_argument_constructors() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let dir = tmp.path();
+    approve_library(
+        &root,
+        r#"
+        <provider android:name="sdk.Sync" android:exported="false" android:authorities="sdk.sync"/>
+        <receiver android:name="sdk.Install" android:exported="false" android:permission="android.permission.DUMP"/>
+        <provider android:name="androidx.startup.InitializationProvider"
+            android:authorities="sdk.startup" android:exported="false">
+            <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
+        </provider>"#,
+        &component_jar(dir, "protected"),
+    );
+    let services: [(&str, &[u8], u16); 1] = [("META-INF/services/sdk.Callback", b"sdk.Hidden", 0)];
+    fs::write(
+        root.join("modules/one/android/services.jar"),
+        crate::hybrid_fixture::zip(&services, false, None),
+    )
+    .unwrap();
+    let error = stage_android_native_views(&plan, &root, &dir.join("out")).unwrap_err();
+    for name in ["sdk.Sync", "sdk.Install", "sdk.Init", "sdk.Hidden"] {
+        assert!(
+            error
+                .lines()
+                .any(|s| s.contains(name) && s.contains("public no-argument constructor")),
+            "{error}"
+        );
+    }
+    assert!(!error.contains("InitializationProvider"), "{error}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn playback_permissions_have_one_owner() {
+    use crate::hybrid_verify::component_tree;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let app = root.join("app.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&app).unwrap()).unwrap();
+    let permission = "android.permission.FOREGROUND_SERVICE";
+    config["android"] = serde_json::json!({"permissions": [permission]});
+    config["audio_session"] = "playback".into();
+    fs::write(app, config.to_string()).unwrap();
+    fs::write(
+        root.join("modules/one/android/AndroidManifest.xml"),
+        format!(r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="{permission}"/></manifest>"#),
+    ).unwrap();
+    let preview = |plan: &exact_plan::Plan, name: &str| {
+        let out = tmp.path().join(name);
+        stage_android_native_views(plan, &root, &out).unwrap();
+        let tree = linked_manifest(&out, &crate::hybrid_verify::build_package().unwrap());
+        let (digest, _) = component_tree(&tree);
+        let release = fs::read(out.join("ExactModules.json")).unwrap();
+        let expected =
+            super::release_class(&release, None, None, digest, &Default::default(), None);
+        (
+            tree.contains(permission),
+            fs::read_to_string(out.join("release.kt"))
+                .unwrap()
+                .contains(&expected),
+        )
+    };
+    let provider = preview(&plan, "provider");
+    let path = root.join("app.contract");
+    let story = fs::read_to_string(&path).unwrap().replace(
+        "text \"SDK\"",
+        r#"video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy="continuesIfPossible""#,
+    );
+    fs::write(&path, story).unwrap();
+    let shared = preview(&contract::compile_path(&path).unwrap(), "shared");
+    // The host adds both permissions after the preview when the video can continue.
+    assert_eq!(
+        [provider, shared],
+        [(true, true), (false, true)],
+        "(permission in preview, matching release class)"
+    );
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn right_to_left_support_has_one_owner() {
+    use crate::hybrid_verify::{component_tree, rtl_tree};
+    let (tmp, plain) = resource_app();
+    let root = tmp.path().join("app");
+    let jar = component_jar(tmp.path(), "public");
+    let approve = |attributes: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application {attributes}/></manifest>"#
+        );
+        let entries = [
+            ("AndroidManifest.xml", xml.as_bytes(), 0),
+            ("classes.jar", &jar[..], 0),
+        ];
+        let aar = crate::hybrid_fixture::zip(&entries, false, None);
+        fs::write(root.join("modules/one/android/auth.aar"), aar).unwrap();
+        fs::create_dir_all(root.join("android")).unwrap();
+        fs::write(root.join("android/AndroidManifest.xml"), xml).unwrap();
+    };
+    fs::create_dir(root.join("strings")).unwrap();
+    for name in ["en", "ar"] {
+        fs::write(root.join(format!("strings/{name}.json")), r#"{"hi": "Hi"}"#).unwrap();
+    }
+    let path = root.join("app.contract");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(&path, source.replace("\"SDK\"", "t(\"hi\")")).unwrap();
+    let arabic = contract::compile_path(&path).unwrap();
+    let flag = r#"android:supportsRtl="true""#;
+    let factory = r#"android:appComponentFactory="sdk.Init""#;
+    let both = format!("{flag} {factory}");
+    for (idx, (plan, attributes, turns, digests)) in [
+        (&plain, flag, false, true),
+        (&arabic, flag, true, false),
+        (&arabic, factory, true, true),
+        (&arabic, &both, true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        approve(attributes);
+        let out = tmp.path().join(format!("stage{idx}"));
+        stage_android_native_views(plan, &root, &out).unwrap();
+        let mut tree = linked_manifest(&out, &crate::hybrid_verify::build_package().unwrap());
+        assert_eq!(tree.matches("supportsRtl(").count(), 1, "{idx}");
+        if turns {
+            tree = rtl_tree(&tree).unwrap();
+        }
+        let digest = component_tree(&tree).0;
+        assert_eq!(digest.is_some(), digests, "{idx}");
+        let packaged = fs::read(out.join("component-digest")).ok();
+        assert_eq!(
+            packaged.as_deref(),
+            digest.as_ref().map(|d| &d[..]),
+            "{idx}"
+        );
     }
 }

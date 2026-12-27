@@ -29,6 +29,9 @@ const PATH_D: u8 = Property::D as u8 + 1;
 /// CSS `filter`, after a path's `d`.
 const FILTER: u8 = PATH_D + 1;
 
+/// CSS `transform`, after `filter`. A keyframe's value has the same code.
+pub(super) const TRANSFORM: u8 = FILTER + 1;
+
 /// Round `n` up to a multiple of 8.
 pub const fn align8(n: usize) -> usize {
     (n + 7) & !7
@@ -369,6 +372,7 @@ impl<'a> Reader<'a> {
                 BORDER_COLOR => TransitionProperty::BorderColor,
                 PATH_D => TransitionProperty::Property(Property::D),
                 FILTER => TransitionProperty::Filter,
+                TRANSFORM => TransitionProperty::Transform,
                 p => TransitionProperty::Property(
                     Property::from_wire(p - 1)
                         .filter(|p| *p != Property::ShadowColor)
@@ -395,8 +399,16 @@ impl<'a> Reader<'a> {
     /// Read the style mask words and reject reserved bits.
     pub fn style_mask(&mut self) -> Result<StyleMask, DecodeError> {
         let mut words = [0u64; STYLE_MASK_WORDS];
-        for word in words.iter_mut() {
+        for word in &mut words[..4] {
             *word = self.u64()?;
+        }
+        if words[3] == u64::MAX {
+            for word in &mut words[3..] {
+                *word = self.u64()?;
+            }
+            if words[3] != u64::MAX && words[4..].iter().all(|w| *w == 0) {
+                return Err(DecodeError::ReservedMaskBits);
+            }
         }
         let mask = StyleMask { words };
         if mask.intersects(StyleMask::RESERVED) {
@@ -707,6 +719,7 @@ impl Writer {
                 TransitionProperty::Property(p) => p as u8 + 1,
                 TransitionProperty::BorderColor => BORDER_COLOR,
                 TransitionProperty::Filter => FILTER,
+                TransitionProperty::Transform => TRANSFORM,
             });
             self.f32(transition.duration as f32);
             self.f32(transition.delay as f32);
@@ -719,10 +732,20 @@ impl Writer {
         self.string(&p.css());
     }
 
-    /// Append the style mask words.
+    /// Four words cover the first 256 rows. An all-ones fourth word
+    /// introduces the full tail, including the actual fourth word.
     pub fn style_mask(&mut self, m: StyleMask) {
-        for word in m.words {
+        let extended = m.words[3] == u64::MAX || m.words[4..].iter().any(|w| *w != 0);
+        for &word in &m.words[..3] {
             self.u64(word);
+        }
+        if extended {
+            self.u64(u64::MAX);
+            for &word in &m.words[3..] {
+                self.u64(word);
+            }
+        } else {
+            self.u64(m.words[3]);
         }
     }
 }
@@ -748,24 +771,39 @@ mod tests {
         // schema. The literal makes an accidental removal of that coupling a
         // test failure whenever the byte snapshot above is intentionally moved.
         // Recomputed when the schema changes; the digest test prints the value.
-        assert_eq!(SCHEMA_DIGEST, 0x5b32484479554c14);
+        assert_eq!(SCHEMA_DIGEST, 0xcabdb71dda5c6a06);
     }
 
     #[test]
-    fn filter_transition_round_trips_without_claiming_an_engine_property() {
-        let list = Transitions::parse("filter 250ms ease").unwrap();
-        let mut writer = Writer::new();
-        writer.transitions(&list);
-        let bytes = writer.into_vec();
-        assert_eq!(bytes[1], 30);
-        let decoded = Reader::new(&bytes).transitions().unwrap();
-        assert_eq!(decoded, list);
-        for property in Property::ALL
-            .into_iter()
-            .chain([Property::Layout, Property::D])
-        {
-            assert!(decoded.matching(property).is_none(), "{property:?}");
+    fn web_only_transitions_round_trip_without_claiming_an_engine_property() {
+        for (name, code) in [("filter", 30), ("transform", 31)] {
+            let list = Transitions::parse(&format!("{name} 250ms ease")).unwrap();
+            let mut writer = Writer::new();
+            writer.transitions(&list);
+            let bytes = writer.into_vec();
+            assert_eq!(bytes[1], code);
+            let decoded = Reader::new(&bytes).transitions().unwrap();
+            assert_eq!(decoded, list);
+            for property in Property::ALL
+                .into_iter()
+                .chain([Property::Layout, Property::D])
+            {
+                assert!(decoded.matching(property).is_none(), "{property:?}");
+            }
         }
+    }
+
+    #[test]
+    fn a_keyframes_transform_round_trips_beside_its_values() {
+        let mut list = exact_motion::Animations::parse("k 1s").unwrap();
+        list.0[0].keyframes = exact_motion::Keyframes::parse(
+            "0%{opacity:0;transform:skewX(5deg) scale(2, 3)}100%{transform:none}",
+        )
+        .unwrap();
+        let mut writer = Writer::new();
+        writer.animations(&list);
+        let bytes = writer.into_vec();
+        assert_eq!(Reader::new(&bytes).animations().unwrap(), list);
     }
 
     #[test]
@@ -1037,9 +1075,24 @@ mod tests {
     }
 
     #[test]
+    fn style_mask_extends_only_for_high_rows_or_the_escape() {
+        let mut escape = StyleMask::EMPTY;
+        escape.words[3] = u64::MAX;
+        for mask in [
+            StyleMask::of(StyleId::FontSize),
+            escape,
+            StyleMask::of(StyleId::WritingMode),
+        ] {
+            let mut w = Writer::new();
+            w.style_mask(mask);
+            let bytes = w.into_vec();
+            assert_eq!(bytes.len() == 32, mask.has(StyleId::FontSize));
+            assert_eq!(Reader::new(&bytes).style_mask(), Ok(mask));
+        }
+    }
+
+    #[test]
     fn reserved_mask_bits_are_rejected() {
-        // With the rows exactly filling the mask's words there is no
-        // reserved bit to set.
         if StyleMask::RESERVED == StyleMask::EMPTY {
             return;
         }
@@ -1076,7 +1129,15 @@ mod viewport_tests {
             let mut writer = Writer::new();
             writer.dimension(value.clone());
             let bytes = writer.into_vec();
-            for row in [StyleId::Width, StyleId::Height, StyleId::FlexBasis] {
+            for row in [
+                StyleId::Width,
+                StyleId::Height,
+                StyleId::MinWidth,
+                StyleId::MaxWidth,
+                StyleId::MinHeight,
+                StyleId::MaxHeight,
+                StyleId::FlexBasis,
+            ] {
                 assert_eq!(Reader::new(&bytes).dimension(row, true), Ok(value.clone()));
             }
             assert!(Reader::new(&bytes)

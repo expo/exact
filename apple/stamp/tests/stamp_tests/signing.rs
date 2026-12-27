@@ -10,7 +10,7 @@ fn seeded_module_link_publishes_signing_inputs_with_the_binary_and_ipa() {
     write_hello_app(
         app.path(),
         serde_json::json!({"app":{"id":"com.example.scan","name":"Scan"},"packages":["local/barcode"],
-            "grants":["signin.apple"],
+            "grants":["signin.apple"], "background_color":"#1a1040",
             "host":{"ios":{"associatedDomains":["applinks:example.org"]}},
             "protocol_handlers":[{"protocol":"scan","url":"/open?source=%s"}]}),
     );
@@ -25,6 +25,9 @@ fn seeded_module_link_publishes_signing_inputs_with_the_binary_and_ipa() {
     fs::write(
         app.path().join("app.contract"),
         r#"use read from "local/barcode"
+routes nav:
+  home "/"
+  open "/open" ?source: string = ""
 component App:
   mutation answer as shape string
   action start:
@@ -57,7 +60,10 @@ component App:
         host_pack_dir: pack.path(),
         sdk: SdkTarget::Device,
         host_target: Target::MacArm64,
-        host_env: HostEnvironment::default(),
+        host_env: HostEnvironment {
+            has_xcode: true,
+            ..Default::default()
+        },
         expected_commit: Some(COMMIT_A),
         allow_unpinned_host_pack: false,
         bundle_id_override: Some("org.example.override"),
@@ -73,6 +79,7 @@ component App:
             Tools {
                 link: Some(&|input| {
                     assert_eq!(input.plan.modules.len(), 1);
+                    input.plist.launch_colour = true;
                     assert!(!input.bundle.join("Hello").exists());
                     fs::write(input.bundle.join(&input.plist.executable_name), b"linked").unwrap();
                     fs::write(input.bundle.join("ExactModules.json"), b"receipt").unwrap();
@@ -84,20 +91,17 @@ component App:
                     }
                     Ok(())
                 }),
+                icons: Some(|_, _, _, _| panic!("the link compiled the launch colour")),
                 prepare_signer: None,
-                archive: Some(&|bundle, dest| {
-                    assert_eq!(
-                        fs::read(bundle.join("vectors.bin")).unwrap(),
-                        0u32.to_le_bytes()
-                    );
-                    assert!(bundle.join("exact-cohort.json").exists());
-                    fs::write(dest, fs::read(bundle.join("ExactModules.json")).unwrap()).unwrap();
-                    Ok(())
-                }),
+                archive: true,
             },
         )
     };
     let result = run().unwrap();
+    assert_eq!(
+        fs::read(result.bundle_path.join("vectors.bin")).unwrap(),
+        0u32.to_le_bytes()
+    );
     assert_eq!(
         result.cohort.executable_sha256,
         format!("{:x}", Sha256::digest(b"linked"))
@@ -140,7 +144,11 @@ component App:
         "stamp.unexpected-code"
     );
     let path = result.product.ipa.unwrap();
-    assert_eq!(fs::read(&path).unwrap(), b"receipt");
+    let ipa = fs::read(&path).unwrap();
+    for name in ["exact-cohort.json", "ExactModules.json", "vectors.bin"] {
+        let name = format!("Payload/Scan.app/{name}");
+        assert!(ipa.windows(name.len()).any(|w| w == name.as_bytes()));
+    }
     fs::write(
         module.join("module.contract"),
         "module:\n  async read() -> string\n",
@@ -148,9 +156,108 @@ component App:
     .unwrap();
     let plain = run().unwrap();
     assert!(!plain.classification.entitlements.contains("applesignin"));
+    let key = "com.apple.developer.healthkit";
+    manifest["grants"] = serde_json::json!([
+        "device.health-read",
+        "device.health-write",
+        "device.health-background",
+        "device.photos-add",
+        // No module requires it, so its container is not read.
+        "device.cloudkit purpose.sync"
+    ]);
+    manifest["apple"] = serde_json::json!({"permissions":{
+        "NSHealthShareUsageDescription":"Read workouts.",
+        "NSHealthUpdateUsageDescription":"Save workouts.",
+        "NSPhotoLibraryAddUsageDescription":"Save a photo."
+    }});
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    for (required, health) in [
+        ("device.health-read", true),
+        ("device.health-write", true),
+        ("device.health-read\n  requires device.health-write", true),
+        (
+            "device.health-read\n  requires device.health-background",
+            true,
+        ),
+        ("device.photos-add", false),
+    ] {
+        fs::write(
+            module.join("module.contract"),
+            format!("module:\n  requires {required}\n  async read() -> string\n"),
+        )
+        .unwrap();
+        let result = run().unwrap();
+        let xml = fs::read_to_string(result.entitlements_path).unwrap();
+        let product: serde_json::Value =
+            serde_json::from_slice(&fs::read(result.product_path).unwrap()).unwrap();
+        assert_eq!(
+            xml.contains(&format!("<key>{key}</key><true/>")),
+            health,
+            "{required}"
+        );
+        assert_eq!(
+            product["signing_inputs"]["entitlements"].get(key),
+            health.then_some(&serde_json::Value::Bool(true))
+        );
+        assert_eq!(
+            xml.contains(&format!("<key>{key}.background-delivery</key><true/>")),
+            required.ends_with("background"),
+            "{required}"
+        );
+    }
+    manifest["grants"] = serde_json::json!(["device.cloudkit iCloud.org.example.shared"]);
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires device.cloudkit\n  async read() -> string\n",
+    )
+    .unwrap();
+    let product: serde_json::Value =
+        serde_json::from_slice(&fs::read(run().unwrap().product_path).unwrap()).unwrap();
+    let signed = &product["signing_inputs"]["entitlements"];
+    for (key, value) in [
+        ("services", serde_json::json!(["CloudKit"])),
+        (
+            "container-identifiers",
+            serde_json::json!(["iCloud.org.example.shared"]),
+        ),
+        ("container-environment", "Development".into()),
+    ] {
+        assert_eq!(signed[format!("com.apple.developer.icloud-{key}")], value);
+    }
+    // A second grant adds to the lists that both sign.
+    manifest["grants"] = serde_json::json!([
+        "device.cloudkit iCloud.org.example.shared",
+        "device.icloud-documents iCloud.org.example.books"
+    ]);
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires device.cloudkit\n  requires device.icloud-documents\n  async read() -> string\n",
+    )
+    .unwrap();
+    let product: serde_json::Value =
+        serde_json::from_slice(&fs::read(run().unwrap().product_path).unwrap()).unwrap();
+    let signed = &product["signing_inputs"]["entitlements"];
+    let (books, shared) = ("iCloud.org.example.books", "iCloud.org.example.shared");
+    for (key, value) in [
+        (
+            "icloud-services",
+            serde_json::json!(["CloudDocuments", "CloudKit"]),
+        ),
+        (
+            "icloud-container-identifiers",
+            serde_json::json!([books, shared]),
+        ),
+        ("icloud-container-environment", "Development".into()),
+        ("ubiquity-container-identifiers", serde_json::json!([books])),
+    ] {
+        assert_eq!(signed[format!("com.apple.developer.{key}")], value);
+    }
     fs::create_dir(app.path().join("worlds")).unwrap();
+    let ipa = fs::read(&path).unwrap();
     assert!(run().is_err());
-    assert_eq!(fs::read(&path).unwrap(), b"receipt");
+    assert_eq!(fs::read(&path).unwrap(), ipa);
 }
 
 #[test]
@@ -170,6 +277,7 @@ fn seeded_account_origin_and_hello_request_only_their_own_groups() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         })
         .unwrap();
         let xml = classified.entitlements;
@@ -193,7 +301,18 @@ fn development_plan(
     sdk: SdkTarget,
     manifest: serde_json::Value,
 ) -> exact_apple_stamp::classify::PlanClassification {
-    write_hello_app(app, manifest);
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  open "/open" ?source: string = ""
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
     classify(&ClassifyRequest {
         app_dir: app,
         sdk,
@@ -204,6 +323,7 @@ fn development_plan(
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .unwrap()
 }
@@ -224,7 +344,7 @@ fn seeded_protocol_handler_selects_a_link_without_a_provider_or_clipboard() {
                     "app": {"id": "org.example.diary", "name": "Diary"},
                     "protocol_handlers": [{
                         "protocol": scheme,
-                        "url": "/open?source=%s",
+                        "url": if link { "/open?source=%s" } else { "/unstaged?url=%s" },
                         "distribution_only": distribution_only
                     }]
                 }),
@@ -234,6 +354,212 @@ fn seeded_protocol_handler_selects_a_link_without_a_provider_or_clipboard() {
                 (false, link),
                 "{plan:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn seeded_shared_keychain_groups_keep_each_bundles_default_first() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+
+    let app = TempDir::new().unwrap();
+    let manifest = |groups| {
+        json!({"app":{"id":"org.example.test","name":"Test"},
+        "host":{"ios":{"bundleId":"org.example.store","keychainGroups":groups}}})
+    };
+    for groups in [
+        json!("org.example.signin"),
+        json!([""]),
+        json!(["org..signin"]),
+        json!(["org.*"]),
+        json!(["$(AppIdentifierPrefix)org.example.signin"]),
+        json!(["org.example.signin", "org.example.signin"]),
+    ] {
+        write_hello_app(app.path(), manifest(groups));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/keychainGroups"), "{error}");
+    }
+    for host in [
+        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
+    ] {
+        let mut config = manifest(json!(["org.example.signin"]));
+        config["host"] = json!({(host):config["host"]["ios"]});
+        write_hello_app(app.path(), config);
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(
+            error.contains(&format!("/host/{host}/keychainGroups")),
+            "{error}"
+        );
+        assert!(error.contains("host.ios.keychainGroups"), "{error}");
+    }
+    for (sdk, prefix) in [
+        (SdkTarget::Device, "$(AppIdentifierPrefix)"),
+        (SdkTarget::Simulator, ""),
+    ] {
+        let plain = development_plan(app.path(), sdk, manifest(json!([])));
+        assert!(plain.stampable && !plain.entitlements.contains("keychain-access-groups"));
+        let own = "org.example.store";
+        let shared = "org.example.signin";
+        let files = "org.example.files";
+        let source = contract::Manifest::read(app.path()).unwrap();
+        let grants = Entitlements::new(&source, own, sdk, true, false, false);
+        let mut reader = grants.share_extension(&source);
+        reader.read_keychain_of(&grants);
+        let id = format!("{prefix}{own}");
+        assert_eq!(reader.keychain_access_groups, [format!("{id}.share"), id]);
+        for declared in [vec![shared, files], vec![own], vec![shared, own, files]] {
+            let plan = development_plan(app.path(), sdk, manifest(json!(declared)));
+            assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+            assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+            let source = contract::Manifest::read(app.path()).unwrap();
+            let grants = Entitlements::new(&source, own, sdk, true, false, false);
+            assert_eq!(plan.entitlements, grants.plist(false));
+            for (target, suffix) in [
+                (grants.share_extension(&source), ".share"),
+                (grants.widget_extension(&source), ".widgets"),
+                (grants, ""),
+            ] {
+                let id = format!("{own}{suffix}");
+                let mut expected = vec![format!("{prefix}{id}")];
+                for group in &declared {
+                    if *group != id {
+                        expected.push(format!("{prefix}{group}"));
+                    }
+                }
+                assert_eq!(target.keychain_access_groups, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_app_groups_reach_the_app_and_its_extensions() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+
+    let app = TempDir::new().unwrap();
+    let id = "org.example.store";
+    let manifest = |host: &str, groups| json!({"app":{"id":id,"name":"Test"},"host":{(host):{"appGroups":groups}}});
+    let shared = "group.org.example.shared";
+    for groups in [
+        json!(shared),
+        json!(["org.example.shared"]),
+        json!(["group."]),
+        json!(["group.*"]),
+        json!([shared, shared]),
+    ] {
+        write_hello_app(app.path(), manifest("ios", groups));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/appGroups"), "{error}");
+    }
+    for host in [
+        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
+    ] {
+        write_hello_app(app.path(), manifest(host, json!([shared])));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(
+            error.contains(&format!("/host/{host}/appGroups"))
+                && error.contains("host.ios.appGroups"),
+            "{error}"
+        );
+    }
+    let entitlement = "com.apple.security.application-groups";
+    let inbox = format!("group.{id}.share");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plain = development_plan(app.path(), sdk, manifest("ios", json!([])));
+        assert!(plain.stampable && !plain.entitlements.contains(entitlement));
+        let plan = development_plan(app.path(), sdk, manifest("ios", json!([shared])));
+        assert!(plan.entitlements.contains(&format!(
+            "<key>{entitlement}</key><array><string>{shared}</string></array>"
+        )));
+        // A Simulator template cannot gain the entitlement sections.
+        assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+        assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+
+        let mut source = contract::Manifest::read(app.path()).unwrap();
+        source.json["share_target"] = json!({"action":"/"});
+        source.json["host"]["ios"]["appGroups"] = json!([shared, inbox]);
+        let grants = Entitlements::new(&source, id, sdk, true, false, false);
+        assert_eq!(grants.application_groups, [inbox.as_str(), shared]);
+        let share = grants.share_extension(&source);
+        assert_eq!(share.application_groups, grants.application_groups);
+        let widget = grants.widget_extension(&source);
+        assert_eq!(widget.application_groups, [shared, inbox.as_str()]);
+        assert!(grants.watch_app(&source).application_groups.is_empty());
+
+        // The widgets and the app share the saved values, and no other extension reads them.
+        let values = format!("group.{id}.widgets");
+        source.json["widgets"] = json!([{}]);
+        source.json["host"]["ios"]["appGroups"] = json!([shared]);
+        let grants = Entitlements::new(&source, id, sdk, true, false, false);
+        assert_eq!(
+            grants.application_groups,
+            [inbox.as_str(), values.as_str(), shared]
+        );
+        let widget = grants.widget_extension(&source);
+        assert_eq!(widget.application_groups, [values.as_str(), shared]);
+        let share = grants.share_extension(&source);
+        assert_eq!(share.application_groups, [inbox.as_str(), shared]);
+    }
+}
+
+#[test]
+fn seeded_a_mail_app_registers_mailto_and_requests_the_entitlement() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+
+    let app = TempDir::new().unwrap();
+    let id = "org.example.mail";
+    let manifest = |host: &str, value: bool, protocol: &str| {
+        json!({"app":{"id":id,"name":"Mail"},"host":{(host):{"mailClient":value}},
+            "protocol_handlers":[{"protocol":protocol,"url":"/compose?to=%s"}]})
+    };
+    let mut archived = manifest("ios", true, "mailto");
+    archived["protocol_handlers"][0]["distribution_only"] = true.into();
+    for invalid in [manifest("ios", true, "mail"), archived] {
+        write_hello_app(app.path(), invalid);
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/mailClient"), "{error}");
+        assert!(error.contains("needs the mailto scheme"), "{error}");
+    }
+    write_hello_app(app.path(), manifest("ios", true, "mailto"));
+    contract::Manifest::read(app.path()).unwrap();
+    for host in [
+        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
+    ] {
+        write_hello_app(app.path(), manifest(host, true, "mailto"));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(
+            error.contains(&format!("/host/{host}/mailClient"))
+                && error.contains("host.ios.mailClient"),
+            "{error}"
+        );
+    }
+    write_hello_app(app.path(), manifest("ios", false, "mail"));
+    contract::Manifest::read(app.path()).unwrap();
+
+    let entitlement = "<key>com.apple.developer.mail-client</key><true/>";
+    let schemes = |value| {
+        json!({"app":{"id":id,"name":"Mail"},
+            "host":{"ios":{"mailClient":value,"urlSchemes":["MailTo"]}}})
+    };
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plain = development_plan(app.path(), sdk, schemes(false));
+        assert!(plain.stampable && !plain.entitlements.contains("mail-client"));
+        let plan = development_plan(app.path(), sdk, schemes(true));
+        assert!(plan.entitlements.contains(entitlement), "{plan:?}");
+        assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+        assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+
+        let source = contract::Manifest::read(app.path()).unwrap();
+        let grants = Entitlements::new(&source, id, sdk, true, false, false);
+        for bundle in [
+            grants.share_extension(&source),
+            grants.widget_extension(&source),
+            grants.watch_app(&source),
+        ] {
+            assert!(!bundle.plist(false).contains("mail-client"));
         }
     }
 }
@@ -636,4 +962,114 @@ fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
     let receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(signed.product_path).unwrap()).unwrap();
     assert_eq!(receipt["signed"], true);
+}
+
+#[test]
+fn alternate_icons_need_xcode_and_a_catalog_compiler() {
+    with_template(SdkTarget::Device, |template, _| {
+        let app = TempDir::new().unwrap();
+        let mut image = resvg::tiny_skia::Pixmap::new(1024, 1024).unwrap();
+        image.fill(resvg::tiny_skia::Color::WHITE);
+        image.save_png(app.path().join("icon.png")).unwrap();
+        write_hello_app(
+            app.path(),
+            serde_json::json!({
+                "app":{"id":"org.example.icons","name":"Food"},
+                "icons":[{"src":"icon.png"}],
+                "alternate_icons":[{"name":"Alt","icons":[{"src":"icon.png"}]}]
+            }),
+        );
+        for (host_target, has_xcode) in [
+            (Target::LinuxX64, true),
+            (Target::MacArm64, true),
+            (Target::MacArm64, false),
+        ] {
+            let req = StampRequest {
+                app_dir: app.path(),
+                host_target,
+                host_env: HostEnvironment {
+                    has_xcode,
+                    ..Default::default()
+                },
+                ..*template
+            };
+            let err = stamp(&req, |_| {}).unwrap_err();
+            assert_eq!(err.code, "stamp.not-stampable");
+            assert!(err.message.contains("alternate_icons") && err.message.contains("Xcode"));
+            assert_eq!(
+                err.message.contains("icon_compiler_required"),
+                host_target != Target::MacArm64 || !has_xcode,
+                "{err}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_launch_colour_is_compiled_with_xcode_and_left_to_ios_without_it() {
+    use exact_apple_stamp::stamp::{assemble, Tools};
+    use exact_apple_stamp::StampError;
+    fn compile(
+        _: &StampRequest,
+        manifest: &contract::Manifest,
+        _: &Path,
+        plist: &mut exact_apple_stamp::plist::PlistOptions,
+    ) -> Result<(), StampError> {
+        plist.launch_colour = exact_apple_stamp::icons::launch_colour(&manifest.json).is_some();
+        Ok(())
+    }
+    with_template(SdkTarget::Simulator, |template, _| {
+        for (colour, has_xcode, icons, named) in [
+            ("#1a1040", true, true, true),
+            ("#1a1040", false, true, false),
+            ("#1a1040", true, false, false),
+            ("#ffffff", true, true, false),
+        ] {
+            let app = TempDir::new().unwrap();
+            write_hello_app(
+                app.path(),
+                serde_json::json!({
+                    "app":{"id":"org.example.dusk","name":"Dusk"},
+                    "background_color":colour,
+                    "color_scheme_dark":{"theme_color":"#000000"}
+                }),
+            );
+            let out = TempDir::new().unwrap();
+            let req = StampRequest {
+                app_dir: app.path(),
+                out_dir: out.path(),
+                host_target: Target::MacArm64,
+                host_env: HostEnvironment {
+                    has_xcode,
+                    ..Default::default()
+                },
+                ..*template
+            };
+            let tools = Tools {
+                icons: icons.then_some(compile as _),
+                ..Default::default()
+            };
+            let built = assemble(&req, |_| {}, tools).unwrap();
+            let plist = fs::read_to_string(built.bundle_path.join("Info.plist")).unwrap();
+            assert_eq!(
+                plist.contains("UIColorName"),
+                named,
+                "{colour} {has_xcode} {icons}"
+            );
+        }
+        let app = TempDir::new().unwrap();
+        write_hello_app(
+            app.path(),
+            serde_json::json!({
+                "app":{"id":"org.example.dusk","name":"Dusk"},
+                "color_scheme_dark":{"icons":[{"src":"night.png"}]}
+            }),
+        );
+        let req = StampRequest {
+            app_dir: app.path(),
+            ..*template
+        };
+        let err = stamp(&req, |_| {}).unwrap_err();
+        assert!(err.message.contains("color_scheme_dark"), "{err}");
+    });
 }

@@ -102,10 +102,11 @@ pub struct TypographyRows {
     pub hyphens: u8,
     /// `0` = `auto`, `1` = `balance` (CSS Text 4 `text-wrap-style`).
     pub text_wrap_style: u8,
-    /// Two trim bits followed by the edge ordinal fit the spare byte in this row.
+    /// Two trim bits, three edge bits and the vertical writing bit.
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
+    pub language: super::Language,
 }
 
 impl TypographyRows {
@@ -114,7 +115,11 @@ impl TypographyRows {
     }
 
     pub fn text_box_edge(&self) -> u8 {
-        self.text_box >> 2
+        (self.text_box >> 2) & 7
+    }
+
+    pub fn writing_mode(&self) -> u8 {
+        self.text_box >> 5
     }
 }
 
@@ -180,13 +185,34 @@ impl ComputedStyle {
                 (P::OVERFLOW_WRAP, Some(V::Keyword(n))) => rows.overflow_wrap = n as u8,
                 (P::HYPHENS, Some(V::Keyword(n))) => rows.hyphens = n as u8 + 1,
                 (P::TEXT_WRAP_STYLE, Some(V::Keyword(n))) => rows.text_wrap_style = n as u8,
+                (P::WRITING_MODE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 5,
                 (P::TEXT_BOX_TRIM, Some(V::Keyword(n))) => rows.text_box |= n as u8,
                 (P::TEXT_BOX_EDGE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 2,
                 (P::TEXT_TRANSFORM, Some(V::Keyword(n))) => rows.text_transform = n as u8,
+                (P::LANGUAGE, Some(V::Language(n))) => rows.language = n,
                 _ => continue,
             }
         }
         (rows != TypographyRows::default()).then_some(rows)
+    }
+
+    /// The smallest percentage of its font size that this text shrinks to (`text-fit`), where it
+    /// shrinks at all.
+    pub fn text_fit(&self) -> Option<f32> {
+        match self.extension(P::TEXT_FIT) {
+            Some(V::Factor(limit)) if cfg!(exact_text_fit) => {
+                Some(f32::from_bits(limit)).filter(|limit| *limit < 100.)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether both styles measure a text of the same font alike.
+    pub fn measures_text_as(&self, other: &Self) -> bool {
+        self.measurement_typography() == other.measurement_typography()
+            && self.text_fit() == other.text_fit()
+            // Two line heights that agree at the authored size can differ at a smaller one.
+            && (self.text_fit().is_none() || self.text.start == other.text.start)
     }
 
     fn decoration(&self) -> u8 {
@@ -219,27 +245,65 @@ impl ComputedStyle {
             P::OVERFLOW_WRAP,
             P::HYPHENS,
             P::TEXT_WRAP_STYLE,
+            P::WRITING_MODE,
             P::TEXT_TRANSFORM,
             P::TEXT_BOX_EDGE,
+            P::LANGUAGE,
+            #[cfg(exact_face_options)]
+            P::FONT_VARIANT_CAPS,
+            #[cfg(exact_face_options)]
+            P::SYMBOL_VARIANT,
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
     }
 
-    pub(super) fn finish_typography(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
+    pub(super) fn finish_typography(
+        &mut self,
+        parent: Option<&Self>,
+        kind: crate::layout_seam::LayoutKind,
+    ) -> Result<(), CoreFault> {
         const _: () = assert!(
             P::WHITE_SPACE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_DECORATION.0 >= P::LETTER_SPACING.0
                 && P::OVERFLOW_WRAP.0 >= P::LETTER_SPACING.0
                 && P::HYPHENS.0 >= P::LETTER_SPACING.0
                 && P::TEXT_WRAP_STYLE.0 >= P::LETTER_SPACING.0
+                && P::WRITING_MODE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_TRANSFORM.0 >= P::LETTER_SPACING.0
                 && P::TEXT_BOX_EDGE.0 >= P::LETTER_SPACING.0
+                && P::LANGUAGE.0 >= P::LETTER_SPACING.0
         );
-        let Some(parent) = parent else { return Ok(()) };
-        if !parent.may_have_typography() {
-            return Ok(());
+        self.inherit_typography(parent, kind)?;
+        #[cfg(exact_face_options)]
+        {
+            use crate::layout_seam::LayoutKind::Image;
+            let set = |prop| match self.extension(prop) {
+                Some(V::Keyword(value)) => value as u8,
+                _ => 0,
+            };
+            let options = match kind {
+                Image => set(P::SYMBOL_VARIANT) << 3,
+                _ => set(P::FONT_VARIANT_CAPS) << 1 | set(P::ALLOWS_TIGHTENING) << 4,
+            };
+            // An inherited face brings its parent's options.
+            self.text.face.numeric = self.text.face.numeric & 1 | options;
         }
+        Ok(())
+    }
+
+    fn inherit_typography(
+        &mut self,
+        parent: Option<&Self>,
+        kind: crate::layout_seam::LayoutKind,
+    ) -> Result<(), CoreFault> {
+        #[cfg(exact_face_options)]
+        use crate::layout_seam::LayoutKind::Button;
+        use crate::layout_seam::LayoutKind::{Field, TextArea};
+
+        let Some(parent) = parent.filter(|p| p.may_have_typography()) else {
+            return Ok(());
+        };
         let start = parent
             .tokens
             .partition_point(|(id, _)| *id < FIRST_TYPOGRAPHY);
@@ -248,14 +312,27 @@ impl ComputedStyle {
         for &(id, value) in &parent.tokens[start..] {
             let prop = P(id & 0x7fff);
             match (prop, value) {
+                // Browsers start each text control with `letter-spacing: normal`.
+                (P::LETTER_SPACING, _) if matches!(kind, Field | TextArea) => {}
+                // A native control starts with the platform's font.
+                #[cfg(exact_face_options)]
+                (P::FONT_VARIANT_CAPS, _) if matches!(kind, Button | Field | TextArea) => {}
+                #[cfg(exact_face_options)]
+                (P::FONT_VARIANT_CAPS | P::SYMBOL_VARIANT, Some(v)) => {
+                    if self.extension(prop).is_none() {
+                        self.set_extension(prop, v)?;
+                    }
+                }
                 (
                     P::LETTER_SPACING
                     | P::WHITE_SPACE
                     | P::OVERFLOW_WRAP
                     | P::HYPHENS
                     | P::TEXT_WRAP_STYLE
+                    | P::WRITING_MODE
                     | P::TEXT_TRANSFORM
-                    | P::TEXT_BOX_EDGE,
+                    | P::TEXT_BOX_EDGE
+                    | P::LANGUAGE,
                     Some(v),
                 ) => {
                     if self.extension(prop).is_none() {

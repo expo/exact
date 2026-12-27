@@ -15,6 +15,7 @@ final class SceneSwitch: UISwitch {
   convenience init() {
     self.init(frame: .zero)
     addTarget(self, action: #selector(toggled), for: .valueChanged)
+    addSurround()
   }
 
   // UIKit can draw the switch wider than intrinsicContentSize.
@@ -26,6 +27,10 @@ final class SceneSwitch: UISwitch {
         x: newValue.midX - size.width / 2, y: newValue.midY - size.height / 2,
         width: size.width, height: size.height)
     }
+  }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    super.point(inside: point, with: event) || takesBeside(point, with: event)
   }
 
   /// UIKit's own switch traits read the state as on or off, and dimmed while disabled.
@@ -54,9 +59,9 @@ extension SessionView {
     let listensForPress = (control?.flags ?? 0) & (1 << 7) != 0
     if listensForPress != toggle.allControlEvents.contains(.touchUpInside) {
       if listensForPress {
-        toggle.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
+        toggle.addTarget(self, action: #selector(press), for: .touchUpInside)
       } else {
-        toggle.removeTarget(self, action: #selector(press(_:)), for: .touchUpInside)
+        toggle.removeTarget(self, action: #selector(press), for: .touchUpInside)
       }
     }
     let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
@@ -85,7 +90,9 @@ extension SessionView {
     guard runs > 0 else { return syncSwitchFace(id) }
     // Each run dispatches one posted event; the face follows the last.
     for run in 1...runs {
-      runPosted(shown: true) { [weak self] _ in if run == runs { self?.syncSwitchFace(id) } }
+      runPosted(shown: true, activation: true) { [weak self] _ in
+        if run == runs { self?.syncSwitchFace(id) }
+      }
     }
   }
 }

@@ -1,294 +1,7 @@
-use super::{finding, finding_sites, run};
+use super::{finding, finding_sites, run, Files};
 
-fn diagnostic_sites<'a>(out: &'a super::Envelope, name: &str) -> Vec<(&'a str, usize)> {
-    let error = out
-        .findings
-        .iter()
-        .find(|f| f.message.contains(name))
-        .unwrap_or_else(|| panic!("missing {name}: {:?}", out.findings));
-    error
-        .range
-        .iter()
-        .chain(error.related.iter().map(|r| &r.range))
-        .map(|r| (r.file.as_str(), r.line))
-        .collect()
-}
-
-#[test]
-fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
-    let source = br#"component App:
-  state clicks = 0
-  action count(event: MouseEvent):
-    clicks = event.detail
-  view:
-    column:
-      button "Count" press=count
-      dialog:
-        ::backdrop:
-          background-color="red"
-        svg:
-          filter id="shadow":
-            feOffset dy=clicks
-            feOffset dy=2
-"#;
-    let (out, _) = run("exact check ios", &[("app.contract", source)]);
-    assert_eq!(
-        diagnostic_sites(&out, "`feOffset`"),
-        [("app.contract", 13), ("app.contract", 14)]
-    );
-    assert_eq!(diagnostic_sites(&out, "::backdrop"), [("app.contract", 10)]);
-    assert_eq!(
-        diagnostic_sites(&out, "MouseEvent.detail"),
-        [("app.contract", 4)]
-    );
-}
-
-#[test]
-fn native_checks_locate_filter_elements_across_imports() {
-    let entry = br#"use Panel from "./Panel.contract"
-component App:
-  view:
-    column:
-      svg:
-        filter id="shape":
-          feOffset dy=1
-      Panel()
-"#;
-    let panel = r#"component Panel:
-  view:
-    svg:
-      filter id="shade":
-        feOffset dy=2
-"#;
-    for (prefix, sites) in [
-        ("", [("Panel.contract", 4), ("app.contract", 6)]),
-        ("\n\n\n", [("app.contract", 6), ("Panel.contract", 7)]),
-    ] {
-        let imported = format!("{prefix}{panel}");
-        let files: super::Files = &[
-            ("app.contract", entry),
-            ("Panel.contract", imported.as_bytes()),
-        ];
-        for host in ["ios", "android", "macos", "linux"] {
-            let (out, _) = run(&format!("exact check {host}"), files);
-            assert_eq!(diagnostic_sites(&out, "`filter`"), sites, "{host}");
-            assert_eq!(
-                diagnostic_sites(&out, "`feOffset`"),
-                sites.map(|(file, line)| (file, line + 1)),
-                "{host}"
-            );
-        }
-    }
-}
-
-const ACCOUNT_MANIFEST: &[u8] = include_bytes!("../../../contract/tests/fixtures/account/app.json");
-
-fn account_filter() -> String {
-    include_str!("../../../contract/tests/fixtures/account/app.contract")
-        .replace(
-            "component Notebook:",
-            "component Notebook:\n  state query = \" \"",
-        )
-        .replace(
-            "text profile.subject",
-            "text profile.subject filter=(query.trim())",
-        )
-}
-
-#[test]
-fn ios_locates_a_refused_filter_in_an_account_collection() {
-    let manifest = ACCOUNT_MANIFEST;
-    let source = account_filter();
-    let files = [("app.contract", source.as_bytes()), ("app.json", manifest)];
-    let (out, _) = run("exact check ios", &files);
-    let error = finding(&out, "style-binding.computed").expect("filter refusal");
-    let range = error.range.as_ref().unwrap();
-    assert_eq!(&source[range.start..range.end], "filter");
-    assert!(error.expected.as_deref().unwrap().contains("blur(4px)"));
-    let mixed = source.replace("column:", "column display=query:");
-    let (out, _) = run(
-        "exact check ios",
-        &[("app.contract", mixed.as_bytes()), ("app.json", manifest)],
-    );
-    let mut errors = out
-        .findings
-        .iter()
-        .filter(|f| f.actual.as_deref() == Some("style-binding.computed"));
-    for (name, example) in [("display", "display="), ("filter", "blur(4px)")] {
-        let finding = errors
-            .next()
-            .unwrap_or_else(|| panic!("{:?}", out.findings));
-        let range = finding.range.as_ref().unwrap();
-        assert_eq!(&mixed[range.start..range.end], name);
-        assert!(finding.expected.as_deref().unwrap().contains(example));
-        assert!(finding.message.contains(name));
-        assert!(!finding.message.contains("format-7"));
-    }
-    assert!(errors.next().is_none());
-    let mixed = source.replace(
-        "filter=(query.trim())",
-        "filter=(query.trim())\n        text \"Lake\" filter=\"contrast(1.5)\"",
-    );
-    let (out, _) = run(
-        "exact check ios",
-        &[("app.contract", mixed.as_bytes()), ("app.json", manifest)],
-    );
-    assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
-    for (key, declaration) in [
-        ("style-binding.computed", "filter=(query.trim())"),
-        ("value.style.filter", r#"filter="contrast(1.5)""#),
-    ] {
-        let error = finding(&out, key).unwrap();
-        let range = error.range.as_ref().unwrap();
-        assert_eq!(range.start, mixed.find(declaration).unwrap());
-        assert_eq!(&mixed[range.start..range.end], "filter");
-        assert!(error.expected.as_deref().unwrap().contains("64px"));
-    }
-    let mixed = source.replace(
-        "filter=(query.trim())",
-        r#"filter=(query.trim())
-        text "Sky" background-image=(query.trim())
-        view color-scheme=(query.trim())
-        button "Sync" refresh=signIn"#,
-    );
-    let (out, _) = run(
-        "exact check ios",
-        &[("app.contract", mixed.as_bytes()), ("app.json", manifest)],
-    );
-    assert_eq!(out.findings.len(), 4, "{:?}", out.findings);
-    for (name, key, hint) in [
-        ("filter", "style-binding.computed", "blur(4px)"),
-        ("background-image", "value.style.background_image", "view"),
-        ("color-scheme", "style-binding.computed", "color-scheme="),
-        ("refresh", "handlers.refresh-target", "scroll"),
-    ] {
-        let error = out
-            .findings
-            .iter()
-            .find(|f| {
-                f.range
-                    .as_ref()
-                    .is_some_and(|r| &mixed[r.start..r.end] == name)
-            })
-            .unwrap_or_else(|| panic!("{name}: {:?}", out.findings));
-        assert_eq!(error.actual.as_deref(), Some(key));
-        assert!(
-            error.expected.as_deref().unwrap().contains(hint),
-            "{error:?}"
-        );
-        assert!(!error.message.contains("format-7"));
-    }
-    let fixed = source.replace(
-        "query.trim()",
-        r#"query.trim().isEmpty() ? "none" : "blur(4px)""#,
-    );
-    let (out, _) = run(
-        "exact check ios",
-        &[("app.contract", fixed.as_bytes()), ("app.json", manifest)],
-    );
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-}
-
-#[test]
-fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter() {
-    use exact_apple_tool::{build, Failure};
-
-    let source = account_filter()
-        .replace(
-            "column:",
-            r#"column id="status" intersect=signIn:
-      input id="query" value=query input=typeTitle aria-label="Colors" caret-color="AccentColor""#,
-        )
-        .replace(
-            "  action signIn:",
-            r#"  action typeTitle(v: string):
-    query = v
-  action signIn:
-    openURL("https://example.com/")
-    openURL("https://example.com/", "status")
-    setSelectionRange("query", 1, 3)
-    setSelectionRange("query", 1, 3, "backward")"#,
-        );
-    let files = [
-        ("app.contract", source.as_bytes()),
-        ("app.json", ACCOUNT_MANIFEST),
-    ];
-    let (checked, _) = run("exact check ios", &files);
-    let app = super::Scratch::new(&files);
-    let options = build::Options {
-        simulator: true,
-        development: false,
-        reference: false,
-    };
-    let error = build::build_app_from(options, "account", &app.0.join("app.contract")).unwrap_err();
-    let Failure::Admission(archive) = error else {
-        panic!("{error:?}");
-    };
-    for findings in [&checked.findings, &archive] {
-        assert_eq!(findings.len(), 5, "{findings:?}");
-        for (key, name) in [
-            ("command.openURL.reply", "openURL"),
-            ("command.setSelectionRange.direction", "setSelectionRange"),
-            ("style-binding.computed", "filter"),
-            ("style.caret_color", "caret-color"),
-            ("handlers.event.intersect", "intersect"),
-        ] {
-            let found = findings
-                .iter()
-                .find(|f| f.actual.as_deref() == Some(key))
-                .unwrap();
-            let range = found.range.as_ref().unwrap_or_else(|| panic!("{found:?}"));
-            assert_eq!(range.start, source.rfind(name).unwrap());
-            assert_eq!(&source[range.start..range.end], name);
-            assert!(found.related.is_empty());
-        }
-    }
-}
-
-#[test]
-fn ios_distinguishes_an_invalid_filter_from_an_unsupported_surface() {
-    let source = r##"component App:
-  state query = "none"
-  view:
-    column:
-      text "Lake" filter="contrast(1.5)"
-      text "Sea" background-color="light-dark(#ff0000, #000000)" filter="blur(4px)"
-      view color-scheme=(query.trim())
-"##;
-    let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-    assert_eq!(out.findings.len(), 3, "{:?}", out.findings);
-    let scheme = finding(&out, "style-binding.computed").unwrap();
-    assert_eq!(scheme.range.as_ref().unwrap().line, 7);
-    assert!(scheme
-        .expected
-        .as_deref()
-        .unwrap()
-        .contains("color-scheme="));
-    for (line, hint, wrong) in [(5, "64px", "wrapper"), (6, "wrapper", "64px")] {
-        let error = out
-            .findings
-            .iter()
-            .find(|err| err.range.as_ref().is_some_and(|range| range.line == line))
-            .unwrap();
-        assert_eq!(error.actual.as_deref(), Some("value.style.filter"));
-        let cause = if line == 5 {
-            "unsupported filter value"
-        } else {
-            "cannot draw this foreground blur"
-        };
-        assert!(error.message.contains(cause), "{error:?}");
-        let advice = error.expected.as_deref().unwrap();
-        assert!(advice.contains(hint) && !advice.contains(wrong), "{advice}");
-    }
-}
-
-#[test]
-fn ios_explains_where_to_put_a_blurred_box_margin() {
-    let source = "component App:\n  view:\n    column margin-top=5 filter=\"blur(3px)\"\n";
-    let out = run("exact check ios", &[("app.contract", source.as_bytes())]).0;
-    let error = finding(&out, "value.style.filter").unwrap();
-    assert!(error.message.contains("parent"), "{error:?}");
-}
+#[path = "ios/events.rs"]
+mod events;
 
 #[test]
 fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
@@ -325,294 +38,157 @@ fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
 }
 
 #[test]
-fn ios_locates_a_refused_filter_and_accepts_the_suggested_blur() {
-    let source = r#"component App:
-  state query = " "
-  view:
-    column:
-      text "Lake" filter=(query.trim().isEmpty() ? "none" : "blur(65px)")
-"#;
-    let check = |src: &str| run("exact check ios", &[("app.contract", src.as_bytes())]).0;
-    let key = "style-binding.computed";
-    let repair = r#"filter=(query.trim().isEmpty() ? "none" : "blur(4px)")"#;
-    for refused in [
-        source.to_owned(),
-        source.replace(r#""blur(65px)""#, "query.trim()"),
-        source
-            .replace(
-                "  state query",
-                "  state names: string[] = []\n  state query",
+fn native_targets_shrink_one_line_of_plain_text() {
+    let source = |view: &str| format!("component App:\n  view:\n    {view}\n");
+    let line = source(r#"text "A" white-space="nowrap" text-fit="shrink 90%""#);
+    let title = source(r#"button "A" white-space="nowrap" text-fit="shrink 90%""#);
+    for host in ["ios", "android", "macos", "linux", "windows"] {
+        let check = |source: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
             )
-            .replace("query.trim().isEmpty()", "names.isEmpty()")
-            .replace("blur(65px)", "blur(2px)"),
-    ] {
-        let out = check(&refused);
-        let error = finding(&out, key).unwrap();
+            .0
+        };
+        let out = check(&line);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let out = check(&title);
+        let [error] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings)
+        };
         let range = error.range.as_ref().unwrap();
-        assert_eq!(&refused[range.start..range.end], "filter");
-        assert!(error.message.contains("filter"), "{error:?}");
-        assert!(
-            error
-                .expected
-                .as_deref()
-                .is_some_and(|s| s.contains(repair)),
-            "{error:?}"
-        );
-        let fixed = format!("{}{repair}\n", &refused[..range.start]);
-        assert_eq!(check(&fixed).exit_code, 0);
-    }
-    check_filter_and_other_repair(
-        &source.replace("column:", "column display=query:"),
-        "display",
-        "display=",
-    );
-    for condition in [
-        r#"query.trim().isEmpty() ? "none" : query.trim()"#,
-        r#"names.isEmpty() ? "none" : "blur(2px)""#,
-    ] {
-        let two = source.replace("  view:", "  state names: string[] = []\n  view:");
-        let out = check(&format!(
-            "{two}      if false:\n        text \"Peak\" filter=({condition})\n"
-        ));
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", 6), ("app.contract", 8)]
-        );
-        assert!(finding(&out, key)
-            .unwrap()
-            .expected
-            .as_deref()
-            .unwrap()
-            .contains(repair));
+        assert_eq!(&title[range.start..range.end], "text-fit", "{host}");
+        let repair = error.expected.as_deref().unwrap_or(&error.message);
+        assert!(repair.contains("text-overflow"), "{host}: {repair}");
     }
 }
 
 #[test]
-fn ios_reports_the_open_scheme_and_filter_with_their_own_repairs() {
-    let source = r#"component App:
-  state query = "none"
-  state x = 1
-  view:
-    column:
-      if false:
-        text "Lake" color-scheme=(query.trim()) opacity=(x / 2)
-        text "Peak" filter=(query.trim())
-"#;
-    check_filter_and_other_repair(source, "color-scheme", "color-scheme=");
-}
-
-#[test]
-fn ios_keeps_a_sibling_paint_when_the_host_refuses_a_filter() {
-    let source = br#"component App:
-  state query = "none"
-  view:
-    column filter=(query.trim()):
-      view color-scheme=(query.trim())
-"#;
-    let (out, _) = run("exact check ios", &[("app.contract", source)]);
-    assert_eq!(
-        finding_sites(&out, "style-binding.computed"),
-        [("app.contract", 5)]
-    );
-    let paint = finding(&out, "style-binding.computed").unwrap();
-    assert!(paint.expected.as_deref().unwrap().contains("color-scheme="));
-    assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
-}
-
-#[test]
-fn ios_suggests_a_literal_blur_only_on_a_surface_that_can_draw_it() {
-    let source = r##"component App:
-  state query = "none"
-  state names: string[] = []
-  view:
-    column:
-      text "Lake" background-color="#ff0000" filter=(query.trim())
-      text "Sea" filter=(query.trim())
-"##;
-    for condition in ["query.trim()", r#"names.isEmpty() ? "none" : "blur(2px)""#] {
-        let src = source.replace("query.trim()", condition);
-        let (out, _) = run("exact check ios", &[("app.contract", src.as_bytes())]);
-        let key = "value.style.filter";
-        assert_eq!(finding_sites(&out, key), [("app.contract", 6)]);
-        let computed = "style-binding.computed";
-        assert_eq!(finding_sites(&out, computed), [("app.contract", 7)]);
-        let advice = |key| finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(advice(key).contains("standalone"));
-        assert!(advice(computed).contains("blur(4px)"));
-    }
-}
-
-#[test]
-fn ios_keeps_filter_guidance_after_extracting_a_percentage_repair() {
-    let source = r#"component App:
-  state wide = false
-  state query = " "
-  view:
-    row(width=300):
-      column(width=wide ? "50%" : "33.333%", height=8)
-      text "Lake" filter=(query.trim())
-"#;
-    check_filter_and_other_repair(source, "width", "33.33%");
-}
-
-fn check_filter_and_other_repair(source: &str, other: &str, example: &str) {
-    let out = run("exact check ios", &[("app.contract", source.as_bytes())]).0;
-    let repairs: Vec<_> = out
-        .findings
-        .iter()
-        .filter(|f| f.actual.as_deref() == Some("style-binding.computed"))
-        .map(|f| {
-            let r = f.range.as_ref().unwrap();
-            (
-                &source[r.start..r.end],
-                f.expected.as_deref().unwrap_or_default(),
-            )
-        })
-        .collect();
-    assert_eq!(repairs.len(), 2, "{:?}", out.findings);
-    for (style, hint) in [(other, example), ("filter", "blur(4px)")] {
-        assert!(
-            repairs
-                .iter()
-                .any(|&(name, text)| name == style && text.contains(hint)),
-            "{repairs:?}"
-        );
-    }
-    assert!(finding(&out, "regions.style-binding.computed").is_none());
-}
-
-#[test]
-fn ios_does_not_suggest_literal_values_for_an_unsupported_style() {
-    let source = r##"component App:
-  state tint = "#112233"
-  state query = "none"
-  view:
-    column:
-      input type="text" aria-label="Filter" caret-color=(tint.trim())
-      text "Lake" filter=(query.trim())
-"##;
-    let out = run("exact check ios", &[("app.contract", source.as_bytes())]).0;
-    assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
-    assert_eq!(
-        finding_sites(&out, "style.caret_color"),
-        [("app.contract", 6)]
-    );
-    assert_eq!(
-        finding_sites(&out, "style-binding.computed"),
-        [("app.contract", 7)]
-    );
-}
-
-#[test]
-fn ios_does_not_offer_a_literal_paint_for_a_canvas_refusal() {
-    let source = br#"component App:
-  state query = "none"
-  view:
-    column:
-      text "Lake" filter=(query.trim())
-      canvas surface=rectangle(2) width=100 height=100
-      view background-image=(query.trim())
-"#;
-    let (out, _) = run(
-        "exact check ios",
-        &[("app.contract", source), ("data/Cargo.toml", b"")],
-    );
-    assert_eq!(
-        finding_sites(&out, "host.ios.node.3.style.background_image"),
-        [("app.contract", 7)]
-    );
-    assert_eq!(
-        finding_sites(&out, "style-binding.computed"),
-        [("app.contract", 5)]
-    );
-    assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
-}
-
-#[test]
-fn ios_keeps_independent_paint_repairs_at_their_own_sites() {
-    let check = |styles: &str| {
-        let source = format!(
-            r#"component App:
-  state query = "none"
-  view:
-    column:
-      text "Lake" filter=(query.trim())
-      {styles}
-"#
-        );
-        run("exact check ios", &[("app.contract", source.as_bytes())]).0
+fn a_timer_that_waits_names_the_hosts_that_run_it() {
+    let source = |timer: &str| {
+        format!("component App:\n  state n = 0\n  task beat when n < 9:\n    {timer}\n  action tick:\n    n = n + 1\n  view:\n    text `${{n}}`\n")
     };
-    let computed = "style-binding.computed";
-    let image = r#"background-image=(query.trim())"#;
-    let scheme = "color-scheme=(query.trim())";
-    for (first, second, key) in [
-        (
-            format!(r#"text "Sky" {image}"#),
-            format!("view {image}"),
-            "value.style.background_image",
-        ),
-        (
-            "view rotate=(query.trim())".into(),
-            format!("view {scheme}"),
-            "value.style.rotate",
-        ),
-        (
-            "view transform-origin=(query.trim())".into(),
-            format!("view {scheme}"),
-            "value.style.transform_origin",
-        ),
-    ] {
-        let out = check(&format!("{first}\n      {second}"));
-        assert_eq!(finding_sites(&out, key), [("app.contract", 6)]);
-        let lines: Vec<_> = out
-            .findings
-            .iter()
-            .filter(|f| f.actual.as_deref() == Some(computed))
-            .map(|f| f.range.as_ref().unwrap().line)
-            .collect();
-        assert_eq!(lines, [5, 7], "{key}");
-    }
-    let mixed = check(&format!("view display=(query.trim())\n      view {scheme}"));
-    assert_eq!(mixed.findings.len(), 3, "{:?}", mixed.findings);
-    for (line, hint) in [(5, "blur(4px)"), (6, "display="), (7, "color-scheme=")] {
-        let error = mixed
-            .findings
-            .iter()
-            .find(|f| f.range.as_ref().is_some_and(|r| r.line == line))
-            .unwrap_or_else(|| panic!("line {line}: {:?}", mixed.findings));
-        assert_eq!(error.actual.as_deref(), Some(computed));
-        assert!(
-            error.expected.as_deref().unwrap().contains(hint),
-            "{error:?}"
-        );
-        assert!(error.related.is_empty());
+    for host in ["ios", "android", "macos", "linux"] {
+        let check = |timer: &str| {
+            let source = source(timer);
+            let command = format!("exact check {host}");
+            run(&command, &[("app.contract", source.as_bytes())]).0
+        };
+        for wait in ["frame", "update", "scrollend", "idle"] {
+            let out = check(&format!("after(1, tick, wait={wait})"));
+            if (host, wait) == ("macos", "update") {
+                assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+                continue;
+            }
+            let repair = out.findings[0].expected.as_deref().unwrap_or_default();
+            assert!(
+                repair.contains(&format!("`wait={wait}`")),
+                "{host}: {repair}"
+            );
+        }
+        for instead in ["after(1, tick)", "every(frame, tick)"] {
+            let out = check(instead);
+            assert_eq!(out.exit_code, 0, "{host} {instead}: {:?}", out.findings);
+        }
     }
 }
 
 #[test]
-fn ios_accepts_a_shared_filter_and_marks_a_bad_arm_once() {
-    let source = r#"component App:
-  state term = "Lake"
+fn a_host_typesets_a_text_in_its_language_or_names_lang() {
+    let source = "component App:\n  view:\n    text \"骨\" lang=\"ja\"\n";
+    let manifest = br#"{"app":{"id":"org.example.language","name":"Language"}}"#;
+    let files = [
+        ("app.contract", source.as_bytes()),
+        ("app.json", manifest.as_slice()),
+    ];
+    for host in ["web", "android", "linux", "ios", "macos", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        if host != "windows" {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+            continue;
+        }
+        let [error] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        assert!(error.message.contains("Remove `lang`"), "{}", error.message);
+    }
+}
+
+#[test]
+fn the_choice_guides_checklist_passes_the_ios_check() {
+    let guide = include_str!("../../../contract/cli/src/vocab/concepts.md");
+    let (_, example) = guide.split_once("A checklist every host accepts:").unwrap();
+    let example = example.split("```").nth(1).unwrap();
+    let example = example.strip_prefix("contract\n").unwrap();
+    let manifest = br#"{"app":{"id":"org.example.checklist","name":"Checklist"}}"#;
+    let files = [
+        ("app.contract", example.as_bytes()),
+        ("app.json", manifest.as_slice()),
+    ];
+    let mut refused = Vec::new();
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let command = format!("exact check {host}");
+        let out = run(&command, &files).0;
+        if out.exit_code != 0 {
+            refused.push((host, out.findings));
+        }
+    }
+    assert!(refused.is_empty(), "{refused:?}");
+    let plain = "component App:\n  state on = false\n  action set(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" checked=on change=set aria-label=\"Milk\"\n";
+    let out = run("exact check ios", &[("app.contract", plain.as_bytes())]).0;
+    assert_ne!(out.exit_code, 0);
+}
+
+#[test]
+fn a_line_is_cut_in_its_middle_where_the_target_can_draw_it() {
+    let source = |view: &str| {
+        format!("component App:\n  view:\n    {view} overflow=\"hidden\" text-overflow=\"-exact-middle\"\n")
+    };
+    let line = source(r#"text "lesson-01.pdf" white-space="nowrap""#);
+    let paragraph = source(r#"text "lesson-01.pdf" line-clamp=1"#);
+    let title = source(r#"button "lesson-01.pdf" white-space="nowrap""#);
+    let nowrap = r#"`white-space="nowrap"`"#;
+    let other = "a `text` of its own";
+    for (host, line_repair, repair) in [
+        ("ios", None, nowrap),
+        ("macos", None, nowrap),
+        ("android", None, nowrap),
+        ("linux", None, nowrap),
+        ("windows", Some(other), other),
+        ("web", Some(other), other),
+    ] {
+        for (source, repair) in [
+            (&line, line_repair),
+            (&paragraph, Some(repair)),
+            (&title, Some(repair)),
+        ] {
+            let command = format!("exact check {host}");
+            let out = run(&command, &[("app.contract", source.as_bytes())]).0;
+            let Some(repair) = repair else {
+                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                continue;
+            };
+            let [error] = &out.findings[..] else {
+                panic!("{host}: {:?}", out.findings)
+            };
+            let range = error.range.as_ref().unwrap();
+            assert_eq!(&source[range.start..range.end], "text-overflow", "{host}");
+            assert!(error.message.contains(repair), "{host}: {}", error.message);
+        }
+    }
+    // A value that is only known at run time can become this one.
+    let open = r#"component App:
+  state cut = "-exact-middle"
+  action typed(value: string):
+    cut = value
   view:
     column:
-      Panel(query=" ")
-      Panel(query=term)
-component Panel(query: string):
-  view:
-    text "Lake" filter=(query.trim().isEmpty() ? "none" : "blur(2px)")
+      input value=cut input=typed aria-label="Cut"
+      text "lesson-01.pdf" white-space="nowrap" overflow="hidden" text-overflow=cut
 "#;
-    let check = |src: &str| run("exact check ios", &[("app.contract", src.as_bytes())]).0;
-    let bad = check(&source.replace("blur(2px)", "blur(65px)"));
-    assert_eq!(
-        finding_sites(&bad, "style-binding.computed"),
-        [("app.contract", 9)]
-    );
-    assert!(
-        finding(&bad, "regions.style-binding.computed").is_none(),
-        "{:?}",
-        bad.findings
-    );
-    assert_eq!(check(source).exit_code, 0);
+    let out = run("exact check windows", &[("app.contract", open.as_bytes())]).0;
+    let refused = out.findings.iter().any(|f| f.message.contains(other));
+    assert!(refused, "{:?}", out.findings);
 }
 
 #[test]
@@ -645,7 +221,50 @@ fn two_finger_world_refusal_points_to_the_undeclared_entry() {
 }
 
 #[test]
-fn intersect_refusal_points_to_an_admitted_list_edge() {
+fn multi_touch_worlds_are_refused_by_name_where_they_do_not_run() {
+    let app = |names: &str| {
+        format!(
+            r#"{{"app":{{"id":"org.exact.game","name":"Game"}},"worlds":{{"world":"exact-game-dice"}},"multiTouchWorlds":{names}}}"#
+        )
+    };
+    let check = |host: &str, names: &str| {
+        let contract = b"component App:\n  view:\n    text \"Ready\"\n";
+        let manifest = app(names);
+        let files: super::Files = &[
+            ("app.json", manifest.as_bytes()),
+            ("app.contract", contract),
+        ];
+        run(&format!("exact check {host}"), files).0
+    };
+    for (host, instead) in [
+        ("ios", "name it in `apple.twoFingerWorlds` instead"),
+        ("macos", "reads with `pointers()`"),
+        ("linux", "reads with `pointers()`"),
+        ("windows", "reads with `pointers()`"),
+    ] {
+        let out = check(host, r#"["world"]"#);
+        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
+        let refused = finding(&out, "multiTouchWorlds").unwrap();
+        assert!(refused.message.contains(instead), "{}", refused.message);
+        assert!(finding(&check(host, "[]"), "multiTouchWorlds").is_none());
+    }
+    for host in ["web", "android"] {
+        let out = check(host, r#"["world"]"#);
+        let warned = finding(&out, "multiTouchWorlds").map(|found| found.message.as_str());
+        let opt_in = "Set `multiTouch: true` in the game's page.mjs";
+        assert_eq!(warned.is_some(), host == "web", "{:?}", out.findings);
+        assert!(warned.is_none_or(|why| why.contains(opt_in)), "{warned:?}");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let undeclared = check(host, r#"["world","garden"]"#);
+        assert_eq!(undeclared.exit_code, 1);
+        let why = "Declare `garden` in `worlds`";
+        let named = undeclared.findings.iter().any(|f| f.message.contains(why));
+        assert!(named, "{:?}", undeclared.findings);
+    }
+}
+
+#[test]
+fn ios_accepts_intersection_list_edges_and_offsets() {
     let source = r#"component App:
   state count = 10
   action loadMore:
@@ -667,14 +286,7 @@ fn intersect_refusal_points_to_an_admitted_list_edge() {
     );
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
     let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-    let key = "handlers.event.intersect";
-    assert_eq!(ios.exit_code, 1);
-    assert_eq!(finding_sites(&ios, key), [("app.contract", 8)]);
-    let error = finding(&ios, key).unwrap();
-    let hint = error.expected.as_deref().expect("intersect repair");
-    for term in ["`reachend=`", "`list virtualized=true`", "`scroll=`"] {
-        assert!(hint.contains(term), "{error:?}");
-    }
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
     let fixed = source
         .replace(" intersect=loadMore", "")
         .replace("list virtualized", "list reachend=loadMore virtualized");
@@ -693,58 +305,22 @@ fn intersect_refusal_points_to_an_admitted_list_edge() {
 }
 
 #[test]
-fn a_filter_and_a_missing_module_keep_their_own_declarations() {
-    use exact_apple_tool::{build, Failure};
-
-    let source = r#"use PhotoAsset, pickMedia as attach from "@exact/photos"
-component App:
-  state query = "none"
-  mutation saved as shape PhotoAsset[]
-  action record:
-    send saved = attach()
-  action repeatRecord:
-    send saved = attach()
+fn ios_accepts_the_measured_size_of_a_container_and_a_label() {
+    let source = r#"component App:
+  state w = 0
+  state tab = 0
+  action sized(width: number, height: number):
+    w = width
+  action labelled(width: number, height: number):
+    tab = width
   view:
-    column:
-      text "Lake" filter=(query.trim())
-      button "Record" press=record
-      button "Again" press=repeatRecord
+    column resize=sized:
+      text `${w}`
+      text "Today" align-self="flex-start" resize=labelled
+      view width=tab height=2 background-color="AccentColor"
 "#;
-    let manifest = br#"{"app":{"id":"org.exact.test","name":"Test"},"packages":["@exact/photos"]}"#;
-    let app = super::Scratch::new(&[("app.contract", source.as_bytes()), ("app.json", manifest)]);
-    let options = build::Options {
-        simulator: true,
-        development: false,
-        reference: false,
-    };
-    let error =
-        build::build_app_from(options, "recorder", &app.0.join("app.contract")).unwrap_err();
-    let Failure::Admission(findings) = error else {
-        panic!("{error:?}");
-    };
-    for (key, name) in [
-        ("style-binding.computed", "filter"),
-        ("modules.send", "attach"),
-        ("send.modules", "attach"),
-        ("completion.modules", "attach"),
-    ] {
-        let mut matching = findings.iter().filter(|f| f.actual.as_deref() == Some(key));
-        let first = matching
-            .next()
-            .unwrap_or_else(|| panic!("{key}: {findings:?}"));
-        assert!(matching.next().is_none(), "{key}: {findings:?}");
-        let sites: Vec<_> = first
-            .range
-            .iter()
-            .chain(first.related.iter().map(|r| &r.range))
-            .map(|r| (r.line, &source[r.start..r.end]))
-            .collect();
-        if name == "filter" {
-            assert_eq!(sites, [(11, name)]);
-        } else {
-            assert_eq!(sites, [(6, name), (8, name)], "{key}");
-        }
-    }
+    let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
+    assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
 }
 
 #[test]
@@ -791,6 +367,85 @@ component Recorder:
         panic!("expected module help in {d:?}");
     };
     assert_eq!(argv, &["exact", "help", "module"]);
+}
+
+#[test]
+fn a_package_beside_a_canvas_drawn_in_rust_is_marked_where_it_is_used() {
+    let source = r#"use Map, MapCenter from "@exact/maps"
+use setAppBadge as count from "@exact/notifications"
+component App:
+  action go:
+    count(count=2)
+  view:
+    column:
+      button "Go" press=go
+      canvas surface=rectangle(2) width=100 height=100
+      map center=MapCenter(latitude=1, longitude=2) zoom=12 width=100 height=100
+"#;
+    let manifest = br#"{
+      "app": {"id": "org.example.beside", "name": "Beside"},
+      "packages": ["@exact/maps", "@exact/notifications"],
+      "grants": ["notifications.deliver"]
+    }"#;
+    let check = |source: &str| {
+        run(
+            "exact check ios",
+            &[
+                ("app.json", manifest),
+                ("app.contract", source.as_bytes()),
+                ("data/Cargo.toml", b""),
+            ],
+        )
+        .0
+    };
+    let plain = check(&source.replace(
+        "      canvas surface=rectangle(2) width=100 height=100\n",
+        "",
+    ));
+    assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
+    let out = check(source);
+    assert_ne!(out.exit_code, 0);
+    for (key, line, what) in [
+        ("modules.send", 5, "`setAppBadge`"),
+        ("host.ios.native-views", 10, "the `map` view"),
+    ] {
+        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
+        let repair = format!("Remove {what} or each `canvas` that `data/` draws.");
+        let found = finding(&out, key).unwrap();
+        assert_eq!(found.expected.as_deref(), Some(&*repair), "{found:?}");
+    }
+    assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
+}
+
+#[test]
+fn a_module_linked_ahead_of_use_names_the_manifest_entry_to_remove() {
+    let manifest = br#"{
+      "app": {"id": "org.example.beside", "name": "Beside"},
+      "packages": ["local/ping"],
+      "link": ["local/ping"],
+      "worlds": {"world": "exact-game-vector-swarm"}
+    }"#;
+    let (out, _) = run(
+        "exact check ios",
+        &[
+            ("app.json", manifest),
+            (
+                "app.contract",
+                b"component App:\n  view:\n    text \"Ready\"\n",
+            ),
+            (
+                "modules/ping/module.contract",
+                b"module:\n  async read() -> string\n",
+            ),
+            ("modules/ping/ios/Ping.swift", b""),
+        ],
+    );
+    let found = finding(&out, "modules.send").unwrap();
+    let advice = found.expected.as_deref().unwrap();
+    assert!(
+        advice.contains("`local/ping` from `link`") && advice.contains("`worlds`"),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -849,7 +504,7 @@ fn refused_touch_action_keeps_the_controls_own_error() {
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     assert!(finding(&out, "host.ios.node.0.style.touch_action").is_some());
-    assert!(finding(&out, "host.ios.time-precision").is_some());
+    assert!(finding(&out, "host.ios.time-step").is_some());
 }
 
 #[test]
@@ -904,7 +559,7 @@ fn percentage_choices_name_only_inexact_literals_and_offer_admitted_values() {
     assert_eq!(overflow.range.as_ref().unwrap().line, 6);
     assert_eq!(overflow.actual.as_deref(), Some(key));
     assert!(!overflow.message.contains("percent"));
-    assert!(overflow.expected.is_none());
+    assert!(overflow.message.contains("a computed `overflow-x`"));
 }
 
 #[test]
@@ -1046,6 +701,35 @@ fn distinguishes_computed_touch_action_from_other_computed_styles() {
 }
 
 #[test]
+fn native_checks_warn_about_settings_that_only_the_web_uses() {
+    let source = br#"routes nav:
+  home "/"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      text "Trips"
+"#;
+    let manifest = br#"{
+      "app": {"id": "com.example.trips", "name": "Trips"},
+      "shortcuts": [{"name": "Trips", "url": "/"}],
+      "file_handlers": []
+    }"#;
+    let files: super::Files = &[("app.contract", source), ("app.json", manifest)];
+    for host in ["ios", "android", "macos"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let [warning] = out.findings.as_slice() else {
+            panic!("{host}: {:?}", out.findings);
+        };
+        assert_eq!(warning.id, "check.warning");
+        assert_eq!(warning.actual.as_deref(), Some("shortcuts"));
+    }
+    assert!(run("exact check web", files).0.findings.is_empty());
+}
+
+#[test]
 fn ios_warns_only_for_purposes_missing_from_the_selected_providers() {
     let source = br#"use allowed from "local/where"
 use scan from "local/camera"
@@ -1109,6 +793,40 @@ component App:
     assert!(finding(&out, microphone).is_some());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn an_app_that_no_prebuilt_host_runs_is_told_the_command_that_does() {
+    let source = br#"use allowed from "local/where"
+component App:
+  mutation answer as shape bool
+  action locate:
+    send answer = allowed()
+  view:
+    column wakelock="screen":
+      button "Locate" press=locate
+"#;
+    let files: super::Files = &[
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app": {"id": "com.example.map", "name": "Map"}, "packages": ["local/where"]}"#,
+        ),
+        (
+            "modules/where/module.contract",
+            b"module:\n  async allowed() -> bool\n",
+        ),
+        ("modules/where/ios/Where.swift", b""),
+    ];
+    let (out, _) = run("exact check ios", files);
+    let warning = finding(&out, "modules").unwrap();
+    assert!(warning.message.contains("Omit `wakelock`"), "{warning:?}");
+    let commands: Vec<_> = warning.fixes.iter().map(|fix| format!("{fix:?}")).collect();
+    let [fix] = &commands[..] else {
+        panic!("{commands:?}");
+    };
+    assert!(fix.contains(r#"["exact", "dev", "ios"]"#), "{fix}");
+}
+
 #[test]
 fn stateless_fetch_grant_is_one_warning_for_checks_and_mobile_builds() {
     let contract = b"component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
@@ -1124,8 +842,19 @@ export const grants = "net.fetch https://api.example.test";"#;
     ] {
         let (out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
-        assert_eq!(out.findings.len(), 1, "{cmd}: {:?}", out.findings);
-        assert_eq!(out.findings[0].id, "check.warning");
+        let skipped =
+            cmd.starts_with("exact check") && exact_js_ts_build::Tools::resolve().is_err();
+        assert_eq!(
+            finding(&out, "contract-ts-tools-missing").is_some(),
+            skipped
+        );
+        assert_eq!(
+            out.findings.len(),
+            1 + usize::from(skipped),
+            "{cmd}: {:?}",
+            out.findings
+        );
+        assert!(out.findings.iter().all(|d| d.id == "check.warning"));
         assert_eq!(
             finding_sites(&out, "[grant-stateless-fetch]"),
             [("app.ts", 2)]
@@ -1203,6 +932,51 @@ test "absent":
 }
 
 #[test]
+fn a_refused_permission_fails_the_number_on_the_icon_but_not_its_removal() {
+    let manifest = br#"{"app":{"id":"dev.exact.read","name":"Read"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+    let entry = br#"use setAppBadge, clearAppBadge from "@exact/notifications"
+component App:
+  action show:
+    setAppBadge(count=3)
+  action clear:
+    clearAppBadge()
+  view:
+    row:
+      button "Show" press=show testId="show"
+      button "Clear" press=clear testId="clear"
+"#;
+    let tests = br#"test "approved":
+  prefer permission.notifications granted
+  tap "show"
+  tap "clear"
+  expect no failures
+test "cleared":
+  prefer permission.notifications denied
+  tap "clear"
+  expect no failures
+test "blocked":
+  prefer permission.notifications denied
+  tap "show"
+  expect no failures
+"#;
+    let (out, _) = run(
+        "exact test",
+        &[
+            ("app.json", manifest),
+            ("app.contract", entry),
+            ("app.test.contract", tests),
+        ],
+    );
+    let rows = out.result["tests"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{:?}", out.findings);
+    for row in &rows[..2] {
+        assert_eq!(row["failures"], serde_json::json!([]), "{rows:?}");
+    }
+    let refused = rows[2]["failures"].to_string();
+    assert!(refused.contains("PermissionDenied"), "{rows:?}");
+}
+
+#[test]
 fn scroll_behavior_refusals_name_the_declaration_and_repair() {
     let source = r#"component App:
   view:
@@ -1263,74 +1037,350 @@ component App:",
         for n in notes:
           text n.title
 ";
-    let (out, _) = run(
-        "exact check macos",
-        &[files[0], ("app.contract", collection.as_bytes())],
+    let drawn = |key: &str, drawer: &str| {
+        let mut drawn: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+        drawn[key] = serde_json::json!({"world": drawer});
+        (key.to_owned(), drawn.to_string())
+    };
+    let drawn = [
+        drawn("worlds", "exact-game-plant-life"),
+        drawn("surfaces", "meter_view::Meter"),
+    ];
+    let canvas = format!(
+        "{}      canvas surface=world() width=40 height=32\n",
+        String::from_utf8_lossy(entry)
     );
-    assert!(
-        out.findings
+    fn refuse(command: &str, inputs: super::Files<'_>, reason: &str) {
+        let (out, _) = run(command, inputs);
+        let mut errors = out
+            .findings
             .iter()
-            .any(|f| f.message.contains("openBrowser") && f.message.contains("collections")),
-        "{:?}",
-        out.findings
-    );
-}
-
-#[test]
-fn compositionend_requires_an_editor_with_a_commit_signal() {
-    let app = include_bytes!("../../../apple/tool/tests/fields/composition.contract");
-    for host in ["ios", "macos", "android", "linux", "web"] {
-        let (report, _) = run(
-            &format!("exact check {host}"),
-            &[
-                ("app.contract", app),
-                ("app.json", include_bytes!("../../../apps/hello/app.json")),
-            ],
+            .filter(|d| d.message.contains("openBrowser"));
+        let error = errors
+            .next()
+            .unwrap_or_else(|| panic!("{command}: {:?}", out.findings));
+        assert!(
+            error.message.contains(reason) && errors.next().is_none(),
+            "{command}: {:?}",
+            out.findings
         );
-        assert_eq!(
-            report.exit_code,
-            if host == "ios" { 0 } else { 1 },
-            "{host} {report:?}"
-        );
-        if host != "ios" {
-            assert!(
-                report
-                    .findings
-                    .iter()
-                    .any(|d| d.message.contains("compositionend") && d.message.contains("submit")),
-                "{host} {report:?}"
+        assert_ne!(out.exit_code, 0);
+    }
+    for host in ["android", "ios", "macos"] {
+        for command in [
+            format!("exact check {host}"),
+            format!("exact build {host} --plan"),
+        ] {
+            refuse(
+                &command,
+                &[files[0], ("app.contract", collection.as_bytes())],
+                "collections",
             );
+            if host == "android" {
+                refuse(&format!("{command} --host-pack stage"), &files, "host pack");
+            } else {
+                for (key, manifest) in &drawn {
+                    refuse(
+                        &command,
+                        &[
+                            ("app.json", manifest.as_bytes()),
+                            ("app.contract", canvas.as_bytes()),
+                        ],
+                        key,
+                    );
+                }
+            }
+        }
+    }
+    let bare = String::from_utf8_lossy(entry).replace("send reader = ", "");
+    let invalid = [files[0], ("app.contract", bare.as_bytes())];
+    for command in [
+        "exact build macos --dmg",
+        "exact build android --host-pack stage --sdk simulator",
+        "exact build android --host-pack stage --release --plan",
+        "exact build ios --profile play",
+        "exact build ios --store-input bad",
+    ] {
+        let (out, _) = run(command, &invalid);
+        assert_eq!(out.exit_code, 2, "{command}: {:?}", out.findings);
+    }
+    let (out, _) = run("exact check web", &invalid);
+    assert!(finding(&out, "[contract-module-kind]")
+        .unwrap()
+        .message
+        .contains("send"));
+
+    for text in ["missingName", "\"Ready\""] {
+        let source = format!("component App:\n  view:\n    text {text}\n");
+        let unused = [files[0], ("app.contract", source.as_bytes())];
+        let (out, _) = run("exact build ios --sdk device", &unused);
+        assert_eq!(out.findings[0].id, "build.signing-unavailable");
+        if !cfg!(windows) {
+            let (out, _) = run("exact build android --host-pack stage", &unused);
+            assert_eq!(out.exit_code, 2, "{:?}", out.findings);
+            assert!(out.findings[0].message.contains("Windows"));
         }
     }
 }
 
 #[test]
-fn markdown_block_moves_need_a_web_entry() {
-    let source = br#"component App:
-  state body = "top\n\nbottom"
-  action up:
-    format("draft", "moveBlockUp")
-  action down:
-    format("draft", "moveBlockDown")
-  view:
-    column:
-      textarea id="draft" aria-label="Draft" markup="markdown" bind=body
-      button "Up" press=up
-      button "Down" press=down
-"#;
-    let files = [("app.contract", &source[..])];
-    for host in ["ios", "macos", "android", "linux"] {
+fn contacts_answer_on_supported_hosts_without_a_permission() {
+    let entry = include_str!("../../../modules/packages/contacts/tests/invite/app.contract");
+    let manifest = include_str!("../../../modules/packages/contacts/tests/invite/app.json");
+    let tests = include_bytes!("../../../modules/packages/contacts/tests/invite/app.test.contract");
+    let files = [
+        ("app.json", manifest.as_bytes()),
+        ("app.contract", entry.as_bytes()),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check web",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["macos", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
-        let key = "command.format";
-        assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", 4), ("app.contract", 6)],
-            "{host} {:?}",
+        let refusal = finding(&out, "[contract-module-target-unsupported]");
+        assert!(refusal.is_some(), "{host}: {:?}", out.findings);
+    }
+    // `exact check` does not take tvOS.
+    let app = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../modules/packages/contacts/tests/invite"
+    );
+    let errors = contract::preflight(std::path::Path::new(app), Some("tvos")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.remedy.contains("selectContacts")),
+        "{errors:?}"
+    );
+    let unknown = entry.replace(r#"["email"]"#, r#"["phone"]"#);
+    let (out, _) = run(
+        "exact check ios",
+        &[files[0], ("app.contract", unknown.as_bytes())],
+    );
+    assert!(finding(&out, "[type-argument]").is_some());
+
+    let with = |rest: &str| {
+        let manifest = manifest.replace(r#"["@exact/contacts"]"#, rest);
+        run(
+            "exact check android",
+            &[("app.json", manifest.as_bytes()), files[1]],
+        )
+        .0
+    };
+    let refuses = |out: &exact_op::Envelope| {
+        let mut findings = out.findings.iter();
+        findings.any(|f| format!("{f:?}").contains("needs no permission"))
+    };
+    let reads = r#""permissions": {"android.permission.READ_CONTACTS": "Invites friends."}"#;
+    for asked in [
+        r#""grants": ["contacts.pick"]"#,
+        r#""grants": ["device.contacts"]"#,
+        r#""apple": {"permissions": {"NSContactsUsageDescription": "Invites friends."}}"#,
+        reads,
+    ] {
+        let out = with(&format!(r#"["@exact/contacts"], {asked}"#));
+        assert!(refuses(&out), "{asked}: {:?}", out.findings);
+    }
+    // The app's own module can read the address book.
+    let out = with(&format!(r#"["@exact/contacts", "local/book"], {reads}"#));
+    assert!(!refuses(&out), "{:?}", out.findings);
+}
+
+#[test]
+fn location_answers_on_supported_hosts() {
+    let entry = include_bytes!("../../../modules/packages/location/tests/nearby/app.contract");
+    let manifest = include_bytes!("../../../modules/packages/location/tests/nearby/app.json");
+    let tests = include_bytes!("../../../modules/packages/location/tests/nearby/app.test.contract");
+    let files = [
+        ("app.json", &manifest[..]),
+        ("app.contract", &entry[..]),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check web",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["macos", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let refusal = finding(&out, "[contract-module-target-unsupported]");
+        assert!(refusal.is_some(), "{host}: {:?}", out.findings);
+    }
+    let silent = String::from_utf8_lossy(manifest).replace(
+        "NSLocationWhenInUseUsageDescription",
+        "NSCameraUsageDescription",
+    );
+    let (out, _) = run(
+        "exact check ios",
+        &[("app.json", silent.as_bytes()), files[1]],
+    );
+    assert!(
+        finding(&out, "[manifest-usage-description-missing]").is_some(),
+        "{:?}",
+        out.findings
+    );
+}
+
+pub(super) const ACCOUNT: Files = &[
+    (
+        "app.json",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.json"),
+    ),
+    (
+        "app.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.contract"),
+    ),
+    (
+        "app.test.contract",
+        include_bytes!("../../../modules/packages/passkeys/tests/account/app.test.contract"),
+    ),
+];
+
+#[test]
+fn passkeys_answer_on_apple_hosts_android_and_the_web() {
+    fn says(op: &str, files: Files, correction: &str) {
+        let (out, _) = run(op, files);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(correction)),
+            "{op}: {:?}",
             out.findings
         );
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(hint.contains("web") && hint.contains("Remove"));
+    }
+    let whole = String::from_utf8_lossy(ACCOUNT[0].1);
+    let without = whole.replace(r#"{"passkeys.rpId": "example.org"}"#, "{}");
+    assert_ne!(whole, without);
+    let page = [("app.json", without.as_bytes()), ACCOUNT[1]];
+    for (op, files) in [
+        ("exact check ios", ACCOUNT),
+        ("exact check macos", ACCOUNT),
+        ("exact check web", ACCOUNT),
+        ("exact check android", ACCOUNT),
+        // Only an Apple app names its domain.
+        ("exact check web", &page),
+        ("exact check android", &page),
+        ("exact test", ACCOUNT),
+    ] {
+        let (out, _) = run(op, files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["linux", "windows"] {
+        let op = format!("exact check {host}");
+        says(&op, ACCOUNT, "Offer another way to sign in");
+    }
+    for (from, to, correction) in [
+        (r#"["passkeys"]"#, "[]", "[manifest-grant-missing]"),
+        ("example.org", "", "[manifest-config-missing]"),
+        ("example.org", "https://example.org", "without https://"),
+    ] {
+        let manifest = whole.replace(from, to);
+        assert_ne!(whole, manifest);
+        let files = [("app.json", manifest.as_bytes()), ACCOUNT[1]];
+        for host in ["ios", "macos"] {
+            says(&format!("exact check {host}"), &files, correction);
+        }
+    }
+}
+
+/// A derived value is the person's secret, also in the report of a failing test.
+#[test]
+fn a_failing_test_reports_no_derived_value() {
+    let secret = "PRFMARKER";
+    let mut tests =
+        r#"answer fetch "https://example.org/passkeys/" with 200 {"options":"{}"}"#.to_string();
+    // The second reply does not fit the declared shape.
+    for status in ["completed", "other"] {
+        tests.push_str(&format!(
+            r#"
+
+test "{status}":
+  answer call "get" with {{"status":"{status}","credential":"{{}}","prf":{{"enabled":true,"first":"{secret}","second":null}},"message":null}}
+  clock settle
+  tap "get"
+  expect text "signed" == "cancelled"
+"#
+        ));
+    }
+    let files = [
+        ACCOUNT[0],
+        ACCOUNT[1],
+        ("app.test.contract", tests.as_bytes()),
+    ];
+    let (out, _) = run("exact test", &files);
+    let report = format!("{:?} {}", out.findings, out.result);
+    assert!(report.contains("cancelled") && report.contains("other"));
+    assert!(!report.contains(secret), "{report}");
+}
+
+#[test]
+fn local_auth_answers_on_supported_hosts() {
+    let entry = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.contract");
+    let manifest = include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.json");
+    let tests =
+        include_bytes!("../../../modules/packages/local-auth/tests/unlock/app.test.contract");
+    let files = [
+        ("app.json", &manifest[..]),
+        ("app.contract", &entry[..]),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["web", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let id = "contract-module-target-unsupported";
+        // The web names the finding itself; the other hosts report the compiler's.
+        let refused =
+            out.findings.iter().any(|f| f.id == id) || finding(&out, &format!("[{id}]")).is_some();
+        assert!(refused, "{host}: {:?}", out.findings);
+    }
+    // Touch ID needs no explanation.
+    let silent = String::from_utf8_lossy(manifest)
+        .replace("NSFaceIDUsageDescription", "NSCameraUsageDescription");
+    let (out, _) = run(
+        "exact check macos",
+        &[("app.json", silent.as_bytes()), files[1]],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for (host, from, to, code) in [
+        ("ios", r#"["local-auth"]"#, "[]", "manifest-grant-missing"),
+        (
+            "ios",
+            "NSFaceIDUsageDescription",
+            "NSCameraUsageDescription",
+            "manifest-usage-description-missing",
+        ),
+        (
+            "android",
+            "android.permission.USE_BIOMETRIC",
+            "android.permission.CAMERA",
+            "manifest-android-permission-missing",
+        ),
+    ] {
+        let lacking = String::from_utf8_lossy(manifest).replace(from, to);
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.json", lacking.as_bytes()), files[1]],
+        );
+        assert!(
+            finding(&out, &format!("[{code}]")).is_some(),
+            "{host} {code}: {:?}",
+            out.findings
+        );
     }
 }
 
@@ -1360,12 +1410,7 @@ fn markdown_format_keeps_other_linux_refusals() {
         hint.contains("web") && !hint.contains("moveBlock"),
         "{hint}"
     );
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message.contains("prop.wakelock")),
-        "{out:?}"
-    );
+    assert_eq!(finding_sites(&out, "prop.wakelock"), [("app.contract", 5)]);
 
     let origin = include_str!("../../../contract/corpus/origin-collection.contract")
         .replace("    draft = v", r#"    format("draft", "moveBlockUp")"#);

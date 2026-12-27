@@ -1,47 +1,51 @@
 //! Authored tests and hostless counterexample replays.
 use exact_diag::Applicability;
 use exact_op::{Outcome, Request};
+use exact_session::cli::web_test::{Browser, Unpublished};
 use serde_json::Value;
+use std::path::Path;
 
-pub fn test(request: &Request) -> Outcome {
-    if request.host != Some("web") {
-        return exact_session::cli::test_with_builder(request, crate::APP_BUILDER);
-    }
+pub(super) fn web_test(request: &Request) -> Outcome {
     // A refused case must not need a browser or fetch its tools.
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let hook = match signal_hook::flag::register(signal_hook::consts::SIGINT, cancelled.clone()) {
         Ok(hook) => hook,
         Err(e) => return Outcome::refused(vec![crate::internal(&e.to_string(), None)]),
     };
-    let parts = std::sync::OnceLock::new();
-    let launch = std::sync::Arc::new(move |app: &std::path::Path, dir: &std::path::Path| {
+    let launch = move |app: &Path, dir: &Path| {
         if let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") {
-            let install =
-                || crate::install_parts(root.as_ref(), exact_toolchain::Use::Browser, app);
-            parts
-                .get_or_init(install)
-                .as_ref()
-                .map_err(ToString::to_string)?;
+            crate::install_parts(root.as_ref(), exact_toolchain::Use::Browser, app)
+                .map_err(|why| why.to_string())?;
         }
-        Ok(Box::new(exact_session_web::Web::launch_test(
-            app,
-            dir,
-            cancelled.clone(),
-        )?) as _)
-    });
-    let hosts = exact_session::Hosts::default().carrier("web", launch);
-    let result = exact_session::cli::web_test(request, hosts);
+        let web = exact_session_web::Web::launch_test(app, dir, cancelled.clone())?;
+        Ok::<Box<dyn Browser>, Unpublished>(Box::new(web))
+    };
+    let result = exact_session::cli::web_test(request, &launch);
     signal_hook::low_level::unregister(hook);
     result
 }
 
-pub fn verify(request: &Request) -> Outcome {
+pub fn verify(given: &Request) -> Outcome {
+    let request = &match exact_session::cli::in_folder(given) {
+        Ok(request) => request,
+        Err(refusal) => return Outcome::refused(vec![refusal]),
+    };
     if let Some(out) = super::check::configured(request, "app.contract", false) {
         if out.result["ok"] != true {
             return Outcome::refused(out.findings);
         }
     }
-    with_replays(exact_session::cli::verify(request))
+    let mut outcome = with_replays(exact_session::cli::verify(request));
+    if let Some(folder) = &given.target {
+        for next in &mut outcome.next {
+            next.why += &format!(", from `{folder}`");
+        }
+        let ranges = outcome.findings.iter_mut().filter_map(|f| f.range.as_mut());
+        for range in ranges.filter(|range| !range.file.starts_with("exact:")) {
+            range.file = Path::new(folder).join(&range.file).display().to_string();
+        }
+    }
+    outcome
 }
 
 pub fn wait(request: &Request) -> Outcome {

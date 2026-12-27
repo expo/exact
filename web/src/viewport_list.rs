@@ -1,4 +1,4 @@
-//! Platform turns retain list regions as DOM ranges; no element wraps their rows.
+//! Retain list regions as DOM ranges without wrapping their rows.
 use crate::active::{placement, reads_resource, view_inputs};
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
@@ -92,12 +92,19 @@ pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Ad
         }
         a.locals &= a.initialize;
         a.window = baked && a.structural;
-        a.restore_window = a.window && platforms && !plan.facts.route_blur.get();
+        a.restore_window = a.window && platforms;
         a
     })
 }
 
 impl Adoption {
+    /// Whether the served rows were drawn from other inputs than a live turn has.
+    pub(crate) fn projects(&self, plan: &Plan) -> bool {
+        let slots = crate::resource::slots(plan);
+        self.defaults.iter().any(|id| slots.contains(id))
+            || !self.projection(plan, String::new()).is_empty()
+    }
+
     pub(crate) fn projection(&self, plan: &Plan, mut init: String) -> String {
         use std::fmt::Write;
         for (i, row) in plan.resources.iter().enumerate() {
@@ -179,8 +186,12 @@ impl Adoption {
     }
 }
 
+pub(crate) fn ranges(plan: &Plan) -> bool {
+    crate::resource::sources::platforms(plan) || crate::resource::range_rows::indexed_lists(plan)
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    crate::resource::sources::platforms(plan)
+    ranges(plan)
         && plan
             .regions
             .iter()
@@ -209,7 +220,7 @@ pub(crate) fn nested_each(plan: &Plan, id: usize) -> bool {
     false
 }
 pub(crate) fn retained(plan: &Plan, id: usize) -> bool {
-    crate::resource::sources::platforms(plan) && retained_region(plan, id)
+    ranges(plan) && retained_region(plan, id)
 }
 // These rows retain the element and its dispatch function. The patch
 // can update the current action without reinstalling that function.
@@ -238,7 +249,10 @@ pub(crate) fn region(
         navigation |= pane;
     }
     // A tab stack can change the pane even when the captured visit stays equal.
-    let deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
+    let mut deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
+    if navigation {
+        deps.extend(crate::bindings::split_revision(plan));
+    }
     let inputs = crate::shapes::inputs(plan, scope, deps);
     let rows = value
         .strip_prefix("...")
@@ -263,7 +277,9 @@ pub(crate) fn region(
     };
     let compute = format!("const {children};return {{group:true,key:'viewport-list:{id}'+k,inert:children.every(row=>{inert}){top}{metadata},children}};");
     if scope.flat {
-        let name = census.view_functions.compute(plan, scope, &compute);
+        let name = census
+            .view_functions
+            .compute(plan, scope, &census.css_sheet, &compute);
         Ok(format!("viewportList({id},k,{inputs},{name})"))
     } else {
         Ok(format!("viewportList({id},k,{inputs},()=>{{{compute}}})"))
@@ -272,7 +288,6 @@ pub(crate) fn region(
 // A full patch installs the new slot map before removing anything
 // from the old one. The ordered path keeps its map and skips removal.
 const DOM_HOOKS:&[(&str,&str)]=&[
-        ("const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);", "const old=viewportOld(parent),next=new Map();parent._slots=next;"),
         ("let cursor=parent.firstElementChild", "let cursor=viewportCursor(parent,parent.firstChild)"),
         ("for(const row of rows){", "for(const row of rows){if(row.group){let unit=old.get(row.key);const fresh=!unit;old.delete(row.key);if(!unit)unit=viewportRange(parent,row,old,cursor);next.set(row.key,unit);patch(unit,row.children);if(!fresh&&unit.start!==cursor)viewportMove(parent,unit,cursor);cursor=viewportCursor(parent,unit.end.nextSibling);continue;}"),
         ("let node=old.get(row.key);", "let node=old.get(row.key);if(node)next.set(row.key,node);"),
@@ -283,17 +298,16 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         return Ok(source);
     }
     let hook = crate::active::events::replace_once;
+    crate::control_emission::replace_claim(&mut source, |_| {
+        "const old=viewportOld(parent),next=new Map();parent._slots=next;".into()
+    })?;
     source.patch_all(DOM_HOOKS)?;
     let focused = source.contains("parent.firstChild),focus;");
-    let placed = choose(focused, "node", "cursor");
-    let anchor = format!("cursor={placed}.nextElementSibling");
-    if source.matches(&anchor).count() != 2 {
+    let anchor = "cursor=node.nextElementSibling";
+    if source.matches(anchor).count() != 2 {
         return Err("viewport list needs both DOM cursor advances".into());
     }
-    source = source.replace(
-        &anchor,
-        &format!("cursor=viewportCursor(parent,{placed}.nextSibling)"),
-    );
+    source = source.replace(anchor, "cursor=viewportCursor(parent,node.nextSibling)");
     // Only a range directly inside a repeated row can change places with another.
     let nested =
         (0..plan.regions.len()).any(|id| nested_each(plan, id) && retained_region(plan, id));
@@ -301,7 +315,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     if moved {
         source.patch(
             "unit.start!==cursor)",
-            "unit.start!==cursor&&!viewportHolds(unit,focus===undefined?focus=document.activeElement:focus))",
+            "unit.start!==cursor&&!viewportHolds(unit,focus??=document.activeElement))",
         )?;
     }
     let mut runtime = if plan.facts.flat_view.get() {
@@ -375,7 +389,18 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
                 ),
             )?;
             runtime.extend(EDGES.lines().map(str::trim_start));
-            let fill = hook(FILL, "/*press*/", PRESS)?;
+            let mut fill = hook(FILL, "/*press*/", PRESS)?;
+            if plan.view_bindings().any(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && exact_kernel_style::PropId::from_wire(b.id)
+                        .is_some_and(|id| id.widget_aria().is_some())
+                    && !crate::projection::nodes::widget_literal(plan, b.expr)
+            }) {
+                fill.before(
+                    "node.setAttribute(name,attrs[name]);",
+                    "if(attrs[name]===null)node.removeAttribute(name);else ",
+                )?;
+            }
             runtime.extend(fill.lines().map(str::trim_start));
         }
         runtime.extend(compared.lines().map(str::trim_start));
@@ -408,59 +433,58 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     }
     Ok(source)
 }
-pub(crate) fn rollback(bindings: &str) -> Checked<String> {
-    crate::active::events::replace_once(
-        bindings,
-        "function cacheRefuse(){",
-        "function cacheRefuse(){viewportRollback();",
-    )
+pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
+    runtime.after("const saved=snapshot();", "viewportBegin();")?;
+    // A drawing turn closes the journal in its finally block.
+    if !plan.facts.drawings.enabled() {
+        runtime.patch("}return verdict;", "}viewportEnd();return verdict;")?;
+    }
+    Ok(())
 }
 
-pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) -> Checked<String> {
-    let platforms = crate::resource::sources::platforms(plan);
-    // Retire the old branch before placing its siblings. Otherwise the cursor
-    // still points at it and every editor before the focused one moves.
-    let prune = platforms
-        || plan.facts.adoption.get().is_some_and(|a| a.structural)
-            && source.contains(crate::control_emission::FOCUSED_CURSOR);
-    if !prune && !window {
+pub(crate) fn preserve(
+    plan: &Plan,
+    source: String,
+    hooks: &crate::control_emission::RowHooks,
+) -> Checked<String> {
+    if !enabled(plan) {
         return Ok(source);
     }
-    // A patcher that leaves a focused row in place declares its focus after this.
-    let anchor = if enabled(plan) {
-        "let cursor=viewportCursor(parent,parent.firstChild)"
-    } else {
-        "let cursor=parent.firstElementChild"
-    };
-    let wanted = if enabled(plan) {
-        concat!(
-            "const wanted=new Set();",
-            "for(const item of rows){",
-            "wanted.add(item.key);",
-            "if(item.group&&!old.has(item.key))",
-            "for(const child of viewportFlatten(item.children))wanted.add(child.key);",
-            "}"
-        )
-    } else {
-        "const wanted=new Set(rows.map(row=>row.key));"
-    };
+    let platforms = crate::resource::sources::platforms(plan);
+    // As in `CLAIM_ROWS`, elements without a row leave before the first row is placed.
+    let anchor = "let cursor=viewportCursor(parent,parent.firstChild)";
+    let wanted = concat!(
+        "const wanted=new Set();",
+        "for(const item of rows){",
+        "wanted.add(item.key);",
+        "if(item.group&&!old.has(item.key))",
+        "for(const child of viewportFlatten(item.children))wanted.add(child.key);",
+        "}"
+    );
     let count = pick(
         plan.facts.development && platforms,
         "$work.patchRows+=rows.length;$work.domScans+=old.size;",
     );
-    let reuse = platforms && !plan.facts.compared_rows.borrow().is_empty();
-    let (open, close) = if reuse {
-        ("if(!ordered&&old.size){", "}")
-    } else if prune {
-        ("", "")
+    let reuse = !plan.facts.compared_rows.borrow().is_empty();
+    // A range of options leaves its select at once, as one option does (`RowHooks::remove`).
+    let select = optional(hooks.select, || {
+        format!(
+            "if((parent.physical||parent).localName==='select'){}else ",
+            hooks.remove_now()
+        )
+    });
+    let leave = if hooks.holds_leaving {
+        format!("{select}viewportLeave(parent,node,key);")
     } else {
-        ("if(parent._windowRail){", "}")
+        "node.remove();".into()
     };
+    let retire = pick(!hooks.holds_leaving, hooks.retire.as_str());
+    let open = choose(reuse, "if(!ordered&&old.size){", "if(old.size){");
     let source = crate::active::events::replace_once(
         &source,
         anchor,
         &format!(
-            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}node.remove();old.delete(key);}}{close}{anchor}"
+            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}{leave}old.delete(key);}}}}{anchor}"
         ),
     )?;
     if reuse {
@@ -503,17 +527,10 @@ const ORDERED_HOOKS: &[(&str, &str)] = &[
         "const fresh=!node;if(!ordered&&node){old.delete(row.key);next.set(row.key,node);}",
     ),
     ("}next.set(row.key,node);", "next.set(row.key,node);}"),
-    (
-        "for(const node of old.values())",
-        "if(!ordered)for(const node of old.values())",
-    ),
 ];
 fn ordered(mut source: String) -> Checked<String> {
     source.patch_all(ORDERED_HOOKS)?;
-    let place = ["if(node!==cursor)", "if(node===cursor||"]
-        .into_iter()
-        .find(|place| source.contains(place))
-        .unwrap_or_default();
+    let place = "if(node===cursor||";
     if source.matches(place).count() != 2 {
         return Err("ordered viewport rows need both placement hooks".into());
     }
@@ -556,13 +573,13 @@ function adopt(parent,rows){
 }
 "#;
 
-pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'static str {
+pub(crate) fn adopt_rows(plan: &Plan, development: bool, filter_root: bool) -> &'static str {
     let restored = plan
         .facts
         .adoption
         .get()
         .is_some_and(|a| !a.defaults.is_empty());
-    if startup || !enabled(plan) && restored {
+    if (filter_root || restored) && !enabled(plan) {
         if development {
             "const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;if(children.length!==rows.length){hostAdoptionAgrees=false;return;}rows.forEach((row,i)=>{const node=children[i];"
         } else {
@@ -579,6 +596,27 @@ pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'sta
     } else {
         "if(parent.children.length!==rows.length)return;rows.forEach((row,i)=>{const node=parent.children[i];"
     }
+}
+
+/// A document is built for its path. Its query, its fragment and the visits below it are known only
+/// in the browser, and can choose another arm of an `if`. An element is then adopted only by a row
+/// of the view line that wrote it, and the first patch draws the other rows. A sleeping page's
+/// buttons carry no key and are adopted by position (`tx_lazy`).
+pub(crate) fn adopt_own_site(mut adoption: String, development: bool) -> Checked<String> {
+    const TAG: &str = "cursor.localName!==row.tag";
+    const TAKE: &str = "node.dataset.k=row.key;";
+    if adoption.contains(TAG) {
+        adoption.after(TAG, "||adoptSite(cursor.dataset.k)!==adoptSite(row.key)")?;
+    } else {
+        let differs = pick(development, "hostAdoptionAgrees=false;");
+        let check =
+            format!("if(node.dataset.k&&adoptSite(node.dataset.k)!==adoptSite(row.key)){{{differs}return;}}");
+        adoption.patch(TAKE, &format!("{check}{TAKE}"))?;
+    }
+    // A key is its line's number, and then the keys of the rows, visits and components around it. The
+    // document and the script can write that rest differently: `n19[["u",0]]` and `n19:u0`.
+    adoption.push_str(r"function adoptSite(key){return /^\w?\d*-?\d*/.exec(key)[0];}");
+    Ok(adoption)
 }
 
 // For a change at the ends, give the ordinary patcher just the departing
@@ -792,368 +830,5 @@ const viewportStyles=new WeakMap();
 function viewportStyleRows(rows,style){/*viewport.style*/return rows.map(row=>{if(!row.group)return {...row,attrs:{...row.attrs,style:(row.attrs.style||'')+style}};const old=viewportStyles.get(row);if(old?.style===style)return old.value;const value={...row,children:viewportStyleRows(row.children,style)};viewportStyles.set(row,{style,value});return value;});}
 "#;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn contained_plan() -> exact_plan::Plan {
-        let source = crate::events::replace_once(
-            include_str!("../tests/fixtures/viewport/paged.contract"),
-            "text item height=40",
-            "text item height=40 position=\"relative\" top=0",
-        )
-        .unwrap();
-        contract::compile(&source).unwrap()
-    }
-    #[test]
-    fn seeded_list_hooks_refuse_missing_or_duplicate_anchors() {
-        let compiled = contract::compile(
-            r#"type Window = { width: number }
-component App:
-  resource vp = exactViewport() as shape Window
-  view:
-    column:
-      for item in ["a", "b"] key=item:
-        for part in [item] key=part:
-          input aria-label=part
-      text `${vp.width}`
-"#,
-        )
-        .unwrap();
-        let plan = Plan::new(&compiled);
-        for stable_focus in [false, true] {
-            let hooks = crate::control_emission::RowHooks {
-                stable_focus,
-                ..crate::control_emission::RowHooks::plain()
-            };
-            let runtime = hooks.runtime("", "", "").unwrap();
-            let source =
-                crate::bindings::dom(&runtime, false, "", false, hooks.placement()).unwrap();
-            let render = |s| dom(&plan, s, "");
-            let generated = render(source.clone()).unwrap();
-            assert_eq!(generated.contains("!viewportHolds("), stable_focus);
-            for &(anchor, _) in DOM_HOOKS {
-                check_anchor(&source, anchor, render);
-            }
-            let place = if stable_focus {
-                "if(node===cursor||"
-            } else {
-                "if(node!==cursor)"
-            };
-            for anchor in ORDERED_HOOKS.iter().map(|h| h.0).chain([place]) {
-                check_anchor(&generated, anchor, ordered);
-            }
-            let cursor = "let cursor=viewportCursor(parent,parent.firstChild)";
-            check_anchor(&generated, cursor, |s| preserve(&plan, s, "", false));
-        }
-        for source in [include_str!("mutation.js"), include_str!("region-turn.js")] {
-            check_anchor(source, "/*control.adoption*/", |s| {
-                crate::control_emission::parts(&s, &[("adoption", COLD)])
-            });
-        }
-    }
-
-    fn check_anchor(source: &str, anchor: &str, render: impl Fn(String) -> Checked<String>) {
-        render(source.to_owned()).unwrap();
-        for replacement in [String::new(), anchor.repeat(2)] {
-            assert!(
-                render(source.replace(anchor, &replacement)).is_err(),
-                "{anchor}"
-            );
-        }
-    }
-
-    fn check_edits(source: &str, script: impl Fn(&str) -> String, edits: &[(&str, &str, &str)]) {
-        check_script(&script(source), "");
-        for &(error, from, to) in edits {
-            let changed = source.replace(from, to);
-            assert_ne!(changed, source, "missing seed {from}");
-            check_script(&script(&changed), error);
-        }
-    }
-
-    fn check_script(script: &str, expected: &str) {
-        let output = std::process::Command::new("bun")
-            .args(["-e", script])
-            .output()
-            .unwrap();
-        let message = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.success(), expected.is_empty(), "{message}");
-        assert!(message.contains(expected), "{expected}: {message}");
-    }
-
-    #[test]
-    fn viewport_copies_only_own_attributes() {
-        let check = r#"
-const writes=[],removed=[];
-const node={firstChild:{},setAttribute:(k,v)=>writes.push([k,v]),removeAttribute:k=>removed.push(k)};
-const prior=Object.assign(Object.create({absent:'skip',fresh:'new'}),{old:'remove',kept:'same',changed:'from'});
-const attrs=Object.assign(Object.create({ghost:'skip'}),{kept:'same',changed:'to',fresh:'new'});
-const row={tag:'div',key:'now',attrs,text:''};
-if(!viewportFill(node,row,{...row,attrs:prior},null,{}))throw Error('missed copy');
-if(removed.join()!=='old')throw Error('wrong removals');
-if(JSON.stringify(writes)!=='[["data-k","now"],["changed","to"],["fresh","new"]]')throw Error('wrong writes');
-"#;
-        check_edits(
-            FILL,
-            |fill| format!("{fill}{check}"),
-            &[
-                ("wrong removals", "&&Object.hasOwn(prior,name)", ""),
-                (
-                    "wrong writes",
-                    "if(!Object.hasOwn(attrs,name))continue;",
-                    "",
-                ),
-                ("wrong writes", "Object.hasOwn(prior,name)&&", ""),
-            ],
-        );
-    }
-    #[test]
-    fn viewport_retains_keys_without_staging_row_arrays() {
-        let compiled = contained_plan();
-        let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
-        let prune = preserve(&Plan::new(&compiled), cursor.to_owned(), "", false).unwrap();
-        let fixture = r#"
-const parent={firstChild:null},removed=[];
-const old=new Map(['kept','existing','nested','gone'].map(key=>[key,{remove(){removed.push(key)}}]));
-const rows=[
-  {key:'kept'},
-  {key:'existing',group:true,get children(){throw Error('rescanned an existing group')}},
-  {key:'fresh',group:true,children:[{key:'inside',group:true,children:[{key:'nested'}]}]},
-];
-class Set extends globalThis.Set {
-  constructor(input){
-    if(Array.isArray(input))throw Error('temporary key array');
-    super(input);
-  }
-}
-"#;
-        let check = "if(removed.join()!=='gone'||old.size!==3)throw Error('wrong survivors');";
-        check_edits(
-            &prune,
-            |code| format!("{RUNTIME}{fixture}{code}{check}"),
-            &[
-                (
-                    "temporary key array",
-                    "new Set()",
-                    "new Set(rows.map(r=>r.key))",
-                ),
-                ("wrong survivors", "viewportFlatten(item.children)", "[]"),
-            ],
-        );
-    }
-    #[test]
-    fn retained_list_journals_restore_reused_versions_and_nested_publications() {
-        let check = r#"
-const assert=Object.assign(value=>{if(!value)throw Error('cache assertion');},{equal:(actual,expected)=>{if(!Object.is(actual,expected))throw Error('cache assertion '+actual+' != '+expected);}});let version=0,value=0,calls=0;
-const read=id=>viewportList(id,'k',[version],()=>({value,calls:++calls}));read(0);read(1);
-viewportBegin();version=1;value=1;read(0);viewportBegin();read(1);viewportEnd();
-viewportRollback();cacheRefuse();version=0;value=0;viewportEnd();
-const before=calls;assert.equal(read(0).value,0);assert.equal(read(1).value,0);assert.equal(calls,before);
-viewportBegin();version=1;value=2;read(0);viewportRollback();cacheRefuse();viewportEnd();
-version=0;value=0;viewportBegin();version=1;value=3;assert.equal(read(0).value,3);viewportEnd();
-viewportBegin();viewportForget('viewport-list:0|k');viewportRollback();viewportEnd();assert(viewportRegions.has('viewport-list:0|k'));
-viewportForget('viewport-list:0|k');viewportForget('viewport-list:1|k');assert.equal(viewportRegions.size,0);
-"#;
-        check_edits(
-            RUNTIME,
-            |runtime| {
-                format!(
-                    "{}{}{runtime}{check}",
-                    crate::bindings::EQUALITY,
-                    crate::bindings::RUNTIME
-                )
-            },
-            &[
-                (
-                    "cache assertion",
-                    "for(const [identity,entry]of journal)if(entry)",
-                    "for(const [identity,entry]of [])if(entry)",
-                ),
-                (
-                    "cache assertion",
-                    "if(parent)for(const [identity,entry]of journal)",
-                    "if(false)for(const [identity,entry]of journal)",
-                ),
-            ],
-        );
-    }
-    #[test]
-    fn compared_rows_follow_occurrences_and_discard_a_refused_index() {
-        let check = r#"
-const read=(items,selected)=>viewportList(7,'',[items,selected],()=>({
-  compared:viewportEach(7,[selected],items,x=>x,(x,key)=>[{key,on:x===selected}],[''])
-})).compared;
-const items=[2,1,2],first=read(items,9);
-viewportBegin();
-const moved=read([2,2,1],9);
-if(moved.children[1]!==first.children[2])throw Error('occurrence');
-viewportRollback();
-cacheRefuse();
-viewportEnd();
-const restored=read(items,1);
-if(restored.keys!==first.keys||restored.children[2]!==first.children[2])throw Error('rollback');
-if(!restored.children[1].on)throw Error('selector');
-if(first.children[1].on)throw Error('snapshot');
-viewportForget('viewport-list:7|');
-cacheRefuse();
-if(read(items,1).keys===first.keys)throw Error('retirement');
-const values=[-0,2,2,3,1];
-const pair=(a,b)=>viewportList(8,'',[values,a,b],()=>({
-  compared:viewportEach(8,[a,b],values,x=>x,(x,key)=>[{key,on:x===a,open:x===b}],[''])
-})).compared;
-const before=pair(2,0),after=pair(3,2);
-if(after.changes.map(r=>r.key).join()!=='0:0,2:0,2:1,3:0')throw Error('subset');
-if(!after.children[2].open||after.children[2].on||!after.children[3].on)throw Error('multiple');
-if(before.children[0].open!==true||after.children[0].open)throw Error('snapshot');
-if(after.children[4]!==before.children[4])throw Error('untouched');
-const group={compared:after,children:after.children};
-function patch(parent,rows,changes){
-  if(rows!==after.children||changes!==parent.expected)throw Error('predecessor');
-}
-viewportGroup({_rows:before.children,_slots:new Map(),expected:after.changes},group);
-viewportGroup({_rows:before.children.slice(),_slots:new Map()},group);
-viewportGroup({_rows:before.children},group);
-const describe=(x,key)=>[{key,x}];
-const list=items=>viewportEach(9,[1],items,x=>x,describe,['']);
-for(const n of [8,128]){
-  viewportRegions.clear();
-  const items=Array.from({length:n},(_,i)=>i);
-  const saved=list(items);
-  viewportRegions.set('viewport-list:9|',{value:{compared:saved}});
-  const set=Map.prototype.set;
-  let writes=0;
-  let shifted;
-  try{
-    Map.prototype.set=function(k,v){writes++;return set.call(this,k,v);};
-    shifted=list(items.map(i=>i-1));
-  }finally{
-    Map.prototype.set=set;
-  }
-  if(writes!==n)throw Error('index writes '+writes);
-  if(shifted.keys[0]!=='-1:0'||shifted.keys[n-1]!==saved.keys[n-2])throw Error('shift');
-  if(shifted.children[1]!==saved.children[0])throw Error('reuse');
-  const repeated=list([0,0]);
-  if(repeated.keys[1]!=='0:1'||repeated.children[1]===saved.children[0])throw Error('insert');
-}
-viewportRegions.clear();
-const mixed=list([1,'1',-0,0,1,1,'1']);
-if(mixed.keys.join()!=='1:0,"1":0,0:0,0:1,1:1,1:2,"1":1')throw Error('keys');
-viewportRegions.set('viewport-list:9|',{value:{compared:mixed}});
-const back=list([0,1,1,1,'1']);
-if(!Object.is(back.children[0].x,0)||back.children[3]!==mixed.children[5])throw Error('signed');
-"#;
-        let ordinary = compared_rows(false).unwrap();
-        let script = |src: &str| {
-            format!(
-                "{}{}{RUNTIME}{src}{check}",
-                crate::bindings::EQUALITY,
-                crate::bindings::RUNTIME
-            )
-        };
-        check_edits(
-            &ordinary,
-            script,
-            &[
-                (
-                    "occurrence",
-                    "index=viewportIndex(prior,part,ordinal)",
-                    "index=prior?i:undefined",
-                ),
-                ("rollback", "prior&&prior.values===values", "false"),
-                (
-                    "selector",
-                    "[prior.selectors[j],selectors[j]]",
-                    "[prior.selectors[j]]",
-                ),
-                (
-                    "subset",
-                    "for(const i of found)indices.add(i)",
-                    "indices.add(found[0])",
-                ),
-                ("subset", ".sort((a,b)=>a-b)", ""),
-                (
-                    "index writes",
-                    "let ordinal=0;",
-                    "positions.set(part,i);let ordinal=0;",
-                ),
-                ("keys", "found.push(i)-1", "found.push(i)"),
-                ("insert", "ordinal===0?found:undefined", "found"),
-                (
-                    "signed",
-                    "Object.is(v,prior.values[index])",
-                    "v===prior.values[index]",
-                ),
-                ("snapshot", "before.slice()", "before"),
-                ("predecessor", "unit._rows===compared.before&&", ""),
-                ("predecessor", "&&unit._slots", ""),
-            ],
-        );
-        check_script(&script(&compared_rows(true).unwrap()), "");
-    }
-    #[test]
-    fn filtered_indexes_follow_the_source_and_release_the_predecessor() {
-        let check = r#"
-const all=[2,1,2,3],other=all.slice(),identity='viewport-list:5|';
-function see(items,selected,source=all){
-  const compared=viewportEach(5,[selected],items,x=>x,(x,key)=>[{key,on:x===selected}],[''],source);
-  viewportRemember(identity);
-  viewportRegions.set(identity,{value:{compared}});
-  return compared;
-}
-see(all,1);
-const start=see(all,2);
-const narrow=see([3],2);
-if(!(narrow.hidden instanceof WeakMap))throw Error('weak');
-const saved=narrow.hidden.get(all);
-if(saved.before||saved.changes||saved.hidden)throw Error('history');
-viewportBegin();
-const different=see([2,2],2,other);
-if(different.hidden||different.children[1]===start.children[2])throw Error('source');
-viewportRollback();
-viewportEnd();
-const wider=see([2,2,3],2);
-if(wider.children[1]!==start.children[2])throw Error('duplicate');
-const reset=see(all,1);
-if(reset.hidden||reset.positions!==start.positions||reset.children[3]!==start.children[3])throw Error('restore');
-if(!reset.children[1].on||reset.children[2].on)throw Error('selector');
-see([],1);
-viewportForget(identity);
-if(see(all,1).children[3]===start.children[3])throw Error('retired');
-"#;
-        let body = compared_rows(true).unwrap();
-        assert!(!compared_rows(false).unwrap().contains("hidden"));
-        check_edits(
-            &body,
-            |source| format!("{RUNTIME}{source}{check}"),
-            &[
-                ("weak", "new WeakMap(", "new Map("),
-                (
-                    "history",
-                    "values:source,selectors",
-                    "...current,values:source,selectors",
-                ),
-                ("source", "hidden?.get(source)", "hidden?.get(all)"),
-                ("duplicate", "if(index===undefined&&full)", "if(false)"),
-                (
-                    "restore",
-                    "source===values?full:current",
-                    "false?full:current",
-                ),
-            ],
-        );
-    }
-
-    #[test]
-    fn seeded_publication_hooks_require_every_anchor() {
-        let compiled = contained_plan();
-        let plan = Plan::new(&compiled);
-        plan.facts.binding_graph.set(true);
-        let source = crate::mutation::plan_transaction(&plan);
-        for anchor in ["const saved=snapshot();", "}schedule();return verdict;"] {
-            check_anchor(&source, anchor, |s| {
-                crate::resource::sources::wire(&plan, s, &Default::default(), false, false)
-            });
-        }
-        let bindings = crate::bindings::runtime(false).unwrap();
-        check_anchor(&bindings, "function cacheRefuse(){", |s| rollback(&s));
-    }
-}
+#[path = "viewport_list_tests.rs"]
+mod tests;

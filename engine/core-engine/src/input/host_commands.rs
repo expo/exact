@@ -1,10 +1,8 @@
 //! The window a link opens, and the commands a host drains.
-use super::*;
+use super::{windows::Asked, *};
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Emit the link's window intent before committing a local route (LLP 1212.002 D3).
     pub(in super::super) fn open_link_target(
@@ -35,7 +33,7 @@ where
         } else {
             (None, false)
         };
-        self.push_open_intent(url.to_owned(), target_id, reuse);
+        self.push_window_intent(Asked::Open(url.to_owned(), target_id, reuse));
         Some(Verdict::Accepted)
     }
 
@@ -54,17 +52,27 @@ where
         Some((key, reuse))
     }
 
-    pub(super) fn push_open_intent(&mut self, url: String, target_id: Option<String>, reuse: bool) {
+    pub(super) fn push_window_intent(&mut self, asked: Asked) {
         #[cfg(not(exact_core_no_std))]
         let issued_epoch = self.window.seen_auth_epoch;
         #[cfg(exact_core_no_std)]
         let issued_epoch = 0u64;
-        self.window.intents.push(WindowIntent::Open {
-            url,
-            target_id,
-            reuse,
-            issued_epoch,
-        });
+        let intent = match asked {
+            Asked::Open(url, target_id, reuse) => WindowIntent::Open {
+                url,
+                target_id,
+                reuse,
+                issued_epoch,
+            },
+            Asked::Close => WindowIntent::Close {
+                force: false,
+                issued_epoch,
+            },
+        };
+        // A window closes once, however often it asks before the host hears it.
+        if matches!(intent, WindowIntent::Open { .. }) || !self.window.intents.contains(&intent) {
+            self.window.intents.push(intent);
+        }
     }
 
     /// Current shared app-level scheme preference (`0 = system`, `1 = light`, `2 = dark`).
@@ -74,6 +82,13 @@ where
             .app
             .as_ref()
             .map_or(self.window.local_app_scheme, |app| app.app_scheme())
+    }
+
+    /// The id of a reveal that no element on the screen answered, for a development host to
+    /// report once.
+    #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
+    pub fn take_missed_reveal(&mut self) -> Option<String> {
+        self.window.missed_reveal.take()
     }
 
     /// Drain resolved host commands on command-only turns (when `take_revision` returned `None`)
@@ -89,18 +104,20 @@ where
     }
 
     /// The AppKit presenter applies an instant reveal with its scene or
-    /// discards it on refusal. Keep mixed effects in worker order.
+    /// discards it on refusal. Keep mixed effects in worker order, and a ticket with
+    /// the acknowledged commands: each one gets an answer. A reveal with an offset is
+    /// always instant.
     #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
     pub fn take_frame_reveals(&mut self, shown: Acknowledgement) -> Vec<HostCommand> {
         use HostCommand::{Reveal, RevealInsets};
-        use RevealPosition::Align;
+        use RevealPosition::{Align, Offset};
         let dialogs = &self.view.dialogs.in_flight;
         let flight = &mut self.window.in_flight_host_commands;
         if let Some((_, commands)) = flight {
             let instant = |cmd: &HostCommand| {
                 matches!(
                     cmd,
-                    RevealInsets(..) | Reveal(_, Align { smooth: false, .. })
+                    RevealInsets(..) | Reveal(_, Align { smooth: false, .. } | Offset(_))
                 )
             };
             if dialogs.as_ref().is_none_or(|(_, d)| d.is_empty())

@@ -48,8 +48,9 @@ pub(crate) fn package(
     .with_version_env()?;
     let expected = resolve_expectations(&opts)?;
     if assets.is_some() {
-        check_resources(stage, plan.ok_or("Missing Android plan")?, installed)?;
-        link(sdk, dir, &expected, &opts)?;
+        let plan = plan.ok_or("Missing Android plan")?;
+        check_resources(stage, plan, installed)?;
+        link(sdk, dir, &expected, &opts, plan)?;
     } else {
         let pack = stage.ok_or("Missing Android stage")?;
         io(
@@ -60,7 +61,7 @@ pub(crate) fn package(
     let from_host_jars = assemble(sdk, stage, dir, assets, plan, expected.min_sdk)?;
     if stage.is_some() {
         let apk = io(fs::read(dir.join("aligned.apk")), "read aligned APK")?;
-        let archive = hybrid_directory(Cursor::new(&apk))?;
+        let archive = hybrid_directory(Cursor::new(&apk), 4)?;
         let entries = archive.entries(&apk, None, INVALID_ZIP);
         let exports = sdk.dynamic_exports(&dir.join("payload").join(HYBRID_LIB), "read exports")?;
         crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;
@@ -166,7 +167,7 @@ fn prepare_host(
             HostCode::Kotlin(lib) => (absolute()?.join("kotlin"), lib, Features::default()),
         }
     } else {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = contract::root::checkout();
         let src = tool_path(&root.join(KOTLIN))?;
         let lib = kotlin_lib(&src)?;
         let features = Features::for_plan(plan.ok_or("Missing Android plan")?);
@@ -236,17 +237,24 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     let placement = src.join("PlacementStub.kt").is_file();
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
-    "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
-        InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
-        StatusBarStubKt BoxShadowStubKt TapPositionsStubKt
-        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
-        ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt HapticsStubKt OpenUrlStubKt ExactGradientsStubKt
-         SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
-         ExactPickerHostStubKt CaretStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
-        FieldSchemeStubKt ExactDynamicPaletteStubKt
-         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
-         ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
-        .split_whitespace()
+    include_str!("../../../hybrid/compile/compile-only.txt")
+        .lines()
+        .map(|path| {
+            path.strip_suffix(".class")
+                .expect("compile-only class path")
+        })
+        .chain([
+            "images/ImageSizesStubKt",
+            "images/ImageSizesStub",
+            "ExactFrameHostStubKt",
+            "PlacementStubKt",
+            "ExactNativeViewHostStubKt",
+        ])
+        .chain(
+            src.join("ExactFrameHostStub.kt")
+                .is_file()
+                .then_some("ExactFrameHost"),
+        )
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
         .chain(commands.then_some("SceneCommandsKt"))
@@ -264,6 +272,7 @@ fn link(
     dir: &Path,
     expected: &HybridExpectation,
     opts: &HybridVerifyOptions,
+    plan: &Plan,
 ) -> Result<()> {
     let manifest = expected
         .manifest
@@ -275,11 +284,27 @@ fn link(
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('"', "&quot;");
-    let xml = hybrid_manifest(expected.min_sdk)
+    let mut xml = hybrid_manifest(expected.min_sdk)
         .replace("EXACT_PACKAGE", &expected.package)
         .replace("EXACT_APP_NAME", &label);
+    if rtl_locale(plan) {
+        xml = with_rtl(&xml);
+    }
+    let app = opts.app_dir.as_deref();
+    let icon = stage_icon(
+        app.ok_or("Missing Android app directory")?,
+        &dir.join("icon"),
+    )?;
+    if icon {
+        let named = r#"<application android:icon="@mipmap/exact_app_icon""#;
+        xml = xml.replacen("<application", named, 1);
+        let mut compile = sdk.command(&sdk.aapt2);
+        compile.current_dir(dir).args(["compile", "--dir", "icon"]);
+        run(compile.args(["-o", "icon.zip"]), "compile the app icon")?;
+    }
     write_manifest(dir, &xml)?;
     let mut command = manifest_link(sdk, dir);
+    command.args(icon.then_some("icon.zip"));
     if let Some(code) = version.code {
         command.arg("--version-code").arg(code);
     }

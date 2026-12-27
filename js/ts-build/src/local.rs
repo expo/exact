@@ -2,18 +2,28 @@
 //! needs the declarations without linking an adapter or a runtime hook.
 
 use crate::{bundle_error, BuildError};
-use exact_module_schema::{local, FieldDecl, TypeRef};
+use exact_module_schema::codegen::{declared_ids, id_type, typescript_id};
+use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
 mod bytes;
+mod standard;
+
+pub(super) use standard::generated;
 
 const BRIDGE: &str = "node_modules/local/_bridge.ts";
+/// The bundle exports it only if a call to a module is left in the code.
+pub(super) const PUMP: &str = "__exactLocalPump";
 pub(super) const REEXPORT: &str = "\nexport { __exactLocalPump } from 'local/_bridge';\n";
 
 pub(super) fn binding(path: &str) -> bool {
-    path != BRIDGE && path.starts_with("node_modules/local/")
+    path != BRIDGE
+        && path
+            .strip_prefix("node_modules/")
+            .and_then(|path| path.strip_suffix(".ts"))
+            .is_some_and(generated)
 }
 
 pub(super) fn enabled(stage: &Path) -> bool {
@@ -21,13 +31,32 @@ pub(super) fn enabled(stage: &Path) -> bool {
 }
 
 pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result<(), BuildError> {
-    let schema = local::interface(app, id).map_err(bundle_error)?;
-    let dir = stage.join("node_modules/local");
-    fs::create_dir_all(&dir)?;
-    let mut text = String::new();
+    let schema = standard::interface(app, id).map_err(bundle_error)?;
+    let file = stage.join(format!("node_modules/{id}.ts"));
+    fs::create_dir_all(file.parent().expect("a package import has a scope"))?;
     if runtime {
-        fs::write(stage.join(BRIDGE), BRIDGE_TS)?;
-        text.push_str("import {invoke as $invoke} from './_bridge';\n");
+        let bridge = stage.join(BRIDGE);
+        fs::create_dir_all(bridge.parent().expect("the bridge has a folder"))?;
+        fs::write(bridge, format!("{BRIDGE_TS}{CODEC}"))?;
+    }
+    fs::write(file, module(&schema, runtime, true))?;
+    Ok(())
+}
+
+/// The TypeScript module behind an import. A native call crosses as JSON,
+/// where `encode` turns bytes into text.
+fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
+    let id = &schema.package_id;
+    let mut text = String::new();
+    let mut codec = bytes::Conversions::new(schema, encode);
+    if runtime {
+        text.push_str("import {invoke as $invoke} from '../local/_bridge';\n");
+        if schema.operations.iter().any(|op| codec.carries(op)) {
+            text.push_str("import {exchange as $exchange,encodeBytes as $encodeBytes,decodeBytes as $decodeBytes} from '../local/_bridge';\n");
+        }
+    }
+    for entity in declared_ids(schema) {
+        writeln!(text, "{}", typescript_id(entity)).unwrap();
     }
     for shape in &schema.shapes {
         writeln!(
@@ -48,17 +77,30 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
         writeln!(text, "export type {} = {members};", e.name).unwrap();
     }
     if runtime {
-        let mut codec = bytes::Conversions::new(&schema);
-        for op in &schema.operations {
+        for op in schema.operations.iter().filter(|op| !op.read_only) {
+            let (withheld, offered): (Vec<_>, Vec<_>) =
+                (op.args.iter().cloned()).partition(|f| standard::contract_only(id, &f.name));
             let args = if op.args.is_empty() {
                 String::new()
             } else {
-                format!("options: {{ {} }}", fields(&op.args))
+                format!("options: {{ {} }}", fields(&offered))
             };
             let name = &op.name;
             let reply = ty(&op.result);
-            let options = codec.args(&op.args);
-            let body = codec.reply(&op.result, format!("$invoke('{id}#{name}',{options})"));
+            let options = match (op.args.is_empty(), encode) {
+                (false, false) => "options".to_owned(),
+                _ => codec.args(&offered),
+            };
+            // The wire names every option.
+            let options = withheld.iter().fold(options, |options, f| {
+                format!("{{...{options},{}:null}}", f.name)
+            });
+            let call = if codec.carries(op) {
+                format!("$exchange('{id}#{name}',()=>({options}))")
+            } else {
+                format!("$invoke('{id}#{name}',{options})")
+            };
+            let body = codec.reply(&op.result, call);
             writeln!(
                 text,
                 "function _{name}({args}): Promise<{reply}> {{ return {body}; }}"
@@ -66,10 +108,9 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
             .unwrap();
             writeln!(text, "export {{ _{name} as {name} }};").unwrap();
         }
-        codec.emit(&schema, &mut text);
+        codec.emit(schema, &mut text);
     }
-    fs::write(stage.join(format!("node_modules/{id}.ts")), text)?;
-    Ok(())
+    text
 }
 
 fn fields(args: &[FieldDecl]) -> String {
@@ -79,7 +120,7 @@ fn fields(args: &[FieldDecl]) -> String {
                 "{}{}: {}",
                 f.name,
                 if f.optional { "?" } else { "" },
-                ty(&f.ty)
+                ty(bytes::present(f))
             )
         })
         .collect::<Vec<_>>()
@@ -91,7 +132,8 @@ fn ty(t: &TypeRef) -> String {
         TypeRef::Unit => "void".into(),
         TypeRef::Bool => "boolean".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } | TypeRef::Handle { .. } => "number".into(),
-        TypeRef::Id { .. } | TypeRef::String { .. } => "string".into(),
+        TypeRef::Id { entity } => id_type(entity).to_string(),
+        TypeRef::String { .. } => "string".into(),
         TypeRef::Bytes { .. } => "Uint8Array".into(),
         TypeRef::Option { inner } => format!("{} | null", ty(inner)),
         TypeRef::List { item, .. } => format!("Array<{}>", ty(item)),
@@ -102,7 +144,7 @@ fn ty(t: &TypeRef) -> String {
 // This module lives in the call's realm. The carrier pumps only when the
 // exported promise is pending and parks that realm between completions.
 const BRIDGE_TS: &str = r#"
-declare function __exact_turn_host(op:string, text:string): string;
+declare function __exact_turn_host(op:string, value:any): any;
 const pending = new Map<string, [(v:any)=>void, (error:Error)=>void]>();
 export function invoke(op:string, args:unknown):Promise<any> {
     return new Promise((resolve,reject) => {
@@ -128,7 +170,86 @@ export function __exactLocalPump():boolean {
     } else pair[1](new Error(payload));
     return true;
 }
+// A host that takes arrays keeps each one beside the text, which then holds its place. Encoding
+// a call and decoding its reply end before another call or reply can start.
+let beside=false;
+export function exchange(op:string, args:()=>unknown):Promise<any> {
+    try { __exact_turn_host("@open",""); beside=true; } catch { beside=false; }
+    return new Promise((resolve,reject) => {
+        let text;
+        try {
+            text=JSON.stringify(args());
+            if (text===undefined) throw new TypeError("expected module arguments");
+        } catch (error) {
+            if (beside) __exact_turn_host("@discard","");
+            throw error;
+        }
+        pending.set(__exact_turn_host(op,text),[resolve,reject]);
+    });
+}
 "#;
+
+const CODEC: &str = r#"
+const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+export function encodeBytes(bytes:Uint8Array):string {
+    if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
+    return beside ? __exact_turn_host("@give",bytes) : base64(bytes);
+}
+function base64(bytes:Uint8Array):string {
+    let value=0,bits=0;
+    const chars:string[]=[];
+    for(const b of bytes) {
+        value=(value<<8)|b;
+        bits+=8;
+        while(bits>=6) {
+            bits-=6;
+            chars.push(alphabet.charAt((value>>>bits)&63));
+        }
+    }
+    if(bits) chars.push(alphabet.charAt((value<<(6-bits))&63));
+    while(chars.length%4) chars.push("=");
+    return chars.join("");
+}
+export function decodeBytes(text:string):Uint8Array {
+    if (beside && text.startsWith("@")) return new Uint8Array(__exact_turn_host("@take",text));
+    if (typeof text!=="string" || text.length%4) throw new TypeError("invalid base64");
+    const bytes:number[]=[];
+    let value=0,bits=0;
+    for (const c of text) {
+        if (c==="=") break;
+        const n=alphabet.indexOf(c);
+        if (n<0) throw new TypeError("invalid base64");
+        value=(value<<6)|n;
+        bits+=6;
+        if(bits>=8) {
+            bits-=8;
+            bytes.push((value>>>bits)&255);
+        }
+    }
+    const result=new Uint8Array(bytes);
+    if (base64(result)!==text) throw new TypeError("invalid base64");
+    return result;
+}
+"#;
+
+const WEB_BRIDGE_TS: &str = r##"
+declare function __exact_turn_host(op:string, value:any): any;
+const beside=false;
+export function invoke(op:string,args:unknown) {
+    const i=op.indexOf("#"), id=op.slice(0,i);
+    // The page names a standard package without its scope.
+    const reply=__exactNativeCall(id.replace("@exact/",""),op.slice(i+1),args);
+    if(!id.startsWith("@exact/")) return reply;
+    // A standard adapter can report a refusal as an error record.
+    return reply.then((value:any) => {
+        if(typeof value?.error==="string") throw Object.assign(new Error(value.error),{code:value.error});
+        return value;
+    });
+}
+export function exchange(op:string,args:()=>unknown) {
+    return invoke(op,args());
+}
+"##;
 
 /// Bind a graph of admitted browser modules to a particular app root.
 /// The generated module factory closes over its host when the root loads the
@@ -154,15 +275,16 @@ pub fn bundle_local_esm(
             fs::write(path, js)?;
         }
     }
-    fs::write(
-        stage.join(BRIDGE),
-        r##"
-export function invoke(op:string,args:unknown) {
-    const i=op.indexOf("#");
-    return __exactNativeCall(op.slice(0,i),op.slice(i+1),args);
-}
-"##,
-    )?;
+    fs::write(stage.join(BRIDGE), format!("{WEB_BRIDGE_TS}{CODEC}"))?;
+    // The page decodes a call to an app-owned module. A standard package's
+    // adapter runs in this realm and takes the bytes themselves.
+    for (id, _) in standard::DECLARATIONS {
+        let file = stage.join(format!("node_modules/{id}.ts"));
+        if file.is_file() {
+            let schema = standard::interface(req.app_dir, id).map_err(bundle_error)?;
+            fs::write(file, module(&schema, true, false))?;
+        }
+    }
     let mut command = std::process::Command::new(tools.bundler());
     if maps.is_some() {
         command.args([

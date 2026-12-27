@@ -55,8 +55,9 @@ impl LanesParams<'_> {
         &self,
         node: NodeKey,
         at: &LanePlace,
-        tree: &dyn LayoutTree,
+        ctx: &StepContext<'_>,
         cold: &mut ColdContext<'_>,
+        budget: &mut Budget,
     ) -> bool {
         if !self.automatic_minimum {
             return true;
@@ -70,14 +71,15 @@ impl LanesParams<'_> {
         starts.into_iter().all(|lane| {
             let end = lane + at.span;
             check_auto_min_col(
-                tree,
+                ctx,
                 node,
                 lane,
                 end,
                 &self.tracks,
                 gap,
                 env,
-                cold.leaf_memos,
+                cold,
+                budget,
                 0,
             )
             .is_some()
@@ -137,7 +139,7 @@ fn record_matches(
 ) -> bool {
     if rec.fragment != pf
         || rec.shape != p.shape
-        || !rec.tracks.iter().copied().eq(track_areas(&p.tracks))
+        || !rec.tracks.iter().copied().eq(track_records(&p.tracks))
         // The record says that the items stay inside the box, which has to be as wide.
         || arena.with(pf, |f| f.size.width) > p.grid_inner + p.geom.edges[0]
     {
@@ -175,11 +177,15 @@ fn solve_lanes_child(
     let s = p.info.style;
     let cinfo = tree.node_info(ch);
     let cs = cinfo.style;
-    if !plain_item(&cinfo) || cs.uses_intrinsic_keyword(0) || cs.has_intrinsic_bounds(1) {
+    if !plain_item(&cinfo)
+        || cs.order != 0
+        || cs.uses_intrinsic_keyword(0)
+        || cs.has_intrinsic_bounds(1)
+    {
         return None;
     }
     let (has_kids, is_leaf) = p.solvers.supports(tree, ch, &cinfo)?;
-    if !p.fits(ch, at, tree, cold) {
+    if !p.fits(ch, at, ctx, cold, budget) {
         return None;
     }
     let mut item_geom = lanes_item_geometry(
@@ -433,7 +439,7 @@ impl LanesRun {
                 fragment: id,
                 space: ctx.arena.with(id, |f| f.key.0),
                 shape: p.shape.clone(),
-                tracks: track_areas(&p.tracks).collect(),
+                tracks: track_records(&p.tracks).collect(),
                 checkpoints: self.checkpoints,
                 overflow_contained: self.contained,
                 tail: self.state.checkpoint(self.items.len()),
@@ -546,9 +552,18 @@ fn try_append_grid_lanes(
     Some(run.finish(p, ctx, cold))
 }
 
-/// Counts the lines of an item that keeps the layout it had.
-fn include_placed(lanes: &mut LaneState, placed: &PlacedChild, arena: &FragmentArena) {
-    let lines = arena.with(placed.fragment, |f| f.baselines);
+/// Counts the lines of an item that keeps the layout it had. One in another writing mode, which
+/// the general solver laid out, has none for the container.
+fn include_placed(
+    lanes: &mut LaneState,
+    placed: &PlacedChild,
+    ctx: &StepContext<'_>,
+    item: &BoxStyle,
+) {
+    if item.writing.mode.is_vertical() {
+        return;
+    }
+    let lines = ctx.arena.with(placed.fragment, |f| f.baselines);
     lanes.include_lines(lines, i64::from(placed.offset.y.raw()));
 }
 
@@ -610,7 +625,12 @@ fn try_patch_grid_lanes(
         };
         let outer_stack = i64::from(old.outer_stack);
         run.state.place(&at, outer_stack, p.shape.stack_gap);
-        include_placed(&mut run.state, run.list.get(j)?, ctx.arena);
+        include_placed(
+            &mut run.state,
+            run.list.get(j)?,
+            ctx,
+            ctx.tree.style(kids[j]),
+        );
     }
 
     let mut resolved_count = 0u32;
@@ -663,7 +683,7 @@ fn try_patch_grid_lanes(
             }
             let outer_stack = i64::from(old_rec.outer_stack);
             run.state.place(&at, outer_stack, p.shape.stack_gap);
-            include_placed(&mut run.state, run.list.get(i)?, ctx.arena);
+            include_placed(&mut run.state, run.list.get(i)?, ctx, cs);
             run.items.set(i, at.record(outer_stack));
         } else {
             if budget.remaining < 4 {
@@ -796,7 +816,7 @@ pub(crate) fn try_answer_cold_grid_lanes(
         tracks,
         geom,
         grid_inner,
-        solvers: ItemSolvers::new(cold, s),
+        solvers: ItemSolvers::new(cold, s, true),
     };
 
     if let Some(pf) = cold.prev.filter(|_| grid_axis == 0) {

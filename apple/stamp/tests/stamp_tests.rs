@@ -21,14 +21,20 @@ use tempfile::TempDir;
 
 #[path = "stamp_tests/admission.rs"]
 mod admission;
+#[path = "stamp_tests/clipboard.rs"]
+mod clipboard;
 #[path = "stamp_tests/delivery.rs"]
 mod delivery;
 #[path = "stamp_tests/fields.rs"]
 mod fields;
 #[path = "stamp_tests/fresh_entry.rs"]
 mod fresh_entry;
+#[path = "stamp_tests/info_keys.rs"]
+mod info_keys;
 #[path = "stamp_tests/materials.rs"]
 mod materials;
+#[path = "stamp_tests/module_link.rs"]
+mod module_link;
 #[path = "stamp_tests/popovers.rs"]
 mod popovers;
 #[path = "stamp_tests/rotation.rs"]
@@ -71,6 +77,7 @@ fn seeded_world_and_canvas_block_stamping_independently() {
                 manifest: &host,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         };
         for (worlds, declared) in [
             (serde_json::json!({}), false),
@@ -159,10 +166,15 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             scroll_policy: false,
             view_margins: false,
             system_bars: false,
+            clipboard_writer: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
             custom_fonts: false,
+            module_readers: false,
+            module_app_code: false,
+            plan_readers: false,
+            native_tabs: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
                 artifact_id: host_id.into(),
@@ -233,6 +245,7 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         });
         let res = match result {
             Ok(classified) => classified,
@@ -257,7 +270,7 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
 }
 
 #[test]
-fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
+fn seeded_native_blockers_and_raw_entitlements_refused() {
     let manifest = HostPackManifest::default_for(SdkTarget::Device);
     let cases = [
         (
@@ -280,17 +293,9 @@ fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
             serde_json::json!({
                 "name": "Hello",
                 "app": { "id": "com.exact.hello", "name": "Hello" },
-                "host": { "ios": { "infoPlist": { "Foo": "Bar" } } }
-            }),
-            "raw_plist_or_entitlements_refused",
-        ),
-        (
-            serde_json::json!({
-                "name": "Hello",
-                "app": { "id": "com.exact.hello", "name": "Hello" },
                 "host": { "ios": { "entitlements": { "aps-environment": "development" } } }
             }),
-            "raw_plist_or_entitlements_refused",
+            "raw_entitlements_refused",
         ),
         (
             serde_json::json!({
@@ -313,6 +318,34 @@ fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
             res.native_reasons
         );
     }
+}
+
+#[test]
+fn settings_need_the_typescript_runtime_only_beside_app_ts() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({
+            "name": "Hello",
+            "app": { "id": "com.exact.hello", "name": "Hello" },
+            "env": ["HELLO_API"]
+        }),
+    );
+    fs::write(app.path().join(".env"), "HELLO_API=https://api.example\n").unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "type Row = {\n  id: string,\n}\n\napi hello:\n  url \"{env:HELLO_API}\"\n  source list() -> Row[]:\n    get \"/rows\"\n\ncomponent Hello:\n  resource rows = hello.list() as shape Row[]\n  view:\n    text `${rows.length} rows`\n",
+    )
+    .unwrap();
+    let host = HostPackManifest::default_for(SdkTarget::Device);
+    let kinds = || -> Vec<String> {
+        let result = classify_template(app.path(), SdkTarget::Device, &host);
+        assert_eq!(result.stampable, result.native_reasons.is_empty());
+        result.native_reasons.into_iter().map(|r| r.kind).collect()
+    };
+    assert_eq!(kinds(), [""; 0]);
+    fs::write(app.path().join("app.ts"), "export {}\n").unwrap();
+    assert!(kinds().contains(&"ibex_runtime_unlinked".into()));
 }
 
 #[test]
@@ -359,6 +392,32 @@ fn plan_grants_include_only_reachable_clipboard_writes() {
     }
 }
 
+#[test]
+fn plan_grants_include_storage_for_a_chosen_language() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  state n = 0\n  action go:\n    STEP\n  view:\n    button t(\"plain\") press=go\n";
+    for (step, stored) in [("setLocale(\"fr\")", true), ("n = 1", false)] {
+        let plan = contract::compile_path_source(&app, &source.replace("STEP", step)).unwrap();
+        let grants = exact_apple_stamp::plist::derive_plan_grants(&plan);
+        assert_eq!(grants.contains("storage.persist"), stored);
+    }
+}
+
+#[test]
+fn plan_grants_include_storage_for_a_kept_dial() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app.contract");
+    let source = "component App:\n  view:\n    row background-color=\"accent.wash\":\n      text `${dial(\"hue\")}`\n";
+    for (words, stored) in [("runtime persist", true), ("runtime", false)] {
+        let design = format!("forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  {words}\n\ntheme\n  accent.wash = oklch(0.5 0.1 hue)  scheme=fixed\n");
+        std::fs::write(temp.path().join("app.forma"), design).unwrap();
+        let plan = contract::compile_path_source(&app, source).unwrap();
+        let grants = exact_apple_stamp::plist::derive_plan_grants(&plan);
+        assert_eq!(grants.contains("storage.persist"), stored);
+    }
+}
+
 fn classify_template(
     app_dir: &Path,
     sdk: SdkTarget,
@@ -374,101 +433,9 @@ fn classify_template(
             manifest,
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .unwrap()
-}
-
-#[test]
-fn seeded_module_link_reports_missing_readers_on_current_and_older_hosts() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({"app":{"id":"org.example.copy","name":"Copy"},"grants":["clipboard.write"]}),
-    );
-    let check = |view: &str, missing: Option<&str>| {
-        let source = format!(
-            r#"component App:
-  action copy:
-    copyText("Diary")
-  action move(dx: number, dy: number):
-    copyText("Diary")
-  view:
-    {view}
-"#
-        );
-        fs::write(app.path().join("app.contract"), source).unwrap();
-        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-            let mut host = HostPackManifest::default_for(sdk);
-            for current in [true, false] {
-                host.hosts[0].gesture_bridge = current;
-                host.hosts[0].materials = current;
-                host.hosts[0].images = current;
-                host.hosts[0].custom_fonts = current;
-                let result = classify_template(app.path(), sdk, &host);
-                assert!(!result.stampable);
-                assert_eq!(
-                    result.module_link,
-                    missing.is_none(),
-                    "{sdk:?} {current} {view}"
-                );
-                let mut gaps = result
-                    .native_reasons
-                    .iter()
-                    .filter(|r| r.detail.contains("module SDK"));
-                let gap = gaps.next();
-                assert_eq!(
-                    gap.map(|r| r.kind.as_str()),
-                    missing,
-                    "{:?}",
-                    result.native_reasons
-                );
-                assert!(gap.is_none_or(|r| r.detail.contains("source")));
-                assert!(gaps.next().is_none());
-            }
-        }
-    };
-    let button = r#"button "Copy" press=copy"#;
-    let gesture = Some("gesture_bridge_unsupported");
-    let fonts = Some("custom_fonts_unsupported");
-    check(button, None);
-    check(
-        r#"button "Copy" press=copy backgroundMaterial="glass""#,
-        Some("material_unsupported"),
-    );
-    check(
-        r#"view gesture="swipe(both, knee=28, commit=56)" swiperight=copy"#,
-        gesture,
-    );
-    check("view pan=move", gesture);
-    check(
-        r#"column:
-      button "Copy" press=copy
-      Card(active=false)
-component Card:
-  props:
-    active: bool
-  action roll:
-    haptic("success")
-  view:
-    if active:
-      view gesture="swipe(both, knee=28, commit=56)" swiperight=roll
-    else:
-      text "Static""#,
-        gesture,
-    );
-    check(
-        r#"column:
-      button "Copy" press=copy
-      image "assets/sample.png" aria-label="Die""#,
-        Some("images_unsupported"),
-    );
-    check(
-        r#"button "Copy" press=copy font-family="DejaVu Sans""#,
-        fonts,
-    );
-    fs::create_dir_all(app.path().join("assets/fonts")).unwrap();
-    fs::write(app.path().join("assets/fonts/Local.ttf"), b"font").unwrap();
-    check(button, fonts);
 }
 
 #[test]
@@ -607,6 +574,31 @@ fn development_hosts_refuse_unlinked_features() {
             .native_reasons
             .iter()
             .any(|r| r.kind == "audio_unlinked"));
+        for (command, event, refusal) in [
+            ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
+            ("paused = true", "pause=back", Some("video_events_unlinked")),
+            ("paused = true", "startTime=2", Some("video_part_unlinked")),
+            ("paused = true", "endTime=2", Some("video_part_unlinked")),
+            (
+                "requestPictureInPicture(\"clip\")",
+                "",
+                Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = true",
+                "enterpictureinpicture=back",
+                Some("video_picture_unlinked"),
+            ),
+            ("paused = false", "", None),
+        ] {
+            let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let video = classify_template(app.path(), sdk, &manifest);
+            let reasons = video.native_reasons.iter().map(|r| r.kind.as_str());
+            let found =
+                reasons.filter(|kind| kind.starts_with("video_") && kind.ends_with("_unlinked"));
+            assert_eq!(found.last(), refusal, "{sdk:?}");
+        }
     }
 }
 
@@ -660,6 +652,7 @@ fn seeded_legacy_templates_refuse_gestures_but_allow_haptic_cues() {
                     manifest: &manifest,
                     part_pin: None,
                 }),
+                keeps_secrets: false,
             })
             .unwrap()
         };
@@ -733,6 +726,7 @@ fn seeded_release_flavor_always_refuses_stamping_on_minimal_app() {
         host_target: Target::LinuxX64,
         host_env: HostEnvironment::default(),
         development_host: None,
+        keeps_secrets: false,
     })
     .unwrap();
     assert!(!rel.stampable);
@@ -913,6 +907,7 @@ fn seeded_xml_escaping_and_bundle_identity_validation() {
     assert!(validate_bundle_id("com.example.my-app").is_ok());
     assert!(validate_bundle_id("singlelabel").is_err());
     assert!(validate_bundle_id("com.example.bad id").is_err());
+    assert!(validate_bundle_id("com.example.my_app").is_err());
     assert!(validate_apple_version("CFBundleShortVersionString", "1.2.3").is_ok());
     assert!(validate_apple_version("CFBundleShortVersionString", "1.2.3.4").is_err());
     assert!(validate_apple_version("CFBundleVersion", "1a").is_err());
@@ -1251,6 +1246,7 @@ fn classify_app(
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
 }
 
@@ -1383,6 +1379,15 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     listed["packages"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed.clone());
     assert_eq!(inspect(), before);
+    // The scan skips a hidden folder, so only the link names the module.
+    #[cfg(unix)]
+    {
+        fs::rename(&package, app.path().join(".shared")).unwrap();
+        std::os::unix::fs::symlink("../.shared", &package).unwrap();
+        assert_eq!(inspect(), before);
+        fs::remove_file(&package).unwrap();
+        fs::rename(app.path().join(".shared"), &package).unwrap();
+    }
     let lock = app.path().join("modules/Package.resolved");
     fs::write(&lock, "{}").unwrap();
     assert_eq!(inspect(), before);
@@ -1395,7 +1400,77 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     fs::write(&extra, "// unrelated native input").unwrap();
     assert!(!inspect().stampable);
     fs::remove_file(extra).unwrap();
+    // A folder of scripts is not part of the app.
+    fs::create_dir(app.path().join("tools")).unwrap();
+    fs::write(app.path().join("tools/measure.swift"), "import AppKit").unwrap();
+    assert_eq!(inspect(), before);
     listed["link"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed);
     assert!(!inspect().stampable);
+}
+
+#[test]
+fn a_package_of_another_platform_leaves_the_template_unchanged() {
+    let app = TempDir::new().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    let mut meta = serde_json::json!({"app":{"id":"com.example.copy","name":"Copy"},"grants":[]});
+    write_hello_app(app.path(), meta.clone());
+    let source = "use Copy from \"./copy.contract\" by platform\ncomponent Hello:\n  view:\n    column:\n      Copy()\n";
+    write("app.contract", source);
+    let shared = "component Copy:\n  view:\n    text \"Hello world\"\n";
+    write("copy.contract", shared);
+    let package = ["@exact", "keyboard"].join("/");
+    let web = &format!(
+        "use dismiss from \"{package}\"\ncomponent Copy:\n  action close:\n    dismiss()\n  view:\n    button \"Close\" press=close\n"
+    );
+    write("copy.web.contract", web);
+    let manifest = HostPackManifest::default_for(SdkTarget::Device);
+    let inspect = || classify_template(app.path(), SdkTarget::Device, &manifest);
+    let list = |meta: &serde_json::Value| write("app.json", &meta.to_string());
+    let before = inspect();
+    meta["packages"] = serde_json::json!([package]);
+    list(&meta);
+    assert_eq!(inspect().native_reasons, before.native_reasons);
+    write("copy.ios.contract", web);
+    assert_ne!(inspect().native_reasons, before.native_reasons);
+}
+
+#[test]
+fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.rows","name":"Rows"}}),
+    );
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let manifest = HostPackManifest::default_for(sdk);
+        for (binding, observed) in [
+            ("", false),
+            ("intersect=seen", true),
+            ("resize=sized", true),
+        ] {
+            let source = format!(
+                r#"component App:
+  state visible = false
+  action seen(e: IntersectionObserverEntry):
+    visible = e.isIntersecting
+  action sized(width: number, height: number):
+    visible = width > 0
+  view:
+    column height=40 {binding}:
+      text "Row"
+"#
+            );
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let result = classify_template(app.path(), sdk, &manifest);
+            assert_eq!(result.stampable, !observed, "{:?}", result.native_reasons);
+            assert_eq!(
+                result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "geometry_unlinked"),
+                observed
+            );
+        }
+    }
 }

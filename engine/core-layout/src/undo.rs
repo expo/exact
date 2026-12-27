@@ -37,9 +37,16 @@ pub(super) enum DriverUndo {
     RunChildren(SlotId, Option<Vec<NodeKey>>),
     Intrinsic(SlotId, Option<(f32, f32)>),
     Reservation(SlotId, Option<Rc<str>>),
+    FaceRoom(SlotId, Option<(f32, i32)>),
     TextRuns(SlotId, Option<Rc<[OwnedTextRun]>>),
     Covered(SlotId, bool),
+    /// What a box of a column had taken as distance.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    Spaced(SlotId, Option<[f32; 2]>),
+    Asides(Vec<super::aside::Aside>),
     DirtyButton(SlotId, bool),
+    #[cfg(any(target_os = "ios", test))]
+    TitleInsets(i32),
     ButtonChanged {
         key: NodeKey,
         old: Option<(bool, Solver)>,

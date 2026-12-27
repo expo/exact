@@ -86,8 +86,6 @@ pub trait CoreLifecycle: Engine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> CoreLifecycle
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn lifecycle_session(&self) -> u64 {
         self.session_id()
@@ -468,6 +466,10 @@ impl<E: CoreLifecycle + Deadlines, P: LifecyclePublisher<E>> Deadlines for Lifec
             return Verdict::Suspended;
         }
         self.engine.live_clock(now_ms)
+    }
+
+    fn present_frames(&mut self, interval_ms: f64) -> Verdict {
+        self.engine.present_frames(interval_ms)
     }
 
     fn deadline(&self) -> Option<Deadline> {

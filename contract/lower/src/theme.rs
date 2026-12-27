@@ -12,6 +12,7 @@
 //! design's `exports`.
 
 mod bind;
+pub(crate) mod dials;
 mod inherit;
 pub(crate) use inherit::unsaid_kind;
 pub(crate) mod packages;
@@ -46,6 +47,9 @@ pub(crate) struct ThemeEntry {
     pub value: String,
     /// Its text for every full app tuple (LLP 1121 D5) when it varies.
     pub slices: Vec<String>,
+    /// The canonical text for every full app tuple of a colour that follows a
+    /// run-time dial, whose `value` and `slices` are at the dial's default.
+    pub open: Vec<String>,
     /// Its kind (D3).
     pub kind: forma::Kind,
     /// Where the token was declared, including its design file.
@@ -269,9 +273,10 @@ impl Lowerer<'_> {
         targets: Vec<crate::icons::Target>,
     ) -> exact_kernel_style::style::theme::ThemeScope {
         crate::var_tokens::note(&mut self.cx, file);
+        self.sharing.properties = crate::var_tokens::Properties::new(file);
         crate::icons::clear(&mut self.cx, targets);
         self.cx.roles.clear();
-        crate::control_roles::note_accent(&mut self.cx, None);
+        crate::control_roles::note_accent(&mut self.cx, None, None);
         self.cx.axes.clear();
         self.cx.candidates.clear();
         self.cx.rows.clear();
@@ -303,7 +308,7 @@ impl Lowerer<'_> {
             if t.name.value.starts_with(crate::params::PREFIX) {
                 self.push(LowerError {
                     id: "forma-param-name",
-                    message: format!("`{}`: a token named `param.…` is a component's param, which its component's `params` section declares (D15); name this token otherwise", t.name.value),
+                    message: format!("`{}`: a token named `param.…` is a component's param, which its component's `params` section declares; name this token otherwise", t.name.value),
                     span: self.token_span(&origin, t.name.line, t.name.col),
                 });
             }
@@ -372,6 +377,14 @@ impl Lowerer<'_> {
             &self.declaration_arms,
             self.carried_rows,
         );
+        // A scoped read can fall through to a token at run time.
+        for t in &design.tokens {
+            let name = &t.name.value;
+            if self.sharing.properties.references.contains(name) {
+                self.sharing.properties.design.insert(name.clone());
+                said.words.insert(name.clone());
+            }
+        }
         // D7's retention, left for the design server before the design is
         // folded, as it does not depend on the fold.
         // A component that isn't Contract reads its params outside the views:
@@ -435,6 +448,7 @@ impl Lowerer<'_> {
         crate::control_roles::note_accent(
             &mut self.cx,
             forma::white_over(&folding.tokens, "AccentColor"),
+            forma::accent_as_text(&folding.tokens),
         );
         for e in crate::params::folded(&kinded, &folding, &overridden, None) {
             self.push(e);
@@ -479,7 +493,7 @@ impl Lowerer<'_> {
         if let (Some(_), Some(theme)) = (&file.design, &file.theme) {
             self.errors.push(LowerError {
                 id: "forma-two-sources",
-                message: "this app has a design (`app.forma`) and an inline `theme`: an app has one or the other; move the entries into `app.forma`'s `theme` block (LLP 1121 D2)".into(),
+                message: "this app has a design (`app.forma`) and an inline `theme`: an app has one or the other; move the entries into `app.forma`'s `theme` block".into(),
                 span: theme.span,
             });
         }
@@ -1145,7 +1159,7 @@ pub(crate) fn measure_row(
             if measure_written(cx, text).is_some_and(|(_, written)| written.len() > 1)
                 && rows.iter().any(|r| r.inherited())
             {
-                return refuse("forma-inherited-axis", format!("`{}=\"{text}\"`: `{text}` varies by an app axis, and `{}` is inherited: only a colour is chosen again at a mode boundary, so an inherited row names a token with one value (LLP 1121 D7)", a.name, a.name));
+                return refuse("forma-inherited-axis", format!("`{}=\"{text}\"`: `{text}` varies by an app axis, and `{}` is inherited: only a colour is chosen again at a mode boundary, so an inherited row names a token with one value", a.name, a.name));
             }
             continue;
         };

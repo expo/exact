@@ -19,6 +19,7 @@ fn inspect_app(sdk: SdkTarget) -> impl Fn(&str) -> exact_apple_stamp::classify::
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         })
         .unwrap()
     }
@@ -52,17 +53,16 @@ component App:
 "#;
     for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
         let inspect = inspect_app(sdk);
-        for source in [menu, panel] {
+        let body = menu.replace("header:", "column:");
+        for source in [menu, panel, &body] {
             let valid = inspect(source);
             assert!(valid.stampable, "{sdk:?} {:?}", valid.native_reasons);
         }
-        let body = menu.replace("header:", "column:");
         for invalid in [
             body.replace(
                 "button \"Add\" popovertarget",
                 "button \"Add\" press=pick contextmenu=pick contextPopover",
             ),
-            body,
             menu.replace("action=\"hide\"", "action=\"show\""),
         ] {
             let result = inspect(&invalid);
@@ -79,6 +79,82 @@ component App:
                 result.native_reasons
             );
         }
+    }
+}
+
+#[test]
+fn a_page_button_with_its_own_face_opens_a_menu() {
+    let page = r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    main:
+      row:
+        button "Add" FACE popovertarget="picker"
+        column id="picker" popover="auto" role="menu":
+          button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
+"#;
+    let inspect = inspect_app(SdkTarget::Simulator);
+    for face in [
+        "appearance=\"none\"",
+        "background-color=\"#eee\" border-radius=12",
+        "backgroundMaterial=\"glass\"",
+    ] {
+        let source = page.replace("FACE", face);
+        let another = source.replace(
+            "        column id=",
+            "        button \"More\" popovertarget=\"picker\"\n        column id=",
+        );
+        for source in [&source, &another] {
+            let valid = inspect(source);
+            assert!(valid.stampable, "{source} {:?}", valid.native_reasons);
+        }
+        let invalid = source.replace("button \"Add\"", "button \"Add\" press=pick");
+        assert!(!inspect(&invalid).stampable, "{invalid}");
+    }
+}
+
+#[test]
+fn a_native_bar_refuses_a_menu_button_with_its_own_face() {
+    let page = r#"routes nav:
+  home "/"
+component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`BAR:
+          text "Lake"
+          OUTER:
+            INNER:
+              h1 "Trips"
+              button "Add" appearance="none" popovertarget="picker"
+              column id="picker" popover="auto" role="menu":
+                button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
+"#;
+    let inspect = inspect_app(SdkTarget::Simulator);
+    let hidden = " navigationBar=\"none\"";
+    let toolbar = "row role=\"toolbar\" toolbarPlacement=\"bottom\"";
+    for (bar, outer, inner, stampable) in [
+        ("", "header", "row", false),
+        (hidden, "header", "row", true),
+        ("", "header appearance=\"none\"", "row", true),
+        ("", "column", "header", true),
+        ("", toolbar, "row", false),
+    ] {
+        let page = page
+            .replace("BAR", bar)
+            .replace("OUTER", outer)
+            .replace("INNER", inner);
+        let found = inspect(&page);
+        assert_eq!(
+            found.stampable, stampable,
+            "{page} {:?}",
+            found.native_reasons
+        );
     }
 }
 

@@ -12,6 +12,7 @@ struct ExactSceneFormControl {
   var flags: UInt32
   var min: Float
   var max: Float
+  var step: Float = 0
 }
 struct NativeTarget {
   struct Target {
@@ -48,6 +49,7 @@ final class Snapshot {
 }
 enum SceneNativeEvent { case controlinput, controlchange, filecancel }
 func linksFileCancel() -> Bool { true }
+func registerPickedFiles(_ host: SessionView, _ directory: URL, _ paths: [String]) {}
 final class SessionView {
   var snapshot: Snapshot?
   var views = [UInt32: UIView]()
@@ -63,6 +65,9 @@ final class SessionView {
       precondition(target.target.revision == snapshot?.header.revision)
       precondition(target.authority === timeAuthority)
     }
+    if target.target.node == 7, target.target.revision != snapshot?.header.revision {
+      report("Stale date revision")
+    }
     if target.target.node == 8 {
       precondition(target.authority === fileAuthority)
       fileRevisions.append(target.target.revision)
@@ -70,9 +75,10 @@ final class SessionView {
     events.append(value.isEmpty ? "\(kind)" : "\(kind) \(value)")
     return events.count <= acceptedEvents
   }
-  func runPosted(shown: Bool) {
+  func runPosted(shown: Bool, activation: Bool) {
     turns += 1
     precondition(shown && (events == ["filecancel"] || events.count == 2))
+    precondition(activation == (events.count == 2))
   }
 }
 
@@ -130,16 +136,20 @@ final class SessionView {
       self.owner.presentedViewController?.view.window != nil
         && self.owner.presentedViewController?.isBeingPresented == false
     }
-    let top = owner.presentedViewController as! UINavigationController
-    let calendar = top.topViewController!.view as! UICalendarView
+    let calendar = owner.presentedViewController!.view as! UICalendarView
+    if calendar.bounds.height > owner.view.bounds.height / 2 {
+      report("The calendar covers the page")
+    }
     precondition(calendar.calendar.identifier == .gregorian && calendar.timeZone == .current)
     return calendar.selectionBehavior as! UICalendarSelectionSingleDate
   }
   func cancel() async {
-    let panel = owner.presentedViewController as! UINavigationController
-    let item = panel.topViewController!.navigationItem.rightBarButtonItem!
-    UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    let panel = owner.presentedViewController!
+    let presentation = panel.presentationController!
+    panel.dismiss(animated: false)
     await wait { self.owner.presentedViewController == nil }
+    // Programmatic dismissal does not send the interactive dismissal callback.
+    presentation.delegate?.presentationControllerDidDismiss?(presentation)
   }
   func update(_ day: String) {
     scene.day = day
@@ -211,7 +221,7 @@ final class SessionView {
     await wait { self.owner.presentedViewController == nil }
     empty()
     let (suggestion, _, done) = await openTime()
-    let minute = PickerValue.display(suggestion.date, isTime: true)!
+    let minute = PickerValue.display(suggestion.date, .time)!
     scene.header.revision += 3
     scene.authority = NSObject()
     update("")
@@ -272,7 +282,71 @@ final class SessionView {
     tap(detached)
     precondition(host.events.isEmpty)
   }
+  func checkDateTime() async {
+    let field = SceneDateTimePicker()
+    field.frame = picker.frame
+    field.tag = 9
+    host.views[9] = field
+    owner.view.addSubview(field)
+    host.events.removeAll()
+    // 2027-01-08T23:30 to 2027-01-09T01:00.
+    let start = 29_990_850.0 * 60
+    scene.limits = .init(flags: 24 | 1410 << 10 | 60 << 21, min: 20826, max: 20827)
+    func update(_ text: String) {
+      scene.day = text
+      field.apply(host, 9)
+      field.layoutIfNeeded()
+    }
+    func open() async -> (UIDatePicker, UIBarButtonItem) {
+      await wait { self.owner.presentedViewController == nil }
+      host.timeAuthority = scene.authority
+      field.sendActions(for: .primaryActionTriggered)
+      await wait {
+        self.owner.presentedViewController?.view.window != nil
+          && self.owner.presentedViewController?.isBeingPresented == false
+      }
+      let page = (owner.presentedViewController as! UINavigationController).topViewController!
+      let panel = page.navigationController!.view!
+      if panel.bounds.height > owner.view.bounds.height * 0.7 { report("The sheet leaves space") }
+      let picker = page.view.subviews.first { $0 is UIDatePicker } as! UIDatePicker
+      precondition(
+        picker.datePickerMode == .dateAndTime && picker.preferredDatePickerStyle == .inline)
+      precondition(picker.timeZone == .gmt)
+      precondition(picker.minimumDate?.timeIntervalSince1970 == start)
+      precondition(picker.maximumDate?.timeIntervalSince1970 == start + 5400)
+      return (picker, page.navigationItem.rightBarButtonItem!)
+    }
+    func tap(_ item: UIBarButtonItem) {
+      UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    }
+    update("")
+    precondition(field.configuration?.title == nil && field.configuration?.image != nil)
+    let (_, suggestion) = await open()
+    tap(suggestion)
+    precondition(
+      host.events == ["controlinput 2027-01-08T23:30", "controlchange 2027-01-08T23:30"])
+    host.events.removeAll()
+    update("2027-01-08T23:45")
+    let title = field.configuration?.title
+    precondition(title?.contains("2027") == true && field.accessibilityValue == title)
+    let (_, replaced) = await open()
+    update("2027-01-09T00:15")
+    await wait { self.owner.presentedViewController == nil }
+    tap(replaced)
+    precondition(host.events.isEmpty)
+    let (picker, done) = await open()
+    precondition(picker.date.timeIntervalSince1970 == start + 2700)
+    picker.setDate(Date(timeIntervalSince1970: start + 3600), animated: false)
+    picker.sendActions(for: .valueChanged)
+    tap(done)
+    precondition(
+      host.events == ["controlinput 2027-01-09T00:30", "controlchange 2027-01-09T00:30"])
+    host.events.removeAll()
+    field.removeFromSuperview()
+    scene.limits = nil
+  }
   func checkFiles() async throws {
+    scene.day = ".zip"
     let file = SceneFilePicker()
     file.tag = 8
     host.views[8] = file
@@ -282,7 +356,11 @@ final class SessionView {
     func openFile(from presenter: UIViewController) async -> UIDocumentPickerViewController {
       await wait { presenter.presentedViewController == nil }
       file.apply(host, 8)
-      file.sendActions(for: .touchUpInside)
+      if #available(iOS 17.4, *) {
+        file.performPrimaryAction()
+      } else {
+        file.sendActions(for: .primaryActionTriggered)
+      }
       host.fileAuthority = scene.authority
       await wait { presenter.presentedViewController?.isBeingPresented == false }
       return presenter.presentedViewController as! UIDocumentPickerViewController
@@ -404,6 +482,31 @@ final class SessionView {
       }
       await wait { (try? manager.contentsOfDirectory(atPath: directory.path)) == [] }
     }
+
+    // An open picker keeps the count it was opened with. The next one asks for one file.
+    host.acceptedEvents = 2
+    host.events.removeAll()
+    scene.limits = .init(flags: 32, min: 0, max: 0)
+    let several = await openFile(from: sheet)
+    precondition(several.allowsMultipleSelection)
+    scene.limits = .init(flags: 0, min: 0, max: 0)
+    file.apply(host, 8)
+    file.documentPicker(several, didPickDocumentsAt: [source, source])
+    several.dismiss(animated: false)
+    scene.authority = NSObject()
+    await wait { self.host.fileAuthority == nil }
+    let names = host.events.map { $0.components(separatedBy: "\0").filter { $0 == "fixture.txt" } }
+    if names.map(\.count) != [2, 2] { report("Lost files picked before the input turned single") }
+    let one = await openFile(from: sheet)
+    precondition(!one.allowsMultipleSelection)
+    host.events.removeAll()
+    scene.limits = .init(flags: 32, min: 0, max: 0)
+    file.apply(host, 8)
+    file.documentPicker(one, didPickDocumentsAt: [source, source])
+    one.dismiss(animated: false)
+    scene.authority = NSObject()
+    await wait { self.host.fileAuthority == nil }
+    if !host.events.isEmpty { report("Took two files from a picker for one") }
     sheet.dismiss(animated: false)
   }
   func run() async {
@@ -411,6 +514,7 @@ final class SessionView {
     if !CommandLine.arguments.contains("--files-only") {
       await checkCalendar()
       await checkTime()
+      await checkDateTime()
     }
     try! await checkFiles()
     report("Calendar checks passed")
@@ -419,7 +523,7 @@ final class SessionView {
     let cal = Calendar(identifier: .gregorian)
     let now = Date()
     let today = cal.dateComponents([.year, .month, .day], from: now)
-    let label = PickerValue.display(now, isTime: false)!
+    let label = PickerValue.display(now, .day)!
     update("")
     precondition(picker.configuration?.title == nil && picker.accessibilityValue == nil)
     let first = await open()
@@ -446,6 +550,7 @@ final class SessionView {
     precondition(second.selectedDate == nil)
     picker.dateSelection(prior, didSelectDate: today)
     precondition(host.events.isEmpty)
+    scene.header.revision += 1
     picker.dateSelection(second, didSelectDate: today)
     picker.dateSelection(second, didSelectDate: today)
     precondition(host.events == ["controlinput " + label, "controlchange " + label])
@@ -460,8 +565,16 @@ final class SessionView {
     scene.blocked = false
     let disabled = await open()
     picker.isEnabled = false
+    await wait { self.owner.presentedViewController == nil }
     picker.dateSelection(disabled, didSelectDate: today)
     picker.isEnabled = true
+    let locked = await open()
+    scene.flags = SceneFlag.disabled
+    picker.apply(host, 7)
+    await wait { self.owner.presentedViewController == nil }
+    picker.dateSelection(locked, didSelectDate: today)
+    precondition(host.events.isEmpty)
+    scene.flags = 0
     let replaced = await open()
     host.views.removeAll()
     picker.dateSelection(replaced, didSelectDate: today)

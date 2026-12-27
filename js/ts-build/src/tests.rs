@@ -114,6 +114,21 @@ fn seeded_installed_typescript_package_checks_with_its_platform_binary() {
 }
 
 #[test]
+fn tools_are_found_from_the_folder_that_holds_the_versioned_one() {
+    let root = tempfile::tempdir().unwrap();
+    let versioned = root.path().join(TOOLS_CACHE_SUBDIR);
+    let error = Tools::resolve_in(root.path()).unwrap_err();
+    assert!(error.message.contains(TOOLS_CACHE_SUBDIR), "{error}");
+    for name in ["bin/esbuild", "lib/tsc"] {
+        let tool = versioned.join(name);
+        fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        fs::write(tool.with_extension(env::consts::EXE_EXTENSION), name).unwrap();
+    }
+    let direct = Tools::resolve_in(&versioned).unwrap();
+    assert_eq!(Tools::resolve_in(root.path()).unwrap(), direct);
+}
+
+#[test]
 fn define_args_are_mode_specific_sorted_json_literals() {
     let env = PublicEnv::try_from_pairs([("Z_LAST", "tail"), ("A_FIRST", "quote\"\n\\")]).unwrap();
     assert_eq!(env.keys().collect::<Vec<_>>(), ["A_FIRST", "Z_LAST"]);
@@ -177,6 +192,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         &["app.ts"],
         GrantedCapabilities::default(),
         &Default::default(),
+        false,
     )
     .unwrap();
     let export_range = bundle_mjs.export().map(|c| c.range.clone());
@@ -188,6 +204,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         modules: vec![],
         uses_intl,
         defined_env: vec![],
+        runtime_keys: Default::default(),
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
             bundler: ToolDigest {
@@ -201,6 +218,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
     BuiltBundle {
         grants: Default::default(),
         fetch: None,
+        secrets: None,
         bundle_mjs,
         manifest,
         manifest_json: "{}".into(),
@@ -806,4 +824,44 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
         unused.contains("Remove unused TEST_BASE from app.json env"),
         "{unused}"
     );
+}
+
+#[test]
+fn filter_native_fetch_grants_drops_web_only_self() {
+    let kept = filter_native_fetch_grants(vec![
+        "net.fetch self".into(),
+        "  net.fetch   self  ".into(),
+        "net.fetch\tself".into(),
+        "net.fetch https://api.example.test".into(),
+        "net.fetch https://cdn.example.test".into(),
+        "net.fetch self extra".into(),
+    ]);
+    assert_eq!(
+        kept,
+        vec![
+            "net.fetch https://api.example.test",
+            "net.fetch https://cdn.example.test",
+            "net.fetch self extra",
+        ]
+    );
+    assert!(filter_native_fetch_grants(vec!["net.fetch self".into()]).is_empty());
+}
+
+#[test]
+fn a_type_only_import_keeps_no_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeps = |text: &str| {
+        fs::write(dir.path().join("app.ts"), text).unwrap();
+        calls::imports_secrets(dir.path())
+    };
+    let types = "import type { read } from \"exact:secrets\";\n";
+    assert!(!keeps(types));
+    for value in [
+        "import { read } from \"exact:secrets\";",
+        "export { read } from \"exact:secrets\";",
+        "export const later = () => import(\"exact:secrets\");",
+    ] {
+        assert!(keeps(value), "{value}");
+        assert!(keeps(&format!("{types}{value}")), "{value}");
+    }
 }

@@ -204,6 +204,33 @@ component App:
 }
 
 #[test]
+fn an_imported_record_keeps_the_entity_of_its_ids() {
+    let app = meters();
+    app.write(
+        "modules/two/module.contract",
+        "type Card = { title: string }\ntype Moved = { cards: option<Id<Card>[]>, deck: Id<Deck> }\nmodule:\n  async read() -> Moved\n",
+    );
+    app.write(
+        "modules/one/module.contract",
+        "use Moved from \"local/two\"\nmodule:\n  async move(to: Moved) -> unit\n",
+    );
+    let source = r#"use move from "local/one"
+use Card as TheirCard, Moved from "local/two"
+type Card = { title: string }
+component App:
+  action go(theirs: Id<TheirCard>, own: Id<Card>):
+    move(to=Moved(cards=some([theirs]), deck=parseId<Deck>("1")))
+  view:
+    button "Go" press=go(parseId<TheirCard>("1"), parseId<Card>("2"))
+"#;
+    let path = app.0.join("app.contract");
+    let compile = |src: &str| contract::compile_path_source(&path, src);
+    compile(source).unwrap();
+    let swapped = source.replace("[theirs]", "[own]");
+    assert_eq!(compile(&swapped).err().unwrap().id, "type-argument");
+}
+
+#[test]
 fn local_view_id_defaults_keep_their_spelling_and_require_typed_overrides() {
     let app = meters();
     let module = "module:\n  view card-panel:\n    prop card: Id<Card> = \"01\"\n";
@@ -448,6 +475,34 @@ fn local_call_and_view_each_require_their_slice_grants_even_on_saved_plans() {
 }
 
 #[test]
+fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
+    let app = App::new();
+    std::fs::create_dir_all(app.0.join("modules/reader/apple")).unwrap();
+    app.write(
+        "modules/reader/apple/Reader.swift",
+        "import ExactAppModules",
+    );
+    app.write(
+        "modules/reader/module.contract",
+        "module:\n  requires fs.read\n  async read(path: string) -> string\n",
+    );
+    app.write(
+        "app.contract",
+        "use read from \"local/reader\"\ncomponent App:\n  mutation result as shape string\n  action sample:\n    send result = read(path=\"app:/tmp/a\")\n  view:\n    button \"Read\" press=sample\n",
+    );
+    for (scope, allowed) in [("fs.read app:/tmp", true), ("fs.read", false)] {
+        app.manifest(&json!({
+            "app":{"id":"example.reader","name":"Reader"},
+            "packages":["local/reader"], "grants":[scope], "host":{"ios":{},"macos":{}}
+        }));
+        for target in [None, Some("ios"), Some("macos")] {
+            let checked = contract::preflight(&app.0, target);
+            assert_eq!(checked.is_ok(), allowed, "{scope} {target:?} {checked:?}");
+        }
+    }
+}
+
+#[test]
 fn local_type_only_ts_imports_do_not_select_a_provider() {
     let app = meters();
     app.write(
@@ -568,6 +623,194 @@ component App:
         app.write("app.contract", &wrong);
         app.run(BUILD, 1);
     }
+}
+
+#[test]
+fn a_view_command_with_an_answer_is_sent_by_a_mutation_of_its_type() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "type UndoResult = { changed: boolean, remaining: number }\nmodule:\n  view ink-canvas:\n    command undo(strokes: number) -> UndoResult once\n    command clear() once\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.ink","name":"Ink"},"packages":["local/one"]}));
+    let source = r#"use UndoResult, ink-canvas as ink-sheet from "local/one"
+component App:
+  view:
+    column:
+      Page() key=1
+      Page() key=2
+component Page:
+  mutation undone as shape UndoResult
+  action undo:
+    send undone = ink-sheet.undo(target="a", strokes=1)
+  action clear:
+    ink-sheet.clear(target="a")
+  view:
+    column:
+      ink-sheet id="a" height=90
+      button "Undo" press=undo
+      button "Clear" press=clear
+      match failure(undone):
+        some(lost):
+          text lost.code
+        none:
+          text "Sent"
+      match undone:
+        some(done):
+          text `${done.remaining}`
+        none:
+          text "No answer"
+"#;
+    app.write("app.contract", source);
+    app.run(BUILD, 0);
+    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+    let undo = plan
+        .modules
+        .iter()
+        .find(|m| plan.str(m.declared) == "ink-canvas.undo")
+        .unwrap();
+    let answer = plan.type_(plan.sources[undo.source.0 as usize].ty);
+    assert_eq!(answer.fields.len, 2);
+    let sub: Value = serde_json::from_str(plan.str(undo.substitute)).unwrap();
+    assert_eq!(
+        sub["viewCommand"],
+        json!({"tag":"local-s3-one-ink-canvas","command":"undo","replay":"once"})
+    );
+    let send = r#"send undone = ink-sheet.undo(target="a", strokes=1)"#;
+    for (wrong, message) in [
+        (
+            r#"ink-sheet.undo(target="a", strokes=1)"#,
+            "a mutation sends it",
+        ),
+        (
+            r#"send undone = ink-sheet.undo(target="b", strokes=1)"#,
+            "No `local-s3-one-ink-canvas` has id `b`",
+        ),
+        (
+            r#"send undone = ink-sheet.clear(target="a")"#,
+            "answers nothing",
+        ),
+    ] {
+        app.write("app.contract", &source.replace(send, wrong));
+        let errors = app.run(BUILD, 1);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e["message"].as_str().is_some_and(|m| m.contains(message))),
+            "{wrong}: {errors:?}"
+        );
+    }
+    let other = "mutation undone as shape string";
+    app.write(
+        "app.contract",
+        &source.replace("mutation undone as shape UndoResult", other),
+    );
+    app.run(BUILD, 1);
+}
+
+#[test]
+fn a_component_commands_the_view_of_its_own_instance() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view camera-view:\n    command focus(scale: number) once\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.camera","name":"Camera"},"packages":["local/one"]}));
+    let camera = r#"camera-view id="camera" height=90"#;
+    let routed = format!(
+        r#"use camera-view from "local/one"
+routes nav:
+  home "/" Home:
+    global "/scan" Scan
+    deck "/deck/:id" Scan
+  notfound NotFound
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Home:
+  view:
+    link "Scan" href=path("global")
+component Scan:
+  action aim:
+    camera-view.focus(target="camera", scale=2)
+  view:
+    column:
+      {camera}
+      button "Aim" press=aim
+component NotFound:
+  view:
+    text "Not found"
+"#
+    );
+    let own_loop = routed.replace(
+        camera,
+        "for i in [1, 2] key=i:\n        camera-view id=\"camera\" height=90",
+    );
+    let twice = routed.replace(camera, &format!("{camera}\n      {camera}"));
+    let arms = routed.replace(
+        camera,
+        &format!("if true:\n        {camera}\n      else:\n        {camera}"),
+    );
+    let one_route = routed.replace("    deck \"/deck/:id\" Scan\n", "");
+    let rows = format!(
+        r#"use camera-view from "local/one"
+component App:
+  view:
+    column:
+      for i in [1, 2] key=i:
+        Card()
+component Card:
+  action aim:
+    camera-view.focus(target="camera", scale=2)
+  view:
+    column:
+      {camera}
+      button "Aim" press=aim
+"#
+    );
+    // The app's command and the card's name the one placed card.
+    let shared = rows
+        .replace(
+            "for i in [1, 2] key=i:\n        Card()",
+            "Card()\n      button \"Aim\" press=start",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n",
+        );
+    let outside = one_route.replace(
+        "component App:\n  view:\n    main ",
+        "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n  view:\n    main click=start ",
+    );
+    for source in [&one_route, &routed, &rows, &shared] {
+        app.write("app.contract", source);
+        app.run(BUILD, 0);
+    }
+    // An element of another kind has the same id.
+    let other_tag = routed.replace(
+        camera,
+        &format!("{camera}\n      text \"Lens\" id=\"camera\""),
+    );
+    for source in [&own_loop, &twice, &arms, &outside, &other_tag] {
+        app.write("app.contract", source);
+        let errors = app.run(BUILD, 1);
+        assert!(
+            errors.iter().any(|e| e["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("must identify exactly one"))),
+            "{source}\n{errors:?}"
+        );
+    }
+    let empty = routed.replace("\"camera\"", "\"\"");
+    app.write("app.contract", &empty);
+    let errors = app.run(BUILD, 1);
+    assert!(
+        errors.iter().any(|e| e["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("a literal target id"))),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -694,6 +937,28 @@ fn android_permission_approval_names_are_unique_and_literal() {
             "{errors:?}"
         );
     }
+    manifest["android"] = json!({"contributions": {
+        "org.example:map:1.0": ["jni/arm64-v8a/libmap.so"],
+        "android/meter.aar": ["jni/arm64-v8a/libc++_shared.so"],
+    }});
+    app.manifest(&manifest);
+    app.run(PREFLIGHT, 0);
+    for invalid in [
+        json!(["jni/arm64-v8a/libmap.so"]),
+        json!({"org.example:map:1.0": "jni/arm64-v8a/libmap.so"}),
+        json!({"org.example:map:1.0": ["jni/x86_64/libmap.so"]}),
+        json!({"org.example:map:1.0": ["jni/arm64-v8a/*.so"]}),
+    ] {
+        manifest["android"]["contributions"] = invalid;
+        app.manifest(&manifest);
+        let errors = app.run(PREFLIGHT, 1);
+        assert!(
+            errors.iter().any(|e| e["pointer"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("/android/contributions"))),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -721,4 +986,47 @@ fn a_package_imports_a_local_provider_the_app_lists() {
     app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},"packages":["local/two"]}));
     let errors = app.run(PREFLIGHT, 1);
     assert_eq!(errors[0]["id"], "contract-use-local", "{errors:?}");
+}
+
+#[test]
+fn local_effects_keep_list_action_slots_aligned() {
+    let app = meters();
+    let source = TWO
+        .replace(
+            "  view:",
+            r#"  mutation saved as shape string
+  mutation marked as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  action flag(e: ListActionEvent):
+    send marked = archiveCards(e.keys)
+  view:"#,
+        )
+        .replace(
+            "      button \"Sample\" press=sample",
+            r#"      list:
+        for card in ["A"] key=card:
+          row:
+            button "Archive" press=archive
+            button "Flag" press=flag"#,
+        );
+    app.write("app.contract", &source);
+    let path = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+    assert_eq!(
+        plan.types
+            .iter()
+            .filter(|t| plan.str(t.name) == "@list")
+            .count(),
+        1
+    );
+    for slot in &plan.slots {
+        let name = plan.str(slot.name);
+        assert!(map.declared(name).is_some(), "{name}");
+    }
+    let extra = source.replace("    send saved", "    sample()\n    send saved");
+    assert!(contract::compile_path_source(&path, &extra)
+        .unwrap_err()
+        .message
+        .contains("one terminal"));
 }

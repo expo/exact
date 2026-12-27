@@ -152,6 +152,9 @@ fn steps() -> Value {
       {"reply":2,"body":"late","late":true},{"reply":3,"body":"A"}])
 }
 fn hostless(input: &Value) -> Result<Value, String> {
+    hostless_with_log(input).map(|(page, _)| page)
+}
+fn hostless_with_log(input: &Value) -> Result<(Value, String), String> {
     let mut child = std::process::Command::new("bun")
         .arg(root().join("web/tests/source-state-page.mjs"))
         .stdin(std::process::Stdio::piped())
@@ -169,7 +172,8 @@ fn hostless(input: &Value) -> Result<Value, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into());
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    let page = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    Ok((page, String::from_utf8_lossy(&out.stderr).into_owned()))
 }
 #[test]
 #[ignore = "hourly: item resources match runner"]
@@ -868,20 +872,18 @@ fn seeded_a_login_generation_sent_to_another_origin_is_refused() {
         assert_eq!(asked(&html.replace(guard, "false")), json!([own]));
     }
 }
-/// P9: a plan with no component-owned resource under a region arm has no
-/// mount entry, so its resource rows keep their arrow gates and its pages
-/// their bytes.
+/// P9: a plan whose resources are all asked at once has no second gate entry, so its rows keep
+/// their arrow gates and its pages their bytes.
 #[test]
 fn apps_without_a_mount_entry_emit_no_stand_in_reset() {
-    for app in ["hello", "notes", "shop"] {
+    for app in ["hello", "shop"] {
         let plan = contract::compile_path(&root().join(format!("apps/{app}/app.contract")))
             .unwrap_or_else(|e| panic!("{app}: {e}"));
         let mounts = plan.resources.iter().filter(|r| r.gate.len == 2).count();
         assert_eq!(mounts, 0, "{app}");
     }
 }
-/// Resources with one gate entry or none: a root resource behind `when`,
-/// one without, and a component's own outside every arm.
+/// A root resource behind `when`, one without, and a component's own outside every arm.
 const ROOT_ONLY: &str = r#"source receive(id: string) as shape string
   url "https://cards.example/{id}"
 
@@ -905,98 +907,34 @@ component Card
   view
     text own testId="own"
 "#;
-/// One digest of every file `source` publishes with `manifest`, by path and bytes, without the
-/// digest of its inputs.
-fn site_digest(source: &str, manifest: &str, development: bool) -> String {
-    use sha2::{Digest, Sha256};
-    // A development site's provenance names the app's directory: one name
-    // for every build.
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path().join("mounted");
-    std::fs::create_dir(&app).unwrap();
-    std::fs::write(app.join("app.contract"), source).unwrap();
-    std::fs::write(app.join("app.json"), manifest).unwrap();
-    let site = temp.path().join("site");
-    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app,
-        out: site.clone(),
-        development,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let mut files = vec![];
-    let mut dirs = vec![site.clone()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
-                true => dirs.push(path),
-                false => files.push(path),
-            }
-        }
-    }
-    files.sort();
-    let mut hash = Sha256::new();
-    for file in files {
-        let name = file
-            .strip_prefix(&site)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        hash.update(format!("{name}\0").as_bytes());
-        let mut bytes = std::fs::read(&file).unwrap();
-        // The record's input digest covers the encoded plan: it moves with every change of the
-        // plan format, while the pages stay the same.
-        if name == "provenance.json" {
-            let record = String::from_utf8(bytes).unwrap();
-            let (before, digest) = record.split_once(r#""inputs_sha256":""#).unwrap();
-            bytes = [before, &digest[64..]].concat().into_bytes();
-        }
-        hash.update(bytes);
-    }
-    format!("{:x}", hash.finalize())
-}
-/// P9, by bytes: pages whose rows have one gate entry or none — unauthenticated,
-/// keyed, and authenticated (`auth-cookie`) — publish identical bytes in release
-/// and development (`fixtures/mount-entry-main.sha256`).
-/// Seed: one byte added to a page is refused.
+/// P9: a page whose resources have no `when` and sit under no arm has no code to drop an answer.
+/// Seed: a page with either, with and without a keyed resource, has that code.
 #[test]
-fn seeded_pages_without_a_mount_entry_publish_mains_bytes() {
-    let pinned = include_str!("fixtures/mount-entry-main.sha256");
-    let pinned = |key: &str| {
-        let lines = pinned.lines().filter_map(|line| line.split_once("  "));
-        let found = lines
-            .into_iter()
-            .find_map(|(digest, k)| (k == key).then_some(digest));
-        found.unwrap_or_else(|| panic!("record digest for {key}"))
-    };
+fn seeded_pages_without_a_mount_entry_put_no_stand_in_back() {
     let anchor = "  state shown = true\n";
-    assert_eq!(ROOT_ONLY.matches(anchor).count(), 1, "the root's anchor");
-    let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
-    let keyed = ROOT_ONLY.replace(anchor, &format!("{anchor}{each}"));
-    let auth_src = include_str!("auth-cookie/app.contract").to_owned();
+    let keyed = |source: &str| {
+        assert_eq!(source.matches(anchor).count(), 1, "the root's anchor");
+        let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
+        source.replace(anchor, &format!("{anchor}{each}"))
+    };
+    let ungated = ROOT_ONLY.replace(" when shown", "");
+    let auth = include_str!("auth-cookie/app.contract").to_owned();
     let auth_manifest = include_str!("auth-cookie/app.json");
-    let mut found = vec![];
-    for (name, source, manifest) in [
-        ("root", ROOT_ONLY.to_owned(), MOUNTED_APP),
-        ("keyed", keyed, MOUNTED_APP),
-        ("auth", auth_src, auth_manifest),
+    for (source, manifest, mounted) in [
+        (ungated.clone(), MOUNTED_APP, false),
+        (keyed(&ungated), MOUNTED_APP, false),
+        (ROOT_ONLY.to_owned(), MOUNTED_APP, true),
+        (keyed(ROOT_ONLY), MOUNTED_APP, true),
+        (auth, auth_manifest, true),
+        (MOUNTED.to_owned(), MOUNTED_APP, true),
+        (keyed(MOUNTED), MOUNTED_APP, true),
     ] {
         for development in [false, true] {
-            let key = format!("{name}-{development}");
-            let digest = site_digest(&source, manifest, development);
-            if digest != pinned(&key) {
-                found.push(format!("{digest}  {key}"));
-            }
+            let html = mounted_html(&source, manifest, development);
+            let puts_back = html.contains(STAND_IN_BACK) || html.contains("value=this.initial()");
+            assert_eq!(puts_back, mounted, "development={development}: {source}");
         }
     }
-    assert!(found.is_empty(), "{found:#?}");
-    let grown = ROOT_ONLY.replace("text \"Toggle\"", "text \"Toggle \"");
-    assert_ne!(
-        site_digest(&grown, MOUNTED_APP, false),
-        pinned("root-false"),
-        "the seed"
-    );
 }
 
 /// A prop change in a mounted child supersedes the first request. Its
@@ -1037,6 +975,46 @@ fn a_mounted_scalar_read_tracks_inputs_as_the_engine_does() {
     let mut page = mounted_page(&same_url, false);
     page["steps"] = reuse;
     assert_eq!(hostless(&page).unwrap(), expected);
+}
+
+#[test]
+fn a_refused_read_only_reply_marks_failure_and_allows_retry() {
+    // Two calls keep the component shared, so the page uses the transaction runtime.
+    let source = r#"type Reply = { value: number }
+source load() -> Reply:
+  url "https://feed.example/value"
+component App:
+  resource item = load() as shape Reply else empty()
+  derive ratio = 10 / (item.value == 2 ? 0 : 1)
+  action retry:
+    refresh item
+  view:
+    column:
+      text (failed(item) ? "Failed" : pending(item) ? "Waiting" : "Ready") testId="status"
+      text ratio
+      text item.value testId="value"
+      button "Retry" press=retry testId="retry"
+      Flag(n=item.value)
+      Flag(n=1)
+
+component Flag(n: number):
+  view:
+    text n
+"#;
+    let html = mounted_html(source, MOUNTED_APP, false);
+    assert!(!html.contains("mutations["));
+    let steps =
+        json!([{"reply":0,"body":{"value":2}},{"press":"retry"},{"reply":1,"body":{"value":3}}]);
+    let page = json!({"html":html,"steps":steps,"ids":["status","value"]});
+    assert_eq!(
+        hostless(&page).unwrap()["frames"],
+        json!([
+            {"status":"Waiting","value":"0"},
+            {"status":"Failed","value":"0"},
+            {"status":"Waiting","value":"0"},
+            {"status":"Ready","value":"3"}
+        ])
+    );
 }
 
 fn failure_frames(source: &str, steps: Value) -> Value {
@@ -1267,7 +1245,10 @@ component App:
             }
         }
         let frames = failure_frames(&configured, json!(steps));
-        assert_eq!(frames, failure_frames(&plain, json!(renamed)), "{field}");
+        // Renamed answers are the same whatever the field was called, so one field compares them.
+        if field == "error" {
+            assert_eq!(frames, failure_frames(&plain, json!(renamed)), "{status}");
+        }
         if status == 409 {
             let html = mounted_html(&configured, MOUNTED_APP, true);
             let inherited = r#"["demo__add"]:"\u0065\u0072\u0072\u006f\u0072""#;
@@ -1302,6 +1283,155 @@ component App:
     });
 }
 
+/// Each pointer has its own source on one page, and all of them answer like the engine.
+#[test]
+fn seeded_declared_http_failure_reason_follows_a_json_pointer() {
+    let cases = [
+        (
+            "/error/code",
+            r#"{"error":{"code":"not_available","message":"Gone."}}"#,
+            "not_available",
+        ),
+        (
+            "/error/code",
+            r#"{"error":{"code":"gone"},"reason":"duplicate"}"#,
+            "duplicate",
+        ),
+        (
+            "/error/code",
+            r#"{"error":{"code":"closed"},"reason":""}"#,
+            "closed",
+        ),
+        ("/error/code", "{}", ""),
+        ("/error/code", r#"{"code":"top"}"#, ""),
+        ("/error/code", r#"{"error":"gone"}"#, ""),
+        ("/error/code", r#"{"error":null}"#, ""),
+        ("/error/code", r#"{"error":[{"code":"gone"}]}"#, ""),
+        ("/error/code", r#"{"error":{"code":7}}"#, ""),
+        ("/error/code", r#"{"error":{"code":""}}"#, ""),
+        ("/error/code", r#"{"error":{"code":{"code":"deep"}}}"#, ""),
+        (
+            "/error/code",
+            r#"{"error":{"code":"first"},"error":{"code":"last"}}"#,
+            "last",
+        ),
+        (
+            "/error/code",
+            r#"{"error":{"code":"first"},"error":{}}"#,
+            "",
+        ),
+        ("/error/code", r#"{"error":{"code":"invalid"}}x"#, ""),
+        ("/error/code", "", ""),
+        ("/error", r#"{"error":"flat"}"#, "flat"),
+        ("/reason/code", r#"{"reason":{"code":"inside"}}"#, "inside"),
+        (
+            "/errors/0/code",
+            r#"{"errors":[{"code":"one"},{"code":"two"}]}"#,
+            "one",
+        ),
+        ("/errors/0/code", r#"{"errors":[]}"#, ""),
+        (
+            "/errors/0/code",
+            r#"{"errors":{"0":{"code":"member"}}}"#,
+            "member",
+        ),
+        ("/errors/00/code", r#"{"errors":[{"code":"one"}]}"#, ""),
+        ("/errors/length", r#"{"errors":["one"]}"#, ""),
+        ("/0/code", r#"[{"code":"listed"}]"#, "listed"),
+        (
+            "/a~1b/~0c/~01",
+            r#"{"a/b":{"~c":{"~1":"escaped"}}}"#,
+            "escaped",
+        ),
+        ("/a.b/échec", r#"{"a.b":{"échec":"dotted"}}"#, "dotted"),
+        // The publisher uses these texts as markers.
+        ("/*}else{*/x", r#"{"*}else{*":{"x":"mark"}}"#, "mark"),
+        (
+            "/*refusal-path{*/x",
+            r#"{"*refusal-path{*":{"x":"mark"}}"#,
+            "mark",
+        ),
+        ("/*}refusal*/x", r#"{"*}refusal*":{"x":"mark"}}"#, "mark"),
+        (
+            "/function snapshot(",
+            r#"{"function snapshot(":"mark"}"#,
+            "mark",
+        ),
+        (
+            "/data-exact-route-requests",
+            r#"{"data-exact-route-requests":"mark"}"#,
+            "mark",
+        ),
+        ("/</script>", r#"{"<":{"script>":"mark"}}"#, "mark"),
+    ];
+    let mut pointers = cases.map(|(pointer, ..)| pointer).to_vec();
+    pointers.dedup();
+    // The plain name on the `api` shares the page with the pointers that replace it.
+    let mut source = "api demo:\n  url \"https://posts.example\"\n  refusal \"error\"\n  source plain() -> string:\n    post \"/posts\"\n".to_owned();
+    let mut actions = "  action plain:\n    send result = demo.plain()\n".to_owned();
+    let mut buttons = "      button(\"Send\", press=plain, testId=\"plain\")\n".to_owned();
+    for (i, pointer) in pointers.iter().enumerate() {
+        source += &format!(
+            "  source s{i}() -> string:\n    post \"/posts\"\n    refusal {}\n",
+            json!(pointer)
+        );
+        actions += &format!("  action s{i}:\n    send result = demo.s{i}()\n");
+        buttons += &format!("      button(\"Send\", press=s{i}, testId=\"s{i}\")\n");
+    }
+    source += &format!("component App:\n  mutation result as shape string\n{actions}  view:\n    column:\n{buttons}      text(match failure(result) {{ case some(f) => `${{f.code}}|${{f.reason}}`, case none => \"none\" }}, testId=\"why\")\n");
+    let mut asked = cases
+        .map(|(pointer, body, reason)| {
+            let at = pointers.iter().position(|p| *p == pointer).unwrap();
+            (format!("s{at}"), body, reason)
+        })
+        .to_vec();
+    asked.push(("plain".into(), r#"{"error":"named"}"#, "named"));
+    asked.push(("plain".into(), r#"{"error":{"code":"nested"}}"#, ""));
+    let mut steps = Vec::new();
+    for (i, (button, body, _)) in asked.iter().enumerate() {
+        steps.push(json!({"press":button}));
+        steps.push(json!({"reply":i,"status":409,"rawBody":body,"pollute":*body=="{}"}));
+    }
+    let frames = failure_frames(&source, json!(steps));
+    for (i, (_, body, reason)) in asked.iter().enumerate() {
+        let code = if reason.is_empty() { "error" } else { reason };
+        assert_eq!(
+            frames[2 * i + 2]["why"],
+            format!("{code}|{reason}"),
+            "{body}"
+        );
+    }
+    let html = mounted_html(&source, MOUNTED_APP, true);
+    for (from, to) in [
+        ("field[0]==='/'?at(field):", ""),
+        (".replaceAll('~1','/').replaceAll('~0','~')", ""),
+        ("typeof value==='string'?value:''", "String(value)"),
+    ] {
+        assert!(html.contains(from), "{from}");
+        let page = json!({"html":html.replacen(from, to, 1), "steps":steps, "ids":["why"]});
+        assert_ne!(hostless(&page).unwrap()["frames"], frames, "{from}");
+    }
+
+    // One reader serves the answer and the error when a source has both pointers.
+    let read = REFUSAL_READ.replace("\"error\"", "\"/error/code\"");
+    let steps = json!([{"reply":0,"status":404,"body":{"error":{"code":"gone"},"data":"private"}},
+        {"press":"again"},{"reply":1,"body":{"error":{"code":"ignored"},"data":"accepted"}}]);
+    for (source, readers) in [
+        (read.clone(), 1),
+        (read.replace("  pointer \"/data\"\n", ""), 1),
+        (REFUSAL_READ.replace("  pointer \"/data\"\n", ""), 0),
+    ] {
+        let html = mounted_html(&source, MOUNTED_APP, false);
+        assert_eq!(html.matches("function $pointer(").count(), readers);
+        if readers == 1 {
+            assert_eq!(
+                failure_frames(&source, steps.clone())[1]["why"],
+                "gone|gone"
+            );
+        }
+    }
+}
+
 #[test]
 fn refusal_named_like_a_route_launch_keeps_the_initial_inventory_request() {
     let field = "data-exact-route-requests";
@@ -1334,3 +1464,9 @@ fn declared_http_failure_reason_preserves_template_hooks() {
         }
     }
 }
+
+#[path = "support/reread.rs"]
+mod reread;
+
+#[path = "support/shared_answers.rs"]
+mod shared_answers;

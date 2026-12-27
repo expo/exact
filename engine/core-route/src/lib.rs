@@ -14,12 +14,14 @@ use core::cell::{Cell, RefCell};
 use core::ops::Deref;
 use exact_plan::{Items, Plan, RoutePresentation, Value};
 pub use exact_route::{
-    active_split_layout, compute_column_rects, encode_uri_component, open,
+    active_split_layout, back, compute_column_rects, encode_uri_component, go, open,
     project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity, reset,
-    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, Router, SplitSpec, StackPresentation,
-    Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
+    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, PaneRequest, ProjectedVisit, Router,
+    SplitPanes, SplitSpec, StackPresentation, Table, ViewportGeometry, WidthClass, PANES,
+    PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};
+use exact_sort::SmallSort;
 
 /// Admit a document load or restore from outside the app on the web.
 /// A fragment belongs to the browser and is not passed here; supply the path and query.
@@ -140,8 +142,9 @@ fn typed_params<'a>(
 }
 
 /// Validate the open route patterns in a plan whose enumerated pages have already
-/// been checked against their concrete output paths (LLP 1235 D1).
-pub fn check_open_patterns(plan: &Plan) -> Result<(), exact_location::Refusal> {
+/// been checked against their concrete output paths (LLP 1235 D1). Returns whether any two
+/// share a URL.
+pub fn check_open_patterns(plan: &Plan) -> Result<bool, exact_location::Refusal> {
     let enums = enum_lists(plan);
     let mut params = vec![Vec::new(); plan.routes.len()];
     for p in typed_params(plan, &enums) {
@@ -227,6 +230,7 @@ pub struct RouteTables {
 
 pub struct Routes {
     tables: Arc<RouteTables>,
+    chosen: Option<Box<[SplitSpec]>>,
     refused: Option<String>,
     rooted: bool,
     location_valid: Cell<bool>,
@@ -291,6 +295,7 @@ impl Routes {
     pub fn sharing(tables: Arc<RouteTables>) -> Self {
         Self {
             tables,
+            chosen: None,
             refused: None,
             rooted: false,
             location_valid: Cell::new(false),
@@ -307,7 +312,7 @@ impl Routes {
             exact_route::CheckedTable::new(route_table(p), indexed).map_err(|e| e.message)?;
         let names: Vec<String> = table.param_names().into_iter().map(str::to_owned).collect();
         let mut param_order: Vec<usize> = (0..names.len()).collect();
-        param_order.sort_by(|&a, &b| names[a].cmp(&names[b]));
+        param_order.small_sort_by(|&a, &b| names[a].cmp(&names[b]));
         let queries = p
             .query_params
             .iter()
@@ -353,7 +358,7 @@ impl Routes {
                 default_value: (!raw_default.is_empty()).then(|| Box::from(raw_default)),
             });
         }
-        typed_params.sort_by_key(|tp| tp.route_index);
+        typed_params.small_sort_by_key(|tp| tp.route_index);
         let mut presentations = Vec::with_capacity(p.routes.len());
         let mut detents = Vec::with_capacity(p.routes.len());
         for r in &p.routes {
@@ -372,6 +377,8 @@ impl Routes {
                 route: s.route.0 as usize,
                 width: s.width,
                 min_width: s.min_width,
+                min_pane: s.min_pane,
+                max_pane: s.max_pane,
             })
             .collect();
         let mut window_policies = alloc::vec![loc::WindowPolicy::Current; p.routes.len()];
@@ -424,9 +431,16 @@ impl Routes {
         &self.presentations
     }
 
-    /// Static adaptive split definitions declared on parent routes (`LLP 1212.000` D2).
+    /// Declared routes keep their preferred width across visits in this session.
     pub fn splits(&self) -> &[SplitSpec] {
-        &self.splits
+        self.chosen.as_deref().unwrap_or(&self.tables.splits)
+    }
+
+    pub fn choose_width(&mut self, index: usize, width: u32) {
+        let panes = self
+            .chosen
+            .get_or_insert_with(|| self.tables.splits.as_slice().into());
+        panes[index].width = width;
     }
 
     /// Per-route inbound window targeting policies aligned with `table.routes` (`LLP 1212.000` D3).
@@ -882,9 +896,53 @@ impl Routes {
             .filter_map(tab_fields)
             .find_map(|(name, stack)| (tab == name).then_some(stack))
     }
+    /// The entry that can issue a result-bearing navigation.
+    pub fn top_entry<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        Self::current_stack(value)?.last()
+    }
+
+    /// Adjacent visits still on the same stack, including retained tabs.
+    pub fn visit_pairs(&self, value: &Value) -> BTreeSet<(u64, u64)> {
+        router_fields(value)
+            .into_iter()
+            .flat_map(|(_, tabs, _)| tabs)
+            .filter_map(tab_fields)
+            .flat_map(|(_, stack)| stack.windows(2))
+            .filter_map(|pair| Some((visit_id(&pair[0])?, visit_id(&pair[1])?)))
+            .collect()
+    }
+
     /// Read the selected visit without cloning the router on every drag update.
     pub fn top_visit(&self, value: &Value) -> Option<u64> {
         visit_id(Self::current_stack(value)?.last()?)
+    }
+
+    /// The visits a person has not left, the one in front first: the top of the selected stack,
+    /// and beneath each modal, with whatever it pushed, the visit that it opened over. What a
+    /// mounted page `requested` for its visit replaces the presentation that its route declares.
+    pub fn shown_visits(
+        &self,
+        value: &Value,
+        requested: impl Fn(u64) -> Option<StackPresentation>,
+    ) -> Vec<u64> {
+        let (mut shown, mut open) = (Vec::new(), true);
+        for entry in Self::current_stack(value).unwrap_or_default().iter().rev() {
+            let visit = visit_id(entry);
+            if open {
+                shown.extend(visit);
+            }
+            let name = fields(entry).and_then(|f| f.get(1)?.as_str());
+            let route = self
+                .table
+                .routes
+                .iter()
+                .position(|r| Some(&*r.name) == name);
+            open = visit
+                .and_then(&requested)
+                .or_else(|| Some(self.presentations[route?]))
+                .is_some_and(|p| p != StackPresentation::Push);
+        }
+        shown
     }
 
     /// Borrowed visit id at the top of the selected stack when its depth exceeds 1,

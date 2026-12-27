@@ -1,6 +1,6 @@
 //! Every slice of the Beta roster is what its schema declares on Android: a served slice
 //! links through the closure solver, an adapter file of its own implements that slice's
-//! Kotlin interface or presentation entry point, the closure asks for exactly the permissions the adapter's
+//! Kotlin interface or generated calls, the closure asks for exactly the permissions the adapter's
 //! platform calls need, and each class its manifest fragments register is declared by
 //! that adapter; a refused slice is refused by the solver with its declared reason, and
 //! no adapter implements it. An app that reaches no slice gains nothing (LLP 1172.008 E3,
@@ -26,20 +26,41 @@ enum Android {
     /// Served by the adapter file (in the package's `android/`) that implements the slice's
     /// generated interface, whose platform calls need these permissions.
     Served(&'static str, &'static [&'static str]),
-    /// The hybrid host generates calls to each presenting operation in this file.
-    Presentation(&'static str),
+    /// The hybrid host generates calls to each operation in this file, or to each stream of a
+    /// slice without operations. Their platform calls need these permissions. The operations
+    /// listed last present from a press.
+    Called(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    ),
     /// Refused with a declared reason that carries this phrase.
     Refused(&'static str),
 }
 
-use Android::{Presentation, Refused, Served};
+use Android::{Called, Refused, Served};
 
+const COARSE_LOCATION: &str = "android.permission.ACCESS_COARSE_LOCATION";
 const INTERNET: &str = "android.permission.INTERNET";
 const NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 /// Every slice of every Beta roster package, by package and slice.
-const SLICES: [(&str, &str, Android); 21] = [
-    ("@exact/in-app-browser", "core", Presentation("Browser.kt")),
+const SLICES: &[(&str, &str, Android)] = &[
+    (
+        "@exact/contacts",
+        "core",
+        Called("Contacts.kt", &[], &["selectContacts"]),
+    ),
+    (
+        "@exact/in-app-browser",
+        "core",
+        Called("Browser.kt", &[], &["openBrowser"]),
+    ),
+    (
+        "@exact/location",
+        "core",
+        Called("Location.kt", &[COARSE_LOCATION], &[]),
+    ),
     (
         "@exact/auth-session",
         "core",
@@ -55,7 +76,11 @@ const SLICES: [(&str, &str, Android); 21] = [
     (
         "@exact/local-auth",
         "core",
-        Served("ExactLocalAuth.kt", &["android.permission.USE_BIOMETRIC"]),
+        Called(
+            "LocalAuth.kt",
+            &["android.permission.USE_BIOMETRIC"],
+            &["authenticate"],
+        ),
     ),
     (
         "@exact/local-server",
@@ -77,8 +102,27 @@ const SLICES: [(&str, &str, Android); 21] = [
     ),
     (
         "@exact/notifications",
+        "dismiss",
+        Called("ReminderProvider.kt", &[], &[]),
+    ),
+    (
+        "@exact/notifications",
         "push",
-        Refused("push delivery has no Android adapter"),
+        Called(
+            "PushProvider.kt",
+            &["android.permission.POST_NOTIFICATIONS"],
+            &[],
+        ),
+    ),
+    (
+        "@exact/notifications",
+        "events",
+        Refused("Remove pushEvents(), setAppBadge() and clearAppBadge() on Android"),
+    ),
+    (
+        "@exact/notifications",
+        "badge",
+        Refused("Android has no call that sets the number on an icon"),
     ),
     (
         "@exact/background",
@@ -103,6 +147,7 @@ const SLICES: [(&str, &str, Android); 21] = [
         "partitioned",
         Served("ExactWebViewPartitioned.kt", &[]),
     ),
+    ("@exact/webview", "browser", Refused("standalone macOS app")),
     (
         "@exact/media",
         "audio",
@@ -113,6 +158,23 @@ const SLICES: [(&str, &str, Android); 21] = [
         "camera",
         Served("ExactMediaCamera.kt", &["android.permission.CAMERA"]),
     ),
+    (
+        "@exact/media",
+        "video",
+        Called(
+            "VideoProvider.kt",
+            &[
+                "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO",
+            ],
+            &["startVideoRecording"],
+        ),
+    ),
+    (
+        "@exact/media",
+        "playback",
+        Called("PlaybackLevel.kt", &[], &[]),
+    ),
     ("@exact/photos", "picker", Served("ExactPhotos.kt", &[])),
     (
         "@exact/photos",
@@ -120,6 +182,17 @@ const SLICES: [(&str, &str, Android); 21] = [
         Refused("library access has no Android adapter"),
     ),
     ("@exact/clipboard", "core", Served("ExactClipboard.kt", &[])),
+    ("@exact/clipboard", "link", Refused("Linux and the web")),
+    (
+        "@exact/clipboard",
+        "kinds",
+        Refused("clipboardKinds on Linux"),
+    ),
+    (
+        "@exact/clipboard",
+        "detect",
+        Refused("hasProbableWebURL on iOS and macOS"),
+    ),
     ("@exact/keyboard", "core", Served("ExactKeyboard.kt", &[])),
     (
         "@exact/device",
@@ -307,7 +380,7 @@ fn served_failures(
     slice: &str,
     adapter: &str,
     permissions: &[&str],
-    presentation: bool,
+    pressed: Option<&[&str]>,
 ) -> Vec<String> {
     let schema = &package.schema;
     let subject = format!("{}:{slice}", schema.package_id);
@@ -332,19 +405,20 @@ fn served_failures(
         let Some(text) = package.sources.get(file) else {
             return false;
         };
-        if presentation {
-            let ops: Vec<_> = schema
-                .operations
-                .iter()
-                .filter(|op| op.slice == slice)
+        if let Some(pressed) = pressed {
+            let mut calls: Vec<_> = (schema.operations.iter())
+                // Contract refuses this call by name on Android.
+                .filter(|op| op.slice == slice && op.name != exact_pkg_media::MUTE_VIDEO)
+                .map(|op| (&op.name, op.requires_user_activation))
                 .collect();
-            return !ops.is_empty()
-                && ops.iter().all(|op| {
-                    op.requires_user_activation
-                        && text.contains(&format!(
-                            "suspend fun {}(context: ExactModuleContext,",
-                            op.name
-                        ))
+            if calls.is_empty() {
+                let streams = schema.streams.iter().filter(|st| st.slice == slice);
+                calls.extend(streams.map(|stream| (&stream.name, false)));
+            }
+            return !calls.is_empty()
+                && calls.iter().all(|(name, activation)| {
+                    *activation == pressed.contains(&name.as_str())
+                        && text.contains(&format!("suspend fun {name}(context: ExactModuleContext"))
                 });
         }
         class_headers(text)
@@ -478,15 +552,17 @@ fn roster_failures(packages: &[Package]) -> Vec<String> {
             }
         }
     }
-    for (id, slice, android) in &SLICES {
+    for (id, slice, android) in SLICES {
         let Some(package) = packages.iter().find(|p| p.schema.package_id == *id) else {
             continue;
         };
         failures.extend(match android {
             Served(adapter, permissions) => {
-                served_failures(package, slice, adapter, permissions, false)
+                served_failures(package, slice, adapter, permissions, None)
             }
-            Presentation(adapter) => served_failures(package, slice, adapter, &[], true),
+            Called(adapter, permissions, pressed) => {
+                served_failures(package, slice, adapter, permissions, Some(pressed))
+            }
             Refused(phrase) => refused_failures(package, slice, phrase),
         });
     }
@@ -498,9 +574,7 @@ fn every_beta_slice_is_served_or_refused_on_android_as_declared() {
     let packages = beta_packages();
     assert_eq!(packages.len(), BETA_ROSTER.len());
     assert_eq!(roster_failures(&packages), Vec::<String>::new());
-    let served = SLICES
-        .iter()
-        .filter(|(_, _, a)| matches!(a, Served(..) | Presentation(..)));
+    let served = SLICES.iter().filter(|(_, _, a)| !matches!(a, Refused(_)));
     println!(
         "{} Beta slices: {} served, {} refused on Android",
         SLICES.len(),

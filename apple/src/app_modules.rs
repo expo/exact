@@ -23,6 +23,7 @@ struct Live<C> {
     capability: C,
     shape: Shape,
     sequence: u64,
+    stream: bool,
     complete: Option<Completion>,
 }
 
@@ -92,6 +93,14 @@ pub(crate) fn wire(
     Ok((body, Shape::from_plan(plan, source.ty)?))
 }
 
+/// The element beside which AppKit shows the result of a standard package's call.
+#[cfg(exact_host_appkit)]
+fn named_element(target: &str, args: &[u8]) -> Option<String> {
+    return_if!(!target.starts_with("local/@exact/") => None);
+    let args: serde_json::Value = serde_json::from_slice(args).ok()?;
+    Some(args.get("element")?.as_str()?.to_owned())
+}
+
 pub(crate) fn decode_value(
     shape: &Shape,
     body: &[u8],
@@ -118,6 +127,7 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
     let (kind, code) = match body {
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
+        b"PermissionDenied" => (CallFailureKind::Unavailable, Some("PermissionDenied")),
         _ => (CallFailureKind::Unavailable, None),
     };
     Err(CallFailure::with_source_code(
@@ -207,6 +217,8 @@ impl Pending<Ticket> {
 
     pub fn collect(&mut self, engine: &mut CoreEngine, activated: bool) -> Vec<Notice> {
         let mut changes = Vec::new();
+        // Taking the calls can replace the call of a shared stream.
+        let calls = engine.take_module_calls(activated);
         self.live.retain(|ticket, request| {
             let live = live(engine, &request.capability, request.complete.as_ref());
             if !live {
@@ -215,7 +227,7 @@ impl Pending<Ticket> {
             live
         });
         let mut ready: Vec<(_, _, _, Option<Completion>, _, _)> = Vec::new();
-        for (call, activated, origin) in engine.take_module_calls(activated) {
+        for (call, activated, origin) in calls {
             let plan = engine.plan();
             let Some(row) = plan
                 .module_named(&call.source)
@@ -280,6 +292,9 @@ impl Pending<Ticket> {
                     continue;
                 }
             };
+            #[cfg(exact_host_appkit)]
+            let origin =
+                named_element(&target, &args).map_or(origin, |id| Some(engine.named_origin(&id)));
             let stamp = CoreEngine::info(&capability);
             self.next += 1;
             let id = self.next;
@@ -290,6 +305,7 @@ impl Pending<Ticket> {
                     shape,
                     complete,
                     sequence: 0,
+                    stream: row.live,
                 },
             );
             changes.push(Notice::Start {
@@ -312,12 +328,9 @@ impl Pending<Ticket> {
     pub fn publish(&mut self, engine: &mut CoreEngine, ticket: u64, body: &[u8]) -> Verdict {
         let_or_return!(Some(request) = self.live.get_mut(&ticket) => Verdict::Dropped);
         return_if!(request.complete.is_some() => Verdict::Dropped);
-        let Ok(value) = std::str::from_utf8(body)
-            .map_err(|e| e.to_string())
-            .and_then(|text| exact_js_value::from_json_text(text, &request.shape))
-        else {
-            return Verdict::Dropped;
-        };
+        let_or_return!(Ok(text) = std::str::from_utf8(body) => Verdict::Dropped);
+        let decoded = exact_js_value::from_json_text(text, &request.shape);
+        let_or_return!(Ok(value) = decoded => Verdict::Dropped);
         let_or_return!(Some(sequence) = request.sequence.checked_add(1) => Verdict::Dropped);
         let verdict = engine.publish_module_value(&request.capability, sequence, value);
         if verdict == Verdict::Accepted {
@@ -392,8 +405,39 @@ pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -
     })
 }
 
-// Publishing a sample settles on acceptance. Completing a call settles only
-// when the reply advanced the engine, which a nested call need not do.
+/// Whether every Swift call has its answer. A subscription stays open, so it does not count.
+///
+/// # Safety
+/// The pointer is an exclusively borrowed Core session.
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_modules_settled(raw: *mut c_void) -> bool {
+    let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => false);
+    session
+        .modules
+        .as_ref()
+        .is_none_or(|pending| pending.live.values().all(|call| call.stream))
+}
+
+/// The action whose input issued a live call, or null for a timer, a task or a reply. Only a
+/// development archive knows it.
+///
+/// # Safety
+/// The caller exclusively owns this live session. The name stays readable until the next call.
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_modules_issuer(
+    raw: *mut c_void,
+    ticket: u64,
+    length: &mut usize,
+) -> *const u8 {
+    let name = raw.cast::<Session>().as_ref().and_then(|session| {
+        let request = session.modules.as_ref()?.live.get(&ticket)?;
+        let loaded = session.engine.as_ref()?;
+        loaded.engine.issuer(&request.capability)
+    });
+    *length = name.map_or(0, str::len);
+    name.map_or(std::ptr::null(), str::as_ptr)
+}
+
 unsafe fn update_modules(
     raw: *mut c_void,
     update: impl FnOnce(&mut Pending<Ticket>, &mut CoreEngine) -> bool,
@@ -420,19 +464,47 @@ pub unsafe extern "C" fn exact_app_modules_retire(raw: *mut c_void, ticket: u64)
 
 /// # Safety
 /// The caller exclusively owns this live session. The sample bytes remain
-/// readable until return and the provider does not reenter the engine.
+/// readable until return. The provider supplies a writable flag and does not reenter.
 #[no_mangle]
 pub unsafe extern "C" fn exact_app_modules_publish(
     raw: *mut c_void,
     ticket: u64,
     bytes: *const u8,
     length: usize,
+    needs_take: &mut bool,
 ) -> bool {
-    update_modules(raw, |pending, engine| {
-        !bytes.is_null()
+    let mut accepted = false;
+    *needs_take = update_modules(raw, |pending, engine| {
+        // A sample can commit without a turn. A timer can record a turn and cancel the sample.
+        let before = engine.next_turn_index();
+        accepted = !bytes.is_null()
             && pending.publish(engine, ticket, std::slice::from_raw_parts(bytes, length))
-                == Verdict::Accepted
-    })
+                == Verdict::Accepted;
+        accepted || before != engine.next_turn_index()
+    });
+    accepted
+}
+
+/// Gives every mounted element with this id.
+///
+/// # Safety
+/// The pointer is an exclusively borrowed Core session, and `each` does not reenter it. The id
+/// remains readable until return.
+#[cfg(exact_audio_level)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_modules_elements(
+    raw: *mut c_void,
+    id: *const u8,
+    length: usize,
+    context: *mut c_void,
+    each: extern "C" fn(*mut c_void, u32),
+) {
+    let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => ());
+    let_or_return!(Some(loaded) = session.engine.as_ref() => ());
+    return_if!(id.is_null() => ());
+    if let Ok(id) = std::str::from_utf8(std::slice::from_raw_parts(id, length)) {
+        loaded.engine.named_elements(id, |node| each(context, node));
+    }
 }
 
 /// # Safety
@@ -447,13 +519,10 @@ pub unsafe extern "C" fn exact_app_modules_reply(
     length: usize,
 ) -> bool {
     update_modules(raw, |pending, engine| {
-        let body = if bytes.is_null() {
-            &[]
-        } else {
-            std::slice::from_raw_parts(bytes, length)
-        };
+        let body = (!bytes.is_null()).then(|| std::slice::from_raw_parts(bytes, length));
+        let reply = provider_reply(success, body.unwrap_or_default());
         let before = engine.next_turn_index();
-        let _ = pending.complete(engine, ticket, provider_reply(success, body));
+        let _ = pending.complete(engine, ticket, reply);
         before != engine.next_turn_index()
     })
 }

@@ -1,5 +1,5 @@
 //! What admission reads of a plan's boxes before a session is built: declarations a
-//! box cannot carry, parents that cannot hold children and borders without a colour.
+//! box cannot carry and parents that cannot hold children.
 //! Which geometry a box takes is the solvers' question, not admission's.
 use crate::style_ir::{ComputedStyle, StyleOperand, StylePropId as P, StyleRule, StyleValue as V};
 
@@ -8,17 +8,7 @@ pub struct BoxStyle {
     style: ComputedStyle,
     pub text: bool,
     plain_text: bool,
-    pub button: bool,
     leaf: bool,
-    literal_colour: Option<bool>,
-    /// Sides with a represented colour of their own.
-    pub fixed_border_colours: u8,
-    /// A button whose caption the host centres: a native button, or a button box
-    /// that keeps a native face.
-    captioned: bool,
-    /// Declares a direction, or a text alignment.
-    directed: bool,
-    aligned: bool,
     computed_block_offset: bool,
     computed_limit: bool,
     /// A size, margin, padding or border that can change after mount: a root carrying
@@ -33,14 +23,11 @@ pub struct BindingUse<'a> {
     pub computed: Option<bool>,
     pub computed_block_offset: bool,
     pub text: bool,
-    /// The declaration is authored, not a default the compiler wrote.
-    pub written: bool,
 }
 #[derive(Default)]
 pub struct BoxKind {
     pub text: bool,
     pub button: bool,
-    pub button_box: bool,
     pub control: bool,
     pub field: bool,
     pub image: bool,
@@ -59,8 +46,6 @@ impl BoxStyle {
             leaf: kind.text || kind.image || kind.metadata,
             text: kind.text,
             plain_text: kind.text && !kind.field,
-            button: kind.button,
-            captioned: kind.button || kind.button_box,
             ..Self::default()
         };
         let initial = StyleRule::initial_content_box();
@@ -100,8 +85,7 @@ impl BoxStyle {
                         seen_len += 1;
                         false
                     } else {
-                        let mut map: alloc::collections::BTreeMap<_, _> =
-                            seen[..seen_len].iter().copied().collect();
+                        let mut map = crate::small_map(seen[..seen_len].iter().copied());
                         map.insert(b.name, computed);
                         overflow = Some(map);
                         false
@@ -114,15 +98,6 @@ impl BoxStyle {
             if let Some((p, v)) = b.style {
                 result.computed_limit |= p.limit().is_some() && b.computed == Some(true);
                 result.computed_root_edge |= b.computed == Some(true) && viewport_edge(p);
-                if p == P::COLOR {
-                    result.literal_colour = Some(matches!(v, Some(V::Color(_) | V::ColorPair(_))));
-                }
-                result.aligned |= p == P::TEXT_ALIGN && b.written;
-                result.directed |= p == P::DIRECTION;
-                // A button box with no native face is a plain box: its caption is its own.
-                if p == P::APPEARANCE && kind.button_box && v == Some(V::Keyword(2)) {
-                    result.captioned = false;
-                }
                 if let Some(v) = v {
                     result.apply(p, v);
                     if let Some(key) = p.admission_gap(v, kind.control && !kind.button) {
@@ -158,7 +133,8 @@ impl BoxStyle {
     }
 
     pub fn apply(&mut self, property: P, value: V) {
-        if matches!(property, P::TOP | P::RIGHT | P::BOTTOM | P::LEFT) {
+        let property = property.physical(self.style.direction);
+        if property.offset() {
             self.style.insets[usize::from(property.0 - P::TOP.0)] = value;
         }
         self.style.apply_box(property, value);
@@ -199,54 +175,31 @@ const _: () = assert!(core::mem::size_of::<BoxSummary>() <= 4);
 
 const TEXT: u16 = 1 << 0;
 const PLAIN_TEXT: u16 = 1 << 1;
-const BUTTON: u16 = 1 << 2;
 const LEAF: u16 = 1 << 3;
-const HAS_COLOUR: u16 = 1 << 4;
-const LITERAL_COLOUR: u16 = 1 << 5;
-const INHERITS_CAPTION: u16 = 1 << 6;
-const DIRECTED: u16 = 1 << 7;
 const BLOCK_OFFSET: u16 = 1 << 8;
 const RELATIVE: u16 = 1 << 9;
 const AUTO_HEIGHT: u16 = 1 << 10;
 const CONSTRAINED: u16 = 1 << 11;
 const FILLS_VIEWPORT: u16 = 1 << 12;
 const ZERO_MINIMA: u16 = 1 << 13;
-const CURRENT_BORDER: u16 = 1 << 14;
 
 impl BoxStyle {
     #[inline]
     pub fn summary(&self, zero_minima: bool) -> BoxSummary {
         let s = &self.style;
-        let current = s
-            .painted_border()
-            .iter()
-            .zip(s.border_style)
-            .enumerate()
-            .any(|(side, (&width, kind))| {
-                width > 0. && kind != 3 && self.fixed_border_colours & (1 << side) == 0
-            });
         let constrained =
             self.computed_limit || self.computed_root_edge || s.limits != [[V::Auto; 2]; 2];
         let mut flags = 0;
         for (flag, on) in [
             (TEXT, self.text),
             (PLAIN_TEXT, self.plain_text),
-            (BUTTON, self.button),
             (LEAF, self.leaf),
-            (HAS_COLOUR, self.literal_colour.is_some()),
-            (LITERAL_COLOUR, self.literal_colour == Some(true)),
-            (
-                INHERITS_CAPTION,
-                self.captioned && !self.directed && !self.aligned,
-            ),
-            (DIRECTED, self.directed),
             (BLOCK_OFFSET, self.computed_block_offset),
             (RELATIVE, s.relative),
             (AUTO_HEIGHT, s.height == V::Auto),
             (CONSTRAINED, constrained),
             (FILLS_VIEWPORT, self.fills_viewport()),
             (ZERO_MINIMA, zero_minima && self.viewport_with_zero_minima()),
-            (CURRENT_BORDER, current),
         ] {
             if on {
                 flags |= flag;
@@ -271,47 +224,8 @@ impl BoxSummary {
     pub fn is_leaf(&self) -> bool {
         self.has(LEAF)
     }
-    pub fn button(&self) -> bool {
-        self.has(BUTTON)
-    }
     pub fn viewport_with_zero_minima(&self) -> bool {
         self.has(ZERO_MINIMA)
-    }
-}
-
-/// Report the button and its first text child when inherited direction could
-/// resolve the caption to start instead of the host's default centre.
-pub fn caption_gaps(
-    boxes: &[BoxSummary],
-    layout_parent: impl Fn(usize) -> Option<usize>,
-    mut gap: impl FnMut(usize, usize),
-) {
-    if !boxes.iter().any(|b| b.has(DIRECTED)) || !boxes.iter().any(|b| b.has(INHERITS_CAPTION)) {
-        return;
-    }
-    let mut first_text = alloc::vec![u32::MAX; boxes.len()];
-    for (t, b) in boxes.iter().enumerate() {
-        if let Some(p) = b.has(TEXT).then(|| layout_parent(t)).flatten() {
-            if first_text[p] == u32::MAX {
-                first_text[p] = t as u32;
-            }
-        }
-    }
-    for (id, b) in boxes.iter().enumerate() {
-        let text = first_text[id];
-        if !b.has(INHERITS_CAPTION) || text == u32::MAX {
-            continue;
-        }
-        // A component and its caller each have their own site depth limit.
-        let mut at = layout_parent(id);
-        for _ in 0..boxes.len() {
-            let Some(j) = at else { break };
-            if boxes[j].has(DIRECTED) {
-                gap(id, text as usize);
-                break;
-            }
-            at = layout_parent(j);
-        }
     }
 }
 
@@ -404,7 +318,6 @@ pub fn solver_gaps(
     for (node, b) in boxes.iter().enumerate() {
         let parent = layout_parent(node);
         let choices = positions(node);
-        let absolute = choices.map_or(b.position == 2, |mask| mask & 4 != 0);
         if choices.map_or(b.position == 1, |mask| mask & 2 != 0)
             && b.has(BLOCK_OFFSET)
             && parent.is_some_and(|p| boxes[p].has(AUTO_HEIGHT))
@@ -412,7 +325,8 @@ pub fn solver_gaps(
             gap("layout.positioned-percent-block-offset");
         }
         if has_grid {
-            let may_flow = choices.map_or(!absolute, |mask| mask != 4);
+            // Absolute and fixed boxes take no grid track.
+            let may_flow = choices.unwrap_or(1 << b.position) & !(4 | 16) != 0;
             if let Some(p) = parent.filter(|_| may_flow && b.display != Display::None) {
                 in_flow[p] += 1;
             }
@@ -420,7 +334,8 @@ pub fn solver_gaps(
     }
     if has_grid {
         for (node, _) in boxes.iter().enumerate().filter(|(_, b)| grid(b)) {
-            // The admitted grid subset auto-flows in rows and can declare columns.
+            // Each explicit template already fits the limit. Only columns determine
+            // when row auto-placement wraps and needs another implicit row.
             if grid_track_limit(
                 in_flow[node] as usize,
                 [grid_columns(node).unwrap_or(0), 0],
@@ -446,40 +361,13 @@ fn grid_track_limit(children: usize, mut tracks: [usize; 2], minor: usize) -> bo
 pub fn tree_gaps(
     boxes: &[BoxSummary],
     parent: impl Fn(usize) -> Option<usize>,
-    role_paint: bool,
     mut gap: impl FnMut(&str),
 ) {
-    use alloc::vec::Vec;
     for (node, b) in boxes.iter().enumerate() {
         if let Some(i) = parent(node) {
             if boxes[i].is_leaf() && !(boxes[i].has(PLAIN_TEXT) && b.has(PLAIN_TEXT)) {
                 gap("nodes.parent.non-container");
             }
-        }
-    }
-    let mut borders = (0..boxes.len())
-        .filter(|&i| boxes[i].has(CURRENT_BORDER))
-        .peekable();
-    if role_paint || borders.peek().is_none() {
-        return;
-    }
-    let mut colours: Vec<_> = boxes
-        .iter()
-        .map(|b| b.has(HAS_COLOUR).then_some(b.has(LITERAL_COLOUR)))
-        .collect();
-    let mut path = Vec::new();
-    for i in borders {
-        let mut at = Some(i);
-        while let Some(j) = at.filter(|&j| colours[j].is_none()) {
-            path.push(j);
-            at = parent(j);
-        }
-        let literal = at.is_some_and(|j| colours[j] == Some(true));
-        for j in path.drain(..) {
-            colours[j] = Some(literal);
-        }
-        if !literal {
-            gap("paint.border-current-colour");
         }
     }
 }
@@ -519,17 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn a_component_caption_inherits_direction_across_the_call() {
-        let mut boxes = vec![boxed(&[]); 260];
-        boxes[0].flags |= DIRECTED;
-        boxes[258].flags |= BUTTON | INHERITS_CAPTION;
-        boxes[259].flags |= TEXT;
-        let mut gaps = Vec::new();
-        caption_gaps(&boxes, |id| id.checked_sub(1), |b, t| gaps.push((b, t)));
-        assert_eq!(gaps, [(258, 259)]);
-    }
-
-    #[test]
     fn only_selected_products_check_zero_minima() {
         let mut root = BoxStyle::default();
         root.apply(P::WIDTH, V::Percent(10_000));
@@ -553,6 +430,28 @@ mod tests {
         let mut block = vec![boxed(&[])];
         block.extend((0..=limit).map(|_| boxed(&[])));
         assert!(solver_keys(&block, |node| (node != 0).then_some(0)).is_empty());
+    }
+
+    #[test]
+    fn a_grid_child_that_is_always_out_of_flow_takes_no_track() {
+        use crate::style_ir::Display;
+        let limit = crate::layout_seam::GRID_TRACK_LIMIT;
+        let mut boxes = vec![boxed(&[(P::DISPLAY, V::Display(Display::Grid))])];
+        boxes.extend((0..=limit).map(|_| boxed(&[])));
+        let keys = |choices: u8| {
+            let mut keys = Vec::new();
+            solver_gaps(
+                &boxes,
+                |node| (node != 0).then_some(0),
+                |_| None,
+                |node| (node == 1).then_some(choices),
+                |key| keys.push(key),
+            );
+            keys
+        };
+        let [relative, absolute, fixed] = [2, 4, 16];
+        assert!(keys(absolute | fixed).is_empty());
+        assert_eq!(keys(relative | fixed), ["layout.grid-track-limit"]);
     }
 
     #[test]
@@ -589,7 +488,6 @@ mod tests {
                 computed_block_offset: false,
                 style: None,
                 text: false,
-                written: true,
             }
         }
         let dup = "style-binding.duplicate-computed";

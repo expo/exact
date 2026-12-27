@@ -98,7 +98,16 @@ function makeClipboard() {
       this.promisedAtConstruction = Object.values(entries).every((v) => v instanceof Promise);
     }
   }
-  return { clipboard, ClipboardItem, touches, items };
+  /** What the last written item holds for this type. */
+  const last = async (type) => (await items.at(-1).entries[type]).text();
+  return { clipboard, ClipboardItem, touches, items, last };
+}
+
+/** The text of each part of the one item that a session wrote. */
+async function written({ items: [item, ...more] }) {
+  expect(more).toEqual([]);
+  const parts = Object.entries(item.entries).map(async ([type, blob]) => [type, await (await blob).text()]);
+  return Object.fromEntries(await Promise.all(parts));
 }
 
 /** Imports the module with each `[anchor, replacement]` applied, each anchor matching exactly once. */
@@ -109,7 +118,12 @@ async function mutated(name, edits) {
     source = source.replace(anchor, replacement);
   }
   const tag = `\n// seed: ${name}\n`;
-  return import(`data:text/javascript;base64,${Buffer.from(source + tag).toString("base64")}`);
+  const url = URL.createObjectURL(new Blob([source, tag], { type: "text/javascript" }));
+  try {
+    return await import(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** Clipboard touches a session makes when every call omits its call context. */
@@ -127,15 +141,15 @@ async function touchesWithoutContext(mod) {
 async function htmlUsesClipboardItem(mod) {
   const fake = makeClipboard();
   const session = mod.createClipboardSession(fake);
-  const pending = session.writeHtml('<p onclick="x()">Safe<script>evil()</script></p>', GRANTED);
+  const pending = session.writeHtml('<p onclick="x()"><ruby>日<rt>ひ</rt></ruby><script>evil()</script></p>', GRANTED);
   const [item] = fake.items;
   const clean = await pending;
   if (fake.touches.join() !== "write" || fake.items.length !== 1 || !item?.promisedAtConstruction) return false;
   const html = await item.entries["text/html"];
   const plain = await item.entries["text/plain"];
   if (!html || !plain || Object.keys(item.entries).length !== 2) return false;
-  return clean === "<p>Safe</p>" && mediaType(html) === "text/html" && (await html.text()) === clean
-    && mediaType(plain) === "text/plain" && (await plain.text()) === "Safe";
+  return clean === "<p><ruby>日<rt>ひ</rt></ruby></p>" && mediaType(html) === "text/html" && (await html.text()) === clean
+    && mediaType(plain) === "text/plain" && (await plain.text()) === "日";
 }
 
 describe("@exact/clipboard web sanitizers", () => {
@@ -216,9 +230,32 @@ describe("@exact/clipboard web session", () => {
     expect(await htmlUsesClipboardItem(seeded)).toBe(false);
   });
 
-  test("seeded: an HTML-only clipboard item fails the plain-text check", async () => {
-    const seeded = await mutated("no-plain", [[', "text/plain": plainText(clean)', ""]]);
+  test("seeded: keeping the reading in plain text fails the clipboard item check", async () => {
+    const seeded = await mutated("ruby-reading", [["if (annotationDepth) continue;", ""]]);
     expect(await htmlUsesClipboardItem(seeded)).toBe(false);
+  });
+
+  test("seeded: an HTML-only clipboard item fails the plain-text check", async () => {
+    const seeded = await mutated("no-plain", [[', "text/plain": plain }', " }"]]);
+    expect(await htmlUsesClipboardItem(seeded)).toBe(false);
+  });
+
+  test("a plain-text field gets the text that writeHtml names", async () => {
+    const env = makeClipboard();
+    const session = createClipboardSession(env);
+    expect(await session.writeHtml("<b>Tea</b><script>x</script>", GRANTED, "*Tea*")).toBe("<b>Tea</b>");
+    expect(await written(env)).toEqual({ "text/html": "<b>Tea</b>", "text/plain": "*Tea*" });
+  });
+
+  test("an address answers every shared vector", async () => {
+    const links = JSON.parse(readFileSync(new URL("../vectors/link.json", import.meta.url), "utf8"));
+    for (const { name, url, title, html, error } of links) {
+      const env = makeClipboard();
+      const wrote = createClipboardSession(env).writeUrl(url, title ?? null, GRANTED);
+      const got = await wrote.then(() => written(env), (err) => err.code);
+      const wanted = error ?? { "text/plain": url, ...(html && { "text/html": html }) };
+      expect([name, got]).toEqual([name, wanted]);
+    }
   });
 
   test("writes a sanitized PNG as an image/png item and refuses an invalid one", async () => {
@@ -275,6 +312,9 @@ describe("@exact/clipboard web implementation", () => {
     expect(await impl.writeText({ text: "hi" }, { origin: "app" })).toBe(null);
     expect(await impl.readText({}, { origin: "app" })).toEqual({ text: "hi" });
     expect(await impl.writeHtml({ html: "<b onclick=x>b</b>" })).toBe("<b>b</b>");
+    expect(await fake.last("text/plain")).toBe("b");
+    expect(await impl.writeHtml({ html: "<b>b</b>", text: "bold", sensitive: true })).toBe("<b>b</b>");
+    expect(await fake.last("text/plain")).toBe("bold");
     host.navigator.userActivation.isActive = false;
     expect(await impl.readText({})).toEqual({ error: "USER_ACTIVATION_REQUIRED" });
     shown = false;
@@ -283,7 +323,7 @@ describe("@exact/clipboard web implementation", () => {
     expect(await ungranted.writeText({ text: "no" })).toEqual({ error: "GRANT_DENIED" });
     impl.destroy();
     expect(await impl.writeText({ text: "late" })).toEqual({ error: "SESSION_DESTROYED" });
-    expect(fake.touches).toEqual(["writeText", "readText", "write"]);
+    expect(fake.touches).toEqual(["writeText", "readText", "write", "write"]);
   });
 
   test("a browser's refusal answers a string code, never its numeric legacy code", async () => {

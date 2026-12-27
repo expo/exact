@@ -29,6 +29,10 @@ fn a_value_bearing_argument_refuses_a_declared_option_as_its_value() {
         let named = format!("`--text` needs a value; `{option}` is an option");
         assert_eq!((&id, &message), (&missing, &named), "{option}");
     }
+    let (id, _) = refused(&[
+        "studio", "input", "login", "type", "pin", "--text", "--text", "--json",
+    ]);
+    assert_eq!(id, missing);
     let inline = refused(&["type", "title", "--text=--json", "--json"]);
     assert_eq!(
         inline.0,
@@ -60,6 +64,20 @@ fn an_option_from_another_verb_can_be_literal_text() {
     ]);
     assert_eq!(refusal["findings"][0]["id"], "cli.argument-malformed");
     assert!(!refusal.to_string().contains("demo"));
+}
+
+#[test]
+fn typing_receipts_omit_the_value_even_on_refusal() {
+    for args in [
+        &["type", "pin", "--text", "sample secret", "--json"][..],
+        &["type", "pin", "--text=sample secret", "--json"],
+    ] {
+        let envelope = exact(args);
+        assert!(
+            !envelope.to_string().contains("sample secret"),
+            "{envelope}"
+        );
+    }
 }
 
 #[test]
@@ -164,6 +182,78 @@ fn exact_holds_the_session_mode() {
         String::from_utf8(output.stdout).unwrap().trim(),
         "usage: exact --session <app> <dir>"
     );
+}
+
+/// The first line of a session opened for the app with this `app.json` and `app.contract`.
+#[cfg(unix)]
+fn started(manifest: &str, source: &str, host: Option<&str>) -> String {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let dir = tmp.path().join("s");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .arg("--session")
+        .args([&app, &dir])
+        .args(host)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+    if line.trim() == "ready" {
+        exact_session::close(&dir).unwrap();
+    }
+    child.wait().unwrap();
+    line.trim().to_owned()
+}
+
+#[test]
+#[cfg(unix)]
+fn a_refused_package_call_names_its_function_and_line() {
+    let refusal = started(
+        r#"{"app":{"id":"example.sign","name":"Sign"},"packages":["@exact/auth-session"]}"#,
+        r#"use openAuthSession, AuthResult from "@exact/auth-session"
+
+component App:
+  mutation signed as shape AuthResult
+  action signIn:
+    send signed = openAuthSession(url="https://a.test/x", callback="https://app.test/cb", state="s")
+  view:
+    button "Sign in" press=signIn
+"#,
+        None,
+    );
+    for said in [
+        "the call to `openAuthSession` from `@exact/auth-session` (app.contract:6)",
+        "in a browser with `exact open web /`",
+        "`answer call`",
+    ] {
+        assert!(refusal.contains(said), "{refusal}");
+    }
+    for key in ["modules.send", "send.modules", "completion.modules"] {
+        assert!(!refusal.contains(key), "{refusal}");
+    }
+}
+
+/// The preview draws less than iOS and the web do, so their sessions start without it.
+#[test]
+#[cfg(unix)]
+fn a_session_opened_for_ios_takes_a_style_that_only_ios_draws() {
+    let manifest = r#"{"name":"Pager","app":{"id":"example.pager","name":"Pager"}}"#;
+    let started = |source: &str, host| started(manifest, source, host);
+    let pager = "component App:\n  view:\n    scroll height=100 scroll-snap-type=\"y mandatory\":\n      view height=100 scroll-snap-align=\"start\" scroll-snap-stop=\"always\"\n";
+    let preview = started(pager, None);
+    assert!(
+        preview.contains("`scroll-snap-stop` (app.contract:4)"),
+        "{preview}"
+    );
+    assert_eq!(started(pager, Some("ios")), "ready");
+    assert_eq!(started(pager, Some("web")), "ready");
+    let typo = started("component App:\n  view:\n    text missing\n", Some("ios"));
+    assert!(typo.contains("unknown name `missing`"), "{typo}");
 }
 
 fn installed(args: &[impl AsRef<std::ffi::OsStr>]) -> (i32, Value) {
@@ -313,7 +403,7 @@ fn installed_web_tests_check_steps_before_requiring_browser_parts() {
         &file,
         r#"test "refused"
   tap "go"
-  type "search" key "Escape"
+  expect stored secret "token" none
 test "needs browser"
   tap "go"
 "#,
@@ -322,7 +412,10 @@ test "needs browser"
     let (code, out) = installed(&["test", "web", file.to_str().unwrap()]);
     assert_eq!(code, 1, "{out}");
     let tests = &out["result"]["tests"];
-    assert!(tests[0]["unknown"].as_str().unwrap().contains("Escape"));
+    assert!(tests[0]["unknown"]
+        .as_str()
+        .unwrap()
+        .contains("expect stored secret"));
     assert!(tests[1]["unknown"].as_str().unwrap().contains("CHROME"));
     for row in tests.as_array().unwrap() {
         assert_eq!(row["inputs"], serde_json::json!([]));
@@ -424,4 +517,51 @@ fn source_web_builds_explain_relative_paths_without_a_session() {
         assert_eq!(code, 2);
         assert_eq!(result["findings"][0]["id"], "cli.host-unsupported");
     }
+}
+
+/// A build cache or a copy can put the program inside another checkout, with `EXACT_ROOT`
+/// and `CARGO_MANIFEST_DIR` naming that other one.
+#[test]
+fn exact_reads_the_checkout_it_was_built_in_from_inside_another() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = tmp.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    // Only the other checkout has the probe, and only the program's own has the clipboard.
+    write("contract/cli/Cargo.toml", "");
+    write("contract/cli/src/root.rs", "");
+    write(
+        "modules/registry/declarations/root-probe.json",
+        r#"{"kind":"module-schema","schemaVersion":1,"name":"@exact/root-probe","operations":[{"name":"probe","slice":"core","answers":null,"grants":[]}],"slices":{"core":{"linkUnit":"probe","grants":[]}},"targetRefusals":{}}"#,
+    );
+    write(
+        "app/app.contract",
+        "use readText from \"@exact/clipboard\"\nuse probe from \"@exact/root-probe\"\n\ncomponent App\n  action go\n    probe()\n  view\n    text \"hi\"\n",
+    );
+    write(
+        "app/app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"grants":["clipboard.read"],"packages":["@exact/clipboard","@exact/root-probe"]}"#,
+    );
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_exact"));
+    let folder = tmp.path().join("target/debug");
+    let program = folder.join(built.file_name().unwrap());
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::copy(built, &program).unwrap();
+    let output = Command::new(program)
+        .args(["check", "app.contract", "--json"])
+        .current_dir(tmp.path().join("app"))
+        .env("EXACT_ROOT", tmp.path())
+        .env("CARGO_MANIFEST_DIR", tmp.path().join("contract/cli"))
+        .env_remove("EXACT_TOOLCHAIN_ROOT")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        said.contains("standard module `@exact/root-probe` is not available in this tree")
+            && !said.contains("module `@exact/clipboard` is not")
+            && !said.contains("cannot read `@exact/clipboard`"),
+        "{said}"
+    );
 }

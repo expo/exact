@@ -19,9 +19,30 @@ mod generated {
 
 pub use generated::*;
 
+/// An ARIA state or property of a composite widget.
+pub struct WidgetAria {
+    /// Attribute as written in Contract and HTML.
+    pub name: &'static str,
+    /// Kernel property carrying this attribute.
+    pub prop: PropId,
+    /// Lower bound for counts and indices. Other attributes have no numeric range.
+    pub min: Option<i32>,
+}
+
+impl WidgetAria {
+    /// Whether a number is a valid count or index for this attribute.
+    pub fn accepts_number(&self, n: f64) -> bool {
+        self.min.is_some_and(|min| {
+            n % 1.0 == 0.0 && (f64::from(min)..=f64::from(i32::MAX)).contains(&n)
+        })
+    }
+}
+
+pub mod activation_point;
 pub mod bars;
 pub mod confirmation;
 pub mod control;
+pub mod decorations;
 pub mod detents;
 mod enums;
 pub mod font_features;
@@ -32,7 +53,9 @@ mod node;
 pub mod paint_order;
 pub mod rotation;
 pub mod safe_area;
+pub mod scale;
 mod scroll_edge;
+pub mod spacing;
 mod symbols;
 pub mod text;
 
@@ -40,9 +63,11 @@ pub use control::ControlKind;
 pub use enums::{DialogAction, IdHasher, OverEdge, SnapAlign, UnderEdge};
 pub use font_features::FontFeatures;
 pub use font_variations::FontVariations;
-pub use symbols::{apple_symbol_name, symbol_path, symbol_path_in, Icon, SymbolPath, SymbolSet};
+pub use symbols::{
+    apple_symbol_name, symbol_path, symbol_path_in, Icon, SymbolPath, SymbolSet, BUTTON_SPINNER,
+};
 pub use text::{
     AxisOffer, ButtonFonts, ControlFont, ControlTextStyles, FontEdges, InlineBox, InlineEdges,
-    Markup, MarkupAtoms, Offer, Paragraph, SymbolRequest, TextEdges, TextMeasureRequest,
+    Language, Markup, MarkupAtoms, Offer, Paragraph, SymbolRequest, TextEdges, TextMeasureRequest,
     TextMetrics, TextRun, TextStyle, INLINE_BOX_TEXT,
 };

@@ -1,6 +1,7 @@
 use crate::ffi::{
-    exact_clipboard_buffer_free, exact_clipboard_sanitize_html, exact_clipboard_sanitize_png,
-    exact_clipboard_status_code, ExactClipboardBuffer, ExactClipboardStatus,
+    exact_clipboard_buffer_free, exact_clipboard_plain_text, exact_clipboard_sanitize_html,
+    exact_clipboard_sanitize_png, exact_clipboard_status_code, ExactClipboardBuffer,
+    ExactClipboardStatus,
 };
 use crate::*;
 use serde_json::Value as Json;
@@ -100,18 +101,34 @@ fn rust_sanitizers_answer_every_shared_vector() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
-/// Seed: an expectation changed to the unsanitized input is refused by the comparison.
+/// The comparison must catch raw HTML, a reading pasted as text and extra PNG chunks.
+#[test]
+fn an_address_answers_every_shared_vector() {
+    let vectors: Vec<Json> = serde_json::from_str(include_str!("../vectors/link.json")).unwrap();
+    for v in vectors {
+        let wanted = match v["error"].as_str() {
+            Some(code) => Err(code),
+            None => Ok(v["html"].as_str().map(str::to_owned)),
+        };
+        let got = crate::link_html(v["url"].as_str().unwrap(), v["title"].as_str());
+        assert_eq!(got, wanted, "{}", v["name"]);
+    }
+}
+
 #[test]
 fn seeded_wrong_vector_expectations_are_refused() {
     let mut vectors = vectors();
-    let html = &mut vectors["html"][1];
-    html["output"] = html["input"].clone();
+    let html = vectors["html"].as_array_mut().unwrap();
+    html[1]["output"] = html[1]["input"].clone();
+    let ruby = html.iter_mut().find(|v| v["plain"] == "日本語").unwrap();
+    ruby["plain"] = "日本にほん語".into();
     let png = &mut vectors["png"][0];
     png["kept"] = serde_json::json!([0, 1, 2, 3, 4, 5, 6, 7]);
     let mismatches = vector_mismatches(&vectors);
-    assert_eq!(mismatches.len(), 2, "{mismatches:#?}");
+    assert_eq!(mismatches.len(), 3, "{mismatches:#?}");
     assert!(mismatches[0].contains("single-quoted javascript href"));
-    assert!(mismatches[1].contains("keeps image and APNG chunks"));
+    assert!(mismatches[1].contains("ruby"));
+    assert!(mismatches[2].contains("keeps image and APNG chunks"));
 }
 
 /// An instrument simpler than the sanitizer: every `<` opens an allowed tag, the only
@@ -243,6 +260,11 @@ fn c_abi_runs_the_same_sanitizer_on_every_vector() {
             "{:?}",
             v["name"]
         );
+        if let Some(plain) = v["plain"].as_str() {
+            let (status, text) = call_ffi(exact_clipboard_plain_text, &out);
+            assert_eq!(status, 0);
+            assert_eq!(text, plain.as_bytes(), "{:?}", v["name"]);
+        }
     }
     for v in vectors()["png"].as_array().unwrap() {
         let (status, out) = call_ffi(exact_clipboard_sanitize_png, &vector_png(v));
@@ -255,6 +277,7 @@ fn c_abi_runs_the_same_sanitizer_on_every_vector() {
         }
     }
     assert_eq!(call_ffi(exact_clipboard_sanitize_html, &[0xff, 0xfe]).0, 9);
+    assert_eq!(call_ffi(exact_clipboard_plain_text, &[0xff, 0xfe]).0, 9);
     assert_eq!(call_ffi(exact_clipboard_sanitize_html, b"").0, 0);
 }
 
@@ -431,6 +454,24 @@ fn reducer_reads_only_the_current_clipboard_item() {
         call("readText", BTreeMap::new()),
         Ok(json!({"text": "Fish & chips"}))
     );
+    let mut both = arg("html", json!("<b>Fish</b>"));
+    both.insert("text".into(), json!("*Fish*"));
+    assert_eq!(call("writeHtml", both), Ok(json!("<b>Fish</b>")));
+    assert_eq!(
+        call("readText", BTreeMap::new()),
+        Ok(json!({"text": "*Fish*"}))
+    );
+    let address = json!("https://exact.example/a");
+    assert_eq!(
+        call("writeUrl", arg("url", address.clone())),
+        Ok(Json::Null)
+    );
+    assert_eq!(
+        call("writeUrl", arg("url", json!("no address"))),
+        Err("INVALID_URL".into())
+    );
+    let copied = json!({ "text": address });
+    assert_eq!(call("readText", BTreeMap::new()), Ok(copied.clone()));
     let oversized = Json::String("a".repeat(MAX_CLIPBOARD_BYTES + 1));
     assert_eq!(
         call("writeText", arg("text", oversized)),
@@ -440,10 +481,7 @@ fn reducer_reads_only_the_current_clipboard_item() {
         call("writePng", arg("png", json!([0]))),
         Err("INVALID_PNG".into())
     );
-    assert_eq!(
-        call("readText", BTreeMap::new()),
-        Ok(json!({"text": "Fish & chips"}))
-    );
+    assert_eq!(call("readText", BTreeMap::new()), Ok(copied));
     assert_eq!(
         call(
             "writePng",

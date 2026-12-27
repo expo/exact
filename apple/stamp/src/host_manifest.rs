@@ -173,6 +173,8 @@ pub struct HostTemplate {
     #[serde(default)]
     pub system_bars: bool,
     #[serde(default)]
+    pub clipboard_writer: bool,
+    #[serde(default)]
     pub gesture_bridge: bool,
     #[serde(default)]
     pub svg_vectors: bool,
@@ -180,6 +182,18 @@ pub struct HostTemplate {
     pub images: bool,
     #[serde(default)]
     pub custom_fonts: bool,
+    /// The module SDK includes the development readers and HTTP transport (LLP 1242 D4).
+    #[serde(default)]
+    pub module_readers: bool,
+    /// The module SDK runs `app.ts` (LLP 1242 D4).
+    #[serde(default)]
+    pub module_app_code: bool,
+    /// The device template links the readers that the module SDK has (LLP 1242 D4).
+    #[serde(default)]
+    pub plan_readers: bool,
+    /// The device template and the module SDK link UITabBarController (LLP 1242 D4).
+    #[serde(default)]
+    pub native_tabs: bool,
     pub surface_set: ArtifactSurfaceSet,
     #[serde(default)]
     pub required_privacy_apis: Vec<RequiredPrivacyApi>,
@@ -190,6 +204,16 @@ pub struct HostTemplate {
 }
 
 impl HostTemplate {
+    pub fn supports_copy_text(&self, sdk: SdkTarget) -> bool {
+        self.clipboard_writer
+            && self.flavor == "development"
+            && matches!(
+                (sdk, self.id.as_str(), self.engine.as_str()),
+                (SdkTarget::Device, "dev-device", "core")
+                    | (SdkTarget::Simulator, "dev-sim", "interim")
+            )
+    }
+
     pub fn parse_style_column(&self) -> Result<StyleColumn, StampError> {
         parse_style_column(&self.style_column)
     }
@@ -481,10 +505,15 @@ impl HostPackManifest {
                 scroll_policy: true,
                 view_margins: true,
                 system_bars: true,
+                clipboard_writer: false,
                 gesture_bridge: true,
                 svg_vectors: true,
                 images: true,
                 custom_fonts: true,
+                module_readers: true,
+                module_app_code: true,
+                plan_readers: true,
+                native_tabs: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),
                 ledger_path: None,

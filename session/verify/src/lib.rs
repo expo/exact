@@ -41,6 +41,8 @@ use exact_session::Carrying;
 use facts::{Route, PARAMETER, UNMATCHED};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use world::World;
 
 /// The walk's bound and how it counts states.
@@ -62,9 +64,20 @@ pub struct Options {
     pub strict_lowering: bool,
     /// Qualified E12 protocol doubles for native module packages (`package_id -> (version, binding)`).
     pub modeled_protocols: BTreeMap<String, (String, exact_module_door::Binding)>,
+    /// Set by another thread to end the walk without a receipt.
+    pub cancelled: Arc<AtomicBool>,
     /// A seeded failure, for the checks that must refuse it; none outside them.
     #[doc(hidden)]
     pub seed: Option<Seed>,
+}
+
+impl Options {
+    fn wanted(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("the walk was cancelled".into());
+        }
+        Ok(())
+    }
 }
 
 impl Default for Options {
@@ -78,6 +91,7 @@ impl Default for Options {
             offline_images: false,
             strict_lowering: false,
             modeled_protocols: BTreeMap::new(),
+            cancelled: Arc::default(),
             seed: None,
         }
     }
@@ -175,8 +189,8 @@ pub enum Seed {
 pub enum Refusal {
     /// The app's source or manifest prevents verification.
     NoApp(String),
-    /// An operation reached by the walk needs a provider outside its world.
-    Unanswered(String),
+    /// The test file did not parse.
+    Syntax(Box<exact_diag::Diagnostic>),
     /// Neither hostless model admits the plan.
     Unsupported(String),
     /// The walk or the receipt failed.
@@ -197,8 +211,14 @@ pub fn verify(
     carrying: Carrying,
     answers: Option<Box<dyn Answers>>,
 ) -> Result<Receipt, Refusal> {
+    options.wanted()?;
     let entry = app.join("app.contract");
-    let (plan, map, collection) = match contract::compile_path_for_verification(&entry) {
+    // A host's own engine names its platform itself.
+    let mut session = match options.built {
+        Built::Host(_) => contract::CompileSession::new(),
+        Built::Development => contract::CompileSession::for_target(None),
+    };
+    let (plan, map, collection) = match session.compile_path_for_verification(&entry) {
         Ok((plan, map)) => (plan, map, false),
         Err(error) if error.id == "lower-collection-port" => {
             if matches!(options.built, Built::Host(_)) {
@@ -206,8 +226,12 @@ pub fn verify(
                     "Select hostless verification for an origin collection.".into(),
                 ));
             }
-            let origin = contract::compile_path_collection_mapped(&entry)
+            let sites = contract_lower::CaptureSites::WithOmissions;
+            let origin = (session.compile_path_captured(&entry, sites))
                 .map_err(|why| Refusal::NoApp(why.to_string()))?;
+            let contract::PortCompiled::Collection(origin) = origin else {
+                return Err(Refusal::NoApp("the app changed while it compiled".into()));
+            };
             (origin.plan.plan().clone(), origin.map, true)
         }
         Err(error) => return Err(Refusal::NoApp(error.to_string())),
@@ -241,8 +265,9 @@ fn walked(
     suite: &SuitePlan,
     collection: bool,
 ) -> Result<Receipt, Refusal> {
-    let tests = authored::read(app).map_err(Refusal::NoApp)?;
     let plan = compiled.plan();
+    let tests = authored::read(app, plan)?;
+    let streams = suite.has_streams().map_err(Refusal::NoApp)?;
     let termination = if options.seed == Some(Seed::TerminationOmitsRender) {
         contract::check_app_termination_omitting_bindings(plan, app)
     } else if options.seed == Some(Seed::TerminationUnmappedEntry) {
@@ -285,13 +310,12 @@ fn walked(
     }
     let journal = child::Journal::from_env()?;
     let supplied = answers.is_some();
+    options.wanted()?;
     let mut world = match (calls, answers) {
         (false, _) => World::new(None),
         (true, Some(answers)) => World::new(Some(answers)),
         (true, None) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
-            Some(worker) => World::new(Some(Box::new(move |source: &str, args: &[u8]| {
-                worker(source.to_owned(), args.to_vec())
-            }))),
+            Some(worker) => World::new(Some(Box::new(world::Module(worker)))),
             None => {
                 let starts = carrying(app).map_err(Refusal::NoApp)?;
                 World::new(Some(Box::new(Process::start(starts())?)))
@@ -338,14 +362,14 @@ fn walked(
         }
         _ => walk::walk(&development, &mut world, &roots, &context, options),
     }
-    .map_err(|error| match world.unanswered {
-        Some(source) => Refusal::Unanswered(source),
-        None if compiled.verification_refused() => Refusal::Unsupported(error),
-        None => Refusal::Failed(error),
+    .map_err(|error| match compiled.verification_refused() {
+        true => Refusal::Unsupported(error),
+        false => Refusal::Failed(error),
     })?;
     let sessions =
         TestApp { suite: (!collection).then_some(suite), ..TestApp::new(app, &carrying) };
     let replay = |path: &[walk::Input], panics| {
+        options.wanted()?;
         replay::replay(sessions, (path, panics), &context, options.seed, |_| Ok(()))
     };
     let urls = walk.urls.claim(&walk.walked, &replay, sessions, plan);
@@ -354,8 +378,25 @@ fn walked(
     let mut claims =
         facts::claims(&walk, &routes, &replay, options, [urls, requests, single_results]);
     claims.push(facts::termination(termination, app, options.seed));
-    let mut props: Vec<Claim<String>> =
-        tests.iter().map(|t| authored::check(t, sessions, supplied && calls, &journal)).collect();
+    let mut props: Vec<Claim<String>> = vec![];
+    for test in &tests {
+        options.wanted()?;
+        props.push(authored::check(test, sessions, supplied && calls, &journal));
+    }
+    if !world.unanswered.is_empty() {
+        let sources = Vec::from_iter(world.unanswered).join(", ");
+        props.push(Claim::authored(
+            "native-calls".into(),
+            Outcome::NotProven {
+                reason: format!("the walk runs no native code, so it left the calls to {sources} waiting for an answer"),
+            },
+            if streams {
+                "tests in app.test.contract cover the replies: `answer events` for streams and `answer call` for single replies. Run the app on its platform to check the native code"
+            } else {
+                "tests in app.test.contract cover the replies with `answer call`. Run the app on its platform to check the native code"
+            }.into(),
+        ));
+    }
     let engine = match options.built {
         Built::Development if compiled.preview_refused() => UIKIT_MODEL,
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
@@ -371,6 +412,9 @@ fn walked(
         },
         scene_checks::HOSTLESS_SCENE_SCOPE.into(),
     ];
+    if streams {
+        world.push("the generated walk omits stream events. Authored tests deliver the schedules in `answer events`".into());
+    }
     if collection {
         world.push("Every replay opens a new isolated collection. The walk starts signed out and cancels sign-in. Authored tests can supply account answers.".into());
     }
@@ -386,7 +430,11 @@ fn walked(
     // D3a/D3b properties, D5a Stage 2 VM lowering validation, and D5b quiet-scroll advisories.
     if let Some((file, expanded)) = &program {
         props.extend(properties::check_all(file, expanded, &sidecar_props, &walk, &replay));
-        let lowering = contract_validate::validate_plan(file, expanded, plan);
+        let validate = match options.built {
+            Built::Host(_) => contract_validate::validate_plan,
+            Built::Development => contract_validate::validate_hostless_plan,
+        };
+        let lowering = validate(file, expanded, plan);
         let mismatches = lowering.mismatches();
         if !mismatches.is_empty() {
             props.push(Claim::authored(
@@ -427,11 +475,41 @@ fn walked(
     }
 
     // D4 Protocol coverage & conditional protocol receipt assumptions.
-    let mut reached_packages: BTreeSet<String> =
-        plan.modules.iter().map(|m| plan.str(m.package).to_string()).collect();
+    // The hostless compile prefixes `local/` to an Exact package whose calls it carries.
+    let package = |id: &str| match id.strip_prefix("local/") {
+        Some(exact) if exact.starts_with("@exact/") => exact.to_string(),
+        _ => id.to_string(),
+    };
+    // Importing a type loads every declaration of its interface. The plan has the calls, views,
+    // surfaces and events that the app and its `app.ts` use, including those the walk does not
+    // reach.
+    let mut reached_packages: BTreeSet<String> = plan
+        .modules
+        .iter()
+        .map(|m| m.package)
+        .chain(plan.views.iter().map(|v| v.package))
+        .chain(plan.module_events.iter().map(|e| e.package))
+        .map(|id| package(plan.str(id)))
+        .collect();
     if let Some((file, _)) = &program {
+        let mut declared = BTreeSet::new();
         for m in &file.modules {
-            reached_packages.insert(m.package.clone());
+            let id = package(&m.package);
+            // The plan names a package's surface `<package>:<canvas id>`.
+            let drawn =
+                |name| plan.str(name).strip_prefix(&*id).is_some_and(|r| r.starts_with(':'));
+            if m.kind == contract_syntax::ModuleKind::Surface
+                && plan.surfaces.iter().any(|s| drawn(s.name))
+            {
+                reached_packages.insert(id);
+            } else {
+                declared.insert(id);
+            }
+        }
+        for id in declared.difference(&reached_packages) {
+            world.push(format!(
+                "interface `{id}` declares names but has no native operation in the plan"
+            ));
         }
     }
     if !reached_packages.is_empty() || !options.modeled_protocols.is_empty() {
@@ -443,13 +521,14 @@ fn walked(
         if !cov.coverage_complete {
             props.push(Claim::authored(
                 "protocol-coverage".into(),
-                Outcome::Unknown {
-                    obligation: format!(
-                        "provide qualified E12 L0/L1 doubles for unmodeled native package(s): {}",
+                // `modeled_protocols` comes from the caller of the verifier: an app cannot add to it.
+                Outcome::NotProven {
+                    reason: format!(
+                        "the walk has no model of these native modules, and an app cannot supply one: {}",
                         cov.unmodeled_packages.join(", ")
                     ),
                 },
-                "reached native module package(s) lack E12 doubles".into(),
+                "nothing here covers these modules. Tests in app.test.contract cover the replies to their calls with `answer call`".into(),
             ));
         }
     }
@@ -485,6 +564,7 @@ fn walked(
         props.push(claim);
     }
 
+    options.wanted()?;
     let name = app.canonicalize().map_err(|e| e.to_string())?;
     let name = name.file_name().map(|n| n.to_string_lossy().to_string());
     Receipt::with_properties(name.unwrap_or_default(), world, claims, props)

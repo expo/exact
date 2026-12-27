@@ -28,12 +28,33 @@ pub fn inputs_in_scope(code: &[u8], mut available: impl FnMut(Op, usize) -> bool
             _ => {}
         }
     }
-    !check_flow || locals_in_scope(code).is_some()
+    !check_flow || locals_in_scope(code, |_, _, _| {}).is_some()
+}
+
+/// Only link the index when a filter searches a list for its current item.
+pub fn uses_membership_count(plan: &Plan, code: &[u8]) -> bool {
+    if !code.contains(&(Op::Filter as u8)) {
+        return false;
+    }
+    let mut found = false;
+    locals_in_scope(code, |body, end, depth| {
+        if let Some((id, local)) = super::membership_count(body, end) {
+            found |= u32::from(local) == depth
+                && plan
+                    .slots
+                    .get(id.0 as usize)
+                    .is_some_and(|s| plan.type_(s.ty).kind == List);
+        }
+    });
+    found
 }
 
 // Outside a callback a local must exist on every incoming path. Within
 // a callback all paths must agree on the stack carried to the next item.
-fn locals_in_scope(code: &[u8]) -> Option<()> {
+fn locals_in_scope(
+    code: &[u8],
+    mut filter: impl FnMut(crate::bytes::Reader<'_>, usize, u32),
+) -> Option<()> {
     use Op::{BindLocal, DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadLocal, Map, Return};
     let mut reader = crate::bytes::Reader::new(code);
     let mut depths = alloc::vec![u32::MAX; code.len() + 1];
@@ -73,6 +94,9 @@ fn locals_in_scope(code: &[u8]) -> Option<()> {
                     continue;
                 }
                 if matches!(step.op, Map | Filter) {
+                    if step.op == Filter && callbacks.last().is_none_or(|&(end, _)| arg < end) {
+                        filter(reader.clone(), arg, depth);
+                    }
                     // An empty list skips the body. Each iteration adds item and index.
                     (arg > reader.position()).then_some(())?;
                     depth += 2;
@@ -535,6 +559,11 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     stack.truncate(stack.len().checked_sub(n as usize)?);
                     continue;
                 }
+                #[cfg(exact_send_keys)]
+                Op::SendKey if TRACE => {
+                    stack.pop()?;
+                    continue;
+                }
                 Op::Refresh | Op::RetryResource | Op::MoreResource if TRACE => continue,
                 Op::NativeProps if TRACE => {
                     stack.truncate(stack.len().checked_sub(2 * arg as usize)?);
@@ -635,6 +664,18 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     });
                     continue;
                 }
+                #[cfg(exact_count_scalars)]
+                Op::CountScalars if fits_kind(stack.pop()?, String) => (Number, Plain),
+                #[cfg(exact_functions)]
+                Op::CallFn if matches!(mode, Expression::Arithmetic | Expression::Producer) => {
+                    let row = plan.functions.get(arg as usize)?;
+                    for _ in 0..row.arity {
+                        if !fits_kind(stack.pop()?, Number) {
+                            return None;
+                        }
+                    }
+                    (Number, Plain)
+                }
                 Op::Call if producer => {
                     let call = Stdlib::from_wire(arg as u8)?;
                     match call {
@@ -649,7 +690,9 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                         | Stdlib::SharedFiles
                         | Stdlib::ElementFromPoint
                         | Stdlib::ElementsFromPoint
-                        | Stdlib::QuerySelectorAll => return None,
+                        | Stdlib::QuerySelectorAll
+                        | Stdlib::ScrollMetrics
+                        | Stdlib::LangOf => return None,
                         _ => {}
                     }
                     self.call(plan, call, &mut stack)?
@@ -725,6 +768,11 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     (Optional, Failure)
                 }
                 Op::PendingMutation | Op::FailedMutation if producer => (Bool, Plain),
+                #[cfg(exact_send_keys)]
+                Op::PendingKey if producer => {
+                    stack.pop()?;
+                    (Bool, Plain)
+                }
                 Op::Field if !producer && target => return None,
                 _ => {
                     let next = ops.peek()?.as_ref().ok()?;
@@ -1194,4 +1242,19 @@ pub(crate) fn entry(p: &Plan) -> Option<Detail> {
     };
     let tab = element(p.slot(p.router?).ty, "tabs")?;
     Some(Typed(element(tab, "stack")?))
+}
+
+/// The compiler's `Grapheme { segment: string, index: number }`, which the plan declares
+/// when it calls `graphemes`.
+pub(crate) fn grapheme(p: &Plan) -> Option<Detail> {
+    let at = p.types.iter().position(|row| {
+        row.kind == Kind::Record
+            && p.str(row.name) == "Grapheme"
+            && row
+                .fields
+                .iter()
+                .map(|field| (p.str(p.field(field).name), p.type_(p.field(field).ty).kind))
+                .eq([("segment", Kind::String), ("index", Kind::Number)])
+    })?;
+    Some(Typed(TypesId(at as u32)))
 }

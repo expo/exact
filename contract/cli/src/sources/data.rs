@@ -11,11 +11,15 @@ use crate::resolve::{resolve_view_in, resolve_within_in, Origin, Resolved};
 use contract_syntax::Span;
 #[cfg(feature = "ts-imports")]
 use oxc_ast::ast::{
-    ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration,
+    BindingPattern, ExportAllDeclaration, ExportFromDeclaration, Expression, ImportDeclaration,
     ImportDeclarationSpecifier, ImportExpression,
 };
 #[cfg(feature = "ts-imports")]
+use oxc_ast::AstKind;
+#[cfg(feature = "ts-imports")]
 use oxc_ast_visit::{walk, Visit};
+#[cfg(feature = "ts-imports")]
+use oxc_semantic::{Semantic, SemanticBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -36,6 +40,17 @@ impl Loader<'_, '_> {
                     .cloned()
             })
             .collect()
+    }
+
+    /// The names Contract asks `app.ts` to export.
+    #[cfg_attr(not(feature = "ts-imports"), allow(dead_code))]
+    fn data_calls(&self) -> BTreeSet<String> {
+        let summaries: Vec<_> = self
+            .units
+            .iter()
+            .map(|unit| contract_syntax::scope::summary(&unit.file))
+            .collect();
+        self.data_sources_from(&summaries)
     }
 
     pub(super) fn names_module(&self, index: usize, name: &str) -> bool {
@@ -59,9 +74,23 @@ impl Loader<'_, '_> {
         &mut self,
         module: &Path,
         target: Option<&str>,
+        manifest: Option<&crate::Manifest>,
     ) -> Result<(), Vec<crate::CompileError>> {
         let directory = module.parent().unwrap_or(self.app_root);
-        let names = imported(module, directory, &mut self.sources.fetch_grants, target)?;
+        let mut grants = self.sources.fetch_grants.take();
+        let names = imported(
+            module,
+            directory,
+            &mut grants,
+            target,
+            self,
+            manifest.or(self.sources.manifest.as_ref()),
+        );
+        self.sources.fetch_grants = grants;
+        let names = names?;
+        if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
+            return Err(vec![error]);
+        }
         self.load_packages(names)
     }
 
@@ -108,7 +137,7 @@ impl Loader<'_, '_> {
                     self.sources.manifest_bytes = bytes;
                 }
                 if let Some(module) = ts_file(&self.app_root.join("app")) {
-                    self.load_data_packages(&module, None)?;
+                    self.load_data_packages(&module, None, None)?;
                 }
             }
             let tags = self
@@ -376,17 +405,248 @@ impl Loader<'_, '_> {
                     span,
                 )]);
             }
+            let members = imported.into_iter().flat_map(|bindings| &bindings.members);
+            if let Some(member) = names.iter().chain(members).find(|n| {
+                modules
+                    .iter()
+                    .any(|m| m.declared == **n && m.kind == contract_syntax::ModuleKind::Source)
+            }) {
+                return Err(vec![super::name_error(
+                    "contract-module-kind",
+                    format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` and `present` operations."),
+                    span,
+                )]);
+            }
+        }
+        // A press reaches a Contract call. It is spent before TypeScript runs.
+        let presses: BTreeSet<&str> = declaration
+            .iter()
+            .flat_map(|d| d["operations"].as_array())
+            .flatten()
+            .filter(|op| op["activation"] == true)
+            .filter_map(|op| op["name"].as_str())
+            .collect();
+        let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
+        if let Some(op) = presses.iter().find(|op| read(op)) {
+            return Err(vec![needs_press(op, name, "", span)]);
         }
         let all = imported.is_some_and(|bindings| bindings.all);
+        // Some host refuses these calls, so a whole-module import brings in only those it reads.
+        let unread: BTreeSet<&str> = (declaration.iter())
+            .flat_map(|d| {
+                let operations = d["operations"].as_array().into_iter().flatten();
+                operations.filter(|op| {
+                    let slice = op["slice"].as_str().unwrap_or_default();
+                    !d["slices"][slice]["targetRefusals"].is_null()
+                })
+            })
+            .filter_map(|op| op["name"].as_str())
+            .filter(|op| {
+                let group = op.split_once('.').map_or(*op, |(group, _)| group);
+                ![WHOLE, group, *op].into_iter().any(read)
+            })
+            .collect();
         let linked = self.sources.linked_locals.contains(name);
         for module in &mut self.units[unit].file.modules {
             if linked || !name.starts_with("local/") || !module.declared.contains('.') {
-                module.imported |= all || names.contains(&module.declared);
+                // A whole-module import brings in only what TypeScript can call.
+                let stream = (declaration.as_ref())
+                    .is_some_and(|d| !d["streams"][module.declared.as_str()].is_null());
+                let callable = linked
+                    || !stream
+                        && !unread.contains(module.declared.as_str())
+                        && !presses.contains(module.declared.as_str())
+                        && (!name.starts_with("local/")
+                            || module.kind != contract_syntax::ModuleKind::Source);
+                module.imported |= all && callable || names.contains(&module.declared);
             }
             module.view_only |= view_only;
         }
         Ok(())
     }
+}
+
+fn needs_press(op: &str, package: &str, host: &str, span: Span) -> crate::CompileError {
+    super::name_error(
+        "contract-ts-press",
+        format!("{host}`{op}` from `{package}` must run directly from a press, so TypeScript cannot call it. Remove the import and use `{op}` in an action in Contract."),
+        span,
+    )
+}
+
+/// The refusal of the package `id` on this host, if its TypeScript `reads` an
+/// operation that TypeScript can call only on other hosts.
+fn refused_operation(
+    host: &str,
+    id: &str,
+    reads: impl Fn(&str) -> bool,
+) -> Option<crate::CompileError> {
+    match id {
+        // Contract compiles this statement to a host command, so no
+        // provider is linked for TypeScript to call.
+        "@exact/clipboard" if host != "web" && reads("writeText") => Some(super::name_error(
+            "contract-module-target-unsupported",
+            format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
+            Span::default(),
+        )),
+        // The Apple provider starts from the screen that holds the press.
+        "@exact/media" if matches!(host, "ios" | "macos") && reads("startAudioRecording") => {
+            let on = format!("On {host}, ");
+            Some(needs_press("startAudioRecording", id, &on, Span::default()))
+        }
+        // The Linux worker for app.ts sends no calls to a provider.
+        "@exact/notifications" if host == "linux" => {
+            let name = ["scheduleLocal", "cancelLocal"].into_iter().find(|name| reads(name))?;
+            Some(super::name_error(
+                "contract-module-target-unsupported",
+                format!("On {host}, `{name}` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action."),
+                Span::default(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn refused_on(
+    host: &str,
+    names: &BTreeMap<(PathBuf, String), ImportedNames>,
+) -> Option<crate::CompileError> {
+    names.iter().find_map(|((_, id), used)| {
+        refused_operation(host, id, |name| used.reads(name)).or_else(|| {
+            let mut error = refused_operation(host, id, |_| used.reads(WHOLE))?;
+            error.message.push_str(
+                " This code uses the whole package as a value. Import the operations it calls by name.",
+            );
+            Some(error)
+        })
+    })
+}
+
+/// One TypeScript file the data module reaches, kept for the `exact:secrets` checks.
+#[cfg(feature = "ts-imports")]
+struct Walked {
+    file: PathBuf,
+    text: String,
+    /// The first import of `exact:secrets` itself, also a dynamic one.
+    direct: Option<oxc_span::Span>,
+    /// Each local import specifier and the file it resolves to.
+    local: Vec<(String, PathBuf)>,
+}
+
+#[cfg(feature = "ts-imports")]
+fn with_program<T>(
+    file: &Path,
+    text: &str,
+    inspect: impl for<'a> FnOnce(&'a oxc_ast::ast::Program<'a>) -> T,
+) -> T {
+    let source =
+        oxc_span::SourceType::from_path(file).unwrap_or_else(|_| oxc_span::SourceType::ts());
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&arena, text, source).parse();
+    inspect(arena.alloc(parsed.program))
+}
+
+/// Check every literal name that reaches `exact:secrets`, directly or through a local
+/// module that forwards it, and refuse the import on a host that cannot load it.
+#[cfg(feature = "ts-imports")]
+fn secret_refusal(
+    module: &Path,
+    walked: &[Walked],
+    lines: &[String],
+    reserved: &exact_js_admit::secrets::Reservations,
+    host: Option<&str>,
+) -> Option<crate::CompileError> {
+    use exact_js_admit::secrets::{self, Forwarded, Links};
+    // `exact:secrets` is module 0, and the file at `i` is module `i + 1`.
+    let numbers: BTreeMap<_, _> = (1..)
+        .zip(walked)
+        .map(|(number, w)| (w.file.as_path(), number))
+        .collect();
+    let files: Vec<BTreeMap<String, usize>> = walked
+        .iter()
+        .map(|w| {
+            let rows = w.local.iter();
+            rows.filter_map(|(spec, file)| Some((spec.clone(), *numbers.get(file.as_path())?)))
+                .collect()
+        })
+        .collect();
+    let mut modules = vec![Forwarded::new(); walked.len() + 1];
+    modules[0] = secrets::functions();
+    let reaches = |i: usize, modules: &[Forwarded]| {
+        let mut local = files[i].values();
+        walked[i].direct.is_some() || local.any(|&number| !modules[number].is_empty())
+    };
+    // Each round but the last finds another name that a module forwards.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, w) in walked.iter().enumerate() {
+            if !reaches(i, &modules) {
+                continue;
+            }
+            let links = Links {
+                files: &files[i],
+                modules: &modules,
+            };
+            let names = with_program(&w.file, &w.text, |p| secrets::forwarded(p, &links));
+            for (name, value) in names {
+                modules[i + 1].entry(name).or_insert_with(|| {
+                    changed = true;
+                    value
+                });
+            }
+        }
+    }
+    let reached = walked.iter().enumerate();
+    let reached = reached.filter(|(i, _)| reaches(*i, &modules));
+    let calls = reached.flat_map(|(i, w)| {
+        let links = Links {
+            files: &files[i],
+            modules: &modules,
+        };
+        let calls = with_program(&w.file, &w.text, |p| secrets::calls(p, &links));
+        calls.into_iter().map(move |(name, at)| (name, (w, at)))
+    });
+    let site = walked.iter().find_map(|w| Some((w, w.direct?)))?;
+    let refuse = |id, message, (w, at): (&Walked, _)| {
+        let mut error = super::name_error(id, message, line_span(&w.text, at));
+        error.file = Some(w.file.clone().into());
+        error
+    };
+    let kept = match reserved.admit(lines, site, calls) {
+        Ok(kept) => kept,
+        Err(refusal) => return Some(refuse(refusal.id, refusal.message, refusal.at)),
+    };
+    if module.file_name().is_some_and(|name| name != "app.ts") {
+        let message = "`exact build` reads only `app.ts`, so it cannot load `exact:secrets` from \
+                       this entry. Rename the entry to `app.ts`.";
+        return Some(refuse(
+            "contract-module-entry-unsupported",
+            message.into(),
+            site,
+        ));
+    }
+    let host = host?;
+    // An Apple app that keeps a secret is linked with the Keychain store, which applies no
+    // presence policy yet, so a grant that asks for one is refused (LLP 1172.009.000 D5).
+    if matches!(host, "ios" | "macos") {
+        let message = secrets::unapplied_policy(host, &kept)?;
+        return Some(refuse("contract-module-target-unsupported", message, site));
+    }
+    let message =
+        format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.");
+    Some(refuse("contract-module-target-unsupported", message, site))
+}
+
+/// A diagnostic marks one line, so a range that spans lines ends at the first line's end.
+#[cfg(feature = "ts-imports")]
+pub(crate) fn line_span(text: &str, at: oxc_span::Span) -> Span {
+    let before = &text[..at.start as usize];
+    let line = before.matches('\n').count() as u32 + 1;
+    let col = before.rsplit('\n').next().unwrap_or_default().len() as u32 + 1;
+    let marked = &text[at.start as usize..at.end as usize];
+    let width = marked.lines().next().unwrap_or_default().len() as u32;
+    Span::at(line, col, col + width, 0)
 }
 
 /// The package names TypeScript reached from `app.ts` through relative
@@ -398,9 +658,28 @@ fn imported(
     app: &Path,
     grants: &mut Option<Box<crate::grants::FetchGrants>>,
     target: Option<&str>,
+    loader: &Loader<'_, '_>,
+    manifest: Option<&crate::Manifest>,
 ) -> Result<BTreeMap<(PathBuf, String), ImportedNames>, Vec<crate::CompileError>> {
+    use exact_js_admit::secrets::Reservations;
     let mut names = BTreeMap::<_, ImportedNames>::new();
+    let mut exports = BTreeMap::new();
+    let mut asked = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut secret_lines = Vec::new();
+    let mut walked = Vec::<Walked>::new();
+    let reserved = std::cell::LazyCell::new(|| Reservations {
+        auth: manifest
+            .and_then(|m| m.json["auth"]["secret"].as_str())
+            .map(str::to_owned),
+        headers: loader
+            .units
+            .iter()
+            .flat_map(|u| &u.file.sources)
+            .flat_map(contract_lower::header_secrets)
+            .map(|(name, _)| name.to_owned())
+            .collect(),
+    });
     let mut next = vec![module.to_path_buf()];
     while let Some(file) = next.pop() {
         if !seen.insert(file.clone()) || file.components().any(|c| c.as_os_str() == "node_modules")
@@ -411,35 +690,107 @@ fn imported(
             continue;
         };
         let dir = file.parent().unwrap_or(app);
-        let imports = imports(&file, &text, |program| {
-            if file == module && file.ends_with("app.ts") {
-                *grants = crate::grants::FetchGrants::read(program, &text);
-            }
-        });
-        for (spec, bindings) in imports {
-            if spec == "exact:http" {
-                if target == Some("android") {
-                    let mut error = super::name_error(
-                        "contract-module-target-unsupported",
-                        "Android cannot load `exact:http`. Use a Contract HTTP source instead."
-                            .into(),
-                        Span::default(),
-                    );
-                    error.file = Some(file.into());
-                    return Err(vec![error]);
+        let mut own = Exports::default();
+        let mut direct = None;
+        let imports = imports(&file, &text, &mut own.names, |program, site| {
+            if file == module {
+                if let Ok(Some(mut export)) =
+                    exact_js_admit::app_grant_export(program, &mut Default::default())
+                {
+                    secret_lines = std::mem::take(&mut export.secrets);
+                    *grants = crate::grants::FetchGrants::read(export, &text);
                 }
+            }
+            direct = site;
+        });
+        let mut local = Vec::new();
+        for (spec, bindings) in imports {
+            if spec == "exact:http" || spec == "exact:fetch" {
                 *grants = None;
             } else if spec.starts_with('.') {
-                next.extend(ts_file(&lexical(&dir.join(&spec))));
+                let Some(target) = ts_file(&lexical(&dir.join(&spec))) else {
+                    continue;
+                };
+                local.push((spec.clone(), target.clone()));
+                let read = bindings.names.into_iter().chain(bindings.members);
+                asked.extend(read.map(|name| (target.clone(), name)));
+                if bindings.star {
+                    own.files.push(target.clone());
+                }
+                next.push(target);
             } else if !spec.starts_with("exact:") && !spec.starts_with("node:") {
-                let package = names.entry((dir.to_path_buf(), spec)).or_default();
+                let key = (dir.to_path_buf(), spec);
+                if bindings.star {
+                    own.packages.push(key.clone());
+                }
+                let package = names.entry(key).or_default();
+                package.members.extend(bindings.members);
                 package.all |= bindings.all;
                 package.names.extend(bindings.names);
                 package.types.extend(bindings.types);
             }
         }
+        exports.insert(file.clone(), own);
+        walked.push(Walked {
+            file,
+            text,
+            direct,
+            local,
+        });
+    }
+    if walked.iter().any(|w| w.direct.is_some()) {
+        let host = target.or(loader.cx.page_target.as_deref());
+        if let Some(error) = secret_refusal(module, &walked, &secret_lines, &reserved, host) {
+            return Err(vec![error]);
+        }
+    }
+    if exports.values().any(|own| !own.packages.is_empty()) {
+        asked.extend(
+            loader
+                .data_calls()
+                .into_iter()
+                .map(|name| (module.to_path_buf(), name)),
+        );
+    }
+    for (file, name) in asked {
+        let mut packages = Vec::new();
+        if !exported(&exports, &file, &name, &mut BTreeSet::new(), &mut packages) {
+            for key in packages {
+                names.entry(key).or_default().members.insert(name.clone());
+            }
+        }
     }
     Ok(names)
+}
+
+/// What a TypeScript file exports by name and through `export *`.
+#[cfg(feature = "ts-imports")]
+#[derive(Default)]
+struct Exports {
+    names: BTreeSet<String>,
+    files: Vec<PathBuf>,
+    packages: Vec<(PathBuf, String)>,
+}
+
+/// Whether TypeScript or an installed package can export `name` from `file`.
+/// If not, and always for [`WHOLE`], `packages` receives each package that `export *` reaches.
+#[cfg(feature = "ts-imports")]
+fn exported(
+    exports: &BTreeMap<PathBuf, Exports>,
+    file: &Path,
+    name: &str,
+    seen: &mut BTreeSet<PathBuf>,
+    packages: &mut Vec<(PathBuf, String)>,
+) -> bool {
+    let Some(own) = exports.get(file).filter(|_| seen.insert(file.into())) else {
+        return false;
+    };
+    packages.extend(own.packages.iter().cloned());
+    own.names.contains(name)
+        || name != WHOLE
+            && (own.packages.iter())
+                .any(|(_, id)| !id.starts_with("local/") && !id.starts_with("@exact/"))
+        || (own.files.iter()).any(|file| exported(exports, file, name, seen, packages))
 }
 
 #[cfg(not(feature = "ts-imports"))]
@@ -448,6 +799,8 @@ fn imported(
     _app: &Path,
     _grants: &mut Option<Box<crate::grants::FetchGrants>>,
     _target: Option<&str>,
+    _loader: &Loader<'_, '_>,
+    _manifest: Option<&crate::Manifest>,
 ) -> Result<BTreeMap<(PathBuf, String), ImportedNames>, Vec<crate::CompileError>> {
     match std::fs::metadata(module) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
@@ -468,7 +821,7 @@ fn imported(
 
 /// The file an import of `base` names, as the bake finds it: as written,
 /// with a TypeScript or JavaScript extension, as a directory's index, or a
-/// `.js` or `.mjs` name for the `.ts` or `.tsx` file it is emitted from.
+/// `.js` or `.mjs` name for the `.ts`, `.tsx` or `.mts` file it is emitted from.
 fn ts_file(base: &Path) -> Option<PathBuf> {
     let text = base.to_string_lossy();
     let mut candidates: Vec<String> = [
@@ -484,18 +837,22 @@ fn ts_file(base: &Path) -> Option<PathBuf> {
     .iter()
     .map(|e| format!("{text}{e}"))
     .collect();
-    let stem = text
-        .strip_suffix(".mjs")
-        .or_else(|| text.strip_suffix(".js"));
-    candidates.extend(
-        stem.into_iter()
-            .flat_map(|s| [format!("{s}.ts"), format!("{s}.tsx")]),
-    );
+    for (emitted, sources) in [
+        (".mjs", &[".mts", ".ts", ".tsx"][..]),
+        (".js", &[".ts", ".tsx"][..]),
+    ] {
+        if let Some(stem) = text.strip_suffix(emitted) {
+            candidates.extend(sources.iter().map(|end| format!("{stem}{end}")));
+        }
+    }
     candidates
         .into_iter()
         .map(PathBuf::from)
         .find(|p| p.is_file())
 }
+
+/// The member that stands for every name, where code uses a namespace as a value.
+const WHOLE: &str = "*";
 
 /// Runtime imports are expression and module nodes. TypeScript import types
 /// use separate AST nodes, including when nested in a type query.
@@ -504,11 +861,72 @@ struct ImportedNames {
     all: bool,
     names: BTreeSet<String>,
     types: BTreeSet<String>,
+    /// Names read from a namespace import or requested through `export *`, or [`WHOLE`].
+    members: BTreeSet<String>,
+    #[cfg(feature = "ts-imports")]
+    star: bool,
+}
+
+impl ImportedNames {
+    /// Whether TypeScript imports this value or reads it from a namespace.
+    fn reads(&self, name: &str) -> bool {
+        self.names.contains(name) || self.members.contains(name)
+    }
 }
 
 #[cfg(feature = "ts-imports")]
 #[derive(Default)]
-struct Imports(Vec<(String, ImportedNames)>);
+struct Imports {
+    rows: Vec<(String, ImportedNames)>,
+    secrets: Option<oxc_span::Span>,
+    /// Each namespace binding and the index of its import in `rows`.
+    namespaces: Vec<(String, usize)>,
+}
+
+/// The names that code reads from the namespace import `binding`.
+#[cfg(feature = "ts-imports")]
+fn members(semantic: &Semantic<'_>, binding: &str) -> BTreeSet<String> {
+    let nodes = semantic.nodes();
+    let symbol = semantic.scoping().get_root_binding(binding.into());
+    let references = symbol
+        .into_iter()
+        .flat_map(|s| semantic.symbol_references(s));
+    let mut read = BTreeSet::new();
+    for reference in references.filter(|reference| reference.is_value()) {
+        let mut id = reference.node_id();
+        while matches!(
+            nodes.parent_kind(id),
+            AstKind::ParenthesizedExpression(_)
+                | AstKind::TSNonNullExpression(_)
+                | AstKind::TSAsExpression(_)
+                | AstKind::TSSatisfiesExpression(_)
+        ) {
+            id = nodes.parent_id(id);
+        }
+        let names = match nodes.parent_kind(id) {
+            AstKind::StaticMemberExpression(member) => Some(vec![member.property.name.to_string()]),
+            AstKind::ComputedMemberExpression(member) if member.object.node_id() == id => member
+                .static_property_name()
+                .and_then(|name| Some(vec![name.as_str()?.to_owned()])),
+            AstKind::VariableDeclarator(row)
+                if row.init.as_ref().is_some_and(|init| init.node_id() == id) =>
+            {
+                match &row.id {
+                    BindingPattern::ObjectPattern(pattern) if pattern.rest.is_none() => {
+                        let names = pattern.properties.iter();
+                        names
+                            .map(|p| Some(p.key.static_name()?.as_str()?.to_owned()))
+                            .collect()
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        read.extend(names.unwrap_or_else(|| vec![WHOLE.into()]));
+    }
+    read
+}
 
 #[cfg(feature = "ts-imports")]
 fn literal_string(literal: &oxc_ast::ast::StringLiteral<'_>) -> String {
@@ -521,14 +939,25 @@ fn literal_string(literal: &oxc_ast::ast::StringLiteral<'_>) -> String {
 
 #[cfg(feature = "ts-imports")]
 impl Imports {
-    fn namespace(&mut self, source: String) {
-        self.0.push((
+    fn record(&mut self, source: String, bindings: ImportedNames, span: oxc_span::Span) {
+        if source == exact_js_admit::secrets::IMPORT {
+            self.secrets.get_or_insert(span);
+        }
+        self.rows.push((source, bindings));
+    }
+
+    fn namespace(&mut self, source: String, star: bool, span: oxc_span::Span) {
+        self.record(
             source,
             ImportedNames {
                 all: true,
+                star,
+                // `export *` forwards names, and each is asked for by itself.
+                members: (!star).then(|| WHOLE.into()).into_iter().collect(),
                 ..Default::default()
             },
-        ));
+            span,
+        );
     }
 }
 
@@ -536,7 +965,7 @@ impl Imports {
 impl<'a> Visit<'a> for Imports {
     fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
         if let Expression::StringLiteral(source) = &node.source {
-            self.namespace(literal_string(source));
+            self.namespace(literal_string(source), false, source.span);
         }
         walk::walk_import_expression(self, node);
     }
@@ -551,8 +980,12 @@ impl<'a> Visit<'a> for Imports {
         let mut bindings = ImportedNames::default();
         for specifier in node.specifiers.iter().flatten() {
             let (name, ty) = match specifier {
-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => {
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(row) => {
                     bindings.all = !type_only;
+                    if !type_only {
+                        self.namespaces
+                            .push((row.local.name.to_string(), self.rows.len()));
+                    }
                     continue;
                 }
                 ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => {
@@ -574,7 +1007,7 @@ impl<'a> Visit<'a> for Imports {
             || !bindings.names.is_empty()
             || node.specifiers.as_ref().is_none_or(|rows| rows.is_empty())
         {
-            self.0.push((source, bindings));
+            self.record(source, bindings, node.source.span);
         }
     }
 
@@ -594,16 +1027,16 @@ impl<'a> Visit<'a> for Imports {
             }
         }
         if local || !bindings.names.is_empty() || node.specifiers.is_empty() {
-            self.0.push((source, bindings));
+            self.record(source, bindings, node.source.span);
         }
     }
 
     fn visit_export_all_declaration(&mut self, node: &ExportAllDeclaration<'a>) {
         let source = literal_string(&node.source);
         if !node.export_kind.is_type() {
-            self.namespace(source);
+            self.namespace(source, node.exported.is_none(), node.source.span);
         } else if source.starts_with("local/") {
-            self.0.push((source, ImportedNames::default()));
+            self.rows.push((source, ImportedNames::default()));
         }
     }
 }
@@ -612,16 +1045,27 @@ impl<'a> Visit<'a> for Imports {
 fn imports(
     file: &Path,
     code: &str,
-    inspect: impl FnOnce(&oxc_ast::ast::Program<'_>),
+    exports: &mut BTreeSet<String>,
+    inspect: impl FnOnce(&oxc_ast::ast::Program<'_>, Option<oxc_span::Span>),
 ) -> Vec<(String, ImportedNames)> {
     let source =
         oxc_span::SourceType::from_path(file).unwrap_or_else(|_| oxc_span::SourceType::ts());
     let arena = oxc_allocator::Allocator::default();
     let parsed = oxc_parser::Parser::new(&arena, code, source).parse();
-    inspect(&parsed.program);
+    let named = parsed.module_record.exported_bindings.keys();
+    exports.extend(named.map(|name| name.to_string()));
     let mut imports = Imports::default();
     imports.visit_program(&parsed.program);
-    imports.0
+    inspect(&parsed.program, imports.secrets);
+    if !imports.namespaces.is_empty() {
+        let built = SemanticBuilder::new()
+            .with_build_nodes(true)
+            .build(&parsed.program);
+        for (binding, row) in &imports.namespaces {
+            imports.rows[*row].1.members = members(&built.semantic, binding);
+        }
+    }
+    imports.rows
 }
 
 #[cfg(all(test, not(feature = "ts-imports")))]
@@ -657,7 +1101,7 @@ mod tests {
     use super::*;
 
     fn specifiers(code: &str) -> Vec<String> {
-        imports(Path::new("app.ts"), code, |_| {})
+        imports(Path::new("app.ts"), code, &mut BTreeSet::new(), |_, _| {})
             .into_iter()
             .map(|(spec, _)| spec)
             .collect()

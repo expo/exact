@@ -23,12 +23,16 @@ struct Need {
     high: Origin,
     /// The event's optional record, the slot past `min` (`handler_accepts`).
     record: Option<&'static str>,
+    list_action: bool,
+    /// The event can hand a `TextRange` in place of its record.
+    range: bool,
 }
 impl Need {
     fn shifted(&self, bound: usize) -> Self {
         Self {
             min: self.min + bound,
             max: self.max + bound,
+            list_action: self.list_action && bound == 0,
             ..self.clone()
         }
     }
@@ -153,12 +157,16 @@ pub(super) fn check(file: &File, types: &Types, expanded: &Component) -> Result<
         let Target::Action { name, params } = &binding.target else {
             unreachable!()
         };
+        if need.list_action && binding.bound == 0 && Ty::list_action(params) {
+            continue;
+        }
         let arity = params.len();
         let remaining = arity.checked_sub(binding.bound);
         // The record's slot takes the record (`handler_accepts`).
         let record = |n: usize| match need.record {
             Some(record) if n == need.max && need.min < need.max => {
-                matches!(params.last(), Some(Ty::Record(r)) if r == record)
+                matches!(params.last(), Some(Ty::Record(r))
+                    if r == record || need.range && r == contract_types::TEXT_RANGE)
                     || matches!(params.last(), Some(Ty::Unknown))
             }
             _ => true,
@@ -328,7 +336,10 @@ impl Graph<'_> {
                 max: agreed[agreed.len() - 1],
                 ..need
             };
-            if need.min <= old.min && need.max >= old.max {
+            let narrowed = old.list_action && !need.list_action || old.range && !need.range;
+            old.list_action &= need.list_action;
+            old.range &= need.range;
+            if !narrowed && need.min <= old.min && need.max >= old.max {
                 return Ok(());
             }
             if need.min > old.min {
@@ -411,7 +422,8 @@ impl Graph<'_> {
                             continue;
                         }
                         let event = contract_syntax::typed_event(&attr.name, control);
-                        let (name, given) = match &attr.value {
+                        let action = contract_syntax::switched_handler(&attr.name, &attr.value).0;
+                        let (name, given) = match action {
                             Expr::Ident(name, _) => (name, 0),
                             Expr::Call(name, args, _) => (name, args.len()),
                             _ => continue,
@@ -447,6 +459,11 @@ impl Graph<'_> {
                                 min: *range.start(),
                                 max: *range.end(),
                                 record: contract_types::event_record(event),
+                                list_action: given == 0 && matches!(event, "press" | "delete"),
+                                range: contract_types::event_hands(
+                                    event,
+                                    contract_types::TEXT_RANGE,
+                                ),
                                 low: origin.clone(),
                                 high: origin,
                             },

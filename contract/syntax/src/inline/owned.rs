@@ -50,14 +50,41 @@ pub(super) fn inline_each(
     let tag = ctx.tag();
     let list = subst_expr(list, subst);
     let tabs = ctx.tabs;
-    if ctx
-        .declared_router
-        .is_some_and(|slot| routes::is_stack_list(&list, slot))
-    {
+    let mut source = &list;
+    while let Expr::Call(name, args, _) = source {
+        if name != "slice" || args.is_empty() {
+            break;
+        }
+        source = &args[0];
+    }
+    let stack = ctx
+        .file
+        .routes
+        .as_ref()
+        .is_some_and(|r| routes::is_stack_list(source, &r.slot));
+    if stack && ctx.declared_router.is_some() {
         ctx.tabs = false;
     }
     let key = subst_expr(key, subst);
     let mut index = index.clone();
+    let receiver = ctx.fill.as_ref().is_some_and(|fill| fill.local_ids);
+    let (capture, source) = if receiver {
+        let (segment, source) = local_ids::row_key(
+            &key,
+            keyed_use,
+            &list,
+            var,
+            &mut index,
+            ctx.slot_keys.len(),
+            *span,
+        );
+        (
+            local_ids::push_key(&mut ctx.slot_keys, segment, body, keyed_use, *span),
+            source,
+        )
+    } else {
+        (None, None)
+    };
     let can_own = !keyed_use && ctx.gates.is_empty() && !ctx.row_blocked && vnext::mounts(body);
     if can_own {
         ctx.row = Some(Box::new(Row {
@@ -70,32 +97,48 @@ pub(super) fn inline_each(
             index: index.clone(),
         }));
     }
-    let gate = if keyed_use { Gate::Keyed } else { Gate::Local };
+    let gate = if keyed_use {
+        Gate::Keyed
+    } else if stack || ctx.virtual_panel {
+        Gate::Local
+    } else {
+        Gate::Row
+    };
     let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    if receiver {
+        ctx.slot_keys.pop();
+    }
     if can_own {
         index = ctx.row.take().and_then(|row| row.index);
     }
     ctx.tabs = tabs;
-    out.push(Node::Each {
+    let mut body = body?;
+    local_ids::bind_key(&mut body, capture);
+    let mut each = Node::Each {
         tag,
         var: var.clone(),
         index,
         list,
         key,
-        body: body?,
+        body,
         span: *span,
-    });
+    };
+    local_ids::bind_source(&mut each, source);
+    out.push(each);
     Ok(())
 }
 
 impl Ctx<'_> {
+    // A fixed panel has one place for the session. Selection only
+    // controls when its view is built. Never skip an enclosing owner.
+    pub(super) fn fixed_panel(&self) -> bool {
+        matches!(self.gates.as_slice(), [Gate::Panel])
+    }
+
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
-        self.row.as_deref_mut().filter(|_| {
-            self.gates.len() == 1
-                && !self.row_blocked
-                && c.mutations.is_empty()
-                && c.tasks.is_empty()
-        })
+        self.row
+            .as_deref_mut()
+            .filter(|_| self.gates.len() == 1 && !self.row_blocked && c.tasks.is_empty())
     }
 }
 
@@ -216,14 +259,94 @@ fn parts_fill(
     })
 }
 
+/// The most copies an expansion makes of the content written at one place: six nested
+/// wrappers that each draw their `children` at four places.
+const MAX_COPIES: usize = 4_096;
+
+/// The copies of each fill, by its first node. Copied components write the same fill again,
+/// so all instances add to one count. The first draw in each instance is no copy: a component
+/// may have any number of uses.
+#[derive(Default)]
+pub(super) struct Copies {
+    drawn: std::collections::HashSet<(u32, crate::Span)>,
+    copies: HashMap<crate::Span, usize>,
+    over: bool,
+}
+
+/// The components whose calls hold the node at `span`, from the outside in.
+fn calls_around<'a>(nodes: &'a [Node], span: crate::Span, calls: &mut Vec<&'a str>) -> bool {
+    nodes.iter().any(|node| {
+        if node.span() == span {
+            return true;
+        }
+        let depth = calls.len();
+        if let Node::Use { name, .. } = node {
+            calls.push(name);
+        }
+        let found = node
+            .child_lists()
+            .any(|list| calls_around(list, span, calls));
+        if !found {
+            calls.truncate(depth);
+        }
+        found
+    })
+}
+
 impl Ctx<'_> {
+    /// Count a copy of a fill. Past [`MAX_COPIES`], refuse it and stop the expansion.
+    pub(super) fn overdrawn(&mut self, instance: u32, fill: &[Node]) -> bool {
+        let Some(span) = fill.first().map(Node::span) else {
+            return false;
+        };
+        if self.copies.drawn.insert((instance, span)) {
+            return false;
+        }
+        let copies = self.copies.copies.entry(span).or_default();
+        *copies += 1;
+        if *copies < MAX_COPIES {
+            return false;
+        }
+        self.copies.over = true;
+        let mut calls = Vec::new();
+        let file = self.file;
+        (file.components.iter()).any(|c| calls_around(&c.view, span, &mut calls));
+        let repeats = |name: &str| {
+            let c = file.components.iter().find(|c| c.name == name);
+            let view = c.map_or(&[][..], |c| &c.view);
+            let drawn = |n: &&Node| matches!(n, Node::Children { .. } | Node::Slot { .. });
+            Node::walk(view).filter(drawn).nth(1).is_some()
+        };
+        let mut names: Vec<String> = Vec::new();
+        // Name each call that repeats the content itself, or all when they only pass it on.
+        let any = calls.iter().any(|name| repeats(name));
+        for name in calls.into_iter().filter(|name| !any || repeats(name)) {
+            let name = format!("`{name}`");
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        self.refuse(
+            "syntax-inline-copies",
+            format!("The page holds more than {MAX_COPIES} copies of this, because the calls around it draw `children` at several places: {}. Draw `children` at one place in each and put the conditions on what surrounds it", names.join(", ")),
+            span,
+        );
+        true
+    }
+
     /// How many requests, mutations and tasks are lifted so far.
     pub(super) fn lifted_work(&self) -> usize {
-        self.owned.len() + self.extra_mutations.len() + self.extra_tasks.len()
+        self.owned.len() + self.visits.len() + self.extra_mutations.len() + self.extra_tasks.len()
     }
 
     pub(super) fn too_many_sites(&self) -> bool {
-        !self.unshared.is_empty() && self.sites > MAX_SITES
+        self.copies.over || !self.unshared.is_empty() && self.sites > MAX_SITES
+    }
+
+    pub(super) fn parts_fill(&self, name: &str) -> bool {
+        self.parted_slots
+            .get_or_init(|| parted_slots(self.file))
+            .contains(name)
     }
 
     /// Check the fill of the retained call of `name` at `span`, inlined since `before`.
@@ -233,8 +356,7 @@ impl Ctx<'_> {
         if self.lifted_work() == before {
             return;
         }
-        let parted = (self.parted_slots).get_or_init(|| parted_slots(self.file));
-        if parted.contains(name) {
+        if self.parts_fill(name) {
             self.misplaced.insert(span);
         }
     }
@@ -272,7 +394,9 @@ impl Ctx<'_> {
                             pending.push((&c.view, popover));
                         }
                     }
-                    Node::Children { .. } | Node::Slot { .. } if self.fill.is_some() => {
+                    Node::Children { .. } | Node::Slot { .. }
+                        if self.fill.as_ref().is_some_and(|fill| !fill.unknown) =>
+                    {
                         return true
                     }
                     _ => {}
@@ -287,18 +411,27 @@ impl Ctx<'_> {
 /// adds one mount. Rows, option arms and tab panels have separate owners.
 pub(super) enum Gate {
     Shown(Expr),
+    Option,
     Keyed,
+    Row,
+    Panel,
     Local,
 }
 
-/// A single keyed call cannot bound the number of instances in an enclosing row.
+/// Requests retain their separate placement rules for repeated calls.
 pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
     ctx.gates.iter().any(|g| matches!(g, Gate::Keyed))
-        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+        && !ctx
+            .gates
+            .iter()
+            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Panel | Gate::Option))
 }
 
-/// A root row can only follow arms with a root expression.
+/// A fixed panel needs no gate. Other arms need a root expression.
 fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
+    if ctx.fixed_panel() {
+        return Some(None);
+    }
     ctx.gates
         .iter()
         .try_fold(None, |shown: Option<Expr>, gate| {
@@ -337,35 +470,15 @@ pub(super) fn lift(
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let name = &c.name;
-    if let (Some(m), true) = (c.mutations.first(), routed) {
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!(
-                "`{name}` is mounted per route visit and owns mutation `{}`; a screen is unmounted when its route leaves the stack, while a send may be out: declare the mutation in the root and pass `{name}` the action that sends it",
-                m.name
-            ),
-            span,
-        );
-        return None;
-    }
     let row = ctx.request_row(c).cloned();
-    let shown = if row.is_some() {
+    let reads = c.resources.iter().any(|r| owned.contains_key(&r.name));
+    let shown = if routed || row.is_some() || !reads {
         None
     } else if let Some(shown) = placement(ctx, span) {
         shown
     } else {
-        if keyed_mount(ctx) {
-            ctx.refuse(
-                "syntax-child-request-place",
-                format!(
-                    "`{name}` owns a resource or mutation that cannot follow a component `key=`. Move the request to the parent and pass its value or action as a prop."
-                ),
-                span,
-            );
-            return None;
-        }
-        let message = if let Some(m) = c.mutations.first() {
-            format!("`{name}` owns mutation `{}`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.", m.name)
+        let message = if keyed_mount(ctx) {
+            format!("`{name}` owns a resource that cannot follow a component `key=`. Move the request to the parent and pass its value as a prop.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
@@ -404,7 +517,7 @@ pub(super) fn lift(
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
-    if shown.is_some() {
+    if matches!(state_owner, Owner::Arm { .. }) {
         framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
@@ -469,9 +582,21 @@ pub(super) fn lift(
     }
     let mut wrappers = Vec::new();
     for m in &c.mutations {
+        if routed
+            || (matches!(state_owner, Owner::Arm { .. })
+                && ctx.gates.iter().any(|g| !matches!(g, Gate::Shown(_))))
+        {
+            ctx.instance_mutations.insert(owned[&m.name].clone());
+        }
         let refreshes = (m.refreshes.iter())
             .map(|(r, at)| {
-                let device = || hoisted(name, r);
+                let device = || {
+                    if routed && ctx.visits.contains_key(&lifted(r, n)) {
+                        lifted(r, n)
+                    } else {
+                        hoisted(name, r)
+                    }
+                };
                 let root = owned.get(r).cloned().unwrap_or_else(device);
                 (root, *at)
             })
@@ -479,7 +604,12 @@ pub(super) fn lift(
         let mut continuation = |(a, at): &(String, crate::Span), failed: bool| {
             let kind = if failed { "failedWrapper" } else { "then" };
             let wrapper = || lifted(&format!("@{kind}:{}", m.name), n);
-            (callback(a, *at, subst, wrapper, failed, &mut wrappers), *at)
+            let params = c
+                .actions
+                .iter()
+                .find(|action| action.name == *a)
+                .map_or(&[][..], |action| action.params.as_slice());
+            (callback(a, *at, subst, wrapper, params, &mut wrappers), *at)
         };
         ctx.extra_mutations.push(MutationDecl {
             name: owned[&m.name].clone(),
@@ -535,7 +665,7 @@ fn callback(
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,
     wrapper: impl FnOnce() -> String,
-    failed: bool,
+    params: &[Param],
     wrappers: &mut Vec<Action>,
 ) -> String {
     let Some(Expr::Call(f, held, _)) = subst.get(action) else {
@@ -546,15 +676,12 @@ fn callback(
     }
     let name = wrapper();
     let mut args = held.clone();
-    let mut params = Vec::new();
-    if failed {
-        params.push(Param {
-            name: "@error".into(),
-            ty: Some(crate::TypeExpr::Named("Failure".into(), at)),
-            span: at,
-        });
-        args.push(Expr::Ident("@error".into(), at));
+    let mut params = params.to_vec();
+    for (p, name) in params.iter_mut().zip(["@outcome", "@key"]) {
+        p.name = name.into();
+        args.push(Expr::Ident(p.name.clone(), at));
     }
+    let authored = params.len();
     wrappers.push(Action {
         name: name.clone(),
         params,
@@ -563,7 +690,7 @@ fn callback(
             action: format!("{}{f}", calls::MARK),
             args,
             body: Vec::new(),
-            authored: usize::from(failed),
+            authored,
             curried: 0,
             binding: None,
             span: at,
@@ -571,6 +698,18 @@ fn callback(
         span: at,
     });
     name
+}
+
+impl Component {
+    /// Whether each task can run in a mounted component frame. The root runs changes made in one
+    /// commit in the order of the calls. Lift `change` there unless a call must keep its task.
+    pub fn supports_frame_tasks(&self, kept: bool) -> bool {
+        !self.states.is_empty()
+            && self
+                .tasks
+                .iter()
+                .all(|t| t.options.is_empty() && (kept || t.kind != crate::TaskKind::Change))
+    }
 }
 
 pub(super) fn lift_tasks(
@@ -588,7 +727,7 @@ pub(super) fn lift_tasks(
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a tab panel or a route screen. Move `{name}` outside these regions or declare the task in the root and pass state as props."
+                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."
             ),
             span,
         );
@@ -620,7 +759,7 @@ pub(super) fn lift_tasks(
             continue;
         }
         let wrapper = || lifted(&format!("@task:{}", t.name), n);
-        let action = callback(action, *at, child.map(), wrapper, false, &mut wrappers);
+        let action = callback(action, *at, child.map(), wrapper, &[], &mut wrappers);
         ctx.extra_tasks.push(crate::ast::Task {
             name: lifted(&t.name, n),
             kind: t.kind,
@@ -673,7 +812,7 @@ pub(super) fn refuse_framed_state(c: &Component, expr: &Expr, st: &Binding, ctx:
         ctx.refuse(
             "syntax-child-request-state",
             format!(
-                "State `{}` in `{name}` starts from `{read}`, which belongs to an enclosing arm. A child with a task initializes its state at launch. Pass the initial value from outside the arm.",
+                "State `{}` in `{name}` starts from `{read}`, which belongs to an enclosing arm. This child initializes its state at launch. Pass the initial value from outside the arm.",
                 st.name
             ),
             st.span,

@@ -4,11 +4,15 @@ package exact.android
 
 import java.nio.ByteBuffer
 
+internal const val LAYOUT_MOTION = false
+
 internal val SceneNode.animatingLayout get() = false
 internal val SceneNode.shownX get() = x
 internal val SceneNode.shownY get() = y
 internal val SceneNode.shownWidth get() = width
 internal val SceneNode.shownHeight get() = height
+internal inline val SceneNode.shownClipW get() = clipW
+internal inline val SceneNode.shownClipH get() = clipH
 
 internal class LayoutMotion(scene: SceneState) {
     fun read(node: SceneNode, buf: ByteBuffer, timed: Boolean) {
@@ -20,6 +24,7 @@ internal class LayoutMotion(scene: SceneState) {
     fun positionMoved(node: SceneNode, oldX: Float, oldY: Float) {}
     fun commit(whole: Boolean) = false
     fun forEachNode(visit: (Int) -> Unit) {}
+    fun fly(node: SceneNode, x: Float, y: Float, w: Float, h: Float, timing: CanvasTiming) {}
     fun remove(id: Int) {}
     fun clear() {}
 }

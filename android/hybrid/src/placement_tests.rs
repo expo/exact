@@ -143,7 +143,7 @@ fn the_first_nonempty_window_opens_at_its_measured_end_and_tracks_only_a_pinned_
         assert!(next.sequence > first.sequence);
         chat.answer(Some(next), 0, 7840., false);
         chat.answer(None, 1, 7840., false);
-        chat.scroll(7838., 7840., false);
+        chat.scroll(7838., 7840., true);
         chat.answer(None, 1, 7838., false);
         chat.press("add");
         assert_eq!(chat.row(), None);
@@ -278,13 +278,23 @@ fn a_failed_measurement_keeps_a_sibling_withdrawal_pending() {
     }
     press(&mut chat, "prepend");
     chat.session.take_and_acknowledge_delta().unwrap();
-    assert_eq!(chat.row().unwrap().total, 40.);
+    let row = chat.row().unwrap();
+    assert_eq!(row.total, 40.);
 
-    // The reader leaves the displaced window in the same batch that
-    // another list refuses measurement. The UI still holds the old request.
+    // The host answers in the same batch that another list refuses
+    // measurement. The UI still holds the old request.
     press(&mut chat, "break");
-    chat.session
-        .list_scroll(chat.target("feed"), 900., 7840., false, true, 3);
+    chat.session.placement_answer(
+        chat.target("feed"),
+        PlacementAck {
+            sequence: row.sequence,
+            epoch: 0,
+            run: row.run,
+            applied: 40.,
+            offset: 640.,
+            cancelled: false,
+        },
+    );
     for _ in 0..2 {
         let took = chat.session.take_delta().is_some();
         assert!(
@@ -317,6 +327,28 @@ fn a_late_measurement_above_the_reader_is_paid_once() {
     chat.answer(Some(row), 0, 7320., false);
     chat.scroll(7320., 7820., false);
     assert_eq!(chat.row(), None);
+}
+
+#[test]
+fn a_listener_keeps_the_added_rows_mounted_when_a_drag_enters_them() {
+    let source = include_str!("../tests/fixtures/list-placement/app.contract")
+        .replace(r#"scroll-start="end" scrollFollowEnd=true"#, "scroll=moved")
+        .replace("before = before + 1", "before = before + 40")
+        .replace(
+            "  action add:",
+            "  state seen = \"\"\n  action moved(x: number, y: number, e: ScrollEvent)\n    seen = `${y}:${e.firstVisibleKey ?? \"-\"}`\n  action add:",
+        )
+        .replace(r#"button "Fill""#, "text seen testId=`seen-${seen}`\n      button \"Fill\"");
+    let mut chat = Chat::boot(&source);
+    chat.take();
+    chat.scroll(100., 7800., true);
+    chat.press("prepend");
+    assert_eq!(chat.row().map(|row| row.total), Some(1600.));
+    // The gesture has gone 800 points above its own start.
+    chat.scroll(-800., 7800., true);
+    chat.target("item-20");
+    chat.target("item-24");
+    chat.target("seen-0:-20");
 }
 
 #[test]

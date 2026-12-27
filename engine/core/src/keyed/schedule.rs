@@ -1,4 +1,5 @@
 //! Place a repeated child interval in a validated, acyclic declaration tree.
+use crate::SmallSort;
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 
 /// The renderer recurses once per group below the interval parent.
@@ -124,7 +125,7 @@ pub fn schedule<I: Copy + Ord>(
     }
     // Keep declaration order when the input is already sorted. Push each
     // group in reverse so its first child is the next site popped.
-    entries.sort_unstable();
+    entries.small_sort();
     let last_parent = entries.last().and_then(|entry| entry.0);
     let mut cursor = 0;
     let mut range_of = |parent: Option<I>| {
@@ -226,6 +227,11 @@ impl PackedSite {
             _ => Site::Node(id),
         }
     }
+}
+
+/// Apart from [`Topology::from_places`], which is compiled for each kind of place it reads.
+fn sort_siblings(sites: &mut [PackedSite], order_of: &dyn Fn(Site) -> u32) {
+    sites.small_sort_by_key(|site| order_of(site.unpack()));
 }
 
 pub struct Topology {
@@ -415,7 +421,7 @@ impl Topology {
                         .windows(2)
                         .all(|pair| order_of(pair[0].unpack()) <= order_of(pair[1].unpack()))
                     {
-                        slice.sort_by_key(|item| order_of(item.unpack()));
+                        sort_siblings(slice, &order_of);
                     }
                 }
             }

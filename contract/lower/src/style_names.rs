@@ -18,15 +18,44 @@ macro_rules! define_style_names {
         pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
             $(($name, $prov, $target),)*
         ];
-
-        /// The target of a style attribute, if `name` is one.
-        pub fn lookup(name: &str) -> Option<AttrTarget> {
-            match name {
-                $($name => Some($target),)*
-                _ => None,
-            }
-        }
     };
+}
+
+const fn before(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < a.len() && i < b.len() && a[i] == b[i] {
+        i += 1;
+    }
+    i < b.len() && (i == a.len() || a[i] < b[i])
+}
+
+/// The rows of [`STYLE_NAMES`] in the order of their names. A `match` on the names compares them
+/// one after another, and every attribute of a page asks.
+static BY_NAME: [u16; STYLE_NAMES.len()] = {
+    let mut rows = [0; STYLE_NAMES.len()];
+    let mut row = 0;
+    while row < rows.len() {
+        let mut at = row;
+        while at > 0
+            && before(
+                STYLE_NAMES[row].0.as_bytes(),
+                STYLE_NAMES[rows[at - 1] as usize].0.as_bytes(),
+            )
+        {
+            rows[at] = rows[at - 1];
+            at -= 1;
+        }
+        rows[at] = row as u16;
+        row += 1;
+    }
+    rows
+};
+
+/// The target of a style attribute, if `name` is one.
+pub fn lookup(name: &str) -> Option<AttrTarget> {
+    let row = |&row: &u16| &STYLE_NAMES[row as usize];
+    let at = BY_NAME.binary_search_by(|at| row(at).0.cmp(name)).ok()?;
+    Some(row(&BY_NAME[at]).2.clone())
 }
 
 #[rustfmt::skip]
@@ -80,8 +109,10 @@ define_style_names! {
     ("r", "css SVG 2", AttrTarget::Styles(&[StyleId::R])),
     // style rows, by their CSS property names
     ("white-space", "css CSS Text 3", AttrTarget::Styles(&[StyleId::WhiteSpace])),
+    ("writing-mode", "css CSS Writing Modes 4", AttrTarget::Styles(&[StyleId::WritingMode])),
     ("text-wrap-style", "css CSS Text 4", AttrTarget::Styles(&[StyleId::TextWrapStyle])),
     ("text-wrap", "css CSS Text 4", AttrTarget::Styles(&[StyleId::TextWrapStyle])),
+    ("text-fit", "css CSS Text 5", AttrTarget::Styles(&[StyleId::Fit])),
     // @ref LLP 1104 D3 — `::placeholder`'s `color`, the part block's
     // declaration (contract_syntax::PLACEHOLDER_COLOR); never written as one name.
     ("::placeholder color", "css CSS Pseudo-Elements 4", AttrTarget::Styles(&[StyleId::PlaceholderColor])),
@@ -103,6 +134,7 @@ define_style_names! {
     ("text-overflow", "css CSS Overflow 3", AttrTarget::Styles(&[StyleId::TextOverflow])),
     // @ref LLP 1053 §0 G4 — `normal` and `tabular-nums`; others refused by name.
     ("font-variant-numeric", "css CSS Fonts 4", AttrTarget::Styles(&[StyleId::FontVariantNumeric])),
+    ("font-variant-caps", "css CSS Fonts 4", AttrTarget::Styles(&[StyleId::FontVariantCaps])),
     ("font-variant-ligatures", "css CSS Fonts 4", AttrTarget::Styles(&[StyleId::FontVariantLigatures])),
     ("font-feature-settings", "css CSS Fonts 4", AttrTarget::Styles(&[StyleId::FontFeatureSettings])),
     ("column-width", "css CSS Multi-column Layout 1", AttrTarget::Styles(&[StyleId::ColumnWidth])),
@@ -184,14 +216,18 @@ define_style_names! {
     ("row-gap", "css CSS Box Alignment 3", AttrTarget::Styles(&[StyleId::RowGap])),
     ("column-gap", "css CSS Box Alignment 3", AttrTarget::Styles(&[StyleId::ColumnGap])),
     ("padding", "css CSS Box 4", AttrTarget::Styles(&[ StyleId::PaddingTop, StyleId::PaddingRight, StyleId::PaddingBottom, StyleId::PaddingLeft, ])),
-    ("padding-inline", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingLeft, StyleId::PaddingRight])),
+    ("padding-inline", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingInlineStart, StyleId::PaddingInlineEnd])),
+    ("padding-inline-start", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingInlineStart])),
+    ("padding-inline-end", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingInlineEnd])),
     ("padding-block", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::PaddingTop, StyleId::PaddingBottom])),
     ("padding-top", "css CSS Box 4", AttrTarget::Styles(&[StyleId::PaddingTop])),
     ("padding-right", "css CSS Box 4", AttrTarget::Styles(&[StyleId::PaddingRight])),
     ("padding-bottom", "css CSS Box 4", AttrTarget::Styles(&[StyleId::PaddingBottom])),
     ("padding-left", "css CSS Box 4", AttrTarget::Styles(&[StyleId::PaddingLeft])),
     ("margin", "css CSS Box 4", AttrTarget::Styles(&[ StyleId::MarginTop, StyleId::MarginRight, StyleId::MarginBottom, StyleId::MarginLeft, ])),
-    ("margin-inline", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginLeft, StyleId::MarginRight])),
+    ("margin-inline", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginInlineStart, StyleId::MarginInlineEnd])),
+    ("margin-inline-start", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginInlineStart])),
+    ("margin-inline-end", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginInlineEnd])),
     ("margin-block", "css CSS Logical 1", AttrTarget::Styles(&[StyleId::MarginTop, StyleId::MarginBottom])),
     ("margin-top", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginTop])),
     ("margin-right", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginRight])),
@@ -326,6 +362,8 @@ define_style_names! {
     ("backface-visibility", "css CSS Transforms 2", AttrTarget::Styles(&[StyleId::BackfaceVisibility])),
     // @ref LLP 1077 §5 — declared rows CSS has no name for.
     ("-exact-symbol-rendering", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolRendering])),
+    ("-exact-symbol-variant", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolVariant])),
+    ("-exact-allows-tightening", "exact LLP 1077", AttrTarget::Styles(&[StyleId::AllowsTightening])),
     ("-exact-tint-adjustment", "exact LLP 1077", AttrTarget::Styles(&[StyleId::TintAdjustment])),
     // @ref LLP 1121 D5 — a subtree's app modes, pinned.
     ("-exact-mode", "exact LLP 1121", AttrTarget::Styles(&[StyleId::Mode])),
@@ -341,8 +379,6 @@ define_style_names! {
     // @ref LLP 1053.000 — the tint of a box's glass material (`UIGlassEffect.tintColor`).
     ("-exact-glass-tint", "exact LLP 1053.000", AttrTarget::Styles(&[StyleId::GlassTint])),
     ("-exact-smart-invert", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SmartInvert])),
-    // @ref LLP 1116.001 D1.4 — a text shrinks to fit its line, down to half.
-    ("-exact-fit", "exact LLP 1116.001 D1.4", AttrTarget::Styles(&[StyleId::Fit])),
     ("dynamic-range-limit", "css CSS Color HDR 1", AttrTarget::Styles(&[StyleId::DynamicRangeLimit])),
     // @ref LLP 1034 §8 — a subtree's colour scheme.
     ("color-scheme", "css CSS Color Adjustment 1", AttrTarget::Styles(&[StyleId::ColorScheme])),
@@ -419,6 +455,7 @@ pub const RENAMED_TOKENS: &[(&str, &str)] = &[
     ("drag-timeline", "-exact-drag-timeline"),
     ("symbol-rendering", "-exact-symbol-rendering"),
     ("symbol-palette", "-exact-symbol-palette"),
+    ("symbol-variant", "-exact-symbol-variant"),
     ("symbol-value", "-exact-symbol-value"),
     ("symbol-effect", "-exact-symbol-effect"),
     ("press-haptic", "-exact-press-haptic"),

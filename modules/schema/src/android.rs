@@ -1,8 +1,52 @@
 //! Assemble Android permissions, features and package visibility before the application.
-//! Private activities, metadata and trusted package fragments go inside it (LLP 1172.008 E10).
+//! Approved components, metadata and trusted package fragments go inside it (LLP 1172.008 E10).
 
 use crate::BundleContribution;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A validated library component. Filters contain only the canonical XML of
+/// admitted actions, categories and URI data.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Component {
+    pub element: String,
+    pub name: String,
+    pub attributes: BTreeMap<String, String>,
+    pub metadata: BTreeMap<String, String>,
+    /// `<property>` elements, whose values are free text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, String>,
+    pub filters: Vec<String>,
+}
+
+impl Component {
+    pub fn xml(&self) -> String {
+        let mut xml = format!(r#"<{} android:name="{}""#, self.element, self.name);
+        for (key, value) in &self.attributes {
+            xml.push_str(&format!(r#" android:{key}="{value}""#));
+        }
+        xml.push('>');
+        for (key, value) in &self.metadata {
+            xml.push_str(&format!(
+                r#"<meta-data android:name="{key}" android:value="{value}"/>"#
+            ));
+        }
+        for (key, value) in &self.properties {
+            let value = value
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;");
+            xml.push_str(&format!(
+                r#"<property android:name="{key}" android:value="{value}"/>"#
+            ));
+        }
+        for filter in &self.filters {
+            xml.push_str(filter);
+        }
+        xml + &format!("</{}>", self.element)
+    }
+}
 
 /// `base` with the permissions and manifest fragments `contributions` declare. A
 /// permission `base` already requests is skipped, and so is a fragment whose path and text
@@ -21,6 +65,7 @@ pub fn assemble_android_manifest<'a>(
     let mut permissions = BTreeSet::new();
     let mut merged = BTreeSet::new();
     let mut components = String::new();
+    let mut application = String::from("<application");
     let mut features = String::new();
     let mut queries = String::new();
     for contribution in contributions {
@@ -48,25 +93,20 @@ pub fn assemble_android_manifest<'a>(
                     r#"<meta-data android:name="{name}" android:value="{value}"/>"#
                 ));
             }
-            BundleContribution::AndroidActivity {
-                name,
-                config_changes,
-                launch_mode,
-                theme,
-            } => {
-                components.push_str(&format!(
-                    r#"<activity android:name="{name}" android:exported="false""#
+            BundleContribution::AndroidApplication { attribute, value } => {
+                application.push_str(&format!(r#" android:{attribute}="{value}""#));
+            }
+            BundleContribution::AndroidComponent(component)
+                if component.element == "permission" =>
+            {
+                features.push_str(&component.xml());
+                features.push_str(&format!(
+                    r#"<uses-permission android:name="{}"/>"#,
+                    component.name
                 ));
-                for (key, value) in [
-                    ("configChanges", config_changes),
-                    ("launchMode", launch_mode),
-                    ("theme", theme),
-                ] {
-                    if let Some(value) = value {
-                        components.push_str(&format!(r#" android:{key}="{value}""#));
-                    }
-                }
-                components.push_str("/>");
+            }
+            BundleContribution::AndroidComponent(component) => {
+                components.push_str(&component.xml());
             }
             BundleContribution::AndroidManifestFragment { path, xml }
                 if merged.insert((path.as_str(), xml.as_str())) =>
@@ -92,7 +132,8 @@ pub fn assemble_android_manifest<'a>(
     if !queries.is_empty() {
         out.push_str(&format!("<queries>{queries}</queries>"));
     }
-    out.push_str(&base[open..close]);
+    out.push_str(&application);
+    out.push_str(&base[open + "<application".len()..close]);
     out.push_str(&components);
     out.push_str(&base[close..]);
     Ok(out)

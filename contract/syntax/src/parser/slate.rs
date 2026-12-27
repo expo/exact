@@ -48,7 +48,7 @@ impl Parser<'_> {
             message: message.into(),
             span,
         };
-        let expected = "use a bool, finite number or string literal of the field's type";
+        let expected = "use a literal of the field's type: a bool, finite number or string, `none` for an optional field or `[]` for a list";
         let negative = self.eat_punct("-");
         let token = self.next();
         let (name, literal) = match token.kind {
@@ -66,18 +66,13 @@ impl Parser<'_> {
                 ("bool", FieldLiteral::Bool(t == "true"))
             }
             TokenKind::Str(s) => ("string", FieldLiteral::String(s)),
-            TokenKind::Ident(t) if t == "none" && optional => {
-                return Err(refuse(
-                    "`none` defaults are reserved for a later release. Omit the default.",
-                ));
-            }
+            TokenKind::Ident(t) if t == "none" && optional => ("none", FieldLiteral::None),
             TokenKind::Punct("[")
                 if self.at_punct("]")
                     && matches!(scalar, TypeExpr::List(..) | TypeExpr::BoundedList(..)) =>
             {
-                return Err(refuse(
-                    "`[]` defaults are reserved for a later release. Omit the default.",
-                ));
+                self.next();
+                ("list", FieldLiteral::EmptyList)
             }
             _ => return Err(refuse(expected)),
         };
@@ -87,9 +82,14 @@ impl Parser<'_> {
         ) {
             return Err(refuse(expected));
         }
-        match scalar {
-            TypeExpr::Named(t, _) if t == name => {}
-            TypeExpr::Named(t, _) => {
+        match (name, scalar) {
+            ("none", _) if optional => {}
+            ("list", TypeExpr::List(..) | TypeExpr::BoundedList(..)) => {}
+            (_, TypeExpr::Named(t, _)) if t == name => {}
+            // The type pass knows which names are enums, and their members.
+            ("string", TypeExpr::Enum(..)) => {}
+            ("string", TypeExpr::Named(t, _)) if t != "number" && t != "bool" => {}
+            (_, TypeExpr::Named(t, _)) => {
                 return Err(refuse(&format!(
                     "expected a `{t}` default, found a `{name}` literal"
                 )))
@@ -101,6 +101,15 @@ impl Parser<'_> {
             optional,
             span,
         })
+    }
+
+    /// The bound in the comment `// 1 to 120 bytes.` at the end of a field's line.
+    fn byte_bound(&mut self, field: Span) -> Option<u32> {
+        let line = self.authored_line(field)?;
+        let (_, comment) = line.rsplit_once("//")?;
+        let (least, most) = comment.trim().strip_suffix(" bytes.")?.split_once(" to ")?;
+        least.parse::<u32>().ok()?;
+        most.parse().ok()
     }
 
     /// Parse Slate `type Name = { field: T [where ...], ... }` into `ShapeDecl` (`LLP 1248` D1).
@@ -156,6 +165,10 @@ impl Parser<'_> {
                     .vnext_mut()
                     .field_defaults
                     .insert((shape_name.clone(), fname.clone()), def);
+            }
+            if let Some(most) = self.byte_bound(fspan) {
+                let of = (shape_name.clone(), fname.clone());
+                self.names.vnext_mut().byte_bounds.insert(of, most);
             }
             fields.push(Field {
                 name: fname,
@@ -350,7 +363,7 @@ impl Parser<'_> {
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
-                "braced `when env.reducedMotion { ... }` was retired in Contract Slate v1 (LLP 1248): write `when env.reducedMotion:` with indented rows",
+                "braced `when env.reducedMotion { ... }` was retired in Contract Slate v1: write `when env.reducedMotion:` with indented rows",
             );
         }
         self.eat_block_colon_newline()?;

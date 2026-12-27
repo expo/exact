@@ -12,8 +12,28 @@ pub(crate) enum Mail {
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
+    /// What this connection of a declared stream reports.
+    #[cfg(feature = "event-streams")]
+    Streamed(u64, crate::event_streams::Heard),
+    /// The stream that this call opened has values.
+    #[cfg(any(test, feature = "services"))]
+    Sent(u64, Arc<crate::providers::Line>),
     /// What was typed for this field, or nothing if the keyboard was put away.
     Typed(u32, Option<String>),
+}
+
+impl Mail {
+    fn streamed(&self) -> bool {
+        #[cfg(feature = "event-streams")]
+        if let Self::Streamed(..) = self {
+            return true;
+        }
+        #[cfg(any(test, feature = "services"))]
+        if let Self::Sent(..) = self {
+            return true;
+        }
+        false
+    }
 }
 
 /// The mail of one session, and how to wake the loop that delivers it.
@@ -29,15 +49,20 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Mailbox {
-    pub(crate) fn take(&self) -> Vec<Mail> {
-        std::mem::take(&mut held(&self.mail))
+    /// What arrived, in order. Without `streams` it stops before the first value of a stream:
+    /// a stream's end must stay behind its values, and all that waits has its own wake to come.
+    pub(crate) fn take(&self, streams: bool) -> Vec<Mail> {
+        let mut mail = held(&self.mail);
+        let end = mail.iter().position(|mail| !streams && mail.streamed());
+        let end = end.unwrap_or(mail.len());
+        mail.drain(..end).collect()
     }
 
     pub(crate) fn wake_with(&self, wake: Box<dyn Fn() + Send>) {
         *held(&self.wake) = Some(wake);
     }
 
-    fn put(&self, mail: Mail) {
+    pub(crate) fn put(&self, mail: Mail) {
         held(&self.mail).push(mail);
         if let Some(wake) = held(&self.wake).as_ref() {
             wake();
@@ -49,6 +74,8 @@ impl Mailbox {
 /// session has moved to another route by the time the response arrives.
 pub struct HttpAnswer {
     capability: Option<Capability>,
+    /// The milliseconds the request's source allows it, if it declares a `timeout`.
+    pub limit: Option<u32>,
     mailbox: std::sync::Weak<Mailbox>,
 }
 
@@ -64,9 +91,10 @@ impl HttpAnswer {
         }
     }
 
-    pub(crate) fn to(capability: Capability, mailbox: &Arc<Mailbox>) -> Self {
+    pub(crate) fn to(capability: Capability, limit: Option<u32>, mailbox: &Arc<Mailbox>) -> Self {
         Self {
             capability: Some(capability),
+            limit,
             mailbox: Arc::downgrade(mailbox),
         }
     }
@@ -101,8 +129,11 @@ impl Drop for HttpAnswer {
 /// thread. One dropped without an answer fails its call, so that no call waits for ever.
 pub struct Answer {
     call: u64,
-    #[cfg(any(test, feature = "providers"))]
+    #[cfg(any(test, feature = "services"))]
     pub(crate) activated: bool,
+    /// The resource or mutation that the engine issued the call for.
+    #[cfg(feature = "script-worker")]
+    pub(crate) target: Option<(String, exact_engine_api::Kind)>,
     mailbox: Arc<Mailbox>,
     given: bool,
 }
@@ -113,7 +144,12 @@ impl Answer {
         self.call
     }
 
-    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+    #[cfg(any(test, feature = "services"))]
+    pub(crate) fn mailbox(&self) -> Arc<Mailbox> {
+        self.mailbox.clone()
+    }
+
+    #[cfg(any(test, feature = "services"))]
     pub(crate) fn discard(mut self) {
         self.given = true;
     }
@@ -121,8 +157,10 @@ impl Answer {
     pub(crate) fn to(call: u64, mailbox: Arc<Mailbox>) -> Self {
         Self {
             call,
-            #[cfg(any(test, feature = "providers"))]
+            #[cfg(any(test, feature = "services"))]
             activated: false,
+            #[cfg(feature = "script-worker")]
+            target: None,
             mailbox,
             given: false,
         }
@@ -139,7 +177,12 @@ impl Answer {
     }
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
-        self.complete(value.map_err(|message| CallFailure::new(kind, message)));
+        self.complete(value.map_err(|message| {
+            // The word that the other hosts give for it (LLP 1172.008.003 D4).
+            let denied = message.starts_with("PermissionDenied: ");
+            let code = denied.then(|| "PermissionDenied".to_owned());
+            CallFailure::with_source_code(kind, message, code)
+        }));
     }
 
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {

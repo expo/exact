@@ -31,6 +31,43 @@ async function publications(source, manifest, run, files = {}) {
   } finally { await browser?.close(); server?.stop(true); rmSync(app,{recursive:true,force:true}); }
 }
 
+test('a derive refuses a comparison when a saved zero makes its slot infinite on reload', async () => {
+  const source = `type Device = { width: number }
+component App:
+  resource device = exactViewport() as shape Device
+  state denom = 1 persist
+  state rate = 10 / denom
+  state compared = false
+  state high = false
+  derive reading = rate
+  action decrement:
+    denom = denom - 1
+  action compare:
+    compared = true
+    high = reading > 100
+  view:
+    column:
+      text \`\${device.width} / \${denom}\`
+      text (compared ? (high ? "High" : "Low") : "Unchecked") testId="result"
+      button "Decrement" press=decrement
+      button "Compare" press=compare
+`;
+  await publications(source, {}, async (page, url) => {
+    const compare = page.getByRole('button', {name:'Compare'});
+    const result = page.getByTestId('result');
+    const zero = page.getByText(`${page.viewportSize().width} / 0`, {exact:true});
+    await page.goto(url);
+    await compare.click();
+    expect(await result.textContent()).toBe('Low');
+    await page.getByRole('button', {name:'Decrement'}).click();
+    await zero.waitFor();
+    await page.reload();
+    await zero.waitFor();
+    await compare.click();
+    expect(await result.textContent()).toBe('Unchecked');
+  });
+}, 30000);
+
 test('a routed TypeScript read follows a viewport declared after it', async () => {
   const appTs = 'export async function label(width: number, url: string) { return url + " at " + width }';
   await publications(fixture('routed-source'), {}, async (page, url) => {
@@ -43,6 +80,51 @@ test('a routed TypeScript read follows a viewport declared after it', async () =
     await link('/ at 720').click();
     await link('/detail at 720').waitFor();
   }, {'app.ts': appTs});
+}, 30000);
+
+test('a resize keeps the final scroll before removing a pane and a virtualized list', async () => {
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state offset = 0
+  state first = ""
+  state reports = 0
+  action moved(x: number, y: number):
+    offset = y
+    reports = reports + 1
+  action listed(x: number, y: number, e: ScrollEvent):
+    first = \`\${e.firstVisibleKey ?? "-"} at \${e.firstVisibleOffset}\`
+    reports = reports + 1
+  view:
+    column:
+      if viewport.width >= 640:
+        scroll id="pane" height=100 scrollTop=offset scroll=moved:
+          box height=500 flex-shrink=0
+        list id="items" virtualized=true listStyle="none" height=100 scroll=listed:
+          for i in range(32) key=i:
+            row height=20:
+              text i.toString()
+      else:
+        text \`\${first} (\${reports})\` id="narrow"
+`, {}, async (page, url) => {
+    const wide = {width:800, height:600};
+    await page.setViewportSize(wide);
+    await page.goto(url);
+    await page.locator('#items [aria-posinset="1"]').waitFor();
+    const resize = async (target, y) => {
+      await page.locator(target).evaluate((node, y) => {
+        addEventListener('resize', () => node.scrollTop = y, {once:true});
+      }, y);
+      await page.setViewportSize({width:480, height:600});
+      const report = await page.locator('#narrow').textContent();
+      await page.setViewportSize(wide);
+      return report;
+    };
+    // A move under 35% of the list height waits for the next band update.
+    expect(await resize('#items', 25)).toBe('1 at 5 (1)');
+    expect(await resize('#pane', 75)).toBe('1 at 5 (2)');
+    expect(await page.locator('#pane').evaluate(node => node.scrollTop)).toBe(75);
+  });
 }, 30000);
 
 test('world and platform observations stay mounted alongside a declared fetch', async () => {
@@ -428,3 +510,197 @@ test('the page follows a development paint edit without adding an adoption row',
     }
   });
 }, 30000);
+
+test('a page keeps its colors in both schemes and builds', async () => {
+  const design = `forma t
+
+axes
+  density = compact | roomy
+
+theme
+  ink = #ff0000
+    when density=roomy: light-dark(#ff0000, #0000ff)
+`;
+  const colors = page => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-testid]')]
+    .map(node => [node.dataset.testid, getComputedStyle(node).color])));
+  await publications(`component App
+  action flip
+    setMode("density", "roomy")
+  view
+    column color="ink" testId="ink"
+      button "Flip" press=flip
+`, {}, async (page, url) => {
+    for (const [colorScheme, last] of [['light', 'rgb(255, 0, 0)'], ['dark', 'rgb(0, 0, 255)']]) {
+      await page.emulateMedia({colorScheme});
+      await page.goto(url);
+      expect(await colors(page)).toEqual({ink:'rgb(255, 0, 0)'});
+      await page.getByRole('button').click();
+      expect(await colors(page)).toEqual({ink:last});
+    }
+  }, {'app.forma': design});
+  await publications(`component App
+  view
+    column background-color="-exact-platform-color(ios systemBackgroundColor, light-dark(#ffffff, #102a43))" testId="root"
+      column color="#123456" testId="around"
+        link "Go" href="https://example.org" role="button" testId="link"
+        link href="https://example.org" testId="row"
+          row
+            text "Row"
+`, {}, async (page, url) => {
+    for (const [colorScheme, ground] of [['light', 'rgb(255, 255, 255)'], ['dark', 'rgb(16, 42, 67)']]) {
+      await page.emulateMedia({colorScheme});
+      await page.goto(url);
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light dark');
+      expect(await backgrounds(page)).toEqual([ground, ground]);
+      const {around, link, row} = await colors(page);
+      expect([link, row]).toEqual([around, around]);
+    }
+  });
+}, 30000);
+
+/** The WCAG contrast of each named element's text with the nearest ground painted behind it. */
+const contrasts = page => page.evaluate(() => {
+  const context = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+  const bytes = color => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  };
+  const luminance = color => bytes(color).slice(0, 3)
+    .map(byte => byte / 255 <= .04045 ? byte / 255 / 12.92 : ((byte / 255 + .055) / 1.055) ** 2.4)
+    .reduce((sum, light, i) => sum + light * [.2126, .7152, .0722][i], 0);
+  const probe = document.documentElement.appendChild(document.createElement('i'));
+  probe.style.color = 'Canvas';
+  const canvas = getComputedStyle(probe).color;
+  probe.remove();
+  return Object.fromEntries([...document.querySelectorAll('[data-testid]')].map(node => {
+    let ground = canvas;
+    for (let at = node; at; at = at.parentElement) {
+      const {backgroundColor} = getComputedStyle(at);
+      if (bytes(backgroundColor)[3]) { ground = backgroundColor; break; }
+    }
+    const [dark, light] = [getComputedStyle(node).color, ground].map(luminance).sort((a, b) => a - b);
+    return [node.dataset.testid, (light + .05) / (dark + .05)];
+  }));
+});
+
+test('a page of system colors or a material follows the system and stays readable', async () => {
+  const ground = page => page.getByTestId('ground').evaluate(node => getComputedStyle(node).backgroundColor);
+  await Promise.all([
+    [`column background-color="Canvas" color="CanvasText" testId="ground"
+      text "Fill" background-color="AccentColor" color="AccentColorText" testId="fill"
+      text "Accent" color="AccentColor" testId="accent"
+      text "Link" color="-exact-link" testId="link"
+      text "Symbol" color="-exact-symbol" testId="symbol"`, 'light dark'],
+    [`column backgroundMaterial="glass" testId="ground"
+      text "Glass" testId="text"`, 'light dark'],
+    [`column background-color="#ffffff" color="CanvasText" testId="ground"
+      text "Fixed" testId="text"`, 'normal'],
+  ].map(([view, scheme]) => publications(`component App
+  view
+    ${view}
+`, {}, async (page, url) => {
+    await page.goto(url);
+    const grounds = [];
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({colorScheme});
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(scheme);
+      for (const [name, ratio] of Object.entries(await contrasts(page)))
+        expect(ratio, `${name} in ${colorScheme}`).toBeGreaterThanOrEqual(4.5);
+      grounds.push(await ground(page));
+    }
+    expect(new Set(grounds).size).toBe(scheme === 'normal' ? 1 : 2);
+  })));
+}, 30000);
+
+test('a fragment with a fixed scheme is readable inside a page of the other scheme', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-fragment-scheme-'));
+  let browser;
+  try {
+    writeFileSync(resolve(app, 'app.contract'), `component App
+  view
+    column background-color="light-dark(#ffffff, #102a43)" testId="root"
+      text "Page" testId="text"
+`);
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    for (const [own, around] of [['dark', 'light'], ['light', 'dark']]) {
+      writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Fragment', app:{id:'dev.exact.fragment', name:'Fragment'}, userInterfaceStyle:own}));
+      const site = resolve(app, own);
+      const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--fragment', 'mount'], {cwd:root});
+      expect(p.exitCode, p.stdout.toString()+p.stderr.toString()).toBe(0);
+      const text = '<p data-testid="around">Around</p>';
+      const host = `<!doctype html><html style="color-scheme:${around}">${text}`;
+      await page.setContent(host);
+      const before = await page.getByTestId('around').evaluate(node => getComputedStyle(node).color);
+      await page.setContent(`${host}<div id="mount">${readFileSync(resolve(site, 'index.html'), 'utf8')}</div>`);
+      expect(await page.getByTestId('around').evaluate(node => getComputedStyle(node).color)).toBe(before);
+      for (const [name, ratio] of Object.entries(await contrasts(page)))
+        expect(ratio, `${name}, ${own} in ${around}`).toBeGreaterThanOrEqual(4.5);
+    }
+  } finally { await browser?.close(); rmSync(app,{recursive:true,force:true}); }
+}, 30000);
+
+test('an embed with a fixed scheme keeps it inside a page of the other scheme', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-embed-scheme-'));
+  let server, browser;
+  try {
+    writeFileSync(resolve(app, 'app.contract'), `component App
+  view
+    column background-color="light-dark(#ffffff, #102a43)" testId="root"
+      text "Page"
+`);
+    writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Embed', app:{id:'dev.exact.embed', name:'Embed'}, userInterfaceStyle:'dark'}));
+    const site = resolve(app, 'site');
+    const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed'], {cwd:root});
+    expect(p.exitCode, p.stdout.toString()+p.stderr.toString()).toBe(0);
+    server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path !== '/') return new Response(Bun.file(resolve(site, path.slice(1))));
+      return new Response('<!doctype html><html style="color-scheme:light"><link rel="icon" href="data:,"><div></div>', {headers:{'content-type':'text/html'}});
+    }});
+    browser = await suiteBrowser();
+    const page = await browser.newPage({colorScheme:'light'});
+    for (const shadow of [true, false]) {
+      await page.goto(server.url.href);
+      await page.evaluate(async shadow => {
+        const {mount} = await import('/index.js');
+        mount(document.querySelector('div'), {shadow});
+      }, shadow);
+      const reading = await page.getByTestId('root').evaluate(node => {
+        const {colorScheme, color, backgroundColor} = getComputedStyle(node);
+        return [colorScheme, color, backgroundColor];
+      });
+      expect(reading, `shadow ${shadow}`).toEqual(['dark', 'rgb(255, 255, 255)', 'rgb(16, 42, 67)']);
+    }
+  } finally { await browser?.close(); server?.stop(true); rmSync(app,{recursive:true,force:true}); }
+}, 30000);
+
+test('a drag region of an installed app leaves its controls out', async () => {
+  const source = `component App:
+  state held = false
+  action hold:
+    held = !held
+  view:
+    main:
+      row testId="library"
+      column app-region=(held ? "no-drag" : "drag") testId="player":
+        text "Episode one" testId="title"
+        button "Hold" press=hold testId="hold"
+        input type="range" min=0 max=9 value=3 aria-label="Volume" testId="volume"
+        row app-region="no-drag" testId="wave":
+          row app-region="drag" tabindex=0 testId="handle"
+`;
+  await publications(source, {display_override:['window-controls-overlay']}, async (page, url) => {
+    await page.goto(url);
+    const regions = async () => Object.fromEntries(await Promise.all(
+      ['library', 'player', 'title', 'hold', 'volume', 'wave', 'handle'].map(async id =>
+        [id, await page.getByTestId(id).evaluate(node => getComputedStyle(node).getPropertyValue('app-region'))])));
+    const controls = {library:'none', hold:'no-drag', volume:'no-drag', wave:'no-drag', handle:'drag'};
+    expect(await regions()).toEqual({...controls, player:'drag', title:'drag'});
+    await page.getByTestId('hold').click();
+    await page.locator('[data-testid=player][data-exact-app-region=no-drag]').waitFor();
+    expect(await regions()).toEqual({...controls, player:'no-drag', title:'no-drag'});
+  });
+});

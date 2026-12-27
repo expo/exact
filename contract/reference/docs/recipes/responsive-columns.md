@@ -54,7 +54,7 @@ test "adding two tasks gives each one its own row":
 - `flex="1 1 280px"`: as many 280-point columns as fit share the width; a phone
   shows one per line. Else read `exactViewport`'s `width`.
 - A list beside its detail when wide: the [list and detail starter](../patterns/list-detail/app.contract) (`contract vocab list-detail`).
-  iOS and Linux refuse it as written.
+  iOS, macOS and Android accept it. The web, Linux and Windows refuse it as written.
 - Sideways on a phone: a `scroll overflow-x="scroll"` of fixed-width columns, never
   squeezed ones.
 - `flex="1 1 12rem"`: a `rem` basis grows with the text size, so at the largest the
@@ -67,11 +67,16 @@ For paging on iOS, Android and Linux, group cards into rows and put `reachend=` 
 [long list recipe](long-lists.md). A plain scroller has no collection edges.
 Use `scroll=` on it to read offsets.
 
-The web and macOS deliver `intersect`. The other hosts refuse it. Put one marker after the columns, inside
-their scroller. The bottom margin below starts the next page when the marker
+The web, macOS and standalone iOS apps deliver `intersect`. To load an icon
+on entry, put `intersect=seen(i)` on the keyed row and check
+`e.isIntersecting` in `action seen(i: number, e: IntersectionObserverEntry)`.
+Rows mounted just outside the scroller get an initial false reading.
+
+For paging, put one marker after the columns inside their scroller.
+The bottom margin below starts the next page when the marker
 comes within 800 pixels of the visible area.
 
-**Targets** Web, macOS
+**Targets** Web, macOS, iOS
 
 ```contract
 component Feed:
@@ -93,7 +98,7 @@ component Feed:
             height=1 testId="load-more"
 ```
 
-Both hosts report the marker's initial visibility and each entry and exit.
+Each host reports the marker's initial visibility and each entry and exit.
 Ignore exits. Remount the keyed marker after appending to fill a short page.
 Remove it at the end. A server feed also skips while a request is pending
 and rekeys only after appending its answer.

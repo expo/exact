@@ -1,6 +1,6 @@
 //! Chunk-shared single-range incremental patch for plain horizontal block containers
 //! in cold-inline mode, with the 4-condition margin-strut early stop.
-use super::{in_flow_space, simple_child_ok, solve_simple_child};
+use super::{in_flow_space, simple_child, solve_simple_child};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -29,7 +29,9 @@ pub(super) fn try_patch_prev_block(
     let separate = tree.parent(node).is_none() || sp.new_formatting_context || crate::separate(s);
     // A patch can skip the entire prefix, but baseline collection reads
     // it. A leading legend belongs to the border, outside that scan.
-    if !crate::resume::container(&metrics, s, sp, separate)
+    // A float in it can stand beside a changed child further down.
+    if info.deps.clearance != 0
+        || !crate::resume::container(&metrics, s, sp, separate)
         || !crate::resume::child_style_ok(tree.style(*kids.first()?))
     {
         return None;
@@ -37,7 +39,7 @@ pub(super) fn try_patch_prev_block(
     let inner_w = metrics.inner(0)?;
     let target_w = metrics.used(0, Z);
     let norm = sp.normalize_for(info.deps, info.hints);
-    let (prev_space_id, laid_out) = ctx.arena.with(pf, |f| {
+    let prev_space_id = ctx.arena.with(pf, |f| {
         let ok = f.node == node
             && info.style_epoch <= f.key.1
             && f.children.len() == kids.len()
@@ -48,25 +50,17 @@ pub(super) fn try_patch_prev_block(
             && f.provisional == ctx.provisional
             && f.out_of_flow.is_empty()
             && f.overflow == border_box(f.size);
-        ok.then_some(f.key)
+        ok.then_some(f.key.0)
     })?;
     if ctx.arena.space(prev_space_id) != norm {
         return None;
     }
     let mut first_dirty: Option<usize> = None;
     let mut last_dirty = 0usize;
-    for (i, &ch) in kids.iter().enumerate() {
-        let (placed, _) = ctx.arena.prev_child_at(pf, i, ch)?;
-        if !cold.stands(ctx, ch, placed, laid_out) {
-            if first_dirty.is_none() {
-                first_dirty = Some(i);
-            }
-            last_dirty = i;
-            if last_dirty - first_dirty.unwrap() >= 16 {
-                return None;
-            }
-        }
-    }
+    cold.each_changed_child(ctx, pf, kids, |i| {
+        last_dirty = i;
+        (i - *first_dirty.get_or_insert(i) < 16).then_some(())
+    })?;
     let first = first_dirty?;
     let needed = ((kids.len() - first).min(32) as u32)
         .saturating_mul(3)
@@ -103,12 +97,10 @@ pub(super) fn try_patch_prev_block(
         let (child_id, child_run, child) = if let Ok((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {
-            if !simple_child_ok(tree, ch, &cinfo, depth, cold) {
-                return None;
-            }
+            let source = simple_child(tree, ch, &cinfo, cold)?;
             let child_prev = list.get(i).map(|old| old.fragment);
             solve_simple_child(
-                (ch, &cinfo),
+                (ch, &cinfo, source),
                 &child_space,
                 child_prev,
                 ctx,
@@ -118,10 +110,7 @@ pub(super) fn try_patch_prev_block(
             )?
         };
         let x = metrics.start.x + m.left;
-        let placed_ok = ctx.arena.with(child_id, |f| {
-            crate::resume::child_placed_ok(f, cs, m, x, inner_w, metrics.start.x)
-        });
-        if child.self_collapsing || !placed_ok {
+        if !crate::resume::child_fits(&child, m, x, inner_w, metrics.start.x) {
             ctx.arena.release(child_id);
             return None;
         }

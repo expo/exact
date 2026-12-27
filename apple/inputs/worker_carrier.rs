@@ -85,7 +85,7 @@ impl WorkerSession {
 pub unsafe extern "C" fn exact_worker_carrier_poll(
     raw: *mut c_void,
     context: *mut c_void,
-    start: extern "C" fn(*mut c_void, *mut c_void),
+    start: extern "C" fn(*mut c_void, *mut c_void, u32),
     abort: extern "C" fn(*mut c_void, u64),
 ) {
     let s = &mut *raw.cast::<WorkerSession>();
@@ -98,7 +98,8 @@ pub unsafe extern "C" fn exact_worker_carrier_poll(
     }
     trim_deque(&mut s.cancelled_queue);
     while let Some(request) = s.work_queue.pop_front() {
-        start(context, Box::into_raw(Box::new(request)).cast());
+        let limit = request.capability.limit;
+        start(context, Box::into_raw(Box::new(request)).cast(), limit);
     }
     trim_deque(&mut s.work_queue);
 }
@@ -240,6 +241,19 @@ pub unsafe extern "C" fn exact_worker_live_clock(
 
 worker_ffi! {
     /// # Safety
+    /// `read` accepts `host` on any thread until `release` has run.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    unsafe fn exact_worker_read_ranges(
+        &session,
+        host: *mut c_void,
+        read: exact_apple_session::ReadRange,
+        release: unsafe extern "C" fn(*mut c_void),
+    ) {
+        let reader = exact_apple_session::ranges(host, read, release);
+        *session.ranges.lock().unwrap() = Some(Box::new(reader));
+    }
+
+    /// # Safety
     /// The caller exclusively owns this worker handle during the post.
     #[cfg(exact_wall_clock)]
     unsafe fn exact_worker_refresh_wall_clock(&mut session) -> bool {
@@ -250,6 +264,25 @@ worker_ffi! {
                 false
             }
         }
+    }
+
+    /// The worker publishes what changes, so main has nothing to take yet.
+    ///
+    /// # Safety
+    /// The caller exclusively owns this worker handle during the post.
+    #[cfg(any(exact_page, test))]
+    unsafe fn exact_worker_window_visibility(&mut session, focused: bool, hidden: bool) -> i32 {
+        match session.queue_signal(WorkerSignal::Page { focused, hidden }) {
+            Ok(_) => 0,
+            Err(error) => {
+                session.error = format!("window visibility refused ({error:?})");
+                -1
+            }
+        }
+    }
+
+    unsafe fn exact_worker_present_frames(&s, interval_ms: f64) -> bool {
+        s.queue_signal(WorkerSignal::Frames(interval_ms)).is_ok()
     }
 
     unsafe fn exact_worker_deadline(

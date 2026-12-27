@@ -1,4 +1,5 @@
-//! Keep a pointer preview local to the displayed range. Only release edits the form.
+//! A drag of a range. Its preview is local, and only the release edits the form. A program
+//! that reports the pointer also offers each new value on the way (LLP 1271.005 D12).
 use super::*;
 use crate::{frame::Rect, keys::Held, paint::slider_track};
 use crate::{host::SliderValue, paint::Control};
@@ -8,22 +9,37 @@ use exact_scene::Kind;
 #[derive(Clone, Copy)]
 pub(in crate::host) struct Slider {
     node: u32,
+    #[cfg(not(feature = "pointer-events"))]
     revision: u64,
+    #[cfg(feature = "pointer-events")]
+    offers: Offers,
     bounds: Rect,
     fraction: f32,
 }
 
+/// What the page has heard of a drag. It can change the page and the slider's place.
+#[cfg(feature = "pointer-events")]
+#[derive(Clone, Copy)]
+struct Offers {
+    generation: u32,
+    from: f64,
+    last: f64,
+}
+
 impl Slider {
-    fn at(self, x: f32) -> f32 {
+    fn at(self, x: f32, rtl: bool) -> f32 {
         let track = slider_track(self.bounds);
-        ((x - track.x as f32) / track.w.max(1) as f32).clamp(0., 1.)
+        let part = ((x - track.x as f32) / track.w.max(1) as f32).clamp(0., 1.);
+        if rtl {
+            1. - part
+        } else {
+            part
+        }
     }
 }
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// Read the applied form, including disabled controls. A drag preview stays local.
     pub fn slider_value(&self, node: u32) -> Option<SliderValue> {
@@ -87,14 +103,31 @@ where
         self.presented()?.controls.iter().find(|c| c.node == node)
     }
 
-    pub(super) fn begin_slider(&mut self, x: f32) {
+    pub(super) fn begin_slider(&mut self, x: f32, y: f32) {
         let Some(node) = self.pressed else { return };
-        let Some(bounds) = self.range_control(node).map(|c| c.rect) else {
+        let Some(bounds) = self
+            .range_control(node)
+            .filter(|c| c.covers(x.floor() as i32, y.floor() as i32))
+            .map(|c| c.rect)
+        else {
+            return;
+        };
+        #[cfg(feature = "pointer-events")]
+        let Some(offers) = self.slider_value(node).and_then(|shown| {
+            Some(Offers {
+                generation: self.snapshot.item(node)?.node.generation,
+                from: shown.value,
+                last: shown.value,
+            })
+        }) else {
             return;
         };
         self.slider = Some(Slider {
             node,
+            #[cfg(not(feature = "pointer-events"))]
             revision: self.snapshot.header.revision,
+            #[cfg(feature = "pointer-events")]
+            offers,
             bounds,
             fraction: 0.,
         });
@@ -103,22 +136,30 @@ where
 
     pub(in crate::host) fn slider_position(&self) -> Option<(u32, f32)> {
         let drag = self.slider?;
-        (Some(drag.node) == self.pressed
-            && self.snapshot.header.revision == drag.revision
-            && self
-                .range_control(drag.node)
-                .is_some_and(|c| c.rect == drag.bounds))
-        .then_some((drag.node, drag.fraction))
+        let shown = self.range_control(drag.node)?;
+        #[cfg(not(feature = "pointer-events"))]
+        let same = self.snapshot.header.revision == drag.revision && shown.rect == drag.bounds;
+        #[cfg(feature = "pointer-events")]
+        let same = self.live_generation(shown.node) == Some(drag.offers.generation)
+            && self.displayed(shown.node)
+            && !self.behind_dialog(shown.node);
+        (same && Some(drag.node) == self.pressed).then_some((drag.node, drag.fraction))
     }
 
     /// Preview the pointer in layout coordinates, including outside the captured track.
     pub fn drag_slider(&mut self, x: f32) {
-        if let Some(drag) = &mut self.slider {
-            drag.fraction = drag.at(x);
+        if let Some(mut drag) = self.slider {
+            #[cfg(feature = "pointer-events")]
+            if let Some(shown) = self.range_control(drag.node) {
+                drag.bounds = shown.rect;
+            }
+            drag.fraction = drag.at(x, self.reads_leftward(drag.node));
+            self.slider = Some(drag);
             self.stale = true;
         }
     }
 
+    #[cfg(not(feature = "pointer-events"))]
     pub(super) fn release_slider(&mut self, x: f32) -> Result<(), String> {
         self.drag_slider(x);
         let position = self.slider_position();
@@ -129,6 +170,46 @@ where
             }
         }
         Ok(())
+    }
+
+    /// Send `input` if the pointer is at another value than the page heard last.
+    #[cfg(feature = "pointer-events")]
+    pub(in crate::host) fn offer_slider(&mut self) -> Result<(), String> {
+        let Some((node, fraction)) = self.slider_position() else {
+            return Ok(());
+        };
+        let (Some(state), Some(drag)) = (self.engine.form_state(node), &mut self.slider) else {
+            return Ok(());
+        };
+        let FormState::Range { min, max, .. } = state else {
+            return Ok(());
+        };
+        let value = state.stop(min + f64::from(fraction) * (max - min));
+        if std::mem::replace(&mut drag.offers.last, value) == value {
+            return Ok(());
+        }
+        let commit = false;
+        (self.engine).edit_control(node, ControlEdit::Adjust { value, commit })?;
+        self.settle()
+    }
+
+    /// Whether an open dialog keeps the pointer from `node`, also before the dialog is painted.
+    #[cfg(feature = "pointer-events")]
+    fn behind_dialog(&self, node: u32) -> bool {
+        let top = self.companion.open_modals.last();
+        top.and_then(|id| self.find(id))
+            .is_some_and(|dialog| !self.inside(node, dialog))
+    }
+
+    /// Send `change` if the drag ends at another value than it began with.
+    #[cfg(feature = "pointer-events")]
+    pub(in crate::host) fn end_slider(&mut self) -> Result<(), String> {
+        let drag = self.slider.filter(|_| self.slider_position().is_some());
+        self.pointer_leave();
+        if let Some(Slider { node, offers, .. }) = drag.filter(|d| d.offers.last != d.offers.from) {
+            (self.engine).edit_control(node, ControlEdit::Commit(offers.last))?;
+        }
+        self.settle()
     }
 
     /// A focused range owns unmodified adjustments before window shortcuts.
@@ -142,6 +223,9 @@ where
             return Ok(false);
         }
         if key == "Escape" && self.slider.is_some() {
+            #[cfg(feature = "pointer-events")]
+            self.pointer_cancel()?;
+            #[cfg(not(feature = "pointer-events"))]
             self.pointer_leave();
             return Ok(true);
         }
@@ -162,8 +246,12 @@ where
             return Ok(false);
         };
         let target = match key {
-            "ArrowLeft" | "ArrowDown" => value - small,
-            "ArrowRight" | "ArrowUp" => value + small,
+            "ArrowDown" => value - small,
+            "ArrowUp" => value + small,
+            "ArrowLeft" | "ArrowRight" => {
+                let rises = (key == "ArrowLeft") == self.reads_leftward(node);
+                value + if rises { small } else { -small }
+            }
             "Home" => min,
             "End" => max,
             "PageDown" => value - large,

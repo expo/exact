@@ -101,3 +101,118 @@ fn a_column_retired_at_its_published_offsets_leaves_nothing_pending() {
     assert!(engine.take_revision().unwrap().is_none());
     assert!(!engine.session.as_ref().unwrap().core().has_revision());
 }
+
+/// A batch of caption edits must match a whole walk without scanning the batch per parent.
+#[cfg(all(exact_native, debug_assertions))]
+#[test]
+fn changed_rows_find_their_buttons_without_reading_every_changed_row() {
+    use crate::failure_tests::Op;
+    use crate::kept_tests::{booted, present_one};
+    // A caption changes alone, aligns its button, or changes beside its button's label.
+    let mut source = String::from(
+        r#"component App
+  state n = 0
+  action turn
+    n = 1 - n
+  view
+    column
+      button "Turn" press=turn testId="turn"
+      for i in range(512) key=i
+        button press=turn
+          text `${n}`
+        button press=turn
+          text "Align" text-align=(n == 0 ? "left" : "right")
+        button press=turn aria-label=`Row ${n}`
+          text `${n}`
+          image "symbol:close"
+"#,
+    );
+    // Each group changes three captions and two buttons. Tier 2 adds two runs
+    // and their two shared text ancestors, each projected once.
+    let (projected, limit) = if cfg!(exact_tier2_text) {
+        source.push_str(
+            r#"        text
+          text
+            text `${n}`
+            text `${n}`
+"#,
+        );
+        (9, 160)
+    } else {
+        (5, 96)
+    };
+    let plan = contract::compile(&source).unwrap();
+    let (mut host, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = crate::Seed::FullProjection;
+    for _ in 0..2 {
+        let before = host.engine.table_work().unwrap();
+        let [shown, walked] = [&mut host, &mut whole].map(|host| {
+            assert_eq!(host.apply(&Op::Press("turn")), "(Queued, Accepted)");
+            present_one(host)
+        });
+        assert!(shown == walked, "the revision differs from the whole walk");
+        let after = host.engine.table_work().unwrap();
+        assert_eq!(
+            after.sites_projected - before.sites_projected,
+            projected * 512
+        );
+        let compared = after.entries_compared - before.entries_compared;
+        assert!(compared <= limit * 512, "{compared} rows compared");
+    }
+}
+
+/// Rows that only move publish what a whole walk does, among rows that also scale, stack, change
+/// colour, come and go, and rows whose move ends where it began.
+#[cfg(exact_native)]
+#[test]
+fn moved_rows_match_a_whole_walk() {
+    use crate::failure_tests::Op;
+    use crate::kept_tests::{booted, present_next};
+    const ROWS: u64 = 24;
+    let plan = contract::compile(
+        r##"type Row = { id: number, x: number, y: number, look: number }
+
+component App:
+  state rows: Row[64] = []
+  state tick = 0
+  action step:
+    let turn = tick + 1
+    tick = turn
+    rows = range(24).filter(i => turn % 3 != 0 || (turn * 7 + i * 5) % 11 != 0).map(i => Row(id=i, x=(turn * (i % 5) * 13) % 40 / 8, y=i % 4 == 0 ? 0 : (turn * i) % 9 - 4, look=i % 6 == 0 ? turn % 4 : i % 6))
+  action rest:
+    tick = tick
+  view:
+    column:
+      button press=step testId="step":
+        text "Step"
+      button press=rest testId="rest":
+        text "Rest"
+      view position="relative" width=100 height=(tick % 5 == 0 ? 90 : 100):
+        for r in rows key=r.id:
+          view position="absolute" left=0 top=0 width=10 height=10 background-color=(r.look == 1 ? "red" : "blue") translate=`${r.x}px ${r.y}px` scale=(r.look == 2 ? 2 : 1) opacity=(r.look == 3 ? 0.5 : 1)
+        for r in rows key=r.id:
+          view position="absolute" left=5 top=5 width=10 height=10 z-index=(r.look == 1 ? 2 : 1) translate=`${r.x}px ${r.y}px`
+        for r in rows key=r.id:
+          view position="absolute" width=9 height=9 border="1px solid black" transition="translate 1s" translate=`${r.y}px ${r.x}px`
+"##,
+    )
+    .unwrap();
+    let (mut host, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = crate::Seed::FullProjection;
+    let mut spared = 0;
+    for turn in 0..160 {
+        // Two turns can compose before a revision takes them.
+        let steps = [&["step"][..], &["step", "step"], &["rest"]][turn % 7 % 3];
+        let before = host.engine.table_work().unwrap();
+        let [shown, walked] = [&mut host, &mut whole].map(|host| {
+            for step in steps {
+                assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+            }
+            present_next(host)
+        });
+        assert!(shown == walked, "turn {turn} differs from the whole walk");
+        let after = host.engine.table_work().unwrap();
+        spared += u64::from(after.sites_projected - before.sites_projected < ROWS);
+    }
+    assert!(spared > 40, "{spared} turns projected few rows");
+}

@@ -11,6 +11,7 @@ public final class AccessibilityEvent {
     public static final int CONTENT_CHANGE_TYPE_SUBTREE = 1;
     public static final int CONTENT_CHANGE_TYPE_TEXT = 2;
     public static final int CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION = 4;
+    public static final int CONTENT_CHANGE_TYPE_STATE_DESCRIPTION = 64;
 
     private int eventType;
     private int contentChangeTypes;
@@ -39,4 +40,20 @@ public final class AccessibilityEvent {
     public View getSourceViewForTest() { return sourceView; }
     public int getSourceVirtualIdForTest() { return sourceVirtualId; }
     public java.util.List<CharSequence> getText() { return text; }
+
+    private int fromIndex = -1, toIndex = -1, itemCount = -1, granularity, action;
+    public int getFromIndex() { return fromIndex; }
+    public void setFromIndex(int index) { fromIndex = index; }
+    public int getToIndex() { return toIndex; }
+    public void setToIndex(int index) { toIndex = index; }
+    public int getItemCount() { return itemCount; }
+    public void setItemCount(int count) { itemCount = count; }
+    public int getMovementGranularity() { return granularity; }
+    public void setMovementGranularity(int step) { granularity = step; }
+    public int getAction() { return action; }
+    public void setAction(int id) { action = id; }
+    public void setScrollX(int x) {}
+    public void setScrollY(int y) {}
+    public void setMaxScrollX(int x) {}
+    public void setMaxScrollY(int y) {}
 }

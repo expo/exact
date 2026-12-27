@@ -3,7 +3,7 @@
 
 use exact_core_engine::CoreEngine;
 use exact_data_seam::{DataError, DataSource};
-use exact_engine_api::{Answered, Engine, Event, Question, Reply, Verdict};
+use exact_engine_api::{Answered, Deadlines, Engine, Event, Question, Reply, Verdict};
 use exact_plan::{Plan, Value};
 
 fn find_node(engine: &mut CoreEngine, test_id: &str) -> Option<u32> {
@@ -115,7 +115,7 @@ fn the_app_compiles_deterministically_and_bakes_its_first_frame() {
     assert_eq!(a.encode(), b.encode(), "compiling twice is byte-identical");
     assert_eq!(a.slots.len(), 22);
     assert_eq!(a.resources.len(), 11);
-    assert_eq!(a.actions.len(), 26);
+    assert_eq!(a.actions.len(), 29);
     assert_eq!(a.timers.len(), 3);
     assert!(
         a.resources.iter().all(|r| r.initial.len == 0),
@@ -234,7 +234,19 @@ fn an_hour_away_on_the_live_clock_shows_the_time_after_one_tick() {
         .slot_by_name("seededEpoch")
         .and_then(Value::as_number)
         .unwrap();
+    // A device's clock: the app was suspended for an hour.
+    assert_eq!(
+        engine.live_clock(Box::new(|| 3_600_000.0)),
+        Verdict::Accepted
+    );
+    let before = engine.next_turn_index();
     advance(&mut engine, &mut data, 3_600_000.0);
+    let ticks = engine
+        .turns(before)
+        .iter()
+        .filter(|turn| turn.writes.iter().any(|write| write.slot == "nowMs"))
+        .count();
+    assert_eq!(ticks, 1, "one tick, not 3,600");
     assert_eq!(
         engine.slot_by_name("nowMs").and_then(Value::as_number),
         Some(epoch + 3_600_000.0)
@@ -453,5 +465,25 @@ fn seeded_activity_bulletin_dismissal_retires_the_start_receipt() {
         caltrain::present(&mut app);
         assert!(find_node(&mut app, start).is_some(), "{kind}");
         assert!(find_node(&mut app, end).is_none());
+    }
+}
+
+#[test]
+fn each_platform_has_its_web_deck() {
+    let app = concat!(env!("CARGO_MANIFEST_DIR"), "/app.contract");
+    let targets = [
+        ("web", false),
+        ("linux", false),
+        ("ios", true),
+        ("macos", true),
+        ("android", true),
+    ];
+    for (target, drawn) in targets {
+        let compiled = contract::compile_path_ported_for_target(app.as_ref(), target);
+        let contract::PortCompiled::Ordinary(plan, _) = compiled.unwrap() else {
+            panic!("this app has no collection");
+        };
+        let card = plan.strings.iter().any(|text| text == "Embedded document");
+        assert_eq!(card, drawn, "{target}");
     }
 }

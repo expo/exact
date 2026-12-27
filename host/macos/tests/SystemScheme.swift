@@ -5,6 +5,11 @@ private let macLaunchAppearance: NSAppearance? = nil
 private let readsWindowContent = false
 private let readsScreen = false
 private let readsNativeChain = false
+private let readsFullscreen = false
+private let readsScreenReader = true
+private let readsColorScheme = true
+extension WindowSource { func followDisplay() {} }
+@MainActor private var readers: [Bool] = []
 
 struct ExactWindowRect {
   let x, y, width, height: Float
@@ -22,10 +27,13 @@ struct ExactWindowFrames {
   _ raw: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
-  _ hasScheme: Bool, _ dark: Bool
+  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool,
+  _ fullscreen: Bool, _ display: UInt32
 ) -> Int32 {
   let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
   if hasScheme { view.schemes.append(dark) }
+  precondition(hasReader, "the reader is known in the first report")
+  readers.append(reader)
   return exact_session_resize_with_insets(raw, width, height, font, insets)
 }
 
@@ -78,6 +86,7 @@ MainActor.assumeIsolated {
   host.layoutSubtreeIfNeeded()
   precondition(host.schemes.count == 4 && host.samples.last?.top == 8)
   precondition(host.bounds.size == frame.size)
+  precondition(Set(readers) == [NSWorkspace.shared.isVoiceOverEnabled])
   host.viewport.stop()
   system.appearance = light
   precondition(!host.needsLayout)

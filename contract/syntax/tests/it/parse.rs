@@ -221,6 +221,25 @@ fn a_task_fires_each_frame_with_every_frame() {
 }
 
 #[test]
+fn a_child_s_wrong_task_body_names_the_places_without_tasks_first() {
+    let task = "  task t mount\n    scrollIntoView(\"boats\")\n  view\n    text \"a\"\n";
+    let refusal = |src: String| {
+        let error = parse(&src).unwrap_err();
+        assert_eq!(error.id, "contract-task-body", "{}", error.message);
+        error.message
+    };
+    let body = "a task body is `every(ms, action)`";
+    let root = refusal(format!("component App\n{task}"));
+    assert!(root.starts_with(body), "{root}");
+    let child = refusal(format!(
+        "component App\n  view\n    Boats()\ncomponent Boats\n{task}"
+    ));
+    let place =
+        "a component that a tab or a route shows cannot own a task: declare it in the root.";
+    assert!(child.starts_with(place) && child.contains(body), "{child}");
+}
+
+#[test]
 fn font_declarations_parse_in_shorthand_and_block_forms() {
     let file = parse(
         "font \"Body\" = \"assets/Body.ttf\"\nfont \"Display\"\n  400 = \"assets/Display.ttf\"\n  700 = \"assets/Display-Bold.otf\"\n  400 italic = \"assets/Display-Italic.ttf\"\n  100 900 = \"assets/Display-Variable.ttf\"\ncomponent App\n  view\n    text \"hello\"\n",
@@ -1038,6 +1057,31 @@ fn unsupported_numeric_spellings_do_not_compile_as_decimal_prefixes() {
 }
 
 #[test]
+fn event_offsets_include_zero_and_keep_wire_order() {
+    for schedule in [
+        "[at 5 1, at 4 2]",
+        "[at 0 1, at 1 2] close at 0",
+        "[at 1.5 true]",
+        "[at -1 false]",
+        "[] error at 4294967296",
+        "[] close",
+        "[at 1 {}] error at 1 close at 2",
+    ] {
+        let line = format!("answer events \"message\" with {schedule}\n");
+        assert!(parse(&line).is_err(), "{line}");
+    }
+    parse(
+        r#"answer events "message" with [
+  at 0 null,
+  at 0 {"text":"Hi"}
+] close at 0
+answer events "reading" with [] error at 1
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
 fn an_exact_2_stream_fixture_explains_how_to_run_independent_tests() {
     let source = r#"answer stream "/events" with 200
   event "first"
@@ -1049,10 +1093,9 @@ test "independent":
     assert_eq!(
         err.message,
         "The Exact 2 `answer stream` fixture prevents this file from running. \
-         Hostless tests cannot script streams. \
+         Use `answer events` to schedule values on a declared stream. \
          Use `answer fetch` to answer separate requests one at a time. \
-         Run an independent test in its own file with `exact test FILE`. \
-         Declared event streams run on the web."
+         Run an independent test in its own file with `exact test FILE`."
     );
     assert_eq!(err.id, "syntax-expected-step");
 }
@@ -1279,4 +1322,21 @@ fn nested_list_sections_normalize_to_the_view_limit_on_a_default_stack() {
         nodes = children;
     }
     assert_eq!(scrolls, 127);
+}
+
+#[test]
+fn a_task_takes_its_gate_and_key_in_either_order() {
+    let source = |gate: &str| {
+        format!("component App:\n  task t {gate}:\n    after(5, bump)\n  view:\n    text \"a\"\n")
+    };
+    let usual = parse(&source("when n > 0 key=n")).unwrap();
+    let swapped = parse(&source("key=n when n > 0")).unwrap();
+    let [usual, swapped] = [usual, swapped].map(|f| f.components[0].tasks[0].clone());
+    assert!(matches!(&swapped.key, Some(Expr::Ident(n, _)) if n == "n"));
+    assert!(matches!(&swapped.gate, Some(Expr::Binary(BinOp::Gt, ..))));
+    assert_eq!((usual.gate.is_some(), usual.key.is_some()), (true, true));
+    for repeated in ["key=n when n > 0 key=n", "when n > 0 when n > 1"] {
+        let e = parse(&source(repeated)).unwrap_err();
+        assert_eq!(e.id, "syntax-expected-newline");
+    }
 }

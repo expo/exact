@@ -16,8 +16,9 @@
 //!    shrinking), symbol removal or failure sends `(0, 0)` against the child's current source to
 //!    clear stale layout width (without sending `(0, 0)` for a nonempty non-symbol image), and
 //!    recycling resets `reportedFace`.
-//! 4. P9: compiling `Button.swift` without `-D IMAGES` emits no `didMoveToWindow` override.
-//! 5. Paired W1 negative controls fail on real UIKit.
+//! 4. A right-to-left button mirrors a left-to-right one, and its chevron points along the line.
+//! 5. P9: compiling `Button.swift` without `-D IMAGES` emits no `didMoveToWindow` override.
+//! 6. Paired W1 negative controls fail on real UIKit.
 
 use exact_apple_tool::simulator::Simulator;
 use std::fs;
@@ -84,7 +85,7 @@ import UIKit
 typealias SceneButtonBase = UIButton
 
 enum SceneTable: UInt32 {
-  case slop = 1, imagesource = 2, imagestyle = 3, textstyle = 4
+  case slop = 1, imagesource = 2, imagestyle = 3, textstyle = 4, covered = 5
 }
 enum SceneKind: UInt32 { case button = 3, text = 2, image = 4 }
 enum SceneFlag {
@@ -92,6 +93,7 @@ enum SceneFlag {
   static let layoutRtl: UInt32 = 1 << 1
   static let imageLazy: UInt32 = 1 << 2
 }
+struct ExactSceneCovered { var whole: UInt32 = 0 }
 struct ExactSceneHeader { var session: UInt64 = 7; var revision: UInt64 = 1; var generation: UInt32 = 1 }
 struct ExactSceneNode {
   var node: UInt32 = 0; var generation: UInt32 = 1; var kind: UInt32 = 3; var flags: UInt32 = 0
@@ -120,6 +122,7 @@ func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.Symb
 
 enum ImagePriority: Equatable { case visible, lookahead, behind }
 func classifyImagePriority(frame: CGRect, contentRect: CGRect, inWindow: Bool) -> ImagePriority { .visible }
+func cacheOnlyImage(_ kind: UInt32) -> Bool { false }
 final class ImageLoader {
   var flights: [Int: Int] = [:]
   var priorityRebalancePending = false
@@ -139,7 +142,10 @@ final class SceneImageView: UIView {
   var imageEdges: UInt32 = 0
   var loadedKind: UInt32 = 0
   func setImagePriority(_ p: ImagePriority) {}
+  var displayedImage: UIImage?
   func resetRecycledImage() {}
+  func keepRecycledSymbol() {}
+  func shows(symbol: String, _ font: UIFont?) -> Bool { false }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
     loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?,
@@ -470,21 +476,108 @@ struct ButtonFaceSizeMain {
     host.controlFace(20)
     check(host.flushButtonFaceSizes(), "reused recycled button must report its face again")
 
+    snap.childrenMap[20] = [21]
+    for symbol in ["chevron.forward", "ellipsis"] {
+      snap.setSymbol(21, source: symbol)
+      var small: Float = 0
+      for size: UInt32 in [2, 3] {
+        snap.faces[20] = ButtonFaceOverride(style: 6, controlSize: size, cornerStyle: 7)
+        host.controlFace(20)
+        check(host.flushButtonFaceSizes(), "changing the circle must report its new size")
+        let report = host.reportedBatches.last![0]
+        check(report.2 == report.3 && report.2 > small, "circle size \(size): \(report)")
+        small = report.2
+        btn2.frame.size = CGSize(width: CGFloat(report.2), height: CGFloat(report.3))
+        btn2.layoutIfNeeded()
+        let center = btn2.imageView!.center
+        check(btn2.configuration?.cornerStyle == .capsule
+          && abs(center.x - btn2.bounds.midX) <= 1 && abs(center.y - btn2.bounds.midY) <= 1,
+          "circle must center \(symbol) at size \(size): \(center) in \(btn2.bounds)")
+      }
+    }
+
+    for (mask, top, right, bottom, left) in [(15, 4, 12, 4, 12), (8, 0, 0, 0, 48)] {
+      let base = host.reportedBatches.last![0]
+      snap.faces[20] = ButtonFaceOverride(
+        style: 6, controlSize: 3, flags: UInt32(mask), insetTop: Float(top), insetRight: Float(right),
+        insetBottom: Float(bottom), insetLeft: Float(left), cornerStyle: 7)
+      host.controlFace(20)
+      check(host.flushButtonFaceSizes(), "missing padded circle")
+      let report = host.reportedBatches.last![0]
+      let side = base.3 + Float(max(left + right, top + bottom))
+      check(abs(report.2 + Float(left + right) - side) < 0.001
+        && abs(report.3 + Float(top + bottom) - side) < 0.001,
+        "padded circle expected \(side), got \(report)")
+      btn2.frame.size = CGSize(width: CGFloat(side), height: CGFloat(side))
+      btn2.layoutIfNeeded()
+      let center = btn2.imageView!.center
+      check(abs(center.x - btn2.bounds.midX) <= 1 && abs(center.y - btn2.bounds.midY) <= 1,
+        "padding moved the symbol to \(center)")
+      snap.faces[20] = ButtonFaceOverride(style: 6, controlSize: 3, cornerStyle: 7)
+      host.controlFace(20)
+      check(host.flushButtonFaceSizes(), "missing restored circle")
+    }
+
+    // Case 10: a right-to-left button is the mirror of the same left-to-right one, and its
+    // chevron points along the line.
+    func look(_ rtl: Bool, _ align: UInt32) -> (title: CGRect, symbol: CGRect, right: Bool) {
+      let id: UInt32 = rtl ? 40 : 30
+      let button = (host.views[id] as? SceneButton) ?? SceneButton(type: .system)
+      (button.host, button.tag) = (host, Int(id))
+      host.views[id] = button
+      snap.nodes[id] = ExactSceneNode(
+        node: id, generation: 1, kind: SceneKind.button.rawValue,
+        flags: rtl ? SceneFlag.layoutRtl : 0)
+      snap.childrenMap[id] = [id + 1, id + 2]
+      snap.setSymbol(id + 1, source: "chevron.forward")
+      snap.nodes[id + 2] = ExactSceneNode(
+        node: id + 2, generation: 1, kind: SceneKind.text.rawValue)
+      snap.titles[id + 2] = "Next"
+      snap.faces[id] = ButtonFaceOverride(textAlign: align)
+      host.addSubview(button)
+      host.controlFace(id)
+      button.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+      button.layoutIfNeeded()
+      let symbol = button.imageView!.frame
+      let format = UIGraphicsImageRendererFormat()
+      (format.scale, format.preferredRange) = (2, .standard)
+      let picture = UIGraphicsImageRenderer(bounds: symbol, format: format).image {
+        button.layer.render(in: $0.cgContext)
+      }.cgImage!
+      let bytes = picture.dataProvider!.data! as Data
+      // The strongest pixel of each row that has ink.
+      let ends = (0..<picture.height).compactMap { y -> Int? in
+        let row = (0..<picture.width).map { bytes[y * picture.bytesPerRow + $0 * 4 + 3] }
+        return row.max()! > 128 ? row.firstIndex(of: row.max()!) : nil
+      }
+      return (button.titleLabel!.frame, symbol, ends[ends.count / 2] > ends[0])
+    }
+    for align in [UInt32(0), 1, 2] {
+      let (ltr, rtl) = (look(false, align), look(true, align))
+      for (a, b) in [(ltr.title, rtl.title), (ltr.symbol, rtl.symbol)] {
+        check(abs(a.minX - (300 - b.maxX)) <= 1, "alignment \(align) is not mirrored: \(a) \(b)")
+      }
+      check(ltr.symbol.maxX <= ltr.title.minX, "the symbol stands before the title")
+      check(ltr.right && !rtl.right, "a chevron points along its line")
+    }
+    let (left, right) = (look(false, 3), look(true, 3))
+    check(abs(left.symbol.minX - right.title.minX) <= 8, "left is left in both directions")
+
     print("PASS: all iOS UIButton whole-face sizing invariants verified")
   }
 }
 "##;
 
 fn extract_production_button_hooks(root: &Path) -> String {
-    let hooks_src = fs::read_to_string(root.join("apple/tool/src/build/swift_hooks.rs")).unwrap();
+    let hooks_src = fs::read_to_string(root.join("apple/tool/src/build/host_hooks.rs")).unwrap();
     let needle = "@MainActor @inline(__always) func buttonSymbolIdentityHook(";
     let start = hooks_src
         .find(needle)
-        .expect("buttonSymbolIdentityHook in swift_hooks.rs");
+        .expect("buttonSymbolIdentityHook in host_hooks.rs");
     let rest = &hooks_src[start..];
     let end = rest
         .find("\"\n            ];")
-        .expect("end of button hooks literal in swift_hooks.rs");
+        .expect("end of button hooks literal in host_hooks.rs");
     rest[..end]
         .replace("\\n\\\n                 ", "\n")
         .replace("\\n", "\n")
@@ -653,6 +746,13 @@ fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result
     let (ok, out) = run("control", &button_src, &host_src);
     assert!(ok, "production Button.swift failed:\n{out}");
 
+    let seed = button_src.replace("fit.width = side", "fit.width = side + 1");
+    let (ok, out) = run("seed_circle", &seed, &host_src);
+    assert!(
+        !ok && out.contains("circle size"),
+        "non-square circle: {out}"
+    );
+
     // W1 seed 1: dropping reportButtonFace from didMoveToWindow fails window-mount reporting.
     let mount_call = "if host.views[id] === self { host.reportButtonFace(id, self) }";
     assert_eq!(button_src.matches(mount_call).count(), 1);
@@ -680,13 +780,31 @@ fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result
     // W1 seed 3: dropping the nil clearing report leaves a stale face after symbol removal.
     let clear_call =
         "queueButtonFaceSizeHook(self, previous.node, previous.generation, previous.source, nil)";
-    assert_eq!(button_src.matches(clear_call).count(), 2);
+    assert_eq!(button_src.matches(clear_call).count(), 1);
     let seed_no_clear = button_src.replacen(clear_call, "", 1);
     let (ok, out) = run("seed_no_clear", &seed_no_clear, &host_src);
     assert!(
         !ok && out.contains("removing symbol must flush clearing (0, 0) report"),
         "W1 seed dropping clearing report must fail:\n{out}"
     );
+
+    // W1 seeds: a button without its direction, and a symbol without that of its button.
+    for (name, rule, refusal) in [
+        (
+            "seed_no_direction",
+            "button.semanticContentAttribute = direction",
+            "is not mirrored",
+        ),
+        (
+            "seed_no_symbol_direction",
+            "view.semanticContentAttribute = semanticContentAttribute",
+            "a chevron points along its line",
+        ),
+    ] {
+        assert_eq!(button_src.matches(rule).count(), 1);
+        let (ok, out) = run(name, &button_src.replacen(rule, "", 1), &host_src);
+        assert!(!ok && out.contains(refusal), "{name}:\n{out}");
+    }
 
     // W1 seed 4: omitting the generation match in reportButtonFaceSize lets an off-window clear
     // clobber a recycled node number at a newer generation.

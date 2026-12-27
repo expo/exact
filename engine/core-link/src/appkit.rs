@@ -1,8 +1,12 @@
 use crate::PresenterRefusal;
-use exact_core_plan::{vocab::NodeType, AdmissionSite};
-use exact_plan::{BindingsRow, EventKind, Plan};
+use exact_core_plan::{
+    vocab::{NodeType, PropId, StyleId},
+    AdmissionSite, BindingKey,
+};
+use exact_plan::{BindingsId, BindingsRow, EventKind, Plan};
 use std::collections::BTreeSet;
 
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub fn appkit_workspace_refusal(
     plan: &Plan,
     table: &exact_core_plan::native_tables::WorkspaceTable,
@@ -34,6 +38,32 @@ pub fn appkit_scale_keyframes(plan: &Plan) -> bool {
         .any(|id| !all_stops(plan, &plan.binding(id), |s| s.scale.is_none()))
 }
 
+/// Whether a keyframe scales each axis, or plays on a box whose own factors can differ.
+pub fn appkit_scale_pairs(plan: &Plan) -> bool {
+    crate::animation_bindings(plan)
+        .any(|id| !all_stops(plan, &plan.binding(id), |s| !s.scales_axes()))
+        || appkit_scale_keyframes(plan)
+            && plan.bindings.iter().any(|b| {
+                let mut differ = false;
+                b.is_style(StyleId::Scale)
+                    && (!closed_factors(plan, &b, |[x, y]| differ |= x != y) || differ)
+            })
+}
+
+/// Reads each value a box's `scale` can take. Returns false when one is computed.
+fn closed_factors(plan: &Plan, binding: &BindingsRow, mut read: impl FnMut([f32; 2])) -> bool {
+    exact_core_plan::binding_closed_values(plan, binding, |value| {
+        if let Some(factors) = value
+            .as_str()
+            .and_then(exact_kernel_style::style::space::scale)
+        {
+            read(factors);
+        }
+        Some(())
+    })
+    .is_some()
+}
+
 fn all_stops(
     plan: &Plan,
     binding: &BindingsRow,
@@ -53,24 +83,6 @@ fn all_stops(
     }
     exact_core_plan::guarded_forms::<{ exact_core_plan::GUARD_CALLS }>(plan, binding, parse)
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
-}
-
-/// Password, search and address-list inputs have editors of their own.
-fn pastes(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    use exact_core_plan::{vocab::PropId, BindingKey};
-    node.node_type == NodeType::TextInput as u8
-        && exact_core_plan::node_bindings(plan, node).all(|b| {
-            let single = exact_plan::Value::Bool(false);
-            let mut plain = !b.is_prop(PropId::Multiple)
-                || exact_core_plan::literal_value(plan, &b) == Some(single);
-            let closed = !b.is_prop(PropId::Type)
-                || exact_core_plan::closed_string_words(plan, &b, |word| {
-                    plain &= !["password", "search"]
-                        .iter()
-                        .any(|own| word.eq_ignore_ascii_case(own));
-                });
-            closed && plain
-        })
 }
 
 /// Check AppKit presenters against the plan. A refused motion still needs native
@@ -93,7 +105,11 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         exact_core_plan::native_tables::listeners(plan, EventKind::Selectionchange)
             .filter_map(|(id, node)| {
                 (node.node_type != NodeType::TextInput as u8
-                    && !exact_core_plan::selectable_text::<{ u32::MAX }>(plan, id))
+                    && !exact_core_plan::selectable_text::<{ u32::MAX }>(
+                        plan,
+                        id,
+                        exact_core_plan::AdmissionHost::AppKit,
+                    ))
                 .then_some(AdmissionSite::Node(id))
             })
             .collect(),
@@ -115,7 +131,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     };
     report(
         pasted
-            .filter(|(_, node)| is_origin || !pastes(plan, node))
+            .filter(|(_, node)| is_origin || !exact_core_plan::hears_paste(plan, node))
             .map(|(id, _)| AdmissionSite::Node(id))
             .collect(),
         "handlers.event.paste",
@@ -124,13 +140,35 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
     );
     if is_origin {
         report(
+            exact_core_plan::file_inputs(plan)
+                .map(AdmissionSite::Node)
+                .collect(),
+            "host.macos.unpresented-control.file",
+            "a macOS Origin app cannot hand picked files to its server",
+            "Remove the file input from the macOS view.",
+        );
+        report(
             crate::video_control_sites(plan).collect(),
             "host.macos.video-controls",
             "macOS Origin products do not yet present native video playback controls (`controls`)",
             "set `controls=false` or remove `controls` in a macOS Origin app",
         );
+        let file_target = |b: BindingsRow| {
+            b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")
+        };
+        report(
+            (0..)
+                .zip(plan.bindings.iter())
+                .filter(|(_, b)| file_target(*b))
+                .map(|(id, _)| AdmissionSite::Binding(BindingsId(id)))
+                .collect(),
+            "host.macos.file-drops",
+            "A macOS Origin app cannot receive files that a person drags from Finder.",
+            "Remove `dropAccept=\"x-exact/file\"`, or receive the files in an app without a collection.",
+        );
     }
     let mut wheels = BTreeSet::new();
+    let mut menus = BTreeSet::new();
     let mut submits = BTreeSet::new();
     for (index, node) in (0..).zip(plan.nodes.iter()) {
         for id in node.handlers.iter() {
@@ -140,6 +178,12 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
                 && exact_core_plan::wheel_consumption(plan, handler.action).is_none()
             {
                 wheels.insert(site);
+            } else if is_origin
+                && handler.event == EventKind::Contextmenu
+                && exact_core_plan::paragraph_context_menu(plan, &node)
+                && exact_core_plan::paragraph_menu_veto(plan, &node).is_none()
+            {
+                menus.insert(site);
             } else if is_origin
                 && handler.event == EventKind::Submit
                 && node.node_type == NodeType::TextInput as u8
@@ -155,6 +199,12 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "Move the action to a button with `press=`.",
     );
     report(
+        menus,
+        "handlers.contextmenu-conditional",
+        "AppKit must decide whether to show the text menu before `contextmenu` runs.",
+        "Move `preventDefault()` before any branch or omit it.",
+    );
+    report(
         wheels,
         "handlers.event.wheel",
         "AppKit must decide whether to scroll before the wheel handler runs",
@@ -168,11 +218,22 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "AppKit's materials are uniform and cannot fade like `progressive-blur`",
         "On macOS, choose a uniform material such as `thin`, or `none`.",
     );
-    let presses = report(
-        crate::press_feedback_bindings(plan).map(AdmissionSite::Binding).collect(),
-        "host.macos.press-feedback",
-        "macOS native host does not yet present tactile press feedback (`Table::PressFeedback`)",
-        "remove press-feedback styles (`-exact-press-opacity` / `:active` scale/opacity/background) or target iOS",
+    report(
+        (0..)
+            .zip(plan.bindings.iter())
+            .filter(|(_, b)| {
+                let mut mirrors = false;
+                b.is_style(StyleId::Scale)
+                    && {
+                        closed_factors(plan, b, |[x, y]| mirrors |= x * y < 0.0);
+                        mirrors
+                    }
+            })
+            .map(|(id, _)| AdmissionSite::Binding(BindingsId(id)))
+            .collect(),
+        "host.macos.mirrored-scale",
+        "AppKit cannot mirror a view with a `scale` whose two factors have opposite signs",
+        "On macOS, draw the mirrored picture as its own asset or symbol, or use factors of the same sign.",
     );
     let animations = report(
         crate::animation_bindings(plan)
@@ -189,5 +250,5 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
             crate::APPKIT_LITERAL_COLOURS,
         ));
     }
-    (out, presses || animations)
+    (out, animations)
 }

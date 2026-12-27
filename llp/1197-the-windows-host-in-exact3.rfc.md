@@ -23,10 +23,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Loose plans.** The runner uses the same admission for `--check` and launch.
 - **Display stills.** The optional `screen-capture` link exposes
   [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
   to Rust hosts under LLP 1172.008.000. Before arming a capture action,
-  call `Consent::request` with the session's grants. Require `native.module`
+  call `Consent::request` with the session's grants and the window that
+  asks, which then owns the question. Require `native.module`
   for `screen-capture` with `captureScreens` and ask for one capture of all
   displays. Drop unused consent on session teardown. The action consumes
   consent and checks the current grants. The worker samples the physical
@@ -44,6 +46,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../modules/packages/screen-capture/src/capture/tests.rs) a
   negative origin at 144 DPI beside a 96-DPI display. Verify native pixels
   with an owned window. Monitor qualification remains attended.
+
+  [Koma](../apps/koma/app.contract) links both capabilities with
+  `cargo run -p exact-windows --features koma --bin exact-koma`.
+  Its [Windows provider](../host/windows/koma/windows.rs) asks for consent after
+  reserving the shortcut and before showing the window. A shortcut conflict
+  skips the prompt. Declining releases the shortcut and closes the app.
+  The shortcut grant in `app.json` permits registration.
+  The separate native grant in `grants.json` permits one confirmed still.
+  Control+Shift+PrintScreen and the button start the same Contract resource.
+  Disable the button on the first request. A new capture needs a fresh launch
+  and consent. The capture worker holds a weak reference to that request.
+  Retiring the call or closing the window drops the capture handle and ends the request.
+  Keep the pixels in the requesting session and return only the display count,
+  pointer display, local pixel and DPI through `Answer`. No overlay opens.
+  [Test](../host/windows/tests/koma/app.rs) the presented command with simulated displays
+  and a delayed reply after close.
 - **Build diagnostics.** Name the authored input relative to the workspace.
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
@@ -72,11 +90,30 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   This keeps all three in client pixels at any scale. A disabled button keeps
   its place because Windows still draws it. Exclude the area from each blit,
   so a frame of any size leaves it clear, and give the window frame behind it
-  the colour of the page beside it. Windows handles the buttons first, and the
-  resize edge if the window can be resized. Blank space in the remaining band
-  moves the window when none of the buttons this window last displayed is
-  under the pointer. A window without a caption, as in full screen, gives the
-  page its whole client area. Check the [native window](../host/windows/tests/titlebar.rs)
+  the colour of the opaque page beside it. During a drag, anchor both the
+  cutout and the hit rectangles to the live right edge. Keep the full
+  measurement so a narrow window can grow again. Clip the visible area
+  and hits to the client. Measure again on a DPI change, on maximize or
+  restore and when the drag ends. When the buttons span the whole client,
+  leave the caption colour to Windows. On a change
+  to high contrast, restore the [system caption colour](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)
+  without waiting for another frame. Restore the page colour when it ends.
+
+  Local Chat uses an opaque page. A presenter that shares the system
+  backdrop can set the panel and toolbar margins with `TitleBar::set_margins`
+  and name the second box with `Labels::toolbar`. Reapply both margins on
+  activation. Sample the top row beside the buttons and, with a left
+  margin, the top-left pixel. If either sample is less than fully opaque,
+  use the system colour and the current scheme. Apply the scheme on the
+  first update even if the preview set a different one. A presenter can
+  also return the caption to Windows with
+  `Cutout::reset_tint`. [Check the colour and margin transitions](../host/windows/tests/window/caption.rs).
+
+  Windows handles the buttons first and the resize edge if the window
+  can be resized. Blank space in the remaining band moves the window
+  when none of the buttons this window last displayed is under the pointer.
+  A window without a caption, as in full screen, gives the page its whole
+  client area. Check the [native window](../host/windows/tests/titlebar.rs)
   against what Windows reports before the frame is extended, then maximize
   and restore a page.
 - **Window title.** Admit one permanent `head` with only a title
@@ -137,12 +174,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Pictures by URL.** With `web-pictures`, show PNG, JPEG and static
   WebP images whose source is an address that a declared read could
   use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
-  and bound the longer side to 1,024 pixels. Give pictures workers of
+  and bound the longer side to 1,024 pixels. A JPEG above four megapixels
+  follows its box instead (LLP 1271.003 D1). Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
-  once while it stays mounted. Keep 32 MiB of decoded pictures for
+  once while it stays mounted. A completed picture wakes the window
+  even when the app has no data reads. Keep 32 MiB of decoded pictures for
   sources that return, and wait ten seconds before retrying a failure.
   A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
   the wake, a return, a broken file and a refused address.
+  [Check the window notifier](../host/windows/src/tests.rs) with no data reads or platform events.
 - **Drag and drop.** Inspect the decoded plan with the same
   [transfer check](../engine/core-plan/src/native_tables.rs) as
   LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading
@@ -452,8 +492,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   invoke `press` or authorize a clipboard write. Files selects the
   row and shows its actions without opening the folder.
   [Check the two targets at 200%](../host/windows/tests/window.rs).
-- **Shortcut actions.** With `shortcut-menu` link the displayed
-  control's `contextPopover` to one automatic popover with role
+- **Shortcut actions.** With `shortcut-menu` run the closest
+  `contextmenu` handler around the displayed control, and link the
+  closest `contextPopover` to one automatic popover with role
   `menu` in its visit and surface. Resolve that pair before dispatch
   and again after `contextmenu` updates selection. Honor
   `preventDefault()`. Read one to 32 named buttons, each with a
@@ -479,7 +520,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Primary click.** On [button release](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttonup)
   take Shift and Control from the message and Alt and Meta from the
   window thread's keyboard state. Keep these with the signed client
-  point. Use the displayed scale for both the hit and the coordinates
+  point. Count clicks on the same button by the time and distance
+  between downs. Register the window without `CS_DBLCLKS`, so every
+  click reaches an editor as `WM_LBUTTONDOWN`. Use the displayed scale for both the hit and the coordinates
   sent to the handler. Require the original control to remain under
   the pointer. Cancel on capture loss or a stale release. A handler
   can request a trailing `MouseEvent` after its bound arguments
@@ -563,8 +606,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Use the [static decoder](../host/linux/api/src/images.rs) for PNG,
   JPEG and WebP with its dimension, pixel and format limits. For local pictures
   above 4,194,304 pixels, Files can also request a reduced JPEG
-  from the same bytes. Keep the 8,192-pixel side limit and allow
-  up to 16,777,216 source pixels. Accept only sequential DCT in
+  from the same bytes. Allow up to 67,108,864 source pixels. Accept only sequential DCT in
   grayscale or RGB. Progressive scans can retain coefficients for
   the entire source. Use the smallest supported decode size that
   covers the requested long edge. Check the reduced pixel count
@@ -1096,13 +1138,39 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
     Check for video dimensions before enabling sound. Accept positive
     dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
-    [Copy](../host/windows/src/win32/video.rs) a frame into a hardware
-    Direct3D 11 texture and a staging texture at up to 960 by 540
-    pixels. Respect row pitch and convert BGRA to the painter's RGBA.
-    Avoid readback during minimization or while a frame awaits pickup.
-  - Check load identity before copying and again at publication.
-    Use the existing wake and picture cache. Fit and clip the picture
-    in the committed video box. Keep the last picture through pause.
+    Let each frame wake the [playback worker](../host/windows/src/win32/video.rs).
+    Coalesce wakes. Check the load, seek and placement before copying and
+    again before presentation. A paused seek can deliver its only frame
+    before `SeekCompleted`. Copy the current frame once the seek lands.
+  - For a GDI window, copy BGRA directly into a hardware Direct3D 11
+    [swap chain](../host/windows/src/win32/video_surface.rs) at the video's
+    resolution. Place its DirectComposition visual [above the page and
+    below child windows](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd#remarks).
+    Use the painter's [fit, clip, corners and opacity](../host/linux/src/paint/video.rs).
+    A resize changes the visual without copying a paused frame again.
+    On `WM_PAINT`, wake the worker for a paused visual.
+    [Check the device](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-checkdevicestate)
+    before reusing the frame, even if its box has not moved. On device
+    loss, copy the same frame to the replacement chain without waiting
+    for another frame from the decoder.
+    [Check](../host/windows/tests/player/surface.rs) the frame number and
+    require mean contrast above 192 out of 255 between adjacent one-pixel
+    lines in the 1080p buffer, both playing and after a paused seek.
+  - If the page paints over the video, use the painter until the cover
+    leaves. Use it throughout in `warp` and `quads` builds, which own the
+    composition target. If the device is removed or reset, release the
+    target and retry once. If the chain cannot open or present, keep the
+    same decoder and use the painter for the rest of the load.
+  - When a clip ends or fails, give the painter its last frame at the size
+    of the box before the app hears of it, and release the surface. The app
+    can then pause, scroll or cover the finished video without a decoder.
+  - For the painter, copy through a staging texture at up to 960 by 540
+    pixels while playing. Respect row pitch and convert BGRA to RGBA.
+    Avoid readback while minimized or while a playing frame awaits pickup.
+    Copy a paused frame at the size of its box once per frame, seek or
+    size change. Keep the previous picture if this fails.
+    [Check](../host/windows/tests/player/still.rs) the frames sought
+    and their sharpness with the system's decoder.
     Drop pending frames on replacement and reject callbacks from a
     previous load, including replay. [Check](../host/windows/tests/player/app.rs)
     audio to video to audio, pause, painted pixels and late errors.
@@ -4244,15 +4312,14 @@ of 100 timed replacements, including edits inside emphasis. Exclude
 20 warmups per batch. Measure from the first UTF-16 unit through local
 copy and caret placement.
 
-[Hold the engine](../host/windows/tests/field.rs) until system input appears on
-the desktop. Check Contract echoes in order. Time from the first UTF-16 unit
+[Hold the engine](../host/windows/tests/field.rs) while posted characters appear
+in the field. Check Contract echoes in order. Time from the first UTF-16 unit
 including both halves of a surrogate pair. Record first use separately, then
-50 warm replacements per character spread across a refresh period. Measure
-local flush and the first matching [desktop sample](../host/windows/tests/field/echo.rs).
+50 warm replacements per character. Measure to the local flush and compare the
+[window's own surface](../host/windows/tests/field/echo.rs) after each one.
 Exclude the blinking caret and require each glyph to reject the other samples.
-[Screen readback](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getdc)
-can take another refresh if it starts before the copy. Report when sampling
-begins. These timings cannot establish scanout or qualify the presenter.
+Never read the screen, which shows what a signed-in person has open. These
+timings cannot establish composition or scanout or qualify the presenter.
 
 In the [mounted field](../host/windows/src/field/control.rs), keep edits,
 selection, navigation, scrolling and replay inside the content clip. Repaint
@@ -4364,24 +4431,13 @@ end one character to the right before converting. At 96 DPI the longer
 selection used to move the first visible offset from 688 to 689.
 Check both lengths at all four scales.
 
-On Windows 11, [open the emoji picker](https://support.microsoft.com/en-us/windows/hardware/input-devices/windows-keyboard-tips-and-tricks)
-with Windows + period. [Search for a fox](../host/windows/tests/emoji.rs)
-in the first pane. Switching tabs can move focus and lose a keystroke.
-Wait for the focused search box to show the expected prefix before each
-key. Once it shows `fox`, invoke a visible, enabled result through UI
-Automation. To exclude GIFs, require an automation ID starting with
-`item-Emoji-` and a name containing 🦊.
-
-Search keys must stay in the picker. Replace a one-unit selection with
-the two-unit emoji. At the limit, check one undo and redo. One unit over,
-require the original pixels and selection with no undo entry.
-
-The shell can replace a result while the test reads its properties.
-On [`UIA_E_ELEMENTNOTAVAILABLE`](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-error-codes)
-during a lookup, find the control again within the same six-second
-deadline. Send each key and invoke each action once. Propagate any
-invocation error since the edit may already have taken effect. Check
-dismissal against the picker window itself.
+The Windows 11 [emoji picker](https://support.microsoft.com/en-us/windows/hardware/input-devices/windows-keyboard-tips-and-tricks)
+opens only for a real key on the signed-in desktop, so no test opens it.
+[Replace a one-unit selection](../host/windows/tests/field/picker.rs) with
+the two-unit emoji as it does: through a text service, in a composition that
+ends before the service moves the selection. At the limit, check one undo and
+redo. One unit over, require the original pixels and selection with no undo
+entry.
 
 `exact3` commits to **one** text-editing architecture on Windows for all fields—plain inputs, decorated `textarea`s, and Markdown editors. Windowless RichEdit (`EXACT_INK_RICHEDIT`) is not carried; RichEdit is reopened only if a demonstrated requirement cannot be satisfied by the TSF path.
 
@@ -4424,8 +4480,8 @@ dismissal against the picker window itself.
     receive plaintext or bullets as the value.
   - The [desktop check](../host/windows/tests/secure.rs) mounts a compiled
     password field. Verify identical client pixels for distinct values of
-    equal grapheme count, zero units read through TSF, unchanged clipboard
-    sequence, separate-process UIA readback, refusal after a service switch
+    equal grapheme count, zero units read through TSF, copy, cut and undo
+    answered by the field, separate-process UIA readback, refusal after a service switch
     and ordinary editing after blur. Verify the same properties in a mixed
     control tree before admitting secure fields in the runner.
 - **Mixed fields in W2.** Compile [Profile](../host/windows/form/app.contract)
@@ -4556,10 +4612,11 @@ dismissal against the picker window itself.
     focus even with the control focused on its own thread.
     [Select a read-only note](../host/windows/form/tests/desktop/reflow.rs)
     there, then Tab to an editable subject. At each stop check thread
-    focus, both inactive flags and the live caret offset. In the
-    [foreground draft](../host/windows/form/tests/mixed.rs) require focus
-    to follow Tab and check the [active caret](../host/windows/form/tests/desktop/ranges.rs)
-    at the selected range's end.
+    focus, both inactive flags and the live caret offset. In a
+    [draft of another process](../host/windows/form/tests/mixed.rs) require
+    thread focus to follow Tab and check the [caret](../host/windows/form/tests/desktop/ranges.rs)
+    at the selected range's end. No test opens a foreground window, so
+    look at both active flags by hand.
   - Expose [Text and Text2](../host/windows/src/field/control/access/range.rs)
     on ordinary fields. Use Edit for a single line and Document for multiple
     lines. Report text changes after posting edits and selection changes
@@ -4835,7 +4892,7 @@ dismissal against the picker window itself.
     a skipped copy and its reply. The skipped frame must still leave the
     field bounds alone. These two checks cannot make the final copy and
     a concurrent resize atomic.
-  - During a separate presenter stall of at least 200 ms, measure desktop
+  - During a separate presenter stall of at least 200 ms, measure the local
     echo in the mounted name field with the [same samples](../host/windows/tests/field/echo.rs)
     as the isolated engine stall. Change focus and deliver a synthetic
     DPI notification before releasing the page. Verify the last glyph,
@@ -4851,6 +4908,8 @@ dismissal against the picker window itself.
     and selection again before applying a command. Cancel on any change.
     [Dismiss an active menu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-endmenu)
     on close so the window pump can finish pending edits.
+    [Choose by key](../host/windows/form/tests/desktop/menu.rs) in the menu
+    loop itself, and close the window from inside it.
     W3 still qualifies the Forma menu and touch handles.
   - In an editable ordinary field with a constant `spellcheck=true`,
     offer corrections for one selected word of up to 64 UTF-16 units.
@@ -4870,8 +4929,8 @@ dismissal against the picker window itself.
     the range before showing the menu. Query again after the choice
     and repeat the focus and selection checks before [reconversion](https://learn.microsoft.com/en-us/windows/win32/api/ctffunc/nf-ctffunc-itffnreconversion-reconvert).
     [Select a syllable between emoji](../host/windows/form/tests/desktop/conversion.rs)
-    from another process. Check the Menu key, Shift+F10, commit, Undo,
-    Redo and dismissal after returning to the original reading.
+    from another process. Check commit, Undo, Redo and
+    dismissal after returning to the original reading.
   - While the field owns mouse capture, extend a drag beyond the left
     or right edge of an input or above or below a textarea. Use the
     latest pointer position on each timer tick. Preserve the anchor and
@@ -5060,7 +5119,10 @@ dismissal against the picker window itself.
     for the original field, selection and revision outside composition.
     [Check cancellation, a stale selection, navigation and undo](../host/windows/form/tests/desktop/actions.rs).
   - On the first plain Enter in a Markdown list item, apply the
-    shared newline command to the current line alone. Split a
+    shared newline command to the block around the line, as the line
+    alone does not tell a list from a paragraph. In a long block, begin
+    at the first line within 4,096 bytes that must start a quote, a list
+    item or another block. Split a
     nonempty item or continue the list at the end. Keep the first
     task's state and start the second unchecked. Join changes to
     inline markers and the list prefix in one replacement. Use a
@@ -5068,7 +5130,7 @@ dismissal against the picker window itself.
     would fall away from the end of the replacement. Leave later
     lines untouched. An empty item loses its prefix at the end. Keep the change
     and caret movement in one undo step. Skip fenced code and tables.
-    [Bound the input](../host/windows/editor/tests/markdown.rs) to
+    [Bound the line](../host/windows/editor/tests/markdown.rs) to
     4,096 UTF-8 bytes before copying, excluding the line ending.
     Keep literal breaks for Shift+Enter, key repeats, selections,
     longer lines and a continuation that exceeds the field limit.
@@ -5700,9 +5762,20 @@ keeps titles and excerpts aligned when labels inherit the button's
 default centering. [Check both Notes lists](../host/windows/form/tests/desktop/collection.rs)
 after loading the folder.
 
-Keep up to 32 recent DirectWrite layouts per window for labels of at most
-256 UTF-8 bytes each. A scroll can reuse a label when the source text,
+Keep recent DirectWrite layouts per window for labels of at most 256 UTF-8
+bytes each. Above 512 layouts, drop those that neither of the last two frames
+drew. A scroll can reuse a layout when the source text,
 style, logical width and height, alignment and trimming all match.
+
+The CPU painter also [keeps the pixels](../host/windows/src/labels/kept.rs) that
+Direct2D drew for such a label, because each label that it draws again waits for
+Direct2D's software renderer. Drop the pixels that neither of the last two
+frames showed, and hold at most as many as one frame has. Draw the label again
+when its color, scale, subpixel position or place across changes, or when more
+of it shows than was drawn. Clip, opacity and whole pixels down apply when the
+pixels are copied. [Compare each scrolled frame with a new
+window's](../host/windows/tests/labels/cache.rs) at 100%, 125% and 200%.
+
 For hidden overflow publish the padding clip even on a text node
 without children. The desktop painter clips the label itself to that
 edge and its ancestors. With visible overflow keep the ancestor clip
@@ -6636,6 +6709,7 @@ as well as [local light overrides and transparent labels](../host/windows/form/t
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
 
+The menu bar of a packaged app is LLP 1271.005 D8.
 With `apps`, the private [Windows form runner](../host/windows/form/src/desktop/menu.rs)
 uses a [native menu bar](https://learn.microsoft.com/en-us/windows/win32/menurc/using-menus)
 for fixed plans with declared menu buttons, including plans without fields.
@@ -6682,7 +6756,9 @@ requests focus but does not make a row focusable.
 Follow component calls and slot fills. Require one path from the candidate
 to the page without a literal `aria-hidden=true` and, unless
 `Sources::SCROLL_BUTTONS` is set, outside scroll regions and lists.
-Admission leaves open bindings, inert subtrees and layout to presentation.
+Refuse a candidate with a literal `inert=true` or `display="none"` of its own.
+Admission leaves open bindings, inert or undisplayed containers and layout to
+presentation.
 A loose plan or a focused shortcut alone cannot reserve a key. The general
 package import and generated selection remain open under LLP 1172.008.000.
 
@@ -6710,10 +6786,10 @@ change with that snapshot. Only the current provider can stop
 notifications when it disconnects.
 
 The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
-build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
+build host, and one checks that the registration asks Windows not to repeat
+a held chord. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
 check the registration, routing, contention and release on a private
-desktop. One sends Control+Shift+PrintScreen as keyboard input to a hidden
-window and checks that holding the chord runs its command once.
+desktop. No test holds a real key.
 
 Use [TextScaleFactor](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactor)
 for form editors. Subscribe to [size changes](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactorchanged)
@@ -7258,17 +7334,16 @@ open until the draft itself passes on an unlocked desktop.
 ## 2. Execution and exit criteria
 
 1. **Prove the CPU preview.** Run `cargo test -p exact-windows` on both MSVC
-   architectures. On an interactive desktop also run
-   `cargo test -p exact-windows --test window presented_hello_and_tally -- --ignored`.
-   Observe Hello, tally pixels 0 → 1 → 0, a solid button changing color,
-   navigation from a deep link and clean exit. Repeat with `--features warp`
-   and `--features quads`. Compare the visible client with the CPU reference.
-   Sample the edges away from the rounded corners of the desktop window.
-   On a dedicated unlocked desktop also run
-   `cargo test -p exact-windows --test window system_input_and_capture -- --ignored`.
-   Check the child owns the hit point and receives focus before sending keys.
-   Posted messages and synthetic scaling cover regressions only. Report
-   cross-compilation, native execution, desktop and hardware separately.
+   architectures. In a signed-in session also run
+   `cargo test -p exact-windows --test window desktop::presented::presented_hello_and_tally -- --ignored --exact`.
+   It opens its windows on a private desktop and compares their own surface
+   with the CPU reference: Hello, tally pixels 0 → 1 → 0, a solid button
+   changing color, navigation from a deep link and clean exit. No test
+   compares the pixels of a `warp` or `quads` window, because DirectComposition
+   leaves no surface to read, and none sends a real click, because a person may
+   be using the desktop. Posted messages and synthetic scaling cover
+   regressions only. Report cross-compilation, native execution, desktop and
+   hardware separately.
 2. **Establish admission and ownership (D1).** Test inactive fields and
    unsupported sources at load. Bind the same capability decision to the
    build before distributing an app. Establish `ExactApp` before adding

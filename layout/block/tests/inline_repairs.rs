@@ -510,3 +510,158 @@ fn a_parent_ends_at_a_cleared_empty_block_whose_margin_clearance_overrides() {
     assert_eq!(scene.records[&(cleared, 0)].placement.offset.y, px(21));
     assert_eq!(scene.records[&(parent, 0)].geometry.size.height, px(21));
 }
+
+/// The width of a float around a box with no place of its own, or around columns, is the same
+/// in one poll and in many.
+#[test]
+fn a_float_is_as_wide_as_its_content_with_any_budget() {
+    // `position` does not apply to a box that is not made (CSS Display 3 §2.5).
+    let contents = BoxStyle {
+        display: Display::Contents,
+        position: Position::Absolute,
+        ..Default::default()
+    };
+    let mut columns = block();
+    columns.column_style_mut().width = Some(px(50));
+    for (style, text, width) in [(contents, "ab", 32), (columns, "", 50)] {
+        for budget in [1, 7, u32::MAX] {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, block());
+            let float = BoxStyle {
+                float: FloatSide::Left,
+                ..block()
+            };
+            let float = tree.insert(Some(root), float);
+            let child = tree.insert(Some(float), style.clone());
+            tree.set_text(child, text.into());
+            let mut registry = registry();
+            exact_layout_columns::register_columns(&mut registry);
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+            let done = run(&mut job, root, 300, budget);
+            let placed = job.arena().get(done.root).children.get(0).unwrap().fragment;
+            assert_eq!(job.arena().get(placed).size.width, px(width), "{budget}");
+        }
+    }
+}
+
+/// A paragraph's lists of styles and of box edges take a larger place in parts. Every span
+/// keeps its style and its place in the line, past each length the list of styles moves at.
+#[test]
+fn a_span_keeps_its_style_as_the_paragraph_grows() {
+    let spacing = |i: i32| LayoutUnit::from_raw(i + 1);
+    for budget in [1, u32::MAX] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        for i in 0..3_000 {
+            let inline = BoxStyle {
+                display: Display::Inline,
+                ..Default::default()
+            };
+            let span = tree.insert(Some(root), inline);
+            tree.set_text(span, "a".into());
+            let style = TextStyle {
+                letter_spacing: spacing(i),
+                white_space: WhiteSpace::Nowrap,
+                ..Default::default()
+            };
+            tree.set_text_style(span, style);
+        }
+        let mut job = session(tree);
+        let done = run(&mut job, root, 300, budget);
+        let lines = job.arena().get(done.root).lines.unwrap();
+        job.arena().with_lines(lines, |lines| {
+            assert_eq!((lines.len(), lines[0].glyphs.len()), (1, 3_000));
+            let mut x = px(0);
+            for (i, glyph) in (0..).zip(&lines[0].glyphs) {
+                assert_eq!(glyph.position.x, x, "span {i}, {budget} a poll");
+                x = x + px(16) + spacing(i);
+            }
+        });
+    }
+}
+
+#[test]
+fn a_float_leaves_the_lines_before_its_own_as_they_are() {
+    // The lines have no height, so the first one and the float have the same top.
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    let style = TextStyle {
+        font: FontStyle {
+            size: 0.,
+            ..FontStyle::default()
+        },
+        line_height: Some(px(0)),
+        ..TextStyle::default()
+    };
+    let inline = || BoxStyle {
+        display: Display::Inline,
+        ..Default::default()
+    };
+    let word = |tree: &mut SimpleTree, words: &str| {
+        let span = tree.insert(Some(root), inline());
+        tree.set_text_style(span, style.clone());
+        tree.set_text(span, words.into());
+        span
+    };
+    tree.set_text_style(root, style.clone());
+    word(&mut tree, "aa");
+    let mut atomic = sized(10., 0.);
+    atomic.display = Display::InlineBlock;
+    let atomic = tree.insert(Some(root), atomic);
+    let last = word(&mut tree, " cc");
+    let mut float = sized(30., 20.);
+    float.float = FloatSide::Right;
+    let float = tree.insert(Some(last), float);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    job.start(root, space(64), Solver::Block).unwrap();
+    let root = bounded(&mut job, 1, 10_000).unwrap().root;
+    let root = job.arena().get(root);
+    let places = |node| {
+        let at = |c: &PlacedChild| job.arena().get(c.fragment).node == node;
+        let placed = root.children.iter().filter(|c| at(c));
+        placed.map(|c| (c.offset.x, c.offset.y)).collect::<Vec<_>>()
+    };
+    // Chromium and Firefox.
+    assert_eq!(places(atomic), [(px(32), px(0))]);
+    assert_eq!(places(float), [(px(34), px(0))]);
+}
+
+#[test]
+fn a_paragraph_that_holds_a_float_is_not_balanced() {
+    let ends = |wrap: TextWrap, float: Option<f32>| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, block());
+        let style = TextStyle {
+            text_wrap: wrap,
+            ..TextStyle::default()
+        };
+        tree.set_text_style(root, style.clone());
+        let text = tree.insert(
+            Some(root),
+            BoxStyle {
+                display: Display::Inline,
+                ..Default::default()
+            },
+        );
+        tree.set_text_style(text, style);
+        tree.set_text(text, "aa aa aa aa aa aa aa aa aa".into());
+        if let Some(size) = float {
+            let mut float = sized(size, size);
+            float.float = FloatSide::Right;
+            tree.insert(Some(text), float);
+        }
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, all_solvers());
+        job.start(root, space(190), Solver::Block).unwrap();
+        let root = bounded(&mut job, 7, 10_000).unwrap().root;
+        line_summaries(job.arena(), &job.arena().get(root))
+            .iter()
+            .map(|l| l.0)
+            .collect::<Vec<_>>()
+    };
+    let plain = ends(TextWrap::Wrap, None);
+    assert_ne!(ends(TextWrap::Balance, None), plain);
+    // Chromium. Firefox balances it.
+    for size in [0., 10.] {
+        assert_eq!(ends(TextWrap::Balance, Some(size)), plain, "float {size}");
+    }
+}

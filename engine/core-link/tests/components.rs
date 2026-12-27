@@ -50,8 +50,12 @@ fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
         "0-def typed route must not link component execution"
     );
 
+    const TYPED_ROUTES: exact_core_plan::Decoder =
+        exact_core_plan::Decoder::new(DECODE_COMPONENTS, false);
+    assert_eq!(mask & exact_core_plan::PAGINATED, 0);
+    assert!(!paged);
     let decoder = exact_core_plan::Links {
-        decoder: exact_core_plan::Decoder::new(mask, paged),
+        decoder: TYPED_ROUTES,
         property_mask: mask,
         data: None,
         ..exact_core_link::DYNAMIC
@@ -545,12 +549,11 @@ component ShellIcon(size: number, color: string):
 
 #[test]
 fn component_timers_link_on_native_hosts() {
-    let plan = contract::compile(
-        r#"component App:
+    let source = r#"component App:
   view:
     column:
-      Beat()
-      Beat()
+      for id in range(2) key=id:
+        Beat()
 component Beat:
   state n = 0
   action tick:
@@ -559,13 +562,30 @@ component Beat:
     every(100, tick)
   view:
     text n.toString()
-"#,
-    )
+"#;
+    let plan = contract::compile(source).unwrap();
+    let plain =
+        contract::compile(&source.replace("  task beat mount:\n    every(100, tick)\n", ""))
+            .unwrap();
+    for (p, timed) in [(&plan, true), (&plain, false)] {
+        let links = exact_core_link::emit(p).unwrap();
+        let (_, mask) = links.split_once("keyed_regions_with::<").unwrap();
+        let rows = mask.split_once('>').unwrap().0.parse::<u32>().unwrap();
+        assert_eq!(rows & exact_core_plan::TIMERS != 0, timed);
+    }
+    let region = exact_core_plan::keyed_regions_with::<0>();
+    (region.lower)(&plain, exact_core_eval::lower, None, None, None).unwrap();
+    let fixed = contract::compile(&source.replace(
+        "      for id in range(2) key=id:\n        Beat()",
+        "      Beat()\n      Beat()",
+    ))
     .unwrap();
-    assert_eq!(plan.component_def_timers.len(), 1);
-    exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
-    exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
-    exact_core_link::emit_native(&plan, false, false, true, true).unwrap();
+    for plan in [fixed, plan] {
+        assert_eq!(plan.component_def_timers.len(), 1);
+        exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
+        exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+        exact_core_link::emit_native(&plan, false, false, true, true).unwrap();
+    }
 }
 
 #[test]

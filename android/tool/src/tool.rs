@@ -16,6 +16,7 @@ macro_rules! reject_if {
 
 mod activity;
 mod build;
+pub mod command;
 mod delivery;
 mod game;
 #[cfg(test)]
@@ -27,8 +28,8 @@ mod native_views;
 #[path = "../../hybrid/compile/plan.rs"]
 mod plan;
 pub use plan::{
-    needs_child_order, needs_gestures, needs_material_backdrop, read_plan, reads_viewport_scheme,
-    uses_ime,
+    is_fixed_text, needs_child_order, needs_gestures, needs_material_backdrop, read_plan,
+    reads_viewport_scheme, uses_ime,
 };
 mod verify;
 mod world_table;
@@ -79,10 +80,24 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(drop)
 }
 
+/// Whether a `time` shows a date or a time of day, which depend on the zone, or an expression reads the offset.
 /// An `exactTime()` record carries `utcOffset` by default, so look for a read of that field or of the whole record.
 pub fn reads_utc_offset(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
     use exact_plan::Opcode;
-    let mut found = false;
+    let mut found = plan.nodes.iter().any(|node| {
+        let has = |test: &dyn Fn(&exact_plan::BindingsRow) -> bool| {
+            node_bindings(plan, &node).any(|b| test(&b))
+        };
+        has(&|b| b.is_prop(PropId::Datetime))
+            && !has(&|b| {
+                b.is_prop(PropId::TimeFormat)
+                    && matches!(
+                        b.direct_text(plan),
+                        Some("relative" | "timer" | "countdown")
+                    )
+            })
+    });
     plan.each_code(&mut |code| {
         let mut ops = exact_plan::bytecode::instructions_of(plan.code_at(code))
             .flatten()
@@ -112,6 +127,7 @@ pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
 }
 
 pub use build::build;
+pub use delivery::stage_delivery;
 pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
 };
@@ -119,11 +135,14 @@ pub use game::{
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use hybrid_verify::{
     check_hybrid_entries, check_play_input, hybrid_settings, minimum_sdk, parse_verify_hybrid_args,
-    verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
+    stage_icon, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
 };
-pub use native_views::{check_manifests, stage_android_native_views, stage_hybrid};
+pub use native_views::{
+    check_manifests, library::build_rust_modules, stage_android_native_views, stage_hybrid,
+};
 pub use world_table::{
-    generate_world_table, parse_app_worlds, world_stem, Baker, GeneratedWorldTable, WorldSpec,
+    generate_world_table, parse_app_worlds, surfaces, world_stem, Baker, GeneratedWorldTable,
+    WorldSpec,
 };
 
 impl Sizes {

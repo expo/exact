@@ -1,4 +1,5 @@
-//! Runs `VideoPlaybackTest.kt` on the JVM against the real video host.
+//! Runs `VideoPlaybackTest.kt`, `VideoPictureTest.kt`, `AudioPlaybackTest.kt` and `PlaybackLevelTest.kt` on the JVM
+//! against the real hosts.
 
 use super::tools;
 use std::ffi::OsStr;
@@ -18,7 +19,8 @@ pub fn check(
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let app = root.join("app/src/main/java/exact/android");
     let source = std::fs::read_to_string(root.join("tests/jvm/VideoPlaybackTest.kt")).unwrap();
-    // The control bar is a constant of the build, so an app without it runs other branches.
+    // The control bar is a constant of the build, so an app without it runs other branches. The
+    // stacked video, poster and small window are others. One build has all four.
     for controls in [true, false] {
         let out = scratch.join(format!("video-controls-{controls}"));
         std::fs::create_dir_all(&out).unwrap();
@@ -27,6 +29,15 @@ pub fn check(
         assert_eq!(source.matches(setting).count(), 1);
         let seeded = source.replace("const val ENABLED = true", &format!("{setting}{controls}"));
         std::fs::write(&test, seeded).unwrap();
+        // One of the two apps reads how loud its audio plays.
+        let level: &[PathBuf] = if controls {
+            &[
+                app.join("audio/PlaybackLevel.kt"),
+                root.join("tests/jvm/PlaybackLevelTest.kt"),
+            ]
+        } else {
+            &[app.join("PlaybackLevelStub.kt")]
+        };
         let built = kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
             .arg(classes)
@@ -35,6 +46,23 @@ pub fn check(
             .arg(&out)
             .arg(app.join("video/ExactVideoHost.kt"))
             .arg(app.join("video/VideoGeometry.kt"))
+            .args(controls.then(|| app.join("video/VideoAlpha.kt")))
+            .arg(app.join(if controls {
+                "video/VideoPicture.kt"
+            } else {
+                "VideoPictureStub.kt"
+            }))
+            .args(controls.then(|| root.join("tests/jvm/VideoPictureTest.kt")))
+            .args(controls.then(|| app.join("video/VideoPoster.kt")))
+            .arg(app.join("media/PlaybackService.kt"))
+            .arg(app.join("media/PlayerReports.kt"))
+            .arg(app.join("media/MediaSeek.kt"))
+            .arg(app.join("media/MediaArtwork.kt"))
+            .arg(app.join("audio/ExactAudioHost.kt"))
+            .args(level)
+            .arg(root.join("tests/jvm/playback"))
+            .arg(root.join("tests/jvm/AudioPlaybackTest.kt"))
+            .arg(app.join("media/MediaSource.kt"))
             .arg(app.join("images/AppFiles.kt"))
             .arg(&test)
             .output()
@@ -48,18 +76,27 @@ pub fn check(
         let path: Vec<PathBuf> = std::iter::once(out)
             .chain(std::env::split_paths(classes))
             .collect();
-        let run = jdk
-            .command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths(path).unwrap())
-            .arg("exact.android.VideoPlaybackTest")
-            .output()
-            .expect("invoke java");
-        assert!(
-            run.status.success()
-                && tools::diagnostic(&run.stdout).contains("VideoPlaybackTest passed"),
-            "controls {controls}: {}",
-            tools::diagnostic(&run.stderr)
-        );
+        let path = std::env::join_paths(path).unwrap();
+        let suites = [
+            "VideoPlaybackTest",
+            "AudioPlaybackTest",
+            "PlaybackLevelTest",
+            "VideoPictureTest",
+        ];
+        for suite in &suites[..if controls { 4 } else { 2 }] {
+            let run = jdk
+                .command("java")
+                .arg("-cp")
+                .arg(&path)
+                .arg(format!("exact.android.{suite}"))
+                .output()
+                .expect("invoke java");
+            assert!(
+                run.status.success()
+                    && tools::diagnostic(&run.stdout).contains(&format!("{suite} passed")),
+                "{suite}, controls {controls}: {}",
+                tools::diagnostic(&run.stderr)
+            );
+        }
     }
 }

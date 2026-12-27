@@ -1,18 +1,32 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{choose, optional, pick, when};
-use crate::events::reach::EdgeMargin;
+use crate::control_emission::{choose, optional, select};
+use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
+use exact_core_engine::{DevStyleSnapshot, SsrCollection};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
-use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
+use exact_plan::{
+    BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_window_lazy.rs"]
 mod lazy;
 pub(crate) use lazy::lazy_parent;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Widget {
+    Set,
+    Grid,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
+    pub widget: Option<Widget>,
     pub pitch: f64,
+    pub section_spacing: Option<(f64, f64)>,
+    /// Set where each section's footer chooses the margin below it.
+    pub section_gap: Option<SectionGap>,
+    project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
     pub measured: bool,
@@ -23,8 +37,12 @@ pub(crate) struct Window {
     pub end: bool,
     pub start: bool,
     pub scroll: bool,
+    /// Bit 1: `scroll-start="end"`. Bit 2: `scrollFollowEnd=true`.
+    hold: u8,
     pub fragments: bool,
     patch_items: bool,
+    /// A command can scroll smoothly to a row across rows of unknown height.
+    glides: bool,
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
@@ -37,9 +55,18 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    pub fn cold_count(self, count: usize) -> usize {
-        let visible = (self.port.unwrap_or(960.0) / self.pitch).ceil() as usize;
-        count.min(visible.saturating_add(1))
+    /// Whether a row can change its height while it is out of view.
+    pub fn row_content(self) -> bool {
+        self.measured && (self.patch_items || self.section_gap.is_some())
+    }
+
+    // Both the viewport and the snapshot limit the number of rows in the HTML.
+    pub fn cold_count(self, list: &SsrCollection) -> usize {
+        list.rows.len().min(cold_rows(self.port, self.pitch))
+    }
+
+    pub fn complete(self, list: Option<&SsrCollection>) -> bool {
+        list.is_some_and(|list| self.cold_count(list) == list.count)
     }
 
     pub fn row_fields(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
@@ -51,11 +78,25 @@ impl Window {
         } else {
             format!(",windowPitch:{}", self.pitch)
         };
+        match self.widget {
+            Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
+            Some(Widget::Grid) => fields.push_str(",windowWidget:'grid'"),
+            None => (),
+        }
+        if let Some((top, inset)) = self.section_spacing {
+            fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
+        }
+        if let Some(gap) = self.section_gap {
+            fields.push_str(&format!(",sectionGap:{},sectionBare:{}", gap.top, gap.bare));
+        }
         if let Some(code) = self.keep {
             fields.push_str(&format!(
                 ",windowKeep:{}",
                 crate::expr::lower(plan, code, scope)?
             ));
+        }
+        if self.hold != 0 {
+            fields.push_str(&format!(",windowHold:{}", self.hold));
         }
         let mixed = |fact: fn(&Window) -> bool| windows(plan).values().any(|w| !fact(w));
         for (selected, property) in [
@@ -86,9 +127,7 @@ impl Window {
                 ",windowImageRows:true",
             ),
         ] {
-            if selected {
-                fields.push_str(property);
-            }
+            fields.push_if(selected, property);
         }
         Ok(fields)
     }
@@ -108,6 +147,11 @@ pub(crate) fn single_row(
         && plan.uses_at(None, Some(arm)).next().is_none()
         && plan.slots_at(None, Some(arm)).next().is_none())
     .then_some((arm, root, row))
+}
+
+/// The rows that the HTML holds before the page knows the height of the list.
+fn cold_rows(port: Option<f64>, pitch: f64) -> usize {
+    ((port.unwrap_or(960.0) / pitch).ceil() as usize).saturating_add(1)
 }
 
 fn positive(value: Value) -> Option<f64> {
@@ -148,6 +192,36 @@ pub(crate) fn contains_margin(node: exact_core_engine::SsrNode<'_>) -> bool {
         || node.child_nodes().any(contains_margin)
 }
 
+/// Where a list asks to open and to stay, as `Window::hold`. Lowering checks the word.
+fn hold(plan: &Plan, node: &NodesRow) -> Option<u8> {
+    let read = |id| first_prop(plan, node, id).map(|b| scalar_literal(plan, b.expr));
+    let opens = read(PropId::ScrollStart).flatten();
+    let opens = opens.as_ref().and_then(Value::as_str) == Some("end");
+    let follows = match read(PropId::ScrollFollowEnd) {
+        None => false,
+        Some(Some(Value::Bool(follows))) => follows,
+        Some(_) => return None,
+    };
+    Some(u8::from(opens) | u8::from(follows) << 1)
+}
+
+/// Why this list can't keep its place at the end, if it asks for that.
+pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
+    let node = plan.node(id);
+    if node.node_type != NodeType::List as u8 {
+        return None;
+    }
+    match hold(plan, &node) {
+        Some(0) => None,
+        None => Some("On the web `scrollFollowEnd` is `true` or `false`, not an expression."),
+        Some(_) => match pitch(plan, id) {
+            None => Some("The web draws every row of this list at once, so it can't open or stay at its end."),
+            Some(window) if window.document => Some("This list grows with its page, so it has no end of its own to scroll to."),
+            Some(_) => None,
+        },
+    }
+}
+
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     use NodeType::{Image, Text, View};
     use StyleId::*;
@@ -159,7 +233,11 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         style(n, id)
             .as_ref()
             .and_then(Value::as_str)
-            .is_some_and(|v| values.contains(&v))
+            .is_some_and(|v| {
+                values
+                    .iter()
+                    .any(|word| v.trim().eq_ignore_ascii_case(word))
+            })
     };
     let allows = |n: &NodesRow, id, values: &[&str]| !has_style(n, id) || one_of(n, id, values);
     let in_flow = |n: &NodesRow| {
@@ -194,10 +272,14 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         first_style(plan, &row, id)
             .is_none_or(|b| crate::list_hint::literal_length(plan, b.expr, id).is_some())
     };
+    let sectioned = prop(node, PropId::ListStyle)
+        .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")));
+    let chosen_bottom = sectioned.then(|| chosen_bottom(plan, &row)).flatten();
     // A negative margin makes a slot shorter than its row, and a computed one can be negative.
     // Contract refuses both on this element, except in `margin-block`.
     let overlaps = |margin| {
         has_style(&row, margin)
+            && !(margin == MarginBottom && chosen_bottom.is_some())
             && !style(&row, margin).is_some_and(|value| match value.as_str() {
                 Some(text) => !text.contains('-'),
                 None => matches!(value, Value::Number(n) if n >= 0.),
@@ -225,10 +307,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         .filter(|_| plain && !any_style(&row, &edges) && !any_style(&row, &other));
     allows(node, OverflowY, &["auto", "scroll"]).then_some(())?;
     let port = style(node, Height).and_then(fixed_pixels);
-    let capped = !allows(node, MaxHeight, &["none"]);
-    let flex_port = (style(node, FlexGrow).and_then(positive).is_some() || capped)
+    let content = ["none", "auto", "min-content", "max-content", "fit-content"];
+    // The page measures a height it cannot know here.
+    let bounded = !allows(node, Height, &content) || !allows(node, MaxHeight, &content);
+    let flex_port = style(node, FlexGrow).and_then(positive).is_some()
         && matches!(style(node, MinHeight), Some(Value::Number(0.0)));
-    let document = port.is_none() && !flex_port;
+    let document = !bounded && !flex_port;
     // Document ports already account for padding via the rail bounding rect.
     let padded = !document && has_style(node, PaddingTop);
     if document {
@@ -245,11 +329,9 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 && !any_style(&owner, &[OverflowY, OverflowX])
                 && [Height, MaxHeight, FlexBasis]
                     .into_iter()
-                    .all(|s| allows(&owner, s, &["auto", "none"])))
+                    .all(|s| allows(&owner, s, &content)))
             .then_some(())?;
         }
-    } else if has_style(node, Height) && port.is_none() {
-        return None;
     }
     let keep = first_prop(plan, node, PropId::KeepMounted).map(|b| b.expr);
     let (pitch, estimate) = match fixed {
@@ -262,6 +344,18 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             }
         }
     };
+    let hold = hold(plan, node)?;
+    // The HTML already holds every row of a short list that is written out in the source.
+    if bounded
+        && hold == 0
+        && !flex_port
+        && port.is_none()
+        && estimate.is_none()
+        && crate::list_hint::literal_list_count(plan, region.subject)
+            .is_some_and(|count| count <= cold_rows(port, pitch))
+    {
+        return None;
+    }
     let start = plan
         .events(node)
         .any(|event| event == EventKind::Reachstart);
@@ -278,17 +372,19 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     };
     let parent = Some(NodesId(root as u32));
     let fragment_children = descendants(plan, parent, row.arm, 0, &row_id);
-    let changing = |node: &NodesRow, depth| {
-        depth != 0
-            || !node.handlers.is_empty()
+    let dynamic = |code| !exact_plan::bytecode::is_literal(plan, plan.code(code));
+    let changing = |site: usize, node: &NodesRow| {
+        !node.handlers.is_empty()
             || matches!(
                 NodeType::from_wire(node.node_type),
                 Some(NodeType::TextInput | NodeType::Control | NodeType::Video)
             )
-            || crate::plan::bindings(plan, node)
-                .any(|binding| !exact_plan::bytecode::is_literal(plan, plan.code(binding.expr)))
+            || crate::plan::bindings(plan, node).any(|binding| dynamic(binding.expr))
+            // A shared component's prop has a literal placeholder. Its caller supplies the value.
+            || plan.uses_at(Some(NodesId(site as u32)), node.arm).any(|(_, call)| {
+                call.args.iter().any(|arg| dynamic(plan.arg(arg).expr))
+            })
     };
-    let patch_items = changing(&row, 0) || descendants(plan, parent, row.arm, 0, &changing);
     let end = plan.events(node).any(|event| event == EventKind::Reachend);
     let margin = match prop(node, PropId::ReachMargin) {
         Some(value) => value.as_str().and_then(EdgeMargin::parse),
@@ -298,8 +394,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         None => None,
     };
     let mut image_rows = tag == "img";
-    let mut pins = keep.is_some() || can_pin(plan, &row);
-    reached(plan, vec![(parent, row.arm)], |node| {
+    let mut pins = keep.is_some();
+    let mut patch_items = false;
+    let mut special = false;
+    let regions = reached(plan, vec![(None, row.arm)], |site, node| {
+        patch_items = patch_items || changing(site, node);
+        special = special || lazy::special(plan, node);
         image_rows |= node.node_type == Image as u8
             && crate::projection::nodes::plan_element(plan, node)
                 .is_ok_and(|(tag, _)| tag == "img");
@@ -309,20 +409,53 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let edge_margin =
         end && fixed.is_none() || (start || end) && margin.is_none_or(EdgeMargin::nonzero);
     let fragments = fragment_children || row_id(&row, 0);
-    let (lazy, recycle, item_only_key) =
-        lazy::classify(plan, arm, &row, root, region, fragments, patch_items);
+    patch_items |= !regions.is_empty();
+    let (lazy, item_only_key) = lazy::classify(plan, arm, &row, root, region, fragments);
+    let recycle = lazy && patch_items && !special;
     let image = |node: &NodesRow, _| lazy::image(plan, node);
+    // Section margins collapse in ordinary flow. An absolute slot already
+    // includes the preceding section's full bottom margin in its measured height.
+    let (section_spacing, section_gap) = if sectioned {
+        // Contract proves each margin is a fixed length across rows and modes.
+        let top = fixed_margin(plan, &crate::mode::style(plan, &row, MarginTop)?)?;
+        if let Some((bare, bottom)) = chosen_bottom {
+            // The stylesheet collapses the chosen margin with the next section's top.
+            (Some((0., top)), Some(SectionGap { top, bare, bottom }))
+        } else {
+            let bottom = crate::mode::style(plan, &row, MarginBottom)?;
+            let inset = top.min(fixed_margin(plan, &bottom)?);
+            (Some((top - inset, inset)), None)
+        }
+    } else {
+        (None, None)
+    };
+    let role = fixed_role(plan, id).filter(|_| section_spacing.is_none());
+    let widget = match role.as_deref().and_then(crate::press_keys::applied) {
+        Some("grid" | "treegrid") => Some(Widget::Grid),
+        Some("listbox" | "menu" | "tree" | "tablist" | "radiogroup" | "feed") => Some(Widget::Set),
+        _ => None,
+    };
     Some(Window {
+        widget,
         pitch,
+        section_spacing,
+        section_gap,
+        project_sections: lazy
+            && section_spacing.is_some()
+            && prop(node, PropId::AccessibilityRole).is_none(),
         port,
         document,
         measured: fixed.is_none(),
+        glides: fixed.is_none()
+            && (crate::commands::selected(plan).smooth_seek
+                || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
         padded,
         keep,
         estimate,
         pins,
         start,
         scroll,
+        hold,
         fragments,
         patch_items,
         fragment_children,
@@ -336,6 +469,50 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
         row_root: root,
     })
+}
+
+fn margin_length(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<f64> {
+    let (style, _) = crate::mode::read(plan, binding, value, 0).ok()?;
+    let RowValue::Dimension(length) = style.get(StyleId::from_bit(binding.id.into())?) else {
+        return None;
+    };
+    Some(f64::from(length.at_basis(&Default::default(), 0.)))
+}
+
+fn fixed_margin(plan: &Plan, binding: &BindingsRow) -> Option<f64> {
+    margin_length(plan, binding, &scalar_literal(plan, binding.expr)?)
+}
+
+/// The margins around a section whose footer chooses the one below it.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionGap {
+    pub top: f64,
+    /// The bottom margin without the footer.
+    bare: f64,
+    bottom: exact_plan::Code,
+}
+
+impl SectionGap {
+    /// Whether a section has its footer, as script inside its row's `scope`. The plan holds both
+    /// margins in pixels, and the one below a footer is the smaller.
+    pub fn footed(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
+        let bottom = crate::expr::lower(plan, self.bottom, scope)?;
+        Ok(format!("({bottom})<{}", self.bare))
+    }
+}
+
+/// The bottom margin without a footer, where a section's footer chooses between two.
+fn chosen_bottom(plan: &Plan, row: &NodesRow) -> Option<(f64, exact_plan::Code)> {
+    let binding = crate::mode::style(plan, row, StyleId::MarginBottom)?;
+    if scalar_literal(plan, binding.expr).is_some() {
+        return None;
+    }
+    let mut bare = 0_f64;
+    exact_core_plan::binding_closed_values(plan, &binding, |value| {
+        bare = bare.max(margin_length(plan, &binding, &value).filter(|n| *n >= 0.)?);
+        Some(())
+    })?;
+    Some((bare, binding.expr))
 }
 
 fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
@@ -380,8 +557,30 @@ fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
     })
 }
 
+/// Includes constant derives, which can remain runtime reads in the emitted role.
+pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
+    crate::projection::props::constant(plan, id.0 as usize, PropId::AccessibilityRole, true)
+}
+
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
+}
+
+/// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
+/// leaves the rows of a list without a window to the script.
+pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live: bool) -> bool {
+    let site = runner.view_site(view).unwrap();
+    let list = runner.collection(view);
+    match pitch(plan, site) {
+        Some(window) => !window.complete(list),
+        None => list.is_some_and(|list| {
+            let blank = live
+                && list.count > 0
+                && !visit_list(plan, site)
+                && !crate::routes::split::pane(plan, site.0 as usize);
+            blank || list.rows.len() < list.count
+        }),
+    }
 }
 
 /// Inline row roots need an explicit block display in their slots.
@@ -407,7 +606,7 @@ fn window_regions(plan: &Plan) -> BTreeSet<usize> {
         .map(|&i| NodesId(i as u32))
         .map(|site| (Some(site), plan.node(site).arm))
         .collect();
-    reached(plan, lists, |node| {
+    reached(plan, lists, |_, node| {
         !matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::List | NodeType::ScrollView)
@@ -415,19 +614,34 @@ fn window_regions(plan: &Plan) -> BTreeSet<usize> {
     })
 }
 
+/// Text in a measured row must invalidate the row even when a component draws it.
+pub(crate) fn measured_nodes(plan: &Plan) -> BTreeSet<usize> {
+    let mut nodes = BTreeSet::new();
+    let roots = windows(plan)
+        .values()
+        .filter(|window| window.row_content())
+        .map(|window| (None, plan.node(NodesId(window.row_root as u32)).arm))
+        .collect();
+    reached(plan, roots, |id, _| {
+        nodes.insert(id);
+        true
+    });
+    nodes
+}
+
 // A shared component has no lexical parent, so walk to it from its calls. `enter` sees each
 // node on the way and says whether to walk its children. The answer is the regions reached.
 fn reached(
     plan: &Plan,
     mut pending: Vec<(Option<NodesId>, Option<exact_plan::ArmsId>)>,
-    mut enter: impl FnMut(&NodesRow) -> bool,
+    mut enter: impl FnMut(usize, &NodesRow) -> bool,
 ) -> BTreeSet<usize> {
     let mut regions = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    let scopes = exact_core_regions::template::component_scopes(plan);
+    let scopes = std::cell::LazyCell::new(|| exact_core_regions::template::component_scopes(plan));
     while let Some((parent, arm)) = pending.pop() {
         for (i, node) in plan.nodes_at(parent, arm) {
-            if enter(&node) {
+            if enter(i, &node) {
                 pending.push((Some(NodesId(i as u32)), arm));
             }
         }
@@ -447,24 +661,36 @@ fn reached(
     regions
 }
 
-pub(crate) fn owns_intersection(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, node, true) || first_prop(plan, node, PropId::IntersectMargin).is_some()
-}
-
 pub(crate) fn contains_node(plan: &Plan, node: &NodesRow) -> bool {
-    contains(plan, node, false)
+    crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|site| {
+        NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List)
+            && pitch(plan, site).is_some()
+    })
 }
 
-fn contains(plan: &Plan, node: &NodesRow, stop_at_list: bool) -> bool {
-    for site in crate::mode::ancestry(plan, crate::mode::parent(plan, node)) {
-        if NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List) {
-            let window = pitch(plan, site).is_some();
-            if window || stop_at_list {
-                return window;
-            }
-        }
-    }
-    false
+pub(crate) fn widgets(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.widget.is_some())
+}
+
+/// `scroll-behavior` can make a scroll without a `behavior` smooth.
+fn scrolls_smoothly(plan: &Plan) -> bool {
+    plan.view_bindings().any(|b| {
+        b.kind == BindingKind::Style
+            && b.id == StyleId::ScrollBehavior as u16
+            && literal_string(plan, b.expr) != Some("auto")
+    })
+}
+
+pub(crate) fn glides(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.glides)
+}
+
+pub(crate) fn padded(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.padded)
+}
+
+pub(crate) fn holds_end(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.hold != 0)
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -544,17 +770,17 @@ pub(crate) fn route_restore(
     )
 }
 
-pub(crate) fn styles_rows(plan: &Plan, virtualized: exact_plan::BindingsRow) -> bool {
-    !matches!(
-        scalar_literal(plan, virtualized.expr),
-        Some(Value::Bool(false))
-    )
+pub(crate) fn styles_rows(plan: &Plan, site: usize, virtualized: exact_plan::BindingsRow) -> bool {
+    !windows(plan).contains_key(&site)
+        && !matches!(
+            scalar_literal(plan, virtualized.expr),
+            Some(Value::Bool(false))
+        )
 }
 
 pub(crate) fn containment(plan: &Plan) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
-        !windows(plan).contains_key(&i)
-            && first_prop(plan, &node, PropId::Virtualized).is_some_and(|b| styles_rows(plan, b))
+        first_prop(plan, &node, PropId::Virtualized).is_some_and(|b| styles_rows(plan, i, b))
     })
 }
 
@@ -598,6 +824,10 @@ macro_rules! window_flags {
 
 window_flags! {
     window,
+    widgets => window.widget.is_some(),
+    sections => window.section_spacing.is_some(),
+    pub section_gaps => window.section_gap.is_some(),
+    project_sections => window.project_sections,
     document => window.document,
     element => !window.document,
     proven => !window.measured,
@@ -614,9 +844,12 @@ window_flags! {
     start => window.start,
     end => window.end,
     pub scroll => window.scroll,
+    pub holds_end => window.hold != 0,
     pub(crate) fragments => window.fragments,
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
+    row_content => window.row_content(),
+    glides => window.glides,
     fragment_children => window.fragment_children,
     images => window.images,
     no_images => !window.images,
@@ -680,6 +913,96 @@ impl Selection {
     }
 }
 
+/// Whether an element that leaves the window can show another row.
+pub(crate) fn recycles(plan: &Plan) -> bool {
+    windows(plan).values().any(|window| window.recycle)
+}
+
+/// Write the custom styles and the symbol of the row that a recycled element now shows.
+pub(crate) fn wire_recycling(
+    windows: &mut String,
+    plan: &Plan,
+    census: &crate::census::Census,
+    rows: crate::projection::nodes::LiveRows,
+) -> Result<(), String> {
+    if !census.list_windows.recycle {
+        return Ok(());
+    }
+    let artwork = crate::projection::nodes::reused_artwork(plan, rows);
+    windows.patch("/*list.artwork*/", artwork)?;
+    if !crate::expr::Helper::Custom.needed(plan) {
+        return Ok(());
+    }
+    // A recycled node changes owners even when both rows have a style attribute.
+    windows.after(
+        "function windowReuse(node,row){",
+        "if(node._customAttrs||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
+    )?;
+    let mut step = crate::bindings::custom_step(plan).to_owned();
+    if census.sdui_document {
+        windows.after("function windowReuse(node,row){", "node._x3st=null;")?;
+        if !census.development {
+            let write = crate::sdui::publish::ROW_STYLE;
+            step.push_str(&format!("if(name==='style'){{{write}continue;}}"));
+        }
+    }
+    windows.after("const value=attrs[name];", &step)
+}
+
+#[derive(Default)]
+pub(crate) struct Adoption<'a> {
+    pub publication: Option<&'a crate::viewport_list::Adoption>,
+    pub continued: bool,
+    pub cold: bool,
+    pub artwork: bool,
+}
+
+const SCROLL_TO: &str = "/*either-port{*/{if(port===node)node.scrollTo({top:offset/*padded{*/+(state.inset??0)/*}else{*//*}padded*/,behavior:'instant'});else window.scrollTo({top:scrollY+rail.getBoundingClientRect().top+offset,behavior:'instant'});}/*}else{*//*document-port{*/window.scrollTo({top:scrollY+rail.getBoundingClientRect().top+offset,behavior:'instant'});/*}else{*/node.scrollTo({top:offset/*padded{*/+(state.inset??0)/*}else{*//*}padded*/,behavior:'instant'});/*}document-port*//*}either-port*/";
+const PREVIEW: &str = "/*lazy{*//*scoped{*/if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}/*}else{*/if(row._w)row=row._r||windowResolve(null,{...row});/*}scoped*//*}else{*//*}lazy*/";
+
+/// Keeps the first and last rows mounted while the reader is within the margin of their edge.
+fn edge_pins(selection: Selection) -> Result<String, String> {
+    let uniform_margin = selection.margin.and_then(EdgeMargin::uniform);
+    let (read, [before, after]) = match uniform_margin {
+        Some(margin) => ("", margin.expressions("height")),
+        None => (
+            "const [before,after]=listEdgeMargins(node,height);",
+            ["before".into(), "after".into()],
+        ),
+    };
+    let nearby = format!("offsetAt(last)<offset+height+{after}");
+    let nearby = if selection.measured_end {
+        let seen = format!("state.near?.(height,{after})");
+        if before == "0" && after == "0" {
+            seen
+        } else if uniform_margin.is_none() {
+            format!("(({before}>0||{after}>0)&&{nearby}||{seen})")
+        } else {
+            format!("({nearby}||{seen})")
+        }
+    } else {
+        nearby
+    };
+    crate::control_emission::parts(
+        include_str!("list-window-edge.js"),
+        &[
+            ("margins", read),
+            (
+                "leading-edge",
+                &optional(selection.start, || {
+                    format!("if(first>0&&node._startQueue&&offsetAt(1)>offset-({before})&&!pins.includes(0))pins.push(0);")
+                }),
+            ),
+            (
+                "trailing-edge",
+                &optional(selection.end, || {
+                    format!("if(last>=end&&node._edgeQueue&&{nearby}&&!pins.includes(last))pins.push(last);")
+                }),
+            ),
+        ],
+    )
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "Runtime flags mirror emission facts."
@@ -689,618 +1012,161 @@ pub(crate) fn runtime(
     (record_scroll, keep_heights): (bool, bool),
     route_links: bool,
     selection: Selection,
-    publication: Option<&crate::viewport_list::Adoption>,
+    after_scroll: bool,
+    adoption: Adoption,
     retained: bool,
     intersection: bool,
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<String, String> {
     let kept = keep_heights && selection.estimated;
-    let fresh = kept && selection.measured_reach;
-    let save_height = selection.reach || selection.measured_element;
-    let counter = when(development);
-    let pins = when(selection.pins || selection.edge_margin);
-    let focus = when(selection.pins);
-    let margin = when(selection.edge_margin);
-    let measured = when(selection.estimated);
-    let keep = when(kept);
-    let fresh_only = when(fresh);
-    let approach = when(selection.measured_end);
-    let baked = publication.is_some();
+    let publication = adoption.publication;
     let staged = publication.is_some_and(|a| a.window);
-    let cold = when(baked);
-    let fragments = when(selection.fragments);
-    let child = when(selection.fragment_children);
-    let fragment_count = child("node.windowRowWork.fragmentNodes=0;");
     let either_port = selection.document && selection.element;
-    let mixed_extent = selection.proven && selection.estimated;
-    let variable_extent = when(mixed_extent);
-    let height_guard = variable_extent("if(state.heights)");
-    let mixed_pins = selection.pins && selection.unpinned;
-    let mixed_margin = selection.edge_margin && selection.no_edge_margin;
-    let mixed_items = selection.patch_items && selection.literal_items;
-    let mixed_recycle = selection.recycle && selection.no_recycle;
+    let either_extent = selection.proven && selection.estimated;
+    let pinned = selection.pins || selection.edge_margin;
     let images = selection.images && selection.lazy;
-    let mixed_images = images && selection.no_images;
-    let mixed_rows = selection.image_rows && selection.no_image_rows;
-    let (template, lazy_runtime) = lazy::parts(
-        development,
-        selection,
-        staged,
-        mixed_items,
-        mixed_recycle,
-        retained,
-        (scoped, qualified_keys, scoped_ids),
-    )?;
-    let remove_items = "if(changed[0]<before.length)for(const [i,slot]of state.slots)\n    if(!keys.has(slot.dataset.k.slice(2)))windowRemoveSlot(state,i,slot);";
-    let patch_items = [
-        choose(
-            staged,
-            "if((!state.rows||changed[0]<before.length)",
-            "if(changed[0]<before.length",
-        ),
-        "&&state.slots.size)windowPatchBand(state,rows,keys);\n",
-        "  else for(const [i,slot]of state.slots){\n",
-        "    const next=rows[keys.get(slot.dataset.k.slice(2))];\n",
-        "    if(next)windowPatchItem(slot,next);\n",
-        "    else windowRemoveSlot(state,i,slot);\n",
-        "  }",
-    ]
-    .concat();
-    let mounted_items = if mixed_items {
-        format!("if(state.patchItems){{{patch_items}}}else {remove_items}")
-    } else if selection.patch_items {
-        patch_items
-    } else {
-        remove_items.to_owned()
-    };
-    fn ports(
-        element: bool,
-        document: bool,
-    ) -> impl for<'a> Fn(&'a str, &'a str, &'a str) -> &'a str {
-        move |local, page, both| match (element, document) {
-            (true, true) => both,
-            (false, true) => page,
-            _ => local,
-        }
+    let mut source = String::from(include_str!("list-window.js"));
+    // A slot that the first script made or adopted has a key. Its published item can be stale.
+    let baked = publication.is_some();
+    source.push_if(baked, include_str!("list-window-baked.js"));
+    // A development host finds a row by its key (`revealRow`).
+    let keyed = development || baked || selection.scroll || selection.keep;
+    source.push_if(keyed, include_str!("list-window-item.js"));
+    source.push_if(selection.scroll, include_str!("list-window-scroll.js"));
+    source.push_if(selection.keep, include_str!("list-window-keep.js"));
+    source.push_if(selection.holds_end, include_str!("list-window-end.js"));
+    if selection.lazy {
+        source.push_str(include_str!("list-window-lazy.js"));
+        source.push_if(selection.recycle, include_str!("list-window-reuse.js"));
+        let pages = selection.page_items_indexed.is_some();
+        source.push_if(pages, include_str!("list-window-pages.js"));
+        source.push_if(selection.images, include_str!("list-window-images.js"));
     }
-    let port_part = ports(selection.element, selection.document);
-    let kept_port = ports(selection.measured_element, selection.measured_document);
-    let extent = |publish: &str, proven: &str| {
-        if mixed_extent {
-            format!("if(state.publish){publish}else {proven}")
-        } else if selection.estimated {
-            publish.to_owned()
-        } else {
-            proven.to_owned()
-        }
-    };
-    let measured_port = port_part("port", "rail", "port===node?port:rail");
-    let direct_width = kept && !either_port;
-    let width_argument = if direct_width {
-        String::new()
-    } else {
-        format!("{measured_port},")
-    };
-    let listen_pins = "node.addEventListener('focusout',queue,{signal});document.addEventListener('selectionchange',queue,{signal});";
-    // Start each gesture against the published rail, including a rail
-    // that an accepted append has published before mounting its rows.
-    let live_offset = port_part(
-        "y",
-        "-rail.getBoundingClientRect().top",
-        "(port===node?y:-rail.getBoundingClientRect().top)",
-    );
-    // Window offsets are relative to the first row. Only DOM reads and writes
-    // include the gap between the top of the scrollport and the rail.
-    let padded = when(selection.padded);
-    let inset = padded("-(state.inset??0)");
-    let padding = padded("+(state.inset??0)");
-    let samples = counter("node.windowRowWork.endMoves++;");
-    let end_work = approach("endMoves:0,");
-    let snapshot = if selection.measured_end {
-        format!(
-            concat!(
-                "const s=state,y=port.scrollTop,d=y-(s.y||0);s.y=y;",
-                "if(d&&s.total&&node._edgeQueue){{{samples}",
-                "let a=s.scrolling&&s.a;if(!a){{const x={live_offset}{inset}-d;a=s.a={{n:s.total,o:x,x,h:port.clientHeight}};}}",
-                "a.o=Math.min(a.o,a.x+=d);}}"
-            ),
-            live_offset = live_offset,
-            inset = inset,
-            samples = samples
-        )
-    } else {
-        String::new()
-    };
-    // A measured end distinguishes retreat from forward travel. The rail's
-    // gesture owner only reads whether scrolling is active.
-    let scroll = if mixed_extent && selection.measured_end {
-        format!("if(state.observer){{{snapshot}s.scrolling=d<0?-1:1;}}")
-    } else if mixed_extent {
-        "if(state.observer)state.scrolling=true;".into()
-    } else if selection.measured_end {
-        format!("{snapshot}s.scrolling=d<0?-1:1;")
-    } else {
-        measured("state.scrolling=true;").to_owned()
-    };
-    let report = when(selection.scroll);
-    let scroll_report = report("if(row.windowScroll)state.scrollPending=true;");
-    let relative = |expr: &str| match selection.padded {
-        true => format!("({expr}){inset}"),
-        false => expr.to_owned(),
-    };
-    let read_offset = relative(port_part(
-        "port.scrollTop",
-        "-rail.getBoundingClientRect().top",
-        "port===node?port.scrollTop:-rail.getBoundingClientRect().top",
-    ));
-    let raw = format!("offset{padding}");
-    let element = format!("node.scrollTo({{top:{raw},behavior:'instant'}});");
-    let document = "window.scrollTo({top:scrollY+rail.getBoundingClientRect().top+offset,behavior:'instant'});";
-    let both = format!("{{if(port===node){element}else {document}}}");
-    let scroll_owner = port_part(&element, document, &both);
-    let correct = if mixed_extent {
-        format!("{{if(state.move)state.move(offset);else {scroll_owner}}}")
-    } else if selection.estimated {
-        "state.move(offset);".into()
-    } else {
-        scroll_owner.into()
-    };
-    let anchor_active = port_part(
-        "actual>0",
-        "actual>=0&&port.scrollTop>0",
-        "(port===node?actual>0:actual>=0&&port.scrollTop>0)",
-    );
-    let revise = "rows,key,actual-top,actual";
-    let place = if selection.fragments {
-        "windowBand(node,state,undefined,true);"
-    } else {
-        "windowBand(node,state,true);"
-    };
-    // A retained key must move inside the last index unless the list grows.
-    // Remember the transition here; two accepted turns can precede one band.
-    let rearm = pick(selection.end, "const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;");
-    #[rustfmt::skip]
-    let mut source = crate::control_emission::parts(
-        template,
+    source.push_if(record_scroll, include_str!("list-window-anchor.js"));
+    if selection.edge_margin {
+        source.push_str(&edge_pins(selection)?);
+    }
+    // Searches copies of unmounted rows, including stubs inside another list.
+    source.push_if(selection.fragments, include_str!("list-window-fragment.js"));
+    source.push_if(selection.estimated, include_str!("list-window-measured.js"));
+    for (hook, body) in [
+        ("/*list.scroll-to*/", SCROLL_TO),
+        ("/*list.preview*/", PREVIEW),
+        ("/*list.native-link*/", crate::routes::NATIVE_LINK),
+        ("/*list.style*/", crate::mutation::BIND_STYLE),
+        (
+            "/*list.key-budget*/",
+            &exact_plan::strings::MAX_STRING.to_string(),
+        ),
+    ] {
+        source = source.replace(hook, body);
+    }
+    // A choice stands before each one that contains it. An `either-` choice reads a row's own
+    // setting on a page with lists of both kinds.
+    let source = select(
+        &source,
         &[
-            ("check-pitch",if selection.resize_pitch {"state.nextPitch=pitch;if(state.next===rows&&pitch!==state.pitch)state.queue();"}else{""}),
-            ("declared-pins", if selection.keep {"if(row.windowKeep)windowKeep(state,rows,row.windowKeep);"} else {""}),
-            // A newly built subtree can receive a focus command as soon as the turn mounts it.
-            ("detached-pins", if selection.keep {"&&!state.requestPins"} else {""}),
-            ("hidden-pins", if selection.keep {"&&!state.requestPins"} else {""}),
-            ("deliver-pins", if selection.keep {"if(state.requestPins)windowBand(node,state);"} else {""}),
-            ("include-pins", if selection.keep {"for(const i of state.authoredPins||[])if((i<first||i>=end)&&!pins.includes(i))pins.push(i);state.requestPins=false;"}else{""}),
-            ("height-holder", keep("const windowHeights=new Map();")),
-            ("reuse-heights", keep("if(state.reuse){state.reuse=0;state.revise(rows);}")),
-            ("keep-leading", &if kept {
-                format!("{height_guard}for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);")
-            } else { String::new() }),
-            ("retry-before", keep("const i=state.indexed;")),
-            ("retry-after", keep("i!==state.indexed&&retryScroll();")),
-            ("leading", &if kept {
-                let document = kept_port("", ",scrollY+offset-actual", ",port===node?undefined:scrollY+offset-actual");
-                let scrolled = kept_port("", "&&scrollY>0", "&&(port===node||scrollY>0)");
-                format!("// The last band records the row before route placement can clamp the port.\n  {height_guard}state.leading=offset>0{scrolled}&&rows[start]?[rows[start].key,offset-offsetAt(start),{raw}{document}]:null;\n  ")
-            } else { String::new() }),
-            ("cold-rail", cold("node.firstElementChild||")),
-            ("cold-style", cold("if(!rail.style.position)")),
-            ("port", port_part("node", "document.scrollingElement", "row.windowDocument?document.scrollingElement:node")),
-            ("scroll-target", port_part("node", "document", "port===node?node:document")),
-            ("queue-inset", inset),
-            ("make-extent", pick(selection.proven, "offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),")),
-            ("item-selection", if mixed_items { "patchItems:row.windowPatch," } else { "" }),
-            ("padding-selection", padded("padded:row.windowPadded,")),
-            ("read-padding", padded("state.inset=state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0;")),
-            ("discover-start", if selection.page_items_indexed.is_some() { "rows._publish?.(before)??" } else { "" }),
-            ("pool-init", ""),
-            ("mounted-items", &mounted_items),
-            // Resize delivery can move existing slots. Band membership and rail size wait for the frame.
+            ("widgets", selection.widgets),
+            ("section-gaps", selection.section_gaps),
+            ("sections", selection.sections),
+            ("section-roles", selection.project_sections),
+            ("work", development),
+            ("glides", selection.glides),
+            ("padded", selection.padded),
+            ("artwork", adoption.artwork),
+            ("cold", adoption.cold),
+            ("staged", staged),
+            // Until the first frame, the adopted rows can be anywhere in the list.
+            ("keeps-baked", staged || adoption.continued),
+            ("baked", baked),
+            ("reach", selection.reach),
+            ("continued", adoption.continued),
+            ("retained", retained),
+            ("intersection", intersection),
+            ("route-links", route_links),
+            ("scoped", scoped),
+            ("scoped-ids", scoped_ids),
+            ("qualified", qualified_keys),
+            ("indexed", selection.page_items_indexed == Some(true)),
+            ("lazy-scopes", selection.lazy && scoped),
+            ("lazy", selection.lazy),
+            ("fresh", kept && selection.measured_reach),
             (
-                "resize",
-                if mixed_extent {
-                    format!("entries=>{{if(state.resize?.(entries)&&state.rows===state.next){place}queue();}}")
-                } else if selection.estimated {
-                    format!("entries=>{{if(state.resize(entries)&&state.rows===state.next){place}queue();}}")
-                } else {
-                    "queue".into()
-                }.as_str(),
+                "either-items",
+                selection.patch_items && selection.literal_items,
             ),
-            ("placement-argument", measured(",placing")),
-            ("measured-placement", &optional(selection.estimated, || {
-                let count = counter("windowWork.positions++;");
-                let restore = if mixed_extent {
-                    "offset=state.restore?.(offset,actual-top,placing)??offset;"
-                } else {
-                    "offset=state.restore(offset,actual-top,placing);"
-                };
-                format!("{restore}if(placing){{if(changed)for(const [i,slot]of slots){{{count}windowSlotStyle(offsetAt(i),slot);}}if(offset!==actual){correct}return;}}")
-            })),
+            ("row-content", selection.row_content),
+            ("pages", selection.page_items_indexed.is_some()),
+            ("discovers", !development && selection.lazy),
+            ("document-port", selection.document),
+            ("either-port", either_port),
+            ("document-kept-port", selection.measured_document),
             (
-                "measured-port",
-                &optional(selection.estimated, || {
-                    let guard = variable_extent("if(row.windowEstimate)");
-                    format!(
-                        "{guard}measuredWindowExtent(state,observer,{width_argument}signal,scrollTarget);"
-                    )
-                }),
+                "either-kept-port",
+                selection.measured_element && selection.measured_document,
             ),
-            ("observe-document-rail", port_part("", "observer.observe(rail);", "if(port!==node)observer.observe(rail);")),
-            ("port-rect", port_part(
-                "",
-                "const rect=rail.getBoundingClientRect();",
-                "const rect=port===node?null:rail.getBoundingClientRect();",
-            )),
-            ("hidden-document-rail", port_part("", "||!rect.width&&!rect.height", "||rect&&!rect.width&&!rect.height")),
-            ("scroll-record", report("scrollRecord:row.windowScroll,")),
-            ("fragment-open", fragments("if(row.windowFragment)windowFragmentLists.add(state);")),
-            ("fragment-close", fragments("windowFragmentLists.delete(state);")),
-            ("fragment-queue", fragments("if(row.windowFragment)windowQueueFragment();")),
-            ("fragment-argument", fragments(",landing")),
-            ("fragment-offset", fragments("if(landing!==undefined)offset=offsetAt(landing);")),
-            ("fragment-write", fragments("landing===undefined&&")),
-            ("fragment-work", &format!("{}{}", fragments(counter("node.windowRowWork.fragments=0;")), counter(fragment_count))),
+            ("either-extent", either_extent),
+            ("proven", selection.proven),
+            ("resize-pitch", selection.resize_pitch),
+            ("direct-width", kept && !either_port),
             (
-                "scroll-queue",
-                &if scroll.is_empty() && scroll_report.is_empty() {
-                    "onScroll".to_owned()
-                } else {
-                    format!("event=>{{{scroll}{scroll_report}onScroll(event);}}")
-                },
+                "saves-height",
+                selection.reach || selection.measured_element,
             ),
-            ("report-scroll", pick(selection.scroll, "if(state.scrollPending){state.scrollPending=false;state.reportScroll?.(windowScrollEvent(state));}")),
-            ("disconnect-intersection", if intersection { "node._windowIntersection?.disconnect();" } else { "" }),
+            ("fragment-children", selection.fragment_children),
+            ("fragments", selection.fragments),
+            ("either-images", images && selection.no_images),
+            ("images", images),
             (
-                "mark-keys",
-                &format!("{rearm}{}", if mixed_extent {
-                    "state.markKeys?.(changed);"
-                } else {
-                    measured("state.markKeys(changed);")
-                }),
+                "either-rows",
+                selection.image_rows && selection.no_image_rows,
             ),
-            ("prepare-extent", &extent(
-                "state.publish(state.offsetAt(rows.length));",
-                "state.rail.style.height=(rows.length*pitch)+'px';",
-            )),
-            ("observe-approach", &if selection.measured_end {
-                let frame = if selection.fragments { "!placing&&landing===undefined" } else { "!placing" };
-                let count = counter("windowWork.endObservations=(windowWork.endObservations??0)+1;");
-                format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
-            } else { String::new() }),
-            ("edge-height", if save_height { "state.height=" } else { "" }),
-            ("empty-edges", measured(concat!(
-                "while(first&&state.empty?.(first-1))first--;\n  ",
-                "while(end<rows.length&&state.empty?.(end))end++;\n  ",
-            ))),
-            ("read-offset", &relative(port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop"))),
-            ("read-clamped", &read_offset),
-            // CSS Scroll Anchoring suppresses adjustments at a scroller's zero offset.
-            // https://drafts.csswg.org/css-scroll-anchoring/#suppression-triggers
-            ("anchor-active", anchor_active),
-            ("saved-pixel", keep("if(state.savedPixel!==undefined&&(changed||state.savedPixel!==port.scrollTop))state.savedPixel=undefined;")),
-            ("key-offset", if kept {
-                // Until the reader moves or edits the list, measurements respect a pixel-only restore.
-                "if(state.savedPixel===undefined){offset=windowOffset(state,key,offset-top)??offset;}"
-            } else if record_scroll {
-                "offset=windowOffset(state,key,offset-top,rows)??offset;"
-            } else {
-                "const i=state.keys.get(key)??-1;\nif(i>=0)offset+=offsetAt(i)-top;"
-            }),
-            ("shrink-source", &extent(
-                "state.publish(offsetAt(rows.length),true);",
-                "rail.style.height=offsetAt(rows.length)+'px';",
-            )),
-            ("revise-extent", &if mixed_extent {
-                format!("changed=state.revise?.({revise})||changed;")
-            } else if selection.estimated {
-                format!("changed=state.revise({revise})||changed;")
-            } else { String::new() }),
-            ("unwatch-band", measured("for(const slot of slots.values())if(slot.parentElement!==rail)state.observer?.unobserve(slot);")),
-            ("observe", measured("state.observer?.observe(slot);")),
-            ("observe-crossing", measured("state.observer?.observe(slot);")),
-            ("unobserve", measured("state.observer?.unobserve(slot);")),
+            ("window-image", selection.image_rows),
+            ("window-element", selection.measured_element),
+            ("either-recycle", selection.no_recycle),
             (
-                "publish-extent",
-                if mixed_extent {
-                    "if(state.revise)state.publish(offsetAt(rows.length));"
-                } else {
-                    measured("state.publish(offsetAt(rows.length));")
-                },
+                "literal-items",
+                selection.literal_items || !selection.patch_items,
             ),
-            ("scroll-owner", &correct),
-            // A structural first turn has already stamped the published slots.
-            // Only a patch may start observers and ask for a live band.
-            ("cold-slots", pick(staged, "node._bakedSlots||")),
-            ("adopt", if staged {
-                "if(node._bakedSlots)delete node._bakedSlots;else windowAdopt(state,rows);"
-            } else { cold("windowAdopt(state,rows);") }),
+            ("patch-items", selection.patch_items),
             // A refused turn binds only the published slots. A frame would
             // evaluate additional rows after the restored preference returns.
-            ("restore-slots", if publication.is_some_and(|a| a.restore_window) {
-                choose(selection.patch_items,
-                    "if(restoringWindow){for(const [i,slot]of node._bakedSlots??[])windowPatchItem(slot,rows[i]);return;}",
-                    "if(restoringWindow)return;")
-            } else { "" }),
+            ("restores", publication.is_some_and(|a| a.restore_window)),
+            // A newly built subtree can receive a focus command as soon as the turn mounts it.
+            ("keep", selection.keep),
+            ("either-pins", selection.unpinned),
             (
-                "edge-margin",
-                pick(mixed_margin, "edgeMargin:row.windowMargin,"),
+                "either-margin",
+                selection.edge_margin && selection.no_edge_margin,
             ),
+            ("margin", selection.edge_margin),
+            ("pins", selection.pins),
+            ("pinned", pinned),
+            ("enters", selection.edge_margin || selection.keep),
             (
-                "read-pins",
-                &format!(
-                    "{}{}{}{}{}",
-                    pins(choose(selection.pins, "const pins=[],", "const pins=[];")),
-                    focus("selection=document.getSelection();"),
-                    pick(mixed_pins, "if(node._windowPins)"),
-                    focus(concat!(
-                        "for(let target of [document.activeElement,",
-                        "selection?.isCollapsed?null:selection?.anchorNode,selection?.isCollapsed?null:selection?.focusNode]){",
-                        "while(target&&target.parentElement!==rail)target=target.parentElement;",
-                        "if(!target)continue;let i=Number(target.getAttribute('aria-posinset'))-1;",
-                        "const key=target.firstElementChild?.dataset.k;",
-                        "if(changed&&rows[i]?.key!==key)i=state.keys.get(key)??-1;",
-                        "if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);}"
-                    )),
-                    if mixed_margin {
-                        "if(state.edgeMargin)windowEdgePins(state,first,end,offset,height,pins);"
-                    } else {
-                        margin("windowEdgePins(state,first,end,offset,height,pins);")
-                    },
-                ),
+                "leads",
+                selection.keep || selection.start && selection.edge_margin,
             ),
-            (
-                "listen-pins",
-                &if mixed_pins {
-                    format!("if(row.windowPins){{node._windowPins=true;{listen_pins}}}")
-                } else {
-                    focus(listen_pins).to_owned()
-                },
-            ),
-            ("enter-band", if selection.edge_margin || selection.keep { "const enter=" }
-                else { "windowOutside(first,end,state.first,state.end," }),
-            ("finish-band", if selection.edge_margin || selection.keep {
-                ";windowOutside(first,end,state.first,state.end,enter);for(const i of pins)enter(i);"
-            } else { ");" }),
-            ("order-leading-pin", if selection.keep {"if(i<first&&!next)next=slots.get(first)||null;"} else if selection.start {
-                margin("if(i<first&&!next)next=slots.get(first)||null;")
-            } else { "" }),
-            ("same-pins", pins("&&pins.join()===state.pins?.join()")),
-            ("same-offset", measured(if selection.fragments {
-                "&&(landing!==undefined||offset===actual)"
-            } else {
-                "&&offset===actual"
-            })),
-            ("keep-pin", pins("if(pins.includes(i))return;")),
-            ("merge-pins", pins(".concat(pins).sort((a,b)=>a-b)")),
-            ("leave-pins", pins("for(const i of state.pins||[])if(i<first||i>=end)leave(i);")),
-            ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
-            ("skip-pin", pins("if(slots.has(i))return;")),
-            ("save-pins", pins("state.pins=pins;")),
-            ("image-selection", &format!("{}{}",
-                pick(mixed_images, "fetches:row.windowImages,"),
-                pick(mixed_rows, "imageRows:row.windowImageRows,"))),
-            ("fetch-images", match (images, mixed_images) {
-                (_, true) => "if(state.fetches)windowImages(state);",
-                (true, _) => "windowImages(state);",
-                _ => "",
-            }),
-            ("queue-edge", match (selection.start, selection.end) {
-                (true, true) => "node._edgeQueue?.();node._startQueue?.();",
-                (true, false) => "node._startQueue?.();",
-                (false, true) => "node._edgeQueue?.();",
-                _ => "",
-            }),
-            ("reset-rail-slots", if retained { "rail._slots=null;" } else { "" }),
-            ("work-init", &if development {
-                format!("node.windowRowWork={{{end_work}frames:0,reads:0,positions:0,mounted:0,removed:0,patches:0,prefix:0,measurements:0,discovered:0,reindexed:0}};")
-            } else { String::new() }),
-            ("work-discover", counter("node.windowRowWork.discovered++;")),
-            ("work-frame", counter("const windowWork=node.windowRowWork;windowWork.frames++;windowWork.reads+=2;")),
-            ("work-leave", counter("const work=state.node.windowRowWork;work.positions++;work.removed++;")),
-            ("work-enter", counter("windowWork.positions++;windowWork.mounted++;windowWork.patches++;")),
-            ("work-publish", counter("windowWork.positions+=wanted.length;windowWork.patches+=wanted.length;")),
+            ("start", selection.start),
+            // A retained key must move inside the last index unless the list grows.
+            // Remember the transition here; two accepted turns can precede one band.
+            ("end", selection.end),
+            ("after-scroll", after_scroll && selection.scroll),
+            ("scroll", selection.scroll),
+            ("holds-end", selection.holds_end),
+            ("measured", selection.estimated),
+            // Until the reader moves or edits the list, measurements respect a pixel-only restore.
+            ("recorded", record_scroll),
+            ("window-kept", kept),
+            // A measured end distinguishes retreat from forward travel. The rail's
+            // gesture owner only reads whether scrolling is active.
+            // Back can restore a position without a scroll event. Until the first event,
+            // the band's position is where the next gesture starts.
+            ("measured-end", selection.measured_end),
+            ("recycle", selection.recycle),
+            ("scroll-events", selection.estimated || selection.scroll),
         ],
-    )?;
-    for (selected, runtime) in [
-        (baked, include_str!("list-window-baked.js")),
-        (
-            baked || selection.scroll || selection.keep,
-            include_str!("list-window-item.js"),
-        ),
-        (selection.scroll, include_str!("list-window-scroll.js")),
-        (selection.keep, include_str!("list-window-keep.js")),
-        (intersection, include_str!("list-window-intersection.js")),
-    ] {
-        if selected {
-            source.push_str(runtime);
-        }
-    }
-    source.push_str(&lazy_runtime);
-    if record_scroll {
-        let anchor = crate::routes::select_template(
-            include_str!("list-window-anchor.js"),
-            "window-kept",
-            kept,
-        );
-        let next = format!("next{padding}");
-        let mixed = format!("y+({next}-a[3])");
-        let parts: &[(&str, &str)] = if kept {
-            &[
-                ("recorded-offset", kept_port("a[3]", "a[4]", "(a[4]??a[3])")),
-                ("restored-offset", kept_port(&next, "y+(next-a[3])", &mixed)),
-            ]
-        } else {
-            &[("offset-read", &read_offset)]
-        };
-        source.push_str(&crate::control_emission::parts(&anchor, parts)?);
-    }
-    if selection.edge_margin {
-        let uniform_margin = selection.margin.and_then(EdgeMargin::uniform);
-        let (read, [before, after]) = match uniform_margin {
-            Some(margin) => ("", margin.expressions("height")),
-            None => (
-                "const [before,after]=listEdgeMargins(node,height);",
-                ["before".into(), "after".into()],
-            ),
-        };
-        source.push_str(&crate::control_emission::parts(
-            include_str!("list-window-edge.js"),
-            &[
-                ("margins", read),
-                ("leading-edge", &if selection.start {
-                    format!("if(first>0&&node._startQueue&&offsetAt(1)>offset-({before})&&!pins.includes(0))pins.push(0);")
-                } else { String::new() }),
-                ("trailing-edge", &if selection.end {
-                    let nearby = format!("offsetAt(last)<offset+height+{after}");
-                    let nearby = if selection.measured_end {
-                        let seen = format!("state.near?.(height,{after})");
-                        if before == "0" && after == "0" {
-                            seen
-                        } else if uniform_margin.is_none() {
-                            format!("(({before}>0||{after}>0)&&{nearby}||{seen})")
-                        } else {
-                            format!("({nearby}||{seen})")
-                        }
-                    } else {
-                        nearby
-                    };
-                    format!("if(last>=end&&node._edgeQueue&&{nearby}&&!pins.includes(last))pins.push(last);")
-                } else { String::new() }),
-            ],
-        )?);
-    }
-    if selection.fragments {
-        // Search copies of unmounted rows, including stubs inside another list.
-        let preview = when(selection.lazy)(if scoped {
-            "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
-        } else {
-            "if(row._w)row=row._r||windowResolve(null,{...row});"
-        });
-        let read = counter("state.node.windowRowWork.fragments++;");
-        let (test, target) = if selection.fragment_children {
-            let arg = counter(",work");
-            let count = counter("work.fragmentNodes++;");
-            source.push_str(&format!(
-                "function windowFragmentRow(row,id{arg}){{{count}{preview}return row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id{arg}));}}\n"
-            ));
-            let work = counter(",state.node.windowRowWork");
-            let test = format!("{read}return windowFragmentRow(row,id{work})");
-            (test, "document.getElementById(id)")
-        } else {
-            (
-                format!("{read}{preview}return row.attrs.id===id"),
-                "state.slots.get(index)?.firstElementChild",
-            )
-        };
-        source.push_str(&crate::control_emission::parts(
-            include_str!("list-window-fragment.js"),
-            &[
-                ("fragment-match", &test),
-                ("fragment-target", target),
-                ("native-link", crate::routes::NATIVE_LINK),
-                (
-                    "click-fallback",
-                    when(route_links)("if(!window.navigation)"),
-                ),
-            ],
-        )?);
-    }
-    if selection.estimated {
-        let work = counter("node.windowRowWork.prefix++;");
-        let template = crate::routes::select_template(
-            include_str!("list-window-measured.js"),
-            "window-element",
-            selection.measured_element,
-        );
-        let template = crate::routes::select_template(&template, "window-kept", kept);
-        let template = crate::control_emission::parts(
-            &template,
-            &[("image-guard", pick(mixed_rows, "state.imageRows&&"))],
-        )?;
-        let template =
-            crate::routes::select_template(&template, "window-image", selection.image_rows);
-        let extent = crate::control_emission::parts(
-            &template,
-            &[
-                ("pitch-binding", if selection.resize_pitch {"let"}else{"const"}),
-                ("apply-pitch",if selection.resize_pitch {"if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}"}else{""}),
-                ("width-parameter", if direct_width { "" } else { "widthTarget," }),
-                ("width-target", if direct_width { measured_port } else { "widthTarget" }),
-                ("indexed-rows", keep("state.indexed=")),
-                ("fresh-heights", fresh_only("const fresh=new Set();")),
-                ("clear-fresh", fresh_only("fresh.clear();")),
-                (
-                    "forget-height",
-                    if fresh {
-                        "{heights.delete(oldKey);fresh.delete(oldKey);}"
-                    } else {
-                        "heights.delete(oldKey);"
-                    },
-                ),
-                ("record-fresh", fresh_only("fresh.add(key);")),
-                ("measured-keys", if fresh { "fresh" } else { "heights" }),
-                ("work-add", work),
-                ("work-sum", work),
-                ("work-search", work),
-                (
-                    "work-anchor",
-                    counter(
-                        "node.windowRowWork.resetChecks=(node.windowRowWork.resetChecks??0)+1;",
-                    ),
-                ),
-                (
-                    "work-correct",
-                    counter(
-                        "node.windowRowWork.corrections=(node.windowRowWork.corrections??0)+1;",
-                    ),
-                ),
-                (
-                    "retire-approach",
-                    approach("if(positions.length){state.a=null;state.y=port.scrollTop;}"),
-                ),
-                ("reset-approach", approach("state.a=null;")),
-                (
-                    "reset-rail",
-                    // A reset can replace the old rail during travel if the
-                    // current viewport still fits at the same offset.
-                    approach(
-                        "const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);",
-                    ),
-                ),
-                ("travel-before", ""),
-                ("scroll-owner", scroll_owner),
-                (
-                    "save-travel",
-                    if selection.measured_end {
-                        "state.y=port.scrollTop;if(anchor)anchor.y=state.y;"
-                    } else {
-                        "if(anchor)anchor.y=port.scrollTop;"
-                    },
-                ),
-                (
-                    "focus-reset",
-                    focus("node.addEventListener('focusin',()=>{anchor=undefined;},{signal});"),
-                ),
-                (
-                    "approached",
-                    &optional(selection.measured_end, || {
-                        let count = counter(
-                            "const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;",
-                        );
-                        // A height change invalidates reach on the old rail, as a width reset does.
-                        format!(
-                            "state.near=(h,m,c)=>{{{count}const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;}};"
-                        )
-                    }),
-                ),
-                ("work-reindex", counter("node.windowRowWork.reindexed++;")),
-                (
-                    "work-measure",
-                    counter("node.windowRowWork.measurements++;"),
-                ),
-            ],
-        )?;
-        source.push_str(&extent);
-    }
+    );
     if development {
         return Ok(source);
     }

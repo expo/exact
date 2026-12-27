@@ -2,6 +2,7 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
+use crate::carried::ImageLoading;
 use exact_image_api::ImageSize;
 
 /// Snapshot row for a mounted `Image` node (`ImageSource` + optional `ImageStyle` + colour role).
@@ -20,6 +21,14 @@ pub struct ImageNodeRow {
     pub observes_result: bool,
 }
 
+/// How a native button that its host draws places its symbol and its title.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CaptionAxis {
+    pub column: bool,
+    /// The distance between them, in points.
+    pub gap: f32,
+}
+
 /// Snapshot row for a mounted `Svg` / `SvgPart` node (`VectorPaint`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VectorNodeRow {
@@ -29,7 +38,9 @@ pub struct VectorNodeRow {
     pub fill: (u32, u32, u32),
     pub stroke: (u32, u32, u32),
     #[cfg(exact_vectors)]
-    pub metrics: [u32; 3],
+    pub metrics: [u32; 4],
+    #[cfg(feature = "shape-values")]
+    pub shape: exact_vector::shapes::ShapeValues,
 }
 
 type ImageRows = (Vec<ImageNodeRow>, Vec<VectorNodeRow>);
@@ -43,8 +54,6 @@ fn image_site((k, s): &(exact_scene::Kind, exact_core_plan::Site)) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Resolve the picture and list through the live scene before reading ahead.
     pub fn next_image_sources(&self, list: u32, image: u32, forward: bool) -> Option<Vec<&str>> {
@@ -57,7 +66,11 @@ where
 
     // A bundled document belongs to a plan declaration. List instances can share the
     // bytes, but only a live instance can authorize a load or change its layout.
-    fn webview_target(&self, session: u64, target: Target) -> Option<(exact_core::SlotId, u32)> {
+    pub(super) fn webview_target(
+        &self,
+        session: u64,
+        target: Target,
+    ) -> Option<(exact_core::SlotId, u32)> {
         if self.view.scene.session() != session {
             return None;
         }
@@ -111,7 +124,10 @@ where
     }
 
     #[cfg(any(exact_native, feature = "document-reader"))]
-    fn document_source(&self, slot: exact_core::SlotId) -> Option<alloc::string::String> {
+    pub(super) fn document_source(
+        &self,
+        slot: exact_core::SlotId,
+    ) -> Option<alloc::string::String> {
         use exact_core::scene_delta::columns::Value;
         let reader = self.session.as_ref()?.reader();
         let row = reader.get(slot)?;
@@ -180,6 +196,37 @@ where
         Ok(())
     }
 
+    /// Report what a web page in the current `iframe` did, as `frames::navigation` takes it.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_told(
+        &mut self,
+        (session, target, resource, source): (u64, Target, u32, &str),
+        event: exact_plan::EventKind,
+        state: [bool; 3],
+        texts: [&str; 5],
+    ) -> Result<(), String> {
+        if self.webview_current(session, target, resource, source) {
+            let record = crate::input::frames::navigation(state, texts);
+            self.companion_event(target.node, event, Some(record))?;
+        }
+        Ok(())
+    }
+
+    /// Report that the current document has ended its messages.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_closed(
+        &mut self,
+        session: u64,
+        target: Target,
+        resource: u32,
+        source: &str,
+    ) -> Result<(), String> {
+        if self.webview_current(session, target, resource, source) {
+            self.companion_event(target.node, exact_plan::EventKind::Close, None)?;
+        }
+        Ok(())
+    }
+
     /// A shown document can still be delivering events while its replacement is pending.
     #[cfg(any(exact_native, feature = "document-reader"))]
     pub fn webview_source_matches(&self, session: u64, target: Target, source: &str) -> bool {
@@ -189,7 +236,20 @@ where
         self.document_source(slot).as_deref() == Some(source)
     }
 
+    /// Whether a load reports a document other than the one the frame asks for now.
+    #[cfg(exact_android_frames)]
+    pub(crate) fn stale_document(
+        &self,
+        kind: exact_scene::NativeEvent,
+        target: Target,
+        source: &str,
+    ) -> bool {
+        kind == exact_scene::NativeEvent::Load
+            && !self.webview_source_matches(self.view.scene.session(), target, source)
+    }
+
     /// Accept an isolated height observation at the width of this frame (LLP 1253.002 D3).
+    /// The natural width stays that of an `iframe`, 300 px.
     pub fn webview_size(
         &mut self,
         session: u64,
@@ -219,7 +279,7 @@ where
             return false;
         };
         if session
-            .set_intrinsic_size(slot, Some((width, height)))
+            .set_intrinsic_size(slot, Some((300., height)))
             .is_err()
         {
             return false;
@@ -323,7 +383,7 @@ where
     fn image_source(
         &self,
         row: &TextNode,
-    ) -> Result<Option<(u32, String, Option<[u32; 2]>)>, String> {
+    ) -> Result<Option<(u32, String, Option<[u32; 2]>, bool)>, String> {
         let resolve = exact_schema::apple_symbol_name;
         #[cfg(exact_canvas_images)]
         let resolve: fn(&str) -> &str = if self.view.sites.portable_symbols {
@@ -331,9 +391,16 @@ where
         } else {
             resolve
         };
-        row.image(resolve)
-            .map(|opt| opt.map(|f| (f.kind, f.source, f.tint)))
-            .map_err(|e| format!("{e:?}"))
+        let Some(f) = row.image(resolve).map_err(|e| format!("{e:?}"))? else {
+            return Ok(None);
+        };
+        let loading = ImageLoading::read(row.properties.carried().as_deref());
+        Ok(Some((
+            loading.kind(f.kind),
+            f.source,
+            f.tint,
+            loading == ImageLoading::Lazy,
+        )))
     }
 
     fn collect_image_and_vector_rows(
@@ -357,13 +424,27 @@ where
             let size = row.layout.map_or([0.; 2], |l| {
                 [l.rect.width as f32 / 64., l.rect.height as f32 / 64.]
             });
-            let paint = styles.paint(site.declaration, &row, size);
+            #[cfg_attr(not(exact_accent_roles), allow(unused_mut))]
+            let mut paint = styles.paint(site.declaration, &row, size);
+            #[cfg(exact_accent_roles)]
+            let accented = sites.accent(styles, &row, paint.as_mut());
+            #[cfg(exact_accent_roles)]
+            let row = accented.map_or(row, |accented| accented.row);
             let paint = paint.as_ref();
             if site.node_type != NodeType::Image as u8 {
-                let data =
-                    crate::border::resolve_vector_paint(kind, site, &row, paint, styles, |p| {
-                        sites.site(styles, p).map(|(_, s)| s)
-                    })?;
+                let data = crate::border::resolve_vector_paint(
+                    kind,
+                    site,
+                    &row,
+                    paint,
+                    styles,
+                    |p| sites.site(styles, p).map(|(_, s)| s),
+                    |colour| {
+                        #[cfg(exact_accent_roles)]
+                        let colour = sites.drawn_accent(styles, row.id, colour);
+                        colour
+                    },
+                )?;
                 vectors.push(VectorNodeRow {
                     node,
                     site: data.site,
@@ -372,10 +453,12 @@ where
                     stroke: data.stroke,
                     #[cfg(exact_vectors)]
                     metrics: data.metrics.map(f32::to_bits),
+                    #[cfg(feature = "shape-values")]
+                    shape: crate::border::shape_values(&self.plan, kind, site, &row, paint, styles),
                 });
                 continue;
             }
-            let Some((kind, source, symbol)) = self.image_source(&row)? else {
+            let Some((kind, source, symbol, lazy)) = self.image_source(&row)? else {
                 continue;
             };
             let tint = sites.image_paint(styles, &row, kind, symbol, paint.and_then(|p| p.tint));
@@ -412,7 +495,7 @@ where
                 palette: paint
                     .filter(|_| !colors.is_empty())
                     .and_then(|p| p.symbol_palette.clone()),
-                lazy: crate::carried::image_is_lazy(&row.properties),
+                lazy,
                 observes_result,
             });
         }
@@ -612,7 +695,7 @@ where
                 if !is_image {
                     continue;
                 }
-                let (kind, current_source, _) =
+                let (kind, current_source, ..) =
                     self.image_source(&row).ok().flatten().unwrap_or_default();
                 if current_source != size.source {
                     continue;
@@ -699,12 +782,13 @@ where
         Verdict::Accepted
     }
 
-    /// A receipt can outlive a mount or a change of source at the same node.
+    /// A receipt can outlive a mount or a change of source at the same node. A failure
+    /// carries the reason that the image's `error` action gets.
     pub fn terminal_image_result(
         &mut self,
         image: &ImageNodeRow,
         generation: u32,
-        loaded: bool,
+        result: Result<(), &str>,
     ) -> Result<(), String> {
         let Some(row) = self.shown_row(image.node, generation) else {
             return Ok(());
@@ -712,18 +796,17 @@ where
 
         if self
             .image_source(&row)?
-            .is_none_or(|(kind, src, _)| kind != image.kind || src != image.source)
+            .is_none_or(|(kind, src, ..)| kind != image.kind || src != image.source)
         {
             return Ok(());
         }
-        if loaded {
-            self.companion_event(image.node, EventKind::Load, None)
-        } else {
-            self.companion_event(
+        match result {
+            Ok(()) => self.companion_event(image.node, EventKind::Load, None),
+            Err(reason) => self.companion_event(
                 image.node,
                 EventKind::Error,
-                Some(exact_plan::Value::str("error")),
-            )
+                Some(exact_plan::Value::str(reason)),
+            ),
         }
     }
 
@@ -732,6 +815,18 @@ where
         let (session, slot) = self.mounted_node(node)?;
         let layout = session.reader().get(slot)?.layout?;
         Some(layout.text.size(layout.font_size))
+    }
+
+    /// How the button `node` places its symbol and its title, as layout measured them.
+    pub fn caption_axis(&self, node: u32) -> Option<CaptionAxis> {
+        let (session, slot) = self.mounted_node(node)?;
+        let reader = session.style_reader();
+        let style = reader.computed_style(slot)?;
+        let (column, gap) = style.caption_axis();
+        Some(CaptionAxis {
+            column,
+            gap: crate::carried::spacing(gap).unwrap_or(0.),
+        })
     }
 
     /// Live generation of host node `node` in the current mounted session, if mounted.

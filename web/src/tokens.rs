@@ -247,7 +247,8 @@ impl Design {
         let app = app.canonicalize().map_err(|error| error.to_string())?;
         let entry = app.join("app.contract");
         let imported: Arc<BTreeMap<_, _>> = Arc::new(
-            contract::source_graph(&entry)
+            contract::CompileSession::for_target(Some("web"))
+                .source_graph(&entry)
                 .sources
                 .into_iter()
                 .map(|source| source.path)
@@ -376,7 +377,16 @@ impl Design {
     }
     /// Publish the development page from the files this session opened.
     pub fn publish(&mut self, out: &Path) -> exact_op::Envelope {
+        self.publish_session(out, false).0
+    }
+
+    pub fn publish_session(
+        &mut self,
+        out: &Path,
+        test_hooks: bool,
+    ) -> (exact_op::Envelope, Option<crate::TestSettings>) {
         let mut census = crate::census::Census::design();
+        census.test_hooks = test_hooks;
         census.edit_only = false;
         census.asset_cache.clone_from(&self.assets);
         census.session_selection = self.selection;
@@ -418,7 +428,13 @@ impl Design {
             self.make_current_paint_exclusive();
             self.revision = Arc::new(());
         }
-        result
+        let settings = census.test_plan.map(|(plan, auth)| crate::TestSettings {
+            plan,
+            auth,
+            app_id: census.app_id.unwrap_or_default(),
+            settings: census.settings,
+        });
+        (result, settings)
     }
     pub fn prepare(&self, name: &str, value: &str) -> Result<(String, serde_json::Value), String> {
         self.check_imports()?;
@@ -693,7 +709,7 @@ fn edit_session(
     source: &str,
     imported: &BTreeMap<PathBuf, String>,
 ) -> contract::CompileSession {
-    let mut session = contract::CompileSession::new();
+    let mut session = contract::CompileSession::for_target(Some("web"));
     session.set_contract_overlays(overlays(app, source, imported));
     if let Some(path) = design_path {
         session.set_design_overlay(Some((path.to_path_buf(), design.into())));
@@ -791,7 +807,7 @@ fn edit_tokens(
         return Err("The page's selected design changed. Reopen it before editing.".into());
     }
     let source = design.source.as_str();
-    let mut session = contract::CompileSession::new();
+    let mut session = contract::CompileSession::for_target(Some("web"));
     session.set_contract_overlays(design.source_overlays());
     session.set_design_overlay(Some((path.to_path_buf(), before.into())));
     let params = session.params_of(&entry);

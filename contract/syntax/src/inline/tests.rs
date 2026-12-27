@@ -10,6 +10,95 @@ use std::collections::BTreeMap;
 const NAMES: [&str; 4] = ["a", "b", "o", "p"];
 
 #[test]
+fn shared_bodies_inline_calls_outside_the_retained_context() {
+    use crate::Node;
+    let file = crate::parse(
+        r#"component App
+  view
+    Card()
+component Card
+  view
+    column
+      Label()
+      column popover="auto"
+        Label()
+component Label
+  view
+    text "Label"
+"#,
+    )
+    .unwrap();
+    let compiled = ["Card".into(), "Label".into()].into();
+    for retained in [None, Some(false), Some(true)] {
+        let keep = |name: &str, _, popover| name == "Card" || retained == Some(popover);
+        let (_, bodies, errors) = super::expand_selective_sites(
+            &file,
+            &compiled,
+            Some(&keep),
+            false,
+            &Default::default(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let calls: Vec<_> = Node::walk(&bodies[1].view)
+            .filter_map(|node| match node {
+                Node::Use { name, .. } if name == "Label" => Some(true),
+                Node::Element { tag, .. } if tag == "text" => Some(false),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(calls, [retained == Some(false), retained == Some(true)]);
+    }
+}
+
+#[test]
+fn a_shared_body_drops_the_content_that_a_call_never_draws() {
+    use crate::Node;
+    // `Pass` hands its own content to `Closed`, so it draws none either.
+    let file = crate::parse(
+        r#"component App
+  view
+    Page()
+component Page
+  view
+    column
+      Open()
+        button "open" press=noop()
+      Closed()
+        button "closed" press=noop()
+      Pass()
+        button "pass" press=noop()
+component Open
+  slot
+  view
+    column
+      children
+component Closed
+  slot
+  view
+    text "Closed"
+component Pass
+  slot
+  view
+    Closed()
+      children
+"#,
+    )
+    .unwrap();
+    let compiled = ["Page", "Open", "Closed", "Pass"].map(String::from).into();
+    let (_, bodies, errors) =
+        super::expand_selective_sites(&file, &compiled, None, false, &Default::default());
+    assert!(errors.is_empty(), "{errors:?}");
+    let filled: Vec<_> = (bodies.iter().skip(1))
+        .flat_map(|c| Node::walk(&c.view))
+        .filter_map(|node| match node {
+            Node::Use { name, children, .. } if !children.is_empty() => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(filled, ["Open"]);
+}
+
+#[test]
 fn a_repeated_computed_prop_is_evaluated_once_per_binding() {
     let evaluations = range_calls(
         r#"component App
@@ -101,6 +190,46 @@ component Counted
 }
 
 #[test]
+fn inject_default_fills_the_unprovided_call_and_preview() {
+    let mut file = crate::parse(
+        r#"component App:
+  view:
+    column:
+      Word()
+      CompactPane()
+component CompactPane:
+  provide:
+    compact = true
+  view:
+    Word()
+component Word:
+  inject:
+    compact: bool = false
+  view:
+    text "Word" padding=(compact ? 4 : 12)
+preview "Standalone":
+  Word()
+"#,
+    )
+    .unwrap();
+    let padding = |file: &crate::File| {
+        let view = super::inline(file).unwrap();
+        crate::Node::walk(&view)
+            .filter_map(|node| match node {
+                crate::Node::Element { attrs, .. } => attrs.iter().find(|a| a.name == "padding"),
+                _ => None,
+            })
+            .map(|a| run(&a.value, &BTreeMap::new(), &BTreeMap::new()).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(padding(&file), [V::Num(12.), V::Num(4.)]);
+    file.components[0].view = file.previews()[0].body.clone();
+    assert_eq!(padding(&file), [V::Num(12.)]);
+    file.components.drain(..2);
+    assert_eq!(padding(&file), [V::Num(12.)]);
+}
+
+#[test]
 fn an_inject_read_twice_in_one_binding_is_evaluated_once() {
     // Only the fill sees the range. The next sibling reads the wrapper's list.
     let calls = range_calls(
@@ -176,7 +305,8 @@ component Cell:
     assert!(matches!(&args[0], Expr::Binary(BinOp::Add, a, b, _)
         if matches!(**a, Expr::Binary(BinOp::Mul, ..)) && matches!(**b, Expr::Binary(BinOp::Mul, ..))));
     let expressions = || crate::Node::walk(&view).flat_map(crate::Node::exprs);
-    assert!(expressions().any(|e| matches!(e, Expr::Let { .. })));
+    // `twice` binds the prop it reads twice, wherever the view reads `twice`.
+    assert!(expressions().any(|e| e.walk().any(|e| matches!(e, Expr::Let { .. }))));
     let clock = expressions()
         .find(|e| {
             e.walk()
@@ -412,6 +542,7 @@ fn run(e: &Expr, env: &BTreeMap<String, V>, bodies: &BTreeMap<String, Expr>) -> 
     };
     Ok(match e {
         Expr::Number(n, _) => V::Num(*n),
+        Expr::Bool(b, _) => V::Num(*b as u8 as f64),
         Expr::Some(x, _) => V::Opt(Some(Box::new(run(x, env, bodies)?))),
         Expr::None(_) => V::Opt(None),
         Expr::Ident(n, _) => match env.get(n) {
@@ -599,157 +730,6 @@ fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block
     assert_eq!(out[2], assign("x", id("a")));
 }
 
-/// A tab panel's contents are one arm (LLP 1075.003 §9.14) in typed
-/// expansion as in ordinary: a role passed as a typed prop reaches the
-/// element ascribed, and is still the literal `"tabpanel"`.
-#[test]
-fn a_tab_panel_is_one_arm_in_both_expansions() {
-    use crate::Node;
-    let src = "routes nav
-  tab a \"/\"
-  tab b \"/b\"
-
-component App
-  view
-    main navigationKey=`${top(nav).id}` navigationBack=\"back\"
-      for t in nav.tabs key=t.name
-        Panel(kind=\"tabpanel\", name=t.name)
-
-component Panel
-  props
-    kind: string
-    name: string
-  view
-    column role=kind id=`panel-${name}`
-      Editor()
-
-component Editor
-  state draft = \"\"
-  view
-    text draft
-    Label()
-
-component Label
-  view
-    text \"edit\"
-";
-    for role in [
-        r#""tabpanel""#,
-        r#"`tab${"panel"}`"#,
-        r#"`${"tab"}pa${"nel"}`"#,
-    ] {
-        let source = src.replace(r#""tabpanel""#, role);
-        let file = crate::parse(&source).unwrap();
-        let plain = super::expand(&file).unwrap();
-        let (typed, errors) = super::expand_typed(&file);
-        assert!(errors.is_empty(), "{errors:?}");
-        let checked = super::Expanded {
-            decided_arms: true,
-            ..Default::default()
-        };
-        let (app, bodies, errors) =
-            super::expand_selective_sites(&file, &["Editor".into()].into(), None, false, &checked);
-        assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(app.root.name, "App");
-        assert_eq!(app.root.states[0].name, "nav");
-        assert!(
-            matches!(&bodies[2].view[1], Node::Element { tag, instance: 1, .. } if tag == "text")
-        );
-
-        fn whens(nodes: &[Node]) -> usize {
-            Node::walk(nodes)
-                .filter(|n| matches!(n, Node::When { .. }))
-                .count()
-        }
-        assert_eq!(whens(&plain.root.view), 1);
-        assert_eq!(whens(&typed.root.view), 1);
-        let implicit = source.replace(r#" navigationBack="back""#, "");
-        let implicit = crate::parse(&implicit).unwrap();
-        let (implicit, errors) = super::expand_typed(&implicit);
-        assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(whens(&implicit.root.view), 1);
-        assert_eq!(implicit.owners, plain.owners);
-        assert_eq!(plain.owners, typed.owners);
-        assert!(matches!(
-            plain.owners.last(),
-            Some(super::Owner::Arm { arm: 0, .. })
-        ));
-    }
-    let dynamic = src.replace(r#""tabpanel""#, "`tab${t.name}`");
-    let expanded = super::expand(&crate::parse(&dynamic).unwrap()).unwrap();
-    assert!(!Node::walk(&expanded.root.view).any(|n| matches!(n, Node::When { .. })));
-}
-
-#[test]
-fn only_a_visit_in_the_routers_tab_stack_declares_a_sheet() {
-    let source = r#"
-routes nav:
-  tab feed "/":
-    edit "/edit"
-  tab search "/search"
-component App:
-  view:
-    main navigationKey=`${top(nav).id}`:
-      for tab in nav.tabs key=tab.name:
-        column role="tabpanel" id=`panel-${tab.name}`:
-          for visit in tab.stack key=visit.id:
-            if visit.name == "edit":
-              column navigationKey=`${visit.id}` navigationPresentation="modal"
-"#;
-    let presentation = |src: &str| {
-        crate::parse(src).unwrap().routes.unwrap().rows[1]
-            .presentation
-            .clone()
-    };
-    assert_eq!(presentation(source).as_deref(), Some("modal"));
-    for src in [
-        source.replace("nav.tabs", "data.tabs"),
-        source.replace("tabpanel", "group"),
-        source.replace("tab.stack", "data.stack"),
-        source.replace("key=visit.id", "key=visit.name"),
-        source.replace("`${visit.id}`", "`${tab.name}`"),
-    ] {
-        assert_eq!(presentation(&src), None, "{src}");
-    }
-}
-
-#[test]
-fn only_the_outlet_panel_owns_a_lazy_arm() {
-    use crate::Node;
-    let file = crate::parse(
-        r#"routes nav:
-  tab home "/" Screen
-  tab saved "/saved" Screen
-component App:
-  view:
-    main:
-      outlet
-component Screen:
-  view:
-    column:
-      column role="tabpanel":
-        text "Local"
-"#,
-    )
-    .unwrap();
-    let app = super::expand(&file).unwrap();
-    let panels: Vec<_> = Node::walk(&app.root.view)
-        .filter_map(|node| match node {
-            Node::Element {
-                attrs, children, ..
-            } if attrs.iter().any(|a| a.name == "role") => Some(matches!(
-                children.as_slice(),
-                [Node::When {
-                    cond: Expr::Bool(true, _),
-                    ..
-                }]
-            )),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(panels, [true, false, false]);
-}
-
 #[test]
 fn a_renamed_expression_let_preserves_call_heads_and_renames_value_references() {
     let span = Span::default();
@@ -908,38 +888,6 @@ fn calls_without_locals_keep_later_parameters_and_bindings_numbered() {
     let later = &actions[3];
     assert_eq!(later.params[0].name, "value@c8");
     assert!(matches!(&later.body[0], crate::ast::Stmt::Let { name, .. } if name == "copy@b9"));
-}
-
-#[test]
-fn route_screens_and_their_subsections_refuse_visit_owned_pages() {
-    for screen in ["Screen", "Feed"] {
-        let file = crate::parse(&format!(
-            r#"routes nav:
-  home "/" {screen}
-component App:
-  view:
-    outlet
-component Screen:
-  view:
-    Feed()
-component Feed:
-  resource rows = fetch(cursor)
-    pages cursor: string
-    next page => some(page)
-    limit 3
-    as shape string
-  view:
-    text rows.length.toString()
-"#
-        ))
-        .unwrap();
-        let error = super::expand(&file).unwrap_err();
-        assert_eq!(error.id, "syntax-resource-pages-for", "{screen}: {error}");
-        assert_eq!(
-            error.span,
-            file.components.last().unwrap().resources[0].span
-        );
-    }
 }
 
 #[test]
@@ -1169,7 +1117,7 @@ component Spinner
     let checked = super::expand(&file).unwrap();
     assert!(checked.decided_arms);
     assert_eq!(spinners(&checked), 4, "the checker sees every arm");
-    let (pruned, errors) = super::expand_pruned(&file, true);
+    let (pruned, errors) = super::expand_pruned(&file, true, &checked);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
         spinners(&pruned),
@@ -1210,29 +1158,140 @@ component Label(shown: bool)
 }
 
 #[test]
-fn a_refused_visit_request_keeps_no_partial_inputs() {
-    let file = crate::parse(
-        r#"routes nav:
-  search "/" Search
-component App:
-  view:
-    main:
-      outlet
-component Search:
-  state query = ""
-  resource first = read() as shape string
-  resource hits = lookup(query, first) as shape string
-  view:
-    text hits
-"#,
-    )
-    .unwrap();
-    let (expanded, errors) = super::expand_typed(&file);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].id, "syntax-child-request-state");
-    assert!(
-        expanded.visit_inputs.is_empty(),
-        "{:?}",
-        expanded.visit_inputs
-    );
+fn a_constant_condition_leaves_only_its_taken_arm() {
+    for (condition, boxes) in [
+        ("true", 1),
+        ("false", 0),
+        ("name == \"cart\"", 1),
+        ("name != \"cart\"", 0),
+        ("!(name == \"cart\")", 0),
+    ] {
+        let source = format!(
+            "component App\n  view\n    Label(name=\"cart\")\ncomponent Label(name: enum<\"cart\", \"search\">)\n  view\n    column\n      if {condition}:\n        Box()\ncomponent Box\n  state wide = 4\n  view\n    column width=wide\n"
+        );
+        let file = crate::parse(&source).unwrap();
+        let checked = super::expand(&file).unwrap();
+        assert!(checked.folded_arms, "{source}");
+        let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+        assert!(errors.is_empty(), "{errors:?}");
+        let nodes: Vec<_> = crate::Node::walk(&pruned.root.view).collect();
+        let whens = nodes
+            .iter()
+            .filter(|n| matches!(n, crate::Node::When { .. }));
+        assert_eq!(whens.count(), 0, "{source}");
+        assert_eq!(nodes.len(), 1 + boxes, "{source}");
+    }
+}
+
+/// Inside an element, the taken arm replaces its condition when an arm would own a state or a
+/// derived value and both only draw. Everywhere else the condition stays.
+#[test]
+fn a_constant_condition_stays_unless_it_owns_what_a_child_draws() {
+    let children = r#"component Dot
+  state ink = "red"
+  view
+    circle r=1 fill=ink
+component Box
+  state wide = 4
+  view
+    column width=wide
+component Doubled
+  props
+    n: number
+  derive twice = n * 2
+  view
+    column width=twice
+component Starts
+  props
+    n: number
+  state count = n
+  view
+    text(count.toString())
+component Ask
+  state n = 0
+  resource rows = load(1) as shape P[]
+  view
+    text(rows.length.toString())
+component Uses
+  view
+    column
+      Ask()
+component Send
+  state n = 0
+  mutation save as shape number
+  view
+    text "Send"
+component Tick
+  state n = 0
+  action tick
+    n = n + 1
+  task refresh mount
+    every(1000, tick)
+  view
+    text(n.toString())
+component Own
+  slot
+  view
+    column
+      if true
+        Box()
+        children
+type P = {
+  n: number,
+}
+"#;
+    for (place, folds, app) in [
+        ("drawn child", true, "  view\n    column\n      if true\n        Box()\n"),
+        ("vector child", true, "  view\n    svg viewBox=\"0 0 9 9\"\n      if true\n        Dot()\n"),
+        (
+            "drawn child of a row",
+            true,
+            "  view\n    column\n      for id in [1, 2] key=id\n        column\n          if true\n            Box()\n",
+        ),
+        ("derived value", true, "  view\n    column\n      if true\n        Doubled(n=2)\n"),
+        (
+            "state from a value, beside a request",
+            false,
+            "  view\n    column\n      if true\n        Starts(n=2)\n",
+        ),
+        ("nothing owned", false, "  view\n    column\n      if true\n        text \"Ready\"\n"),
+        ("component root", false, "  view\n    if true\n      column\n        Box()\n"),
+        (
+            "keyed row",
+            false,
+            "  view\n    column\n      for id in [1, 2] key=id\n        if true\n          Box()\n",
+        ),
+        ("request", false, "  view\n    column\n      if true\n        Ask()\n"),
+        ("request in a child", false, "  view\n    column\n      if true\n        Uses()\n"),
+        ("mutation", false, "  view\n    column\n      if true\n        Send()\n"),
+        ("timer", false, "  view\n    column\n      if true\n        Tick()\n"),
+        ("caller's children", false, "  view\n    column\n      Own()\n        Box()\n"),
+        (
+            "route's arm",
+            false,
+            "  view\n    column\n      for e in stack(nav) key=e.id\n        if e.name == \"home\"\n          if true\n            Box()\nroutes nav\n  home \"/\"\n",
+        ),
+        (
+            "shell of declared routes",
+            false,
+            "  view\n    main\n      column\n        if true\n          Box()\n      outlet\nroutes nav\n  home \"/\" Box\n",
+        ),
+        (
+            "tabs",
+            false,
+            "  state tab = \"a\"\n  view\n    main navigationKey=tab\n      if true\n        column role=\"tabpanel\"\n          Box()\n",
+        ),
+    ] {
+        let file = crate::parse(&format!("component App\n{app}{children}")).unwrap();
+        let checked = super::expand(&file).unwrap();
+        assert_eq!(checked.folded_arms, folds, "{place}");
+        let expand = |owning| {
+            let flags = (true, super::Expansion::Pruned { owning });
+            let (mut pruned, errors) = super::expand_hygienic(&file, flags);
+            assert!(errors.is_empty(), "{place}: {errors:?}");
+            pruned.owning_arms = false;
+            pruned
+        };
+        assert_eq!(expand(false) != expand(true), folds, "{place}");
+    }
 }

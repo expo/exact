@@ -10,6 +10,10 @@ import Foundation
 @MainActor
 func verifyLatestDelivery() async throws {
   await verifyIdleProvider()
+  await verifyFailingProvider()
+  #if os(macOS)
+    try await verifyWithoutFrames()
+  #endif
   enum Outcome { case delivered, cancelled, invalid }
   for outcome in [Outcome.delivered, .cancelled, .invalid] {
     let context = ExactModuleContext()
@@ -87,6 +91,66 @@ func verifyLatestDelivery() async throws {
       let last = try result.get()
       precondition(rest == [1000] && published == [last] && last == Data("1000".utf8))
     }
+  }
+}
+
+#if os(macOS)
+  /// The display link of a view outside a window never fires, as in a window that nobody sees.
+  @MainActor
+  private func verifyWithoutFrames() async throws {
+    let deadline = Swift.Task {
+      try await Swift.Task.sleep(for: .seconds(30))
+      fatalError("a value waited for a display frame")
+    }
+    defer { deadline.cancel() }
+    let context = ExactModuleContext()
+    defer { context.close() }
+    let view = NSView()
+    context.displayView = view
+    let input = AsyncStream<Int>.makeStream()
+    var published: [Int] = []
+    input.continuation.yield(1)
+    _ = try await ExactLatestSamples<Int>(context).observe(
+      input.stream,
+      {
+        published.append(Int(String(decoding: $0, as: UTF8.self))!)
+        // Each value arrives while the provider stays open.
+        if published.count == 1 {
+          input.continuation.yield(2)
+        } else {
+          input.continuation.finish()
+        }
+        return true
+      }
+    ) { try JSONEncoder().encode($0) }
+    precondition(published == [1, 2])
+  }
+#endif
+
+/// The value that a frame still holds arrives before the error that ends the stream.
+@MainActor
+private func verifyFailingProvider() async {
+  struct Closed: Swift.Error {}
+  for values in [[], [1, 2]] {
+    let context = ExactModuleContext()
+    defer { context.close() }
+    let input = AsyncThrowingStream<Int, any Swift.Error> { samples in
+      for value in values { samples.yield(value) }
+      samples.finish(throwing: Closed())
+    }
+    var published: [Data] = []
+    do {
+      _ = try await ExactLatestSamples<Int>(context).observe(
+        input,
+        {
+          published.append($0)
+          return true
+        }
+      ) { try JSONEncoder().encode($0) }
+      fatalError("lost the provider's error")
+    } catch is Closed {
+    } catch { fatalError("\(error)") }
+    precondition(published == values.suffix(1).map { Data(String($0).utf8) })
   }
 }
 

@@ -14,6 +14,9 @@ pub struct ViewRegions {
     pub measured_edges: u16,
     pub generation: u32,
     pub measured: Option<alloc::rc::Rc<[[i32; 4]; 4]>>,
+    /// Whether rows keep to the readable content guide of this view, and the insets of the guide.
+    pub reads_guide: bool,
+    pub guide: Option<[i32; 4]>,
 }
 
 /// A mounted measurement can wait for publication while the style changes.
@@ -22,6 +25,7 @@ pub struct ViewReport {
     pub generation: u32,
     pub edges: u16,
     pub bands: Option<[[i32; 4]; 4]>,
+    pub guide: Option<[i32; 4]>,
 }
 
 impl ViewRegions {
@@ -330,6 +334,12 @@ impl super::LayoutRow {
             {
                 flags |= (width as u8) << 4;
             }
+            #[cfg(exact_host_appkit)]
+            if let Some(StyleValue::Keyword(value)) =
+                style.extension(StylePropId::OVERSCROLL_BEHAVIOR_Y)
+            {
+                flags |= (value as u8) << 2;
+            }
         }
         flags
     }
@@ -356,6 +366,10 @@ impl super::Extended {
     pub fn content_insets(&self) -> Option<[f32; 4]> {
         let edges = self.bounds.padding;
         (self.scroll().is_none() && edges != [0; 4]).then(|| edges.map(super::points))
+    }
+
+    pub fn overscroll_y(&self) -> u8 {
+        (self.edge_flags & super::OVERSCROLL_Y) >> 2
     }
 
     pub fn scrollbar_width(&self) -> u8 {
@@ -403,6 +417,9 @@ pub struct LayoutDelta {
     /// A measured leaf's first baseline from its content top, as the host measured
     /// it; zero for any other box. The box's `baseline` is held inside its height.
     pub first_line: i32,
+    /// The size a text shrank to in its box (`text-fit`), in 1/64 px; zero at its own size.
+    #[cfg(exact_text_fit)]
+    pub shrunk: i32,
     pub participates: bool,
     pub interior: Option<LayoutInterior>,
 }
@@ -432,6 +449,9 @@ pub type LayoutRetirement = Box<dyn FnMut() -> bool>;
 /// top, right, bottom, left and keyboard clearance in layout units.
 pub type InsetChange = (SlotId, usize, i32, i32);
 
+/// The box whose solver refused last, its refusal, and the solver's words if it has any.
+pub type RefusedBox = (SlotId, CoreFault, &'static str);
+
 // The session, driver and host share the core's diagnostic selection.
 #[cfg(exact_layout_diagnostics)]
 #[derive(Default)]
@@ -459,6 +479,9 @@ pub trait LayoutDriver: core::any::Any {
     #[cfg(exact_layout_diagnostics)]
     fn inset_changes(&self) -> &[InsetChange] {
         &[]
+    }
+    fn refused(&self) -> Option<RefusedBox> {
+        None
     }
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.
@@ -546,6 +569,16 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Update or clear the first baseline that a native view reported with its size, in points
+    /// from its top.
+    #[cfg(any(not(exact_core_product), exact_native))]
+    fn set_native_baseline(
+        &mut self,
+        _id: SlotId,
+        _baseline: Option<f32>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
     /// Update or clear width/height reservation candidates (`\n`-separated) for a live text node.
     fn set_text_reservation(
         &mut self,
@@ -596,6 +629,11 @@ pub trait LayoutDriver: core::any::Any {
     /// Cover (`covered == true`, solver `display: none`) or uncover a box in layout without
     /// changing its authored `ComputedStyle`.
     fn set_covered(&mut self, _id: SlotId, _covered: bool) -> Result<(), CoreFault> {
+        Ok(())
+    }
+    /// Take a page that another covers out of the flow, in the box the last layout gave it, or
+    /// put it back. Its authored `ComputedStyle` stays.
+    fn set_aside(&mut self, _page: SlotId, _aside: bool) -> Result<(), CoreFault> {
         Ok(())
     }
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1). Off by default so

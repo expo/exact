@@ -2,12 +2,14 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { inBrowsers, modePublications } from './mode-pins/publications.mjs';
+import { embedModeTests } from './mode-pins/embed.mjs';
 import { modeInkTests } from './mode-pins/ink.mjs';
+import { largePageTests } from './mode-pins/large-page.mjs';
 import { windowModeTests, windowOrderTests, windowRepairTests, windowWriteBackTests } from './mode-pins/window-browser.mjs';
 
 let sites, directory, server;
 beforeAll(() => {
-  sites = modePublications();
+  sites = modePublications(process.env.EXACT_MODE_PINS_PREBUILT);
   ({ directory, server } = sites);
 });
 afterAll(() => sites?.close());
@@ -812,7 +814,7 @@ test('a fragment removes the loading placeholder and keeps the newest sheet', as
         await page.route(`**/initial-sheet-${dev}/`, async route => {
           const response = await route.fetch();
           const html = await response.text();
-          const anchor = "Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'))";
+          const anchor = "[...r.children].findLast(n=>'exactSheet'in n.dataset)";
           expect(html.split(anchor)).toHaveLength(2);
           await route.fulfill({ response, body: html.replace(anchor, 'r.firstElementChild') });
         }, { times: 1 });
@@ -1276,3 +1278,5 @@ windowModeTests(publish, inBrowsers, () => ({ directory, server }));
 windowRepairTests(publish, inBrowsers, () => ({ directory, server }));
 windowOrderTests(publish, inBrowsers, () => ({ directory, server }));
 windowWriteBackTests(publish, inBrowsers, () => ({ directory, server }));
+largePageTests(publish, inBrowsers, () => ({ directory, server }));
+embedModeTests(publish, inBrowsers, () => ({ directory, server }));

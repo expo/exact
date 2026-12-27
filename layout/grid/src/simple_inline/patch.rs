@@ -13,13 +13,12 @@ use crate::geometry::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::simple_inline::support::{
-    auto_col_h_margin, check_auto_min_col, exact_intrinsic_inline, init_simple_cols,
-    parse_simple_placement, signed_h_margin, step_sparse_place, MAX_MIN_PROBE_DEPTH,
+    check_auto_min_col, grid_columns, init_simple_cols, item_widths, signed_h_margin, Placer,
 };
 use crate::simple_inline::{MAX_SIMPLE_COLS, MAX_SIMPLE_ITEMS};
 use crate::sizing::finalize_simple_tracks;
 use crate::style::ContentAlign;
-use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
+use crate::tracks::{track_reads_basis, unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
 
 const MAX_DIRTY: usize = 8;
@@ -40,6 +39,7 @@ fn parse_dense_span(line: [GridLine; 2], limit: usize) -> Option<usize> {
 
 fn place_items_into(
     tree: &dyn LayoutTree,
+    s: &BoxStyle,
     kids: &[NodeKey],
     ncols: usize,
     is_dense: bool,
@@ -48,7 +48,8 @@ fn place_items_into(
 ) -> Option<(usize, [Option<usize>; MAX_SIMPLE_COLS])> {
     let mut last_dense = (0, 0, 0);
     let mut clean_col_sample = [None; MAX_SIMPLE_COLS];
-    let (mut cur_row, mut cur_col, mut first_open) = (0usize, 0usize, 0usize);
+    let mut placer = Placer::new(s, ncols, kids.len());
+    let mut first_open = 0usize;
     let mut occ = [0u32; MAX_DENSE_ROWS];
     let full_mask = u32::MAX >> (32 - ncols);
     for (i, &ch) in kids.iter().enumerate() {
@@ -62,12 +63,11 @@ fn place_items_into(
             return None;
         }
         let (r0, r1, c0, c1) = if !is_dense {
-            let place = parse_simple_placement(
-                cs.grid_item.placement[0],
-                cs.grid_item.placement[1],
-                ncols,
-            )?;
-            let (row, c0, c1) = step_sparse_place(place, ncols, &mut cur_row, &mut cur_col);
+            let (row, c0, c1) = placer.next(&cs.grid_item)?;
+            // A row below others can hold earlier items.
+            if placer.names_rows() {
+                return None;
+            }
             (row, row + 1, c0, c1)
         } else {
             let cspan = parse_dense_span(cs.grid_item.placement[0], ncols)?;
@@ -138,7 +138,8 @@ fn verify_columns(
     (col_gap, old_width): (LayoutUnit, LayoutUnit),
     (any_auto_col, any_auto_min_col): (bool, bool),
     env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
 ) -> Option<()> {
     let (tree, arena, calc) = (ctx.tree, ctx.arena, ctx.tree.calc_table());
     let recover_clean_col_w = |si: usize| -> Option<LayoutUnit> {
@@ -163,14 +164,15 @@ fn verify_columns(
             for &di in dirty {
                 let cell = cells[di];
                 check_auto_min_col(
-                    tree,
+                    ctx,
                     kids[di],
                     usize::from(cell.col_start),
                     usize::from(cell.col_end),
                     cols,
                     col_gap,
                     env,
-                    memos,
+                    cold,
+                    budget,
                     0,
                 )?;
             }
@@ -239,7 +241,7 @@ fn verify_columns(
                     .any(|c| matches!(cols[c].max, Breadth::Flex(_)))
             });
     if shares {
-        auto_cols_hold_content(tree, kids, cells, cols, env, memos)?;
+        auto_cols_hold_content(ctx, kids, cells, cols, env, cold, budget)?;
     }
     // Several automatic columns may have grown by a share of the free space. One then takes more
     // of it once new content is as wide as the column was with its share.
@@ -257,22 +259,23 @@ fn verify_columns(
                 && cols[c].max == Breadth::Auto
         });
         if touches_auto {
-            if c1 - c0 != 1 {
+            // Columns wider than the grid are as wide as the least width of an item in each. The
+            // longest lines below do not show which item that is.
+            if c1 - c0 != 1 || settled_sum > i64::from(inner_x.raw()) {
                 return None;
             }
             let c = c0;
             let cs = tree.style(kids[di]);
-            let m = auto_col_h_margin(cs, calc)?;
-            let (min_c, max_c) =
-                exact_intrinsic_inline(tree, kids[di], env, memos, MAX_MIN_PROBE_DEPTH)?;
+            let m = signed_h_margin(cs, calc)?;
+            let max_c = item_widths(ctx, kids[di], env, LayoutUnit::MAX, cold, budget)?.max_content;
             let col_w = cols[c].base;
-            if min_c + m > col_w || max_c + m > col_w {
+            if max_c + m > col_w {
                 return None;
             }
             if max_c + m < col_w || shared {
                 let mut width = |j: usize| {
-                    let (_, max) =
-                        exact_intrinsic_inline(tree, kids[j], env, memos, MAX_MIN_PROBE_DEPTH)?;
+                    let max =
+                        item_widths(ctx, kids[j], env, LayoutUnit::MAX, cold, budget)?.max_content;
                     Some(max + signed_h_margin(tree.style(kids[j]), calc)?)
                 };
                 let filled = cells.iter().enumerate().any(|(j, cj)| {
@@ -286,14 +289,15 @@ fn verify_columns(
             }
         } else if any_auto_min_col {
             check_auto_min_col(
-                tree,
+                ctx,
                 kids[di],
                 c0,
                 c1,
                 cols,
                 col_gap,
                 env,
-                memos,
+                cold,
+                budget,
                 i64::from(!exact_match),
             )?;
         }
@@ -303,12 +307,13 @@ fn verify_columns(
 
 /// `None` unless each automatic column is as wide as the content of its items.
 fn auto_cols_hold_content(
-    tree: &dyn LayoutTree,
+    ctx: &StepContext<'_>,
     kids: &[NodeKey],
     cells: &[ItemCell],
     cols: &[Track],
     env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
 ) -> Option<()> {
     for (&ch, cell) in kids.iter().zip(cells) {
         let span = &cols[usize::from(cell.col_start)..usize::from(cell.col_end)];
@@ -318,8 +323,10 @@ fn auto_cols_hold_content(
             continue;
         }
         let [track] = span else { return None };
-        let (_, max) = exact_intrinsic_inline(tree, ch, env, memos, MAX_MIN_PROBE_DEPTH)?;
-        if max + auto_col_h_margin(tree.style(ch), tree.calc_table())? > track.base {
+        let margins = signed_h_margin(ctx.tree.style(ch), ctx.tree.calc_table())?;
+        if item_widths(ctx, ch, env, LayoutUnit::MAX, cold, budget)?.max_content + margins
+            > track.base
+        {
             return None;
         }
     }
@@ -351,12 +358,32 @@ pub(super) fn try_patch_prev_grid(
     let calc = tree.calc_table();
     let geom = BoxGeometry::new(s, kind, calc).ok()?;
     let basis_x = geom.basis[0]?;
-    let ncols = s.grid.columns.len();
+    let columns = grid_columns(s);
+    let ncols = columns.len();
 
     let mut col_tracks: [Track; MAX_SIMPLE_COLS] = core::array::from_fn(|_| Track::collapsed());
     let (any_auto_min_col, any_auto_col) =
-        init_simple_cols(&s.grid.columns, Some(basis_x), calc, &mut col_tracks)?;
+        init_simple_cols(columns, Some(basis_x), calc, &mut col_tracks)?;
     if is_dense && any_auto_col {
+        return None;
+    }
+    // A width that follows a height sizes the columns again once the rows are known. The rows then
+    // share what is left of the height that they had before (CSS Grid 2 §12.1), and an edit of one
+    // changes them all.
+    let columns_read_rows =
+        (any_auto_min_col || any_auto_col) && info.hints.intrinsic_depends_on_block != 0;
+    // In an automatic height, a row that is a percentage of it counts as `auto`, and flex factors
+    // that add up to less than 1 take a part (CSS Grid 2 §7.2.1, §12.7.1). The `auto` rows then
+    // stretch into the space that is left, and an edit of one changes them all.
+    let leaves_space = |row: &GridTrackSize| {
+        let largest = match row {
+            GridTrackSize::MinMax(pair) => &pair.1,
+            row => row,
+        };
+        matches!(largest, GridTrackSize::Fr(factor) if *factor < 1.) || track_reads_basis(row, calc)
+    };
+    let mut rows = s.grid.rows.iter().chain(&s.grid_container.auto_tracks[1]);
+    if geom.basis[1].is_none() && (columns_read_rows || rows.any(leaves_space)) {
         return None;
     }
     let [col_gap, row_gap] = geom.simple_gaps(s, calc)?;
@@ -373,19 +400,18 @@ pub(super) fn try_patch_prev_grid(
             && f.scroll.is_none()
             && f.proof != HeightProof::Unproved
             && f.overflow == border_box(f.size);
-        (ok.then_some(f.key), f.size, f.baselines, f.proof)
+        (ok.then_some(f.key.0), f.size, f.baselines, f.proof)
     });
-    let (pf_sp, laid_out) = prev_ok?;
-    let pf_sp = ctx.arena.space(pf_sp);
+    let pf_sp = ctx.arena.space(prev_ok?);
     let mut relaxed_block_fixed = false;
     let mut required_fixed_h: Option<LayoutUnit> = None;
     if pf_sp != norm {
         // A flex column parent stores its Pass-2 grid fragment with
         // `fixed[1] = Some((natural_h, Definite(true)))`, then probes Pass 1 with
         // `fixed[1] = None` (or Pass 2 with the updated natural height).
-        let auto_block = s.size[1] == LengthValue::Auto
-            && s.min_size[1] == LengthValue::Auto
-            && s.max_size[1] == LengthValue::Auto
+        let auto_block = s.size[1].is_auto()
+            && s.min_size[1].is_auto()
+            && s.max_size[1].is_auto()
             && !s.gap[1].reads_basis(calc)
             && s.grid.rows.is_empty()
             && s.grid_container.auto_tracks[1].is_empty()
@@ -411,16 +437,11 @@ pub(super) fn try_patch_prev_grid(
 
     let mut dirty_buf = [0usize; MAX_DIRTY];
     let mut dirty_len = 0usize;
-    for (i, &ch) in kids.iter().enumerate() {
-        let (placed, _) = ctx.arena.prev_child_at(pf, i, ch)?;
-        if !cold.stands(ctx, ch, placed, laid_out) {
-            if dirty_len == MAX_DIRTY {
-                return None;
-            }
-            dirty_buf[dirty_len] = i;
-            dirty_len += 1;
-        }
-    }
+    cold.each_changed_child(ctx, pf, kids, |i| {
+        *dirty_buf.get_mut(dirty_len)? = i;
+        dirty_len += 1;
+        Some(())
+    })?;
     if dirty_len == 0 {
         return None;
     }
@@ -441,7 +462,7 @@ pub(super) fn try_patch_prev_grid(
 
     let mut cells_buf = SmallBuf::<ItemCell, 64>::from_elem(ItemCell::default(), kids.len());
     let (last_item, clean_col_sample) =
-        place_items_into(tree, kids, ncols, is_dense, dirty, &mut cells_buf)?;
+        place_items_into(tree, s, kids, ncols, is_dense, dirty, &mut cells_buf)?;
     let cells: &[ItemCell] = &cells_buf;
     let max_row = usize::from(cells[last_item].row_end) - 1;
     let cols = &mut col_tracks[..ncols];
@@ -458,7 +479,8 @@ pub(super) fn try_patch_prev_grid(
         (col_gap, old_size.width),
         (any_auto_col, any_auto_min_col),
         sp.env,
-        cold.leaf_memos,
+        cold,
+        budget,
     )?;
 
     // A changed item can leave the baseline it shared with others in its rows.
@@ -474,11 +496,13 @@ pub(super) fn try_patch_prev_grid(
         return None;
     }
 
-    let solvers = super::ItemSolvers::new(cold, s);
+    let solvers = super::ItemSolvers::new(cold, s, any_auto_min_col || any_auto_col);
     let mut dirty_flags = [(false, false); MAX_DIRTY];
     for (k, &di) in dirty.iter().enumerate() {
         let cinfo = tree.node_info(kids[di]);
-        dirty_flags[k] = solvers.eligible(tree, s, calc, kids[di], &cinfo)?.0;
+        dirty_flags[k] = solvers
+            .eligible((tree, ctx.arena), s, calc, kids[di], &cinfo)?
+            .0;
     }
 
     let env = PatchEnv {
@@ -708,7 +732,8 @@ fn patch_single_sparse_row(
         }
         row_y_opt = Some(ry);
     }
-    if row_y_opt.is_none() {
+    let packed = env.rows_are_packed();
+    if row_y_opt.is_none() && packed {
         if target_row == 0 {
             row_y_opt = Some(i64::from(env.geom.start[1].raw()));
         } else if row_lo > 0 && usize::from(cells[row_lo - 1].row_start) + 1 == target_row {
@@ -722,7 +747,7 @@ fn patch_single_sparse_row(
     }
     let row_y = row_y_opt?;
     if old_row_h_opt.is_none() {
-        if row_hi < kids.len() && usize::from(cells[row_hi].row_start) == target_row + 1 {
+        if packed && row_hi < kids.len() && usize::from(cells[row_hi].row_start) == target_row + 1 {
             let ni = row_hi;
             let np = *list.get(ni)?;
             if let Some((_, Some(n_ry))) = env.recover_cell_row(np, kids[ni], cells[ni]) {
@@ -925,7 +950,7 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
                 break;
             }
         }
-        if area_y_opt.is_none() && cell.row_start == 0 {
+        if area_y_opt.is_none() && cell.row_start == 0 && env.rows_are_packed() {
             area_y_opt = Some(i64::from(env.geom.start[1].raw()));
         }
         let old_row_h = old_row_h_opt?;

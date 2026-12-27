@@ -10,6 +10,7 @@ use crate::table_rows::TableRows;
 use crate::tracks::{Contribution, Track};
 use crate::{GridFrame, MAX_GRID_TRACKS};
 use exact_layout::*;
+use exact_sort::SmallSort;
 
 /// The most columns a table's grid has. Cells past them share the last one.
 pub const MAX_TABLE_COLUMNS: u32 = MAX_GRID_TRACKS as u32;
@@ -139,7 +140,7 @@ impl TableGroup {
         }
         self.downward.append(&mut self.next);
         self.downward
-            .sort_unstable_by(|a, b| a.start.cmp(&b.start).then_with(|| b.end.cmp(&a.end)));
+            .small_sort_by(|a, b| a.start.cmp(&b.start).then_with(|| b.end.cmp(&a.end)));
         self.downward.dedup_by(|cell, prev| {
             let joins = prev.end_row == cell.end_row && prev.end >= cell.start;
             if joins {
@@ -150,10 +151,13 @@ impl TableGroup {
     }
 }
 
-/// Give `out` the tracks and the spacing of a table with `columns`.
+/// Give `out` the tracks and the spacing of a table with `columns`. Its cells fill their
+/// slots, so the alignment it has for its items does not apply (CSS Align 3 §5.2, §6.2).
 pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
     out.display = Display::Table;
     out.gap = spacing.map(LengthValue::Px);
+    out.align_items = AlignItems::Stretch;
+    out.grid_container.justify_items = GridAlignment::default();
     let count = columns.min(MAX_TABLE_COLUMNS) as usize;
     out.grid.columns = vec![GridTrackSize::Auto; count];
 }
@@ -243,7 +247,7 @@ impl GridFrame {
         let range = self.range(item, axis);
         let calc = ctx.tree.calc_table();
         let style = ctx.tree.style(item.node);
-        let sized = ctx.tree.style(ctx.node).size[1] != LengthValue::Auto
+        let sized = !ctx.tree.style(ctx.node).size[1].is_auto()
             && self.geometry.as_ref().unwrap().basis[1].is_some();
         match self.axes[axis].as_mut().unwrap().table.as_deref_mut() {
             Some(TableTracks::Rows(rows)) => {

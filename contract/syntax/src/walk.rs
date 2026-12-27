@@ -1,10 +1,10 @@
-//! The one traversal of a view and of an expression: what is directly under a
-//! [`Node`] or an [`Expr`], with the names bound over it. A pass that only
+//! The one traversal of a view, of an expression and of a statement: what is directly under a
+//! [`Node`], an [`Expr`] or a [`Stmt`], with the names bound over it. A pass that only
 //! descends uses these instead of matching every kind, so a new kind is
 //! one edit here. A pass that rebuilds a tree, or that treats a kind
 //! differently, keeps its own match.
 
-use crate::ast::{Attr, EnumMatchArm, Expr, Node, TemplatePart, ViewMatchArm};
+use crate::ast::{Attr, EnumMatchArm, Expr, Node, Stmt, TemplatePart, ViewMatchArm};
 use crate::stack::Stack;
 
 /// The names a node or an expression binds over one list or operand under
@@ -110,26 +110,23 @@ pub enum ScopedChildListsMut<'a> {
     /// Fixed 0..=2 mutable child lists.
     Fixed {
         /// First child list.
-        first: Option<(&'a mut [Node], Binds<'a>)>,
+        first: Option<(&'a mut Vec<Node>, Binds<'a>)>,
         /// Second child list.
-        second: Option<(&'a mut [Node], Binds<'a>)>,
+        second: Option<(&'a mut Vec<Node>, Binds<'a>)>,
     },
     /// Multi-arm match mutable child lists.
     Arms(std::slice::IterMut<'a, ViewMatchArm>),
 }
 
 impl<'a> Iterator for ScopedChildListsMut<'a> {
-    type Item = (&'a mut [Node], Binds<'a>);
+    type Item = (&'a mut Vec<Node>, Binds<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::Fixed { first, second } => first.take().or_else(|| second.take()),
-            Self::Arms(it) => it.next().map(|arm| {
-                (
-                    arm.body.as_mut_slice(),
-                    Binds::slice(arm.pattern.bindings()),
-                )
-            }),
+            Self::Arms(it) => it
+                .next()
+                .map(|arm| (&mut arm.body, Binds::slice(arm.pattern.bindings()))),
         }
     }
 }
@@ -138,12 +135,9 @@ impl DoubleEndedIterator for ScopedChildListsMut<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
         match self {
             Self::Fixed { first, second } => second.take().or_else(|| first.take()),
-            Self::Arms(it) => it.next_back().map(|arm| {
-                (
-                    arm.body.as_mut_slice(),
-                    Binds::slice(arm.pattern.bindings()),
-                )
-            }),
+            Self::Arms(it) => it
+                .next_back()
+                .map(|arm| (&mut arm.body, Binds::slice(arm.pattern.bindings()))),
         }
     }
 }
@@ -174,13 +168,13 @@ impl<'a> Iterator for ChildListsMut<'a> {
     type Item = &'a mut [Node];
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.0.next().map(|(list, _)| list)
+        self.0.next().map(|(list, _)| list.as_mut_slice())
     }
 }
 
 impl DoubleEndedIterator for ChildListsMut<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.0.next_back().map(|(list, _)| list)
+        self.0.next_back().map(|(list, _)| list.as_mut_slice())
     }
 }
 
@@ -318,6 +312,71 @@ impl Node {
     pub fn walk(nodes: &[Node]) -> Walk<'_> {
         Walk {
             stack: Stack::new(nodes),
+        }
+    }
+}
+
+impl Stmt {
+    /// The expressions this statement holds itself, in source order. A gate that an outcome
+    /// `match` takes from its resource is not one: normalization writes it.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let (first, args, key): (_, &[Expr], _) = match self {
+            Self::Let { expr, .. } | Self::Assign { expr, .. } => (Some(expr), &[], None),
+            Self::If { cond, .. } => (Some(cond), &[], None),
+            Self::Match { subject, .. } | Self::MatchArms { subject, .. } => {
+                (Some(subject), &[], None)
+            }
+            Self::Command { args, .. } | Self::Call { args, .. } => (None, args, None),
+            Self::Send { args, key, .. } => (None, args, key.as_ref()),
+            Self::Refresh { .. } | Self::More { .. } | Self::Retry { .. } => (None, &[], None),
+        };
+        first.into_iter().chain(args).chain(key)
+    }
+
+    /// [`Self::exprs`], mutable.
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let (first, args, key): (_, &mut [Expr], _) = match self {
+            Self::Let { expr, .. } | Self::Assign { expr, .. } => (Some(expr), &mut [], None),
+            Self::If { cond, .. } => (Some(cond), &mut [], None),
+            Self::Match { subject, .. } | Self::MatchArms { subject, .. } => {
+                (Some(subject), &mut [], None)
+            }
+            Self::Command { args, .. } | Self::Call { args, .. } => (None, args, None),
+            Self::Send { args, key, .. } => (None, args, key.as_mut()),
+            Self::Refresh { .. } | Self::More { .. } | Self::Retry { .. } => (None, &mut [], None),
+        };
+        first.into_iter().chain(args).chain(key)
+    }
+
+    /// The blocks directly under this statement, in source order.
+    pub fn blocks(&self) -> Vec<&[Stmt]> {
+        match self {
+            Self::If {
+                then, otherwise, ..
+            } => vec![then, otherwise],
+            Self::Match { some, none, .. } => vec![&some.1, none],
+            Self::MatchArms { arms, .. } => arms.iter().map(|arm| &*arm.body).collect(),
+            Self::Call { body, .. } => vec![body],
+            _ => vec![],
+        }
+    }
+
+    /// [`Self::blocks`], mutable, each with the names bound over it.
+    pub fn scoped_blocks_mut(&mut self) -> Vec<(&mut Vec<Stmt>, Binds<'_>)> {
+        match self {
+            Self::If {
+                then, otherwise, ..
+            } => vec![(then, Binds::NONE), (otherwise, Binds::NONE)],
+            Self::Match { some, none, .. } => {
+                vec![(&mut some.1, Binds::one(&some.0)), (none, Binds::NONE)]
+            }
+            Self::MatchArms { arms, .. } => {
+                let arms = arms.iter_mut();
+                arms.map(|arm| (&mut arm.body, Binds::slice(arm.pattern.bindings())))
+                    .collect()
+            }
+            Self::Call { body, .. } => vec![(body, Binds::NONE)],
+            _ => vec![],
         }
     }
 }

@@ -22,6 +22,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use exact_core::SlotId;
+use exact_core::SmallSort;
 use exact_engine_api::Wakelock;
 
 /// One node of a holder's ancestor chain, the holder first: its slot, whether it was hidden
@@ -186,7 +187,7 @@ impl Holders {
                 stale.extend_from_slice(&node.holders);
             }
         }
-        stale.sort_unstable();
+        stale.small_sort();
         stale.dedup();
         for id in stale {
             self.rejudge(id, &mut judge);
@@ -322,8 +323,6 @@ pub(crate) fn requests(row: &exact_core::scene_delta::TextNode) -> bool {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
     /// The committed wake result, stamped with the session's incarnation and revision.
     pub fn wakelock(&self) -> Wakelock {

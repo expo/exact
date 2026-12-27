@@ -1,18 +1,25 @@
 //! The binding bridge decides validity and the meaning of a paint literal. A paint
 //! requiring an environment or a colour role has no fixed operand.
-use super::super::paint::{press_opacity_active, press_scale_active, PaintField, PaintOp};
-use super::{literal_pair, resolve_role_pair};
+use super::super::paint::{
+    paints_layers, press_opacity_active, press_scale_active, shape::Radial, Gradient, LinearFill,
+    PaintField, PaintOp, LAYERS,
+};
+use super::{literal_pair, resolve_role_pair, Roles};
 use exact_core_plan::{binding_closed_values_with, BindingKey, GUARD_CALLS};
+use exact_kernel_style::style::relative;
 use exact_kernel_style::svg::filter::{FilterFn, FilterList};
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
 use exact_plan::{BindingsId, BindingsRow, Opcode, Plan, Value};
+
+#[path = "display_corner.rs"]
+mod display_corner;
 
 const _: () = {
     assert!(exact_motion::MAX_ANIMATIONS == exact_scene::motion::MAX_ANIMS);
     assert!(exact_motion::MAX_KEYFRAMES == exact_scene::motion::MAX_STOPS);
 };
 
-fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
+pub(super) fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
     match filters.0.as_slice() {
         [] => Some(0.),
         [FilterFn::Blur(radius)] if (0. ..=64.).contains(radius) => Some(*radius),
@@ -20,64 +27,104 @@ fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
     }
 }
 
-/// Bake both appearances once. The host only resolves the current appearance
-/// and Core Animation interpolates the kernel's premultiplied ramp.
+/// The layers of a background, the bottom one holding those above it.
 pub(super) fn gradient(
     image: &exact_kernel_style::gradient::BackgroundImage,
-) -> Option<Option<super::super::paint::Gradient>> {
-    use exact_kernel_style::gradient::{premultiplied_ramp, GradientKind, StopUnit};
-    let g = match image.layers() {
-        [] => return Some(None),
-        [g] => g,
+) -> Option<Option<Gradient>> {
+    let Some((bottom, above)) = image.layers().split_last() else {
+        return Some(None);
+    };
+    let mut fill = layer(bottom)?;
+    if !above.is_empty() {
+        let above = above.iter().rev().map(layer).collect::<Option<_>>()?;
+        fill = fill.below(above)?;
+    }
+    Some(Some(fill.into()))
+}
+
+/// Bake both appearances once. The host only resolves the current appearance
+/// and Core Animation interpolates the kernel's premultiplied ramp.
+fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
+    use exact_color::ramp;
+    use exact_kernel_style::gradient::{GradientKind, StopUnit};
+    let (axis, corner) = match g.kind {
+        GradientKind::Linear(direction) => direction.axis(),
+        GradientKind::Radial { .. } if LAYERS => ([0.; 2], false),
         _ => return None,
     };
-    let GradientKind::Linear(direction) = g.kind else {
-        return None;
-    };
-    let (axis, corner) = direction.axis();
     if g.repeating
         || !axis.iter().all(|v| v.is_finite())
         || g.stops.iter().any(|s| {
             s.unit != StopUnit::Percent
                 || !(0.0..=100.).contains(&s.at)
-                || !matches!(s.color, ColorValue::Fixed(_) | ColorValue::LightDark(..))
+                || !matches!(
+                    s.color,
+                    ColorValue::Fixed(_) | ColorValue::LightDark(..) | ColorValue::Wide(_)
+                )
         })
     {
         return None;
     }
-    let ramps = [false, true].map(|dark| {
-        premultiplied_ramp(&g.resolved(dark))
-            .into_iter()
-            .map(|(pos, c)| [pos.to_bits(), c.0])
-            .collect::<Box<[_]>>()
-    });
-    if ramps
-        .iter()
-        .any(|r| !(2..=exact_scene::GradientRamp::default().stops.len()).contains(&r.len()))
-    {
+    let max_stops = exact_scene::GradientRamp::default().stops.len();
+    if g.stops.len() > max_stops {
         return None;
     }
-    Some(Some(
-        super::super::paint::LinearFill {
-            axis: axis.map(f32::to_bits),
-            corner,
-            ramps,
+    let has_wide = g
+        .stops
+        .iter()
+        .any(|s| matches!(s.color, ColorValue::Wide(_)));
+    let bake = |dark| {
+        let resolved: Vec<_> = (g.resolved(dark).iter().map(|&(at, c)| (at, c.0))).collect();
+        let ramp = ramp::premultiplied(&resolved);
+        (has_wide || ramp.len() <= max_stops).then_some(())?;
+        ramp::thinned(&ramp, g.stops.iter().map(|s| s.at / 100.), max_stops)
+    };
+    let ramps = [bake(false)?, bake(true)?];
+    match g.kind {
+        GradientKind::Radial { circle, size, at } => {
+            LinearFill::radial(Radial { circle, size, at }, ramps)
         }
-        .into(),
-    ))
+        _ => Some(LinearFill::linear(axis.map(f32::to_bits), corner, ramps)),
+    }
 }
 
-pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
-    let clear = |value: Value| {
+/// The Rust source of a declaration. Only a layered one names the readers a build without
+/// layers lacks.
+pub(crate) fn emit_gradient(g: &LinearFill) -> String {
+    use std::fmt::Write as _;
+    let ramps = format!("[Box::new({:?}),Box::new({:?})]", g.ramps[0], g.ramps[1]);
+    let mut out = String::from("exact_core_plan::paint::LinearFill::");
+    let _ = match g.shape() {
+        Some(shape) => write!(
+            out,
+            "radial({{ use exact_core_plan::paint::shape::{{*, Extent::*, Length::*, RadialSize::*}}; {shape:?} }}, {ramps}).unwrap()"
+        ),
+        None => write!(out, "linear({:?}, {}, {ramps})", g.axis, g.corner),
+    };
+    if !g.above().is_empty() {
+        let above: Vec<_> = g.above().iter().map(emit_gradient).collect();
+        let _ = write!(out, ".below(Box::new([{}])).unwrap()", above.join(","));
+    }
+    out
+}
+
+fn uses_filter(plan: &Plan, draw: impl Fn(&FilterList) -> bool) -> bool {
+    let _theme = (!plan.theme.is_empty()).then(|| super::theme_batch::bind(plan));
+    let inactive = |value: Value| {
         if matches!(value, Value::Option(None)) || super::unsets(StyleId::Filter as u16, &value) {
             return Some(());
         }
-        let filters = FilterList::parse(value.as_str()?)?;
-        (foreground_blur_radius(&filters) == Some(0.)).then_some(())
+        (!draw(&FilterList::parse(value.as_str()?)?)).then_some(())
     };
     plan.bindings.iter().any(|b| {
         b.is_style(StyleId::Filter)
-            && binding_closed_values_with::<GUARD_CALLS>(plan, &b, true, clear).is_none()
+            && binding_closed_values_with::<GUARD_CALLS>(plan, &b, true, inactive).is_none()
+    })
+}
+
+pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
+    uses_filter(plan, |filters| {
+        foreground_blur_radius(filters).is_some_and(|r| r > 0.)
     })
 }
 
@@ -115,9 +162,19 @@ fn active_bindings<'a>(
     })
 }
 
-/// Whether a box shadow can draw a layer, including after a binding changes.
+/// Shared hosts can draw box shadows independently of UIKit filters.
 pub fn plan_uses_box_shadow(p: &Plan) -> bool {
     active_bindings(p, &[StyleId::BoxShadow]).next().is_some()
+}
+
+pub fn plan_uses_alpha_shadow(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::TextShadow]).next().is_some()
+        || uses_filter(p, |filters| {
+            filters
+                .0
+                .iter()
+                .any(|f| matches!(f, FilterFn::DropShadow(..)))
+        })
 }
 
 pub fn plan_uses_gradient(p: &Plan) -> bool {
@@ -126,13 +183,20 @@ pub fn plan_uses_gradient(p: &Plan) -> bool {
         .is_some()
 }
 
+/// Whether a background needs more than one linear gradient.
+pub fn plan_uses_background_layers(p: &Plan) -> bool {
+    let layered = |b: &BindingsRow| paints_layers(p, b, super::parse);
+    active_bindings(p, &[StyleId::BackgroundImage]).any(|id| layered(&p.binding(id)))
+}
+
 /// Check all three translation styles, including translations owned by a gesture.
 pub fn plan_uses_translate(p: &Plan) -> bool {
     active_bindings(p, TRANSLATIONS).next().is_some()
 }
 
 /// Whether `p` declares any tactile press-feedback style binding (`press_opacity`,
-/// `press_opacity_to`, `press_scale`, `press_background_color`) whose value is not statically a no-op.
+/// `press_opacity_to`, `press_scale`, `press_background_color`) whose value is not statically a
+/// no-op, on a control or on a child that a control names.
 pub fn plan_uses_press_feedback(p: &Plan) -> bool {
     press_feedback_bindings(p).next().is_some()
 }
@@ -169,7 +233,10 @@ pub fn press_feedback_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '
                 _ => true,
             }
     });
-    active.map(|(index, _)| BindingsId(index as u32))
+    let named = exact_core_plan::pressed_rows(p).map(|(id, _)| id);
+    active
+        .map(|(index, _)| BindingsId(index as u32))
+        .chain(named)
 }
 
 /// Check both entry and exit animations for a potentially active binding.
@@ -177,33 +244,113 @@ pub fn plan_uses_animations(p: &Plan) -> bool {
     animation_bindings(p).next().is_some()
 }
 
+/// Whether an element can play keyframes after its removal.
+pub fn plan_uses_exits(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::ExitAnimation])
+        .next()
+        .is_some()
+}
+
 pub fn animation_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
     active_bindings(p, &[StyleId::Animation, StyleId::ExitAnimation])
 }
 
-fn convert_easing(e: &exact_motion::Easing) -> Option<super::super::paint::AnimEasing> {
-    use super::super::paint::AnimEasing;
-    use exact_motion::Easing;
-    match e {
-        Easing::Linear => Some(AnimEasing::Linear),
-        Easing::Ease => Some(AnimEasing::Ease),
-        Easing::EaseIn => Some(AnimEasing::EaseIn),
-        Easing::EaseOut => Some(AnimEasing::EaseOut),
-        Easing::EaseInOut => Some(AnimEasing::EaseInOut),
-        Easing::CubicBezier { x1, y1, x2, y2 } => {
-            let pts = [*x1 as f32, *y1 as f32, *x2 as f32, *y2 as f32];
-            (pts.iter().all(|v| v.is_finite())
-                && (0.0..=1.0).contains(&pts[0])
-                && (0.0..=1.0).contains(&pts[2]))
-            .then(|| AnimEasing::CubicBezier(pts.map(f32::to_bits)))
-        }
-        Easing::Steps { .. } | Easing::PiecewiseLinear(_) => None,
-    }
+/// Whether an entry animation can play, so an Android host needs its player.
+pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::Animation]).next().is_some()
 }
 
-fn finite(value: f64) -> Option<f32> {
-    let value = value as f32;
-    value.is_finite().then_some(value)
+/// Whether an animation can follow a drag instead of the clock. A name that nothing declares
+/// counts, because only the code for drags keeps its animation still.
+pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
+    let mut scrolled = std::collections::BTreeSet::new();
+    for b in p.bindings.iter() {
+        if b.is_style(StyleId::ScrollTimelineName) {
+            exact_core_plan::closed_string_words(p, &b, |name| {
+                scrolled.insert(name.trim().to_owned());
+            });
+        }
+    }
+    let follows = |b: &BindingsRow| {
+        let mut named = false;
+        let closed = exact_core_plan::closed_string_words(p, b, |name| {
+            named |= name.trim().starts_with("--") && !scrolled.contains(name.trim());
+        });
+        named || !closed
+    };
+    plan_uses_entry_keyframes(p)
+        && active_bindings(p, &[StyleId::AnimationTimeline]).any(|id| follows(&p.binding(id)))
+}
+
+pub(super) fn timeline(
+    p: &Plan,
+    binding: &BindingsRow,
+    value: &Value,
+) -> Option<super::super::paint::Timeline> {
+    use super::super::paint::Timeline;
+    use exact_kernel_style::timeline::{self, Offset, RangeEdge, TimelineScope};
+    timeline::link();
+    let mut patch = StyleProps::default();
+    let id = super::set_binding_style(&mut patch, binding, value, p).ok()?;
+    let position = |found: &dyn Fn(&str) -> bool| {
+        let mut parts = p.strings.iter().flat_map(|s| s.split(','));
+        parts
+            .position(found)
+            .and_then(|i| u32::try_from(i + 1).ok())
+    };
+    let key = |name: &str| position(&|s| s.trim() == name);
+    Some(match id {
+        StyleId::AnimationTimeline => {
+            let t = &patch.rare.animation_timeline;
+            if t.anonymous().is_some() || t.clock().is_some() {
+                return None;
+            }
+            Timeline::Consumer(match t.name() {
+                Some(n) => key(n)?,
+                None => 0,
+            })
+        }
+        StyleId::ScrollTimelineName => {
+            Timeline::Source(match patch.rare.scroll_timeline_name.0.as_deref() {
+                Some(n) => key(n)?,
+                None => 0,
+            })
+        }
+        StyleId::ScrollTimelineAxis => {
+            Timeline::Horizontal(timeline::reads_x(patch.rare.scroll_timeline_axis))
+        }
+        StyleId::DragTimeline => {
+            let t = &patch.rare.drag_timeline;
+            let id = match &t.name {
+                // Without a consumer, the name stands only in front of its axis.
+                Some(n) => key(n)
+                    .or_else(|| position(&|s| s.split_ascii_whitespace().next() == Some(n)))?,
+                None => 0,
+            };
+            Timeline::Drag(id, t.axis == timeline::Axis::X)
+        }
+        StyleId::TimelineScope => Timeline::Scope(match &patch.rare.timeline_scope {
+            TimelineScope::None => Box::new([]),
+            TimelineScope::All => Box::new([0]),
+            TimelineScope::Names(names) => names.split(", ").map(key).collect::<Option<_>>()?,
+        }),
+        StyleId::AnimationRange => {
+            let ends = patch
+                .animation_range
+                .0
+                .unwrap_or([RangeEdge::START, RangeEdge::END]);
+            let mut percent = 0;
+            let values = core::array::from_fn(|i| match ends[i].offset {
+                Offset::Px(v) => v.to_bits(),
+                Offset::Percent(v) => {
+                    percent |= 1 << i;
+                    v.to_bits()
+                }
+            });
+            Timeline::Range(values, percent)
+        }
+        _ => return None,
+    })
 }
 
 pub(super) fn parse_keyframe_anim(
@@ -211,142 +358,23 @@ pub(super) fn parse_keyframe_anim(
     id: StyleId,
     value: &Value,
 ) -> Option<super::super::Declaration> {
-    use super::super::paint::{AnimEntry, AnimList, AnimStop};
-    use super::super::Declaration;
-    use exact_motion::{Animations, Keyframes, Property};
-    use std::borrow::Cow;
-
-    let is_exit = id == StyleId::ExitAnimation;
-    if matches!(value, Value::Option(None)) {
-        return Some(Declaration::EmptyAnim(is_exit));
-    }
-    let text = value.as_str()?.trim();
-    if !active_text(text) {
-        return Some(Declaration::EmptyAnim(is_exit));
-    }
-    let parsed = Animations::parse(text).ok()?;
-    if parsed.0.is_empty() {
-        return Some(Declaration::EmptyAnim(is_exit));
-    }
-    if parsed.0.len() > exact_motion::MAX_ANIMATIONS {
-        return None;
-    }
-    let mut entries = Vec::with_capacity(parsed.0.len());
-    for mut anim in parsed.0 {
-        if anim.name.len() > u16::MAX as usize {
-            return None;
-        }
-        let row = plan
-            .keyframes
-            .iter()
-            .rev()
-            .find(|row| plan.str(row.name) == anim.name)?;
-        let kf = Keyframes::parse(plan.str(row.css)).ok()?;
-        if kf.0.len() > exact_motion::MAX_KEYFRAMES {
-            return None;
-        }
-        anim.keyframes = kf;
-        if is_exit && (anim.paused || !anim.end_time().is_finite()) {
-            return None;
-        }
-        let direction = anim.direction as u8;
-        let fill_mode = anim.fill as u8;
-        if direction > 3 || fill_mode > 3 {
-            return None;
-        }
-        let duration_ms = finite(anim.duration * 1000.)?;
-        let delay_ms = finite(anim.delay * 1000.)?;
-        let infinite = anim.iterations == f64::INFINITY;
-        let iterations = if infinite {
-            0.
-        } else {
-            finite(anim.iterations)?
-        };
-        // Reject negative values even when they round to negative zero.
-        if anim.duration < 0. || anim.iterations < 0. {
-            return None;
-        }
-        let easing = convert_easing(&anim.easing)?;
-        let mut stops = Vec::with_capacity(anim.keyframes.0.len());
-        let mut prev_offset = 0.0f32;
-        for frame in anim.keyframes.0.iter() {
-            let offset = frame.offset as f32;
-            if !(prev_offset..=1.0).contains(&offset) {
-                return None;
-            }
-            prev_offset = offset;
-            let stop_easing = match &frame.easing {
-                None => None,
-                Some(e) => Some(convert_easing(e)?),
-            };
-            let mut stop = AnimStop {
-                offset: offset.to_bits(),
-                easing: stop_easing,
-                opacity: None,
-                translate: None,
-                scale: None,
-                rotate: None,
-                background: None,
-            };
-            for (prop, val) in &frame.values {
-                match prop {
-                    Property::Opacity => {
-                        stop.opacity = Some(finite(val.x)?.clamp(0., 1.).to_bits())
-                    }
-                    Property::Translate => {
-                        let coords = [
-                            finite(val.x)?,
-                            finite(val.y)?,
-                            finite(val.z)?,
-                            finite(val.w)?,
-                        ];
-                        stop.translate = Some(coords.map(f32::to_bits));
-                    }
-                    Property::Scale if val.x == val.y => {
-                        stop.scale = Some(finite(val.x)?.to_bits())
-                    }
-                    Property::Rotate => stop.rotate = Some(finite(val.x)?.to_bits()),
-                    Property::BackgroundColor => {
-                        let light = u32::from_be_bytes(val.to_rgba8());
-                        let dark = frame
-                            .dark
-                            .iter()
-                            .find(|(p, _)| *p == Property::BackgroundColor)
-                            .map_or(light, |(_, dv)| u32::from_be_bytes(dv.to_rgba8()));
-                        stop.background = Some([light, dark]);
-                    }
-                    _ => return None,
-                }
-            }
-            stops.push(stop);
-        }
-        entries.push(AnimEntry {
-            name: Cow::Owned(anim.name),
-            duration_ms: duration_ms.to_bits(),
-            delay_ms: delay_ms.to_bits(),
-            iterations: iterations.to_bits(),
-            infinite,
-            paused: anim.paused,
-            direction,
-            fill_mode,
-            easing,
-            stops: stops.into_boxed_slice(),
-        });
-    }
-    Some(Declaration::KeyframeAnims(AnimList::new(
-        entries.into_boxed_slice(),
-        is_exit,
-    )))
+    exact_core_plan::parse_keyframe_animation(plan, id == StyleId::ExitAnimation, value)
 }
 
 pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
+    use super::super::paint::AnimEasing;
     use std::fmt::Write as _;
-    let easing = "exact_core_plan::paint::AnimEasing::";
+    let fmt_easing = |e: &AnimEasing| match e {
+        AnimEasing::PiecewiseLinear(stops) => {
+            format!("exact_core_plan::paint::AnimEasing::PiecewiseLinear(Box::new({stops:?}))")
+        }
+        _ => format!("exact_core_plan::paint::AnimEasing::{e:?}"),
+    };
     let mut out = String::from("KeyframeAnims(exact_core_plan::paint::AnimList::new(Box::new([");
     for e in list.entries() {
         let _ = write!(
             out,
-            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {easing}{:?}, stops: Box::new([",
+            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, stops: Box::new([",
             &*e.name,
             e.duration_ms,
             e.delay_ms,
@@ -355,15 +383,18 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
             e.paused,
             e.direction,
             e.fill_mode,
-            e.easing,
+            fmt_easing(&e.easing),
         );
         for s in e.stops.iter() {
-            let stop_easing = s.easing.map(|se| format!("Some({easing}{se:?})"));
+            let stop_easing = match &s.easing {
+                None => "None".to_owned(),
+                Some(se) => format!("Some({})", fmt_easing(se)),
+            };
             let _ = write!(
                 out,
                 "exact_core_plan::paint::AnimStop {{ offset: {}, easing: {}, opacity: {:?}, translate: {:?}, scale: {:?}, rotate: {:?}, background: {:?} }},",
                 s.offset,
-                stop_easing.as_deref().unwrap_or("None"),
+                stop_easing,
                 s.opacity,
                 s.translate,
                 s.scale,
@@ -383,8 +414,23 @@ pub(super) fn parse(
     k: StyleId,
     f: PaintField,
     v: &Value,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<PaintOp> {
+    // The vector catalogue bakes these literals, so the scene carries neither.
+    // Admission limits a percentage to a gradient, and a reference to a host that draws one.
+    let baked = b.direct_text(p).filter(|&t| v.as_str() == Some(t));
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    if let (PaintField::VectorMetric(i @ (0 | 3 | 4)), Some(text)) = (f, baked) {
+        let number = text.trim().strip_suffix('%').map(str::parse::<f32>);
+        if number.is_some_and(|n| n.is_ok_and(f32::is_finite)) {
+            return Some(PaintOp::vector_metric(i, 0));
+        }
+    }
+    // The catalogue also reads the units of a literal `stroke-dashoffset`, and names one it cannot.
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    if let (PaintField::VectorMetric(9), Some(_)) = (f, baked) {
+        return Some(PaintOp::vector_metric(9, 0));
+    }
     if matches!(f, PaintField::VectorMetric(_)) {
         return match super::super::parse_scalar_open(p, b, v)? {
             super::super::Declaration::Paint(op) => Some(op),
@@ -394,9 +440,15 @@ pub(super) fn parse(
     let mut patch = StyleProps::default();
     let resolved = v
         .as_str()
+        .filter(|s| !allow_roles.keeps_name(p, s))
         .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
+        if matches!(f, PaintField::Corner(_))
+            && (relative::concentric(s).is_some() || display_corner::named(s))
+        {
+            return false;
+        }
         let s = s.trim().to_ascii_lowercase();
         (s.contains("-exact-")
             || s.contains("color(--")
@@ -417,6 +469,7 @@ pub(super) fn parse(
         return match unit {
             Unit::Em => Some(PaintOp::em(i, n.to_bits())),
             Unit::Rem => PaintOp::rem(i, n),
+            Unit::Concentric => Some(PaintOp::concentric(i, n.to_bits())),
             _ => None,
         };
     }
@@ -435,8 +488,8 @@ pub(super) fn parse(
     Some(match f {
         F::Tint => PaintOp::tint(match patch.tint_color {
             None => Tint::Current,
-            Some(ColorValue::Role(id)) if allow_roles => Tint::Role(id + 1),
-            Some(ColorValue::Platform(pid)) if !allow_roles => {
+            Some(ColorValue::Role(id)) if allow_roles.keeps(p, id) => Tint::Role(id + 1),
+            Some(ColorValue::Platform(pid)) if allow_roles != Roles::Scene => {
                 Tint::Pair(literal_pair(roles::platform(pid)?.fallback)?)
             }
             Some(c) => Tint::Pair(pair(c)?),
@@ -448,8 +501,11 @@ pub(super) fn parse(
             let colour = match svg {
                 SvgPaint::None => VectorColor::None,
                 SvgPaint::CurrentColor => VectorColor::Current,
-                SvgPaint::Color(ColorValue::Role(id)) if allow_roles => VectorColor::Role(*id + 1),
+                SvgPaint::Color(ColorValue::Role(id)) if allow_roles.keeps(p, *id) => {
+                    VectorColor::Role(*id + 1)
+                }
                 SvgPaint::Color(c) => VectorColor::Pair(pair(*c)?),
+                SvgPaint::Url(..) if baked.is_some() => VectorColor::None,
                 _ => return None,
             };
             if f == F::Fill {
@@ -458,7 +514,6 @@ pub(super) fn parse(
                 PaintOp::stroke(colour)
             }
         }
-        F::ColorScheme => PaintOp::color_scheme(patch.color_scheme as u32),
         F::AccentColor => PaintOp::accent_color(match patch.accent_color {
             None => ScopeColor::Auto,
             Some(ColorValue::Role(id)) if roles::is_tint_role(id) => ScopeColor::Inherit,
@@ -472,6 +527,7 @@ pub(super) fn parse(
         F::GlassTint => PaintOp::glass_tint(literal_pair(patch.rare.glass_tint.fallback())?),
         F::ScrollEdgeEffect => PaintOp::scroll_edge_effect(patch.scroll_edge_effect.into()),
         F::ScrollEdgeHidden => PaintOp::scroll_edge_hidden(patch.scroll_edge_effect_hidden.into()),
+        F::Cursor => PaintOp::cursor(patch.cursor as u32),
         F::Translate => PaintOp::translate(point(patch.translate.x, patch.translate.y)),
         F::TranslatePercent => {
             let t = patch.translate_percent;
@@ -492,7 +548,7 @@ pub(super) fn parse(
             let bits = [axis(&origin.x, 1)?, axis(&origin.y, 2)?];
             PaintOp::transform_origin(bits, percent)
         }
-        F::Scale => PaintOp::scale(patch.scale.to_bits()),
+        F::Scale => PaintOp::scale(point(patch.scale.x, patch.scale.y)),
         F::PressOpacity => PaintOp::press_opacity(opacity(patch.press_opacity)?),
         F::PressOpacityTo => PaintOp::press_opacity_to(opacity(patch.press_opacity_to)?),
         F::PressScale if patch.press_scale.is_finite() => {
@@ -508,14 +564,19 @@ fn parse_row(
     f: PaintField,
     k: StyleId,
     patch: &StyleProps,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<PaintOp> {
     use exact_kernel_style::style::roles;
     use PaintField as F;
     match (f, patch.get(k)) {
-        (F::ForegroundBlur, RowValue::Filter(filters)) => {
-            let radius = foreground_blur_radius(filters)?;
-            Some(PaintOp::foreground_blur(radius.to_bits()))
+        #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
+        (F::PositionArea, RowValue::Enum(word)) => {
+            let side = exact_core_plan::paint::popover_side(word.split_ascii_whitespace().next()?)?;
+            Some(PaintOp::popover_side(side))
+        }
+        #[cfg(any(not(exact_core_product), exact_font_smoothing, exact_core_dynamic))]
+        (F::FontSmoothing, RowValue::Enum(_)) => {
+            Some(PaintOp::font_smoothing(patch.font_smoothing as u32 + 1))
         }
         (F::PressHaptic, RowValue::Enum("none")) => Some(PaintOp::press_haptic(0)),
         (F::PressHaptic, RowValue::Enum(word)) => {
@@ -537,25 +598,35 @@ fn parse_row(
             Dimension::Percent(n) if n.is_finite() && n >= 0. => {
                 Some(PaintOp::percent(i, n.to_bits()))
             }
+            Dimension::Compare(length) => {
+                display_corner::radius(&length).map(|radius| PaintOp::display(i, radius))
+            }
             _ => None,
         },
         (F::Border(i), RowValue::Enum("currentcolor")) => Some(PaintOp::border_current(i)),
         (field, RowValue::ColorValue(colour)) => {
             let supports_roles = matches!(field, F::Background | F::Border(_));
             let colour = match colour {
-                ColorValue::Platform(pid) if !allow_roles || !supports_roles => {
+                ColorValue::Platform(pid) if allow_roles != Roles::Scene || !supports_roles => {
                     roles::platform(pid)?.fallback
                 }
-                ColorValue::Wide(_) => colour.fallback(),
                 other => other,
             };
             let pair = match colour {
-                ColorValue::Role(role) if allow_roles && supports_roles => {
-                    return Some(PaintOp::role(field, role + 1))
+                ColorValue::Role(role) if supports_roles && allow_roles.keeps(p, role) => {
+                    let marked = allow_roles != Roles::Scene && dims(p, role);
+                    return Some(if marked {
+                        PaintOp::accent_role(field, role + 1)
+                    } else {
+                        PaintOp::role(field, role + 1)
+                    });
                 }
                 ColorValue::Role(role) => {
                     let pair = resolve_role_pair(p, role)?;
-                    if supports_roles && roles::follows_accent(role, false) && presents(p) {
+                    if field == F::PressBackgroundColor && allow_roles == Roles::Scene {
+                        return Some(PaintOp::press_background_role(role + 1, pair));
+                    }
+                    if supports_roles && dims(p, role) {
                         return match field {
                             F::Background => Some(PaintOp::accent_background(pair)),
                             F::Border(i) => Some(PaintOp::accent_border(i, pair)),
@@ -577,11 +648,10 @@ fn parse_row(
     }
 }
 
-fn presents(p: &Plan) -> bool {
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
-    exact_core_plan::dialog_commands_required(p)
-        || exact_core_plan::needs_dialogs(p)
-        || p.routes
-            .iter()
-            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
+/// Whether UIKit draws a role in the tint and a presentation of the plan can dim it.
+fn dims(p: &Plan, role: u8) -> bool {
+    exact_kernel_style::style::roles::follows_accent(role, false)
+        && (exact_core_plan::dialog_commands_required(p)
+            || exact_core_plan::needs_dialogs(p)
+            || exact_core_plan::route_sheets(p))
 }

@@ -3,16 +3,48 @@ use super::*;
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
-    /// Scroll each scroller above `node` the least that brings `node` into its port.
+    /// Scroll each scroller above `node` the least that brings `node` into its port. Of a
+    /// node longer than the port, the start is shown.
     pub(super) fn reveal(&mut self, node: u32) {
-        let Some((_left, mut top, _width, height)) = self.snapshot.window_frame(node) else {
+        self.reveal_part(node, None);
+    }
+
+    /// A run has no layout box. Put its first painted fragment back in the
+    /// unscrolled coordinates used by window_frame.
+    #[cfg(feature = "text-links")]
+    fn link_frame(&self, node: u32) -> Option<(f32, f32, f32, f32)> {
+        let scene = &self.snapshot;
+        let parent = scene.parent(node)?;
+        if self.kind(parent) != Some(Kind::Text) {
+            return None;
+        }
+        let shown = self.presented()?;
+        let r = shown.controls.iter().find(|c| c.node == node)?.rect;
+        let (mut x, mut y) = (r.x as f32, r.y as f32);
+        for port in &shown.scrollers {
+            if self.inside(node, port.node) {
+                x += port.across.round();
+                y += port.offset.round();
+            }
+        }
+        Some((x, y, r.w as f32, r.h as f32))
+    }
+
+    pub(super) fn reveal_part(&mut self, node: u32, caret: Option<[f32; 3]>) {
+        let frame = || self.snapshot.window_frame(node);
+        #[cfg(feature = "text-links")]
+        let frame = || self.link_frame(node).or_else(frame);
+        let Some((_left, mut top, _width, height)) = frame() else {
             return;
         };
         #[cfg(feature = "pointing")]
-        let mut left = _left;
+        let (mut left, width) = match caret {
+            Some([x, ..]) => (_left + x, 1.),
+            None => (_left, _width),
+        };
+        let [_, dy, height] = caret.unwrap_or([0., 0., height]);
+        top += dy;
         // An open dialog is painted over the page that holds it, which must stay.
         #[cfg(feature = "dialogs")]
         let dialog = crate::paint::open_dialogs(&self.companion).last();
@@ -28,7 +60,7 @@ where
                 continue;
             };
             let nearest = |within: f32, length: f32, offset: f32, port: f32| {
-                if within < offset {
+                if within < offset || length > port {
                     within
                 } else if within + length > offset + port {
                     within + length - port
@@ -45,7 +77,7 @@ where
             #[cfg(feature = "pointing")]
             {
                 let across = self.offset_across(scroller);
-                let wanted = nearest(left - (_x + clip.x), _width, across, clip.width);
+                let wanted = nearest(left - (_x + clip.x), width, across, clip.width);
                 self.pan_to(scroller, wanted);
                 left -= self.offset_across(scroller);
             }
@@ -75,13 +107,24 @@ where
         Some((clip, scroll_limit(&self.snapshot, &item.node)))
     }
 
+    /// The offset on display. A resize can leave the saved offset past the end of the content.
+    /// Input starts where the content shows. The saved offset stays until the port moves, so
+    /// reversing the resize restores the reading position.
     pub(super) fn offset(&self, scroller: u32) -> f32 {
-        self.scroll.get(&scroller).copied().unwrap_or(0.0)
+        let saved = self.scroll.get(&scroller).copied().unwrap_or(0.0);
+        self.snapshot.item(scroller).map_or(saved, |item| {
+            saved.min(scroll_limit(&self.snapshot, &item.node))
+        })
     }
 
+    /// The offset across on display, limited in the same way.
     #[cfg(feature = "pointing")]
     pub(super) fn offset_across(&self, scroller: u32) -> f32 {
-        self.across.get(&scroller).copied().unwrap_or(0.0)
+        let saved = self.across.get(&scroller).copied().unwrap_or(0.0);
+        self.snapshot.item(scroller).map_or(saved, |item| {
+            let most = crate::paint::scroll_width(&self.snapshot, &item.node);
+            crate::paint::from_start(&item.node, saved.min(most), most)
+        })
     }
 
     /// The engine lays out no window over this axis, so it takes no report.
@@ -93,7 +136,8 @@ where
         let most = crate::paint::scroll_width(&self.snapshot, &item.node);
         let next = wanted.clamp(0., most);
         if next != self.offset_across(scroller) {
-            self.across.insert(scroller, next);
+            let saved = crate::paint::from_start(&item.node, next, most);
+            self.across.insert(scroller, saved);
             self.stale = true;
         }
     }
@@ -160,10 +204,19 @@ where
         } {
             let id = s.node;
             let owns = focus.is_none_or(|f| f == id || self.inside(f, id));
-            if !owns || s.port.is_empty() || self.snapshot.inert(id) {
+            if !owns || s.port.is_empty() || self.inert(id) {
                 continue;
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {
+                // A list that holds only the rows near its port may not know the next stop.
+                #[cfg(feature = "pointing")]
+                if self.snaps(id, crate::bars::Axis::Down) && !self.engine.holds_window(id) {
+                    let by = by(self.port(id).unwrap().0.height);
+                    let Some(rest) = self.destination(id, crate::bars::Axis::Down, by) else {
+                        continue;
+                    };
+                    return self.place(id, crate::bars::Axis::Down, rest);
+                }
                 return self.user_scroll(id, next, most);
             }
         }

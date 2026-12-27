@@ -6,8 +6,40 @@ import {tool} from '../../../tools/browser/paths.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 
+let publisher;
+/** The publisher of this checkout. Cargo looks for changes only once, because that takes seconds. */
 export function webPublisher(configured) {
-  return configured ?? tool(root, 'exact', ['--locked', '-p', 'exact-cli', '--bin', 'exact']);
+  return configured ?? (publisher ??= tool(root, 'exact', ['--locked', '-p', 'exact-cli', '--bin', 'exact']));
+}
+
+/** The published file that `pattern` names, where `*` stands for the digest of its contents. */
+export function scriptIn(site, pattern) {
+  const [file] = new Bun.Glob(pattern).scanSync(site);
+  return file && join(site, file);
+}
+
+/** Publishes `app` to `site` and opens it in a new page, which answers every address from those files. */
+export async function publishedPage(app, site, browser, {env = process.env, flags = [], init} = {}) {
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, ...flags], {env});
+  if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.route('https://app.test/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ path: join(site, path === '/' ? 'index.html' : path) });
+  });
+  if (init) await page.addInitScript(init);
+  await page.goto('https://app.test/');
+  return page;
+}
+
+/** Waits up to four seconds until `predicate` holds. */
+export async function until(predicate,description){
+  for(let i=0;i<400;i++){
+    if(await predicate())return;
+    await Bun.sleep(10);
+  }
+  throw Error('No '+description);
 }
 
 export function publishGestures() {
@@ -23,8 +55,8 @@ export function publishGestures() {
       throw new Error(build.stdout.toString() + build.stderr.toString());
     }
     return {
-      wasmBytes: readFileSync(join(out, 'motion.wasm')),
-      moduleText: readFileSync(join(out, 'exact-motion.mjs'), 'utf8'),
+      wasmBytes: readFileSync(scriptIn(out, 'motion.*.wasm')),
+      moduleText: readFileSync(scriptIn(out, 'exact-motion.*.mjs'), 'utf8'),
       html: readFileSync(join(out, 'index.html'), 'utf8'),
     };
   } finally {

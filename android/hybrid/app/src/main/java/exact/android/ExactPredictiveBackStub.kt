@@ -77,7 +77,9 @@ internal class PredictiveBackController {
     val phase: ExactPredictiveBack.Phase = ExactPredictiveBack.Phase.IDLE
     val inProgress get() = false
     val isActive: Boolean = false
+    val sliding get() = false
     val outgoingNodeId: Int = 0
+    val movingNodeId get() = 0
     val lastInvokedExpectedVisit: Long = ExactPredictiveBack.UNSET_VISIT
     val swipeEdge: Int = ExactPredictiveBack.EDGE_LEFT
     val commitExitProgress: Float = 0f
@@ -93,6 +95,18 @@ internal class PredictiveBackController {
         reducedMotion: Boolean,
         hasOpenDialog: Boolean,
         renderConflict: Boolean = false,
+    ): Boolean = false
+
+    fun leavingPage(scene: SceneState, removed: IntArray, density: Float): SceneNode? = null
+    fun forgetLeavingPage() {}
+
+    fun onPagesChanged(
+        scene: SceneState,
+        still: Boolean,
+        density: Float,
+        widthPx: Float,
+        heightPx: Float,
+        nowMs: Long,
     ): Boolean = false
 
     fun suppressVisualPreviewKeepSwipe() {}
@@ -180,6 +194,9 @@ internal class ExactPredictiveBackRenderer(
     ) {}
 
     fun discardExitSnapshot() {}
+
+    fun recordLeaving(widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit) {}
+    fun settleLeaving(shows: Boolean) {}
 }
 
 internal object Api34PredictiveBack {

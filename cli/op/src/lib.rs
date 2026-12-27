@@ -22,6 +22,8 @@ pub type Handler = fn(&Request) -> Outcome;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arg {
     String(String),
+    /// The values of an argument that may stand more than once, in order.
+    Strings(Vec<String>),
     /// As given; the parser has checked it names a file under `cwd`.
     Path(PathBuf),
     Integer(i64),
@@ -34,6 +36,8 @@ pub struct Request {
     pub verb: &'static str,
     pub host: Option<&'static str>,
     pub target: Option<String>,
+    /// The targets after the first, of a verb that takes several.
+    pub more: Vec<String>,
     /// Every flag the verb takes, global ones included, and whether it is set.
     pub flags: BTreeMap<&'static str, bool>,
     /// Every named argument the verb takes, and its value when given.
@@ -45,7 +49,10 @@ pub struct Request {
 }
 
 pub fn private_argument(name: &str) -> bool {
-    matches!(name, "sign-identity" | "provisioning-profile" | "device")
+    matches!(
+        name,
+        "sign-identity" | "provisioning-profile" | "device" | "text"
+    )
 }
 
 impl Request {
@@ -76,6 +83,15 @@ impl Request {
         }
     }
 
+    /// The values of an argument that may stand more than once.
+    pub fn strings(&self, name: &str) -> &[String] {
+        match self.arg(name) {
+            None => &[],
+            Some(Arg::Strings(values)) => values,
+            Some(other) => panic!("`--{name}` is declared {other:?}, not a repeated string"),
+        }
+    }
+
     /// A path argument, read from `cwd`.
     pub fn path(&self, name: &str) -> Option<PathBuf> {
         match self.arg(name)? {
@@ -94,16 +110,22 @@ impl Request {
     /// The request as its operation's input schema describes it.
     pub fn input(&self) -> Value {
         let value = |name: &str, a: &Option<Arg>| match a {
+            Some(_) if name == "text" => Value::from("[redacted]"),
             _ if private_argument(name) => Value::Null,
             None => Value::Null,
             Some(Arg::String(s)) => Value::from(s.as_str()),
+            Some(Arg::Strings(all)) => Value::from(all.as_slice()),
             Some(Arg::Path(p)) => Value::from(p.to_string_lossy().into_owned()),
             Some(Arg::Integer(i)) => Value::from(*i),
         };
         let args: serde_json::Map<String, Value> = (self.args.iter())
             .map(|(k, v)| (k.to_string(), value(k, v)))
             .collect();
-        serde_json::json!({ "host": self.host, "target": self.target, "flags": self.flags, "args": args })
+        let mut input = serde_json::json!({ "host": self.host, "target": self.target, "flags": self.flags, "args": args });
+        if !self.more.is_empty() {
+            input["more"] = Value::from(self.more.clone());
+        }
+        input
     }
 }
 

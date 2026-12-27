@@ -56,6 +56,7 @@ def module(raw, work, dest, meta, icon):
         app.set(ANDROID + "icon", "@drawable/app_icon")
     if (raw / "resources.zip").exists():
         resources.extend(["--stable-ids", raw / "resource-ids.txt", raw / "resources.zip"])
+    resources.extend(raw.glob("sounds.zip"))
     xml = work / "AndroidManifest.xml"
     manifest.write(xml, encoding="utf-8", xml_declaration=True)
     proto = work / "resources.apk"
@@ -65,22 +66,33 @@ def module(raw, work, dest, meta, icon):
 
 
 def write_module(raw, proto, dest, meta):
-    world = meta.get("world")
+    drawn = release.draws(meta)
     with ZipFile(dest / "base.zip", "x", ZIP_DEFLATED) as base, ZipFile(proto) as apk:
         for name in apk.namelist():
             path = "manifest/" + name if name == "AndroidManifest.xml" else name
             add_bytes(base, path, apk.read(name))
         for path in sorted((raw / "dex").glob("classes*.dex")):
             add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
-        for lib in release.android_libraries(world).values():
+        for path in sorted((raw / "META-INF/services").glob("*")):
+            add_bytes(base, "root/" + path.relative_to(raw).as_posix(), path.read_bytes())
+        libraries = [path.relative_to(raw).as_posix() for path in (raw / "lib").rglob("*.so")]
+        updates = (raw / "assets/delivery.json").exists()
+        for lib in release.android_libraries(drawn, updates, libraries).values():
             add_bytes(base, lib, (raw / lib).read_bytes())
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(raw / "unstripped" / symbol.name, symbol)
+            debug = dest / release.debug_path(lib)
+            debug.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(raw / release.debug_path(lib), debug)
+            release.check_debug_metadata(symbol.read_bytes(), debug.read_bytes())
+        for path in sorted((raw / release.LIB).parent.glob("*.so")):
+            if path.relative_to(raw).as_posix() not in base.namelist():
+                add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
     mapping = raw / "unstripped/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, dest / "symbols/mapping.txt")
-    meta.update(release.android_input(dest, world))
+    meta.update(release.android_input(dest, meta.get("world"), drawn))
 
 
 def android(app, work, dest, meta, icon):
@@ -88,6 +100,8 @@ def android(app, work, dest, meta, icon):
     world = release.android_world(app)
     if world:
         meta["world"] = world
+    if release.android_surfaces(app):
+        meta["surfaces"] = True
     raw = work / "raw"
     subprocess.run([ROOT / "android/hybrid/build.sh", app, "--profile", "release", "--core",
                     "--name", "Exact", "--out", work / "unused.apk", "--play-input", raw],
@@ -112,10 +126,24 @@ def keychain_request(path, revision):
     return groups
 
 
+def identify_watch(app, meta):
+    for path in app.glob("Watch/*.app/Info.plist"):
+        watch = plistlib.loads(path.read_bytes())
+        watch.update(CFBundleName=meta["name"], CFBundleDisplayName=meta["name"],
+                     CFBundleIdentifier=meta["id"] + ".watchkitapp",
+                     WKCompanionAppBundleIdentifier=meta["id"],
+                     CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"])
+        path.write_bytes(plistlib.dumps(watch))
+
+
 def device_product(app, work, dest, meta):
     symbols = work / "App.app.dSYM"
+    archive = meta["product"] in ("ios", "ios-repack")
+    if archive:
+        (work / "Package").mkdir()
     env = dict(os.environ, EXACT_DEVICE_DSYM=str(symbols),
-               EXACT_DEVICE_ICON_OWNER="xcode" if meta["product"] == "ios" else "linker",
+               EXACT_DEVICE_ICON_OWNER="xcode" if archive else "linker",
+               EXACT_DEVICE_ICON_CATALOG=str(work / "Package/Assets.xcassets"),
                CARGO_PROFILE_RELEASE_DEBUG="line-tables-only")
     # Resolve the SDK's pinned Rust toolchain even when called from a job directory.
     command = ["cargo", "run", "--offline", "--quiet", "--profile", "host-dev",
@@ -155,6 +183,7 @@ def device_product(app, work, dest, meta):
     plist.update(CFBundleName=meta["name"], CFBundleIdentifier=meta["id"], CFBundleDisplayName=meta["name"],
                  CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"])
     info.write_bytes(plistlib.dumps(plist))
+    identify_watch(copied, meta)
     target = dict(meta, product="ios-payload")
     meta["native"], meta["plan"] = release.apple_product(copied, target, signed=False)
     check(revisions.get(product / "hello.plan") == "sha256:" + meta["plan"],
@@ -174,7 +203,7 @@ def ios_payload(app, work, dest, meta):
             add_bytes(z, path.relative_to(work).as_posix(), path.read_bytes(), os.access(path, os.X_OK))
 
 
-def archive_project(folder, info, meta):
+def archive_project(folder, info, meta, families):
     # Let Xcode produce its own archive and icon metadata. There is no sources or link phase.
     objects = {}
 
@@ -199,11 +228,14 @@ def archive_project(folder, info, meta):
                runOnlyForDeploymentPostprocessing=0, alwaysOutOfDate=1,
                shellPath="/bin/sh", name="Copy prelinked device product",
                shellScript='set -eu\n/usr/bin/ditto "$SRCROOT/Files" "$TARGET_BUILD_DIR/$WRAPPER_NAME"\n')
+    alternates = sorted(p.stem for p in (folder / "Assets.xcassets").glob("*.appiconset") if p.stem != "AppIcon")
     settings = configs(PRODUCT_NAME=product, PRODUCT_BUNDLE_IDENTIFIER=meta["id"],
                        INFOPLIST_FILE="App.plist", GENERATE_INFOPLIST_FILE="NO",
                        ASSETCATALOG_COMPILER_APPICON_NAME="AppIcon",
+                       ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES=alternates,
                        IPHONEOS_DEPLOYMENT_TARGET=info["MinimumOSVersion"],
-                       TARGETED_DEVICE_FAMILY="1,2", SDKROOT="iphoneos", ARCHS="arm64",
+                       TARGETED_DEVICE_FAMILY=",".join(map(str, families)),
+                       SDKROOT="iphoneos", ARCHS="arm64",
                        ALWAYS_SEARCH_USER_PATHS="NO", SKIP_INSTALL="NO", STRIP_INSTALLED_PRODUCT="NO",
                        CODE_SIGNING_ALLOWED="NO", ENABLE_USER_SCRIPT_SANDBOXING="NO")
     target = add("PBXNativeTarget", name="App", productName=product, productReference=app,
@@ -236,10 +268,12 @@ def package_device(copied, symbols, work, dest, meta, icon, privacy):
     files = folder / "Files"
     shutil.copytree(copied, files)
     (files / "Info.plist").unlink()
-    info.pop("UIDeviceFamily", None)
-    info.setdefault("UISupportedInterfaceOrientations~ipad",
-                    ["UIInterfaceOrientation" + v for v in
-                     ("Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight")])
+    # Xcode writes this key itself, from the project's TARGETED_DEVICE_FAMILY.
+    families = info.pop("UIDeviceFamily")
+    if 2 in families:
+        info.setdefault("UISupportedInterfaceOrientations~ipad",
+                        ["UIInterfaceOrientation" + v for v in
+                         ("Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight")])
     (folder / "App.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(privacy, files / "PrivacyInfo.xcprivacy")
     catalog = folder / "Assets.xcassets"
@@ -255,16 +289,22 @@ def package_device(copied, symbols, work, dest, meta, icon, privacy):
     (catalog / "Contents.json").write_bytes(release.encode(header))
     (icons / "Contents.json").write_bytes(release.encode(dict(header, images=[
         dict(filename="Icon.png", idiom="universal", platform="ios", size="1024x1024")])))
-    project = archive_project(folder, info, meta)
+    project = archive_project(folder, info, meta, families)
     archive = dest / "App.xcarchive"
     subprocess.run(["xcodebuild", "-project", project, "-scheme", "App", "-configuration",
                     "Release", "-destination", "generic/platform=iOS", "-archivePath", archive,
                     "-derivedDataPath", work / "DerivedData", "-disableAutomaticPackageResolution",
                     "archive"], cwd=folder, stdout=sys.stderr, check=True)
     app = release.only(archive / "Products/Applications", "*.app")
+    archived = plistlib.loads((app / "Info.plist").read_bytes()).get("UIDeviceFamily", [])
+    check(set(archived) == set(families),
+          f"Xcode archived UIDeviceFamily {archived} for an app linked with {families}")
     for name, blob in release.inventory(files).items():
         check(release.sha(app / name) == blob["sha256"], f"Xcode changed {name}")
     shutil.copytree(symbols, archive / "dSYMs" / (app.name + ".dSYM"))
+    if meta.get("product") == "ios-repack":
+        debug = release.only(work, "*.appex.dSYM")
+        shutil.copytree(debug, archive / "dSYMs" / debug.name)
     check(release.apple_archive(archive, meta, signed=False) == (meta["native"], meta["plan"]),
           "device archive identity changed")
 
@@ -331,37 +371,75 @@ def activity_bundles(archive, meta):
     return app, extension
 
 
-def ios_repack(args, app, work, dest, meta):
+def build_activity_archive(args, app, work, dest, meta, kind, data):
+    copied, symbols = device_product(app, work, dest, meta)
+    extension = release.only(copied / "PlugIns", "*.appex")
+    sdk = run("xcrun", "--sdk", "iphoneos", "--show-sdk-version").strip()
+    for bundle in (copied, extension):
+        info = bundle / "Info.plist"
+        values = plistlib.loads(info.read_bytes())
+        if bundle == copied:
+            values["NSSupportsLiveActivities"] = True
+        else:
+            values.update(CFBundleIdentifier=meta["id"] + ".widgets",
+                          CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"],
+                          DTSDKName="iphoneos" + sdk, DTPlatformName="iphoneos",
+                          CFBundleSupportedPlatforms=["iPhoneOS"])
+        info.write_bytes(plistlib.dumps(values))
+        path = bundle / "plans" / f"{kind}.plan"
+        path.parent.mkdir(exist_ok=True)
+        check(not path.exists(), f"Remove plans/{kind}.plan from the app's resources.")
+        path.write_bytes(data)
+    package_device(copied, symbols, work, dest, meta, args.icon, args.privacy)
+
+
+def copy_activity_archive(args, dest, meta):
     source = args.archive or args.base
     check(not args.out.resolve().is_relative_to(source.resolve()), "Use an output outside the base.")
+    check(not args.icon and not args.privacy, "Only --build-archive takes --icon and --privacy.")
+    archive = dest / "App.xcarchive"
     if args.archive:
         check(args.compiler == meta["compiler"] and args.plan_sha256 and not args.expect,
               "Supply --compiler matching this checkout and --plan-sha256 from the release build.")
-        previous = None
-        original = args.archive
-        files = release.inventory(original)
-        plan = args.plan_sha256
-    else:
-        check(args.expect and not args.compiler and not args.plan_sha256,
-              "Use --base with its independently approved --expect digest.")
-        previous = release.verify(source, args.expect)
-        check(all(previous.get(k) == v for k, v in meta.items() if k != "source"),
-              "The app, build or compiler changed. Make a new release archive.")
-        original = source / "App.xcarchive"
-        files = previous["files"]
-        plan = previous["plan"]
+        files = release.inventory(source)
+        shutil.copytree(source, archive, symlinks=True)
+        check(release.inventory(archive) == files, "Archive changed during copy.")
+        return None, args.plan_sha256
+
+    check(args.expect and not args.compiler and not args.plan_sha256,
+          "Use --base with its independently approved --expect digest.")
+    previous = release.verify(source, args.expect)
+    check(all(previous.get(k) == v for k, v in meta.items() if k != "source"),
+          "The app, build or compiler changed. Make a new release archive.")
+    shutil.copytree(source / archive.name, archive, symlinks=True)
+    record = source / release.EXPRESSION_RECORD
+    if record.is_file():
+        shutil.copyfile(record, dest / record.name)
+    check(release.inventory(dest) == previous["files"], "Archive changed during copy.")
+    return previous, previous["plan"]
+
+
+def ios_repack(args, app, work, dest, meta):
     archive = dest / "App.xcarchive"
-    shutil.copytree(original, archive, symlinks=True)
-    check(release.inventory(dest if previous else archive) == files, "Archive changed during copy.")
-    bundles = activity_bundles(archive, meta)
-    check(meta["plan"] == plan, "Rebuild the archive with the approved app plan.")
+    if args.build_archive:
+        check(args.icon and args.privacy and not (args.expect or args.compiler or args.plan_sha256),
+              "Use --build-archive with --icon and --privacy.")
+    else:
+        previous, plan = copy_activity_archive(args, dest, meta)
+
+    def ignore(folder, names):
+        return {name for name in names if release.exclude_source(app, Path(folder) / name)}
 
     snapshot = work / "source"
-    shutil.copytree(app, snapshot, symlinks=True, ignore=shutil.ignore_patterns(".git", ".exact", ".DS_Store"))
+    shutil.copytree(app, snapshot, symlinks=True, ignore=ignore)
     inputs = release.inventory(snapshot)
     check(release.digest(release.encode(inputs)) == meta["source"], "App changed during copy.")
-    config = json.loads((snapshot / "app.json").read_bytes())
-    release.check_apple_declarations(archive, config, meta["product"])
+    manifest = snapshot / "app.json"
+    config = json.loads(manifest.read_bytes())
+    if "app" not in config:
+        # Contract needs the worker's top-level identity under app in both builds.
+        config["app"] = {"id": config["id"], "name": config["name"]}
+        manifest.write_bytes(release.encode(config))
     activities = config.get("live_activities", [])
     check(isinstance(activities, list) and len(activities) == 1 and not config.get("widgets")
           and isinstance(activities[0], dict) and isinstance(activities[0].get("kind"), str),
@@ -371,6 +449,14 @@ def ios_repack(args, app, work, dest, meta):
     inputs["app.contract"] = template
     meta["inputs"] = release.digest(release.encode(inputs))
     meta["activity"] = release.digest(data)
+    if args.build_archive:
+        check(config.get("host", {}).get("ios", {}).get("widgetBundle"),
+              "Set host.ios.widgetBundle to the Swift folder that renders the Live Activity.")
+        build_activity_archive(args, snapshot, work, dest, meta, kind, data)
+        previous, plan = None, meta["plan"]
+    bundles = activity_bundles(archive, meta)
+    check(meta["plan"] == plan, "Rebuild the archive with the approved app plan.")
+    release.check_apple_declarations(archive, config, meta["product"])
     if previous:
         check(meta["inputs"] == previous["inputs"],
               "Release inputs changed beyond activity text. Make a new release archive.")
@@ -439,6 +525,9 @@ if __name__ == "__main__":
             sub.add_argument("--plan-sha256", required=True)
         if kind == "ios-repack":
             origin = sub.add_mutually_exclusive_group(required=True)
+            origin.add_argument("--build-archive", action="store_true")
+            sub.add_argument("--icon", type=Path)
+            sub.add_argument("--privacy", type=Path)
             origin.add_argument("--archive", type=Path)
             origin.add_argument("--base", type=Path)
             sub.add_argument("--compiler")

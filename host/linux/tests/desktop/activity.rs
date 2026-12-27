@@ -44,6 +44,16 @@ fn seeded_activity_refuses_push_and_unsupported_sends_before_linking() {
     copy("app.json", "\"title\":", "\"push\": true, \"title\":");
     assert!(load(staging.path()).is_err(), "push needs a remote service");
     copy("app.json", "", "");
+    copy(
+        "app.contract",
+        "      text \"Mountain View\"",
+        "      button \"Leave\" press=leave\n      text \"Mountain View\"",
+    );
+    let source = std::fs::read_to_string(staging.path().join("app.contract")).unwrap();
+    let source = source.replacen("  view:", "  action leave:\n    close()\n  view:", 1);
+    std::fs::write(staging.path().join("app.contract"), source).unwrap();
+    let refused = load(staging.path()).err().unwrap();
+    assert!(refused.contains("Remove `close()`"), "{refused}");
     copy("app.contract", "\"immediate\"", "\"default\"");
     assert!(
         load(staging.path()).is_err(),
@@ -354,6 +364,10 @@ fn seeded_activity_loader_rechecks_the_plans_and_policy_after_a_valid_checksum()
     let bytes = api::encode(&app, &plan).unwrap();
     assert!(api::decode(&bytes).is_err());
     let loaded = api::activity::decode(&bytes).unwrap();
+    assert!(!loaded.dev);
+    let development = api::activity::compile(fixture(), &plan, true).unwrap();
+    let bundle = api::encode(&development, &plan).unwrap();
+    assert!(api::activity::decode(&bundle).unwrap().dev);
     assert_eq!(loaded.placements[0].kind, "departure");
     assert_eq!(loaded.placements[0].plan.app_id, plan.app_id);
 

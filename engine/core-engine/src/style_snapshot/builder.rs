@@ -38,6 +38,8 @@ pub(super) struct Builder<'a> {
     frames_cached: Option<SharedFrames>,
     empty_frames: SharedFrames,
     slot_links: Vec<DevSlotLink>,
+    /// The nearest `color` above the node being built, when it reads a token.
+    ink: Option<SharedToken>,
 }
 
 type DevSlotLink = (
@@ -47,11 +49,12 @@ type DevSlotLink = (
     Option<ComponentUsesId>,
 );
 
-fn eval_prop(plan: &Plan, id: u16, val: &Value) -> Result<(PropId, PropValue), String> {
-    let (prop, val) = bridge::prop_value(id, val).map_err(|r| {
-        let name = PropId::from_wire(id).map_or("prop", |p| p.name());
-        format!("({name}) invalid: {r:?}")
-    })?;
+fn eval_prop(
+    plan: &Plan,
+    id: u16,
+    val: &Value,
+) -> Result<(PropId, PropValue), bridge::BridgeError> {
+    let (prop, val) = bridge::prop_value(id, val)?;
     let val = bridge::icon_source(plan, prop, val);
     Ok((
         prop,
@@ -109,6 +112,7 @@ impl<'a> Builder<'a> {
             frames_cached: None,
             empty_frames: Rc::from([]),
             slot_links: Vec::new(),
+            ink: None,
         }
     }
 
@@ -134,11 +138,13 @@ impl<'a> Builder<'a> {
 
     pub(super) fn build_roots(&mut self) {
         let _theme_tables = bridge::hold_theme_tables(self.plan);
-        let prev_tuple = bridge::set_tuple(0);
-        let _theme_scope = (!self.plan.theme.is_empty())
-            .then(|| exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, 0)));
+        let tuple = self.eval.mode;
+        let prev_tuple = bridge::set_tuple(tuple);
+        let _theme_scope = (!self.plan.theme.is_empty()).then(|| {
+            exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, tuple))
+        });
         let mut roots = Vec::new();
-        self.collect_children_into(None, None, 0, None, &mut roots);
+        self.collect_children_into(None, None, tuple, None, &mut roots);
         self.ops
             .extend(roots.into_iter().map(|id| Op::AttachRoot { id }));
         bridge::set_tuple(prev_tuple);
@@ -357,6 +363,7 @@ impl<'a> Builder<'a> {
             match b.kind {
                 BindingKind::Prop => match (!dyn_p).then(|| eval_prop(plan, b.id, &val)) {
                     Some(Ok(pair)) => static_props.push(pair),
+                    Some(Err(bridge::BridgeError::Unset(_))) => {}
                     _ => {
                         dyn_p = true;
                         dynamic_bindings.push(b_id);
@@ -427,6 +434,7 @@ impl<'a> Builder<'a> {
             }
             *mode_flag = if found { 2 } else { 1 };
         }
+        let pinned = *mode_flag == 2;
 
         let switched = tuple != parent_tuple;
         let prev_tuple = switched.then(|| bridge::set_tuple(tuple));
@@ -463,7 +471,12 @@ impl<'a> Builder<'a> {
             match b.kind {
                 BindingKind::Prop => match eval_prop(self.plan, b.id, &val) {
                     Ok((prop, value)) => self.ops.push(Op::SetProp { id, prop, value }),
-                    Err(msg) => self.journal.push(format!("binding {} {msg}", b_id.0)),
+                    Err(bridge::BridgeError::Unset(_)) => {}
+                    Err(error) => {
+                        let name = PropId::from_wire(b.id).map_or("prop", |p| p.name());
+                        self.journal
+                            .push(format!("binding {} ({name}) invalid: {error:?}", b_id.0));
+                    }
                 },
                 BindingKind::Style => {
                     let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
@@ -521,16 +534,23 @@ impl<'a> Builder<'a> {
             }
         }
 
-        if switched
-            && style_patch
-                .as_ref()
-                .is_none_or(|p| !p.written.has(StyleId::TextColor))
-        {
-            let patch = style_patch.get_or_insert_with(|| Box::new(StyleProps::default()));
-            patch.mask.set(StyleId::TextColor);
-            patch.written.clear(StyleId::TextColor);
-            has_style = true;
-        }
+        let sets = |row| style_patch.as_ref().is_some_and(|p| p.mask.has(row));
+        let ink = if sets(StyleId::TextColor) {
+            self.tokens.get(&(id, StyleId::TextColor)).cloned()
+        } else {
+            // A token can have another value in this mode or scheme, and the
+            // colour a child inherits is the one its parent computed.
+            if let Some(ink) = &self.ink {
+                if pinned || sets(StyleId::ColorScheme) {
+                    let patch = style_patch.get_or_insert_with(Default::default);
+                    let text = Value::str(&ink.1);
+                    has_style |=
+                        bridge::set_plan_style(patch, StyleId::TextColor as u16, &text, self.plan)
+                            .is_ok();
+                }
+            }
+            self.ink.clone()
+        };
         if has_style {
             let mut patch = style_patch.expect("style patch initialized");
             if patch.mask.has(StyleId::Animation) {
@@ -551,11 +571,13 @@ impl<'a> Builder<'a> {
         self.sites.push((node_id, frames));
 
         let mut children = Vec::new();
+        let around = std::mem::replace(&mut self.ink, ink);
         if node_type == NodeType::List {
             self.emit_list_children(node_id, id, row.arm, tuple, use_id, &mut children);
         } else {
             self.collect_children_into(Some(node_id), row.arm, tuple, use_id, &mut children);
         }
+        self.ink = around;
         if !children.is_empty() {
             self.ops.push(Op::SetChildren { id, children });
         }
@@ -574,7 +596,7 @@ impl<'a> Builder<'a> {
         use_id: Option<ComponentUsesId>,
         children: &mut Vec<ViewId>,
     ) {
-        let Some(&region_id) = self.index.each_by_parent.get(&node_id) else {
+        let Some(&region_id) = self.index.window_regions.get(&node_id) else {
             self.collect_children_into(Some(node_id), arm, tuple, use_id, children);
             return;
         };

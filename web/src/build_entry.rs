@@ -66,9 +66,17 @@ pub struct DevSession {
 struct DevCache {
     assets: std::sync::Arc<crate::assets::Cache>,
     app_bundle: exact_js_ts_build::AppBundleCache,
+    surfaces: Option<crate::world::Compile>,
 }
 
 impl DevSession {
+    /// A session whose builds compile the types under `surfaces` in `app.json`.
+    pub fn with_surfaces(compile: crate::world::Compile) -> Self {
+        let mut session = Self::default();
+        session.cache.surfaces = Some(compile);
+        session
+    }
+
     #[cfg(test)]
     pub(crate) fn bundle_builds(&self) -> usize {
         self.cache.app_bundle.builds()
@@ -111,6 +119,7 @@ fn build_cached(
     if let Some(cache) = &mut cache {
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
+        census.surfaces = crate::world::Compiler::new(cache.surfaces);
     }
     let start = Instant::now();
     let prepared = prepare_for(
@@ -187,6 +196,8 @@ pub(crate) fn build_for(
     census: &mut census::Census,
 ) -> Envelope {
     let start = Instant::now();
+    census.offline = true;
+    census.surfaces = crate::world::Compiler::new(recording.and_then(|r| r.surfaces));
     let prepared = prepare_for(
         options,
         census,
@@ -234,15 +245,15 @@ fn publish(
                     }
                     outcome.findings = prepared.warnings;
                     if !prepared.control_needs.is_empty() {
-                        outcome.text += &control::admission::notes(
+                        outcome.text += &control::large_presses::notes(
                             prepared.control_needs.iter().filter_map(|(file, needs)| {
-                                Some((
-                                    file.as_str(),
-                                    needs.early_input.as_ref()?,
-                                    needs.early_input_source.as_ref(),
-                                ))
+                                Some((file.as_str(), needs.early_presses.as_ref()?))
                             }),
                         );
+                        outcome.text +=
+                            &control::admission::notes(prepared.control_needs.iter().filter_map(
+                                |(file, needs)| Some((file.as_str(), needs.early_input.as_ref()?)),
+                            ));
                         outcome.result["control_needs"] = json!(prepared.control_needs);
                     }
                     if !prepared.layout_warnings.is_empty() {
@@ -255,9 +266,25 @@ fn publish(
                         outcome.result["static_route_reasons"] =
                             json!(prepared.static_route_reasons);
                     }
+                    if let Some(loading) = &prepared.route_loading {
+                        let carried: Vec<&str> = loading.carried().collect();
+                        if !carried.is_empty() {
+                            outcome.text.push_str(&format!(
+                                "\nOther pages carry the views of: {}. See route_loading in --json",
+                                carried.join(", ")
+                            ));
+                        }
+                        outcome.result["route_loading"] = json!(loading);
+                    }
                     list_hint::attach(&mut outcome.result, &prepared.long_list_hints);
                     if let Some(regions) = prepared.regions {
                         outcome.result["regions"] = regions;
+                    }
+                    if let Some(policies) = prepared.head_policies {
+                        outcome.result["head_policies"] = policies;
+                    }
+                    if prepared.local_workers {
+                        outcome.result["local_workers"] = true.into();
                     }
                     if let Some((policies, worker)) = prepared.reader_policies {
                         if let Some(name) = worker {
@@ -345,14 +372,13 @@ pub(super) fn compile_publication_warned(
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
     let mut lowered_warnings = Vec::new();
-    let source = match (session, census.compile_session.as_mut()) {
-        (Some(dev), _) => dev.compile_path_mapped_with_omissions(entry, development)?,
-        (None, Some(session)) => session.compile_path_mapped_with_omissions_and_warnings(
+    let source = match session.or(census.compile_session.as_mut()) {
+        Some(session) => session.compile_path_mapped_with_omissions_and_warnings(
             entry,
             development,
             &mut lowered_warnings,
         )?,
-        (None, None) => contract::compile_path_mapped_with_omissions_and_warnings(
+        None => contract::compile_path_mapped_with_omissions_and_warnings(
             entry,
             development,
             &mut lowered_warnings,
@@ -362,9 +388,11 @@ pub(super) fn compile_publication_warned(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("app.contract");
-    let layout_warnings = lowered_warnings
+    let (padded, others): (Vec<_>, Vec<_>) = lowered_warnings
         .into_iter()
-        .filter(|w| w.id == "lower-width-padding")
+        .partition(|w| w.id == "lower-width-padding");
+    let mut layout_warnings: Vec<_> = padded
+        .into_iter()
         .map(|w| {
             format!(
                 "{file}:{}:{}: [{}] {}",
@@ -372,6 +400,12 @@ pub(super) fn compile_publication_warned(
             )
         })
         .collect();
+    if !others.is_empty() {
+        let (n, s) = (others.len(), if others.len() == 1 { "" } else { "s" });
+        layout_warnings.push(format!(
+            "run `exact check web` to read {n} compiler warning{s}"
+        ));
+    }
     #[cfg(test)]
     {
         census.omitted_records += source.1.omitted_style_record_count();

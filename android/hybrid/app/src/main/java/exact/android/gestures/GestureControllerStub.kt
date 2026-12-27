@@ -32,15 +32,17 @@ class GestureController(
         for (id in scene.motionIds) {
             val motion = scene.nodes[id]?.motion ?: continue
             if (motion.kind != 0) missing("gesture handles")
-            if (motion.timing != null || motion.opacityTiming != null || motion.translateTiming != null) missing("transitions")
-            if (motion.scale != 1f) missing("scale")
+            if (motion.run { timing ?: opacityTiming ?: translateTiming ?: rotateTiming } != null) missing("transitions")
+            if (motion.hasScale) missing("scale")
         }
     }
 
     fun hasGestures() = false
     fun hasActiveTransforms() = false
-    fun transformFor(id: Int): TransformState? = scene.transforms.visual(id, null)
+    fun transformFor(id: Int): TransformState? = scene.zoomed(id, scene.transforms.visual(id, null))
+    internal fun fadesFrom(id: Int) = Float.NaN
     fun isAnimating() = false
+    internal fun showsClear(node: SceneNode) = false
     fun releaseSettlement(id: Int, wireKind: Int): (() -> Unit)? = null
     fun onTouchEvent(event: MotionEvent, chain: IntArray, scrollId: Int) = TouchDecision.PASS_THROUGH
     internal fun retireScrollHandoff(id: Int) = false

@@ -10,7 +10,10 @@ use contract_syntax::inline::{
     calls::{field_choice, self_update, shown},
     Expanded,
 };
-use contract_syntax::{BinOp, Component, Expr, File, Span, Stmt};
+use contract_syntax::scope::{dial_read, DIAL_SLOT};
+use contract_syntax::{
+    BinOp, Component, Expr, File, Span, Stmt, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET,
+};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,19 +26,25 @@ struct Write<'a> {
     block: &'a [Stmt],
 }
 type Written<'a> = BTreeMap<&'a str, Vec<Write<'a>>>;
+/// The calls that lead to each stale read and the assignment before it.
+type Paths = BTreeMap<(Span, Span), BTreeSet<Vec<Span>>>;
 
 struct Walk<'a> {
     derives: &'a BTreeMap<&'a str, &'a contract_syntax::Binding>,
     dependencies: &'a BTreeMap<&'a str, BTreeSet<&'a str>>,
     slots: &'a BTreeSet<&'a str>,
+    action: &'a str,
     calls: Vec<(&'a str, Span)>,
+    /// The blocks around the statement. A `let` in one of them is in scope.
+    blocks: Vec<&'a [Stmt]>,
     binders: Vec<(&'a str, Span)>,
     statement: Span,
     updating: Option<&'a str>,
     /// Substituted child derives retain their declaration spans.
     origins: &'a BTreeMap<Span, String>,
     uses: &'a BTreeMap<(Span, Span), Span>,
-    out: Vec<AnalyzeError>,
+    out: &'a mut Vec<AnalyzeError>,
+    paths: &'a mut Paths,
     derived: Vec<(&'a str, Option<&'a str>, Option<Span>, Guard)>,
     #[cfg(test)]
     fault: Fault,
@@ -62,6 +71,7 @@ impl<'a> Walk<'a> {
     ) {
         let depth = bound.len();
         let bind_depth = self.binders.len();
+        self.blocks.push(block);
         for stmt in stmts {
             self.statement = stmt.span();
             self.updating = None;
@@ -117,6 +127,11 @@ impl<'a> Walk<'a> {
                         self.reads(expr, guard, written, bound, None, &[], None);
                         None
                     };
+                    // A bound dialog clears its item, then runs the authored close action,
+                    // which reads the item from before and can assign the next one.
+                    if self.calls.is_empty() && self.action.contains(BOUND_DIALOG_CLOSE) {
+                        continue;
+                    }
                     // Assigning the snapshot value to itself cannot change any read.
                     if matches!(expr, Expr::Ident(n, _) if n == target && !bound.contains(&n.as_str()))
                     {
@@ -137,7 +152,7 @@ impl<'a> Walk<'a> {
                     });
                 }
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-                    for e in args {
+                    for e in args.iter().chain(stmt.send_key()) {
                         self.reads(e, guard, written, bound, None, &[], None);
                     }
                 }
@@ -248,6 +263,7 @@ impl<'a> Walk<'a> {
                 }
             }
         }
+        self.blocks.pop();
         bound.truncate(depth);
         self.binders.truncate(bind_depth);
     }
@@ -327,8 +343,12 @@ impl<'a> Walk<'a> {
             Expr::Member(inner, name, _) => {
                 self.reads(inner, guard, written, bound, site, &path, Some(name))
             }
-            // pending is a separate settled fact, unchanged within the action.
-            Expr::Call(name, _, _) if name == "pending" => {}
+            // The status is settled, but its key can read a slot written by this action.
+            Expr::Call(name, args, _) if name == "pending" => {
+                if let Some(key) = args.get(1) {
+                    self.reads(key, guard, written, bound, site, &path, None);
+                }
+            }
             Expr::Binary(BinOp::And, a, b, _) => {
                 self.reads(a, guard, written, bound, site, &path, None);
                 let mut held = guard.clone();
@@ -356,18 +376,68 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn report(&mut self, slot: &str, at: Span, w: &Write<'_>, path: &[String]) {
-        if self
-            .out
-            .iter()
-            .any(|e| e.span == at && e.related.first().is_some_and(|r| r.span == w.span))
-        {
+    fn report(&mut self, slot: &str, at: Span, w: &Write<'a>, path: &[String]) {
+        let calls = w.calls.iter().chain(&self.calls).map(|c| c.1).collect();
+        let paths = self.paths.entry((at, w.span)).or_default();
+        if !paths.insert(calls) || paths.len() > 1 {
+            return;
+        }
+        if let Some(name) = slot.strip_prefix(DIAL_SLOT) {
+            let read = dial_read(name);
+            let set = w.calls.last().map_or(w.span, |c| c.1);
+            let holder = shown(self.action);
+            self.out.push(AnalyzeError {
+                id: "analyze-read-after-assign",
+                span: at,
+                // The action that stores the value has the span of the dial's line.
+                related: vec![
+                    Related {
+                        span: w.span,
+                        note: format!("`{name}` is declared here"),
+                    },
+                    Related {
+                        span: set,
+                        note: format!("`{name}` is set here"),
+                    },
+                ],
+                message: format!(
+                    "`{read}` is read here after `setDial` sets it at line {}. Every read sees \
+                     the value from before the action. For the new value, read what you gave \
+                     `setDial`. For the old value, write `let was = {read}` at the start of \
+                     `{holder}` and read `was` here.",
+                    set.line,
+                ),
+            });
             return;
         }
         let combining = self.updating == Some(slot);
         let slot = shown(slot);
-        let via = self
-            .calls
+        // An assignment to a dialog's bound item calls a generated action. The author wrote no call.
+        let authored = |calls: &[(&'a str, Span)]| match calls {
+            [calls @ .., (last, _)] if last.contains(BOUND_DIALOG_SET) => calls.to_vec(),
+            _ => calls.to_vec(),
+        };
+        let (wrote, reads) = (authored(&w.calls), authored(&self.calls));
+        if wrote.len() < w.calls.len()
+            && w.calls.last().map(|c| c.0) == self.calls.last().map(|c| c.0)
+        {
+            self.out.push(AnalyzeError {
+                id: "analyze-read-after-assign",
+                span: at,
+                related: vec![Related {
+                    span: w.span,
+                    note: format!("`{slot}` is assigned here"),
+                }],
+                message: format!(
+                    "`{slot}` opens a dialog, so an action can assign it once, and line {} \
+                     assigns it first. Choose the item with `let next = …` and write \
+                     `{slot} = next` once.",
+                    w.span.line,
+                ),
+            });
+            return;
+        }
+        let via = reads
             .iter()
             .map(|(n, _)| format!("action `{}`", shown(n)))
             .chain(path.iter().map(|n| format!("derive `{n}`")))
@@ -381,7 +451,7 @@ impl<'a> Walk<'a> {
             span: w.span,
             note: format!("`{slot}` is assigned here"),
         }];
-        for (n, span) in w.calls.iter().chain(self.calls.iter()) {
+        for (n, span) in wrote.iter().chain(&reads) {
             if !related.iter().any(|r| r.span == *span) {
                 related.push(Related {
                     span: *span,
@@ -389,27 +459,65 @@ impl<'a> Walk<'a> {
                 });
             }
         }
-        let writer = w
-            .calls
-            .iter()
-            .map(|(n, _)| format!(" through action `{}`", shown(n)))
-            .collect::<String>();
-        let message = if w.fields.is_some() {
-            let hint = if combining {
-                " To combine field edits, list them in a single `with`."
-            } else {
-                ""
-            };
-            format!(
-                "`{slot}` is read{via} after its assignment at line {}{writer}. \
-                 Reads see the starting record. For the new value, bind `let next = {slot} with {{ … }}` \
-                 before assigning `{slot} = next` and read `next`. For the original, bind `let was = {slot}` \
-                 before the first edit.{hint}",
-                w.span.line
-            )
-        } else {
-            format!("`{slot}` is read{via} after its assignment at line {}{writer}. Reads see the state before the action; writes publish together. Bind the intended value before assigning and read the binding: for the new value, ``let next = count + 1; count = next; label = `n=${{next}}` ``; for the old value, ``let was = count; count = count + 1; label = `n=${{was}}` ``.", w.span.line)
+        // The innermost action that reaches both the write and the read holds the binding.
+        let common = wrote.iter().zip(&reads);
+        let common = common.take_while(|(a, b)| a == b).count();
+        let chain = |calls: &[(&str, Span)]| {
+            let names = calls.iter().map(|(n, _)| format!("`{}`", shown(n)));
+            names.collect::<Vec<_>>().join(" → ")
         };
+        let (writer, reader) = (&wrote[common..], chain(&reads[common..]));
+        let holder = shown(reads[..common].last().map_or(self.action, |c| c.0));
+        let assigner = shown(wrote.last().map_or(self.action, |c| c.0));
+        // A child derive is shown under its component, which its own actions leave out.
+        let derive = path.first().map(|n| n.rsplit('.').next().unwrap_or(n));
+        let value = match w.fields {
+            Some(_) => format!("{slot} with {{ … }}"),
+            None => "…".to_owned(),
+        };
+        // A `let` beside a write in a branch is out of scope after the branch.
+        let branched = !self.blocks.iter().any(|b| std::ptr::eq(*b, w.block));
+        let (value, above) = if branched {
+            (format!("COND ? {value} : {slot}"), " above the branch")
+        } else {
+            (value, "")
+        };
+        let bind = match writer.first() {
+            Some((first, _)) => format!(
+                "write `let next = {value}` in `{holder}` before it calls `{}`, pass `next` to {} for `{slot} = next`",
+                shown(first),
+                chain(writer)
+            ),
+            None => format!("write `let next = {value}` and `{slot} = next` in `{holder}`{above}"),
+        };
+        let (pass, next) = if reader.is_empty() {
+            (", and".to_owned(), "`next`")
+        } else {
+            let pass = format!(", pass `next` to {reader} as an argument and");
+            (pass, "the argument")
+        };
+        let read = match derive {
+            Some(d) => format!("compute `{d}` from {next}"),
+            None => format!("read {next}"),
+        };
+        let old = if reader.is_empty() {
+            " and read `was`"
+        } else {
+            ", pass `was` the same way and read the argument"
+        };
+        let hint = if w.fields.is_some() && combining {
+            " To combine field edits, list them in a single `with`."
+        } else {
+            ""
+        };
+        let message = format!(
+            "`{slot}` is read here{via} after action `{assigner}` assigns it at line {}. \
+             Every read sees the value from before the action. \
+             For the new value, {bind}{pass} {read} here. \
+             For the old value, write `let was = {}` at the start of `{holder}`{old} here.{hint}",
+            w.span.line,
+            derive.unwrap_or(slot),
+        );
         self.out.push(AnalyzeError {
             id: "analyze-read-after-assign",
             span: at,
@@ -453,7 +561,7 @@ fn provenance(file: &File) -> (BTreeMap<Span, String>, BTreeMap<(Span, Span), Sp
                     expr(e, s.span(), c, uses)
                 }
                 Stmt::Send { args, .. } | Stmt::Command { args, .. } => {
-                    for e in args {
+                    for e in args.iter().chain(s.send_key()) {
                         expr(e, s.span(), c, uses);
                     }
                 }
@@ -535,7 +643,9 @@ fn later_read<'a>(
         let reads = |e: &Expr| prior && e.walk().any(relevant);
         match s {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => reads(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().any(reads),
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                args.iter().chain(s.send_key()).any(reads)
+            }
             Stmt::If {
                 cond,
                 then,
@@ -613,24 +723,21 @@ pub(super) fn check(file: &File, expanded: &Expanded) -> Vec<AnalyzeError> {
 }
 
 fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Vec<AnalyzeError> {
-    let mut out = Vec::new();
-    let mut check = |c: &Component| {
-        check_component_rereads(
-            file,
-            c,
-            &mut out,
-            #[cfg(test)]
-            fault,
-        )
-    };
-    check(&expanded.root);
-    // Check local actions in retained components too (LLP 1243.002 Wave 4).
-    if !expanded.unexpanded.is_empty() {
-        let (called, _) = contract_syntax::inline::calls::expand_file(file);
-        for c in called.components.iter().skip(1) {
-            if expanded.unexpanded.contains(&c.name) && !c.actions.is_empty() {
-                check(c);
-            }
+    let (mut out, mut paths) = (Vec::new(), Paths::new());
+    check_component_rereads(
+        file,
+        &expanded.root,
+        (&mut out, &mut paths),
+        #[cfg(test)]
+        fault,
+    );
+    for e in &mut out {
+        let others = paths[&(e.span, e.related[0].span)].len() - 1;
+        if others > 0 {
+            let s = if others == 1 { "" } else { "s" };
+            e.message += &format!(
+                " The same assignment reaches this read on {others} other path{s} through actions."
+            );
         }
     }
     out
@@ -639,7 +746,7 @@ fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Ve
 fn check_component_rereads(
     file: &File,
     c: &Component,
-    out: &mut Vec<AnalyzeError>,
+    (out, paths): (&mut Vec<AnalyzeError>, &mut Paths),
     #[cfg(test)] fault: Fault,
 ) {
     let derives = c.derives.iter().map(|d| (d.name.as_str(), d)).collect();
@@ -664,13 +771,16 @@ fn check_component_rereads(
             derives: &derives,
             dependencies: &dependencies,
             slots: &slots,
+            action: &a.name,
             calls: Vec::new(),
+            blocks: Vec::new(),
             binders: Vec::new(),
             statement: a.span,
             updating: None,
             origins: &origins,
             uses: &uses,
-            out: Vec::new(),
+            out,
+            paths,
             derived: Vec::new(),
             #[cfg(test)]
             fault,
@@ -681,14 +791,6 @@ fn check_component_rereads(
             &mut Written::new(),
             &mut a.params.iter().map(|p| p.name.as_str()).collect(),
         );
-        for e in walk.out {
-            if !out
-                .iter()
-                .any(|x| x.span == e.span && x.related == e.related)
-            {
-                out.push(e);
-            }
-        }
     }
 }
 

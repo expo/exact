@@ -47,7 +47,7 @@ fn runner_refusals_are_ordered_standard_calls() {
                     _ => Value::str(""),
                 })
                 .collect::<Vec<_>>();
-            if function.localized() {
+            if function.localized() || function.platform() {
                 args.push(Value::str(""));
             }
             let mut scope = crate::bindings::ConstantScope {
@@ -202,12 +202,7 @@ if (s0 !== 2 || nav !== '/items/1')
   throw Error('wrong branching result: ' + JSON.stringify({{ s0, nav, log }}));
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -333,7 +328,7 @@ component App
     let helpers = crate::expr::Helpers::default()
         .with(crate::expr::Helper::CheckedText)
         .with(crate::expr::Helper::CheckedConcat)
-        .definitions(false, false)
+        .definitions(&plan, false, false)
         .unwrap();
     let probe = format!(
         r#"{encoder}{helpers}
@@ -354,12 +349,7 @@ for (const [b, expected] of [{bool_cases}]) {{
 }}
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -450,12 +440,7 @@ const ok = keptBounds([true, [1], 42]);
 if (ok[0] !== true || ok[2] !== 42) throw Error('valid scalars were dropped: ' + JSON.stringify(ok));
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -495,12 +480,7 @@ const finite = v => v;
 if (s0 !== 1048576) throw Error('expected 2^20, got ' + s0);
 "#
     );
-    let out = crate::tests::bun::run(&probe);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    crate::tests::run_js(&probe);
 }
 
 #[test]
@@ -510,6 +490,14 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     // "Open" button and root container) while the repeated detail row does reference `items`.
     let routes_src = include_str!("../tests/workloads/routes.contract");
     let routes_page = crate::expr_tests::build(routes_src).unwrap();
+    // The button's function holds its literal caption and takes no environment.
+    let button = |caption: &str| {
+        format!(
+            "(_,k){{return {{tag:'button',key:'n3'+k,attrs:{{role:\"button\",type:\"button\",\
+             'data-testid':\"open\",class:'e0'}},children:[{{tag:'div',key:'n4'+k,attrs:{{}},\
+             text:\"{caption}\"}}],press:"
+        )
+    };
     assert!(
         !routes_page.contains("forced=new Set()"),
         "local release page without resources or mutations should omit `forced`"
@@ -527,8 +515,8 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "joined view function that references `items` must still bind it"
     );
     assert!(
-        routes_page.contains("(_,k){return {tag:'div',key:'n4'+k,attrs:{},text:\"Open\"}}"),
-        "joined view function that never references `items` should omit `const items=env.at(`"
+        routes_page.contains(&button("Open")),
+        "a button whose press only names `/items/` in an address should omit `const items=env.at(`"
     );
 
     // 2. When `indices` IS referenced in a joined view function, `const indices=env.at(` is
@@ -545,9 +533,7 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "joined view function that references `indices` must emit it"
     );
     assert!(
-        indexed_page.contains(
-            "(_,k){return {tag:'div',key:'n4'+k,attrs:{},text:\"Show items and indices\"}}"
-        ),
+        indexed_page.contains(&button("Show items and indices")),
         "a label that mentions row variables does not read them"
     );
 
@@ -591,4 +577,80 @@ component Panel
         scoped_page.contains("regionCache"),
         "scoped release page must keep `regionCache`"
     );
+}
+
+#[test]
+fn params_lists_a_path_parameter_over_the_whole_stack() {
+    let source = r#"routes nav:
+  home "/":
+    play "/g/:code":
+      clue "/g/:code/c/:clue"
+component App:
+  derive codes = params(nav, "code").join("+")
+  derive clues = params(nav, "clue").join("+")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      text `${codes} ${clues}`
+"#;
+    crate::expr_tests::build(source).unwrap();
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |derive: usize| {
+        let body = plan.derives[derive].body;
+        crate::expr::lower(&plan, body, &crate::expr::Scope::default()).unwrap()
+    };
+    let entry = |url: &str, values: &str| format!("[1,'',{url:?},'home',{values},'']");
+    crate::tests::run_js(&format!(
+        "const nav={{stack:[{},{},{}]}};\n\
+         const read=[{},{}].join();\n\
+         if(read!=='abc+abc,9')throw Error(read);",
+        entry("/", "['','']"),
+        entry("/g/abc", "['abc','']"),
+        entry("/g/abc/c/9", "['abc','9']"),
+        read(0),
+        read(1),
+    ));
+}
+
+#[test]
+fn shortcut_labels_match_the_page_cases() {
+    use exact_core_eval::{lower, run};
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+    let cases: Vec<Vec<String>> =
+        serde_json::from_str(include_str!("../tests/fixtures/shortcuts/labels.json")).unwrap();
+    let mut builder = PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, 1);
+    let mut asm = Asm::new();
+    asm.load_param(0)
+        .load_param(1)
+        .call(Stdlib::from_name("formatShortcut").unwrap());
+    let code = builder.code(asm);
+    let plan = builder.finish().unwrap();
+    let steps = lower(plan.code(code)).unwrap();
+    for row in cases {
+        for (host, column) in [
+            ("ios", 1),
+            ("macos", 1),
+            ("windows", 2),
+            ("linux", 3),
+            ("android", 4),
+            ("", 5),
+        ] {
+            let params = [Value::str(&row[0]), Value::str(host)];
+            let mut scope = crate::bindings::ConstantScope {
+                params: &params,
+                ..Default::default()
+            };
+            let expected = row.get(if column == 4 && row.len() == 4 {
+                3
+            } else {
+                column
+            });
+            assert_eq!(
+                run(&steps, &plan, &mut scope).unwrap(),
+                Value::str(expected.map_or("", String::as_str)),
+                "{} on {host}",
+                row[0]
+            );
+        }
+    }
 }

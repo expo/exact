@@ -4,12 +4,10 @@
 //! `Hello` APKs never link `exact-motion` and add 0 bytes.
 
 use exact_motion::gesture::{
-    GestureCommit, GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind,
-    PlatformFeel, PointerPhase, PointerSample, ProgramId, ScrollAxes,
+    observe_style, GestureCommit, GestureId, GestureProgramEvent, GestureRuntime, HapticCue,
+    HapticKind, PlatformFeel, PointerPhase, PointerSample, ProgramId, ScrollAxes,
 };
-use exact_motion::{
-    Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
-};
+use exact_motion::{Engine, Property, Value};
 
 /// Scroll arbitration bitmask returned to Java `ExactGestureBridge`.
 pub const SCROLL_ALLOW_SIMULTANEOUS: u32 = 1 << 0;
@@ -30,7 +28,7 @@ pub struct AndroidGestureSession {
 impl AndroidGestureSession {
     /// Creates a new Android gesture session calibrated to `ViewConfiguration.getScaledTouchSlop()`.
     pub fn new(scaled_touch_slop: f64) -> Self {
-        let mut feel = exact_motion::gesture::PlatformFeel::android();
+        let mut feel = PlatformFeel::android();
         if scaled_touch_slop.is_finite() && scaled_touch_slop > 0.0 {
             feel.slop = scaled_touch_slop;
         }
@@ -52,43 +50,7 @@ impl AndroidGestureSession {
 
     /// Seeds or updates a node's observed value in this session's `Engine`.
     pub fn observe(&mut self, node: u64, property: Property, value: Value, time_s: f64) -> bool {
-        let t = time_s.max(self.engine.now());
-        if self.engine.advance(t).is_err() {
-            return false;
-        }
-        let ok = self
-            .engine
-            .observe(Change {
-                node,
-                property,
-                value,
-                velocity: None,
-            })
-            .is_ok();
-        if ok {
-            let _ = self.engine.frame();
-        }
-        ok
-    }
-
-    fn seed_node_motion(&mut self, node: u64) {
-        let now = self.engine.now();
-        for (prop, val) in [
-            (Property::Translate, Value::new(0.0, 0.0)),
-            (Property::Scale, Value::new(1.0, 0.0)),
-            (Property::Rotate, Value::new(0.0, 0.0)),
-            (Property::Opacity, Value::new(1.0, 0.0)),
-        ] {
-            if self.engine.value(node, prop).is_none() {
-                let _ = self.observe(node, prop, val, now);
-            }
-        }
-        let spring = Transition::new(
-            TransitionProperty::All,
-            0.0,
-            TimingFunction::Spring(PlatformFeel::android().spring),
-        );
-        let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
+        observe_style(&mut self.engine, node, property, value, time_s)
     }
 
     /// Parses and registers a Contract `gesture="..."` DSL string on `node`, seeding
@@ -111,10 +73,13 @@ impl AndroidGestureSession {
         node: u64,
         dsl: &str,
     ) -> Result<(Vec<ProgramId>, Option<GestureId>), String> {
-        self.seed_node_motion(node);
-        let pids = self
+        // Nothing gives this session the width of a view.
+        if dsl.contains('%') {
+            return Err("this host takes a `knee` as a number".into());
+        }
+        let (pids, _) = self
             .runtime
-            .register_dsl(node, dsl)
+            .register_host(&mut self.engine, node, dsl)
             .map_err(|e| e.to_string())?;
         let first = pids
             .first()
@@ -230,8 +195,9 @@ impl AndroidGestureSession {
         self.record_events(evs);
     }
 
-    /// Observes an authored style change when `property` is not held (`LLP 1215.003` D4).
-    pub fn observe_when_idle(
+    /// Observes an authored style change (`LLP 1215.003` D4). Returns `true` when an animation to
+    /// it should wake. A held property goes there when the gesture lets go.
+    pub fn observe_authored(
         &mut self,
         node: u64,
         property: Property,
@@ -241,11 +207,10 @@ impl AndroidGestureSession {
         if property == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
             return false;
         }
-        if self.engine.is_held(node, property) || self.engine.target(node, property) == Some(value)
-        {
+        if self.engine.target(node, property) == Some(value) {
             return false;
         }
-        self.observe(node, property, value, now_s)
+        self.observe(node, property, value, now_s) && !self.engine.is_held(node, property)
     }
 
     /// Drains queued haptic cues once.
@@ -307,6 +272,29 @@ mod tests {
     }
 
     #[test]
+    fn seeded_a_released_pan_returns_to_a_style_written_during_the_drag() {
+        let mut s = AndroidGestureSession::new(8.0);
+        let place = |x| Value::new(x, 0.0);
+        assert!(s.observe(5, Property::Translate, place(160.0), 0.0));
+        s.register_dsl(5, "pan(x)").unwrap();
+        let sample = |phase, x, time| PointerSample::new(1, phase, x, 0.0, time);
+        s.step_pointer(sample(PointerPhase::Down, 0.0, 0.0), &[5])
+            .unwrap();
+        for (x, time) in [(20.0, 0.02), (80.0, 0.04)] {
+            s.step_pointer(sample(PointerPhase::Move, x, time), &[])
+                .unwrap();
+        }
+        assert!(!s.observe_authored(5, Property::Translate, place(40.0), 0.05));
+        assert_eq!(s.sample_transform(5, 0.06).0[0], 220.0);
+        s.step_pointer(sample(PointerPhase::Up, 80.0, 0.2), &[])
+            .unwrap();
+        let (moving, active) = s.sample_transform(5, 0.25);
+        assert!(active && moving[0] > 40.0 && moving[0] < 220.0);
+        let (settled, active) = s.sample_transform(5, 5.0);
+        assert_eq!((settled[0], active), (40.0, false));
+    }
+
+    #[test]
     fn seeded_android_hybrid_slop_scroll_and_haptics() {
         // 1. Density-scaled touch slop (e.g. 12px on high-density Android device) prevents early pan.
         let mut s = AndroidGestureSession::new(12.0);
@@ -357,9 +345,8 @@ mod tests {
 
         // 2. Android predictive back (BothEdges) yields on trailing system gesture inset.
         let mut edge_s = AndroidGestureSession::new(8.0);
-        edge_s
-            .runtime
-            .arena_mut()
+        let arena = edge_s.runtime.arena_mut();
+        arena
             .register(
                 9,
                 GestureSpec::Pan {
@@ -368,6 +355,7 @@ mod tests {
                     min_pointers: 1,
                     max_pointers: 1,
                     lock_angle_rad: std::f64::consts::FRAC_PI_4,
+                    cross_slop: None,
                     edge_yield: EdgeYield::BothEdges {
                         leading_inset: 24.0,
                         trailing_inset: 24.0,
@@ -376,9 +364,7 @@ mod tests {
                 ScrollPolicy::DirectionalLock,
             )
             .unwrap();
-        edge_s
-            .runtime
-            .arena_mut()
+        arena
             .step_down(
                 PointerSample {
                     edge: EdgeDistances {
@@ -464,8 +450,8 @@ mod tests {
             exact_motion::gesture::COMMIT_WIRE_DETENT_RELEASE
         );
         assert!(sheet.take_commits().is_empty());
-        assert!(!sheet.observe_when_idle(10, Property::Translate, Value::new(0.0, 600.0), 2.0));
-        assert!(sheet.observe_when_idle(10, Property::Translate, Value::new(0.0, 0.0), 2.0));
+        assert!(!sheet.observe_authored(10, Property::Translate, Value::new(0.0, 600.0), 2.0));
+        assert!(sheet.observe_authored(10, Property::Translate, Value::new(0.0, 0.0), 2.0));
         let (closed, still) = sheet.sample_transform(10, 4.0);
         assert!(!still && closed[1].abs() < 1e-2);
 
@@ -494,5 +480,6 @@ mod tests {
         );
         assert_eq!(shared.handoff_bounds(22), Some((-240.0, 0.0)));
         assert_eq!(shared.handoff_bounds(20), None);
+        assert!(shared.register_dsl(23, "swipe(right, knee=25%)").is_err());
     }
 }

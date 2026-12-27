@@ -4,10 +4,16 @@ import android.content.res.AssetManager
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.text.TextPaint
+import android.widget.TextView
 
 internal const val FONT_LINES = false
 typealias LabelPaint = TextPaint
 internal fun LabelPaint.normalLine(density: Float): Float = 0f
+internal class LineBox(val above: Int, val below: Int)
+internal val TextPaint.hasLineGap: Boolean get() = false
+internal fun TextPaint.lineBox(density: Float): LineBox = LineBox(0, 0)
+internal inline val TextView.linePitchPx: Int get() = lineHeight
+internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float): Int = 0
 
 /**
  * Zero-cost stub linked when an Android APK uses no `font-family` or bundled fonts (`P9`).

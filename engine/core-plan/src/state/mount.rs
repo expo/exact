@@ -1,5 +1,6 @@
 //! A stateful mount builds the graph and installs its first settled transaction.
 use super::*;
+use exact_core::launch::LaunchScene;
 
 pub(super) fn prepare_style(
     links: &crate::Links,
@@ -8,16 +9,27 @@ pub(super) fn prepare_style(
     paint: bool,
     at: crate::Mounted<'_>,
 ) -> Result<Box<dyn crate::BoundStyle>, String> {
-    links
-        .styles
-        .ok_or("link the computed style")?
-        .prepare(plan, binding, paint, Some(at), links.style_column)
-        .ok_or_else(|| {
-            format!(
-                "unrepresented style alternative for {}",
-                crate::binding_name(binding)
-            )
-        })
+    let bound = links.styles.ok_or("link the computed style")?.prepare(
+        plan,
+        binding,
+        paint,
+        Some(at),
+        links.style_column,
+    );
+    #[cfg(not(exact_core_product))]
+    if let Some(columns) = links.columns.filter(|columns| columns.lenient) {
+        return Ok(Box::new(crate::authored::Lenient {
+            columns,
+            style: binding.id,
+            bound,
+        }));
+    }
+    bound.ok_or_else(|| {
+        format!(
+            "unrepresented style alternative for {}",
+            crate::binding_name(binding)
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -89,6 +101,13 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             enable(core, insets);
         }
     }
+    #[cfg(exact_theme_modes)]
+    {
+        let parse = links.styles.map(|unit| unit.parse);
+        core.link_modes(crate::theme::in_batch(&links, p, || {
+            crate::modes::open(p, parse, 0)
+        }));
+    }
     if let Some(resolve) = links.styles.and_then(|s| s.font_math) {
         core.link_font_calculations(resolve, viewport_sample.points);
     }
@@ -106,8 +125,17 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         Default::default()
     };
     let stateful_flag = needs_session(p, used, links.opcodes);
+    // The column that carries `visibility` is a session's.
+    #[cfg(not(exact_core_product))]
+    let stateful_flag = stateful_flag || links.authored() && crate::visibility::selected(used);
     if SELECT & crate::MOUNTED_STYLE != 0 && links.mounts_scene() {
         session.styles = crate::baked::mount_operands(&session.plan, links, stateful_flag);
+        #[cfg(exact_dials)]
+        if p.has_dials() {
+            crate::dials::refill(&mut session.styles, core);
+            let paint = session.styles.as_ref().and_then(|s| s.paint());
+            core.link_dial_paint(crate::dials::readers(p, &links, paint, &order));
+        }
         if let Some(paint) = session.styles.as_ref().and_then(|s| s.paint()) {
             if !p.theme.is_empty() && links.theme.is_some_and(|t| t.batch.is_some()) {
                 paint.warm(p, &order);
@@ -117,18 +145,17 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             }
         }
     }
-    let layout = translate::scene::<SELECT>(
+    let launch = translate::scene::<SELECT>(
         p,
         space,
         links.lookup::<SELECT>(),
-        &mut Default::default(),
         links,
         stateful_flag,
         &order,
     )?;
     if SELECT & crate::STATEFUL == 0 || !stateful_flag {
         session.mounted.names = core
-            .boot_named(&layout, |i| {
+            .boot_named(&launch, |i| {
                 p.node(order[i])
                     .bindings
                     .iter()
@@ -142,7 +169,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         admitted,
         &order,
         marker,
-        &layout,
+        &launch,
         location,
         viewport_sample,
         launch_rooted,
@@ -160,7 +187,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     admitted: &Admitted<DATA, SELECT>,
     order: &[exact_plan::NodesId],
     marker: Option<(exact_plan::NodesId, usize)>,
-    layout: &[u8],
+    launch: &LaunchScene<'_>,
     location: &str,
     viewport_sample: exact_core_data::viewport::Sample,
     launch_rooted: Option<crate::LaunchRoute>,
@@ -249,8 +276,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         (None, None)
     };
     let mut state = State {
+        #[cfg(exact_dials)]
+        dials: crate::dials::Inks::of(p, &links),
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
+        #[cfg(not(exact_core_no_std))]
+        layout_reads: LayoutReads::of(used),
         #[cfg(not(exact_core_product))]
         sent: admitted
             .development
@@ -296,8 +327,17 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     #[cfg(exact_localized)]
     {
         state.locale = locale::Device::sample(p, host_facts.as_ref(), None);
+        #[cfg(all(exact_locale_choice, not(exact_core_no_std)))]
+        if let Some(device) = &mut state.locale {
+            device.restore(p, state.settings.as_deref());
+        }
     }
-    let (locale, _) = state.stage_host_facts::<DATA>(p, host_facts);
+    let (locale, _) = state.stage_host_facts::<DATA>(
+        p,
+        host_facts,
+        #[cfg(exact_localized)]
+        None,
+    );
     if let Some((slot, table)) = locale {
         #[cfg(exact_localized)]
         if let Some((id, value)) = state.locale.as_ref().and_then(|d| d.format(p, table)) {
@@ -308,7 +348,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     if CARRY {
         if let Some(seed) = carry.as_deref_mut() {
             seed.boot_inits.reserve(p.slots.len());
-            state.open_modals = terminal_reload::filter_open_modals(p, &seed.carry.open_modals);
+            let open = terminal_reload::filter_open_modals(p, &seed.carry.open_modals);
+            state.modals = modals::Modals::new(open);
             if DATA {
                 if let Some(book) = state.data.as_deref_mut() {
                     exact_core_data::terminal_reload::set_initial_terminal_surface(
@@ -573,9 +614,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         // Phase 2: enforce route guards (Allow / Hold / Redirect) before router-dependent work.
         let (_, link) = state.routing().ok_or("link the guarded router")?;
-        let writes =
-            (link.operations.guards)(p, &state, &changes, &state.settled_guard_resources, true)
-                .ok_or("route guard redirect refused at boot")?;
+        // A server renders no tab beside the page that a guard refuses, but answers with the redirect.
+        state.settled.clean = (!links.mounts_scene()).then(BTreeSet::new);
+        let mut settled = state.settled.clone();
+        let writes = (link.operations.guards)(p, &state, &changes, &mut settled, true)
+            .ok_or("route guard redirect refused at boot")?;
+        state.settled = settled;
         for (index, value) in writes.slots.into_iter().flatten() {
             state
                 .graph
@@ -618,7 +662,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let headers = crate::baked::sheet_headers::<SELECT>(session.styles.as_deref());
     let refused_style = crate::field::RefusedStyle::default();
     let paint = session.styles.as_ref().and_then(|s| s.paint());
-    let theme = crate::theme::SessionTheme::of(links.theme, p);
+    let theme = crate::theme::SessionTheme::of(&links, p);
     let publish_row = crate::field::repeated::<SELECT>(
         p,
         links.selected_columns::<SELECT>(),
@@ -661,7 +705,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         links.regions = Some(link);
         let mut image = Image::<DATA>::new(&state, &changes);
         image.questions = Some(&questions);
-        let keyed = link
+        let mut keyed = link
             .kept
             .and_then(|k| (k.rows)(program.as_ref()))
             .filter(|_| !windowed || direct);
@@ -672,13 +716,28 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         } else {
             BTreeSet::new()
         };
+        // The root's lists turn apart from the content among them. A window's or a panel's
+        // program keeps its own.
+        let beside = link.beside.map(|lists| lists.0).filter(|_| {
+            keyed.is_none()
+                && !windowed
+                && regions.is_empty()
+                && crate::links::forest(program.as_ref()).is_ok()
+                && rows::beside::has_lists(p)
+        });
+        if let Some((kept, fns)) = link.kept.as_mut().zip(beside) {
+            kept.fns = fns;
+            kept.rows = |_| Some(0);
+            keyed = Some(0);
+            links.regions = Some(link);
+        }
         let positions =
             (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
             rows::Program::new::<SELECT>(&state, links, program.as_ref(), positions, &publish_row)
         });
         let unwritten = LocalWrites::new();
-        image.siblings = keyed.is_none().then(Box::default);
+        image.siblings = (keyed.is_none() || beside.is_some()).then(Box::default);
         let mut render = |sites: Option<&core::cell::RefCell<_>>| {
             let hook = list::forest::row_hook::<SELECT>(sites);
             let rows = base.map(|row| rows::Program { hook, ..row });
@@ -730,11 +789,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         None
     };
     let mut owner = None;
-    let table = text_opcode_table();
-    let layout = PlanLoader::load(layout, &table).map_err(|e| format!("{e:?}"))?;
     let mut mounted = Sites::new(p, lower)?;
     let mut fields = Vec::with_capacity(order.len());
     let datasets = core::cell::OnceCell::new();
+    let mut shared = exact_core_eval::Shared::default();
     for &id in order {
         let mut bindings = Vec::new();
         let node = p.node(id);
@@ -775,12 +833,14 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             let patched = const { DATA && SELECT & crate::PAGINATED != 0 }
                 && append::lengths(p, &p.code_at(b.expr), &mut body, image.deriving);
             image.questions = Some(&questions);
+            image.shared = core::mem::take(&mut shared);
             let value = match evaluator(&body, p, &mut image) {
                 Err(e) if e.refused() && field.unsets_on_refusal() => None,
                 v => Some(v.map_err(|e| format!("binding {}: {e:?}", index.0))?),
             };
             let patched_body = patched.then(|| alloc::rc::Rc::<[Step]>::from(body));
             journal.append(&mut image.turn.journal);
+            shared = image.shared;
             let forms = if SELECT & crate::BOUND_STYLE != 0
                 && (paint || matches!(field, Field::Style(..)))
                 && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none()
@@ -796,14 +856,14 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         fields.push(bindings);
     }
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_list_selection)]
     let mut initial_selection = None;
     let mut boot_trap = None;
     let publish = |turn: &mut Turn<'_>| {
         for &cell in &alias_cells {
             turn.retain(cell, RootKind::Settlement)?;
         }
-        turn.execute_mounted(&layout, &table, VmBudget::default(), |turn, index, site| {
+        turn.mount_launch(launch, |turn, index, site| {
             let id = order[index];
             let bindings = &mut fields[index];
             let node = p.node(id);
@@ -834,9 +894,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         value.as_ref(),
                         Some(&mut journal),
                     ) {
-                        if !(links.property_mask & crate::CONTROLS != 0
-                            && matches!(err, CoreFault::MalformedStyle))
-                        {
+                        // Nothing was written, so the style has its initial value.
+                        let keeps = links.property_mask & crate::CONTROLS != 0
+                            || links.columns.is_some_and(crate::ColumnLink::lenient);
+                        if !(keeps && matches!(err, CoreFault::MalformedStyle)) {
                             return Err(err);
                         }
                     }
@@ -941,7 +1002,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 rows: kept,
                 positions,
             });
-            if let Err(e) = super::boot_instance_timers::<DATA, SELECT>(p, &mut state, &questions) {
+            if let Err(e) = timers::boot_instances::<DATA, SELECT>(p, &mut state, &questions) {
                 if let ActionError::Trap(trap) = e {
                     boot_trap = Some(trap);
                 }
@@ -951,11 +1012,29 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
-        if p.router.is_some() && used.contains_key("prop.navigationPresentation") {
+        if p.router.is_some()
+            && (used.contains_key("prop.navigationPresentation")
+                || !p.route_splits.is_empty()
+                    && used.contains_key("prop.navigationSplit")
+                    && splits::asks_width(p))
+        {
             state.split_saved_styles.requests = Some(Default::default());
         }
-        if !p.route_splits.is_empty() || state.split_saved_styles.requests.is_some() {
+        if let Some(slot) = p.router {
+            // A guard can have redirected the launch.
+            let router = state
+                .graph
+                .slots
+                .get(slot.0 as usize)
+                .map(|s| s.value.clone());
             splits::apply_column_styles(p, &mut state, router.as_ref(), turn, split_geom)?;
+        }
+        #[cfg(exact_dials)]
+        if let Some(inks) = &state.dials {
+            crate::dials::stage(p, turn, inks, paint, |id| {
+                let slot = state.derives[id.0 as usize]?.slot;
+                state.graph.slots[slot.0 as usize].value.as_number()
+            })?;
         }
         let live_times = if let Some(lt) = state.live_times.as_deref() {
             let (next, _) = lt.stage(turn, &mut mounted.names, state.now_ms, &lt.context)?;
@@ -965,7 +1044,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         };
         // A restored selection may name deleted rows. Keep the boot questions
         // pending until their arguments reflect the mounted collection.
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if const { SELECT & crate::WINDOWS != 0 } {
             if let Some(mut intents) = state.initial_selection(p) {
                 intents.boot_questions = questions;
@@ -997,6 +1076,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             }
             boot_trap.map_or_else(|| crate::boot_refused(verdict), |trap| trap.message(p))
         })?;
+    #[cfg(exact_dials)]
+    crate::dials::refill(&mut session.styles, core);
     if let Some(live_times) = live_times {
         state.live_times = Some(live_times);
     }
@@ -1025,7 +1106,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     };
     session.mounted = mounted;
     session.journal = once(journal);
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_list_selection)]
     if let Some(intents) = initial_selection {
         session
             .settle_intents(intents)

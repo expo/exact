@@ -1,8 +1,7 @@
 use crate::{
     binding_name, catalog,
     code::{self, Value},
-    inspect, node_bindings,
-    paint::{PaintField, PaintValue},
+    node_bindings,
     support::{Field, Lower},
     vocab::PropId,
     AdmissionHost, BindingKey, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
@@ -10,9 +9,9 @@ use crate::{
 use alloc::{format, string::String, vec, vec::Vec};
 use exact_core::style_ir::literal as styles;
 use exact_core::{
+    launch::LaunchScene,
     layout_seam::{Constraints, LayoutKind},
     style_ir::{StyleOperand, StylePropId, StyleRule, StyleValue},
-    vm::LayoutProgram,
 };
 use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, StrId};
 
@@ -24,7 +23,7 @@ pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
 pub(super) enum Binding {
     Text(StrId),
     NoLayout,
-    Paint(PaintField, bool),
+    Paint,
     Style(StylePropId, StyleValue),
     Linked(StylePropId, StyleValue),
     Clear(StylePropId),
@@ -54,12 +53,15 @@ fn may_supply(p: &Plan, b: &BindingsRow, test: impl Fn(&str) -> bool) -> bool {
     !code::closed_string_words(p, b, |word| found |= test(word)) || found
 }
 
-/// An open position already has a computed-style diagnostic. Only report
-/// the fixed-position restriction for an actual fixed alternative.
+/// Whether the position can be `fixed`, also behind a condition that only the page
+/// can compute. Any other open position has a computed-style diagnostic.
 pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
     const CHOICES: u32 = crate::STATEFUL | crate::POSITION_CHOICES | crate::GUARD_CALLS;
     if !b.is_style(crate::vocab::StyleId::PositionType) {
         return false;
+    }
+    if code::result_has(p, b.expr, |word| word == crate::support::WEB_POSITION) {
+        return true;
     }
     let mut fixed = false;
     code::binding_closed_values_with::<CHOICES>(p, b, true, |value| {
@@ -172,7 +174,11 @@ fn binding_in<const SELECT: u32>(
         (Lower::Metadata, _) if SELECT & crate::LISTS != 0 => Some(Binding::NoLayout),
         // A style row another host honours: its literal is held by the plan and read by
         // nothing here.
-        (Lower::Metadata, _) if binding.kind == BindingKind::Style => Some(Binding::NoLayout),
+        (Lower::Metadata, _)
+            if binding.kind == BindingKind::Style || crate::support::noted(binding) =>
+        {
+            Some(Binding::NoLayout)
+        }
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
         // A literal of the column's kind, as the current engine's rule for a property
         // value takes it: a number is also a string, and an integer has no fraction.
@@ -193,42 +199,37 @@ fn binding_in<const SELECT: u32>(
             }
         }
         (Lower::PlaceholderColour, Value::Str(s)) if SELECT & STYLE_MASK != 0 => {
-            let decl = styles?(plan, binding, &exact_plan::Value::str(plan.str(s)))?;
-            matches!(decl, Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
+            let raw = exact_plan::Value::str(plan.str(s));
+            let value = resolve_theme_literal(plan, binding, &links, raw);
+            let decl = styles?(plan, binding, &value)?;
+            matches!(decl.in_modes()[0], Declaration::PlaceholderColour(_))
+                .then_some(Binding::NoLayout)
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
-            let value = resolve_theme_literal(plan, binding, links.theme, value);
+            let value = resolve_theme_literal(plan, binding, &links, value);
             let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
                 .or_else(|| styles?(plan, binding, &value))?;
-            let field = match decl {
-                Declaration::Palette(_) => PaintField::SymbolPalette,
-                Declaration::Gradient(_) => PaintField::Gradient,
-                Declaration::Shadows(_) => PaintField::Shadows,
-                Declaration::KeyframeAnims(list) if list.is_exit() => PaintField::ExitAnimation,
-                Declaration::KeyframeAnims(_) => PaintField::Animation,
+            Some(match &decl.in_modes()[0] {
+                Declaration::Palette(_)
+                | Declaration::Gradient(_)
+                | Declaration::Shadows(_)
+                | Declaration::Timeline(_)
+                | Declaration::KeyframeAnims(_)
+                | Declaration::Paint(_) => Binding::Paint,
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                Declaration::Dashes(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
-                Declaration::Transition(_) => return Some(Binding::NoLayout),
+                Declaration::Transition(_) => Binding::NoLayout,
                 Declaration::EmptyShadow | Declaration::EmptyAnim(_) | Declaration::Clear => {
-                    return Some(Binding::NoLayout)
-                }
-                Declaration::Paint(op) => {
-                    return Some(Binding::Paint(
-                        op.field,
-                        matches!(op.value, PaintValue::Current),
-                    ))
+                    Binding::NoLayout
                 }
                 _ => return None,
-            };
-            Some(Binding::Paint(field, false))
+            })
         }
-        (Lower::Style(id), _)
-            if id == StylePropId::GRID_COLUMNS && links.styles?.grid.is_none() =>
-        {
-            None
-        }
+        (Lower::Style(id), _) if id.grid_template() && links.styles?.grid.is_none() => None,
         (Lower::Style(id), v) if SELECT & STYLE_MASK != 0 => {
             // A line-height token can name a number. The linked parser needs its type.
             let theme = links.theme.filter(|_| id != StylePropId::LINE_HEIGHT);
@@ -238,12 +239,15 @@ fn binding_in<const SELECT: u32>(
                 Value::Str(s) => {
                     let raw = plan.str(s);
                     let named = theme.and_then(|t| {
-                        if id == StylePropId::FIELD_SIZING {
+                        if id == StylePropId::FIELD_SIZING
+                            || crate::theme::follows_accent(&links, plan, raw)
+                        {
                             None
                         } else if t.contextual {
                             crate::theme::token(plan, raw, true)
                         } else if id == StylePropId::COLOR {
-                            (t.colour)(plan, raw).map(|text| (0, text))
+                            // Only scalar colours resolve again at mount. Other tokens need a linked declaration.
+                            crate::theme::colour(plan, raw).map(|text| (0, text))
                         } else {
                             crate::theme::fixed_scalar(plan, raw)
                         }
@@ -280,8 +284,10 @@ fn binding_in<const SELECT: u32>(
                     _ => {}
                 }
             }
-            let original =
-                resolve_theme_literal(plan, binding, theme, crate::literal_value(plan, binding)?);
+            let mut original = crate::literal_value(plan, binding)?;
+            if theme.is_some() {
+                original = resolve_theme_literal(plan, binding, &links, original);
+            }
             // The controller supplies outer margins separately. Inside a card
             // the cell and its separator share the platform's text inset.
             let grouped = !binding.written
@@ -326,6 +332,7 @@ fn binding_in<const SELECT: u32>(
                         StyleValue::ControllerPadding(outer, _) => {
                             StyleValue::ControllerPadding(outer, inner)
                         }
+                        StyleValue::ReadableInset(_) => StyleValue::ReadableInset(inner),
                         _ => {
                             let fixed = value.length(0).ok()?? - UIKIT_GROUPED_ROW_INSET * 64;
                             StyleValue::Length(fixed.checked_add(inner)?)
@@ -393,75 +400,31 @@ pub fn names_text_style(p: &Plan, b: &BindingsRow, links: Links) -> bool {
     }
 }
 
-pub(super) fn with_support(
-    p: &Plan,
+pub(super) fn scene<'a, const SELECT: u32>(
+    p: &'a Plan,
     space: Constraints,
     lookup: impl Fn(&str) -> Option<Lower>,
-    scan: &mut code::Scan,
-    links: Links,
-) -> Result<Vec<u8>, String> {
-    let report = inspect(p, &lookup, scan, links)?;
-    crate::require_supported::<{ u32::MAX }>(&report)?;
-    if crate::visibility::selected(&report.used) {
-        return Err("Use CoreEngine for hidden text because it requires scene projection".into());
-    }
-    if links
-        .styles
-        .and_then(|s| (s.paint?.prepare)(p, s.parse, s.metric, links.style_column))
-        .is_some_and(|rows| rows.has_any_row(p))
-    {
-        return Err("host style rows require a Contract session; use boot".into());
-    }
-    // Translation without a session is the dynamic reader's, and the evaluator's own
-    // names say whether a plan needs one, whatever a caller's links claim.
-    if crate::needs_session(p, &report.used, exact_core_eval::supports) {
-        return Err("stateful format-6 plan requires a Contract session; use boot".into());
-    }
-    for b in p.bindings.iter() {
-        let resource = match linked_literal(p, &b, links) {
-            Some(StyleValue::GridColumns(_)) => "a grid template",
-            Some(StyleValue::Inset(_)) => "a safe-area inset",
-            Some(StyleValue::Math(_)) => "a calculated length",
-            // Standalone translation also lacks the session's text transformation.
-            _ if crate::style_selection::typography_style(&b)
-                || b.is_style(crate::vocab::StyleId::TextTransform) =>
-            {
-                "measurement typography"
-            }
-            _ => continue,
-        };
-        return Err(format!("{resource} requires a Contract session; use boot"));
-    }
-    scene::<{ u32::MAX }>(
-        p,
-        space,
-        lookup,
-        scan,
-        links,
-        false,
-        &mount_order(p, links.regions),
-    )
-}
-
-pub(super) fn scene<const SELECT: u32>(
-    p: &Plan,
-    space: Constraints,
-    lookup: impl Fn(&str) -> Option<Lower>,
-    scan: &mut code::Scan,
     links: Links,
     defer_properties: bool,
     nodes: &[NodesId],
-) -> Result<Vec<u8>, String> {
+) -> Result<LaunchScene<'a>, String> {
     let mut indices = vec![0; p.nodes.len()];
-    let mut program = LayoutProgram::new(space);
+    let mut launch = LaunchScene::new(space);
     #[cfg(not(exact_core_no_std))]
-    let fixed = links.measures_fixed(p);
+    let fixed = !cfg!(exact_text_root) && links.measures_fixed(p);
     for (index, &id) in nodes.iter().enumerate() {
         let n = p.node(id);
         let key = super::ordinal("node", catalog::NODES, n.node_type.into());
         let kind = match lookup(&key) {
             Some(Lower::Node(kind)) => kind,
             _ if links.property_mask & crate::CONTROLS != 0 => LayoutKind::Container,
+            // The row another host has, so that definitions take no room in an authored test.
+            _ if links.columns.is_some_and(crate::ColumnLink::authored) => {
+                match crate::support::node(n.node_type) {
+                    Some(Lower::Node(kind)) => kind,
+                    _ => LayoutKind::Container,
+                }
+            }
             _ => return Err(key),
         };
         indices[id.0 as usize] = index as u32;
@@ -485,18 +448,23 @@ pub(super) fn scene<const SELECT: u32>(
                 continue;
             }
             let key = binding_name(&b);
-            let v = scan.literal(&p.code_at(b.expr)).map_err(|e| match e {
-                code::ExpressionError::Opcode(op) => format!("translation lacks opcode.{op:?}"),
-                code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
-            })?;
+            let v = code::Scan::default()
+                .literal(&p.code_at(b.expr))
+                .map_err(|e| match e {
+                    code::ExpressionError::Opcode(op) => format!("translation lacks opcode.{op:?}"),
+                    code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
+                })?;
             match lookup(&key)
                 .and_then(|rule| binding::<SELECT>(p, &b, rule, v, links))
                 .or_else(|| {
-                    (links.property_mask & crate::CONTROLS != 0).then_some(Binding::NoLayout)
+                    // An authored test leaves a style that it cannot read at its initial value.
+                    (links.property_mask & crate::CONTROLS != 0
+                        || links.columns.is_some_and(crate::ColumnLink::authored))
+                    .then_some(Binding::NoLayout)
                 })
                 .ok_or(key)?
             {
-                Binding::NoLayout | Binding::Paint(..) => {}
+                Binding::NoLayout | Binding::Paint => {}
                 Binding::Clear(property) => rules.retain(|r| r.property != property),
                 Binding::Text(s) => text = Some(s),
                 Binding::Style(property, value) | Binding::Linked(property, value) => {
@@ -539,24 +507,27 @@ pub(super) fn scene<const SELECT: u32>(
                 _ => kind,
             }
         };
-        program
+        launch
             .push(kind, parent, text.map_or("", |id| p.str(id)), &rules)
             .map_err(|e| format!("style: {e:?}"))?;
     }
-    program
-        .compile()
+    launch
+        .check()
         .map_err(|e| format!("core descriptor: {e:?}"))
 }
 
 fn resolve_theme_literal(
     plan: &Plan,
     binding: &BindingsRow,
-    theme: Option<crate::ThemeLink>,
+    links: &Links,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    match theme {
-        Some(t) => (t.themed)(plan, &[], Field::HostStyle(binding.id), value),
-        None => value,
+    let kept = |name| crate::theme::follows_accent(links, plan, name);
+    match links.theme {
+        Some(t) if !value.as_str().is_some_and(kept) => {
+            (t.themed)(plan, &[], Field::HostStyle(binding.id), value)
+        }
+        _ => value,
     }
 }
 

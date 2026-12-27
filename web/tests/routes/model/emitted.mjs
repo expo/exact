@@ -293,7 +293,15 @@ function splitScript(out, html, launch) {
       if (!modules.has(path)) modules.set(path, load(path));
       return modules.get(path);
     }
-    return new vm.Script(launch, {importModuleDynamically}).runInContext(context);
+    new vm.Script(launch, {importModuleDynamically}).runInContext(context);
+    // The launch script starts the page without a promise. Its modules end when no import adds one.
+    return (async () => {
+      for (let loaded = 0; loaded < modules.size;) {
+        loaded = modules.size;
+        await Promise.all(modules.values());
+        await new Promise(setImmediate);
+      }
+    })();
   }});
 }
 
@@ -340,16 +348,14 @@ export function site(out, prepareScript, variant = '') {
 
 export class Pane extends RouteNode {
   get isConnected() { return true; }
-  appendChild(child) {
-    this.insertBefore(child, null);
-    return child;
+  matches(selector) {
+    if (selector === '[data-route-pane]') return this.getAttribute('data-route-pane') !== null;
+    return super.matches(selector);
   }
   removeEventListener(type, listener) {
     if (this['on' + type] === listener) delete this['on' + type];
   }
   closest() { for (let n = this; n; n = n.parentElement) if (n.inert || n.getAttribute('inert') !== null || n.getAttribute('hidden') !== null) return n; return null; }
-  getClientRects() { return this.closest() ? [] : [{}]; }
-  checkVisibility() { return !this.closest(); }
 }
 
 // ---- The emitted session over an in-memory session history.
@@ -534,7 +540,7 @@ function emitted(site, seed, mutate, walk = false, trip = false, authored = fals
       const pane = new Pane(tag, this), focus = pane.focus;
       pane.focus = (...args) => { focusCount.push(location.pathname); focus.apply(pane, args); };
       return pane;
-    }, activeElement: null };
+    }, activeElement: null, scrollingElement: { scrollLeft: 0, scrollTop: 0 } };
     root = document.body = new Pane('body', document);
     document.currentScript = { parentNode: root, parentElement: root, replaceWith() {}, remove() {} };
     const context = vm.createContext({
@@ -545,7 +551,7 @@ function emitted(site, seed, mutate, walk = false, trip = false, authored = fals
       addEventListener(name, f) { (windowListeners[name] ??= []).push(f); },
       fetch: () => new Promise(() => {}),
     });
-    context.self = context;
+    context.self = context.window = context;
     readState = recordReader.runInContext(context);
     if (walk) walkContext = Object.assign(context, {
       countTurn: () => { turns++; }, countPublication: () => { publications++; },

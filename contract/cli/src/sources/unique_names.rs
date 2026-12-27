@@ -32,6 +32,14 @@ impl Loader<'_, '_> {
             .into_iter()
             .map(|name| (Kind::Call, name))
             .collect();
+        // A visible declaration shadows Array during rescoping. Keep hidden
+        // declarations from taking the receiver's name after files merge.
+        if owned_summaries
+            .iter()
+            .any(|s| s.called.contains(contract_syntax::ARRAY_FROM_LENGTH))
+        {
+            taken.insert((Kind::Call, "Array".into()));
+        }
         // Each file's local bindings: another file's `fn` or shape of one of
         // these names is renamed, or the binding's calls would reach it. A
         // members block's are its listing file's (LLP 1091.002 D4).
@@ -103,6 +111,10 @@ impl Loader<'_, '_> {
                             // under another name must not take it back.
                             && (name == "action"
                                 || STATUS_CALLS.contains(&name)
+                                // A call left `dial` after scoping reads the
+                                // design (LLP 1172.020 E3).
+                                || (name == "dial"
+                                    && unit.file.fns.iter().any(|f| f.name == name))
                                 // A shape spelled `path`: its constructor is
                                 // the router's `path()` under any alias.
                                 || (name == "path"

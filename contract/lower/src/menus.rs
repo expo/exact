@@ -9,28 +9,40 @@ use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::StyleId;
 
-/// LLP 1253.001 D1. Spaces inside a menu title belong to that title.
-pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerError> {
+/// LLP 1253.001 D1. Spaces inside a menu title belong to that title. The answer names the menu
+/// of the app's icon `dock`, the word that the hosts read (LLP 1133.023 D1).
+///
+/// AppKit alone hides a command until Option is held (`NSMenuItem.isAlternate`), and only the Mac
+/// draws no button for `only` in a menu of the bar. The other hosts get neither word.
+pub(crate) fn menu_placement(
+    tag: &str,
+    attr: &Attr,
+    host: Option<&str>,
+) -> Result<Attr, LowerError> {
     let invalid = || {
         err(
             "lower-menu-placement",
-            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone",
+            "`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`",
             attr.span,
         )
     };
-    let Expr::Str(value, _) = &attr.value else {
+    let Expr::Str(value, span) = &attr.value else {
         return invalid();
     };
     let mut rest = value.trim();
-    if tag != "button" || rest.is_empty() {
+    let link = tag == "link";
+    if !(link || tag == "button") || rest.is_empty() {
         return invalid();
     }
-    if rest == "status" {
-        return Ok(());
+    if !link && (rest == "status" || contract_syntax::selection_menu(value)) {
+        return Ok(attr.clone());
     }
     let mut destination = None;
-    let mut dock = false;
+    let mut icon = false;
     let mut separator = false;
+    let mut alternate = false;
+    let mut only = false;
+    let mut words = Vec::new();
     while !rest.is_empty() {
         let end = if rest.starts_with("menu(") {
             let Some(close) = rest.find(')') else {
@@ -45,22 +57,67 @@ pub(crate) fn check_menu_placement(tag: &str, attr: &Attr) -> Result<(), LowerEr
             return invalid();
         }
         rest = tail.trim_start();
+        if !matches!(id, "alternate" | "only") {
+            words.push(if id == "icon" { "dock" } else { id });
+        }
         match id {
-            "status" => return err(
-                "lower-menu-status",
-                "`-exact-menu=\"status\"` stands alone because a status item takes the button's place (LLP 1133.025 D4)",
+            "status" if !link && contract_syntax::menu_words(value).1.contains(&"only") => return err(
+                "lower-menu-placement",
+                "`status` already takes the button out of the window. Use `status` alone and remove `only`",
                 attr.span,
             ),
-            "dock" if !dock => dock = true,
+            "status" if !link => return err(
+                "lower-menu-status",
+                "`-exact-menu=\"status\"` stands alone because a status item takes the button's place",
+                attr.span,
+            ),
+            "icon" | "dock" if !icon => icon = true,
             "separator" if !separator => separator = true,
-            _ if destination.is_none() && menu_destination(id) => destination = Some(id),
+            "alternate" if !alternate => alternate = true,
+            "only" if !only => only = true,
+            _ if destination.is_none() && (id == "search" || menu_destination(id)) => {
+                destination = Some(id)
+            }
             _ => return invalid(),
         }
+    }
+    if icon && destination == Some("search") || link && destination.is_some() {
+        return invalid();
+    }
+    if only && matches!(destination, None | Some("none" | "search")) {
+        return err(
+            "lower-menu-placement",
+            "`only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu=\"view only\"`. To show the button in the window, remove `only`",
+            attr.span,
+        );
+    }
+    // Their menu bars repeat a button that the window shows.
+    if only && matches!(host, Some("linux" | "windows")) {
+        return err(
+            "lower-menu-placement",
+            "`only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == \"macos\":`, with `page` from `exactPage()`",
+            attr.span,
+        );
+    }
+    if alternate && (separator || icon || matches!(destination, None | Some("none" | "search"))) {
+        return err(
+            "lower-menu-placement",
+            "An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`",
+            attr.span,
+        );
     }
     if separator && matches!(destination, None | Some("none")) {
         return invalid();
     }
-    Ok(())
+    if host == Some("macos") {
+        // Last, so that a host reads them without parsing the title.
+        words.extend(alternate.then_some("alternate"));
+        words.extend(only.then_some("only"));
+    }
+    Ok(Attr {
+        value: Expr::Str(words.join(" "), *span),
+        ..attr.clone()
+    })
 }
 
 fn menu_destination(id: &str) -> bool {
@@ -120,6 +177,181 @@ pub(crate) fn check_menu_remove(attrs: &[Attr], root: bool) -> Result<(), LowerE
     Ok(())
 }
 
+/// Why `host` cannot press a button for this chord of a game controller.
+fn gamepad(chord: &str, host: Option<&str>) -> Option<String> {
+    use exact_stdlib::shortcut::GAMEPAD;
+    let key = chord.rsplit('+').next()?;
+    let named = key.get(..7)?.eq_ignore_ascii_case("gamepad");
+    if !named {
+        return None;
+    }
+    if !GAMEPAD.contains(&key) {
+        return Some(format!(
+            "does not know the controller button `{key}`. Use one of {}",
+            GAMEPAD.join(", ")
+        ));
+    }
+    if key != chord {
+        return Some(format!(
+            "takes `{key}` without a modifier. A controller has no Shift or Control"
+        ));
+    }
+    let name = match host? {
+        "web" | "ios" | "macos" => return None,
+        "android" => "Android",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "tvos" => "tvOS",
+        _ => "A terminal",
+    };
+    Some(format!(
+        "cannot use `{key}` here. {name} does not press a button from a game controller. The web, iOS and macOS do. Keep `{key}` out of this build with a file for the platform (`use … by platform`)"
+    ))
+}
+
+pub(crate) fn shortcut(
+    value: &mut Expr,
+    command: Option<&'static str>,
+    host: Option<&str>,
+) -> Result<(), LowerError> {
+    if let Expr::Str(text, span) = value {
+        for chord in text.split_whitespace() {
+            let why = contract_analyze::split_chord(chord, "Mod").err();
+            if let Some(why) = why.or_else(|| gamepad(chord, host)) {
+                return err(
+                    "lower-attr-value",
+                    format!("`aria-keyshortcuts` {why}"),
+                    *span,
+                );
+            }
+        }
+        if let Some(key) = command.filter(|_| text.contains("Mod+")) {
+            *text = text.replace("Mod+", &format!("{key}+"));
+        }
+    }
+    Ok(())
+}
+
+impl Lowerer<'_> {
+    // The authored expression is already checked and on the stack. A fixed
+    // explicit chord needs no program. An editable list can acquire Mod later.
+    pub(crate) fn computed_shortcuts(
+        &mut self,
+        asm: &mut exact_plan::asm::Asm,
+        value: &Expr,
+        scope: &contract_types::Scope,
+        mut depth: u16,
+        command: &str,
+    ) -> Result<(), LowerError> {
+        use exact_plan::{Opcode as Op, Stdlib as F};
+        if let Expr::Ident(name, _) = value {
+            if let Some((contract_types::Ref::Slot(i), _)) = scope.lookup(name) {
+                let slot = self.slots[i as usize];
+                let plan = self.b.plan();
+                if !plan.slot(slot).persist
+                    && !plan.writes.iter().any(|w| w.slot == slot)
+                    && matches!(&self.root.states[i as usize].expr, Expr::Str(s, _) if !s.contains("Mod"))
+                {
+                    return Ok(());
+                }
+            }
+        }
+        let span = value.span();
+        let input = crate::next_local(&mut depth, span)?;
+        let unchanged = asm.label();
+        let done = asm.label();
+        let mut text = |s: &str| self.b.str(s);
+        asm.bind_local()
+            .load_local(input)
+            .str(text("Mod"))
+            .call(F::Includes)
+            .jump_if_false(unchanged);
+        asm.load_local(input);
+        // Accept the separators of split_whitespace and the web's U+FEFF.
+        let spaces =
+            "\t\n\x0b\x0c\r\u{85}\u{a0}\u{1680}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
+        for space in spaces.chars().chain('\u{2000}'..='\u{200a}') {
+            asm.str(text(&space.to_string()))
+                .str(text(" "))
+                .call(F::ReplaceAll);
+        }
+        asm.str(text(" ")).call(F::Split);
+        let chord = crate::next_local(&mut depth, span)?;
+        crate::next_local(&mut depth, span)?;
+        let scratch = crate::next_local(&mut depth, span)?;
+        let modifier = crate::next_local(&mut depth, span)?;
+        crate::next_local(&mut depth, span)?;
+        let filtered = asm.label();
+        let invalid = asm.label();
+        let plus = asm.label();
+        let check = asm.label();
+        asm.each_item(Op::Filter, filtered);
+        for word in ["", "Mod"] {
+            asm.load_local(chord)
+                .str(text(word))
+                .simple(Op::Ne)
+                .jump_if_false(invalid);
+        }
+        // Slice off the key. A literal plus occupies two empty fields.
+        let if_suffix = |asm: &mut exact_plan::asm::Asm, s, label| {
+            asm.load_local(chord)
+                .str(s)
+                .call(F::EndsWith)
+                .simple(Op::Not)
+                .jump_if_false(label);
+        };
+        asm.load_local(chord)
+            .str(text("+"))
+            .simple(Op::Ne)
+            .jump_if_false(plus);
+        if_suffix(asm, text("++"), plus);
+        if_suffix(asm, text("+"), invalid);
+        if_suffix(asm, text("+Mod"), invalid);
+        asm.number(-1.).jump(check);
+        asm.place(plus).number(-2.);
+        asm.place(check).bind_local();
+        asm.load_local(chord).str(text("+")).call(F::Split);
+        asm.number(0.)
+            .load_local(scratch)
+            .call(F::Slice)
+            .drop_local();
+        // Keep the chord if no modifier falls outside its allowed set.
+        let explicit = asm.label();
+        let ready = asm.label();
+        asm.str(text("Alt")).str(text("Shift"));
+        asm.load_local(chord)
+            .str(text("Mod+"))
+            .call(F::Includes)
+            .jump_if_false(explicit);
+        asm.str(text("Mod")).list(3).jump(ready);
+        asm.place(explicit)
+            .str(text("Meta"))
+            .str(text("Control"))
+            .list(4);
+        let modifiers = asm.label();
+        asm.place(ready)
+            .bind_local()
+            .each_item(Op::Filter, modifiers);
+        asm.load_local(scratch)
+            .load_local(modifier)
+            .call(F::Includes)
+            .simple(Op::Not);
+        asm.place(modifiers)
+            .drop_local()
+            .call(F::IsEmpty)
+            .jump(filtered);
+        asm.place(invalid).bool(false);
+        asm.place(filtered).str(text(" ")).call(F::Join);
+        asm.str(text("Mod+"))
+            .str(text(&format!("{command}+")))
+            .call(F::ReplaceAll)
+            .jump(done);
+        asm.place(unchanged).load_local(input);
+        asm.place(done).drop_local();
+        Ok(())
+    }
+}
+
 /// LLP 1021 §5.3.3: a root's chord for File ▸ Close Window, the one host item
 /// that takes a declared chord, `close-window=chord` (one `aria-keyshortcuts`
 /// chord with `Meta`, not one of the host's or the system's standard chords)
@@ -144,7 +376,7 @@ pub(crate) fn check_menu_keys(attrs: &[Attr], root: bool) -> Result<(), LowerErr
         if !valid {
             return err("lower-menu-keys", format!(
                 "`-exact-menu-keys` belongs to a root and takes a literal whitespace-separated list of id=chord, each id once, \
-                 the chord `none` or one `aria-keyshortcuts` chord with Meta (`Meta+Shift+W`) that is not one of the host's or \
+                 the chord `none` or one `aria-keyshortcuts` chord with Meta or Mod (`Meta+Shift+W`) that is not one of the host's or \
                  the system's own (⌘Q, ⌘W, ⌘H, ⌘M, ⌘-comma and the like); the ids: {}",
                 IDS.join(", ")
             ), attr.span);
@@ -162,10 +394,7 @@ type MenuChord = (Vec<&'static str>, String);
 /// character, a named key or `F1` to `F35`, after any of `Meta`, `Control`,
 /// `Alt` and `Shift`, which may repeat, as the host lets them.
 fn menu_chord(chord: &str) -> Option<MenuChord> {
-    let (held, key) = match chord.strip_suffix("++") {
-        Some(held) => (held, "Plus"),
-        None => chord.rsplit_once('+')?,
-    };
+    let (held, key) = contract_analyze::split_chord(chord, "Meta").ok()?;
     const NAMED: &[&str] = &[
         "Enter",
         "Tab",
@@ -193,14 +422,11 @@ fn menu_chord(chord: &str) -> Option<MenuChord> {
     }
     let mut modifiers = Vec::new();
     for name in ["Meta", "Control", "Alt", "Shift"] {
-        if held.split('+').any(|m| m == name) {
+        if held.contains(&name) {
             modifiers.push(name);
         }
     }
-    let all_known = held
-        .split('+')
-        .all(|m| matches!(m, "Meta" | "Control" | "Alt" | "Shift"));
-    if !all_known || !modifiers.contains(&"Meta") {
+    if !modifiers.contains(&"Meta") {
         return None;
     }
     let key = if key == "+" {
@@ -390,6 +616,43 @@ pub(crate) fn implied_closedby(
     Some(attrs)
 }
 
+/// With `only` the menu item takes the button's place, and the page draws none (LLP 1253.001 D1).
+/// A menu of the bar does so on the Mac alone.
+pub(crate) fn menu_only(
+    tag: &str,
+    attrs: &[Attr],
+    span: Span,
+    host: Option<&str>,
+) -> Result<Option<Vec<Attr>>, LowerError> {
+    let placement = literal(attrs, "-exact-menu").filter(|_| tag == "button");
+    let Some(placement) = placement.filter(|placement| {
+        let (_, words) = contract_syntax::menu_words(placement);
+        words.contains(&"only") && (words.contains(&"selection") || host == Some("macos"))
+    }) else {
+        return Ok(None);
+    };
+    let mut attrs = attrs.to_vec();
+    if placement != "selection only" {
+        // The other hosts draw the button, so its styles can say how.
+        for display in attrs.iter_mut().filter(|a| a.name == "display") {
+            display.value = Expr::Str("none".into(), display.span);
+        }
+    } else if let Some(display) = attrs.iter().find(|a| a.name == "display") {
+        return err(
+            "lower-menu-placement",
+            "a button with `-exact-menu=\"selection only\"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`",
+            display.span,
+        );
+    }
+    attrs.push(Attr {
+        name: "display".into(),
+        value: Expr::Str("none".into(), span),
+        span,
+        written: crate::IMPLIED,
+    });
+    Ok(Some(attrs))
+}
+
 /// The most of `rows` that can show at once: rows on different arms of one
 /// `if` or `match` never show together, so a choice counts its fullest
 /// arm. `depth` is how far along each row's path of arms this looks.
@@ -424,8 +687,8 @@ fn most(rows: &[&Row], depth: usize) -> usize {
 /// that is not an alert's, the host that meets it presents what it finds.
 fn alert_shaped(rows: &[Row]) -> bool {
     let of = |keep: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| keep(r)).collect::<Vec<_>>();
-    // A prompt's text field is what it asks, as explanatory text is.
-    let texts = of(&|r| r.tag == "text" || text_field(r));
+    // A prompt field or a labelled checkbox can supply the question.
+    let texts = of(&|r| r.tag == "text" || text_field(r) || r.checkbox());
     let actions = of(&|r| r.tag == "button" && has(&r.attrs, "press"));
     let cancels = of(&|r| r.tag == "button" && !has(&r.attrs, "press"));
     !actions.iter().chain(&cancels).any(|r| r.repeats)
@@ -454,6 +717,12 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
     }
 }
 
+/// The system button that a header button stands for (LLP 1172.023.000 R10).
+pub(crate) const BUTTON_ROLE: &str = "-exact-button-role";
+
+/// How serious a native alert is (LLP 1258.001).
+const SEVERITY: &str = "-exact-severity";
+
 fn has(attrs: &[Attr], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
 }
@@ -466,6 +735,7 @@ fn has(attrs: &[Attr], name: &str) -> bool {
 /// is inlined as two nodes with one span.
 struct Row<'a> {
     tag: &'a str,
+    positional: &'a [Expr],
     attrs: Vec<Attr>,
     span: Span,
     repeats: bool,
@@ -473,6 +743,10 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
+    fn checkbox(&self) -> bool {
+        self.tag == "input" && literal(&self.attrs, "type") == Some("checkbox")
+    }
+
     /// Whether `self` and `other` are on different arms of one `if` or
     /// `match`, so never both present.
     fn exclusive(&self, other: &Row) -> bool {
@@ -488,10 +762,39 @@ impl Row<'_> {
     }
 }
 
+/// Where a button says which system button it stands for, if it says so in the right place.
+pub(crate) fn check_button_role(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[Attr],
+) -> Result<Option<Span>, LowerError> {
+    let Some(a) = attrs.iter().rev().find(|a| a.name == BUTTON_ROLE) else {
+        return Ok(None);
+    };
+    if tag != "button"
+        || parent != Some("header")
+        || !(has(attrs, "press") || has(attrs, "commandfor"))
+    {
+        return err(
+            "lower-attr-tag",
+            "`-exact-button-role` needs a button with `press` or `commandfor` directly in a route’s `header`. Move the action there or remove the attribute",
+            a.span,
+        );
+    }
+    if literal(attrs, BUTTON_ROLE).is_none() {
+        return err(
+            "lower-attr-value",
+            r#"Write `-exact-button-role` as "close", "cancel" or "confirm". For a role that changes, put one button in each arm of an `if`"#,
+            a.span,
+        );
+    }
+    Ok(Some(a.span))
+}
+
 impl Lowerer<'_> {
     /// `hr` is void; a popover or `dialog` whose role is `alertdialog` is a
     /// confirmation, which an Apple host presents as the platform's sheet.
-    /// Its rows are text, text fields when it is an alert (a prompt),
+    /// Its rows are text, an optional picture, prompt field and suppression checkbox,
     /// actions (a `button` with `press` that hides it) and at most one
     /// cancel (a `button` without `press` that hides it), with at least one
     /// action unless it is an alert with no field: text and its one
@@ -501,8 +804,9 @@ impl Lowerer<'_> {
     /// it is a confirmation whose rows are an alert's ([`alert_shaped`]),
     /// which decides the `closedby` a `dialog` implies and may take.
     pub(crate) fn check_menu_shapes(
-        &self,
+        &mut self,
         tag: &str,
+        parent: Option<&str>,
         attrs: &[Attr],
         children: &[Node],
         span: Span,
@@ -516,13 +820,172 @@ impl Lowerer<'_> {
                 );
             }
         }
+        const RETURN: &str = "-exact-return-presses";
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == RETURN) {
+            if literal(attrs, RETURN) == Some("default") {
+                let header = parent == Some("header")
+                    && has(attrs, "press")
+                    && !has(attrs, "popovertarget")
+                    && !has(attrs, "commandfor");
+                if tag != "button"
+                    || (!header && self.menu_parent != Some(crate::menu_rows::Parent::Alert))
+                {
+                    return err(
+                        "lower-attr-tag",
+                        r#"`-exact-return-presses="default"` needs an alert button or a button with a `press` handler directly in a route’s `header`. Move the action there or remove the attribute"#,
+                        a.span,
+                    );
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.return_default.get_or_insert(a.span);
+                }
+            } else if tag == "button" {
+                return err(
+                    "lower-attr-value",
+                    r#"On a button, write `-exact-return-presses="default"` literally. Put "descendants" or "none" on its container"#,
+                    a.span,
+                );
+            }
+        }
+        if let Some(at) = check_button_role(tag, parent, attrs)? {
+            if let Some(sites) = &mut self.sites {
+                sites.button_role.get_or_insert(at);
+            }
+        }
+        if tag == "header" {
+            let mut rows = Vec::new();
+            self.rows(children, false, &mut Vec::new(), &mut rows);
+            let defaults: Vec<_> = rows
+                .iter()
+                .filter(|r| literal(&r.attrs, RETURN) == Some("default"))
+                .collect();
+            if let Some(first) = defaults.first() {
+                if !matches!(
+                    self.nav_place,
+                    crate::routes::NavPlace::InRoute {
+                        bar_child: true,
+                        ..
+                    }
+                ) || literal(attrs, "appearance") == Some("none")
+                {
+                    return err(
+                        "lower-attr-tag",
+                        r#"`-exact-return-presses="default"` needs a native navigation bar. Put the header first in a keyed route with `navigationBar="auto"` and remove `appearance="none"`"#,
+                        first.span,
+                    );
+                }
+                if defaults.iter().any(|r| r.repeats) || most(&defaults, 0) > 1 {
+                    return err(
+                        "lower-attr-value",
+                        r#"Only one visible header button can take `-exact-return-presses="default"`. Remove it from the other buttons and keep it outside repeated rows"#,
+                        first.span,
+                    );
+                }
+            }
+        }
         let dialog = tag == "dialog";
-        if literal(attrs, "role") != Some("alertdialog") || !(dialog || has(attrs, "popover")) {
+        let confirmation =
+            literal(attrs, "role") == Some("alertdialog") && (dialog || has(attrs, "popover"));
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == SEVERITY) {
+            if !confirmation {
+                return err(
+                    "lower-attr-tag",
+                    r#"`-exact-severity` needs a `dialog` with `role="alertdialog"`. Write it there or remove it"#,
+                    a.span,
+                );
+            }
+            if literal(attrs, SEVERITY) != Some("critical") {
+                return err(
+                    "lower-attr-value",
+                    r#"Write `-exact-severity="critical"`, or leave it out for an ordinary alert. For a severity that changes, use two dialogs"#,
+                    a.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.severity.get_or_insert(a.span);
+            }
+        }
+        if !confirmation {
             return Ok(false);
         }
         let mut rows = Vec::new();
         self.rows(children, false, &mut Vec::new(), &mut rows);
         let alert = alert_shaped(&rows);
+        for (index, row) in rows.iter().enumerate().filter(|(_, r)| r.checkbox()) {
+            if row.repeats
+                || !row.arms.is_empty()
+                || rows[..index]
+                    .iter()
+                    .any(|r| r.checkbox() || r.tag == "button")
+                || !alert
+                || !dialog
+                || has(attrs, "popover")
+                || has(attrs, "closedby") && literal(attrs, "closedby") != Some("closerequest")
+            {
+                return err(
+                    "lower-alertdialog",
+                    "An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.",
+                    row.span,
+                );
+            }
+            if !has(&row.attrs, "aria-label")
+                || literal(&row.attrs, "aria-label").is_some_and(|s| s.trim().is_empty())
+                || !has(&row.attrs, "checked")
+                || !has(&row.attrs, "change")
+                || row
+                    .positional
+                    .iter()
+                    .any(|word| contract_syntax::is_input_switch(row.tag, word))
+                || literal(&row.attrs, "role") == Some("switch")
+            {
+                return err(
+                    "lower-alertdialog",
+                    "Use a labelled, bound checkbox without `switch`, as in `input type=\"checkbox\" bind=suppress aria-label=\"Do not ask again\"`.",
+                    row.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.alert_checkboxes.insert(row.span);
+            }
+        }
+        let mut icons: Vec<&Row> = Vec::new();
+        let pictures = rows.iter().filter(|r| r.tag == "image");
+        for row in pictures.filter(|_| alert && dialog) {
+            if row.repeats || icons.iter().any(|earlier| !earlier.exclusive(row)) {
+                return err(
+                    "lower-alertdialog",
+                    "An alert has room for one `image`, outside `for`. Remove this one, or use a plain `dialog`.",
+                    row.span,
+                );
+            }
+            icons.push(row);
+            if let Some(sites) = &mut self.sites {
+                sites.alert_icon.get_or_insert(row.span);
+            }
+        }
+        let mut defaults: Vec<&Row> = Vec::new();
+        for row in rows
+            .iter()
+            .filter(|r| literal(&r.attrs, RETURN) == Some("default"))
+        {
+            if !alert
+                || (has(attrs, "closedby") && literal(attrs, "closedby") != Some("closerequest"))
+            {
+                return err(
+                    "lower-alertdialog",
+                    r#"An action sheet cannot take `-exact-return-presses="default"`. Remove it or use an alert with text, one cancel and at most three buttons"#,
+                    row.span,
+                );
+            }
+            if defaults.iter().any(|earlier| !earlier.exclusive(row)) {
+                return err(
+                    "lower-alertdialog",
+                    r#"Only one visible alert button can take `-exact-return-presses="default"`. Remove it from the other button"#,
+                    row.span,
+                );
+            }
+            defaults.push(row);
+        }
         // A prompt asks one thing, whatever its `id`:
         // fields on arms of one `if` or `match` never show together.
         let fields: Vec<&Row> = rows.iter().filter(|r| text_field(r)).collect();
@@ -596,7 +1059,7 @@ impl Lowerer<'_> {
         let refuse = |row: &Row, why: String| {
             err(
                 "lower-alertdialog",
-                format!("alertdialog `{id}` cannot be presented as a native confirmation: {why}. Its rows are text, text fields (`input`), actions (a `button` with `press` and {how}) and at most one cancel (a `button` without `press`, with {how})"),
+                format!("alertdialog `{id}` cannot be presented as a native confirmation: {why}. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and {how}) and at most one cancel (a `button` without `press`, with {how})"),
                 row.span,
             )
         };
@@ -605,9 +1068,10 @@ impl Lowerer<'_> {
         for row in &rows {
             match row.tag {
                 "text" => {}
+                "image" if alert && dialog => {}
                 // A prompt (a rename's): the alert with a text field, whose
                 // edits are the field's `input` as typing in place is.
-                "input" if text_field(row) => {}
+                "input" if text_field(row) || row.checkbox() => {}
                 // The hosts present buttons only; a `link` is refused as
                 // any other element row is.
                 "button" if has(&row.attrs, "press") => {
@@ -665,7 +1129,11 @@ impl Lowerer<'_> {
             let choice = std::ptr::from_ref(node) as usize;
             let branches: Vec<&'n [Node]> = match node {
                 Node::Element {
-                    tag, attrs, span, ..
+                    tag,
+                    positional,
+                    attrs,
+                    span,
+                    ..
                 } => {
                     let mut all = self
                         .class_rows(attrs)
@@ -675,6 +1143,7 @@ impl Lowerer<'_> {
                     all.extend(attrs.iter().cloned());
                     out.push(Row {
                         tag,
+                        positional,
                         attrs: all,
                         span: *span,
                         repeats,

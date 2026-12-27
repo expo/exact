@@ -323,10 +323,14 @@ fn fixed_boxes_use_the_viewport_or_the_nearest_transform() {
 
 type Rect = (f32, f32, f32, f32);
 
-fn fixed_frames(source: &str, url: &str, expected: &[(&str, Rect)]) -> Value {
+fn published(source: &str, url: &str) -> String {
     let (dir, result) = fixture(source, None);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(dir.path().join(format!("site{url}/index.html"))).unwrap();
+    std::fs::read_to_string(dir.path().join(format!("site{url}/index.html"))).unwrap()
+}
+
+fn fixed_frames(source: &str, url: &str, expected: &[(&str, Rect)]) -> Value {
+    let html = published(source, url);
     let plan = contract::compile(source).unwrap();
     let snapshot =
         exact_core_engine::style_snapshot::project_static_snapshot_at(&plan, url, None, &[])
@@ -395,6 +399,7 @@ fn fixed_containers_in_regions_and_top_layer() {
         r#"filter="blur(2px)""#,
         r#"backdrop-filter="blur(2px)""#,
         r#"transition="filter 120ms""#,
+        r#"transition=(visible ? "translate 120ms" : "translate 240ms")"#,
     ] {
         let source = format!(
             r#"component App:
@@ -415,6 +420,30 @@ fn fixed_containers_in_regions_and_top_layer() {
         };
         cases.push(fixed_frames(&source, "/", &[("badge", badge)]));
     }
+    // A component hands its content on to another one, whose box contains it.
+    let forwarded = r#"component App:
+  view:
+    column height=3000 testId="root":
+      Outer():
+        box position="fixed" bottom=7 right=5 width=40 height=20 testId="badge"
+      Outer():
+        text "Plain"
+component Outer:
+  slot
+  view:
+    column:
+      Inner():
+        children
+      Inner():
+        text "Beside"
+component Inner:
+  slot
+  view:
+    box transition="translate 120ms" width=200 height=120:
+      children
+"#;
+    let badge = ("badge", (155., 93., 40., 20.));
+    cases.push(fixed_frames(forwarded, "/", &[badge]));
     for surface in [r#"dialog aria-label="Notice""#, r#"box popover="manual""#] {
         let source = format!(
             r#"component App:
@@ -464,6 +493,29 @@ component App:
             &[("badge", (736., y, 48., 48.))],
         ));
     }
+    // One pane serves every visit. Only the presented one contains its fixed box.
+    let shared = r#"routes nav:
+  home "/" render=build
+  sheet "/sheet" render=build
+  notfound render=build
+component App:
+  action open:
+    nav = push(nav, "/sheet")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" height=500 testId="root":
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}` navigationPresentation=(visit.name == "sheet" ? "modal" : "") position="absolute" left=0 right=0 top=160 bottom=0:
+          if visit.name == "home":
+            button "Sheet" press=open
+          box position="fixed" bottom=16 right=16 width=48 height=48 testId="badge"
+"#;
+    let ordinary = ("badge", (736., 536., 48., 48.));
+    cases.push(fixed_frames(shared, "/", &[ordinary]));
+    // The scene reads literal presentations only, so the browser alone measures this visit.
+    cases
+        .push(json!({"html": published(shared, "/sheet"), "boxes": {"badge": [736, 436, 48, 48]}}));
     if let Some(path) = std::env::var_os("EXACT_FIXED_CONTAINERS") {
         std::fs::write(path, json!(cases).to_string()).unwrap();
     }

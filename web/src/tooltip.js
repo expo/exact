@@ -21,7 +21,7 @@
   /*chord{*/function shortcutLabel(anchor) {
     const chords = anchor.getAttribute('aria-keyshortcuts')?.trim().split(/\s+/);
     if (!chords?.length) return '';
-    const apple = /Mac|iPad|iPhone|iPod/i.test(navigator.platform);
+    const apple = /*apple*/false;
     const modifier = apple ? 'Meta' : 'Control';
     const chord = chords.find(c => c.split('+').includes(modifier)) ?? chords[0];
     const names = new Map(apple ? [['Meta','⌘'],['Control','⌃'],['Shift','⇧'],['Alt','⌥']] : [['Control','Ctrl']]);
@@ -109,7 +109,7 @@
     current = entry;
     timer = setTimeout(() => {
       if (!valid(entry)) return dismiss();
-      /*chord{*/if (anchor.getAttribute('aria-controls')?.split(/\s+/).includes(tip.id)) {
+      /*chord{*/if (/*interest{*/anchor.hasAttribute('data-exact-interestfor') || /*}else{*//*}interest*/anchor.getAttribute('aria-controls')?.split(/\s+/).includes(tip.id)) {
         const label = shortcutLabel(anchor);
         if (label) tip.setAttribute('data-tooltip-shortcut',label);
       }/*}else{*//*}chord*/

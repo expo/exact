@@ -70,6 +70,14 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         channels.entry.url(),
         |_: &mut exact_core_engine::CoreEngine| {},
     );
+    let (id, url, attach) = start;
+    let start = (id, url, |engine: &mut exact_core_engine::CoreEngine| {
+        // Attach after installing the store so the engine can share it across windows.
+        if let Some(store) = &channels.settings {
+            engine.set_root_settings(store.clone());
+        }
+        attach(engine);
+    });
     #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;
     #[cfg(feature = "facts")]
@@ -99,7 +107,7 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     #[cfg(feature = "clipboard")]
     let links = api::providers::links(&plan);
     #[cfg(not(feature = "clipboard"))]
-    let links = api::desktop_links();
+    let links = api::window_links(&plan);
     let symbol_size = font.row;
     #[cfg(feature = "commands")]
     let Some(turn) = ticket.enter()?
@@ -119,6 +127,11 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     {
         host.activities = activities;
     }
+    #[cfg(feature = "event-streams")]
+    host.read_streams(crate::event_streams::Declared {
+        rows: std::mem::take(&mut channels.streams),
+        interrupt: |_| {},
+    });
     host.take_native_aim();
     // GTK may have replaced its requested size while the session opened.
     // Stop at the first other input and never wait for another allocation.

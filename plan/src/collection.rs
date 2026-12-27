@@ -75,11 +75,16 @@ use alloc::{
     vec,
     vec::Vec,
 };
+use exact_sort::SmallSort;
 
 include!(concat!(env!("OUT_DIR"), "/collection.rs"));
 
 // Collection bodies inline components. A declared HTTP source may select a refusal field.
-const BODY_TABLES: u128 = table_id::BASE_MASK | table_id::REFUSAL_MASK | table_id::DEFAULT_MASK;
+const BODY_TABLES: u128 = table_id::BASE_MASK
+    | table_id::REFUSAL_MASK
+    | table_id::LIVE_MASK
+    | table_id::TIMEOUT_MASK
+    | table_id::DEFAULT_MASK;
 
 struct OriginOrder {
     field: FieldsId,
@@ -211,7 +216,7 @@ pub fn invalid_field_pointer(plan: &Plan, shape: TypesId, pointers: &[String]) -
         let kind = row_field(plan, field.ty, true)?.0;
         paths.push((start, tokens.len(), kind, slot));
     }
-    paths.sort_by(|a, b| tokens[a.0..a.1].cmp(&tokens[b.0..b.1]));
+    paths.small_sort_by(|a, b| tokens[a.0..a.1].cmp(&tokens[b.0..b.1]));
     paths.windows(2).find_map(|pair| {
         let [(as0, as1, ak, ai), (bs0, bs1, bk, bi)] = pair else {
             return None;
@@ -1025,7 +1030,7 @@ impl Declaration {
             visits += 1;
             unique.push((site.argument, 0u8));
         }
-        unique.sort_unstable_by_key(|(code, _)| code.offset);
+        unique.small_sort_by_key(|(code, _)| code.offset);
         // Keep conflicting lengths at the same offset. Only one can start a unit.
         unique.dedup();
         // The envelope still owns the validated bytes while we check unit boundaries.

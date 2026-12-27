@@ -21,8 +21,13 @@
 //!   VM drop on containment fault (`live_vm_count() == 0`).
 
 pub mod actor;
+mod artifact;
+use artifact::{check_profile, verified_module, VerifiedModule};
+pub use artifact::{fetch_grants, grants_plain_http, secret_grants, verify_ibc_bytes};
 pub mod capsec;
 pub mod capsec_carriers;
+mod capsec_disclosure;
+pub mod capsec_secrets;
 pub mod carrier;
 pub use actor::{ActorState, IbexActorRuntime, ScheduledTimer};
 pub use capsec::{
@@ -31,10 +36,12 @@ pub use capsec::{
 };
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker, LocalCall, LocalRequest};
 mod clock;
+pub mod download;
 mod faults;
 mod host;
 mod runtime;
 mod turn_host;
+pub mod upload;
 pub use runtime::{signatures_from_plan, IbexRuntime};
 pub use turn_host::{TurnCall, TurnHost, PUMP_FUEL, TURN_HOST_GLOBAL};
 #[cfg(feature = "intl")]
@@ -60,7 +67,7 @@ use exact_js_api::{
     RuntimeFault, StatelessGrants,
 };
 use exact_plan::Value as PlanValue;
-use ibex_bc::verify_module_header;
+
 use ibex_heap::{CellHeader, CellKind};
 use ibex_seam::direct::{BufferOwnership, DetachedBufferScope};
 use ibex_value::Value as JsValue;
@@ -136,119 +143,43 @@ struct CachedEntry {
     module: CachedModule,
 }
 
-/// Check the IBC header and every section's bounds before creating a VM.
-/// Only the optional Exact grant section may follow the Ibex sections.
-pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
-    verified_module(bytes).map(drop)
-}
-
-/// The `net.fetch` grant lines a verified module carries for its HTTP capability.
-pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
-    verified_module(bytes).map(|module| module.fetch)
-}
-
-/// The `(mutation, source)` calls allowed to send `exact:http` requests, and the flag the
-/// carrier reads.
-pub(crate) struct HttpOperations {
-    pub(crate) sends: Vec<(String, String)>,
+/// What a call may do through its capabilities: the `(mutation, source)` calls allowed to
+/// send `exact:http` requests and change kept secrets, the flag both carriers read, and the
+/// engine's own view of the secrets, which it has when a store backs the module's
+/// `secret.keep` lines.
+#[derive(Clone)]
+pub(crate) struct CallGate {
+    pub(crate) sends: Arc<[(String, String)]>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) secrets: Option<Arc<dyn capsec_secrets::Watch>>,
 }
 
-/// Shuts the HTTP gate again when the operation returns or unwinds.
-pub(crate) struct HttpArmed(Option<Arc<std::sync::atomic::AtomicBool>>);
-
-impl Drop for HttpArmed {
-    fn drop(&mut self) {
-        if let Some(armed) = &self.0 {
-            armed.store(false, Ordering::Release);
-        }
+/// A host without a secret store cannot load a module that keeps secrets.
+pub(crate) fn refuse_unkept_secrets(
+    module: &VerifiedModule<'_>,
+    keeps_secrets: bool,
+) -> Result<(), RuntimeFault> {
+    if module.secrets.is_empty() || keeps_secrets {
+        return Ok(());
     }
-}
-
-struct VerifiedModule<'a> {
-    ibc: &'a [u8],
-    grants: StatelessGrants,
-    fetch: Vec<String>,
-}
-
-fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
-    let invalid = |detail: String| RuntimeFault::InvalidBytecode {
-        detail: format!("invalid ibex3 bytecode: {detail}"),
-    };
-    let view = verify_module_header(bytes).map_err(|e| invalid(e.to_string()))?;
-    let end = ibc_end(&view).ok_or_else(|| invalid("unbounded last section".into()))?;
-    let Some((grants, fetch)) = bytes.get(end..).and_then(StatelessGrants::decode) else {
-        return Err(invalid(format!(
-            "{} bytes after the last section, which ends at {end}",
-            bytes.len().saturating_sub(end)
-        )));
-    };
-    Ok(VerifiedModule {
-        ibc: &bytes[..end],
-        grants,
-        fetch,
+    Err(RuntimeFault::InvalidBytecode {
+        detail: "This host cannot load `exact:secrets`. Rebuild for a host that keeps secrets."
+            .into(),
     })
 }
 
-/// IBC v2 layout sizes `ibex-bc` keeps private: a function's compact metadata entry, its
-/// overflow entry, and the debug header's bit for four-byte stream offsets.
-const SMALL_FUNC_META_SIZE: usize = 12;
-const OVERFLOW_FUNC_META_SIZE: usize = 28;
-const DEBUG_WIDE_OFFSETS: u32 = 1 << 31;
+/// Shuts the gate again when the operation returns or unwinds.
+pub(crate) struct GateOpen(Option<CallGate>);
 
-/// Where a verified artifact's last section ends: the compact function table (its entries,
-/// the overflow entries and, under `IBC_FLAG_FUNC_PACKAGES`, a package id per function), then
-/// the debug section (`IBC_FLAG_HAS_DEBUG`) and the capability manifest
-/// (`IBC_FLAG_CAP_MANIFEST`), each present only when its flag is set, in the order
-/// `ModuleBuilder::finish` writes them. Where the debug section begins is read from
-/// `ModuleView::debug_section_off` as well; a disagreement means the sizes above no longer
-/// match the format, and the artifact is refused.
-fn ibc_end(view: &ibex_bc::ModuleView<'_>) -> Option<usize> {
-    let read = |at: usize| -> Option<usize> {
-        let word = view.bytes.get(at..at.checked_add(4)?)?;
-        Some(u32::from_le_bytes(word.try_into().ok()?) as usize)
-    };
-    let header = &view.header;
-    let functions = header.num_functions as usize;
-    let overflow_at =
-        (header.funcs_off as usize).checked_add(functions.checked_mul(SMALL_FUNC_META_SIZE)?)?;
-    let overflows = read(overflow_at)?;
-    let mut end = overflow_at
-        .checked_add(4)?
-        .checked_add(overflows.checked_mul(OVERFLOW_FUNC_META_SIZE)?)?;
-    if header.flags & ibex_bc::IBC_FLAG_FUNC_PACKAGES != 0 {
-        end = end.checked_add(functions.checked_mul(4)?)?;
-    }
-    if header.flags & ibex_bc::IBC_FLAG_HAS_DEBUG != 0 {
-        if view.debug_section_off()? != end {
-            return None;
-        }
-        // A source string id, then the stream length with the wide-offsets bit.
-        let stream_word = read(end.checked_add(4)?)? as u32;
-        let stream = (stream_word & !DEBUG_WIDE_OFFSETS) as usize;
-        end = end.checked_add(8)?;
-        if stream > 0 {
-            let stride = if stream_word & DEBUG_WIDE_OFFSETS != 0 {
-                4
-            } else {
-                2
-            };
-            end = end.checked_add(functions.checked_add(1)?.checked_mul(stride)?)?;
-        }
-        if header.flags & ibex_bc::IBC_FLAG_DEBUG_FUNC_FILE != 0 {
-            end = end.checked_add(functions.checked_mul(4)?)?;
-        }
-        end = end.checked_add(stream)?;
-    }
-    if header.flags & ibex_bc::IBC_FLAG_CAP_MANIFEST != 0 {
-        let caps = read(end.checked_add(4)?)?;
-        end = end.checked_add(8)?;
-        // Each capability is a package id and a spec, each a `u32` length and its bytes.
-        for _ in 0..caps.checked_mul(2)? {
-            end = end.checked_add(4)?.checked_add(read(end)?)?;
+impl Drop for GateOpen {
+    fn drop(&mut self) {
+        if let Some(gate) = &self.0 {
+            gate.armed.store(false, Ordering::Release);
+            if let Some(secrets) = &gate.secrets {
+                secrets.set_open(false);
+            }
         }
     }
-    Some(end)
 }
 
 /// Native `ibex3` stateless carrier implementing [`JsEngine`].
@@ -269,7 +200,7 @@ pub struct IbexEngine {
     fixed_now_ms: Option<i64>,
     runtime_profile: RuntimeProfile,
     install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
-    http_operations: Option<Arc<HttpOperations>>,
+    call_gate: Option<CallGate>,
     turn_host: Option<turn_host::HostBinding>,
     web_events: bool,
     last_pumps: u64,
@@ -305,7 +236,7 @@ impl IbexEngine {
             fixed_now_ms: None,
             runtime_profile: RuntimeProfile::CORE,
             install_policy: None,
-            http_operations: None,
+            call_gate: None,
             turn_host: None,
             web_events: true,
             last_pumps: 0,
@@ -343,37 +274,65 @@ impl IbexEngine {
         }
     }
 
-    /// Send `exact:http` requests only while one of `operations` runs: module evaluation,
-    /// every other export and a call issued for any other target find the gate shut.
-    pub(crate) fn set_http_operations(&mut self, operations: Arc<HttpOperations>) {
-        self.http_operations = Some(operations);
+    /// Send `exact:http` requests and change kept secrets only while one of the gate's sends
+    /// runs, and read kept secrets only while an export runs: module evaluation, every other
+    /// export and a call issued for any other target find the send gate shut.
+    pub(crate) fn set_call_gate(&mut self, gate: CallGate) {
+        self.call_gate = Some(gate);
     }
 
-    /// Open the gate for `export` when the engine issued it for `target`, a mutation an
-    /// action sends through it.
-    pub(crate) fn http_gate(&self, target: Option<&str>, export: &str) -> HttpArmed {
-        HttpArmed(
-            self.http_operations
-                .as_ref()
-                .filter(|ops| {
-                    target.is_some_and(|target| {
-                        ops.sends
-                            .binary_search_by(|(m, s)| {
-                                (m.as_str(), s.as_str()).cmp(&(target, export))
-                            })
-                            .is_ok()
-                    })
-                })
-                .map(|ops| {
-                    ops.armed.store(true, Ordering::Release);
-                    ops.armed.clone()
-                }),
-        )
+    /// Open the gate for `export`, and its send gate when the engine issued it for `target`, a
+    /// mutation an action sends through it. A `resumed` call keeps what it read before.
+    pub(crate) fn open_gate(&self, target: Option<&str>, export: &str, resumed: bool) -> GateOpen {
+        let Some(gate) = &self.call_gate else {
+            return GateOpen(None);
+        };
+        let sent = target.is_some_and(|target| {
+            gate.sends
+                .binary_search_by(|(m, s)| (m.as_str(), s.as_str()).cmp(&(target, export)))
+                .is_ok()
+        });
+        gate.armed.store(sent, Ordering::Release);
+        if let Some(secrets) = &gate.secrets {
+            if !resumed {
+                secrets.begin();
+            }
+            secrets.set_open(true);
+        }
+        GateOpen(Some(gate.clone()))
+    }
+
+    /// Why an outcome that holds a secret its call read or wrote must not be delivered.
+    pub(crate) fn refusal(
+        &self,
+        outcome: Result<(&[u8], &[String]), &RuntimeFault>,
+    ) -> Option<RuntimeFault> {
+        self.call_gate.as_ref()?.secrets.as_ref()?.refuse(outcome)
+    }
+
+    /// `result`, or why it must not be delivered: `shown` gives the plan bytes and console
+    /// lines that leave the call, which must hold no secret it read or wrote.
+    pub(crate) fn screened<T>(
+        &self,
+        result: Result<T, RuntimeFault>,
+        shown: impl Fn(&T) -> (&[u8], &[String]),
+    ) -> Result<T, RuntimeFault> {
+        match self.refusal(result.as_ref().map(shown)) {
+            Some(fault) => Err(fault),
+            None => result,
+        }
     }
 
     /// Install the session policy before evaluating any more app bytecode. A policy-bearing
     /// module may issue host calls at top level, so it is evaluated once in its live VM.
     pub fn set_capability_resolver(&mut self, resolver: CapSecResolver) {
+        self.install_resolver(resolver)
+    }
+
+    fn install_resolver(
+        &mut self,
+        resolver: impl ibex_vm::modules_rt::CapabilityResolver + Clone + Send + 'static,
+    ) {
         self.cached = None;
         self.release_idle_vm();
         self.install_policy = Some(Box::new(move |vm| {
@@ -747,6 +706,7 @@ impl IbexEngine {
     ) -> Result<JsValue, RuntimeFault> {
         let artifact = module.module();
         self.check_engine_and_format(artifact)?;
+        check_profile(&artifact.bytes, Some(&self.config))?;
         let cached_template_grants = if self.install_policy.is_none() {
             self.cached
                 .as_ref()
@@ -762,6 +722,11 @@ impl IbexEngine {
             (grants, None)
         } else {
             let mut verified = verified_module(&artifact.bytes)?;
+            let keeps = self
+                .call_gate
+                .as_ref()
+                .is_some_and(|gate| gate.secrets.is_some());
+            refuse_unkept_secrets(&verified, keeps)?;
             verified.grants = self.apply_grant_limit(verified.grants);
             if self.install_policy.is_none() {
                 self.ensure_module_cache(module, &verified)?;
@@ -850,7 +815,12 @@ impl IbexEngine {
 
         // Fresh-evaluation fallback (also handles modules whose top-level invokes host caps).
         let ibc_bytes = verified_ibc.expect("only template hits skip verification");
-        self.evaluate_fresh(ibc_bytes, grants, host_state, callbacks)
+        let result = self.evaluate_fresh(ibc_bytes, grants, host_state, callbacks);
+        if result.is_err() && artifact::requires_profile(&artifact.bytes) {
+            self.cached = None;
+            self.release_idle_vm();
+        }
+        result
     }
 
     fn evaluate_fresh(
@@ -1052,11 +1022,12 @@ impl IbexEngine {
             }
         };
         let exports = self.prepare_turn_vm(module, host_state.clone(), custom_seed.is_some())?;
-        let gate = self.http_gate(target, export);
+        let gate = self.open_gate(target, export, false);
         let reply = self.invoke(exports, export, args_source, signature, refuse_shape, turn);
         drop(gate);
         self.finish_turn();
-        Ok(self.outcome(reply?, &host_state))
+        let outcome = reply.map(|reply| self.outcome(reply, &host_state));
+        self.screened(outcome, |o| (&o.value_bytes, &o.console_lines))
     }
 
     fn outcome(&self, value_bytes: Vec<u8>, host_state: &RefCell<CallHostState>) -> CallOutcome {
@@ -1197,7 +1168,7 @@ impl IbexEngine {
 
         let value_bytes = match reply_res {
             Ok(bytes) => bytes,
-            Err(ReplyDecodeErr::Shape(detail)) => refuse_shape(detail)?,
+            Err(ReplyDecodeErr::Shape(why)) => refuse_shape(why.to_string())?,
             Err(ReplyDecodeErr::Fault(fault)) => {
                 let fault = match fault {
                     RuntimeFault::TurnTimeout { .. } => RuntimeFault::TurnTimeout {
@@ -1345,7 +1316,7 @@ impl IbexEngine {
         };
         let bytes = match bytes_res {
             Ok(b) => b,
-            Err(ReplyDecodeErr::Shape(d)) => return Err(reply_fault(d)),
+            Err(ReplyDecodeErr::Shape(d)) => return Err(reply_fault(d.to_string())),
             Err(ReplyDecodeErr::Fault(f)) => {
                 let f = match f {
                     RuntimeFault::TurnTimeout { .. } => RuntimeFault::TurnTimeout {

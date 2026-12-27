@@ -6,12 +6,12 @@
 //! Per-node geometry signatures (`Session::sent_geom`) are populated lazily on the first
 //! position-only candidate revision so static apps allocate nothing per node (`P9`).
 
-use super::{push_f32, push_u32, wire_role, MASK_GEOM};
+use super::{push_f32, push_u32, sent_state, wire_role, MASK_GEOM};
 use crate::{
     Session, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED, FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID,
     FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF, FLAG_AX_LIVE_POLITE, FLAG_AX_PRESSED,
     FLAG_AX_SELECTED, FLAG_AX_VALUED, FLAG_COVERED, FLAG_DIALOG_ROOT, FLAG_FIELD_BARE,
-    NODE_WIRE_FLAGS_MASK,
+    FLAG_TOGGLE_LABEL, NODE_WIRE_FLAGS_MASK,
 };
 use exact_scene::{flag, state, Authored, Kind, Revision, Role};
 
@@ -62,7 +62,7 @@ impl Session {
             .row::<Authored>(id)
             .map_or((0, 0), |(a, _)| (a.state, a.value));
         #[cfg(all(exact_native, exact_dialogs))]
-        let is_dialog_root = self.dialogs.hidden_roots.contains(&id);
+        let is_dialog_root = self.dialogs.has_own_window(id);
         #[cfg(not(all(exact_native, exact_dialogs)))]
         let is_dialog_root = false;
         let covered = self.cover_roots.contains(&id) || ax & state::DISPLAYNONE != 0;
@@ -99,6 +99,65 @@ impl Session {
         if ax & state::EXPANDED == 0 && ax & state::COLLAPSED != 0 {
             wire_flags |= FLAG_AX_COLLAPSED;
         }
+        // A label without its own press passes one on to its checkbox or switch.
+        #[cfg(all(exact_native, exact_android_toggles))]
+        if n.kind == Kind::Box as u32 && self.snapshot.row::<exact_scene::FormControl>(id).is_some()
+        {
+            wire_flags |= FLAG_TOGGLE_LABEL;
+        }
+        #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+        if n.kind == Kind::Scroll as u32 {
+            let row = self.snapshot.row::<exact_scene::ScrollExtent>(id);
+            // 3 and 4 keep UIKit's accessory bar, which Android does not have.
+            wire_flags |= match row.map_or(0, |(extent, _)| extent.keyboard_dismissal) {
+                1 | 3 => crate::FLAG_KEYBOARD_ON_DRAG,
+                2 | 4 => crate::FLAG_KEYBOARD_FOLLOWS,
+                _ => 0,
+            };
+        }
+        #[cfg(all(exact_native, any(exact_scroll_drags, not(target_os = "android"))))]
+        if n.kind == Kind::Scroll as u32
+            && self
+                .snapshot
+                .row::<exact_scene::ScrollExtent>(id)
+                .is_some_and(|(extent, _)| extent.drag_start != 0)
+        {
+            wire_flags |= crate::FLAG_SCROLL_DRAGS;
+        }
+        #[cfg(all(exact_native, any(exact_swipe_rows, not(target_os = "android"))))]
+        if n.kind == Kind::Scroll as u32 && self.engine.hides_delete(id) {
+            wire_flags |= crate::FLAG_SWIPE_ROW;
+        }
+        #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+        if let Some((refresh, _)) = self.snapshot.row::<exact_scene::Refresh>(id) {
+            // Bit 0 is `refreshing` and bit 1 a handler.
+            if refresh.flags & 1 != 0 {
+                wire_flags |= crate::FLAG_REFRESHING;
+            }
+            if refresh.flags & 2 != 0 {
+                wire_flags |= crate::FLAG_REFRESH;
+            }
+        }
+        if super::sparse::max_zoom(&self.snapshot, id).is_some() {
+            wire_flags |= crate::FLAG_SCROLL_ZOOM;
+        }
+        #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]
+        if n.kind == Kind::Text as u32
+            && self
+                .snapshot
+                .row::<exact_scene::Text>(id)
+                .is_some_and(|(text, _)| text.selectable != 0)
+        {
+            wire_flags |= crate::FLAG_SELECTABLE;
+        }
+        #[cfg(all(exact_native, any(exact_android_groups, not(target_os = "android"))))]
+        if let Some((boundary, _)) = self.snapshot.row::<exact_scene::TextSelection>(id) {
+            wire_flags |= if boundary.enabled != 0 {
+                crate::FLAG_SELECTABLE
+            } else {
+                crate::FLAG_SELECTION_EXCLUDED
+            };
+        }
         let wire_kind = if n.kind == Kind::Video as u32 {
             super::KIND_VIDEO
         } else {
@@ -108,8 +167,14 @@ impl Session {
                 k if k == Kind::Pressable as u32 => 2,
                 k if k == Kind::Button as u32 => 3,
                 k if crate::fields::picker(k) => 3,
+                k if crate::fields::toggle(k) => {
+                    super::KIND_CHECKBOX + u8::from(k == Kind::Switch as u32)
+                }
+                k if crate::fields::slider(k) => super::KIND_RANGE,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
+                #[cfg(exact_android_frames)]
+                k if k == Kind::WebView as u32 => 11,
                 #[cfg(exact_dynamic_colours)]
                 k if k == Kind::Progress as u32 => 10,
                 #[cfg(exact_canvas_images)]
@@ -134,7 +199,8 @@ impl Session {
         let geometry = u8::from(covered || authored_inert)
             | (u8::from(windowed) << 7)
             | (u8::from(across) << 1)
-            | (u8::from(n.flags & flag::AUTOFOCUS != 0) << 4);
+            // The bit asks a field for focus and a scroller for `scrollend`.
+            | (u8::from(n.flags & (flag::AUTOFOCUS | flag::SCROLLCOMPLETION) != 0) << 4);
         (
             SentGeom {
                 generation: n.generation,
@@ -180,7 +246,7 @@ impl Session {
                 || next.flags & flag::SCROLLS != 0
                 || next.width.to_bits() != prev.width.to_bits()
                 || next.height.to_bits() != prev.height.to_bits()
-                || self.sent_nodes.get(&next.node) != Some(&next.generation)
+                || self.sent_nodes.get(&next.node) != Some(&sent_state(next))
             {
                 return false;
             }
@@ -238,16 +304,32 @@ impl Session {
         {
             return false;
         }
+        #[cfg(exact_android_keyframes)]
+        if !_rev.keyframe_anims.is_empty() {
+            return false;
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync
             || self.dialogs.projection_dirty
             || !self.dialogs.open.is_empty()
+            || self.dialogs.has_route_sheets()
             || !self.dialogs.deferred_invokers.is_empty()
         {
             return false;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek,
+            exact_motion_transaction,
+            exact_video_picture
+        ))]
         if !self.host_commands.is_empty() {
+            return false;
+        }
+        #[cfg(exact_motion_transaction)]
+        if self.still {
             return false;
         }
         #[cfg(all(exact_native, exact_android_placement))]
@@ -262,12 +344,28 @@ impl Session {
         if !self.live_videos.is_empty() || !_rev.videos.is_empty() {
             return false;
         }
+        #[cfg(all(exact_native, exact_audio))]
+        if !self
+            .snapshot
+            .rows::<exact_scene::AudioPlayback>()
+            .is_empty()
+        {
+            return false;
+        }
         #[cfg(exact_vectors)]
         if !self.live_vectors.is_empty() || !_rev.vectors.is_empty() {
             return false;
         }
         #[cfg(all(exact_native, exact_gradients))]
         if !_rev.gradients.is_empty() {
+            return false;
+        }
+        #[cfg(all(exact_native, exact_inline_atoms))]
+        if !_rev.markdown_runs.is_empty() {
+            return false;
+        }
+        #[cfg(all(exact_native, exact_field_decorations))]
+        if !_rev.field_decorations.is_empty() {
             return false;
         }
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -286,7 +384,7 @@ impl Session {
                 return false;
             };
             let n = &item.node;
-            if n.flags & flag::SCROLLS != 0 || self.sent_nodes.get(&id) != Some(&n.generation) {
+            if n.flags & flag::SCROLLS != 0 || self.sent_nodes.get(&id) != Some(&sent_state(n)) {
                 return false;
             }
         }
@@ -332,7 +430,7 @@ impl Session {
             let Some(item) = self.snapshot.item(id) else {
                 continue;
             };
-            if self.sent_nodes.get(&id) != Some(&item.node.generation) {
+            if self.sent_nodes.get(&id) != Some(&sent_state(&item.node)) {
                 continue;
             }
             let n = &item.node;

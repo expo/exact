@@ -56,7 +56,7 @@ reason = "An authored decimal percentage of a typed basis: raw_units is exact to
 
 ["layout/api/src/calculation.rs"]
 class = "conversion"
-reason = "A comparison (min, max, clamp) evaluates each term in single precision as pixels + percent / 100 * basis, as the pinned browser does, and its selected value is truncated to units once (LLP 1186 §1.2). The pixel field stores an operator code or an exact index into the table for a released edge. Apply the edge offset after clamping the size. CalcTable::find compares terms bit for bit with the entries already stored."
+reason = "A comparison (min, max, clamp) evaluates each term in single precision as pixels + percent / 100 * basis, as the pinned browser does, and its selected value is truncated to units once (LLP 1186 §1.2). The pixel field stores an operator code or an exact index into the table for a released edge. Apply the edge offset after clamping the size."
 "CalcValue" = "stored 1"
 "add_to_comparison" = "named 2, local 2, arithmetic 3, call 5, constant 2"
 "adjustment" = "named 4, arithmetic 1, comparison 1, cast 1, constant 4, field 4"
@@ -65,7 +65,6 @@ reason = "A comparison (min, max, clamp) evaluates each term in single precision
 "clone" = "local 1, call 1"
 "eq" = "local 2, call 1"
 "evaluate" = "local 1, call 2"
-"find" = "call 2, field 2"
 "flatten" = "local 1, call 1"
 "fmt" = "local 1"
 "header" = "named 2, cast 1, constant 1"
@@ -139,16 +138,21 @@ reason = "A host block's offer is written into the root's computed style, which 
 
 ["layout/api/src/leaf.rs"]
 class = "host"
-reason = "A host's measurement states its ratio as a float. A ratio equal to the quotient of the measured dimensions transfers by those dimensions exactly; any other transfers in f64 and is truncated once, as a font-relative block's ems times its font size are."
-"LeafMetrics" = "stored 1"
+reason = "An answer passes on the ratio of a host's measurement, and a font-relative block's ems times its font size are truncated once."
 "answer" = "call 1, field 1"
 "answer_complex" = "local 3, call 30, field 1"
+"measure_image" = "local 2, call 5, field 1"
+"read_em_block" = "named 2, local 1, arithmetic 1, call 5, field 1"
+
+["layout/api/src/leaf/metrics.rs"]
+class = "host"
+reason = "A host's measurement states its ratio as a float. A ratio equal to the quotient of the measured dimensions transfers by those dimensions exactly; any other transfers in f64 and is truncated once."
+"LeafMetrics" = "stored 1"
 "cacheable" = "call 1, field 1"
 "eq" = "call 1, field 2"
 "fmt" = "field 1"
 "measure" = "local 1, call 3, field 1"
 "ratio_components" = "named 1, local 1, arithmetic 1, comparison 1, call 2"
-"read_em_block" = "named 2, local 1, arithmetic 1, call 5, field 1"
 "transfer_natural" = "named 1, local 3, arithmetic 2, call 2"
 "valid" = "local 1, comparison 1, call 2, constant 1, field 1"
 
@@ -160,6 +164,9 @@ reason = "The flex factors are tested against zero and one, and an authored perc
 "is_full_height" = "constant 1"
 "keeps_item_full" = "comparison 1, constant 1, field 1"
 "natural_height_column_item" = "comparison 2, constant 2, field 2"
+"percentages_shorten_items" = "local 1, comparison 1, constant 1"
+"squeezes" = "comparison 1, constant 1, field 1"
+"stretches_a_ratio" = "comparison 1, constant 1, field 1"
 
 ["layout/api/src/shaper.rs"]
 class = "advance"
@@ -226,11 +233,12 @@ reason = "Each operand of a share is formed as the pinned browser forms it (LLP 
 
 ["layout/grid/src/tracks.rs"]
 class = "distribution"
-reason = "An fr factor becomes a fixed-point weight at admission. The definite search sums factors in track order at binary32 precision. Both expansions carry the residue of a share that reaches its base, and preserve the incoming residue below the base (LLP 1186 §1.2)."
+reason = "An fr factor becomes a fixed-point weight at admission. The definite search sums factors in track order at binary32 precision. Both expansions carry the residue of a share that reaches its base, and preserve the incoming residue below the base (LLP 1186 §1.2). An exact tie of a base and a share is decided by the binary32 products."
 "FrRemainder" = "stored 1"
 "add_fr_weight" = "named 2, arithmetic 1, cast 3"
 "breadth" = "named 2, local 2, arithmetic 2, comparison 1, cast 2, call 4, constant 5"
 "default" = "call 1"
+"exceeds_fr_share" = "named 4, arithmetic 2, comparison 1, cast 4"
 "expand" = "named 7, local 2, arithmetic 7, cast 7, constant 1, field 2"
 
 ["layout/grid/src/table.rs"]
@@ -288,10 +296,12 @@ reason = "An amount in layout units is added to an authored pixel length in layo
 "add_length" = "named 1, arithmetic 1, cast 1, call 4, field 4"
 "txn_set_text_style" = "call 1, field 1"
 
-["layout/block/src/button_scope.rs"]
+["layout/api/src/incremental/calculations.rs"]
 class = "style"
-reason = "An authored pixel inset of a button is tested against zero to choose its scope. It is not converted here."
-"check" = "local 1, comparison 1, constant 1"
+reason = "A stored calculation is found by the bits of its terms. Nothing is computed."
+"bits" = "call 2, field 2"
+"end" = "call 1"
+"intern" = "call 1"
 
 ["layout/block/src/inline.rs"]
 class = "style"
@@ -330,7 +340,7 @@ reason = "Independent children have a zero grow factor and zero margins, both re
 class = "distribution"
 reason = "The flex factors are tested against zero to decide which items a container sizes by; no share is computed from a float."
 "accumulate" = "comparison 2, constant 2, field 2"
-"simple_flex_intrinsic" = "comparison 2, constant 2, field 2"
+"simple_flex_intrinsic" = "comparison 3, constant 3, field 3"
 
 ["layout/flex/src/item.rs"]
 class = "distribution"
@@ -346,7 +356,18 @@ reason = "An item's flex factors are tested against zero and one before measurin
 ["layout/flex/src/simple_inline.rs"]
 class = "distribution"
 reason = "The inline flex fast path reads flex factors from computed style, widens them via factor (layout/flex/src/distribution.rs) in CSS order in binary64, and passes the running sum to PhaseShares."
-"solve_simple_flex_items" = "local 2, arithmetic 1, comparison 16, call 6, constant 15, field 25"
+"solve_simple_flex_items" = "local 1, arithmetic 1, comparison 10, call 2, constant 10, field 17"
+
+["layout/flex/src/simple_inline/line.rs"]
+class = "distribution"
+reason = "The lines of the inline flex fast path test grow and shrink factors against zero and one, and pass each item's factor and running sum to PhaseShares. Whether the share of an item measured up to its maximum is under a unit decides the path, never a size."
+"flex_line" = "comparison 3, call 1, constant 3, field 3"
+"grow_line" = "named 1, local 1, arithmetic 1, comparison 5, cast 1, call 5, constant 4, field 7"
+
+["layout/flex/src/simple_inline/images.rs"]
+class = "host"
+reason = "Whether the host's measurement of an image states a ratio. The ratio is not read here."
+"open_sizes_are_simple" = "call 1, field 1"
 
 ["layout/flex/src/simple_inline/support.rs"]
 class = "distribution"
@@ -356,11 +377,11 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "SimpleLine" = "stored 1"
 "child_is_simple" = "comparison 5, constant 5, field 5"
 "default" = "call 1"
-"fill_container_minimums" = "comparison 1, call 1, constant 1, field 1"
 "grows" = "comparison 1, constant 1, field 1"
 "leaf_layout_space" = "comparison 1, constant 1, field 1"
 "nested_child_unsolvable" = "comparison 1, constant 1, field 1"
 "resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"
+"reveal_held_bases" = "comparison 4, constant 4, field 4"
 "validate_flex_children" = "comparison 2, constant 2, field 2"
 
 ["layout/flex/src/simple_inline/grower.rs"]
@@ -372,18 +393,23 @@ reason = "The flex factors are tested against zero and one to find the one growi
 
 ["layout/flex/src/simple_inline/patch.rs"]
 class = "distribution"
-reason = "An edited column of given height keeps its earlier layout only if no item grows and none shrinks, so the flex factors are tested against zero; no share is computed from a float."
-"lines_overflow" = "comparison 2, constant 2, field 2"
+reason = "An edited column of given height keeps its earlier layout only if no item grows and none shrinks, and an edited row only if no item wider than its line can shrink, so the flex factors are tested against zero; no share is computed from a float."
+"read_boxes" = "comparison 2, constant 2, field 2"
+"wrapped_row" = "comparison 1, constant 1, field 1"
 
 ["layout/flex/src/simple_inline/record.rs"]
 class = "distribution"
-reason = "An item's grow factor is tested against zero to decide what the parent read of it."
-"record_flex_child_obs" = "comparison 1, constant 1, field 1"
+reason = "An item's grow factor is tested against zero, one and the sum of its line's, and its shrink factor against zero, to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
+"record_flex_child_obs" = "named 1, local 2, arithmetic 2, comparison 7, cast 1, call 4, constant 7, field 5"
+
+["layout/grid/src/simple_inline/patch.rs"]
+class = "distribution"
+reason = "An edited grid of automatic height keeps its other rows only if no row's flex factor is under 1, so the factors are compared with 1; no share is computed from a float."
+"try_patch_prev_grid" = "local 1, comparison 1, constant 1"
 
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"
 reason = "Exact intrinsic inline sizing tests a flex child's grow and shrink factors against zero to check whether it participates as an inflexible item."
-"exact_intrinsic_inline" = "comparison 2, constant 2, field 2"
 
 ["layout/flex/src/layout/cold.rs"]
 class = "distribution"

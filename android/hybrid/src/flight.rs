@@ -56,10 +56,40 @@ impl FlightState {
     }
 }
 
+/// The title, and the one text an Android app reads from a share: the words, then the link.
+/// The Activity refuses a request that leaves no text, as it does a picture or a file.
+#[cfg(exact_android_share)]
+fn share_text(request: exact_core_engine::ShareRequest<u32>) -> Option<[String; 2]> {
+    let mut text = request.text;
+    if let Some(url) = request.url {
+        if crate::window::url_scheme(&url)?.eq_ignore_ascii_case("file") {
+            return None;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&url);
+    }
+    request.pictures.is_empty().then_some([request.title, text])
+}
+
 impl Session {
-    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
     fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
         use exact_core_engine::HostCommand::*;
+        if !cfg!(any(
+            exact_android_open_url,
+            exact_list_reveals,
+            exact_field_commands,
+            all(exact_native, exact_android_frames),
+            exact_media_seek,
+            exact_motion_transaction,
+            exact_video_picture,
+            exact_app_scheme,
+            not(exact_core_product)
+        )) {
+            return;
+        }
+        // The engine applies a task's setScheme only when the host takes it here.
         let commands = match shown {
             Some(ack) => self.engine.take_acknowledged_host_commands(ack),
             None => self.engine.take_host_commands(),
@@ -67,11 +97,32 @@ impl Session {
         for command in commands {
             match command {
                 #[cfg(exact_android_open_url)]
-                OpenUrl(url) => self.engine.android_launches().push(url),
+                OpenUrl(url) => {
+                    // NUL marks a share. The Activity refuses an empty URL in its place.
+                    let marked = cfg!(exact_android_share) && url.starts_with('\0');
+                    let url = if marked { String::new() } else { url };
+                    self.engine.android_launches().push(url);
+                }
+                // NUL starts no URL, so it marks a share and ends the title.
+                #[cfg(exact_android_share)]
+                Share(request) => {
+                    let [title, text] = request.and_then(|r| share_text(*r)).unwrap_or_default();
+                    let title = title.replace('\0', "");
+                    let share = format!("\0{title}\0{text}");
+                    self.engine.android_launches().push(share);
+                }
+                #[cfg(all(exact_native, exact_android_frames))]
+                Frame(..) => self.host_commands.push(command),
+                #[cfg(exact_media_seek)]
+                SeekMedia(..) => self.host_commands.push(command),
+                #[cfg(exact_video_picture)]
+                FloatVideo(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
                 Focus(_) | Blur | BlurField(_) => self.host_commands.push(command),
+                // The engine has stored it.
+                SetScheme(_) => {}
                 _ => {}
             }
         }
@@ -104,7 +155,14 @@ impl Session {
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek,
+            exact_motion_transaction,
+            exact_video_picture
+        ))]
         if !self.host_commands.is_empty() {
             return true;
         }
@@ -129,12 +187,18 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_video))]
         self.live_videos.clear();
+        #[cfg(all(exact_native, exact_audio))]
+        self.sent_audio.clear();
         #[cfg(exact_vectors)]
         self.live_vectors.clear();
         #[cfg(all(exact_native, exact_transforms))]
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_gradients))]
         self.gradient_schemes.clear();
+        #[cfg(all(exact_native, exact_inline_atoms))]
+        self.atom_schemes.clear();
+        #[cfg(all(exact_native, exact_field_decorations))]
+        self.decoration_schemes.clear();
         #[cfg(all(exact_native, exact_backdrop_blur))]
         self.sent_backdrops.clear();
         #[cfg(all(exact_native, exact_dialogs))]
@@ -174,7 +238,6 @@ impl Session {
             if self.engine.acknowledge(ack) != Verdict::Accepted {
                 return false;
             }
-            #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
             self.queue_commands(Some(ack));
         }
         self.flight = FlightState::Idle;
@@ -185,6 +248,10 @@ impl Session {
                 let _ = self.apply_dialog_commands(&dialog_commands);
             }
             self.flush_deferred_invokers(self.dialogs.last_now_ms);
+        }
+        #[cfg(all(exact_native, exact_geometry_observers))]
+        if !theme_only {
+            self.report_sizes();
         }
         true
     }
@@ -203,7 +270,16 @@ impl Session {
             if self.engine.refuse(ack) != Verdict::Accepted {
                 return false;
             }
-            #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+            #[cfg(all(
+                exact_native,
+                exact_dialogs,
+                any(
+                    exact_field_commands,
+                    exact_android_frames,
+                    exact_media_seek,
+                    exact_video_picture
+                )
+            ))]
             self.host_commands.clear();
             self.need_whole_delta = !skip_reset;
         } else {
@@ -232,7 +308,16 @@ impl Session {
         }
         // Deliver the accepted scene's commands with its dialog stack before
         // another revision can replace their targets.
-        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek,
+                exact_video_picture
+            )
+        ))]
         if !self.host_commands.is_empty() {
             let h = self.snapshot.header;
             self.encode_tail_only(h.revision, h.generation);
@@ -272,12 +357,18 @@ impl Session {
                         && !self.need_whole_delta
                         && !self.sent_nodes.is_empty()
                         && self.rev_has_pure_position_move(&rev);
+                    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+                    let leaving = crate::exit_motion::leaving(&self.snapshot, &rev);
                     if let Err(err) = self.snapshot.apply(&rev) {
                         self.error = err;
                         let _ = self.engine.refuse(ack);
                         self.invalidate_encoder_caches();
                         self.need_whole_delta = true;
                         continue;
+                    }
+                    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+                    {
+                        self.leaving = leaving;
                     }
                     #[cfg(any(exact_back_fence, not(target_os = "android")))]
                     if !self.snapshot.entries().is_empty() {
@@ -313,7 +404,6 @@ impl Session {
                     break;
                 }
                 Ok(None) => {
-                    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
                     self.queue_commands(None);
                     break;
                 }
@@ -324,6 +414,8 @@ impl Session {
                 }
             }
         }
+        #[cfg(any(exact_app_scheme, not(exact_core_product)))]
+        self.follow_app_scheme();
         let Some((rev, ack, renamed, rev_has_pos_only_move)) = chosen else {
             let hdr = self.snapshot.header;
             if self.roots.is_empty() {
@@ -332,10 +424,14 @@ impl Session {
             #[cfg(all(exact_native, exact_dialogs))]
             self.flush_deferred_invokers(self.dialogs.last_now_ms);
             let whole = self.pending_theme_refresh || self.need_whole_delta;
+            #[cfg(all(exact_native, exact_audio, exact_audio_level))]
+            let renamed = self.sound_renamed();
+            #[cfg(not(all(exact_native, exact_audio, exact_audio_level)))]
+            let renamed = false;
             if whole {
                 self.pending_theme_refresh = false;
                 self.encode_whole_from_snapshot(hdr.revision, hdr.generation);
-            } else if self.has_pending_revision() {
+            } else if renamed || self.has_pending_revision() {
                 self.encode_tail_only(hdr.revision, hdr.generation);
             } else {
                 return None;
@@ -343,9 +439,23 @@ impl Session {
             self.loan(whole, true);
             return Some(&self.delta_buf);
         };
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek,
+            exact_motion_transaction,
+            exact_video_picture
+        ))]
         self.engine
             .take_scene_commands(ack, &mut self.host_commands);
+        // Take it before a dialog can hold the other commands: it belongs to this scene alone.
+        #[cfg(exact_motion_transaction)]
+        self.host_commands.retain(|command| {
+            let other = *command != exact_core_engine::HostCommand::StillTransitions;
+            self.still |= !other;
+            other
+        });
         let renewed = self.engine_mut().take_renewed_views();
         #[cfg(all(exact_native, exact_dialogs))]
         {
@@ -360,12 +470,36 @@ impl Session {
         let force_whole = self.pending_theme_refresh || self.need_whole_delta;
         self.pending_theme_refresh = false;
         let whole = rev.header.whole != 0 || force_whole;
-        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek,
+                exact_video_picture
+            )
+        ))]
         let held = (self.engine.has_in_flight_dialog_commands()
             || !self.dialogs.deferred_invokers.is_empty())
         .then(|| std::mem::take(&mut self.host_commands));
         self.encode_delta_with_ids(&rev, &renewed, &renamed, force_whole, rev_has_pos_only_move);
-        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(exact_route_sheets, not(exact_core_product))
+        ))]
+        self.release_route_sheets();
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek,
+                exact_video_picture
+            )
+        ))]
         if let Some(commands) = held {
             self.host_commands = commands;
         }

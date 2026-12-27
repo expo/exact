@@ -34,6 +34,8 @@ pub struct Frame {
     pub width: f32,
     /// Border-box height in points.
     pub height: f32,
+    /// Bottom padding in points, with percentages and `env()` resolved.
+    pub padding_bottom: f32,
 }
 
 fn px(v: f32) -> LayoutUnit {
@@ -151,14 +153,22 @@ fn lower_dim(
             percent: Default::default(),
         })),
         Dimension::Viewport(unit, n) => LengthValue::Px(n * unit.basis(env) / 100.0),
-        other => {
-            let v = other.at_basis(env, 0.0);
-            if v.is_finite() {
-                LengthValue::Px(v)
-            } else {
-                auto_default
+        Dimension::Env(..)
+        | Dimension::Region(..)
+        | Dimension::Segment(..)
+        // The preview's text has no measured line, so an `lh` is a terminal's row.
+        | Dimension::Compare(_) => match d.clone().in_rows().resolve(env) {
+            // A percentage inside a comparison finds no basis here.
+            resolved @ Dimension::Compare(_) => {
+                let v = resolved.at_basis(env, 0.0);
+                if v.is_finite() {
+                    LengthValue::Px(v)
+                } else {
+                    auto_default
+                }
             }
-        }
+            resolved => lower_dim(&resolved, env, calc, auto_default),
+        },
     }
 }
 
@@ -253,7 +263,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         .preferred()
         .filter(|r| r.is_finite() && *r > 0.0)
         .map(|r| el::AspectRatio::new(r, 1.0));
-    BoxStyle {
+    let mut out = BoxStyle {
         display,
         position,
         contains_fixed: exact_core_plan::FIXED_EFFECTS.iter().any(|&id| {
@@ -289,18 +299,12 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
             BoxSizing::ContentBox => el::BoxSizing::ContentBox,
             BoxSizing::BorderBox => el::BoxSizing::BorderBox,
         },
-        padding: [
-            lower_dim(&s.padding_top, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_right, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_bottom, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.padding_left, env, calc, LengthValue::Px(0.0)),
-        ],
-        margin: [
-            lower_dim(&s.margin_top, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_right, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_bottom, env, calc, LengthValue::Px(0.0)),
-            lower_dim(&s.margin_left, env, calc, LengthValue::Px(0.0)),
-        ],
+        padding: s
+            .padding_rows(direction)
+            .map(|d| lower_dim(d, env, calc, LengthValue::Px(0.0))),
+        margin: s
+            .margin_rows(direction)
+            .map(|d| lower_dim(d, env, calc, LengthValue::Px(0.0))),
         border: el::LayoutSides {
             top: border_side(s.border_width_top, s.border_style_top),
             right: border_side(s.border_width_right, s.border_style_right),
@@ -365,7 +369,13 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
         },
         leaf_sizing,
         ..Default::default()
+    };
+    if node.node_type == NodeType::Text
+        && s.writing_mode == exact_kernel_style::WritingMode::VerticalRl
+    {
+        out.set_vertical_text();
     }
+    out
 }
 
 fn collect_text_runs(tree: &StyleTree, id: u32, out: &mut String) {
@@ -547,6 +557,7 @@ fn walk_fragments(
                 y: origin_y,
                 width: from_unit(f.size.width),
                 height: from_unit(f.size.height),
+                padding_bottom: from_unit(f.padding.bottom),
             },
         );
     }
@@ -582,6 +593,18 @@ pub fn compute_layout_with_text(
     fixed_text: Option<(f32, f32)>,
     frames: &mut HashMap<u32, Frame>,
 ) -> Result<(), String> {
+    lay_out(tree, root, (width, height), fixed_text, None, frames)
+}
+
+/// [`compute_layout_with_text`]. `extra` adds a child of the given height to one view.
+pub(super) fn lay_out(
+    tree: &StyleTree,
+    root: u32,
+    (width, height): (f32, f32),
+    fixed_text: Option<(f32, f32)>,
+    extra: Option<(u32, f32)>,
+    frames: &mut HashMap<u32, Frame>,
+) -> Result<(), String> {
     let Some(root_node) = tree.node(root) else {
         return Err(format!("unknown layout root {root}"));
     };
@@ -605,6 +628,7 @@ pub fn compute_layout_with_text(
         parent: Option<NodeKey>,
         env: &Env,
         fixed_text: Option<(f32, f32)>,
+        extra: Option<(u32, f32)>,
         simple: &mut SimpleTree,
         key_to_view: &mut HashMap<NodeKey, u32>,
     ) -> Option<NodeKey> {
@@ -633,7 +657,25 @@ pub fn compute_layout_with_text(
             let _ = simple.set_measured_leaf(key, epoch, Some(leaf));
         } else {
             for child in node.children() {
-                build(tree, child, Some(key), env, fixed_text, simple, key_to_view);
+                build(
+                    tree,
+                    child,
+                    Some(key),
+                    env,
+                    fixed_text,
+                    extra,
+                    simple,
+                    key_to_view,
+                );
+            }
+            if let Some((_, height)) = extra.filter(|&(at, _)| at == view) {
+                let style = BoxStyle {
+                    display: el::Display::Block,
+                    size: [LengthValue::Auto, LengthValue::Px(height)],
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                };
+                simple.insert(Some(key), style);
             }
         }
         Some(key)
@@ -645,6 +687,7 @@ pub fn compute_layout_with_text(
         None,
         &env,
         fixed_text,
+        extra,
         &mut simple,
         &mut key_to_view,
     ) else {

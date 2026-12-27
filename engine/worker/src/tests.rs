@@ -103,11 +103,13 @@ impl Engine for Probe {
     }
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
         let revision = self.revisions.try_recv().ok();
-        if revision.as_ref().is_some_and(|r| r.utf8 == b"hold take") {
+        let holds = |name: &[u8]| revision.as_ref().is_some_and(|r| r.utf8 == name);
+        let empty = holds(b"hold empty take");
+        if empty || holds(b"hold take") {
             self.entered.send(()).unwrap();
             self.release.recv_timeout(Duration::from_secs(2)).unwrap();
         }
-        Ok(revision)
+        Ok(revision.filter(|_| !empty))
     }
     fn take_work(&mut self) -> Vec<Work<u64>> {
         vec![]
@@ -162,9 +164,10 @@ fn harness(capacity: usize, slow: bool, seed: Seed) -> Harness {
         Some(|probe: &mut Probe, event| match event {
             WindowEvent::Page {
                 focused,
+                hidden,
                 kept,
                 restores,
-            } => probe.record(format!("page {focused} {kept} {restores}")),
+            } => probe.record(format!("page {focused} {hidden} {kept} {restores}")),
             #[cfg(exact_host_appkit)]
             WindowEvent::TextScale(scale) => probe.record(format!("scale {scale}")),
             WindowEvent::Inspector(visit, id, attached) => probe.record(format!(
@@ -247,9 +250,28 @@ fn geometry_admission_is_fenced_from_the_start_of_a_take_until_drain() {
     barrier(&h.worker);
     assert_eq!(sample(), Ok(ordinary + 1));
     barrier(&h.worker);
+    // A refused sample also gets its wake when that take finds no revision.
+    h.sibling
+        .send(Revision {
+            utf8: b"hold empty take".to_vec(),
+            ..Revision::default()
+        })
+        .unwrap();
+    h.worker.mailbox().request_revision();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(sample(), Err(Verdict::Dropped));
+    h.release.send(()).unwrap();
+    h.wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(h.worker.drain().revision.unwrap().is_none());
+    assert_eq!(sample(), Ok(ordinary + 2));
+    barrier(&h.worker);
     assert_eq!(
         h.log.try_iter().collect::<Vec<_>>(),
-        ["Press { node: 1 }", "Press { node: 2 }"]
+        [
+            "Press { node: 1 }",
+            "Press { node: 2 }",
+            "Press { node: 2 }"
+        ]
     );
 }
 
@@ -474,7 +496,7 @@ fn bounded(seed: Seed) -> bool {
     let second = h.worker.post(Event::Press { node: 2 }).unwrap();
     let start = Instant::now();
     let full = h.worker.post(Event::Press { node: 3 });
-    let page = h.worker.set_window_page(false, true, 1);
+    let page = h.worker.set_window_page(false, true, true, 1);
     let dialogs = h.worker.set_presented_dialogs(vec![1]);
     let insets = h
         .worker
@@ -506,137 +528,6 @@ fn seeded_the_queue_grows_without_a_bound() {
     assert!(!bounded(Seed::Unbounded));
 }
 
-fn schedules() -> Vec<Vec<u64>> {
-    let mut rng = 17u64;
-    (0..1000)
-        .map(|_| {
-            (0..16)
-                .map(|_| {
-                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
-                    (rng >> 32) % 5
-                })
-                .collect()
-        })
-        .collect()
-}
-#[test]
-fn generated_schedules_are_distinct_and_cover_all_adjacent_calls() {
-    use std::collections::BTreeSet;
-    let schedules = schedules();
-    let distinct: BTreeSet<_> = schedules.iter().collect();
-    println!("distinct schedules: {}", distinct.len());
-    assert_eq!(distinct.len(), 1000);
-    let pairs: BTreeSet<_> = schedules
-        .iter()
-        .flat_map(|s| s.windows(2).map(|p| (p[0], p[1])))
-        .collect();
-    assert!(
-        pairs.contains(&(0, 2)),
-        "a post immediately followed by acknowledgement"
-    );
-    assert_eq!(pairs.len(), 25);
-}
-fn ordered(seed: Seed) -> bool {
-    let h = harness(128, true, seed);
-    h.worker.post(Event::Back).unwrap();
-    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
-    for (round, schedule) in schedules().into_iter().enumerate() {
-        let mut expected = if round == 0 {
-            vec!["Back".into()]
-        } else {
-            vec![]
-        };
-        for (i, call) in schedule.into_iter().enumerate() {
-            let i = i as u32;
-            match call {
-                0 => {
-                    h.worker.post(Event::Press { node: i }).unwrap();
-                    expected.push(format!("Press {{ node: {i} }}"));
-                }
-                1 => {
-                    h.worker.deliver(i as u64, reply()).unwrap();
-                    expected.push(format!("deliver {i}"));
-                }
-                2 => {
-                    h.worker.acknowledge(ack(i as u64)).unwrap();
-                    expected.push(format!("ack {i}"));
-                }
-                3 => {
-                    let key = i % 2 == 0;
-                    h.worker.set_window_page(key, !key, i as u16).unwrap();
-                    expected.push(format!("page {key} {} {i}", !key));
-                    h.worker.set_presented_dialogs(vec![i, i + 1]).unwrap();
-                    expected.push(format!("dialogs [{i}, {}]", i + 1));
-                }
-                _ => {
-                    h.worker.resize(viewport(i)).unwrap();
-                    expected.push(format!("resize {i}"));
-                    let top = i + 1;
-                    h.worker
-                        .resize_with_insets(
-                            viewport(i),
-                            SafeAreaInsets {
-                                top: top as f32,
-                                ..Default::default()
-                            },
-                        )
-                        .unwrap();
-                    expected.push(format!("insets {i} {top}"));
-                }
-            }
-        }
-        if round == 0 {
-            h.release.send(()).unwrap();
-        }
-        barrier(&h.worker);
-        let got: Vec<_> = h.log.try_iter().collect();
-        h.worker.drain();
-        if got != expected {
-            return false;
-        }
-    }
-    true
-}
-#[test]
-fn a_thousand_seeded_interleavings_keep_posting_order() {
-    assert!(ordered(Seed::None));
-}
-#[test]
-fn seeded_an_acknowledgement_overtakes_input() {
-    assert!(!ordered(Seed::Reorder));
-}
-#[test]
-fn two_posting_threads_keep_each_threads_order() {
-    let h = harness(4096, false, Seed::None);
-    std::thread::scope(|scope| {
-        for lane in 0..2 {
-            let w = &h.worker;
-            scope.spawn(move || {
-                for i in 0..1000 {
-                    w.post(Event::Press {
-                        node: lane * 1000 + i,
-                    })
-                    .unwrap();
-                }
-            });
-        }
-    });
-    barrier(&h.worker);
-    let all: Vec<u32> = h
-        .log
-        .try_iter()
-        .map(|s| s.split_whitespace().nth(3).unwrap().parse().unwrap())
-        .collect();
-    for lane in 0..2 {
-        assert_eq!(
-            all.iter()
-                .copied()
-                .filter(|i| i / 1000 == lane)
-                .collect::<Vec<_>>(),
-            (lane * 1000..lane * 1000 + 1000).collect::<Vec<_>>()
-        );
-    }
-}
 fn coalesced(seed: Seed) -> bool {
     let h = harness(128, false, seed);
     assert!(h.wakes.try_recv().is_err());
@@ -798,6 +689,7 @@ fn drop_reports_queued_input_through_the_retained_mailbox() {
     }
     assert_eq!(h.log.try_iter().collect::<Vec<_>>(), ["Back"]);
 }
+mod order;
 mod shutdown;
 mod slice;
 
@@ -1113,6 +1005,26 @@ fn scroll_coalesce_refused_time_keeps_the_last_accepted_sample() {
     assert_eq!(
         log.try_iter().collect::<Vec<_>>(),
         [format!("11 {:?}", motion(1, 2, 20.))]
+    );
+}
+
+/// A change of layout can follow a step of the reader before the worker reads either.
+#[test]
+fn scroll_coalesce_keeps_the_cause_of_a_step() {
+    let (worker, release, log) = held_clock_worker(2, [10., 11.].into_iter());
+    let caused = |mut event: Event| {
+        if let Event::Observed { record, .. } = &mut event {
+            record.interaction = 1;
+        }
+        event
+    };
+    let step = worker.post_scroll_or_wake(caused(motion(1, 1, 10.)));
+    assert_eq!(worker.post_scroll_or_wake(motion(1, 2, 20.)), step);
+    release.send(()).unwrap();
+    barrier(&worker);
+    assert_eq!(
+        log.try_iter().collect::<Vec<_>>(),
+        [format!("11 {:?}", caused(motion(1, 2, 20.)))]
     );
 }
 

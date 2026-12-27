@@ -1,6 +1,107 @@
 use super::SwiftHooks;
 
 #[test]
+fn timelines_without_keyframes_still_select_native_admission() {
+    let source = r#"component App:
+  view:
+    scroll height=100 scroll-timeline="--swipe x":
+      text "Food" animation-timeline="--swipe" animation-range="0px 16px"
+"#;
+    let plain = r#"component App:
+  view:
+    scroll height=100:
+      text "Food"
+"#;
+    for (app, native) in [(source, true), (plain, false)] {
+        let plan = contract::compile(app).unwrap();
+        crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
+        assert!(!exact_core_link::plan_uses_animations(&plan));
+        assert_eq!(crate::selection::native_hints(&plan), native);
+    }
+}
+
+#[test]
+fn a_drag_timeline_needs_a_drag_and_a_range_in_points() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x":
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let refused = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        crate::admit::admit_ios_plan(&plan, &crate::root(), false)
+            .err()
+            .map(|refusals| format!("{refusals:?}"))
+            .unwrap_or_default()
+    };
+    let without = |text: &str, with: &str| {
+        assert!(source.contains(text));
+        refused(&source.replace(text, with))
+    };
+    assert_eq!(refused(source), "");
+    assert_eq!(without("0px 64px", "0px -64px"), "");
+    assert_eq!(
+        without(
+            r#"gesture="swipe(right)" -exact-drag-timeline="--grade x""#,
+            r#"-exact-drag-timeline="none""#
+        ),
+        ""
+    );
+    for (text, with) in [
+        (r#" gesture="swipe(right)""#, ""),
+        ("box gesture", r#"box scroll-timeline="--page" gesture"#),
+        ("box gesture", r#"box transformDragFor="photo" gesture"#),
+        ("swipe(right)", "tap(taps=2)"),
+        ("swipe(right)", "long-press(duration=0.4)"),
+        (
+            "swipe(right)",
+            "height-drag(min=100, max=300, detents=100 300)",
+        ),
+        ("--grade x", "--grade"),
+        (
+            r#"gesture="swipe(right)""#,
+            r#"data-card=(1 + 1) gesture="tap(taps=2)""#,
+        ),
+    ] {
+        let error = without(text, with);
+        assert!(error.contains("would stand still"), "{with}: {error}");
+    }
+    for range in [
+        "",
+        r#" animation-range="0px""#,
+        r#" animation-range="0% 50%""#,
+    ] {
+        let error = without(r#" animation-range="0px 64px""#, range);
+        assert!(error.contains("two lengths"), "{range}: {error}");
+    }
+    for (gesture, axis) in [
+        ("detents(translate, 0, 200)", "y"),
+        ("photo-transform()", "x"),
+        ("tap(taps=2); swipe(right)", "x"),
+    ] {
+        let moved = source.replace("swipe(right)", gesture);
+        let moved = moved.replace("--grade x", &format!("--grade {axis}"));
+        assert_eq!(refused(&moved), "", "{gesture}");
+    }
+    let own = without(
+        " -exact-drag",
+        r#" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px" -exact-drag"#,
+    );
+    assert!(own.contains("on its own drag"), "{own}");
+    // A scroller elsewhere takes the same name.
+    let shared = source.replace(
+        "  view:\n",
+        "  view:\n   column:\n    scroll height=100 scroll-timeline=\"--grade y\":\n      text \"Row\"\n",
+    );
+    let shared_error = refused(&shared);
+    assert!(shared_error.contains("the same name"), "{shared_error}");
+    assert!(refused(&shared.replace("0px 64px", "0% 50%")).contains("two lengths"));
+}
+
+#[test]
 fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
     let source = r#"component App:
   state moving = false
@@ -68,6 +169,7 @@ fn scroll_edge_hooks_are_emitted_only_when_selected() {
     }
     .emit(&mut wired);
     assert!(wired.contains("func restoreBarEdge"));
+    assert!(wired.contains("func scrollGroundHook"));
     assert!(wired.contains(crate::build::SCROLL_EDGE_HOOKS));
 }
 
@@ -206,6 +308,31 @@ fn refresh_hooks_are_opt_in_and_ios_admission_accepts_refresh_on_scroll_and_list
 }
 
 #[test]
+fn page_pairing_links_only_with_snap_areas_and_recycling() {
+    let plan =
+        contract::compile(include_str!("../../tests/list/row_recycle/pager.contract")).unwrap();
+    for (snap, row_recycle, appearance) in [
+        (true, true, true),
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let mut hooks = SwiftHooks {
+            snap,
+            row_recycle,
+            appearance,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("PageReuse.swift")),
+            snap && row_recycle && appearance
+        );
+    }
+}
+
+#[test]
 fn only_grouped_cards_link_the_row_separator_painter() {
     for (list, expected) in [("none", false), ("inset-grouped", true)] {
         let source = format!("component App:\n  view:\n    list listStyle=\"{list}\":\n      section:\n        row:\n          text \"Trail\"\n");
@@ -301,7 +428,9 @@ func suppressLayerActions(_ layer: CALayer) {}
         }
         let out = swiftc
             .arg(root.join("apple/scene/SceneReads.swift"))
-            .arg(root.join("apple/swift/SidebarList.swift"))
+            .arg(root.join("apple/panes/SidebarList.swift"))
+            .arg(root.join("apple/image-pipeline/SymbolVariantStub.swift"))
+            .arg(root.join("apple/list-placement/GroupedTitle.swift"))
             .args(["Snapshot", "GroupedLines"].map(|n| root.join(format!("apple/swift/{n}.swift"))))
             .args(["Scene.swift", "Links.swift"].map(|n| dir.path().join(n)))
             .output()
@@ -360,25 +489,41 @@ fn scroll_position_reads_require_scroll_and_native_hints() {
 fn only_generated_grouped_deletes_claim_the_next_swipe() {
     let generated = include_str!("../../tests/gestures/delete-rows/app.contract");
     let authored = r#"component App:
+  state archived = false
+  action archive():
+    archived = true
   view:
     list listStyle="inset-grouped":
       section:
         scroll height=68 swipeContent="content" swipeTrailing="exact-swipe-delete" overflow-x="scroll" scroll-snap-type="x mandatory":
           row id="content":
             text "Breakfast"
-          button "Archive" id="exact-swipe-delete"
+          button "Archive" id="exact-swipe-delete" press=archive
 "#;
-    for (source, expected) in [(generated, true), (authored, false)] {
+    let groups = authored.replace(
+        "swipeTrailing=\"exact-swipe-delete\"",
+        "swipeTrailing=SwipeActions(ids=[\"exact-swipe-delete\"])",
+    );
+    let card = "component App:\n  state read = false\n  action remove:\n    read = true\n  view:\n    scroll height=400:\n      column delete=remove:\n        text \"A short story\"\n";
+    let pin = 256 | 512 | (1 << 11);
+    for (source, flags) in [
+        (generated, vec![16, pin, pin, pin]),
+        (authored, vec![0]),
+        (&groups, vec![256]),
+        // A card is no grouped row. Its Delete is a group that a full swipe presses.
+        (card, vec![256 | 1024]),
+    ] {
         let plan = contract::compile(source).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
         crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
         let policies = exact_core_plan::presentation::resolve(&plan);
         let rows: Vec<_> = policies
             .iter()
-            .filter(|(_, p)| p.grouped_edges & 1 != 0)
+            .map(|(_, p)| p)
+            .filter(|p| p.grouped_edges & (1 | 256) != 0)
+            .map(|p| p.grouped_edges & !15)
             .collect();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].1.grouped_edges & 16 != 0, expected);
+        assert_eq!(rows, flags);
         let mut hooks = SwiftHooks {
             appearance: true,
             snap: crate::selection::snap(&plan),
@@ -386,13 +531,19 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
         };
         let mut sources = vec![];
         hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(crate::selection::accessibility(&plan), hooks.swipe_actions);
+        let linked = |file: &str| sources.iter().any(|p| p.ends_with(file));
+        assert_eq!(linked("DeleteDismissal.swift"), flags.contains(&16));
         assert_eq!(
-            sources.iter().any(|p| p.ends_with("DeleteDismissal.swift")),
-            expected
+            linked("SwipeActions.swift"),
+            flags.iter().any(|f| f & 256 != 0)
         );
         let mut links = String::new();
         hooks.emit_scroll_base(&mut links, "UIScrollView");
-        assert_eq!(links.contains("SceneScrollBase = DeleteScroll"), expected);
+        assert_eq!(
+            links.contains("SceneScrollBase = SwipeScroll"),
+            hooks.swipe_actions
+        );
     }
 }
 
@@ -540,5 +691,97 @@ component App:
         );
         let plan = contract::compile(&source).unwrap();
         assert_eq!(crate::selection::colour_scopes(&plan), expected, "{source}");
+    }
+}
+
+#[test]
+fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
+    let smooth = r#"block="end", behavior="smooth""#;
+    for (container, options, enabled) in [
+        ("list", smooth, true),
+        ("scroll", smooth, true),
+        (
+            "scroll",
+            r#"block="end", inline="center", behavior="smooth""#,
+            true,
+        ),
+        ("column", smooth, false),
+        ("scroll", r#"block="center", behavior="smooth""#, false),
+        ("list", r#"block="end", behavior="instant""#, false),
+        ("list", r#"behavior="smooth""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action reveal:
+    scrollIntoView("last", {options})
+  view:
+    {container} height=120:
+      button id="last" press=reveal:
+        text "Reveal"
+"#
+        ))
+        .unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            scroll: crate::selection::native(&plan, "Scroll"),
+            scroll_timelines: container == "scroll" && options == smooth,
+            row_recycle: crate::selection::reports(&plan),
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(
+            links.contains("typealias PlatformScroll = EndRevealScroll"),
+            enabled,
+            "{container} {options}"
+        );
+        assert_eq!(
+            links
+                .matches("extension SessionView: UIScrollViewDelegate")
+                .count(),
+            usize::from(container == "scroll"),
+            "{container} {options}"
+        );
+    }
+}
+
+#[test]
+fn only_a_smooth_reveal_of_a_row_links_the_motion_that_follows_it() {
+    for (reveal, follows) in [
+        (r#""feed", 2, behavior="smooth""#, true),
+        (r#""feed", 2, block="end", behavior="smooth""#, true),
+        (r#""feed", 2, behavior="smooth", offset=8"#, true),
+        (r#""feed", 2, behavior="smooth", offset=lead + 8"#, true),
+        (r#""feed", 2, behavior="instant""#, false),
+        (r#""feed", 2, offset=lead + 8"#, false),
+        (r#""feed", block="center", behavior="smooth""#, false),
+        (r#""feed", block="end", behavior="smooth""#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state lead = 0
+  state mode = ""
+  action reveal
+    mode = "smooth"
+    scrollIntoView({reveal})
+  view
+    list id="feed" aria-label="smooth" virtualized=true height=120 estimated-item-height=40
+      for row in range(3) key=row
+        button "Reveal" press=reveal
+"#
+        ))
+        .unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            scroll: crate::selection::native(&plan, "Scroll"),
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert_eq!(
+            links.contains("typealias PlatformScroll = RowRevealScroll"),
+            follows,
+            "{reveal}"
+        );
     }
 }

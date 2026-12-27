@@ -430,3 +430,99 @@ fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
         run(&mut Command::new(probe));
     }
 }
+
+#[test]
+#[ignore = "needs the macOS SDK"]
+fn a_location_request_ends_with_its_deadline_or_its_last_caller() {
+    let package = modules_root().join("packages/location");
+    mac_probe(
+        "location",
+        &exact_pkg_location::schema(),
+        &[
+            package.join("swift/Location.swift"),
+            package.join("tests/Requests.swift"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS SDK"]
+fn network_changes_tell_a_reconnect_from_no_change_and_end_with_their_reader() {
+    let package = modules_root().join("packages/device");
+    mac_probe(
+        "device",
+        &exact_pkg_device::schema(),
+        &[
+            package.join("swift/ExactDevice.swift"),
+            package.join("swift/DeviceProvider.swift"),
+            modules_root().join("../apple/native-views/Samples.swift"),
+            modules_root().join("../apple/native-views/LatestSamples.swift"),
+            package.join("tests/Changes.swift"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS SDK"]
+fn a_search_follows_the_services_and_leaves_nothing_behind() {
+    let package = modules_root().join("packages/local-network");
+    mac_probe(
+        "local-network",
+        &exact_pkg_local_network::schema(),
+        &[
+            package.join("swift/LocalNetwork.swift"),
+            package.join("tests/Search.swift"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS SDK"]
+fn a_passkey_ceremony_answers_in_webauthn_json() {
+    let package = modules_root().join("packages/passkeys");
+    mac_probe(
+        "passkeys",
+        &exact_pkg_passkeys::schema(),
+        &[
+            package.join("swift/Passkeys.swift"),
+            package.join("swift/PasskeyOptions.swift"),
+            package.join("tests/Ceremonies.swift"),
+        ],
+    );
+}
+
+/// Builds `sources` with the app-module runtime and the `core` interface, then runs them.
+fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[PathBuf]) {
+    let out = scratch().join(name);
+    std::fs::create_dir_all(&out).unwrap();
+    let runtime = runtime_for(&out, "macosx", MAC_TARGET);
+    let swift = || {
+        let mut command = Command::new("xcrun");
+        command
+            .args(["--sdk", "macosx", "swiftc", "-swift-version", "6"])
+            .args(["-parse-as-library", "-target", MAC_TARGET, "-I"])
+            .arg(&out);
+        command
+    };
+    let sdk = modules_root().join("apple-runtime");
+    let app = out.join("libExactAppModules.a");
+    run(swift()
+        .args(["-emit-library", "-static", "-emit-module"])
+        .args(["-module-name", "ExactAppModules", "-emit-module-path"])
+        .arg(out.join("ExactAppModules.swiftmodule"))
+        .arg(sdk.join("ExactAppModules.swift"))
+        .arg(sdk.join("ExactSDK.swift"))
+        .arg("-o")
+        .arg(&app));
+    let bindings = out.join("Bindings.swift");
+    let stub = generate_swift6(schema, "core", "ExactModules").unwrap();
+    std::fs::write(&bindings, stub.content).unwrap();
+    let probe = out.join("probe");
+    run(swift()
+        .arg(bindings)
+        .args(sources)
+        .args([app, runtime])
+        .arg("-o")
+        .arg(&probe));
+    run(&mut Command::new(probe));
+}

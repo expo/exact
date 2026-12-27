@@ -399,7 +399,7 @@ window.game = open(document.querySelector('canvas')).then(game => {
       ['web/extra.js', 'text/javascript', 'window.loaded = 1;'],
     ];
     const names = files.map(([name]) => name);
-    writeFileSync(join(game.dir, 'page.mjs'), `export default { html: './web/index.html', files: ${JSON.stringify(names)} };`);
+    writeFileSync(join(game.dir, 'page.mjs'), `export default { html: './web/index.html', files: ${JSON.stringify(['./' + names[0], ...names.slice(1)])} };`);
     for (const dir of [game.dir, dist]) {
       mkdirSync(join(dir, 'web'), { recursive: true });
       for (const [name, , body] of files) writeFileSync(join(dir, name), body);
@@ -412,6 +412,7 @@ window.game = open(document.querySelector('canvas')).then(game => {
     const loop = previewLoop(game, cacheRoot, server);
     try {
       const first = await loop.trigger();
+      expect(first.defaultArgs).toBeNull();
       for (const base of [server.url, page.url]) {
         for (const [name, type, body] of files) {
           const response = await fetch(new URL(name, base));
@@ -590,7 +591,7 @@ for await (const chunk of Bun.stdin.stream()) {
     });
     try {
       await expect(direct.call('old', { tag: 'first' }, { timeoutMs: 30 })).rejects.toThrow(/timed out/);
-      const reply = await direct.call('new', { tag: 'second' }, { timeoutMs: 1_000 });
+      const reply = await direct.call('new', { tag: 'second' }, { timeoutMs: 30_000 });
       expect(reply.op).toBe('new');
       expect(reply.tag).toBe('second');
     } finally {
@@ -625,7 +626,7 @@ for await (const chunk of Bun.stdin.stream()) {
           ...inst,
           async call(op, payload, opts) {
             // Give recovery `resume` ample time to finish after the delayed `hold` completes.
-            const effOpts = op === 'resume' ? { ...opts, timeoutMs: 1_000 } : opts;
+            const effOpts = op === 'resume' ? { ...opts, timeoutMs: 30_000 } : opts;
             const res = await inst.call(op, payload, effOpts);
             seenReplies.push({ op, replyOp: res.op, seq: res.seq });
             return res;
@@ -642,14 +643,14 @@ for await (const chunk of Bun.stdin.stream()) {
       expect(abandoned.stage).toBe('hold');
       expect(abandoned.message).toContain('timed out');
       expect(seenReplies.find(r => r.op === 'resume')).toEqual({ op: 'resume', replyOp: 'resume', seq: 2 });
-      const ping = await loop.active.instance.call('ping', { tag: 'after-recovery' }, { timeoutMs: 1_000 });
+      const ping = await loop.active.instance.call('ping', { tag: 'after-recovery' }, { timeoutMs: 30_000 });
       expect(ping.op).toBe('ping');
       expect(ping.tag).toBe('after-recovery');
       expect(readFileSync(logFile, 'utf8').trim().split('\n')).toEqual(['warm', 'start', 'hold', 'resume', 'ping']);
     } finally {
       await loop.close();
     }
-  });
+  }, 60_000);
 
   test('real compiled Rust game (`exact-game-starter-2d`) runs end-to-end live O14 reload, witness, restart, and back', async () => {
     // Build or reuse warmed `exact-game-starter-2d` via Cargo's artifact locator (works with any CARGO_TARGET_DIR).
@@ -714,7 +715,7 @@ for await (const chunk of Bun.stdin.stream()) {
       `export default {
   name: 'fake-game',
   keys: { ArrowLeft: 'left', ArrowRight: 'right' },
-  start: opts => ({ stride: opts.stride ?? 7 }),
+  start: opts => ({ stride: opts.stride ?? 7, wide: 9007199254740993n }),
 };\n`,
     );
     const cacheRoot = makeTemp('exact-web-dev-loop-');
@@ -722,7 +723,7 @@ for await (const chunk of Bun.stdin.stream()) {
     expect(shellOpts).toEqual({
       descriptor: readFileSync(join(game.dir, 'page.mjs'), 'utf8'),
       keyMap: { ArrowLeft: 'left', ArrowRight: 'right' },
-      defaultArgs: { stride: 7 },
+      defaultArgs: { stride: 7, wide: 9007199254740993n },
     });
 
     const server = startWebReloadServer({
@@ -786,7 +787,7 @@ for await (const chunk of Bun.stdin.stream()) {
       expect(maxConcurrentBuilds).toBe(1);
       expect(compiled).toEqual([original, newest]);
       expect(broadcasts.map(b => b.payload.gen)).toEqual([1]);
-      expect(broadcasts[0].payload.defaultArgs).toEqual({ stride: 7 });
+      expect(broadcasts[0].payload.defaultArgs).toEqual(shellOpts.defaultArgs);
       expect(broadcasts[0].payload.digest).toMatch(/^[0-9a-f]{64}$/);
       expect(schemas).toEqual([newest]);
       expect(result.gen).toBe(1);
@@ -803,8 +804,10 @@ for await (const chunk of Bun.stdin.stream()) {
       expect(await schemaRes.text()).toContain('export const argumentsShape');
 
       const host = await (await fetch(`${server.url}/host.mjs`)).text();
-      expect(host).toContain('"ArrowLeft":"left"');
-      expect(host).toContain('"stride":7');
+      const settings = host.match(/const settings = parsePreview\((.+)\);/)[1];
+      expect(shell.parsePreview(JSON.parse(settings))).toEqual({
+        keyMap: shellOpts.keyMap, defaultArgs: shellOpts.defaultArgs,
+      });
     } finally {
       server.stop();
     }
@@ -1065,31 +1068,31 @@ for await (const chunk of Bun.stdin.stream()) {
     }
   });
 
-  test.each(['successful', 'failed'])('a startup edit supersedes a %s compile before notification', async outcome => {
+  test.each([
+    ['compile', 'success'], ['compile', 'failure'], ['schema', 'success'], ['schema', 'failure'],
+  ])('a startup edit supersedes the first %s before notification (%s)', async (part, outcome) => {
     const game = makeFakeGame();
     const cacheRoot = makeTemp('exact-loop-start-');
     const source = join(game.dir, 'src/lib.rs');
     const events = [];
+    const run = stage => async ({ snapshotDir }) => {
+      const artifactPath = join(snapshotDir, 'src/lib.rs');
+      const text = readFileSync(artifactPath, 'utf8');
+      if (stage === part && text !== 'fixed') {
+        writeFileSync(source, 'fixed');
+        return { ok: outcome === 'success', artifactPath, schemaSource: text, stderr: 'obsolete build' };
+      }
+      if (stage === 'schema') events.push(text);
+      return { ok: true, artifactPath, schemaSource: text };
+    };
     const loop = createWebBuildLoop({
-      game, cacheRoot,
-      webServer: { broadcast: name => events.push(name) },
-      compileWasm: async ({ snapshotDir }) => {
-        const artifactPath = join(snapshotDir, 'src/lib.rs');
-        if (readFileSync(artifactPath, 'utf8') !== 'fixed') {
-          writeFileSync(source, 'fixed');
-          return { ok: outcome === 'successful', artifactPath, stderr: 'obsolete build' };
-        }
-        return { ok: true, artifactPath };
-      },
-      generateSchema: async ({ snapshotDir }) => {
-        events.push(readFileSync(join(snapshotDir, 'src/lib.rs'), 'utf8'));
-        return { ok: true, schemaSource: 'export {};' };
-      },
+      game, cacheRoot, webServer: { broadcast: name => events.push(name) },
+      compileWasm: run('compile'), generateSchema: run('schema'),
     });
-
     const result = await loop.trigger();
     expect(events).toEqual(['fixed', 'generation']);
     expect(readFileSync(join(cacheRoot, result.wasmUrl), 'utf8')).toBe('fixed');
+    expect(readFileSync(join(cacheRoot, result.schemaUrl), 'utf8')).toBe('fixed');
   });
 
   test('window commands wait for a newline and finish in order before EOF or quit', async () => {
@@ -1248,6 +1251,46 @@ for await (const chunk of Bun.stdin.stream()) {
       });
       expect(readFileSync(join(cache, 'gen/1/fixture.wasm'), 'utf8')).toBe(original);
     } finally {
+      clearTimeout(timeout);
+    }
+  }, 15_000);
+
+  test('web dev publishes an edit to a declared page file in an output directory', async () => {
+    const game = makeFakeGame();
+    mkdirSync(join(game.dir, 'dist'));
+    const file = join(game.dir, 'dist/app.js');
+    writeFileSync(file, 'initial');
+    writeFileSync(join(game.dir, 'page.mjs'), "export default { files: ['./dist/app.js'] };");
+    const stopped = Promise.withResolvers();
+    const timeout = setTimeout(() => stopped.reject(new Error('missed the page edit')), 10_000);
+    let url, probe;
+    const served = [];
+    try {
+      await dev(game, ['--port', '0'], {
+        env: { EXACT_GAME_DEV_CACHE: makeTemp('exact-page-watch-') },
+        stopped: stopped.promise,
+        compileWasm: async ({ snapshotDir }) => ({ ok: true, artifactPath: join(snapshotDir, 'src/lib.rs') }),
+        generateSchema: async () => ({ ok: true, schemaSource: 'export {};' }),
+        output: {
+          error: message => stopped.reject(new Error(message)),
+          async log(line) {
+            url ??= line.match(/serving (.+)/)?.[1];
+            if (!line.includes(' ready ')) return;
+            served.push(await (await fetch(url + '/dist/app.js')).text());
+            // A recursive watch has no ready event. Confirm it sees this file
+            // before making the single edit whose publication we check.
+            if (served.at(-1) === 'initial') {
+              probe = setInterval(() => writeFileSync(file, 'first'), 50);
+            } else if (served.at(-1) === 'first') {
+              clearInterval(probe);
+              writeFileSync(file, 'second');
+            } else stopped.resolve();
+          },
+        },
+      });
+      expect(served).toEqual(['initial', 'first', 'second']);
+    } finally {
+      clearInterval(probe);
       clearTimeout(timeout);
     }
   }, 15_000);

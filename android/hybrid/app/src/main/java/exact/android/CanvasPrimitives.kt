@@ -11,6 +11,7 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
@@ -18,33 +19,78 @@ import android.text.TextUtils
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+internal fun ExactCanvasView.isStackedVideo(node: SceneNode) =
+    VIDEO_ALPHA && node.kind == KIND_VIDEO && videoPaint?.stacked?.invoke(node, null, 0f, 0f) == true
+
+internal fun ExactCanvasView.poster(node: SceneNode, wPx: Float, hPx: Float): Bitmap? =
+    if (VIDEO_POSTER && node.kind == KIND_VIDEO && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f &&
+        filmShows?.invoke(node.id) != true
+    ) imageBitmap(node, wPx, hPx) else null
+
+/** Whether the canvas draws a video itself, so it clears no shape for the view behind it. */
+internal fun ExactCanvasView.drawsVideo(node: SceneNode, wPx: Float, hPx: Float) =
+    isStackedVideo(node) || (VIDEO_POSTER && poster(node, wPx, hPx) != null)
+
+internal fun ExactCanvasView.imageBitmap(node: SceneNode, wPx: Float, hPx: Float): Bitmap? {
+    val requestW = scene.keyboardMotion.imageWidth(node)?.times(density) ?: if (node.animatingLayout) node.width * density else wPx
+    val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
+    val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
+    val ready = scene.pictureFor(node, requestW, requestH) { w, h -> images.getOrFetch(node.imageUrl, w, h, fit) }
+    val sharp = if (SHARED_ELEMENTS) scene.shared.picture(node, ready) else ready
+    return if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp
+}
+
+/** Whether a line that is wider than the box is cut at its edges, without an ellipsis. */
+internal val SceneNode.cutsLine: Boolean get() = singleLine && !ellipsize
+
+/** A box that is fitted to its line can be narrower than the line by the rounding of the two widths. */
+internal const val LINE_ROUNDING_PX = 0.5f
+
+/** Glyphs can reach past the box of a container that is fitted to them, so its recording does not clip. */
+internal fun SceneNode.newRecording() = RenderNode("node-$id").also {
+    it.setClipToBounds(false)
+    renderNode = it
+}
+
+/** [clip] cuts to the clip box of [node]. */
 internal inline fun Canvas.drawLabel(
     node: SceneNode,
     density: Float,
     wPx: Float,
     hPx: Float,
+    clip: () -> Unit,
+    overflows: (Float) -> Boolean,
     drawGlyphs: () -> Boolean,
     drawText: (Float) -> Unit,
 ) {
+    val edges = node.fieldHints
+    val width = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
     var saved = -1
-    if (node.animatingLayout || (node.singleLine && !node.ellipsize)) {
+    val resizing = node.animatingLayout && (node.shownWidth != node.width || node.shownHeight != node.height)
+    if (node.clipEnabled) {
+        saved = save()
+        clip()
+    } else if (resizing || node.cutsLine && overflows(width)) {
+        // The ink of a line that fits can still reach past the box, as an italic letter's does.
         saved = save()
         clipRect(0f, 0f, wPx, hPx)
     }
     // Glyph positions already include the insets. The fallback wraps at the
     // committed content width even while the visible bounds animate.
     if (!drawGlyphs()) {
-        var width = node.width
-        val edges = node.fieldHints
         if (edges != null) {
             if (saved < 0) saved = save()
             translate(edges.left * density, edges.top * density)
-            width = node.width - edges.left - edges.right
         }
-        drawText(width.coerceAtLeast(0f) * density)
+        drawText(width)
     }
     if (saved >= 0) restoreToCount(saved)
 }
+
+internal val SceneNode.isRound: Boolean get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
+
+/** Whether the clip box cuts the content. A scroller with square corners cuts to its whole viewport instead. */
+internal val SceneNode.cutsToClipBox: Boolean get() = clipEnabled && (isRound || !isScrollable)
 
 /**
  * Reusable HWUI drawing primitives and scratch buffers owned per [ExactCanvasView] instance:
@@ -59,8 +105,9 @@ internal class CanvasPrimitives(
 ) : BackdropCanvas() {
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private var clearVideoPaint: Paint? = null
-    private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    // Paint() can antialias a fraction of the background past the whole-pixel clip.
+    private val rectFillPaint = Paint(0)
+    val strokePaint = BorderStroke(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var clearPaint: Paint? = null
@@ -105,6 +152,7 @@ internal class CanvasPrimitives(
                 if ((ink ushr 24) != 0) return ink
             }
         }
+        if (TOGGLES && depth == 0 && node.isToggle) return node.textColor
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && node.width > 0f && node.height > 0f) {
             if (!node.hasTextColor) return fallbackInk
             if ((node.textColor ushr 24) != 0) return node.textColor
@@ -159,14 +207,9 @@ internal class CanvasPrimitives(
         val padLeft = if ((faceFlags and 8) != 0) hints!!.left * density else 0f
         val availW = (wPx - padLeft - padRight).coerceAtLeast(0f)
         val availH = (hPx - padTop - padBottom).coerceAtLeast(0f)
-        val size = if (symbol == null) 0f else {
-            val points = if (symbol.fontSize > 0f) symbol.fontSize else 18f
-            minOf(availW, availH, points * density)
-        }
-        val gap = if (symbol == null || caption.title.isEmpty()) 0f else {
-            val dp = if ((faceFlags and 16) != 0) hints!!.scrollMarginTop else 4f
-            dp * density
-        }
+        val size = if (symbol == null) 0f else minOf(availW, availH, symbol.fontSize * density)
+        val written = symbol != null && caption.title.isNotEmpty() && (faceFlags and 16) != 0
+        val gap = if (written) hints!!.scrollMarginTop * density else 0f
         val isRtl = (node.flags and FLAG_LAYOUT_RTL) != 0
         fun alignedX(itemW: Float): Float = when (textAlign) {
             1 -> if (isRtl) padLeft + availW - itemW else padLeft
@@ -262,22 +305,42 @@ internal class CanvasPrimitives(
     private var fullPageMount = 0L
     private var fullPageHeight = 0
 
-    fun drawBelowPage(canvas: Canvas, scene: SceneState, page: SceneNode, width: Int, height: Int, hasGesture: Boolean) {
-        if (!canUseBelowPage(scene, page, width, hasGesture)) {
+    /** Whether an opaque page covered the whole canvas in the last frame. */
+    var pageFillsWindow = false
+        private set
+
+    /** Paint what [page] does not cover. In a window without a background, old pixels would stay there. */
+    fun drawBelowPage(
+        canvas: Canvas,
+        scene: SceneState,
+        page: SceneNode?,
+        width: Int,
+        height: Int,
+        hasGesture: Boolean,
+        ground: Int,
+    ) {
+        pageFillsWindow = false
+        if (page == null || !canUseBelowPage(scene, page, width, hasGesture)) {
             fullPageId = 0
+            drawGround(canvas, 0, width, height, ground)
             return
         }
         val bottom = (page.shownHeight * density).roundToInt()
         if (bottom >= height) {
+            pageFillsWindow = true
             fullPageId = page.id
             fullPageMount = page.mountedAt
             fullPageHeight = height
-        } else if (bottom > 0 && fullPageId == page.id && fullPageMount == page.mountedAt && fullPageHeight == height) {
-            val save = canvas.save()
-            canvas.clipRect(0, bottom, width, height)
-            canvas.drawColor(page.bgColor)
-            canvas.restoreToCount(save)
+            return
         }
+        val shrunk = bottom > 0 && fullPageId == page.id && fullPageMount == page.mountedAt && fullPageHeight == height
+        drawGround(canvas, bottom, width, height, if (shrunk) page.bgColor else ground)
+    }
+
+    fun drawGround(canvas: Canvas, top: Int, width: Int, height: Int, color: Int) {
+        if (color == 0) return
+        rectFillPaint.color = color
+        canvas.drawRect(0f, top.toFloat(), width.toFloat(), height.toFloat(), rectFillPaint)
     }
 
     /**
@@ -323,7 +386,9 @@ internal class CanvasPrimitives(
     fun saveLayer(canvas: Canvas, scene: SceneState, node: SceneNode, wPx: Float, hPx: Float, opacity: Float): Int {
         val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
         if (BOX_SHADOWS && scene.shadowBranch(node)) return canvas.saveLayerAlpha(null, alpha)
-        return canvas.saveLayerAlpha(0f, 0f, wPx, hPx, alpha)
+        // The layer clips, and the ink of a letter can reach past the box, though by less than the letter is high.
+        val ink = if (node.children.isEmpty() && node.kind != KIND_TEXT) 0f else minOf(hPx, 32f * density)
+        return canvas.saveLayerAlpha(-ink, -ink, wPx + ink, hPx + ink, alpha)
     }
 
     fun punchClearShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
@@ -347,11 +412,19 @@ internal class CanvasPrimitives(
         }
     }
 
+    /** Cuts to what [node] shows of its content: its viewport, its clip box or both. */
+    fun clipContent(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
+        if (node.isScrollable) canvas.clipRect(0f, 0f, wPx, hPx)
+        if (node.cutsToClipBox) clipChildren(canvas, node, wPx, hPx, node.isRound)
+    }
+
+    /** Cuts to the clip box of [node], or to the inner edge of its borders after its last child has left. */
     fun clipChildren(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
-        val left = node.clipX * density
-        val top = node.clipY * density
-        val right = (node.clipX + node.clipW) * density
-        val bottom = (node.clipY + node.clipH) * density
+        val emptied = EXIT_MOTION && !node.clipEnabled
+        val left = (if (emptied) node.borderLeft else node.clipX) * density
+        val top = (if (emptied) node.borderTop else node.clipY) * density
+        val right = if (emptied) maxOf(left, wPx - node.borderRight * density) else (node.clipX + node.shownClipW) * density
+        val bottom = if (emptied) maxOf(top, hPx - node.borderBottom * density) else (node.clipY + node.shownClipH) * density
         if (!hasRadius || left >= right || top >= bottom) {
             canvas.clipRect(left, top, right, bottom)
             return
@@ -372,8 +445,10 @@ internal class CanvasPrimitives(
         }
     }
 
-    fun drawBorders(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
-        if (!hasBorder(node)) return
+    /** An [opacity] below one is for a box that no layer fades. */
+    fun drawBorders(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean, opacity: Float = 1f) {
+        if (!hasBorder(node) || opacity <= 0f) return
+        val layer = if (opacity < 0.999f) canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (opacity * 255f).roundToInt()) else -1
         drawBoxBorders(
             canvas = canvas,
             wPx = wPx,
@@ -391,6 +466,7 @@ internal class CanvasPrimitives(
             strokePaint = strokePaint,
             fillPaint = fillPaint,
         )
+        if (layer >= 0) canvas.restoreToCount(layer)
     }
 
     fun drawFittedBitmap(
@@ -524,56 +600,79 @@ internal class CanvasPrimitives(
         return PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN).also { lastTintFilter = it }
     }
 
+    /** Whether the one line of a nowrap label is wider than its content box, which is [wPx] wide. */
+    fun overflows(scene: SceneState, node: SceneNode, wPx: Float, fallbackInk: Int): Boolean {
+        scene.tier2.overflows(node, density)?.let { return it }
+        if (INLINE_PARAGRAPHS && node.children.isNotEmpty()) {
+            drawParagraph(null, scene, node, wPx, fallbackInk)
+        } else {
+            if (node.singleLineState == 1) return false
+            val color = if (node.hasTextColor) node.textColor else fallbackInk
+            if (fitsLine(node, measurer.drawPaintFor(node, color), wPx)) return false
+            obtainLayout(node, wPx, color) { node.text }
+        }
+        return node.singleLineWidthPx > wPx + LINE_ROUNDING_PX
+    }
+
+    fun fitsLine(node: SceneNode, paint: Paint, wPx: Float): Boolean {
+        if (node.singleLineState == 0) {
+            val text = node.text
+            node.singleLineState = 2
+            if (text.indexOf('\n') < 0 && (!node.singleLine || text.indexOf('\r') < 0)) {
+                val tw = paint.measureText(text)
+                if (tw <= wPx || (!node.singleLine && tw <= wPx + 1.5f)) {
+                    node.singleLineState = 1
+                    node.singleLineWidthPx = tw
+                }
+            }
+        }
+        return node.singleLineState == 1
+    }
+
     fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float, fallbackInk: Int) {
         val color = if (node.hasTextColor) node.textColor else fallbackInk
         if (node.singleLineState != 2) {
             val drawPaint = measurer.drawPaintFor(node, color)
-            if (node.singleLineState == 0) {
-                val text = node.text
-                if (text.indexOf('\n') < 0 && (!node.singleLine || text.indexOf('\r') < 0)) {
-                    val tw = drawPaint.measureText(text)
-                    if (tw <= wPx || (!node.singleLine && tw <= wPx + 1.5f)) {
-                        node.singleLineState = 1
-                        node.singleLineWidthPx = tw
-                    } else {
-                        node.singleLineState = 2
-                    }
-                } else {
-                    node.singleLineState = 2
-                }
-            }
-            if (node.singleLineState == 1) {
-                val tw = node.singleLineWidthPx
-                val tx = when (node.textAlign) {
-                    1 -> ((wPx - tw) * 0.5f).coerceAtLeast(0f)
-                    2 -> (wPx - tw).coerceAtLeast(0f)
-                    else -> 0f
-                }
-                val ascent = drawPaint.ascent()
-                val lineHeight = drawnLine(node, drawPaint)
-                val shiftPx = if (lineHeight.isFinite() && lineHeight > 0f) {
-                    lineLeadingShiftPx(ascent, drawPaint.descent(), lineHeight * density)
-                } else {
-                    0f
-                }
-                canvas.drawText(node.text, tx, -ascent + shiftPx, drawPaint)
+            if (fitsLine(node, drawPaint, wPx)) {
+                canvas.drawText(node.text, lineLeft(node, wPx), leading(node, drawPaint) - drawPaint.ascent(), drawPaint)
                 return
             }
         }
         val layout = obtainLayout(node, wPx, color) { node.text }
-        val lp = layout.paint as LabelPaint
-        val lineHeight = drawnLine(node, lp)
-        if (lineHeight.isFinite() && lineHeight > 0f) {
-            val shiftPx = lineLeadingShiftPx(lp.ascent(), lp.descent(), lineHeight * density)
-            if (shiftPx != 0f) {
-                val save = canvas.save()
-                canvas.translate(0f, shiftPx)
-                layout.draw(canvas)
-                canvas.restoreToCount(save)
-                return
-            }
+        val shiftPx = textLeading(node, layout)
+        if (shiftPx != 0f) {
+            val save = canvas.save()
+            canvas.translate(0f, shiftPx)
+            layout.draw(canvas)
+            canvas.restoreToCount(save)
+            return
         }
         layout.draw(canvas)
+    }
+
+    /** The lines that [drawTextFast] shows. [at] receives where they begin in the box of the text. */
+    inline fun linesOf(node: SceneNode, fallbackInk: Int, at: (Float, Float) -> Unit): StaticLayout {
+        val edges = node.fieldHints
+        val box = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
+        val color = if (node.hasTextColor) node.textColor else fallbackInk
+        val single = node.singleLineState == 1 ||
+            node.singleLineState == 0 && fitsLine(node, measurer.drawPaintFor(node, color), box)
+        // A pixel more keeps a single line from wrapping. The layout can put it at either end of this width.
+        val layout = obtainLayout(node, if (single) node.singleLineWidthPx + 1f else box, color) { node.text }
+        at(if (single) lineLeft(node, box) - layout.getLineLeft(0) else 0f, textLeading(node, layout))
+        return layout
+    }
+
+    fun lineLeft(node: SceneNode, wPx: Float): Float = when (node.textAlign) {
+        1 -> ((wPx - node.singleLineWidthPx) * 0.5f).coerceAtLeast(0f)
+        2 -> (wPx - node.singleLineWidthPx).coerceAtLeast(0f)
+        else -> 0f
+    }
+
+    fun leading(node: SceneNode, paint: LabelPaint): Float {
+        val lineHeight = drawnLine(node, paint)
+        if (!lineHeight.isFinite() || lineHeight <= 0f) return 0f
+        return lineLeadingShiftPx(paint.ascent(), paint.descent(), lineHeight * density)
     }
 
     private fun drawnLine(node: SceneNode, paint: LabelPaint): Float =
@@ -587,26 +686,28 @@ internal class CanvasPrimitives(
     ): StaticLayout {
         val widthInt = ceil(wPx).toInt().coerceAtLeast(1)
         val cached = node.cachedLayout
-        if (cached != null && node.cachedLayoutWidthPx == widthInt) {
+        if (cached != null && node.cachedLayoutWidthPx == widthInt && (!HOVER_LOOK || cached.showsInk(color))) {
             return cached
         }
-        val drawPaint = measurer.drawPaintFor(node, color)
+        val drawPaint = (if (INLINE_ATOMS) node.atomPaint(measurer, color) else null) ?: measurer.drawPaintFor(node, color)
         val align = when (node.textAlign) {
             1 -> Layout.Alignment.ALIGN_CENTER
-            2 -> Layout.Alignment.ALIGN_OPPOSITE
+            // The SDK hides the physical edges. ALIGN_OPPOSITE turns with each paragraph's direction.
+            2 -> Layout.Alignment.valueOf("ALIGN_RIGHT")
+            3 -> Layout.Alignment.valueOf("ALIGN_LEFT")
             else -> Layout.Alignment.ALIGN_NORMAL
         }
         val source = content()
         val text = if (source is String) node.layoutText(source) else source
         if (INLINE_CONTROLS) drawPaint.density = density
         // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
-        val lineWidth = if (node.singleLine && !node.ellipsize) {
-            maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
+        val lineWidth = if (node.cutsLine) {
+            node.singleLineWidthPx = Layout.getDesiredWidth(text, drawPaint)
+            maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
         } else widthInt
-        val linePaint = if (FONT_LINES && node.lineHeight == 0f) measurer.linePaint(text, drawPaint) else null
-        val lineHeight = linePaint?.normalLine(density) ?: node.lineHeight
         val layout = measurer.layout(
-            text, drawPaint, lineWidth, lineHeight, node.maxLines, align, node.ellipsize, linePaint ?: drawPaint,
+            text, drawPaint, lineWidth, if (text is String) drawnLine(node, drawPaint) else node.lineHeight, node.maxLines, align, node.ellipsize,
+            if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END,
         )
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt

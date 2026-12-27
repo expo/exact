@@ -78,10 +78,11 @@ fn unsigned_code(executable: &std::path::Path, out: &std::path::Path) -> Vec<u8>
 
 #[test]
 fn resident_names_toolchain_providers_that_need_a_standalone_build() {
-    use exact_module_schema::local::{browser, translation, MAPS};
+    use exact_module_schema::local::{browser, dictionary, translation, MAPS};
 
     let packages = root().join("modules/packages");
     for (fixture, package) in [
+        ("dictionary/tests/reader", dictionary::PACKAGE_ID),
         ("translation/tests/reader", translation::PACKAGE_ID),
         ("in-app-browser/tests/reader", browser::PACKAGE_ID),
         ("maps/tests/places", MAPS),
@@ -115,6 +116,11 @@ fn resident_names_app_owned_swift_before_building() {
             && error.contains("native development extension"),
         "{error}"
     );
+    // A folder of scripts is not part of the app.
+    std::fs::remove_file(out.join("App.swift")).unwrap();
+    std::fs::create_dir(out.join("tools")).unwrap();
+    std::fs::write(out.join("tools/measure.swift"), "import AppKit\n").unwrap();
+    Resident::check("swift-check", &out).unwrap();
     std::fs::remove_dir_all(out).unwrap();
 }
 
@@ -133,7 +139,7 @@ fn resident_interactive_launches_and_presents() {
         std::process::id()
     ));
     let publication =
-        Resident::launch("dev-interactive", &out, &root().join("apps/hello")).unwrap();
+        Resident::launch_live("dev-interactive", &out, &root().join("apps/hello")).unwrap();
     let mut device = Simulator::named(&format!("interactive-{}", std::process::id())).unwrap();
     let pin = simulator::pin();
     let sim = interactive::HumanSimulator {
@@ -218,5 +224,65 @@ fn resident_launch_omits_the_standalone_record() {
     std::fs::remove_dir_all(&out).unwrap();
 }
 
+#[path = "resident/interactive_http.rs"]
+mod interactive_http;
 #[path = "resident/stages.rs"]
 mod stages;
+
+fn icon_app(alternate: &str) -> tempfile::TempDir {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    std::fs::copy(
+        root().join("apps/frame/assets/frame.png"),
+        dir.join("icon.png"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App:\n  view:\n    text \"Food\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        serde_json::json!({
+            "app":{"id":"io.example.food","name":"Food"},
+            "host":{"ios":{"deviceFamily":["iphone"]}},
+            "icons":[{"src":"icon.png"}],
+            "alternate_icons":[{"name":"Alt","icons":[{"src":alternate}]}],
+            "background_color":"#1a1040",
+            "userInterfaceStyle":"dark"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    app
+}
+
+#[test]
+fn resident_preflight_refuses_a_missing_alternate_icon() {
+    let app = icon_app("missing.png");
+    let error = Resident::preflight_interactive("icons", app.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Alt") && error.contains("missing.png"),
+        "{error}"
+    );
+}
+
+#[test]
+#[ignore = "builds and signs the iOS Simulator resident host"]
+fn resident_stamps_named_icons_for_the_selected_device_family() {
+    let app = icon_app("icon.png");
+    let out = tempfile::tempdir().unwrap();
+    let build = Resident::launch("icons", out.path(), app.path()).unwrap();
+    let plist = std::fs::read_to_string(build.bundle.join("Info.plist")).unwrap();
+    assert!(
+        plist.contains("<key>CFBundleIcons</key>") && plist.contains("<key>Alt</key>"),
+        "{plist}"
+    );
+    assert!(!plist.contains("CFBundleIcons~ipad"));
+    assert!(plist.contains("<key>UIColorName</key>"), "{plist}");
+    assert!(plist.contains("<key>UIUserInterfaceStyle</key><string>Dark</string>"));
+    assert!(build.bundle.join("Assets.car").is_file());
+}

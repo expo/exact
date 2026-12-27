@@ -1,3 +1,5 @@
+extension MacPagePopover { static let endsEdit = false }
+
 @MainActor func appOuterShadowCarriers(_ host: SessionView, _ id: UInt32) -> [NSView] {
   id == 1 ? [host.shadowCarrier] : []
 }
@@ -9,6 +11,8 @@ final class ShadowCarrier: NSView {
     set { requested = newValue }
   }
 }
+
+@MainActor func drainAppWindowIntents(_: SessionView) {}
 
 final class SessionView: NSView {
   let shadowCarrier = ShadowCarrier()
@@ -114,6 +118,7 @@ struct ExactSafeAreaInsets { var top, right, bottom, left: Float }
 let readsWindowContent = true
 let readsScreen = true
 let readsNativeChain = true
+let readsFullscreen = false
 struct ExactWindowRect { var x, y, width, height: Float }
 let readsAuxiliary = true
 struct ExactWindowFrames {
@@ -183,8 +188,10 @@ MainActor.assumeIsolated {
   precondition(panel.frame.size == NSMakeSize(200, 100))
   // A resize reaches the container in window points and the content in session points.
   let wrapper = controller.view
+  let shadow = NSView()
+  wrapper.addSubview(shadow, positioned: .below, relativeTo: panel)
   wrapper.setFrameSize(NSMakeSize(300, 150))
-  precondition(panel.frame.size == NSMakeSize(240, 120))
+  precondition(panel.frame.size == NSMakeSize(240, 120) && shadow.frame == .zero)
   precondition(wrapper.convert(NSMakeRect(0, 0, 240, 120), to: nil).size == NSMakeSize(300, 150))
   wrapper.frame = NSMakeRect(0, 0, 250, 125)
   precondition(panel.frame.size == NSMakeSize(200, 100))

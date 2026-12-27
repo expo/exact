@@ -1,6 +1,6 @@
 //! Exercise the account presenter with a private provider and disposable data.
 use exact_auth_door::DoorConfig;
-use exact_auth_oauth::AuthConfig;
+use exact_auth_oauth::{AuthConfig, Grant};
 use exact_auth_test_idp::{IdpConfig, TestIdp};
 use exact_plan::collection::CollectionPlan;
 
@@ -15,6 +15,19 @@ pub struct Notebook {
 pub const NOTES: &str = include_str!("../../../../apps/notes/release/app.contract");
 
 pub fn notebook(source: &str) -> Result<Notebook, String> {
+    notebook_with(
+        source,
+        include_str!("../../../../apps/notes/release/app.json"),
+        &[],
+    )
+}
+
+/// `tables` holds the app's files in the folder `strings`.
+pub fn notebook_with(
+    source: &str,
+    manifest: &str,
+    tables: &[(&str, &str)],
+) -> Result<Notebook, String> {
     let project = tempfile::tempdir().map_err(|e| e.to_string())?;
     let root = project.path();
     let provider = TestIdp::spawn(IdpConfig {
@@ -24,18 +37,12 @@ pub fn notebook(source: &str) -> Result<Notebook, String> {
     })
     .map_err(|e| e.to_string())?;
     let issuer = provider.issuer();
-    for (name, source) in [
-        (
-            "app.json",
-            include_str!("../../../../apps/notes/release/app.json"),
-        ),
-        ("app.contract", source),
-    ] {
-        std::fs::write(
-            root.join(name),
-            source.replace("http://127.0.0.1:8787", issuer),
-        )
-        .map_err(|e| e.to_string())?;
+    let files = [("app.json", manifest), ("app.contract", source)];
+    for (name, source) in files.iter().chain(tables) {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(path, source.replace("http://127.0.0.1:8787", issuer))
+            .map_err(|e| e.to_string())?;
     }
     let c = contract::compile_path_collection_mapped(&root.join("app.contract"))
         .map_err(|e| format!("{e:?}"))?;
@@ -45,6 +52,10 @@ pub fn notebook(source: &str) -> Result<Notebook, String> {
         second_client: None,
         grants: vec![auth.secret.clone()],
         auth: AuthConfig {
+            grant: match auth.password {
+                true => Grant::Password,
+                false => Grant::Code,
+            },
             issuer: auth.issuer,
             authorization_endpoint: auth.authorization_endpoint,
             token_endpoint: auth.token_endpoint,

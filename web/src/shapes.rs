@@ -35,9 +35,54 @@ pub(crate) struct ViewFunctions {
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
+    literals: bool,
 }
 
 impl ViewFunctions {
+    // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
+    pub fn literal(&mut self, value: &str) -> String {
+        self.literals = true;
+        format!("\0{value}\0")
+    }
+
+    /// Count calls after interning the functions in this view.
+    pub fn share_literals(&mut self, view: &mut String) {
+        if !std::mem::take(&mut self.literals) {
+            return;
+        }
+        let mut counts = BTreeMap::new();
+        for body in self.bodies.iter().chain([&*view]) {
+            for value in body.split('\0').skip(1).step_by(2) {
+                *counts.entry(value).or_insert(0usize) += 1;
+            }
+        }
+        let mut names = HashMap::new();
+        let mut declarations = Vec::new();
+        for (value, count) in counts {
+            let name = format!("j{}", self.bodies.len() + declarations.len());
+            if (count - 1) * value.len() > (count + 1) * name.len() + "const =;".len() {
+                declarations.push(format!("const {name}={value};"));
+                names.insert(value.to_owned(), name);
+            }
+        }
+        for body in self.bodies.iter_mut().chain([view]) {
+            if body.contains('\0') {
+                *body = body
+                    .split('\0')
+                    .enumerate()
+                    .map(|(i, part)| {
+                        if i % 2 == 0 {
+                            part
+                        } else {
+                            names.get(part).map_or(part, String::as_str)
+                        }
+                    })
+                    .collect();
+            }
+        }
+        self.bodies.extend(declarations);
+    }
+
     pub fn constant(&mut self, value: &str, template: Option<&mut String>) -> String {
         let prefix = template.as_ref().map_or("j", |_| "routeMemberTable");
         let name = format!("{prefix}{}", self.bodies.len());
@@ -97,11 +142,23 @@ impl ViewFunctions {
         Ok(format!("{}({params});", self.declare(&params, &body)))
     }
 
-    pub fn callback(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
-        self.compute(plan, scope, &format!("return {expr}"))
+    pub fn callback(
+        &mut self,
+        plan: &Plan,
+        scope: &crate::expr::Scope,
+        sheet: &crate::css_sheet::Sheet,
+        expr: &str,
+    ) -> String {
+        self.compute(plan, scope, sheet, &format!("return {expr}"))
     }
 
-    pub fn compute(&mut self, plan: &Plan, scope: &crate::expr::Scope, body: &str) -> String {
+    pub fn compute(
+        &mut self,
+        plan: &Plan,
+        scope: &crate::expr::Scope,
+        sheet: &crate::css_sheet::Sheet,
+        body: &str,
+    ) -> String {
         if scope.root_text {
             return self.declare("_,k", body);
         }
@@ -111,8 +168,14 @@ impl ViewFunctions {
         let mut used: Vec<_> = env.iter().filter(|n| body.contains(*n)).cloned().collect();
         if !used.is_empty() && scope.uses_route_frames(plan) {
             let names: Vec<_> = used.iter().map(String::as_str).collect();
-            used = crate::chunk_api::missing_session_helpers(&format!("()=>{{{body}}}"), &names)
-                .unwrap_or(used);
+            // Parse plain JavaScript. Keep the marks in the body we intern for literal sharing.
+            let mut js = sheet.parseable(&format!("()=>{{{body}}}"));
+            if self.literals {
+                js.retain(|c| c != '\0');
+            }
+            let read = crate::chunk_api::missing_session_helpers(&js, &names);
+            debug_assert!(read.is_ok(), "{read:?} in {js}");
+            used = read.unwrap_or(used);
         }
         let locals = env
             .iter()
@@ -162,7 +225,7 @@ impl ViewFunctions {
 }
 
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {
-    if let Some((_, _, len, _)) = scope.component_def {
+    if let Some((def, _, len, _)) = scope.component_def {
         let mut env = Vec::new();
         if len > 0 {
             env.push("$p".into());
@@ -172,6 +235,9 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
         }
         if scope.component_def_has_slot {
             env.push("$s".into());
+        }
+        for role in crate::control::submit::parameters(plan, def) {
+            env.push(role.parameter().into());
         }
         env.extend(scope.values(plan));
         return env;
@@ -222,14 +288,14 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
         serde_json::from_str::<Value>(&crate::expr::expr(proof, code).ok()?).ok()
     };
     let root = plan.node(NodesId(id as u32));
-    let children = |id: usize| plan.children(Some(NodesId(id as u32)), root.arm);
+    let children = |id: usize| plan.sole_children(Some(NodesId(id as u32)), root.arm);
     let only_child = |site| match children(site) {
-        (&[child], []) => Some(child),
+        Some((&[child], [])) => Some(child),
         _ => None,
     };
     let button = only_child(id)?;
     let text = only_child(button)?;
-    matches!(children(text), ([], [])).then_some(())?;
+    matches!(children(text), Some(([], []))).then_some(())?;
     let nodes = [id, button, text];
     let mut properties = Vec::new();
     let mut test_id = Value::Null;
@@ -329,7 +395,11 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
 impl Shapes {
     pub fn select(plan: &Plan, census: &Census) -> Self {
         let mut out = Self::default();
-        if !plan.facts.binding_graph.get() || crate::regions::eligible(plan) {
+        // A fragment can run in a shadow root, where currentScript cannot locate the table.
+        if census.fragment.is_some()
+            || !plan.facts.binding_graph.get()
+            || crate::regions::eligible(plan)
+        {
             return out;
         }
         // Literal projection cannot register a helper in the page being inspected.
@@ -438,7 +508,7 @@ impl Shapes {
     fn group_data(&self) -> String {
         serde_json::to_string(&self.groups).unwrap()
     }
-    pub fn runtime(&self, slots: usize, inline: bool) -> String {
+    pub fn runtime(&self, plan: &Plan, slots: usize, inline: bool) -> String {
         if self.groups.is_empty() {
             return String::new();
         }
@@ -455,7 +525,8 @@ impl Shapes {
         } else {
             "const shapeData=document.currentScript.previousElementSibling,shapeSites=JSON.parse(shapeData.textContent);shapeData.remove();".into()
         };
-        js.push_str(&format!("function shapeSlot(i){{switch(i){{{cases}}}throw Error('Unknown shape slot; rebuild the page')}}function shapeDoor(e){{const row=this._row;if((this._k??this.dataset.k)!==row.key||this.disabled||this.closest('[inert]'))return 'Dropped';return row.action(e,row.site,row.instance)}}"));
+        let blocked = crate::control::Inert::for_plan(plan).blocks("this");
+        js.push_str(&format!("function shapeSlot(i){{switch(i){{{cases}}}throw Error('Unknown shape slot; rebuild the page')}}function shapeDoor(e){{const row=this._row;if((this._k??this.dataset.k)!==row.key||this.disabled||{blocked})return 'Dropped';return row.action(e,row.site,row.instance)}}"));
         js.push_if(
             self.sites.values().any(|site| site.fast),
             "const shapeEnv=[];",
@@ -522,137 +593,9 @@ fn in_list(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> bool {
     false
 }
 
-const KEPT: (&str, &str) = (
-    "function kept(id,key,inputs,compute){",
-    "function kept(id,key,inputs,compute,site){",
-);
-const SAME_INPUTS: (&str, &str) = (
-    "inputs.length===old.inputs.length&&inputs.every((v,i)=>cacheEqual(v,old.inputs[i]))",
-    "shapeSameInputs(inputs,old.inputs)",
-);
-const COMPUTE: (&str, &str) = (
-    "const value=compute();",
-    "const value=compute(site,key,inputs);",
-);
-const COMPUTE_SCOPED: (&str, &str) = (
-    "{value:compute()}:scopeCapture(identity,compute)",
-    "{value:compute(site,key,inputs)}:scopeCapture(identity,compute,site,key,inputs)",
-);
-const SCOPE: &[(&str, &str)] = &[
-    (
-        "function scopeCapture(identity,compute){",
-        "function scopeCapture(identity,compute,site,key,inputs){",
-    ),
-    (
-        "return {value:compute(),scope};",
-        "return {value:compute(site,key,inputs),scope};",
-    ),
-];
-pub(crate) const LEAF: &[(&str, &str)] = &[
-    (
-        "function leaf(id,key,version,compute,slots){",
-        "function leaf(id,key,version,compute,slots,site,env){",
-    ),
-    (
-        "value=kept(id,key,version(),compute);",
-        "inputs=version(site),cached=site&&bindingCache.get(identity);if(env?.length)inputs.push(...env);const value=kept(id,key,inputs,compute,site);if(site&&old?.value===value&&cached===bindingCache.get(identity))return value;",
-    ),
-    (
-        "refresh:()=>leaf(id,key,version,compute,slots)",
-        "refresh:()=>leaf(id,key,version,compute,slots,site,env)",
-    ),
-];
-pub(crate) const HOST: &[(&str, &str)] = &[("(id,key,inputs,compute)=>hostReading?compute():hostKept(id,key,inputs,compute)", "(id,key,inputs,compute,site)=>hostReading?compute(site,key,inputs):hostKept(id,key,inputs,compute,site)")];
-
-const REGION: &str = "\nfunction region(";
-const SHAPE_SAME_INPUTS: &str = "function shapeSameInputs(a,b){if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(!cacheEqual(a[i],b[i]))return false;return true;}";
-
-pub(crate) fn scopes(plan: &Plan, source: String) -> Result<String, String> {
-    let mut runtime = arguments(plan, source, SCOPE)?;
-    if plan.facts.range_prior.get() {
-        runtime.patch_all(&[
-            (
-                SCOPE[0].1,
-                "function scopeCapture(identity,compute,site,key,inputs,prior){",
-            ),
-            (
-                SCOPE[1].1,
-                "return {value:compute(site,key,inputs,prior),scope};",
-            ),
-        ])?;
-    }
-    Ok(runtime)
-}
-
-pub(crate) fn kept(
-    plan: &Plan,
-    runtime: String,
-    scoped: bool,
-    root_only: bool,
-) -> Result<String, String> {
-    if !selected(plan) && !plan.facts.flat_view.get() {
-        return Ok(runtime);
-    }
-    let (kept, region) = runtime
-        .split_once(REGION)
-        .filter(|(_, tail)| !tail.contains(REGION))
-        .ok_or("Expected one region boundary after kept")?;
-    let compute = if scoped { COMPUTE_SCOPED } else { COMPUTE };
-    let mut kept = crate::bindings::hooks(kept, &[KEPT, SAME_INPUTS, compute])?;
-    if root_only && plan.facts.flat_view.get() && !crate::viewport_list::enabled(plan) {
-        kept.patch("const identity=id+'|'+key,", "const identity=id,")?;
-    }
-    if plan.facts.range_prior.get() {
-        let prior = if scoped {
-            "{value:compute(site,key,inputs)}:scopeCapture(identity,compute,site,key,inputs,old?.value)"
-        } else {
-            "const value=compute(site,key,inputs,old?.value);"
-        };
-        kept.patch(compute.1, prior)?;
-    }
-    if root_only
-        && plan.regions.len() == 1
-        && plan.facts.fixed_text_range.get()
-        && !crate::viewport_list::enabled(plan)
-    {
-        // The only region returned a kept group. No other cache owns it.
-        let (_, rollback) = region
-            .split_once("\nfunction cacheRefuse(")
-            .ok_or("Expected cache rollback after region")?;
-        kept.patch(",regionCache=new Map()", "")?;
-        let rollback = crate::active::events::replace_once(rollback, "regionCache.clear();", "")?;
-        return Ok(format!(
-            "{SHAPE_SAME_INPUTS}{kept}\nfunction cacheRefuse({rollback}"
-        ));
-    }
-    let mut region = region.to_owned();
-    if plan.facts.flat_view.get() {
-        region.patch_all(&[
-            ("compute,members){", "compute,members,site){"),
-            SAME_INPUTS,
-            ("version()", "version(site,key)"),
-            compute,
-        ])?;
-        if scoped {
-            region.patch_all(crate::bindings::FLAT_MEMBER_HOOKS)?;
-        }
-    }
-    Ok(format!("{SHAPE_SAME_INPUTS}{kept}{REGION}{region}"))
-}
-
-fn selected(plan: &Plan) -> bool {
-    plan.facts.shapes.get().is_some_and(Shapes::selected)
-}
-
-pub(crate) fn arguments(
-    plan: &Plan,
-    mut runtime: String,
-    rows: &[(&str, &str)],
-) -> Result<String, String> {
-    if selected(plan) || plan.facts.flat_view.get() {
-        runtime.patch_all(rows)?;
-    }
-    Ok(runtime)
+/// Whether a shared function draws several sites, so that the caches pass the site and its inputs.
+pub(crate) fn shared(plan: &Plan) -> bool {
+    plan.facts.flat_view.get() || plan.facts.shapes.get().is_some_and(Shapes::selected)
 }
 
 #[cfg(test)]

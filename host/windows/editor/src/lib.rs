@@ -7,6 +7,7 @@ use std::{borrow::Cow, ops::Range};
 pub mod draft;
 #[cfg(feature = "markdown")]
 mod markdown;
+pub mod share;
 #[cfg(windows)]
 pub mod tsf;
 #[cfg(feature = "markdown")]
@@ -27,6 +28,15 @@ pub struct Field {
     pub session: u64,
     pub generation: u64,
     pub node: u32,
+}
+
+/// The first row a field shows. Text above it is scrolled out of view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Top {
+    /// A UTF-16 position in that row.
+    pub at: usize,
+    /// How much of the row is above the field's edge, in layout units.
+    pub hidden: f32,
 }
 
 // Input can be a password. Keep the inserted text out of diagnostics.

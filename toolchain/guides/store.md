@@ -140,10 +140,18 @@ exact release android --store-input "${out:?}/shop-module" \
 
 Keep `app.aab`, `symbols.zip`, the R8 mapping when present, and
 `receipt.json` together. Save `result.store.receipt_sha256` separately.
+Current Android worker inputs include matching native debug metadata. The
+publisher also embeds these symbols and any R8 mapping in the AAB for
+[automatic Play upload](https://developer.android.com/build/include-native-symbols);
+they are not installed with the APK. Expect an AAB several times larger to
+upload, while the APKs that Play makes from it keep their size. Older
+approved worker inputs still export their native symbols separately.
+Rebuild to include them in the AAB.
 For a game, `symbols.zip` contains both the host and renderer libraries.
 The receipt identifies their builds in `native` and `surface`, respectively.
-Native symbols and mappings can reveal implementation details. Give them
-only to the intended diagnostics service. Test the actual splits from
+Native symbols and mappings can reveal implementation details. Give them,
+and an AAB that holds them, only to the store and the intended diagnostics
+service. Test the actual splits from
 [bundletool](https://developer.android.com/tools/bundletool) on a device.
 A local export cannot prove acceptance by Play.
 
@@ -159,23 +167,48 @@ python3 -B toolchain/mobile_worker.py ios-payload apps/shop \
 Use `ios-payload` to prepare an [AppDrop preview](#choose-a-service), even
 if the app embeds frameworks. It produces an unsigned arm64 device IPA
 for service signing. This command does not take `--icon` or `--privacy`.
-It compiles the first `app.json` `icons` entry whose `sizes` is
-`1024x1024` and whose `src` is a PNG. You cannot install the unsigned IPA
-or use it for store export. Account Notes needs host support before it
-can use this route.
+You cannot install the unsigned IPA or use it for store export.
+Account Notes needs host support before it can use this route.
+
+`ios-payload` selects icons from `app.json`.
+
+- Without alternates, it compiles the first `icons` entry whose `sizes`
+  is `1024x1024` and whose `src` ends in `.png`.
+- With a nonempty `alternate_icons` list, it takes the first opaque
+  1024 by 1024 PNG from each `icons` list, including the primary one.
+  If you include `sizes`, set it to `1024x1024`. If you include `type`,
+  set it to `image/png`. Entries with the `monochrome` purpose do not qualify.
+  The build fails if any list lacks a matching icon.
 
 Use `ios` for a single app with basic entitlements and no nested code.
-In the trusted checkout, set `app` to the app directory. Supply an opaque
-1024 by 1024 PNG and a privacy manifest reviewed for your app and dependencies.
+In the trusted checkout, set `app` to the app directory. Supply a
+1024 by 1024 PNG without an alpha channel and a privacy manifest reviewed
+for your app and dependencies.
 
 ```sh
 python3 -B toolchain/mobile_worker.py ios "$app" --icon "$icon" \
   --privacy "$privacy" --version 1.0.1 --build-number 1 --out "${out:?}/device-input"
 ```
 
-This uses Xcode to package the prelinked arm64 app and compile the icon.
+Xcode packages the prelinked arm64 app and compiles the primary icon
+from `--icon` alongside any alternates selected as above. The `ios` worker
+therefore needs no primary icon in `app.json`. With alternates, both
+`exact check ios` and `exact build ios` without `--store-input` still
+require a primary icon there.
+
+The archive supports the devices in `host.ios.deviceFamily`, or iPhone and
+iPad if `app.json` does not set it. The App Store
+[refuses an update](https://developer.apple.com/library/archive/qa/qa1623/_index.html)
+that supports fewer devices than the version it replaces. If the store
+lists your app for iPhone and iPad, keep both in the setting.
+
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
+
+A simple archive can include an [iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios).
+The publisher checks the linked provider's grants, microphone purpose and
+the `audio` and `voip` background modes. Import a signed archive if you
+need other modes too.
 
 For App Store distribution with embedded frameworks, extensions or
 additional capabilities, use `ios-archive` to import a distribution-signed
@@ -185,6 +218,17 @@ privacy manifest and its matching dSYM. Include `launch.exls` when the
 compiler emits it. Check the compiled plan against the known source revision.
 The importer records your approval of the archive. It cannot infer the
 source of an arbitrary binary.
+
+Build the application as the stock `ios` worker does, with
+`exact-apple-tool build device --app "$app/app.contract" core`. Without
+`core` the application links every part of the engine: Notes is then
+6.7 MB instead of 4.5 MB.
+
+The command names its output folder after the folder that holds
+`app.contract`, not after `app.json`. A copy of the app in another folder
+therefore goes to another place. Two apps in folders of the same name share
+one place. Take the path of the app from `result.bundle` in the JSON that
+the command prints.
 
 ```sh
 python3 -B toolchain/mobile_worker.py ios-archive "$app" \
@@ -198,12 +242,23 @@ distribution credentials off the worker that builds unsigned archives.
 
 ### Change a Live Activity label without relinking
 
-Use `ios-repack` on a trusted Mac if your release builder already produces
-an **unsigned** device archive with one WidgetKit extension for one Live
-Activity. The stock `ios` worker cannot build this extension. Both bundles
-must read the activity plan as a resource. Keep the same release settings
-and keep all app-owned inputs under the app directory.
+On a trusted Mac, declare one `live_activities` entry and set
+`host.ios.widgetBundle` to the folder containing your Swift `WidgetBundle`.
+Supply an `ActivityConfiguration` that reads `plans/<kind>.plan` from the
+extension bundle. A label hardcoded in Swift stays fixed when you repack.
+Keep all app-owned inputs under the app directory.
 
+```sh
+python3 -B toolchain/mobile_worker.py ios-repack "$app" \
+  --build-archive --icon "$icon" --privacy "$privacy" \
+  --version 1.0.1 --build-number 1 --out "$out/base"
+```
+
+The worker builds an unsigned device archive with the activity plan in
+both bundles and a matching dSYM for each executable. Continue with base
+approval below.
+
+If you already build your own archive, use `--archive` instead.
 In the full release job, compile the entry by its `live_activities` kind.
 The main app can use `app.ts`. The activity reads supplied state.
 
@@ -250,15 +305,51 @@ unlocked and the [Apple WWDR G3 intermediate](https://developer.apple.com/help/a
 is available.
 
 For an `ios` input, check `keychain-access-groups` in `input.json`.
-An empty list leaves the entitlement out of the signature. If the app
-requests its own group, the profile must allow that group or the team's
-wildcard. If the field is missing, rebuild and approve a fresh input.
+An empty list leaves the entitlement out of the signature. If the field
+is missing, rebuild and approve a fresh input.
+
+To share Keychain items between apps on one team, include the same group
+in each app's `host.ios.keychainGroups`, for example `["org.example.signin"]`.
+Leave out the App ID prefix. Check that the signing request lists the
+app's own group first, then each remaining group once in declaration
+order. The profile must allow each group explicitly or through the team's
+wildcard. The publisher checks the signed list in the archive and the
+exported app, including an imported `ios-archive` with declared groups.
+
+If `host.ios.appGroups` is a nonempty list, the profile must name each
+group in `com.apple.security.application-groups`. An app prepared with
+`ios` is signed with exactly that list. An imported `ios-archive` must
+carry every listed group and may carry others.
+
+If `host.ios.mailClient` is `true`, the profile must set
+`com.apple.developer.mail-client` to `true`. Apple grants this entitlement
+on request. Register `mailto` in every build. The publisher checks both
+the scheme and the entitlement in the archive and the exported app.
 
 If you prepare the input with `ios` and the app's `grants` include
 `notifications.push`, the profile must set `aps-environment` to
 `production`. If an `ios` input links an app-owned provider that
 requires `signin.apple`, `app.json` must grant `signin.apple` and the
 profile must set `com.apple.developer.applesignin` to `["Default"]`.
+
+If an `ios` input links an app-owned provider that requires
+`device.health-read` or `device.health-write`, the profile must set
+`com.apple.developer.healthkit` to `true`. In `app.json`, list each required
+name as a bare string in `grants`. Put its purpose text under the
+[corresponding key](../../modules/AUTHORING.md#ask-for-access) in
+`apple.permissions`. For `device.health-background`, the profile must also set
+`com.apple.developer.healthkit.background-delivery` to `true`.
+
+If an `ios` input links an app-owned provider that requires
+`device.cloudkit`, `app.json` must grant it. The profile must allow
+`CloudKit` in `com.apple.developer.icloud-services`, the app's container in
+`com.apple.developer.icloud-container-identifiers` and `Production` in
+`com.apple.developer.icloud-container-environment`. A grant without a
+container stands for `iCloud.` and the iOS bundle ID, which is `app.id`
+unless `host.ios.bundleId` names another. `device.icloud-documents` needs the
+same, with `CloudDocuments` as the service, and the profile must also allow its
+container in `com.apple.developer.ubiquity-container-identifiers`.
+
 With `ios-archive`, the imported app already carries its signed
 entitlements.
 
@@ -266,6 +357,8 @@ For either input, if `host.ios.associatedDomains` is a nonempty list,
 the profile must allow each entry or allow all entries with `*`. The
 publisher checks that the signed archive and the exported app carry
 exactly the requested list. `true`, `false` and `[]` request no domains.
+An app that uses `@exact/passkeys` also requests
+`webcredentials:` and its `passkeys.rpId`.
 
 Set `out` to the absolute path of the directory containing the approved
 `device-input`. Set `EXACT_APPLE_TEAM`,

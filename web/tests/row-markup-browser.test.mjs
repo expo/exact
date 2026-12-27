@@ -228,6 +228,22 @@ test('a release page keeps baked Markdown children beside a live resource', asyn
   });
 }, 120000);
 
+test('a baked row draws its atoms with faces that a state holds', async () => {
+  const face = 'AtomFace(source="[Ann](ref:1)", label="Ann Lee", icon="", title="", color="ocean", backgroundColor="", direction="", ariaLabel="")';
+  const rows = ['Ask [Ann](ref:1)', 'Or [Bo](ref:2)'];
+  const source = 'theme:\n  ocean="#123456"\n\natom person link="ref:"\n'
+    + once(once(fixture(rows, {live: true}), declaration, `${declaration}  state faces: AtomFace[] = [${face}]\n`),
+      'markup="markdown"', 'markup="markdown" atoms="person" atomFaces=faces');
+  for (const mode of modes) {
+    await open(publish(source, mode, answer(rows)), true, async page => {
+      await page.getByTestId('advance').click();
+      await page.getByTestId('advance').getByText('1', {exact: true}).waitFor();
+      assert.deepEqual(await page.locator('[data-testid=block] [data-exact-atom]').evaluateAll(all =>
+        all.map(n => [n.textContent, n.style.color])), [['Ann Lee', 'rgb(18, 52, 86)'], ['Bo', '']]);
+    });
+  }
+}, 120000);
+
 async function readRows(page) {
   return page.evaluate(() => {
     function read(node) {
@@ -713,24 +729,26 @@ test('quoted Markdown items expose only the bullet and number as markers', async
   });
 });
 
-for (const [name, source, style, indent, marker, text] of [
-  ['a nested number keeps its size below a square Markdown bullet', '- a\n  - b\n    - c\n      4. d', '', 160, '4. ', 'd'],
-  ['a centred Markdown bullet stays beside its text', '- row', 'text-align="center"', 40, '• ', 'row'],
+// The reference dims its marker as the page does: a color and an opacity round differently.
+for (const [name, source, style, dim, indent, marker, text] of [
+  ['a nested number keeps its size below a square Markdown bullet', '- a\n  - b\n    - c\n      4. d', '',
+    'color:color-mix(in srgb,currentColor 62%,transparent)', 160, '4. ', 'd'],
+  ['a centred Markdown bullet stays beside its text', '- row', 'text-align="center"', 'opacity:.62', 40, '• ', 'row'],
 ]) {
   test(name, async () => {
     await markdownPage(source, async block => {
       const actual = await block.screenshot();
       // Replace just the final line with the flat reader's hanging marker.
-      await block.evaluate((el, [indent, marker, text]) => {
+      await block.evaluate((el, [dim, indent, marker, text]) => {
         const line = document.createElement('span');
         line.style.cssText = 'display:block;text-indent:-40px;padding-left:' + indent + 'px';
         const prefix = document.createElement('span');
-        prefix.style.cssText = 'display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;opacity:.62';
+        prefix.style.cssText = 'display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;' + dim;
         prefix.textContent = marker;
         line.append(prefix, text);
         [...el.querySelectorAll('ol,ul')].at(-1).remove();
         el.append(line);
-      }, [indent, marker, text]);
+      }, [dim, indent, marker, text]);
       assert.ok(actual.equals(await block.screenshot()), name);
     }, style);
   });

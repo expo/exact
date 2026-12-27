@@ -1,9 +1,7 @@
 const accountApp=/*account.app*/'',accountIssuer=/*account.issuer*/'',accountSession=/*account.session*/'',accountRows=/*account.rows*/[],accountScoped=/*account.scoped*/[],accountSignIn=/*account.sign-in*/-1,accountSignOut=/*account.sign-out*/-1;
 const accountOrigin=new URL(accountSession,location.href).origin;
 const accountBlank=resources.map(row=>row.value),accountUnsent=mutations.map(m=>m.value);
-// Names this tab and the request session. Outside a secure context `randomUUID` is missing.
-function accountId(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);}
-const accountTab=accountId();
+const accountTab=Math.random();
 // `accountLogin` is the session's generation (LLP 1172.009 E5, E15): 'none' signed out, null
 // until confirmed. It stays in this closure: never in storage, a URL, a message or a log.
 const initial=read(),loginHeader='Exact-Login',locks=navigator.locks;
@@ -34,7 +32,7 @@ function accountAcquire(logout){
       accountAsk();
       reader.ask=accountAsked;
     });
-  }):Promise.reject(Error('auth.web needs Web Locks'))).catch(error=>{
+  }):Promise.reject(Error('auth.web needs Web Locks: open this page over HTTPS'))).catch(error=>{
     if(reader!==accountLease)return;
     accountRelease();
     accountFenceTurn(error.message);
@@ -146,7 +144,10 @@ function accountReaders(raw){
 function accountFence(error=''){
   if(!accountHold){
     restore(initial);
-    if(typeof routeLocals!=='undefined')routeLocals.clear();
+    if(typeof routeLocals!=='undefined')/*observers{*/{
+      // Keep the mutation indices until the view retires the arms that closed.
+      for(const [key,local] of routeLocals)if(local.mutation===undefined)routeLocals.delete(key);
+    }/*}else{*/routeLocals.clear();/*}observers*/
     if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
   }
   accountGen++;/*esm{*/
@@ -163,17 +164,19 @@ function accountFence(error=''){
   accountSources=accountPartition=null;/*}else{*//*}source-host*/
   accountReaders({state:error?'error':'signed-out',subject:'',error});
   for(const i of accountScoped){
-    const row=resources[i],blank={value:accountBlank[i],pending:false,failed:false,failure:null,active:null};/*esm{*/
+    const row=resources[i],blank={value:accountBlank[i],pending:false,failed:false,failure:null,active:null/*current{*/,asked:null,answered:null/*}else{*//*}current*/};/*esm{*/
     if(row.appEsm||row.appMember){
-      Object.assign(blank,{seq:null,lastKey:null,signature:null,identity:null,answered:null,current:false});
+      Object.assign(blank,{seq:null,lastKey:null,signature:null});
     }/*}else{*//*}esm*/
     Object.assign(row,blank);
     for(const j of row.members||[])Object.assign(resources[j],blank,{value:row.initial()});
-  }
+  }/*answers{*/
+  $dropAnswers();/*}else{*//*}answers*/
   mutations.forEach((m,i)=>{
-    const cancelled=m.waiting?.length||m.active.length||m.failure?.[0]==='login-changed';
+    const cancelled=/*observers{*/mutationPending(m)/*}else{*/m.waiting?.length||m.active.length/*}observers*/||m.failure?.[0]==='login-changed';
     const failure=cancelled?['login-changed','login changed','']:null;
-    m.value=accountUnsent[i];
+    m.value=accountUnsent[/*instances{*/m.base??/*}else{*//*}instances*/i];/*handlers{*/
+    if(m.completed)m.completed=[];/*}else{*//*}handlers*/
     Object.assign(m,{failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
   });
 }

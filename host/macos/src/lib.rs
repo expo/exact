@@ -9,10 +9,14 @@ mod admit_tests;
 pub mod build;
 mod bundle_plan;
 pub mod calls;
+mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
+mod links_menus;
 mod links_optional;
+mod links_router;
+mod links_window;
 mod menu_titles;
 mod native_views;
 pub mod package;
@@ -22,12 +26,15 @@ mod resources;
 pub mod select;
 mod workspace;
 pub use build::build_app;
+pub use document::DocumentConfig;
 pub use workspace::WorkspaceConfig;
 
 pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
 
+use exact_apple_stamp::plist::{check_mac_containers, info_keys, Target};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Minimum macOS deployment target when `app.json` omits `host.macos.minimumOS`.
@@ -41,6 +48,8 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     min_height: 240.0,
     keep_running: false,
     compact_toolbar: false,
+    hidden_title: false,
+    background: None,
 };
 
 /// Window options parsed from `app.json` (`host.macos.window`).
@@ -55,6 +64,30 @@ pub struct WindowConfig {
     pub keep_running: bool,
     #[serde(default)]
     pub compact_toolbar: bool,
+    #[serde(default)]
+    pub hidden_title: bool,
+    /// Opaque sRGB colors for light and dark appearances, in that order.
+    #[serde(default)]
+    pub background: Option<[u32; 2]>,
+}
+
+fn window_background(value: &serde_json::Value) -> Result<[u32; 2], String> {
+    let pair = value
+        .as_object()
+        .ok_or("host.macos.window.background must be an object with light and dark colors")?;
+    for key in pair.keys() {
+        reject_if!(!matches!(key.as_str(), "light" | "dark") =>
+            "unknown host.macos.window.background.{key}, use only light and dark");
+    }
+    let color = |key: &str| {
+        value[key]
+            .as_str()
+            .and_then(|s| s.strip_prefix('#'))
+            .filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|s| u32::from_str_radix(s, 16).ok())
+            .ok_or_else(|| format!("host.macos.window.background.{key} must be #rrggbb"))
+    };
+    Ok([color("light")?, color("dark")?])
 }
 
 impl WindowConfig {
@@ -78,6 +111,14 @@ impl WindowConfig {
             self.min_width, self.min_height, self.width, self.height);
         Ok(())
     }
+}
+
+/// The exceptions in `host.macos.appTransportSecurity`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct TransportSecurity {
+    pub allows_local_networking: bool,
+    pub allows_arbitrary_loads: bool,
 }
 
 /// Resolved macOS app metadata read from `app.json` (or synthesized cleanly when `app.json`
@@ -105,18 +146,31 @@ pub struct MacosAppConfig {
     /// Allow the engine worker when the release plan supports it.
     #[serde(default = "default_worker_engine")]
     pub worker_engine: bool,
+    /// Include buttons and form controls in the Tab order and let Tab leave text areas.
+    #[serde(default)]
+    pub keyboard_navigation: bool,
     /// Prepare one unused local document view after first presentation.
     #[serde(default)]
     pub prewarm_reader: bool,
     /// In a mixed app only these calls run in the native store.
     #[serde(default)]
     pub store_sources: Vec<String>,
+    /// Link every expression for signed updates. The build sets it, not `app.json` alone.
+    #[serde(skip)]
+    pub any_expression: bool,
+    #[serde(default)]
+    pub transport_security: TransportSecurity,
+    /// Literal keys from `host.macos.infoPlist`.
+    #[serde(default)]
+    pub info_keys: BTreeMap<String, serde_json::Value>,
     /// Ordered app-owned modules to start before opening a session.
     #[serde(default)]
     pub launch: Vec<String>,
     pub tooltip_delays: [Option<u16>; 2],
     #[serde(default)]
     pub workspace: Option<WorkspaceConfig>,
+    #[serde(default)]
+    pub document: Option<DocumentConfig>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
     pub explicit_otp_autofill: bool,
     /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
@@ -229,10 +283,12 @@ impl MacosAppConfig {
                 "manifest-accessory-documents: accessory apps cannot use navigate-new");
         }
         for (path, flag) in [
+            ("/keyboardNavigation", &mut config.keyboard_navigation),
             ("/prewarmReader", &mut config.prewarm_reader),
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
             ("/mcpRelay", &mut config.mcp_relay),
+            ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
         ] {
@@ -242,6 +298,13 @@ impl MacosAppConfig {
                 })?;
             }
         }
+        reject_if!(macos.get("mcpHttp").is_some() && !config.store =>
+            "host.macos.mcpHttp requires host.macos.store. Supply a store.rs that opens LocalMcpHttp or remove mcpHttp.");
+        if let Some(exceptions) = macos.get("appTransportSecurity") {
+            config.transport_security = TransportSecurity::deserialize(exceptions)
+                .map_err(|e| format!("invalid host.macos.appTransportSecurity: {e}"))?;
+        }
+        config.info_keys = info_keys(&value, Target::Macos)?;
         if let Some(store) = macos.get("storeSources") {
             config.store_sources = names(store, "host.macos.storeSources")?;
             reject_if!(config.store_sources.is_empty() =>
@@ -252,6 +315,11 @@ impl MacosAppConfig {
             .map(WorkspaceConfig::deserialize)
             .transpose()
             .map_err(|e| format!("invalid host.macos.workspace: {e}"))?;
+        config.document = macos
+            .get("document")
+            .map(DocumentConfig::deserialize)
+            .transpose()
+            .map_err(|e| format!("invalid host.macos.document: {e}"))?;
         if let Some(win) = macos.get("window") {
             let w = &mut config.window;
             let size = |key: &str, fallback| win[key].as_f64().unwrap_or(fallback);
@@ -259,6 +327,7 @@ impl MacosAppConfig {
             w.height = size("height", w.height);
             w.min_width = size("minWidth", w.min_width);
             w.min_height = size("minHeight", w.min_height);
+            w.background = win.get("background").map(window_background).transpose()?;
         }
         config.validate()?;
         Ok(config)
@@ -280,10 +349,15 @@ impl MacosAppConfig {
             mcp_relay: false,
             rust_package: None,
             store_sources: Vec::new(),
+            any_expression: false,
+            transport_security: TransportSecurity::default(),
+            info_keys: BTreeMap::new(),
             launch: Vec::new(),
             tooltip_delays: [None; 2],
             workspace: None,
+            document: None,
             worker_engine: default_worker_engine(),
+            keyboard_navigation: false,
             prewarm_reader: false,
             explicit_otp_autofill: true,
             url_schemes: Vec::new(),
@@ -293,6 +367,15 @@ impl MacosAppConfig {
     /// Executable filename inside `Contents/MacOS/` (ASCII alphanumeric/dash/underscore only).
     pub fn executable_name(&self) -> String {
         sanitized_name(&self.name, '_', "ExactApp")
+    }
+
+    /// Refuse an iCloud container in `infoPlist` that the signed app would not have.
+    pub fn check_containers(&self, app_dir: &Path) -> Result<(), String> {
+        if self.info_keys.is_empty() {
+            return Ok(());
+        }
+        let manifest = contract::Manifest::read(app_dir)?;
+        check_mac_containers(&manifest.json, &self.bundle_id)
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -317,6 +400,9 @@ impl MacosAppConfig {
         }
         if let Some(workspace) = &self.workspace {
             workspace.validate()?;
+        }
+        if let Some(document) = &self.document {
+            document.validate()?;
         }
         self.window.validate()
     }

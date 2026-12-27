@@ -10,7 +10,7 @@ use crate::{
     projection::props,
 };
 use exact_kernel_style::{NodeType, PropId, PropList};
-use exact_plan::{BindingKind, EventKind, NodesRow};
+use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Default)]
@@ -18,13 +18,34 @@ pub(crate) struct Media {
     pub(crate) enabled: bool,
     pub(crate) recorded: Recorded,
     picture_events: bool,
+    /// A player names what the system's controls show.
+    metadata: bool,
+    /// A video plays one part of its file.
+    parts: bool,
+    /// A player names several files in `source` children.
+    listed: bool,
+    /// A player can go on in a hidden page.
+    background: bool,
+    /// `audio_session` lets every `audio` go on in one.
+    sounds: bool,
 }
 
 impl Media {
-    pub(crate) fn init(plan: &mut Plan, census: &mut Census) {
+    pub(crate) fn init(manifest: &serde_json::Value, plan: &mut Plan, census: &mut Census) {
+        let session = manifest["audio_session"].as_str();
+        let playback = matches!(session, Some("playback" | "playback-mix"));
         let mut media = Self::default();
         for (site, node) in plan.view_nodes() {
             media.enabled |= node.node_type == NodeType::Video as u8;
+            media.metadata |= props::has_prop(plan, site, PropId::MediaTitle);
+            media.parts |= [PropId::StartTime, PropId::EndTime]
+                .iter()
+                .any(|id| props::has_prop(plan, site, *id));
+            media.listed |= sources(plan, site, &node).next().is_some();
+            media.sounds |=
+                playback && props::direct(plan, site, PropId::SemanticTag) == Some("audio");
+            media.background |= media.sounds
+                || props::has_prop(plan, site, PropId::AudiovisualBackgroundPlaybackPolicy);
             for event in plan.events(&node) {
                 if matches!(
                     event,
@@ -53,8 +74,22 @@ impl Media {
 
 pub(crate) fn url_video(plan: &Plan, site: usize, node: &NodesRow) -> bool {
     node.node_type == NodeType::Video as u8
-        && props::has_prop(plan, site, PropId::Src)
+        && (props::has_prop(plan, site, PropId::Src) || sources(plan, site, node).next().is_some())
         && props::direct(plan, site, PropId::SemanticTag) != Some("audio")
+}
+
+/// The files that a player names in its `source` children.
+fn sources<'a>(
+    plan: &'a Plan,
+    site: usize,
+    node: &NodesRow,
+) -> impl Iterator<Item = BindingsRow> + 'a {
+    let player = node.node_type == NodeType::Video as u8;
+    plan.nodes_at(player.then_some(NodesId(site as u32)), node.arm)
+        .filter(move |(id, _)| {
+            player && props::direct(plan, *id, PropId::SemanticTag) == Some("source")
+        })
+        .filter_map(|(id, _)| props::binding(plan, id, PropId::Src))
 }
 
 pub(crate) fn picture_target(
@@ -62,20 +97,78 @@ pub(crate) fn picture_target(
     from: Option<usize>,
     argument: &str,
 ) -> Result<(), String> {
+    check_target(
+        plan,
+        from,
+        argument,
+        "requestPictureInPicture",
+        url_video,
+        "requestPictureInPicture needs a URL video. Pass the id of a video with a src.",
+    )
+}
+
+pub(crate) fn seek_target(plan: &Plan, from: Option<usize>, argument: &str) -> Result<(), String> {
+    check_target(
+        plan,
+        from,
+        argument,
+        "fastSeek",
+        |_, _, node| node.node_type == NodeType::Video as u8,
+        "fastSeek needs a player. Pass the id of a video or audio.",
+    )
+}
+
+pub(crate) fn level_target(plan: &Plan, argument: &str) -> Result<(), String> {
+    check_target(
+        plan,
+        None,
+        argument,
+        "playbackLevel",
+        |plan, site, _| props::direct(plan, site, PropId::SemanticTag) == Some("audio"),
+        "playbackLevel needs a sound. Pass the id of an audio.",
+    )
+}
+
+fn check_target(
+    plan: &Plan,
+    from: Option<usize>,
+    argument: &str,
+    command: &str,
+    takes: impl Fn(&Plan, usize, &NodesRow) -> bool,
+    repair: &str,
+) -> Result<(), String> {
     let literal = serde_json::from_str::<String>(argument).ok();
     if let Some(id) = &literal {
-        crate::focus::validate(plan, from, id, "requestPictureInPicture")?;
+        crate::focus::validate(plan, from, id, command)?;
     }
-    if plan.view_nodes().any(|(site, node)| {
-        url_video(plan, site, &node)
-            && props::has_prop(plan, site, PropId::Id)
-            && literal.as_ref().is_none_or(|id| {
-                props::literal(plan, site, PropId::Id).is_none_or(|target| &target == id)
-            })
-    }) {
+    // A computed id can supply an unresolved name, but cannot change a known target.
+    let mut computed = false;
+    let mut wrong = None;
+    for (site, node) in plan.view_nodes() {
+        if !props::has_prop(plan, site, PropId::Id) {
+            continue;
+        }
+        let accepts = takes(plan, site, &node);
+        match (&literal, props::literal(plan, site, PropId::Id)) {
+            (None, _) if accepts => return Ok(()),
+            (Some(id), Some(target)) if target == *id && crate::focus::reachable(plan, site) => {
+                if accepts {
+                    return Ok(());
+                }
+                wrong = Some((id, node));
+            }
+            (_, None) => computed |= accepts,
+            _ => {}
+        }
+    }
+    if let Some((id, node)) = wrong {
+        let (tag, _) = crate::projection::nodes::plan_element(plan, &node).map_err(|_| repair)?;
+        return Err(format!("The id `{id}` belongs to `{tag}`. {repair}"));
+    }
+    if computed {
         Ok(())
     } else {
-        Err("requestPictureInPicture needs a URL video. Pass the id of a video with a src.".into())
+        Err(repair.into())
     }
 }
 
@@ -87,6 +180,7 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
         return Ok(String::new());
     }
     let mut entries = Vec::new();
+    let mut metadata = Vec::new();
     for b in crate::plan::bindings(plan, node) {
         if b.kind != BindingKind::Prop {
             continue;
@@ -101,19 +195,39 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
             PropId::Volume => "volume",
             PropId::PlaybackRate => "playbackRate",
             PropId::CurrentTime => "currentTime",
+            PropId::StartTime => "startTime",
+            PropId::EndTime => "endTime",
             PropId::PreservesPitch => "preservesPitch",
             PropId::PlaybackVisibilityThreshold => "playbackVisibilityThreshold",
             PropId::Disablepictureinpicture => "disablepictureinpicture",
             PropId::AllowsPictureInPicturePlayback => "allowsPictureInPicturePlayback",
+            PropId::AudiovisualBackgroundPlaybackPolicy => "policy",
+            PropId::MediaTitle => "title",
+            PropId::MediaArtist => "artist",
+            PropId::MediaAlbum => "album",
+            PropId::MediaArtwork => "artwork",
             _ => continue,
         };
-        let value = lower(plan, b.expr, scope)?;
-        let expr = if prop == PropId::Src {
-            props::Printer::Media.live_text(plan, &value, crate::projection::nodes::HTML)?
-        } else {
-            value
+        let mut expr = lower(plan, b.expr, scope)?;
+        let address = match prop {
+            PropId::Src => Some(props::Printer::Media),
+            PropId::MediaArtwork => Some(props::Printer::Image),
+            _ => None,
         };
-        entries.push(format!("{key}:{expr}"));
+        if let Some(address) = address {
+            expr = address.live_text(plan, &expr, crate::projection::nodes::HTML)?;
+        }
+        let list = match prop {
+            PropId::MediaTitle
+            | PropId::MediaArtist
+            | PropId::MediaAlbum
+            | PropId::MediaArtwork => &mut metadata,
+            _ => &mut entries,
+        };
+        list.push(format!("{key}:{expr}"));
+    }
+    if !metadata.is_empty() {
+        entries.push(format!("metadata:{{{}}}", metadata.join(",")));
     }
     Ok(format!(",media:{{{}}}", entries.join(",")))
 }
@@ -137,6 +251,8 @@ pub(crate) struct Needs {
     times: bool,
     /// An element can take another source.
     pub(crate) sources: bool,
+    /// One of the files of a player can change.
+    listed: bool,
     pub(crate) recorded: Recorded,
 }
 
@@ -177,10 +293,28 @@ impl Needs {
     }
 }
 
+fn seeks(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Video as u8 && crate::commands::selected(plan).media_seek
+}
+
+/// The events of an element that the document records. Before a command seeks, it needs to know
+/// whether the person did later, also where no action hears that.
+fn kinds(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
+    let mut kinds = crate::active::events::media(plan, node);
+    kinds.extend(seeks(plan, node).then_some("seeking"));
+    kinds
+}
+
 impl Early {
     /// `props` are what the document prints for the element.
-    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow, props: &PropList, census: &Census) {
-        let heard = crate::active::events::media(plan, node);
+    pub(crate) fn hear(
+        &mut self,
+        plan: &Plan,
+        (site, node): (usize, &NodesRow),
+        props: &PropList,
+        census: &Census,
+    ) {
+        let heard = kinds(plan, node);
         // A module of its own fills a managed frame, after an inline script has run.
         let frame = !heard.is_empty() && crate::preview::managed(plan, node);
         self.frames |= frame;
@@ -194,14 +328,17 @@ impl Early {
             first_prop(plan, node, prop)
                 .is_some_and(|row| !crate::bindings::settled(plan, row.expr, node.arm))
         };
-        let sources = changes(PropId::Src) || changes(PropId::ImageSource);
+        let listed = sources(plan, site, node)
+            .any(|row| !crate::bindings::settled(plan, row.expr, node.arm));
+        let sources = changes(PropId::Src) || changes(PropId::ImageSource) || listed;
         let paused = first_prop(plan, node, PropId::Paused).is_some();
         let needs = &mut self.needs;
         needs.autoplay |= props.bool(PropId::Autoplay) == Some(true)
             && (props.bool(PropId::Paused) == Some(true) || changes(PropId::Paused));
         // A metadata or image action can control a player with no actions of its own.
-        let times = changes(PropId::CurrentTime);
+        let times = changes(PropId::CurrentTime) || seeks(plan, node);
         needs.sources |= sources && (!silent || paused || times);
+        needs.listed |= needs.sources && listed;
         if node.node_type == NodeType::Video as u8 {
             needs.recorded.time |= heard.contains(&"timeupdate");
             needs.recorded.duration |= heard.contains(&"durationchange");
@@ -247,11 +384,12 @@ impl ColdControls {
             *early = Early::default();
         }
 
-        let hears = |node: &NodesRow| !crate::active::events::media(plan, node).is_empty();
+        let hears = |node: &NodesRow| !kinds(plan, node).is_empty();
         self.shared = census.data_regions
             && plan.facts.cold_region.is_none()
             && plan.view_nodes().any(|(_, node)| hears(&node));
-        self.media = !early.kinds.is_empty();
+        // A held press or submit can issue a playback command even when the player has no listeners.
+        self.media = !early.kinds.is_empty() || early.needs.playback && (self.press || self.submit);
         self.media_log = self.media || census.shared_log.is_some();
         self.choice_reader |= census.shared_log.unwrap_or_default();
         self.early = pick(self.media, early.needs);
@@ -353,7 +491,9 @@ impl ColdControls {
         let sample = pick(self.edits(), "log.sample();");
         let push = pick(module, HELD).to_owned() + "log.push([n,send]);";
         let source = include_str!("control/early-media.js");
-        crate::routes::select_template(source, "control.sources", early.sources)
+        // The part for a changed address contains the one for several files.
+        let source = crate::routes::select_template(source, "control.listed", early.listed);
+        crate::routes::select_template(&source, "control.sources", early.sources)
             .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(types)))
             .replace("/*control.log*/", choose(self.actions(), "_log", "_media"))
             .replace("/*control.read*/", &read)
@@ -379,7 +519,8 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
         return String::new();
     }
     let early = cold.early;
-    let commands = crate::commands::selected(plan).picture;
+    let selected = crate::commands::selected(plan);
+    let commands = selected.picture;
     let picture = commands || plan.facts.media.picture_events;
     // The part for early events contains parts for pictures and for `autoplay`, so choose
     // those first.
@@ -387,9 +528,18 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "picture-command", commands);
     let source = crate::routes::select_template(&source, "media.auto", early.autoplay)
         .replace("/*media.user-start*/", &user_start("el"));
+    let source = crate::routes::select_template(&source, "media.routes", plan.router.is_some());
     let source = crate::routes::select_template(&source, "media.early", early.playback);
     let source = crate::routes::select_template(&source, "media.times", early.times);
+    let source = crate::routes::select_template(&source, "media.seek", selected.media_seek);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
+    let media = &plan.facts.media;
+    let source = crate::routes::select_template(&source, "media.part", media.parts);
+    let sounds = pick(media.sounds, "el.localName==='audio'||");
+    let source = crate::routes::select_template(&source, "media.listed", media.listed);
+    let source = crate::routes::select_template(&source, "media.session", media.metadata);
+    let source = crate::routes::select_template(&source, "media.background", media.background)
+        .replace("/*media.sounds*/", sounds);
     crate::events::compact_script(&source)
 }
 
@@ -422,6 +572,10 @@ fn push_surface_hooks(plan: &Plan, site: &mut String) {
     site.push_if(
         plan.facts.worlds.has_live_scale(),
         "if(row.worldScale!==undefined)gameScale(node,row.worldScale);",
+    );
+    site.push_if(
+        plan.facts.worlds.has_live_values(),
+        "if(row.worldValues)gameValues(node,row.worldValues);",
     );
     site.push_if(
         plan.facts.worlds.enabled(),
@@ -458,101 +612,5 @@ pub(crate) fn retire_surface_hooks(plan: &Plan) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn hello_emits_zero_media_runtime() {
-        let html = crate::tests::app_index("hello");
-        assert!(!html.contains("mediaSync"));
-        assert!(!html.contains("mediaDestroyAll"));
-    }
-
-    #[test]
-    fn video_hashes_local_assets_and_wires_controlled_playback_runtime() {
-        let temp = tempfile::tempdir().unwrap();
-        let app = temp.path().join("app");
-        std::fs::create_dir_all(app.join("assets")).unwrap();
-        std::fs::write(
-            app.join("app.json"),
-            r#"{"name":"Clip","app":{"id":"dev.exact.clip","name":"Clip"}}"#,
-        )
-        .unwrap();
-        std::fs::write(app.join("assets/clip.mp4"), b"fake-mp4-bytes").unwrap();
-        std::fs::write(
-            app.join("assets/poster.svg"),
-            b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'></svg>",
-        )
-        .unwrap();
-        std::fs::write(
-            app.join("app.contract"),
-            r#"component App
-  state paused = true
-  state current = 0
-  action toggle
-    paused = !paused
-  action onTime(t: number)
-    current = t
-  view
-    column
-      video src="assets/clip.mp4" poster="assets/poster.svg" muted=true playsinline=true loop=true paused=paused timeupdate=onTime testId="player" width=320 height=180
-      button press=toggle testId="toggle"
-        text (paused ? "Play" : "Pause")
-"#,
-        )
-        .unwrap();
-        let out = temp.path().join("site");
-        let html = crate::tests::publish(&app, &out);
-        assert!(html.contains("<video"), "{html}");
-        assert!(!html.contains("requestPictureInPicture"));
-        assert!(!html.contains("pictureInPictureElement"));
-        assert!(html.contains("mediaSync("), "{html}");
-        assert!(html.contains("mediaDestroyAll()"), "{html}");
-        assert!(html.contains("mediaUnmount("), "{html}");
-        assert!(html.contains("mediaSyncAll()"), "{html}");
-        // Local video and poster assets are content-hashed and copied into out/assets/.
-        let assets: Vec<_> = std::fs::read_dir(out.join("assets"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert!(
-            assets
-                .iter()
-                .any(|f| f.starts_with("clip.") && f.ends_with(".mp4")),
-            "{assets:?}"
-        );
-        assert!(
-            assets
-                .iter()
-                .any(|f| f.starts_with("poster.") && f.ends_with(".svg")),
-            "{assets:?}"
-        );
-    }
-
-    #[test]
-    fn media_refuses_javascript_and_data_src_urls() {
-        for bad in [
-            "javascript:alert(1)",
-            "data:video/mp4;base64,AAAA",
-            "//evil.example/a.mp4",
-        ] {
-            assert!(
-                crate::projection::props::media_url(bad).is_err(),
-                "expected refusal for {bad}"
-            );
-        }
-        assert!(crate::projection::props::media_url("https://example.com/a.mp4").is_ok());
-        assert!(crate::projection::props::media_url("assets/a.mp4").is_ok());
-    }
-
-    #[test]
-    #[ignore = "invoked by web/tests/media-native-views-browser.test.mjs"]
-    fn export_site_for_browser_test() {
-        let app = std::path::PathBuf::from(std::env::var("EXACT_BROWSER_APP").unwrap());
-        let out = std::path::PathBuf::from(std::env::var("EXACT_BROWSER_OUT").unwrap());
-        crate::tests::publish(&app, &out);
-        if std::env::var("EXACT_BROWSER_EMBED").as_deref() == Ok("true") {
-            let build = crate::tests::options(&app, &out.join("embed"));
-            let result = crate::build_embed(&build, &Default::default());
-            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        }
-    }
-}
+#[path = "media_tests.rs"]
+mod tests;

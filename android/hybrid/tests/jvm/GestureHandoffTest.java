@@ -1,6 +1,9 @@
 package exact.android;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.View;
 import java.lang.reflect.Field;
@@ -51,6 +54,32 @@ public final class GestureHandoffTest {
     }
 
     @SuppressWarnings("unchecked")
+    private static void reducedMotion(boolean changeDuringReturn) throws ReflectiveOperationException {
+        var c = begin();
+        var samples = (Map<Integer, GestureController.TransformState>) field("transforms").get(c);
+        samples.put(1, new GestureController.TransformState());
+        Native.active = true;
+        send(c, ACTION_MOVE, 7, 48, 11, 90);
+        long start = SystemClock.uptimeMillis();
+        SystemClock.setUptimeMillisForTest(start + 16);
+        Choreographer.tick();
+        if (Native.still || !Choreographer.hasPending()) throw new AssertionError("held frame");
+
+        ValueAnimator.enabled = changeDuringReturn;
+        send(c, ACTION_POINTER_UP, 7, 50, 11, 90);
+        if (Native.still == changeDuringReturn) throw new AssertionError("release preference");
+        if (changeDuringReturn) {
+            ValueAnimator.enabled = false;
+            Choreographer.tick();
+            if (!Native.still) throw new AssertionError("frame preference");
+        }
+        SystemClock.setUptimeMillisForTest(start);
+        ValueAnimator.enabled = true;
+        if (Choreographer.hasPending()) throw new AssertionError("inactive gesture scheduled a frame");
+        if (field("lastFrameS").getDouble(c) != 0) throw new AssertionError("stale frame time");
+    }
+
+    @SuppressWarnings("unchecked")
     private static void movingCanvas() throws ReflectiveOperationException {
         var scene = new SceneState();
         scene.getNodes().put(1, new SceneNode(1));
@@ -70,8 +99,67 @@ public final class GestureHandoffTest {
         if (Native.liftY != 40) throw new AssertionError("expected local y=40, got " + Native.liftY);
     }
 
+    // A knee in percent takes the layout width in dp once, before the contact.
+    @SuppressWarnings("unchecked")
+    private static void measuredWidth() throws ReflectiveOperationException {
+        var scene = new SceneState();
+        var c = new GestureController(new View(new Context()), scene, 2f, 16f,
+                (id, kind, data) -> Unit.INSTANCE, (node, scroll) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+        field("handle").setLong(c, 1L);
+        var bindings = (Map<Integer, MotionBinding>) field("registrations").get(c);
+        String[] knees = {"25%", "64"};
+        for (int id = 1; id <= 2; id++) {
+            var node = new SceneNode(id);
+            node.setWidth(320);
+            scene.getNodes().put(id, node);
+            bindings.put(id, new MotionBinding(1, "swipe(both, knee=" + knees[id - 1] + ")", 0, id, List.of(), 0));
+        }
+        Native.received.clear();
+        for (int width : new int[] {320, 600}) {
+            scene.getNodes().get(1).setWidth(width);
+            var event = MotionEvent.obtain(1L, 20L, ACTION_DOWN, 7, 40, 0);
+            event.setPointerIdForTest(7);
+            c.onTouchEvent(event, new int[] {2, 1}, 0);
+            event.recycle();
+            scene.getNodes().get(1).setWidth(40);
+            send(c, ACTION_MOVE, 7, 60, -1, 0);
+            send(c, ACTION_UP, 7, 60, -1, 0);
+        }
+        expect("width 1 320.0", "7:0:20", "7:1:30", "7:2:30", "width 1 600.0", "7:0:20", "7:1:30", "7:2:30");
+    }
+
+    // A choice of cues changes under the finger. Another gesture ends the contact.
+    @SuppressWarnings("unchecked")
+    private static void changedCues() throws ReflectiveOperationException {
+        var scene = new SceneState();
+        var node = new SceneNode(1);
+        scene.getNodes().put(1, node);
+        scene.getGestureNodeIds().add(1);
+        var c = new GestureController(new View(new Context()), scene, 1f, 16f,
+                (id, kind, data) -> Unit.INSTANCE, (n, scroll) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+        node.setGestureSpec("swipe(both, haptic=none)");
+        c.syncFromScene();
+        Native.received.clear();
+        send(c, ACTION_DOWN, 7, 20, -1, 0);
+        node.setGestureSpec("swipe(both, haptic=both)");
+        c.syncFromScene();
+        send(c, ACTION_MOVE, 7, 60, -1, 0);
+        String cues = "retune 1 swipe(both, haptic=none) > swipe(both, haptic=both)";
+        expect("7:0:20", cues, "7:1:60");
+        c.syncFromScene();
+        node.setGestureSpec("swipe(both, knee=80, haptic=both)");
+        c.syncFromScene();
+        send(c, ACTION_UP, 7, 60, -1, 0);
+        expect("7:0:20", cues, "7:1:60",
+                "retune 1 swipe(both, haptic=both) > swipe(both, knee=80, haptic=both)", "7:3:0");
+    }
+
     public static void main(String[] args) throws ReflectiveOperationException {
+        WindowBarsTest.run();
+        DisplayCornerTest.run();
         movingCanvas();
+        changedCues();
+        measuredWidth();
         var c = begin();
         // The owner moved to index 1. Lifting it must finish the sheet exactly once.
         send(c, ACTION_MOVE, 11, 91, 7, 48);
@@ -96,8 +184,24 @@ public final class GestureHandoffTest {
         send(c, ACTION_MOVE, 11, 121, -1, 0);
         send(c, ACTION_UP, 11, 122, -1, 0);
         expect("7:0:20", "7:3:0");
+        reducedMotion(true);
+        reducedMotion(false);
         CanvasContactTest.full();
         CanvasHandoffTest.run();
+        PressFeedbackTest.run();
+        KeyframesTest.run();
+        HoverLookTest.run();
+        KeyboardDismissalTest.run();
+        ScrollDragsTest.run();
+        SnapChangesTest.run();
+        PullRefreshTest.run();
+        TileReorderTest.run();
+        ExitMotionTest.run();
+        SlidingPagesTest.run();
+        ScrollClipTest.run();
+        ScrollZoomTest.run();
+        KeySurfaceTest.run();
+        PhotoTimingTest.run();
         System.out.println("GestureHandoffTest passed");
     }
 }
@@ -115,7 +219,36 @@ final class Native {
         else handoff.remove(id);
         return 1;
     }
-    static boolean gestureSyncReorder(long handle, byte[] data, double now) { return false; }
+    static boolean gestureRetune(long handle, long id, String from, String to) {
+        received.add("retune " + id + " " + from + " > " + to);
+        String cues = ", haptic=\\w+";
+        return from.replaceAll(cues, "").equals(to.replaceAll(cues, ""));
+    }
+    static void gestureMeasure(long handle, long id, double width) {
+        received.add("width " + id + " " + width);
+    }
+    /** The last description of the lists, and what the reorder session answers. */
+    static byte[] lists;
+    static int stepped;
+    static double[] siblings, autoscroll;
+
+    static boolean gestureSyncReorder(long handle, byte[] data, double now) {
+        lists = data;
+        return autoscroll != null;
+    }
+    static int gestureReorderStepPointer(long handle, int id, int phase, double x, double y, double time, long[] hits) {
+        received.add("reorder " + phase + " " + (int) x + "," + (int) y + (hits.length > 0 ? " on " + hits[0] : ""));
+        return stepped;
+    }
+    static boolean gestureReorderStepScroll(long handle, long list, double y, double now) {
+        received.add("scroll " + list);
+        return true;
+    }
+    static String[] gestureReorderActions(long handle, long id) { return new String[] {"3"}; }
+    static boolean gestureReorderStepAction(long handle, long id, int kind, long list, double now) {
+        received.add("action " + id + " " + kind);
+        return true;
+    }
 
     static boolean gestureHandoffBounds(long handle, long id, double[] bounds) {
         if (!handoff.contains(id)) return false;
@@ -123,38 +256,88 @@ final class Native {
         return true;
     }
 
+    static boolean active, still, observedStill;
+
+    static void gestureSetStill(long handle, boolean reduced) { still = reduced; }
+
+    static int gestureAdvance(long handle, double now, boolean reduced) {
+        still = reduced;
+        return 0;
+    }
+
+    /** Each style call: the node, the property, the curve and the first value. */
+    public static final List<String> styles = new ArrayList<>();
+    private static final Map<String, Double> targets = new java.util.HashMap<>();
+    /** The order of timings and values that the controller gives to gestures, while a test records it. */
+    static List<String> motion;
+    static boolean gestureSetClocks(long handle, long id, double[] rows, double now) {
+        if (motion != null) {
+            motion.add(id + " clocks " + (rows == null ? "none" : rows[0] + " " + rows[7] + " " + rows[14]));
+        }
+        return true;
+    }
+    static boolean gestureObserveStyle(long handle, long id, int prop, double x, double y, double z, double w,
+            double width, double height, double now) {
+        String share = z == 0 && w == 0 ? "" : " " + z + "% " + w + "% of " + width + " " + height;
+        if (motion != null) motion.add(id + " " + prop + " " + x + share);
+        observedStill = still;
+        Double last = targets.put(id + ":" + prop, x);
+        return last == null || last != x;
+    }
+
     static double[] style;
     static boolean gestureSetBoxStyle(long handle, long id, int prop, double x, double y, double z,
             double w, double width, double height, int curve, double duration, double delay,
             double p1, double p2, double p3, double p4, double now) {
+        styles.add(id + " " + prop + " " + curve + " " + x);
+        if (curve == -2) return true;
         if (prop == 0 && (width != 200 || height != 80)) throw new AssertionError("wrong translation box");
         if (prop != 1) received.add(prop + ":" + curve + ":" + x);
         return true;
     }
-    static int gestureAdvance(long handle, double now) { return 0; }
-    static boolean gestureReorderAutoscroll(long handle, double[] sample) { return false; }
+    static boolean gestureReorderAutoscroll(long handle, double[] sample) {
+        if (autoscroll != null) System.arraycopy(autoscroll, 0, sample, 0, 3);
+        return autoscroll != null;
+    }
 
     static boolean gestureSampleTransform(long handle, long id, double now, double[] sample) {
         if (style != null) {
             System.arraycopy(style, 0, sample, 0, style.length);
-            return style[4] != 0;
+            return active || style[4] != 0;
         }
-        sample[2] = sample[4] = 1;
+        sample[2] = sample[4] = sample[8] = 1;
         sample[5] = Double.NaN;
-        return false;
+        if (still) active = false;
+        return active;
     }
 
     static double liftY;
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
-            double time, double leading, double trailing, long[] hits) {
+            double time, double leading, double trailing, long[] hits, boolean still) {
+        Native.still = still;
         if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
         return 0;
     }
 
+    /** The quiet interval that core answers, if it has one. */
+    static float[] quiet;
+    static boolean quietInterval(long handle, int node, float[] out) {
+        if (quiet == null) return false;
+        System.arraycopy(quiet, 0, out, 0, 2);
+        return true;
+    }
+
     static double gestureNextDeadline(long handle) { return -1; }
     static int[] gestureTakeHaptics(long handle) { return null; }
     static String[] gestureTakeCommits(long handle) { return null; }
-    static boolean gestureReorderLifted(long handle, double time, long[] nodes, double[] values) { return false; }
-    static double[] gestureReorderSiblingOffsets(long handle, double time) { return null; }
+    static int liftedRow;
+    static boolean gestureReorderLifted(long handle, double time, long[] nodes, double[] values) {
+        nodes[0] = nodes[2] = liftedRow;
+        values[2] = 200;
+        values[3] = 100;
+        values[6] = values[8] = 1;
+        return liftedRow != 0;
+    }
+    static double[] gestureReorderSiblingOffsets(long handle, double time) { return siblings; }
 }

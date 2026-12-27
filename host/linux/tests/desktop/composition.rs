@@ -1,5 +1,12 @@
 use super::*;
 
+#[path = "caret.rs"]
+mod caret;
+#[path = "length.rs"]
+mod length;
+#[path = "sideways.rs"]
+mod sideways;
+
 fn note() -> Host<(), impl Http> {
     let plan = contract::compile(
         r#"component Note:
@@ -338,6 +345,96 @@ fn mounted_field(c: &Control, tx: mpsc::Sender<Action>) -> (Native, Widget) {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_textarea_padding_moves_the_text_without_an_edit() {
+    let plan = contract::compile(
+        r#"component Note:
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    column:
+      button "Change" press=toggle testId="change"
+      textarea value="North pier" aria-label="Body" height=100
+        padding-top=(wide ? 12 : 0) padding-right=(wide ? 24 : 0)
+        padding-bottom=(wide ? 8 : 0) padding-left=(wide ? 30 : 0)
+        border-left-style="solid" border-left-width=(wide ? 6 : 0)
+"#,
+    )
+    .unwrap();
+    let host: Host = Host::boot(plan, "/", (), (), (300, 260)).unwrap();
+    let button = target(&host, "change");
+    let frames = replies(
+        host,
+        [Action::Presented(1), Action::Press(button), Action::End],
+    );
+    let field = |i: usize| frames[i].controls.iter().find(|c| c.multiline).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let (mut native, editor) = mounted_field(field(0), tx);
+    let view = editor.downcast::<gtk4::TextView>().unwrap();
+    let buffer = view.buffer();
+    let text = || buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+    buffer.begin_user_action();
+    buffer.insert(&mut buffer.end_iter(), "s");
+    buffer.end_user_action();
+    assert!(rx.try_iter().any(|a| matches!(a, Action::Edit(..))));
+    buffer.select_range(&buffer.iter_at_offset(2), &buffer.iter_at_offset(6));
+    let margins = || {
+        [
+            view.top_margin(),
+            view.right_margin(),
+            view.bottom_margin(),
+            view.left_margin(),
+        ]
+    };
+    assert_eq!(margins(), [6, 8, 0, 8]);
+    native.apply(field(1), 0, &mut Default::default());
+    assert_eq!(margins(), [12, 24, 8, 36]);
+    native.apply(field(0), 0, &mut Default::default());
+    assert_eq!(margins(), [6, 8, 0, 8]);
+    let (a, b) = buffer.selection_bounds().unwrap();
+    assert_eq!((a.offset(), b.offset()), (2, 6));
+    assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+    assert_eq!(text(), "North piers");
+    buffer.undo();
+    assert_eq!(text(), "North pier");
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_field_font_size_changes_without_an_edit() {
+    let mut frames = replies(note(), [Action::End]);
+    for multiline in [false, true] {
+        let c = frames[0]
+            .controls
+            .iter_mut()
+            .find(|c| c.kind == Kind::Field && c.multiline == multiline)
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (mut native, editor) = mounted_field(c, tx);
+        let window = Window::builder().child(&native.widget).build();
+        window.present();
+        editor.grab_focus();
+        let mut size = |font| {
+            c.font = font;
+            native.apply(c, 0, &mut Default::default());
+            wait_for_editor_frame(&window);
+            let font = editor.pango_context().font_description().unwrap();
+            (font.is_size_absolute(), font.size())
+        };
+        let theme = size(None);
+        for px in [18, 32] {
+            // The label's size is absolute too, so a field matches the text beside it.
+            let want = (true, px * gtk4::pango::SCALE);
+            assert_eq!(size(Some(px as f32)), want, "multiline={multiline}");
+        }
+        assert_eq!(size(None), theme, "multiline={multiline}");
+        assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+        window.close();
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_composition_submit_follows_the_current_hint() {
     let mut frames = replies(note(), [Action::End]);
     let field = frames[0]
@@ -379,392 +476,6 @@ fn seeded_composition_submit_follows_the_current_hint() {
         );
     }
     window.close();
-}
-
-fn caret_window(
-    port: &gtk4::ScrolledWindow,
-    editor: &impl IsA<Widget>,
-    width: i32,
-    height: i32,
-) -> Window {
-    // A tiling compositor can size the window to show the whole document.
-    port.set_size_request(width, height);
-    let fixed = Fixed::new();
-    fixed.put(port, 0., 0.);
-    let window = Window::builder().child(&fixed).build();
-    window.present();
-    editor.grab_focus();
-    // Initial focus schedules its own reveal. Finish it before manual scrolling.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !editor.has_focus() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "editor did not receive focus"
-        );
-        wait_for_editor_frame(&window);
-    }
-    wait_for_editor_frame(&window);
-    settle_composition();
-    assert_eq!(port.vadjustment().page_size(), f64::from(height));
-    window
-}
-
-#[gtk4::test]
-#[ignore = "requires a GTK display"]
-fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
-    let frames = replies(note(), [Action::End]);
-    for c in frames[0].controls.iter().filter(|c| c.kind == Kind::Field) {
-        let (tx, _) = mpsc::channel();
-        let (native, editor) = mounted_field(c, tx.clone());
-        let scroll = scroll::Scroll::new(c.target, tx);
-        scroll.apply(&Port {
-            extent: (320, 600),
-            hide_bars: true,
-            joins_press: true,
-            quiet: None,
-            program: None,
-            rows: None,
-            snap: Default::default(),
-        });
-        let heading = Button::new();
-        heading.set_size_request(320, 64);
-        scroll.content.put(&native.widget, 0., 220.);
-        scroll.content.put(&heading, 0., 0.);
-        scroll.pin(
-            heading.upcast_ref(),
-            Rect {
-                x: 0,
-                y: 0,
-                w: 320,
-                h: 64,
-            },
-            scroll::Sticky {
-                owner: c.target,
-                top: 0.,
-                travel: 220.,
-            },
-        );
-        let window = caret_window(&scroll.window, &editor, 320, 160);
-        let axis = scroll.window.vadjustment();
-        let cover = |offset| {
-            axis.set_value(offset);
-            wait_for_editor_frame(&window);
-            assert_eq!(axis.value(), offset);
-        };
-        let move_cursor = |offset| {
-            if let Some(text) = editor.downcast_ref::<gtk4::Text>() {
-                text.set_position(offset);
-            } else {
-                let buffer = editor.downcast_ref::<gtk4::TextView>().unwrap().buffer();
-                buffer.place_cursor(&buffer.iter_at_offset(offset));
-            }
-        };
-        let check = |step: &str| {
-            // The entry frame or the first text line with its margin clears
-            // the 64-pixel heading at document position 220.
-            assert!(
-                (155.0..=159.0).contains(&axis.value()),
-                "{step} at {}",
-                axis.value()
-            );
-        };
-        cover(215.);
-        editor.emit_by_name::<()>("preedit-changed", &[&"日"]);
-        settle_composition();
-        check("input");
-        editor.emit_by_name::<()>("preedit-changed", &[&""]);
-        settle_composition();
-
-        cover(215.);
-        move_cursor(2);
-        settle_composition();
-        check("cursor");
-        cover(215.);
-        move_cursor(1);
-        heading.grab_focus();
-        settle_composition();
-        assert_eq!(axis.value(), 215.);
-        editor.grab_focus();
-        settle_composition();
-        check("focus");
-        // GTK's focus animation can restore the old offset on its next tick.
-        wait_for_editor_frame(&window);
-        check("focus after paint");
-
-        heading.set_visible(false);
-        cover(215.);
-        move_cursor(3);
-        settle_composition();
-        assert_eq!(axis.value(), 215.);
-
-        heading.set_visible(true);
-        scroll.content.move_(&native.widget, 0., 320.);
-        cover(315.);
-        move_cursor(2);
-        settle_composition();
-        assert_eq!(axis.value(), 315.);
-        window.close();
-    }
-}
-
-#[gtk4::test]
-#[ignore = "requires a GTK display"]
-fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
-    let mut frames = replies(note(), [Action::End]);
-    let c = frames[0]
-        .controls
-        .iter_mut()
-        .find(|c| c.kind == Kind::Field && !c.multiline)
-        .unwrap();
-    let (tx, _) = mpsc::channel();
-    let (mut native, editor) = mounted_field(c, tx.clone());
-    native.widget.set_size_request(150, 44);
-    let editor = editor.downcast::<gtk4::Text>().unwrap();
-    let port = |rows| Port {
-        extent: (960, 1200),
-        hide_bars: true,
-        joins_press: true,
-        quiet: None,
-        program: None,
-        rows,
-        snap: Default::default(),
-    };
-    let outer = scroll::Scroll::new(c.target, tx.clone());
-    outer.apply(&port(None));
-    let list = scroll::Scroll::new(c.target, tx);
-    list.apply(&port(Some((400, 800))));
-    list.window.set_size_request(240, 140);
-    list.content.put(&native.widget, 420., 550.);
-    outer.content.put(&list.window, 320., 300.);
-    let window = caret_window(&outer.window, &editor, 300, 180);
-    let layout = || {
-        settle_composition();
-        wait_for_editor_frame(&window);
-    };
-    let axis = list.window.vadjustment();
-    let page = outer.window.vadjustment();
-    let cover = |requested| {
-        page.set_value(0.);
-        outer.window.hadjustment().set_value(0.);
-        list.window.hadjustment().set_value(0.);
-        axis.set_value(requested);
-        layout();
-        assert_eq!(axis.value(), requested);
-        assert_eq!(page.value(), 0.);
-    };
-    let check = || {
-        let (caret, _) = editor.compute_cursor_extents(editor.position() as usize);
-        for viewport in [&list.window, &outer.window] {
-            let p = editor
-                .compute_point(viewport, &graphene::Point::new(caret.x(), caret.y()))
-                .unwrap();
-            assert!(
-                p.y() >= 0. && p.y() + caret.height() <= viewport.height() as f32,
-                "caret outside viewport at {p:?}, requested {}, page {}",
-                axis.value(),
-                page.value()
-            );
-            assert!(
-                p.x() >= 6. && p.x() < viewport.width() as f32 - 6.,
-                "horizontal caret at {p:?}"
-            );
-        }
-    };
-    // A pending jump displays the end of the mounted rows. Moving the
-    // insertion point must reveal the same row in both enclosing ports.
-    cover(970.);
-    editor.set_position(2);
-    layout();
-    check();
-    assert!((549.0..=551.0).contains(&axis.value()));
-    assert!((163.0..=166.0).contains(&page.value()));
-
-    cover(0.);
-    c.title = "a".into();
-    native.apply(c, 0, &mut Default::default());
-    layout();
-    assert_eq!(editor.text(), "a");
-    assert_eq!(axis.value(), 0.);
-    assert_eq!(page.value(), 0.);
-    editor.emit_by_name::<()>("preedit-changed", &[&"日"]);
-    layout();
-    check();
-    editor.emit_by_name::<()>("preedit-changed", &[&""]);
-
-    native.widget.set_size_request(540, 44);
-    cover(970.);
-    assert!(editor.width() > list.window.width());
-    editor.set_position(0);
-    layout();
-    check();
-
-    // Focusing a wide entry can animate the viewport towards its far
-    // edge while Home places the cursor in the part already on screen.
-    let x = list.window.hadjustment();
-    x.set_value(396.);
-    layout();
-    let viewport = list
-        .window
-        .child()
-        .and_downcast::<gtk4::Viewport>()
-        .unwrap();
-    viewport.scroll_to(&native.widget, None);
-    editor.set_position(1);
-    layout();
-    check();
-    let before = x.value();
-    wait_for_editor_frame(&window);
-    wait_for_editor_frame(&window);
-    assert_eq!(x.value(), before, "focus animation hid a visible cursor");
-    check();
-
-    // With animations disabled the offset changes before GTK lays
-    // out the new position of the entry inside its parent.
-    x.set_value(x.upper());
-    editor.set_position(0);
-    layout();
-    check();
-    window.close();
-}
-
-// A provider can discard duplicate cursor rectangles before it converts
-// widget coordinates to surface coordinates.
-#[derive(Default)]
-pub struct CandidateData {
-    last: Cell<Option<gdk::Rectangle>>,
-    sent: Cell<u32>,
-    moved: Cell<u32>,
-}
-
-#[glib::object_subclass]
-impl ObjectSubclass for CandidateData {
-    const NAME: &'static str = "ExactTestCandidateContext";
-    type Type = CandidateContext;
-    type ParentType = gtk4::IMContext;
-}
-impl ObjectImpl for CandidateData {}
-impl IMContextImpl for CandidateData {
-    fn preedit_string(&self) -> (glib::GString, gtk4::pango::AttrList, i32) {
-        ("draft".into(), gtk4::pango::AttrList::new(), 0)
-    }
-
-    fn set_cursor_location(&self, area: &gdk::Rectangle) {
-        self.sent.set(self.sent.get() + 1);
-        if self.last.replace(Some(*area)) != Some(*area) {
-            self.moved.set(self.moved.get() + 1);
-        }
-    }
-}
-
-glib::wrapper! {
-    pub struct CandidateContext(ObjectSubclass<CandidateData>) @extends gtk4::IMContext;
-}
-
-#[gtk4::test]
-#[ignore = "requires a GTK display"]
-fn seeded_candidate_location_follows_composing_fields_through_scroll() {
-    let frames = replies(note(), [Action::End]);
-    for c in frames[0].controls.iter().filter(|c| c.kind == Kind::Field) {
-        let (tx, _) = mpsc::channel();
-        let (native, field) = mounted_field(c, tx.clone());
-        native.widget.set_size_request(240, 76);
-        let scroll = scroll::Scroll::new(c.target, tx);
-        scroll.apply(&Port {
-            extent: (640, 720),
-            hide_bars: true,
-            joins_press: true,
-            quiet: None,
-            program: None,
-            rows: None,
-            snap: Default::default(),
-        });
-        let other = Button::new();
-        scroll.content.put(&native.widget, 84., 112.);
-        scroll.content.put(&other, 0., 140.);
-        // A tiling compositor can make the window wider than the document.
-        scroll.window.set_size_request(360, 228);
-        let fixed = Fixed::new();
-        fixed.put(&scroll.window, 0., 0.);
-        let window = Window::builder().child(&fixed).build();
-        window.present();
-        field.grab_focus();
-        settle_composition();
-        let key = field
-            .observe_controllers()
-            .iter::<glib::Object>()
-            .flatten()
-            .filter_map(|c| c.downcast::<gtk4::EventControllerKey>().ok())
-            .find(|k| k.im_context().is_some())
-            .unwrap();
-        let original = key.im_context().unwrap();
-        let probe = glib::Object::new::<CandidateContext>();
-        key.set_im_context(Some(&probe));
-        let log = probe.imp();
-        wait_for_editor_frame(&window);
-        let place = |x, y| {
-            scroll.window.hadjustment().set_value(x);
-            scroll.window.vadjustment().set_value(y);
-            wait_for_editor_frame(&window);
-        };
-        let composing = |text: &str| {
-            field.emit_by_name::<()>("preedit-changed", &[&text]);
-            settle_composition();
-        };
-        place(0., 0.);
-        let initial = log.sent.get();
-        place(0., 32.);
-        assert_eq!(log.sent.get(), initial);
-        composing("字");
-        place(0., 32.);
-        let first = log
-            .last
-            .get()
-            .expect("composition needs a cursor rectangle");
-        assert!(first.height() > 0);
-        let sent = log.sent.get();
-        place(0., 32.);
-        assert_eq!(log.sent.get(), sent, "unchanged paint");
-        for (x, y) in [(0., 68.), (40., 68.), (40., 92.)] {
-            let before = log.moved.get();
-            place(x, y);
-            assert!(log.moved.get() > before, "duplicate dropped at {x} {y}");
-            let current = log.last.get().unwrap();
-            assert_eq!(
-                (current.x(), current.y(), current.height()),
-                (first.x(), first.y(), first.height())
-            );
-        }
-        composing("");
-        let sent = log.sent.get();
-        place(40., 56.);
-        assert_eq!(log.sent.get(), sent);
-        composing("月");
-        place(40., 56.);
-        assert!(log.sent.get() > sent);
-        other.grab_focus();
-        let sent = log.sent.get();
-        place(40., 85.);
-        assert_eq!(log.sent.get(), sent);
-        if let Some(text) = field.downcast_ref::<gtk4::Text>() {
-            // The provider marks the whole word with its cursor at the start.
-            native.widget.set_size_request(530, 44);
-            scroll.content.move_(&native.widget, 332., 96.);
-            text.grab_focus();
-            text.set_position(0);
-            settle_composition();
-            place(0., 0.);
-            composing("draft");
-            wait_for_editor_frame(&window);
-            let (end, _) = text.compute_cursor_extents(5);
-            let point = text
-                .compute_point(&scroll.window, &graphene::Point::new(end.x(), 0.))
-                .unwrap();
-            assert!(point.x() < 360., "clipped marked text at {point:?}");
-            composing("");
-        }
-        key.set_im_context(Some(&original));
-        window.close();
-    }
 }
 
 #[cfg(feature = "commands")]
@@ -887,7 +598,9 @@ fn seeded_text_commands_follow_the_live_selection_once() {
         let editors = native::Editors::watch(&window, tx);
         editors.register(&native);
         window.present();
-        wait_for_editor_frame(&window);
+        // Without the focus a window on Wayland loses the primary selection, and GTK then
+        // collapses the selection of a text view.
+        semantics::wait_for_focus(&window);
         let body = native::editor(&native.widget);
         let line = native
             .widget
@@ -1101,7 +814,7 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
     let window = Window::builder().child(&native.widget).build();
     window.present();
     view.grab_focus();
-    let hint = || {
+    let inked = || {
         wait_for_editor_frame(&window);
         let (w, h) = (view.width(), view.height());
         let frame = gtk4::Snapshot::new();
@@ -1112,17 +825,26 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
             .unwrap()
             .draw(&Context::new(&image).unwrap());
         let mut ink = [false; 2];
+        let (mut min, mut max) = ([i32::MAX; 2], [i32::MIN; 2]);
         image
             .with_data(|pixels| {
-                for pixel in pixels.chunks_exact(4) {
+                for (i, pixel) in pixels.chunks_exact(4).enumerate() {
                     let [_, r, g, b] = u32::from_ne_bytes(pixel.try_into().unwrap()).to_be_bytes();
-                    ink[0] |= r > 165 && g < 100 && b < 100;
-                    ink[1] |= g > 165 && r < 100 && b < 100;
+                    let red = r > 165 && g < 100 && b < 100;
+                    let green = g > 165 && r < 100 && b < 100;
+                    ink[0] |= red;
+                    ink[1] |= green;
+                    if red || green {
+                        let at = [i as i32 % w, i as i32 / w];
+                        min = std::array::from_fn(|k| min[k].min(at[k]));
+                        max = std::array::from_fn(|k| max[k].max(at[k]));
+                    }
                 }
             })
             .unwrap();
-        ink
+        (ink, min, max)
     };
+    let hint = || inked().0;
     let accessible =
         || gtk4::test_accessible_has_property(&view, gtk4::AccessibleProperty::Placeholder);
     assert_eq!(
@@ -1154,10 +876,39 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
     assert!(!view.is_editable());
     assert_eq!(hint(), [false, true], "the same hint follows the palette");
     c.meta.preferences.as_mut().unwrap().read_only = false;
-    c.meta.placeholder = Some("Another line\n".repeat(40));
+    c.meta.placeholder = Some("n ".repeat(400));
     native.apply(c, 0, &mut Default::default());
-    assert_eq!(hint(), [false, true]);
+    let (ink, start, end) = inked();
+    assert_eq!(ink, [false, true]);
     assert_eq!(extent(), empty);
+    let (w, h) = (view.width(), view.height());
+    assert!(
+        end[0] >= w - 24 && end[1] >= h - 30,
+        "the hint fills {end:?}"
+    );
+    // The right and the bottom inset change alone: each has to repaint the hint.
+    for [top, right, bottom, left] in [[6, 24, 0, 8], [6, 24, 30, 8], [12, 24, 30, 36]] {
+        c.inner = Some(Box::new(crate::desktop::worker::Inner {
+            clip: None,
+            text: [top, right, bottom, left].map(|v| v as f32),
+        }));
+        native.apply(c, 0, &mut Default::default());
+        let (ink, min, max) = inked();
+        assert_eq!(ink, [false, true]);
+        // The default margins are 8 on the left and 6 above.
+        assert_eq!(
+            min,
+            [start[0] + left - 8, start[1] + top - 6],
+            "the hint starts at the insets"
+        );
+        assert!(
+            max[0] < w - right && max[1] < h - bottom,
+            "the hint ends at {max:?}"
+        );
+    }
+    c.inner = None;
+    native.apply(c, 0, &mut Default::default());
+    assert_eq!(inked(), ([false, true], start, end));
     assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
     buffer.begin_user_action();
     buffer.insert_at_cursor("draft");
@@ -1202,6 +953,7 @@ fn seeded_held_row_keeps_wheel_travel_when_focus_leaves() {
     list.apply(&Port {
         extent: (320, 1600),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,
@@ -1413,5 +1165,42 @@ fn seeded_list_query_preserves_only_the_held_button() {
         assert_eq!(actions.next(), (!replace).then_some(target));
         assert_eq!(actions.next(), None);
         window.close();
+    }
+}
+
+/// The button is a widget over the page. An opaque item that `order` puts above it needs a
+/// widget of its own, because the page is under every widget.
+#[test]
+fn seeded_opaque_item_raised_by_order_covers_the_button_under_it() {
+    for (order, covers) in [("", false), ("order=1", true), ("z-index=1", true)] {
+        let plan = contract::compile(&format!(
+            r##"component App:
+  view:
+    row:
+      box testId="panel" {order} width=60 height=40 margin-right=-60 background-color="#003399"
+      button "Under" testId="under" width=60 height=40
+"##
+        ))
+        .unwrap();
+        let mut host: Host = Host::boot(plan, "/", (), (), (200, 64)).unwrap();
+        host.frame().unwrap();
+        let (_, controls, _) = project::<false>(
+            &mut Vec::new(),
+            &host.surface(),
+            None,
+            &Visits::default(),
+            false,
+            &HashMap::new(),
+            Pictures::default(),
+            #[cfg(feature = "world-trial")]
+            &mut Receipt::default(),
+        )
+        .unwrap();
+        let at = |id| {
+            let node = host.find(id).unwrap();
+            controls.iter().position(|c| c.target.node == node)
+        };
+        let panel = at("panel").filter(|&panel| controls[panel].background.is_some());
+        assert_eq!(panel > at("under"), covers, "{order}");
     }
 }
