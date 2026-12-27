@@ -184,12 +184,13 @@ fn a_share_uses_the_apps_own_sign_in() -> Result<()> {
         }
         fs::write(app.path().join(file), source)?;
     }
-    let club = build::build_path(
-        build::Options::development(true),
-        "club",
-        &app.path().join("app.contract"),
-        true,
-    )?;
+    // The product of `exact build ios --sdk simulator`.
+    let options = build::Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let club = build::build_path(options, "club", &app.path().join("app.contract"), true)?;
     let sender =
         build::build_simulator_app("sender", &fixtures.join("sender").join("app.contract"))?;
     let seen = listen(server);
