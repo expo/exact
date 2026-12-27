@@ -34,6 +34,8 @@ pub mod app_http;
 pub mod bars;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub mod desktop;
+#[cfg(feature = "event-streams")]
+pub mod event_streams;
 pub mod font;
 pub mod frame;
 pub mod host;
@@ -41,6 +43,7 @@ pub mod host;
     feature = "loopback",
     feature = "web-reads",
     feature = "app-http",
+    feature = "event-streams",
     all(target_os = "linux", feature = "http-tls")
 ))]
 mod http_agent;
@@ -106,3 +109,12 @@ pub use host::{After, Calls, Host, Http, Keyboard, Leave, Pictures, Search, TOUC
 pub use keys::{Held, Key, Keys};
 pub use paint::Painted;
 pub use remote::Direction;
+
+/// With animations off, a list that ends is over at once, and an endless one never starts.
+#[cfg(all(target_os = "linux", any(feature = "desktop", feature = "frames")))]
+fn end_at_once(animations: &mut exact_motion::Animations) {
+    animations.0.retain(|a| a.end_time().is_finite());
+    for animation in &mut animations.0 {
+        (animation.duration, animation.delay) = (0., 0.);
+    }
+}

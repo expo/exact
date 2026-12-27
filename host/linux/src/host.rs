@@ -111,6 +111,12 @@ pub trait Calls {
 
     fn cancel(&mut self, _key: u64) {}
 
+    /// The streams that the app's package declares.
+    #[cfg(feature = "event-streams")]
+    fn event_streams(&self) -> Option<crate::event_streams::Declared> {
+        None
+    }
+
     /// A person picked a file, and `name` is these bytes of the window's `copy`.
     #[cfg(feature = "app-http")]
     fn picked(&self, _name: &str, _copy: &Arc<std::fs::File>, _bytes: std::ops::Range<u64>) {}
@@ -354,8 +360,10 @@ pub struct Host<
     http: H,
     #[cfg(feature = "loopback")]
     loopback: Option<Box<crate::Loopback>>,
+    #[cfg(feature = "event-streams")]
+    pub(crate) streams: Option<Box<crate::event_streams::Connections>>,
     /// What reaches the session from other threads, until a pass delivers it.
-    mailbox: Arc<Mailbox>,
+    pub(crate) mailbox: Arc<Mailbox>,
     #[cfg(feature = "paired-arrows")]
     defer_replies: bool,
     /// The calls asked and not yet answered, by the number each answer carries.
@@ -410,7 +418,7 @@ pub struct Host<
     asks: Vec<(String, asks::Ask)>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
-    editor: Option<Editing>,
+    editor: Option<Box<Editing>>,
     blur: Option<Editor>,
     closed: bool,
     /// Whether the app last asked to show its window or to hide it.
@@ -453,7 +461,7 @@ pub struct Host<
     #[cfg(feature = "places")]
     places: bool,
     #[cfg(feature = "dialogs")]
-    dialogs: dialogs::Dialogs,
+    dialogs: Option<Box<dialogs::Dialogs>>,
     /// The finger on the display.
     contact: Option<pointer::Contact>,
 }
@@ -658,18 +666,6 @@ impl<
         self.stale = true;
     }
 
-    /// Answer `prefers-reduced-motion` in the app's styles.
-    pub fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
-        let preferences = self.engine.viewport_sample().preferences;
-        if (preferences & 1 != 0) == reduced {
-            return Ok(());
-        }
-        self.engine
-            .resize_preferences(preferences & !1 | u32::from(reduced));
-        self.stale = true;
-        self.settle()
-    }
-
     /// Run every turn that is ready, answer the calls and the HTTP work they release, do
     /// what their actions ask of the host, and apply the revision they publish, which is
     /// acknowledged when its frame is presented ([`Host::present`]). This is the one place
@@ -711,7 +707,12 @@ impl<
                 Some(s) => s.release(&mut self.engine),
                 None => self.engine.take_work(),
             };
-            if C::cancellable() {
+            // The engine stops a retired stream when it hands out the cancelled work.
+            #[cfg(feature = "event-streams")]
+            let streams_run = self.streams.is_some();
+            #[cfg(not(feature = "event-streams"))]
+            let streams_run = false;
+            if C::cancellable() || streams_run {
                 for retired in self.engine.take_cancelled() {
                     // An action can cancel the call that it has just sent.
                     calls.retain(|call| call.capability.ticket() != retired);
@@ -725,6 +726,8 @@ impl<
                 }
             }
             let called = !calls.is_empty();
+            #[cfg(feature = "event-streams")]
+            let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
             if press && turn == 0 {
                 for (earlier, text) in self.engine.take_ordered_clipboard_writes(&mut calls) {
@@ -769,6 +772,8 @@ impl<
                             _resume = s.deliver(&mut self.engine, batch);
                         }
                     }
+                    #[cfg(feature = "event-streams")]
+                    Mail::Streamed(id, heard) => self.hear_stream(id, heard),
                     Mail::Called(call, reply) => {
                         if let Some(capability) = self.asked.remove(&call) {
                             self.engine.deliver(&capability, Reply::Called(reply));
@@ -837,8 +842,8 @@ impl<
                 #[cfg(feature = "dialogs")]
                 {
                     self.follow_dialogs();
-                    if self.report_closed()? {
-                        continue;
+                    if let Some(dialogs) = &mut self.dialogs {
+                        dialogs.closed.clear();
                     }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
@@ -949,11 +954,7 @@ impl<
             answer
         };
         #[cfg(feature = "script-worker")]
-        let answer = {
-            let mut answer = answer;
-            answer.target = Some((call.target.clone(), call.capability.info().kind));
-            answer
-        };
+        let answer = answer.issued_for(call.target.clone(), call.capability.info().kind);
         let mut reader = exact_plan::bytes::Reader::new(&call.args);
         let decoded = match Value::decode(&mut reader) {
             Ok(value) => value,
@@ -1076,7 +1077,7 @@ impl<
         let focus = self.live_focus();
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)))?;
+            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), 0)?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
@@ -1365,20 +1366,25 @@ impl<
     /// Tell the app whether its window fills the display.
     #[cfg(feature = "full-screen")]
     pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
-        use exact_engine_api::{InsetViewport, WindowInsets};
-        let now = self.engine.viewport_sample();
-        let told = WindowInsets {
-            fullscreen: Some(full),
-            ..Default::default()
-        };
-        let told = self
-            .engine
-            .resize_with_window_insets(now.viewport(), now.safe_area, told);
-        match told {
-            Verdict::Idle => Ok(()),
-            Verdict::Accepted => self.settle(),
-            refused => Err(format!("full screen: {refused:?}")),
+        let now = self.engine.viewport_sample().preferences;
+        // The display mode of `exact_plan`'s viewport preferences: 0 is a window, 2 the full screen.
+        let next = now & !(7 << 11) | u32::from(full) << 12;
+        if next == now {
+            return Ok(());
         }
+        self.engine.resize_preferences(next);
+        self.settle()
+    }
+
+    /// Answer `exactViewport()` and the media queries of the app's styles.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        let now = self.engine.viewport_sample().preferences;
+        let Some(next) = facts.news(now) else {
+            return Ok(());
+        };
+        self.engine.resize_preferences(next);
+        self.settle()
     }
 
     #[cfg(any(feature = "place", feature = "kept-window"))]
@@ -1405,6 +1411,41 @@ impl<
             self.settle()?;
         }
         Ok(())
+    }
+}
+
+/// What a window tells its app beside its size.
+#[cfg(any(feature = "desktop", feature = "frames"))]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WindowFacts {
+    /// The window fills its display.
+    pub full: bool,
+    /// The desktop asks for dark windows, whatever scheme the app chose for itself.
+    pub dark: bool,
+    pub reduced: bool,
+}
+
+#[cfg(any(feature = "desktop", feature = "frames"))]
+impl WindowFacts {
+    /// The preferences to give an engine that has `now`; none when it knows these facts already.
+    pub fn news(self, now: u32) -> Option<u32> {
+        // The bits of `exact_plan`'s viewport preferences. `fullscreen` is display mode 2.
+        const MASK: u32 = 1 | 1 << 4 | 7 << 11;
+        let facts =
+            u32::from(self.reduced) | u32::from(self.dark) << 4 | u32::from(self.full) << 12;
+        (now & MASK != facts).then_some(now & !MASK | facts)
+    }
+
+    /// Whether the collection's engine learned something, and must settle.
+    #[cfg(feature = "origin")]
+    pub fn tell(self, engine: &mut exact_engine_origin::Collecting) -> bool {
+        let now = engine.engine().viewport_sample().preferences;
+        // `measured` runs the replies that wait, so only a caller that settles may call it.
+        let news = self.news(now);
+        news.is_some_and(|next| {
+            engine.measured(|engine| engine.resize_preferences(next));
+            true
+        })
     }
 }
 

@@ -228,6 +228,21 @@ component App:
         link testId="link" href="/":
           text "Meaning"
           text "Cat"
+        link testId="auto" href="/":
+          dl:
+            dt:
+              text "Meaning"
+            dd:
+              text "Cat"
+        link testId="authored" href="/":
+          text "Meaning"
+          text "Cat"
+          image "symbol:forward-chevron" aria-hidden=true
+        link testId="shown-if" href="/":
+          text "Meaning"
+          text "Cat"
+          if !flag:
+            image "symbol:forward-chevron" aria-hidden=true
         column testId="column":
           text "Meaning"
           text "Cat"
@@ -278,6 +293,11 @@ fn inspect_grouped_layout_before_the_generated_wrapper() {
         assert_eq!(read["result"]["checkpoint"], opened["result"]["checkpoint"]);
         read["result"]["presentation"].clone()
     };
+    assert_eq!(inspect("auto")["disclosure"], "automatic");
+    assert_eq!(inspect("authored")["disclosure"], "authored");
+    assert_eq!(inspect("link")["disclosure"], "none");
+    // The condition hides the indicator, and the row still has its author's.
+    assert_eq!(inspect("shown-if")["disclosure"], "authored");
     let direct = inspect("meaning");
     let wrapped = inspect("wrapped");
     let extra = inspect("extra");

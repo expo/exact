@@ -72,10 +72,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         let before = std::mem::replace(&mut self.pointing.over, over.clone());
         for &node in before.iter().rev().filter(|n| !over.contains(n)) {
-            self.hover(node, false)?;
+            self.hover(node, None)?;
         }
         for &node in over.iter().filter(|n| !before.contains(n)) {
-            self.hover(node, true)?;
+            if let Some(control) = self
+                .presented()
+                .and_then(|f| f.hovers.iter().find(|c| c.node == node))
+            {
+                let r = control.rect;
+                self.hover(node, Some([r.x, r.y, r.w, r.h].map(|n| n as f32)))?;
+            }
         }
         Ok(())
     }
@@ -89,6 +95,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         match self.hit(x, y).filter(|&n| self.enabled(n)) {
             Some(n) if self.editable(n) => Cursor::Text,
+            Some(n)
+                if self.text_action(n)
+                    && self.kind(n) == Some(Kind::Text)
+                    && self.snapshot.parent(n).and_then(|p| self.kind(p)) == Some(Kind::Text) =>
+            {
+                Cursor::Link
+            }
             Some(n)
                 if self
                     .companion

@@ -10,20 +10,17 @@ import UIKit
 /// view: a change of login hands it back before the old view goes, so its health mark is never
 /// cancelled, and it closes with the scene. The origin and its observers hang off this
 /// controller and go with its scene (P12). `AccountScene` is the scene of an app with several.
+///
+/// `ScreenController` places the view like the view of any other app.
 @MainActor
-class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
+class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
   var window: UIWindow?
-  private(set) var mounted: SessionView?
+  var pageID: UInt64 { 1 }
+  var mounted: SessionView? { sessions.first }
   private var host: AccountOriginHost?
   private var refusal: UILabel?
 
-  override func viewDidLayoutSubviews() {
-    super.viewDidLayoutSubviews()
-    let area = view.safeAreaLayoutGuide.layoutFrame
-    guard area.width > 0, area.height > 0 else { return }
-    if let mounted { _ = mounted.resize(area) }
-    begin(area)
-  }
+  override func openSessions(in area: CGRect) { begin(area) }
 
   var bodyFont: Float {
     Float(UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
@@ -81,18 +78,19 @@ class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
   }
 
   func mount(_ session: UnsafeMutableRawPointer?, at url: String = "exact3:///") {
-    mounted = remount { session.flatMap(self.shown) }
+    remount { session.flatMap(self.shown) }
     mounted?.open(url, launching: true)
   }
 
-  /// The view shown after the mounted one, which hands the delivery host back first.
-  private func remount(_ make: () -> SessionView?) -> SessionView? {
-    AccountOriginRemount.swap(
+  /// Shows another view, or none, after the mounted one, which hands the delivery host back first.
+  private func remount(_ make: () -> SessionView?) {
+    let next = AccountOriginRemount.swap(
       mounted, keep: { keepOriginDelivery(self.deliveryOwner, from: $0) },
       dispose: {
         $0.dispose()
         $0.removeFromSuperview()
       }, make: make, lend: { lendOriginDelivery(self.deliveryOwner, to: $0) })
+    sessions = next.map { [$0] } ?? []
   }
 
   private func shown(_ session: UnsafeMutableRawPointer) -> SessionView? {
@@ -111,6 +109,7 @@ class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
     attachRangeReader(shown, session)
     shown.font = bodyFont
     view.addSubview(shown)
+    followPage(self, shown)
     return shown
   }
 
@@ -137,7 +136,6 @@ class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
   ) {
     guard let scene = scene as? UIWindowScene else { return }
     let window = UIWindow(windowScene: scene)
-    view.backgroundColor = .systemBackground
     window.rootViewController = self
     self.window = window
     window.makeKeyAndVisible()
@@ -146,7 +144,7 @@ class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
   // https://developer.apple.com/documentation/uikit/uiscenedelegate/scenediddisconnect(_:)
   func sceneDidDisconnect(_ scene: UIScene) {
     // The view goes before the origin it was made from.
-    mounted = remount { nil }
+    remount { nil }
     end()
     window = nil
   }
@@ -157,6 +155,8 @@ class AccountOriginStartup: UIViewController, UIWindowSceneDelegate {
     closeOriginDelivery(deliveryOwner)
   }
 }
+
+@MainActor private func followPage(_: some UIViewController, _: some UIView) {}
 
 // Without delivery these private generic fallbacks compile to nothing; an app with
 // `delivery.json` carries the account scene's own in `Links.swift`, which outrank them.

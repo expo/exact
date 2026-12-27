@@ -134,6 +134,7 @@ pub(crate) fn face_counts(
                                         | StyleId::TextColor
                                         | StyleId::WhiteSpace
                                         | StyleId::LineClamp
+                                        | StyleId::Fit
                                         | StyleId::TextAlign
                                 )
                             } else {
@@ -144,6 +145,7 @@ pub(crate) fn face_counts(
                                         | StyleId::FontWeight
                                         | StyleId::SymbolRendering
                                         | StyleId::SymbolPalette
+                                        | StyleId::SymbolVariant
                                 )
                             }
                         }),

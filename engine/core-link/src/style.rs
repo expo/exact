@@ -18,6 +18,9 @@ use exact_plan::{BindingsRow, Plan, Value};
 
 #[path = "box_values.rs"]
 mod box_values;
+#[cfg(exact_dials)]
+#[path = "style_dials.rs"]
+pub(crate) mod dials;
 #[path = "math.rs"]
 pub mod math;
 #[cfg(exact_theme_modes)]
@@ -62,8 +65,9 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
-// A class choice can omit a list's own padding on one arm. The product
-// evaluates that arm through the parser instead of the literal metric link.
+// A class choice can omit a list's own padding on one arm, and a windowed section's footer
+// chooses the margin below it. The product evaluates each arm through the parser instead of
+// the literal metric link.
 pub(super) fn product_literal(
     plan: &Plan,
     b: &BindingsRow,
@@ -79,25 +83,41 @@ pub(super) fn product_literal(
     } else {
         Roles::read(None)
     };
-    if !b.written
-        && matches!(
-            value.as_str(),
-            Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top")
-        )
-    {
+    // A Mac session opens in the web column.
+    let session = if column == Column::Mac {
+        Column::Web
+    } else {
+        column
+    };
+    let chosen = match value.as_str().filter(|_| !b.written) {
+        Some(
+            "-exact-grouped-list-bottom"
+            | "-exact-grouped-cell-min-height"
+            | "-exact-grouped-stack-min-height"
+            | "-exact-grouped-row-min-height"
+            | "-exact-grouped-stack-padding-block"
+            | "-exact-grouped-row-padding-block",
+        ) => Some(column),
+        // A list writes these spaces as literals too, which the session's column decides.
+        Some(
+            "-exact-grouped-compact-list-top"
+            | "-exact-grouped-section-bottom"
+            | "-exact-grouped-section-bottom-footer"
+            | "-exact-grouped-compact-section-bottom",
+        ) => Some(session),
+        _ => None,
+    };
+    if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
-    if value.as_str().and_then(calc::math_function).is_some()
-        && b.style_id()
-            .and_then(super::style_operand)
-            .is_some_and(|p| p.accepts_math_input())
+    let calculation = value.as_str().and_then(calc::math_function).is_some();
+    if (calculation || b.written)
+        && b.style_id().is_some_and(|id| {
+            (is_length(id) && id != StyleId::LineHeight)
+                || matches!(super::paint::field(id.name()), Some(PaintField::Corner(_)))
+        })
     {
-        let column = if column == Column::Mac {
-            Column::Web
-        } else {
-            column
-        };
-        return parse_in_column(plan, b, value, column);
+        return parse_in_column(plan, b, value, session);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
@@ -131,10 +151,18 @@ pub(crate) fn parse_with_roles_and_themes(
     if value.as_str().and_then(metrics::sheet).is_some() {
         return None;
     }
-    // Reject any fallback to the process scale. The column reader substitutes
-    // lengths before the setter runs.
+    #[cfg(exact_dials)]
+    if let Some(ink) = dials::ink(plan, binding, value, allow_roles) {
+        return Some((ink, Vec::new()));
+    }
+    // The column reader replaces scale names before the setter runs. A remaining
+    // base name must read a fixed app length, or it could use the process scale.
     let (declaration, read) = theme::recorded(|| set(plan, binding, value, allow_roles));
-    if read.iter().any(|name| scale::is_base(name)) {
+    if read.iter().any(|name| {
+        scale::is_base(name)
+            && !matches!(exact_core_plan::theme_fixed_scalar(plan, name),
+                Some((1, value)) if !scale::is_base(value))
+    }) {
         return None;
     }
     let declaration = declaration?;
@@ -354,6 +382,10 @@ pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p s
 
 /// Whether a token's text is a colour of its own, which no tint around it decides.
 pub(crate) fn own_colour(css: &str) -> bool {
+    #[cfg(exact_dials)]
+    if exact_color::dial::follows(css) {
+        return true;
+    }
     exact_kernel_style::Color::parse(css).is_some()
         || matches!(
             ColorValue::parse_light_dark(css),
@@ -627,6 +659,9 @@ fn set(
         K::FontStyle => Some(|p| p.font_style as u16),
         K::FontFamily => Some(|p| p.font_family),
         K::FontVariantNumeric => Some(|p| p.font_variant_numeric.into()),
+        K::FontVariantCaps => Some(|p| p.font_variant_caps as u16),
+        K::SymbolVariant => Some(|p| p.symbol_variant as u16),
+        K::AllowsTightening => Some(|p| p.allows_tightening as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
         | K::FontSize
@@ -652,7 +687,10 @@ fn set(
     if id == K::Display && !matches!(value.as_str(), Some("block" | "flex" | "none")) {
         return None;
     }
-    if id == K::OverflowX && !matches!(value.as_str(), Some("auto" | "scroll")) {
+    // A computed vertical axis can clip and cannot turn a box into a scroll view.
+    let scrolls = matches!(value.as_str(), Some("auto" | "scroll"));
+    let clips = matches!(value.as_str(), Some("visible" | "hidden" | "clip"));
+    if (id == K::OverflowX && !scrolls || id == K::OverflowY) && !clips {
         return None;
     }
     // A placeholder keeps one pair, whatever accent is around it.
@@ -692,7 +730,7 @@ fn set(
                 && !lower.contains("var(--exact-safe-area-inset-")
                 && !exact_kernel_style::style::env::reads_bar_inset(&lower)
                 && !exact_kernel_style::style::env::reads_local_region(&lower)
-                && !exact_kernel_style::style::env::reads_window_insets(&lower)
+                && !exact_kernel_style::style::env::reads_optional_insets(&lower)
                 && !lower.contains(exact_kernel_style::style::env::KEYBOARD_BOTTOM))
             || (!fixed_family_token
                 && !ink
@@ -719,12 +757,10 @@ fn set(
         if id == K::PlaceholderColor {
             return None;
         }
-        let mut shown = String::new();
-        exact_plan::value::untyped_json(value, &mut shown);
-        return Some(Declaration::Invalid(format!(
-            "invalid {} value {shown}; unset",
-            id.name().replace('_', "-")
-        )));
+        return Some(Declaration::invalid_value(
+            &id.name().replace('_', "-"),
+            value,
+        ));
     }
     if !patch.mask.has(id) {
         return None;
@@ -872,6 +908,7 @@ pub(super) fn appkit_metric(
                 | "-exact-grouped-row-padding-end"
                 | "-exact-grouped-row-padding-block"
                 | "-exact-grouped-row-min-height"
+                | "-exact-grouped-cell-min-height"
                 | "-exact-grouped-value-wrap"
                 | "-exact-grouped-page-ground"
                 | "-exact-grouped-ground",
@@ -901,6 +938,9 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = Roles::read(Some(column));
+    if !b.written && value.as_str() == Some("-exact-grouped-cell-min-height") {
+        return metric_with_roles(plan, b, value, column, allow_roles);
+    }
     let declared = match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),
@@ -980,6 +1020,9 @@ fn parse_metric(
                 UIKIT_GROUPED_ROW_INSET * 64,
             )
         }
+        (metrics::READABLE_ROW_INSET, _) if column == Column::Ios => {
+            StyleValue::ReadableInset(length.length(0).ok()??)
+        }
         _ => return Some(parsed),
     };
     Some(Declaration::Set(resolved))
@@ -1027,6 +1070,7 @@ pub(super) fn metric_with_roles(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)
             | StyleValue::ControllerPadding(..)
+            | StyleValue::ReadableInset(_)
             | StyleValue::Points(_)
             | StyleValue::Calc(_)
             | StyleValue::Percent(_)
@@ -1170,7 +1214,11 @@ thread_local! {
 }
 
 /// The theme as `tuple` of the design's modes has it. The first is the default.
-fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::theme::Table {
+fn plan_theme_table(
+    plan: &Plan,
+    tuple: usize,
+    #[cfg_attr(not(exact_dials), allow(unused_variables))] read: theme_batch::Read,
+) -> exact_kernel_style::style::theme::Table {
     #[cfg(test)]
     THEME_BUILDS.set(THEME_BUILDS.get() + 1);
     use exact_kernel_style::style::theme::{self, Kind};
@@ -1181,7 +1229,8 @@ fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::the
         stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
     };
     let mut entries = Vec::new();
-    for row in &plan.theme {
+    #[cfg_attr(not(exact_dials), allow(unused_variables))]
+    for (index, row) in plan.theme.iter().enumerate() {
         let Some(kind) = Kind::of(row.kind) else {
             continue;
         };
@@ -1198,6 +1247,10 @@ fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::the
         let value = match kind {
             Kind::Type | Kind::Family => {
                 typeface::entry(kind, raw, stack).map_or(Cow::Borrowed(raw), Cow::Owned)
+            }
+            #[cfg(exact_dials)]
+            Kind::Color => {
+                dials::read(plan, index, raw, read).map_or(Cow::Borrowed(raw), Cow::Owned)
             }
             _ => Cow::Borrowed(raw),
         };
@@ -1289,144 +1342,13 @@ pub(super) fn guards(
 
 #[path = "lengths.rs"]
 mod lengths;
-pub use lengths::loaded_input;
-use lengths::{open_results, Source};
-
-#[derive(Default)]
-pub(super) struct OpenLengths<'a> {
-    pub fixed: Vec<(Value, Declaration)>,
-    pub terms: Vec<(&'a str, &'a str, math::Source)>,
-    pub unread: Vec<(&'a str, Missing<'a>)>,
-}
-
-pub(super) enum Missing<'a> {
-    Invalid,
-    Whole,
-    Part,
-    Partial(&'a str),
-    Template(&'a str),
-}
-
-/// A choice can return a complete literal on one arm and a live calculation
-/// on another. Check and emit both with the same readers.
-pub(super) fn open_lengths<'a>(
-    plan: &'a Plan,
-    binding: &BindingsRow,
-    index: usize,
-    parse: exact_core_plan::StyleLink,
-) -> OpenLengths<'a> {
-    let mut out = OpenLengths::default();
-    let Some(id) = binding.style_id().filter(|&id| is_length(id)) else {
-        return out;
-    };
-    if let Some(pair) = fixed_length(plan, binding, parse) {
-        out.fixed.push(pair);
-        return out;
-    }
-    let live = super::style_operand(id).is_some_and(|p| p.accepts_math_input());
-    let font = id == StyleId::FontSize;
-    for (source, kept) in open_results(plan, binding.expr, index, id) {
-        let (text, suffix) = match source {
-            Source::Literal(id) => {
-                let text = plan.str(id);
-                let value = Value::str(text);
-                if !needs_link(plan, binding, &value) {
-                    continue;
-                }
-                if let Some(decl @ Declaration::Set(_)) =
-                    parse(plan, binding, &value).filter(lowers)
-                {
-                    out.fixed.push((value, decl));
-                    continue;
-                }
-                if !names_function(text) && in_column(plan, binding, &value, Column::Web).is_none()
-                {
-                    continue;
-                }
-                (text, Missing::Whole)
-            }
-            Source::Template(head, tail) => {
-                let (prefix, suffix) = (plan.str(head), plan.str(tail));
-                if live {
-                    let tree = if font {
-                        calc::font_size_template(prefix, suffix)
-                    } else {
-                        math::link_segments();
-                        calc::box_template(prefix, suffix)
-                    };
-                    if let Some(term) = tree
-                        .map(math::Source::Template)
-                        .filter(|s| s.lower(&mut Vec::new()).is_some())
-                    {
-                        out.terms.push((prefix, suffix, term));
-                        continue;
-                    }
-                }
-                (prefix, Missing::Template(suffix))
-            }
-            // The rest of a shared numeric reader's template must be fixed.
-            Source::Partial(head, _, true) if live => (plan.str(head), Missing::Invalid),
-            Source::Partial(head, tail, _) => (plan.str(head), Missing::Partial(plan.str(tail))),
-            Source::Invalid(head) => (plan.str(head), Missing::Invalid),
-            Source::Part(id) => {
-                let text = plan.str(id);
-                if !names_function(text) {
-                    let value = Value::str(&format!("1{text}"));
-                    if !needs_link(plan, binding, &value)
-                        || !matches!(parse(plan, binding, &value), Some(Declaration::Set(_)))
-                    {
-                        continue;
-                    }
-                }
-                (text, Missing::Part)
-            }
-            _ => continue,
-        };
-        if !kept {
-            out.unread.push((text, suffix));
-        }
-    }
-    out
-}
-
-/// Whether the math table of a product can hold the value.
-pub(super) fn lowers(value: &Declaration) -> bool {
-    let Declaration::Set(StyleValue::Math(id)) = value else {
-        return true;
-    };
-    let source = math::Source::Dimension(*id);
-    source.lower(&mut Vec::new()).is_some()
-}
-
-/// The calculation a helper returns for constant arguments, when a product links it whole.
-fn fixed_length(
-    plan: &Plan,
-    binding: &BindingsRow,
-    parse: exact_core_plan::StyleLink,
-) -> Option<(Value, Declaration)> {
-    let value = exact_core_plan::fixed_template(plan, binding)?;
-    let decl = parse(plan, binding, &value).filter(lowers)?;
-    let whole = matches!(
-        decl,
-        Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))
-    );
-    (whole
-        || binding.is_style(StyleId::LineHeight)
-        || value.as_str().and_then(calc::math_function).is_some())
-    .then_some((value, decl))
-}
-
-/// Whether the first parenthesis in `text` opens a CSS length function.
-fn names_function(text: &str) -> bool {
-    let name = text
-        .split_once('(')
-        .and_then(|(before, _)| before.rsplit(|c: char| !c.is_ascii_alphanumeric()).next());
-    name.is_some_and(|name| {
-        ["calc", "min", "max", "clamp", "env", "var"]
-            .iter()
-            .any(|function| function.eq_ignore_ascii_case(name))
-    })
-}
+pub use lengths::{loaded_input, record_texts};
+#[path = "open_lengths.rs"]
+mod open_lengths;
+#[cfg(exact_route_results)]
+#[path = "returned_lengths.rs"]
+mod returned_lengths;
+pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing, Term};
 
 #[path = "open_colours.rs"]
 mod open_colours;

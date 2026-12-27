@@ -260,9 +260,10 @@ The picture mutation runs inside the binding before its synchronous consume.
 
 The browser check logs each step, its wait and elapsed milliseconds to stderr.
 Launch, debugger connection, page creation, navigation and page scripts each have
-15 seconds; an acceptance group has 60 seconds; close and cleanup each have
-5 seconds; a build command has 120 seconds. A missed deadline fails the run and
-blocks further test work. Cleanup still runs, terminating only owned children.
+15 seconds. An acceptance group has 60 seconds.
+Commands that compile code have ten minutes. Other check commands have 120 seconds.
+A missed deadline fails the run and blocks further test work. Cleanup still runs,
+terminating only owned children.
 The final stdout line reports the verdict, cleanup and total elapsed milliseconds.
 
 The check owns Chromium through Bun and connects Playwright over a native

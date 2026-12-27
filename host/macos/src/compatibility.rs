@@ -24,6 +24,7 @@ pub(super) fn requirements(
         (!app.resources.is_empty(), "resources"),
         (app.origin_envelope.is_some(), "origin"),
         (worlds, "worlds"),
+        (crate::calls::live_queries(plan, dir, config), "queries"),
         (config.workspace.is_some(), "workspace_bindings"),
         (!config.url_schemes.is_empty(), "url_schemes"),
         (delivery, "delivery"),
@@ -32,6 +33,8 @@ pub(super) fn requirements(
             "data_actor",
         ),
         (crate::reader::selected(plan), "reader"),
+        // The shared host links no secret store (LLP 1172.009.000 P9).
+        (exact_apple_tool::build::keeps_secrets(dir), "secrets"),
     ] {
         required.extend(selected.then_some(binding));
     }

@@ -1,5 +1,8 @@
 use super::{finding, finding_sites, run};
 
+#[path = "android/heard.rs"]
+mod heard;
+
 #[test]
 fn android_check_locates_rotation_outside_the_canvas_presenter() {
     let source = br#"component App:
@@ -21,6 +24,16 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
       text "Photo" rotate=(distance * 5)
       column rotate=(distance * 5):
         text "Child"
+      column rotate="90deg":
+        input aria-label="Inside"
+      row rotate="90deg":
+        text "Details"
+        button "Turn" rotate="-90deg"
+        progress
+      row rotate="90deg":
+        input type="checkbox" aria-label="Kept"
+      text rotate="90deg":
+        strong "Bold"
 "#;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
     for key in ["style.rotate", "style.rotate_axis"] {
@@ -29,16 +42,53 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
     for key in ["value.style.rotate", "value.style.rotate_axis"] {
         assert_eq!(
             finding_sites(&out, key),
-            [10, 11, 12, 13, 14, 15, 18].map(|line| ("app.contract", line))
+            [10, 11, 12, 13, 14, 20, 26, 28].map(|line| ("app.contract", line))
         );
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
         assert!(
             hint.contains("z axis")
-                && hint.contains("no children")
+                && hint.contains("text field")
+                && hint.contains("styled parts")
                 && hint.contains("choose")
                 && hint.contains("degrees"),
             "{hint}"
         );
+    }
+}
+
+/// The canvas keeps the pivot still with a translation, which a turn, a slide or a gesture also needs.
+#[test]
+fn android_scales_from_a_pivot_that_nothing_else_moves() {
+    let source = br#"keyframes grow:
+  from scale="0.4 1"
+  to scale="1 1"
+keyframes turn:
+  from rotate="0deg"
+  to rotate="90deg"
+component App:
+  state on = false
+  view:
+    column:
+      column transform-origin="top left" scale=(on ? "0.5 0.25" : "1 1") transition="scale 200ms":
+        input aria-label="Name"
+      column transform-origin="100% 8px" animation=(on ? "grow 1s" : "grow 2s") -exact-exit-animation=(on ? "grow 2s" : "grow 1s")
+      column transform-origin="top left" animation=(on ? "grow 1s" : "turn 1s")
+      column transform-origin="top left" rotate="45deg"
+      column transform-origin="top left" translate="4px 0px" scale=2
+      column transform-origin="top left" gesture="pan" scale=2
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    assert!(finding(&out, "style.transform_origin").is_none());
+    assert!(finding(&out, "host.android.animation").is_none());
+    for (key, lines) in [
+        ("value.style.transform_origin", vec![15, 16, 17]),
+        ("host.android.animation.transform-origin", vec![14]),
+    ] {
+        let sites: Vec<_> = lines
+            .into_iter()
+            .map(|line| ("app.contract", line))
+            .collect();
+        assert_eq!(finding_sites(&out, key), sites, "{key}: {:?}", out.findings);
     }
 }
 
@@ -264,6 +314,33 @@ fn android_locates_each_input_type_it_cannot_draw() {
 }
 
 #[test]
+fn android_locates_each_date_step_its_calendar_cannot_keep() {
+    let source = r#"component App:
+  state gap = "1"
+  action widen:
+    gap = "7"
+  view:
+    column:
+      input type="date" min="2026-12-07" step="7" aria-label="Week starting"
+      input type="date" step=gap aria-label="Day"
+      input type="date" min="2026-12-07" aria-label="Any day"
+      input type="time" min="09:00" step="900" aria-label="Time"
+      button "Widen" press=widen
+"#;
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        assert_eq!(
+            finding_sites(&out, "host.android.date-step"),
+            [("app.contract", 7), ("app.contract", 8)]
+        );
+    }
+}
+
+#[test]
 fn android_takes_both_refresh_attributes() {
     let source = r#"component App:
   state loading = false
@@ -342,6 +419,10 @@ fn check_and_build_locate_unplayed_transitions() {
   state on = false
   action flip:
     on = !on
+  action fit(cw: number, ch: number, w: number, h: number):
+    on = false
+  action place(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    on = false
   view:
     column:
       button "Flip" press=flip
@@ -352,6 +433,12 @@ fn check_and_build_locate_unplayed_transitions() {
       view gesture="pan" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       view transform-origin="top left" scale=(on ? 1.2 : 1) transition="translate 300ms"
       view transform-origin="left top" scale=1.25 transition="scale 200ms, translate 300ms"
+      view:
+        view id="photo" transition="translate 1s, scale 1s, rotate 1s, opacity 1s":
+          view transformDragFor="photo" transformgeometry=fit transformrelease=place
+      view:
+        view id="shifted" translate=(on ? "50% 0px" : "0px 0px") transition="translate 1s":
+          view transformDragFor="shifted" transformgeometry=fit transformrelease=place
 "##;
     let files = [("app.contract", source.as_bytes())];
     for command in [
@@ -374,25 +461,48 @@ fn check_and_build_locate_unplayed_transitions() {
         };
         check(
             "host.android.transition.translate",
-            &[8, 13, 14],
+            &[17, 18, 23],
             "transition",
-            "translate",
+            "in px, not as a percentage",
         );
         check(
             "host.android.transition.opacity",
-            &[9, 11],
+            &[13, 15, 20],
             "transition",
             "opacity",
         );
         check(
             "host.android.transition.rotate",
-            &[12],
+            &[20],
             "transition",
             "rotate",
         );
     }
     let (ios, _) = run("exact check ios", &files);
     assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
+}
+
+#[test]
+fn an_easing_that_android_lacks_is_named_for_scale() {
+    let source = r#"component App:
+  state on = false
+  view:
+    column:
+      view scale=(on ? 2 : 1) transition="scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="translate 1s linear, scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="translate 1s linear, scale 1s linear"
+"#;
+    let (out, _) = run(
+        "exact check android",
+        &[("app.contract", source.as_bytes())],
+    );
+    assert_eq!(out.exit_code, 1);
+    let key = "host.android.transition.scale";
+    let lines: Vec<_> = finding_sites(&out, key).iter().map(|s| s.1).collect();
+    assert_eq!(lines, [5, 6, 7]);
+    let fix = finding(&out, key).unwrap().expected.as_deref().unwrap();
+    assert!(fix.contains("a keyword such as `linear`"), "{fix}");
 }
 
 #[test]
@@ -405,6 +515,10 @@ fn immediate_changes_and_played_timings_pass() {
       view translate=(on ? "50% 0px" : "0px 0px") opacity=(on ? 0.1 : 1) transition="opacity 1s, translate -exact-spring()"
       view scale=1.25 transition="scale 150ms ease" -exact-layout-transition="200ms linear"
       view transition="opacity 1s, opacity 0s, translate 0s"
+      view gesture="pan" translate=(on ? "9px 0px" : "0px 0px") scale=(on ? 2 : 1) rotate=(on ? "9deg" : "0deg") transition="translate 1s, scale 1s, rotate 1s, opacity 0s"
+      view gesture="pan" translate=(on ? "50% 3px" : "0px 0px") transition="translate 1s linear"
+      view scale=(on ? 2 : 1) transition="scale 1s linear"
+      view gesture="pan" scale=(on ? 2 : 1) transition="scale 1s linear"
       text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       text "Spin" rotate=(on ? "360deg" : "0deg") scale=(on ? 1.2 : 1) transition="scale 1s, rotate -exact-spring()"
       view transition="none" border-style=(on ? "solid" : "none") border-color="#ffffff"
@@ -455,6 +569,24 @@ fn android_and_preview_admit_open_url_without_a_reply() {
     // The build looks the package up before it compiles anything.
     let missing = "\"game\" was not found in app Cargo.toml";
     assert!(world.findings.iter().any(|f| f.message.contains(missing)));
+}
+
+#[test]
+fn android_points_each_scroll_refusal_at_its_own_call() {
+    let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
+    for (first, second, lines) in [(page, element, [3, 4]), (element, page, [4, 3])] {
+        let source = format!(
+            "component App:\n  action go:\n    {first}\n    {second}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
+        );
+        let out = run_app("exact check android", &source);
+        assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
+        for (key, line) in ["command.scrollBy.page", "command.scrollBy"]
+            .into_iter()
+            .zip(lines)
+        {
+            assert_eq!(finding_sites(&out, key), [("app.contract", line)], "{key}");
+        }
+    }
 }
 
 #[test]
@@ -718,43 +850,20 @@ fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
     let error = finding(&out, "host.ios.backgroundModes").unwrap();
     assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
-    let (out, _) = run("exact check macos", &[app]);
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    for host in ["android", "linux"] {
-        let check = |src: &str| {
-            run(
-                &format!("exact check {host}"),
-                &[("app.contract", src.as_bytes())],
-            )
-            .0
-        };
-        let out = check(source);
-        if host == "linux" {
-            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-            let error = finding(&out, "node.video").unwrap();
-            assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
-            assert!(error.message.contains("requestPictureInPicture"));
-            assert!(!error.message.contains('{'));
-            let fixed = check("component App:\n  view:\n    text \"Film\"\n");
-            assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
-            continue;
-        }
-        for key in [
-            "command.requestPictureInPicture",
-            "command.exitPictureInPicture",
-            "handlers.event.enterpictureinpicture",
-            "handlers.event.leavepictureinpicture",
-            "handlers.event.pictureinpictureerror",
-        ] {
-            let error = finding(&out, key).unwrap();
-            assert!(
-                error.range.is_some() && error.message.contains("inline"),
-                "{host}: {error:?}"
-            );
-        }
-        let fixed = check("component App:\n  view:\n    video \"/clip.mp4\" playsinline=true\n");
-        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+    for host in ["macos", "android"] {
+        let (out, _) = run(&format!("exact check {host}"), &[app]);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    let lone = source.replace("video \"/clip.mp4\" id=\"clip\" playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused", "text \"No film\"");
+    let (out, _) = run("exact check android", &[("app.contract", lone.as_bytes())]);
+    let error = finding(&out, "command.requestPictureInPicture").unwrap();
+    assert!(error.message.contains("needs a `video`"), "{error:?}");
+    let (out, _) = run("exact check linux", &[app]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let error = finding(&out, "node.video").unwrap();
+    assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
+    assert!(error.message.contains("requestPictureInPicture"));
+    assert!(!error.message.contains('{'));
 }
 
 #[test]
@@ -938,9 +1047,11 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
     last = ""
   view:
     main keycapture=pressed:
-      input keydown=pressed submit=done aria-label="Guess"
+      input keydown=pressed keyup=pressed submit=done aria-label="Guess"
       button "Hold" press=done keyup=pressed
       column role="spinbutton" tabindex=0 keydown=pressed aria-label="Boxes" aria-valuenow="1"
+      view tabindex=0 keyup=pressed role="group" aria-label="Hint"
+      input type="checkbox" keydown=pressed aria-label="Loud"
       text last
 "#;
     let warned = |command| {
@@ -953,8 +1064,8 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
         };
         out.findings.iter().map(read).collect::<Vec<_>>()
     };
-    // The spinbutton takes keys, so the `keycapture` around it runs.
-    let expected = [(9, "keydown"), (10, "keyup")];
+    // A field takes keys, so the `keycapture` around it runs.
+    let expected = [(10, "keyup"), (13, "keydown")];
     let expected = expected.map(|(line, event)| (line, event.to_owned()));
     assert_eq!(warned("exact check android"), expected);
     assert!(warned("exact check macos").is_empty());
@@ -1039,10 +1150,10 @@ fn android_check_names_a_keyboard_event_once_with_its_places() {
     column keyup=named:
       Field(name="One", value=code, type=type, named=named)
       Field(name="Two", value=code, type=type, named=named)
-      input value=code input=type keydown=named aria-label="Place"
+      button "Place" press=type("") keydown=named
 component Field(name: string, value: string, type: action(string), named: action(string)):
   view:
-    input value=value input=type keydown=named aria-label=name
+    button name press=type(value) keydown=named
 "#;
     let out = run_app("exact check android", source);
     let lines = |f: &exact_diag::Diagnostic| -> Vec<usize> {
@@ -1090,7 +1201,7 @@ component App:
         };
         out.findings.iter().map(lines).collect::<Vec<_>>()
     };
-    assert_eq!(warned("exact check android"), [vec![16, 23], vec![17]]);
+    assert_eq!(warned("exact check android"), [[17], [23]]);
     assert!(warned("exact check ios").is_empty());
 }
 
@@ -1121,153 +1232,4 @@ fn linux_locates_independent_refusals_beside_a_video() {
     ] {
         assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
     }
-}
-
-#[test]
-fn the_web_and_android_hear_a_snap_change_and_the_other_hosts_name_it() {
-    let check = |host: &str, container: &str| {
-        let source = format!(
-            r#"component App:
-  state current = ""
-  action settled(e: SnapEvent):
-    current = e.snapTargetInline?.id ?? ""
-  view:
-    column:
-      text current
-      {container} width="15rem" height=120 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled:
-        row gap=12:
-          for name in ["A", "B"] key=name:
-            column id=name width="9rem" flex-shrink=0 scroll-snap-align="center":
-              text name
-"#
-        );
-        run(
-            &format!("exact check {host}"),
-            &[
-                (
-                    "app.json",
-                    br#"{"app":{"id":"example.shelf","name":"Shelf"}}"#,
-                ),
-                ("app.contract", source.as_bytes()),
-            ],
-        )
-        .0
-    };
-    for host in ["web", "android"] {
-        let out = check(host, "scroll");
-        assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
-    }
-    for host in ["ios", "macos", "linux"] {
-        let out = check(host, "scroll");
-        let hint = finding(&out, "handlers.event.scrollsnapchange")
-            .unwrap_or_else(|| panic!("{host}: {:?}", out.findings))
-            .expected
-            .as_deref()
-            .unwrap();
-        assert!(
-            hint.contains("`scrollend`") && hint.contains("web and Android"),
-            "{hint}"
-        );
-    }
-    let column = check("android", "column");
-    assert!(
-        column
-            .findings
-            .iter()
-            .any(|f| f.message.contains("[lower-attr-tag]")),
-        "{:?}",
-        column.findings
-    );
-}
-
-#[test]
-fn only_android_wraps_an_input() {
-    let app = br#"component App:
-  state address = ""
-  state applied = ""
-  action apply:
-    applied = address
-  view:
-    column:
-      input bind=address -exact-text-axis="vertical" field-sizing="content" width="100%" max-height="5rem" enterkeyhint="done" submit=apply aria-label="Address"
-      text applied
-"#;
-    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
-        let (report, _) = run(
-            &format!("exact check {host}"),
-            &[
-                ("app.contract", app),
-                ("app.json", include_bytes!("../../../apps/hello/app.json")),
-            ],
-        );
-        assert_eq!(
-            report.exit_code,
-            i32::from(host != "android"),
-            "{host} {report:?}"
-        );
-        let named = report.findings.iter().any(|d| {
-            let message = d.message.to_lowercase();
-            (message.contains("exact-text-axis") || message.contains("textaxis"))
-                && message.contains("overflow-wrap=\"break-word\"")
-        });
-        assert_eq!(named, host != "android", "{host} {report:?}");
-    }
-}
-
-#[test]
-fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
-    let app = |container: &str| {
-        format!(
-            "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    {container} height=300 scrolldragstart=drag scrolldragend=drag:\n      text \"Harbor\"\n"
-        )
-    };
-    let list = app("list");
-    let check = |host: &str, source: &str| {
-        run(
-            &format!("exact check {host}"),
-            &[
-                (
-                    "app.json",
-                    br#"{"app":{"id":"example.drags","name":"Drags"}}"#,
-                ),
-                ("app.contract", source.as_bytes()),
-            ],
-        )
-        .0
-    };
-    let android = check("android", &list);
-    assert!(android.findings.is_empty(), "{:?}", android.findings);
-    let column = check("android", &app("column"));
-    for event in ["scrolldragstart", "scrolldragend"] {
-        assert!(
-            finding(&column, &format!("handlers.{event}-target")).is_some(),
-            "{:?}",
-            column.findings
-        );
-    }
-    let (start, end) = (
-        "handlers.event.scrolldragstart",
-        "handlers.event.scrolldragend",
-    );
-    assert!(finding(&check("ios", &list), start).is_none());
-    for (host, keys) in [
-        ("ios", &[end][..]),
-        ("macos", &[start, end]),
-        ("linux", &[start, end]),
-    ] {
-        let out = check(host, &list);
-        for key in keys {
-            let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-            assert!(
-                hint.contains("`scrollend`") && hint.contains("Android"),
-                "{hint}"
-            );
-        }
-    }
-    let web = check("web", &list);
-    let text = format!("{:?}", web.findings);
-    assert!(
-        text.contains("`scrolldragstart`") && text.contains("Only Android"),
-        "{text}"
-    );
 }

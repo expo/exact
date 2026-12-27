@@ -23,7 +23,7 @@ internal object AudioPlaybackTest {
     private const val PAUSED = 1
     private const val MUTED = 1 shl 2
     private const val COVERED = 1 shl 6
-    private const val TICKS = 1 shl 8
+    private const val TICKS = 1 shl 10
     private const val SONG = "https://example.org/song.mp3"
 
     class Row(
@@ -213,6 +213,15 @@ internal object AudioPlaybackTest {
         val session = room.serviceIntent.getParcelableExtra<MediaSession.Token>("session")!!.session
         check(session.state?.position == 9_000L) { "the system controls are at ${session.state?.position}" }
         heard.expect("play, timeupdate 9.0", "a move while it plays")
+        song.runs(1f)
+        heard.expect("playing 9.0", "the sound at its new place")
+        room.seek(8_000)
+        song.runs(1f)
+        song.runs(0f)
+        heard.expect("", "a move on its way")
+        song.finishSeek(8_000)
+        song.runs(1f)
+        heard.expect("timeupdate 8.0, playing 8.0", "a move that arrived")
 
         song.complete()
         song.take()

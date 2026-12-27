@@ -26,6 +26,8 @@ class KeyGenParameterSpec private constructor(val alias: String) : AlgorithmPara
 /** The device's keys, which outlive a launch of the app. */
 object DeviceKeys : Provider("AndroidKeyStore", 1.0, "Test keys") {
     private fun readResolve(): Any = DeviceKeys
+    var generated = 0
+        private set
     val made = mutableMapOf<String, SecretKey>()
 
     init {
@@ -41,7 +43,10 @@ object DeviceKeys : Provider("AndroidKeyStore", 1.0, "Test keys") {
             alias = (spec as KeyGenParameterSpec).alias
         }
         override fun engineGenerateKey(): SecretKey =
-            SecretKeySpec(ByteArray(32).also(SecureRandom()::nextBytes), "AES").also { made[alias] = it }
+            SecretKeySpec(ByteArray(32).also(SecureRandom()::nextBytes), "AES").also {
+                generated++
+                made[alias] = it
+            }
     }
 
     class Store : KeyStoreSpi() {

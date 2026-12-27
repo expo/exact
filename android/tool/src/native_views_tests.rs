@@ -4,7 +4,8 @@ use crate::hybrid_verify::{
     parse_verify_hybrid_args, verify_hybrid_with, HybridExpectation, HybridVerifyOptions,
 };
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, MockTools};
-use crate::native_views::stage_android_native_views;
+use crate::link_fixture::{link_process, links, passed};
+use crate::native_views::{sdk_tests::linked_manifest, stage_android_native_views};
 use crate::native_views_library_tests::build_for_java;
 use crate::tests::elf;
 use crate::PAGE;
@@ -262,6 +263,7 @@ fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
         manifest: None,
         package: "dev.exact.mapapp".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -677,355 +679,9 @@ fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
     .expect("valid native-view APK must pass");
 }
 
-#[test]
-fn seeded_protocol_handlers_stage_only_custom_routes_without_module_code() {
-    use std::fs;
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("app");
-    fs::create_dir(&root).unwrap();
-    let plan = contract::compile(
-        r#"routes nav:
-  home "/":
-    order "/item"
-    payment "/return"
-
-component App:
-  derive link = searchParam(top(nav), "url")
-  view:
-    text link
-"#,
-    )
-    .unwrap();
-    let out = tmp.path().join("staged");
-    fs::write(
-        root.join("app.json"),
-        r#"{"app":{"id":"dev.exact.orders","name":"Orders"}}"#,
-    )
-    .unwrap();
-    assert_eq!(stage_android_native_views(&plan, &root, &out).unwrap(), 0);
-    assert!(!out.exists());
-    fs::write(
-        root.join("app.json"),
-        r#"{
-        "app":{"id":"dev.exact.orders","name":"Orders"},
-        "protocol_handlers":[
-            {"protocol":"shop","url":"/item?url=%s"},
-            {"protocol":"shop+return","url":"/return?url=%s"},
-            {"protocol":"archive","url":"/archived?url=%s","distribution_only":true}
-        ]
-    }"#,
-    )
-    .unwrap();
-    assert_eq!(stage_android_native_views(&plan, &root, &out).unwrap(), 0);
-    let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
-    for marker in [
-        "android.intent.action.VIEW",
-        "android.intent.category.DEFAULT",
-        "android.intent.category.BROWSABLE",
-        "android:scheme=",
-    ] {
-        assert_eq!(xml.matches(marker).count(), 2, "{xml}");
-    }
-    for s in ["shop", "shop+return"] {
-        assert!(xml.contains(&format!("android:scheme=\"{s}\"")));
-    }
-    // Android delivers a link to onNewIntent when this activity tops its task.
-    assert!(xml.contains(r#"android:launchMode="singleTop""#), "{xml}");
-    assert!(!xml.contains("ExactDocumentActivity"));
-    assert!(!xml.contains("archive"));
-    let kt = fs::read_to_string(out.join("ExactProtocol.kt")).unwrap();
-    assert!(
-        kt.contains(r#""shop" -> "/item?url=%s""#)
-            && kt.contains(r#""shop+return" -> "/return?url=%s""#),
-        "{kt}"
-    );
-    assert!(!kt.contains("archived"));
-    assert_eq!(fs::read_dir(out).unwrap().count(), 2);
-}
-
-fn protocol_windows() -> (tempfile::TempDir, exact_plan::Plan, Vec<u8>) {
-    compile_app(
-        r#"{"app":{"id":"dev.exact.orders","name":"Orders"},"orientation":"portrait","protocol_handlers":[{"protocol":"shop","url":"/item?url=%s"}]}"#,
-        r#"routes nav:
-  home "/":
-    order "/item"
-component App:
-  derive link = searchParam(top(nav), "url")
-  action newWindow:
-    openWindow(path("home"), reuse=false)
-  view:
-    button press=newWindow:
-      text link
-"#,
-    )
-}
-
-const PROTOCOL_LAUNCHER: &str = r#"          E: activity (line=15)
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)="exact.android.ExactActivity" (Raw: "exact.android.ExactActivity")
-            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true
-            A: http://schemas.android.com/apk/res/android:launchMode(0x0101001d)=1
-              E: intent-filter (line=25)
-                  E: action (line=26)
-                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.VIEW" (Raw: "android.intent.action.VIEW")
-                  E: category (line=27)
-                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.DEFAULT" (Raw: "android.intent.category.DEFAULT")
-                  E: category (line=28)
-                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.BROWSABLE" (Raw: "android.intent.category.BROWSABLE")
-                  E: data (line=29)
-                    A: http://schemas.android.com/apk/res/android:scheme(0x01010027)="shop" (Raw: "shop")
-"#;
-
-const PROTOCOL_EXPORTS: &str = "Java_exact_android_Native_appCreate T 00001000 00000010\n\
-                   Java_exact_android_Native_createInApp T 00001100 00000010\n\
-                   Java_exact_android_Native_open T 00001200 00000010\n";
-
-fn protocol_apk(plan: &[u8], document: bool) -> Vec<u8> {
-    let classes = [
-        "Lexact/android/ExactActivity;",
-        "Lexact/android/ExactDocumentActivity;",
-    ];
-    let dex = multi_class_dex(if document { &classes } else { &classes[..1] });
-    build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("lib/arm64-v8a/libexact_android.so", &elf(PAGE), 0),
-        ],
-        true,
-    )
-}
-
-fn verify_protocol(
-    tmp: &tempfile::TempDir,
-    apk: &[u8],
-    fragment: &str,
-    exports: &str,
-) -> crate::Result<()> {
-    let expected = HybridExpectation {
-        manifest: None,
-        package: "dev.exact.orders".into(),
-        world: None,
-        min_sdk: 29,
-        allow_cleartext: false,
-    };
-    let mut tools = MockTools::plain(&expected.package, false).with_android_exports(exports);
-    tools.tree.push_str(fragment);
-    verify_hybrid_with(
-        apk,
-        &HybridVerifyOptions {
-            app_dir: Some(tmp.path().join("app")),
-            ..Default::default()
-        },
-        &expected,
-        &tools,
-    )
-    .map(drop)
-}
-
-#[test]
-fn seeded_android_window_links_open_before_root_navigation() {
-    for (target, opens) in [
-        (r#"target="_blank""#, true),
-        (r#"window="new""#, true),
-        (r#"window="reuse""#, true),
-        (r#"window="auto""#, true),
-        (r#"target="_self""#, false),
-        (r#"target="editor""#, false),
-    ] {
-        let (tmp, plan, _) = compile_app(
-            r#"{"app":{"id":"dev.exact.orders","name":"Orders"},"protocol_handlers":[{"protocol":"shop","url":"/item?url=%s"}]}"#,
-            &format!(
-                r#"routes nav:
-  home "/":
-    order "/item"
-component App:
-  derive link = searchParam(top(nav), "url")
-  action follow(url: string):
-    nav = push(nav, url)
-  view:
-    main navigationKey=`${{top(nav).id}}` navigate=follow:
-      link "Order" href="/item" {target}
-      text link
-"#
-            ),
-        );
-        let out = tmp.path().join("staged");
-        stage_android_native_views(&plan, &tmp.path().join("app"), &out).unwrap();
-        assert_eq!(out.join("document-activity").exists(), opens, "{target}");
-    }
-}
-
-#[test]
-fn seeded_protocol_windows_keep_a_private_standard_document_activity() {
-    let (tmp, plan, _) = protocol_windows();
-    let out = tmp.path().join("staged");
-    stage_android_native_views(&plan, &tmp.path().join("app"), &out).unwrap();
-    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
-    let manifest = roxmltree::Document::parse(&xml).unwrap();
-    let ns = "http://schemas.android.com/apk/res/android";
-    let mut activities = manifest
-        .descendants()
-        .filter(|n| n.has_tag_name("activity"));
-    let primary = activities.next().unwrap();
-    let document = activities
-        .next()
-        .expect("singleTop would reuse the primary window");
-    assert!(activities.next().is_none());
-    assert_eq!(primary.attribute((ns, "launchMode")), Some("singleTop"));
-    assert_eq!(
-        document.attribute((ns, "name")),
-        Some("exact.android.ExactDocumentActivity")
-    );
-    assert_eq!(document.attribute((ns, "exported")), Some("false"));
-    assert_eq!(document.attribute((ns, "launchMode")), None);
-    assert_eq!(
-        document.attribute((ns, "screenOrientation")),
-        Some("sensorPortrait")
-    );
-    assert!(!document.children().any(|n| n.is_element()));
-    assert!(out.join("document-activity").is_file());
-}
-
-#[test]
-fn seeded_packaged_protocol_routes_match_the_exported_activity() {
-    let (tmp, _, plan) = compile_app(
-        r#"{"app":{"id":"dev.exact.orders","name":"Orders"},"protocol_handlers":[{"protocol":"shop","url":"/open?url=%s"}]}"#,
-        "routes nav:\n  home \"/\":\n    order \"/open\"\ncomponent App:\n  derive link = searchParam(top(nav), \"url\")\n  view:\n    text link\n",
-    );
-    let apk = protocol_apk(&plan, false);
-    let check = |fragment: &str, exports: &str| verify_protocol(&tmp, &apk, fragment, exports);
-    let fragment = PROTOCOL_LAUNCHER;
-    let exports = PROTOCOL_EXPORTS;
-    let leaked = verify_protocol(&tmp, &protocol_apk(&plan, true), fragment, exports).unwrap_err();
-    assert!(leaked.contains("document activity in DEX"), "{leaked}");
-    for required in ["appCreate", "createInApp", "open"] {
-        let err = check(fragment, &exports.replace(required, "missing")).unwrap_err();
-        assert!(err.contains(required), "{err}");
-    }
-    let verify = |fragment: &str| check(fragment, exports);
-    verify(fragment).unwrap();
-    for component in ["provider", "activity-alias", "receiver", "service"] {
-        let extra = format!("{fragment}          E: {component} (line=31)\n");
-        assert!(verify(&extra).is_err(), "{component}");
-    }
-    let private = r#"          E: activity (line=30)
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.Proxy"
-            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
-"#;
-    verify(&format!("{fragment}{private}")).unwrap();
-    let filters = &fragment[fragment.find("              E: intent-filter").unwrap()..];
-    for bad in [
-        String::new(),
-        fragment.replace("shop", "other"),
-        fragment.replace("action.VIEW", "action.SEND"),
-        fragment.replace("category.BROWSABLE", "category.HOME"),
-        fragment.replace("ExactActivity", "OtherActivity"),
-        fragment.replace("=true", "=false"),
-        fragment.replace("launchMode(0x0101001d)=1", "launchMode(0x0101001d)=2"),
-        fragment.replace("launchMode", "unrelated"),
-        fragment.trim_end().rsplit_once('\n').unwrap().0.to_owned(),
-        format!("{fragment}{filters}"),
-        format!("{fragment}{}", private.replace("=false", "=true")),
-        format!("{fragment}{private}{filters}"),
-        format!("{fragment}{}", filters.replace("shop", "other")),
-    ] {
-        let err = verify(&bad).unwrap_err();
-        assert!(err.contains("protocol"), "{err}");
-    }
-    let manifest = tmp.path().join("app/app.json");
-    let json = std::fs::read_to_string(&manifest).unwrap();
-    std::fs::write(&manifest, json.replace("?url=", "?missing=")).unwrap();
-    let error = verify(fragment).unwrap_err();
-    assert!(error.contains("/open?missing=%s"), "{error}");
-
-    std::fs::write(
-        manifest,
-        r#"{"app":{"id":"dev.exact.orders","name":"Orders"}}"#,
-    )
-    .unwrap();
-    let launcher = fragment.strip_suffix(filters).unwrap();
-    verify(&format!("{launcher}{private}")).unwrap();
-    for altered in [
-        private.replace("=false", "=true"),
-        private.lines().take(2).collect::<Vec<_>>().join("\n"),
-    ] {
-        let error = verify(&format!("{launcher}{altered}")).unwrap_err();
-        assert!(error.contains("exported"), "{error}");
-    }
-}
-
-#[test]
-fn seeded_packaged_protocol_windows_require_matching_manifest_and_dex() {
-    let (tmp, _, plan) = protocol_windows();
-    let apk = protocol_apk(&plan, true);
-    let settings = r#"            A: http://schemas.android.com/apk/res/android:screenOrientation(0x0101001e)=7
-            A: http://schemas.android.com/apk/res/android:configChanges(0x0101001f)=0x40000fa4
-            A: http://schemas.android.com/apk/res/android:windowSoftInputMode(0x0101022b)=0x00000012
-            A: http://schemas.android.com/apk/res/android:resizeableActivity(0x010104f6)=true
-"#;
-    let (attrs, filters) = PROTOCOL_LAUNCHER.split_at(
-        PROTOCOL_LAUNCHER
-            .find("              E: intent-filter")
-            .unwrap(),
-    );
-    let launcher = format!("{attrs}{settings}{filters}");
-    let document = format!(
-        r#"          E: activity (line=32)
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)="exact.android.ExactDocumentActivity" (Raw: "exact.android.ExactDocumentActivity")
-            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
-{settings}"#
-    );
-    let tree = format!("{launcher}{document}");
-    let verify = |tree: &str| verify_protocol(&tmp, &apk, tree, PROTOCOL_EXPORTS);
-    verify(&tree).unwrap();
-    let missing =
-        verify_protocol(&tmp, &protocol_apk(&plan, false), &tree, PROTOCOL_EXPORTS).unwrap_err();
-    assert!(missing.contains("document activity in DEX"), "{missing}");
-    let moved = verify(&format!("{attrs}{settings}{document}{filters}")).unwrap_err();
-    assert!(moved.contains("intent filter"), "{moved}");
-    let mode = "            A: http://schemas.android.com/apk/res/android:launchMode(0x0101001d)=";
-    for bad in [
-        String::new(),
-        document.replace("ExactDocumentActivity", "OtherActivity"),
-        document.replace("=false", "=true"),
-        format!("{document}{mode}1\n"),
-        format!("{document}{document}"),
-    ] {
-        let err = verify(&format!("{launcher}{bad}")).unwrap_err();
-        assert!(err.contains("protocol"), "{err}");
-    }
-    for setting in settings.lines() {
-        let bad = document.replace(&format!("{setting}\n"), "");
-        let err = verify(&format!("{launcher}{bad}")).expect_err(setting);
-        assert!(err.contains("protocol"), "{err}");
-    }
-    verify(&format!("{tree}{mode}0\n")).unwrap();
-    verify(&format!("{document}{launcher}")).unwrap();
-}
-
-#[test]
-fn seeded_protocol_destination_must_open_before_staging() {
-    let manifest = r#"{"app":{"id":"dev.exact.orders","name":"Orders"},"protocol_handlers":[{"protocol":"shop","url":"/item?url=%s"}]}"#;
-    for routes in [
-        "",
-        "routes nav:\n  home \"/\":\n    order \"/missing\"\n",
-        "routes nav:\n  home \"/\":\n    order \"/item\"\n",
-    ] {
-        let source = format!("{routes}component App:\n  view:\n    text \"Orders\"\n");
-        let (tmp, plan, _) = compile_app(manifest, &source);
-        let out = tmp.path().join("staged");
-        let error = stage_android_native_views(&plan, &tmp.path().join("app"), &out).unwrap_err();
-        assert!(
-            error.contains("shop") && error.contains("/item?url=%s"),
-            "{error}"
-        );
-        assert!(!out.exists());
-    }
-}
-
 mod manifest_tests;
+#[path = "native_views/protocol_tests.rs"]
+mod protocol;
 
 #[test]
 fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
@@ -1072,9 +728,6 @@ fn recording_level_uses_the_packaged_recorder_and_no_camera() {
     let out = dir.path().join("meter");
     stage_package(&app, &out);
     assert!(out.join("RecordingLevel.kt").is_file());
-    assert!(!std::fs::read_to_string(out.join("MediaBindings.kt"))
-        .unwrap()
-        .contains("pcmTap"));
     let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     assert!(manifest.contains("android.permission.RECORD_AUDIO"));
     assert!(!manifest.contains("android.permission.CAMERA"));
@@ -1102,6 +755,10 @@ component App:
 #[path = "../../hybrid/tests/jvm/tools.rs"]
 mod tools;
 
+#[path = "native_views/maps_tests.rs"]
+mod maps;
+#[path = "native_views/media_tests.rs"]
+mod media;
 #[path = "native_views/provider_tests.rs"]
 mod providers;
 #[path = "native_views/scanner_tests.rs"]
@@ -1222,20 +879,15 @@ internal interface OwnerGate { fun post(block: Runnable): Boolean }
     host
 }
 
-/// `build.sh` compiles an app's modules against the host classes it lists, not against the host.
+/// `host-products.sh` lists the host classes that an app's modules compile against.
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn generated_calls_compile_against_the_listed_host_classes() {
-    let script = include_str!("../../hybrid/build.sh");
+    let script = include_str!("../../hybrid/host-products.sh");
     let start = script.find("mkdir -p \"$nv_stage/api/").unwrap();
     let end = script[start..].find("(cd \"$nv_stage/api\"").unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = tempfile::tempdir().unwrap();
-    let staged = dir.path().join("staged");
-    stage_package(
-        &root.join("../../modules/packages/location/tests/nearby"),
-        &staged,
-    );
     let jdk = tools::Jdk::resolve(&["java"]);
     let empty = dir.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
@@ -1245,21 +897,26 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         .env("stage", dir.path())
         .env("nv_stage", dir.path());
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
-    let mut calls = kotlinc();
-    calls
-        .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-        .arg(
-            std::env::join_paths([
-                &tools::android_jar(36, true),
-                &stdlib,
-                &dir.path().join("api"),
-            ])
-            .unwrap(),
-        )
-        .arg("-d")
-        .arg(dir.path().join("calls"))
-        .arg(&staged);
-    for mut command in [host, list, calls] {
+    let calls = ["location/tests/nearby", "media/tests/clip"].map(|app| {
+        let staged = dir.path().join(app.replace('/', "-"));
+        stage_package(&root.join("../../modules/packages").join(app), &staged);
+        let mut calls = kotlinc();
+        calls
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(
+                std::env::join_paths([
+                    &tools::android_jar(36, true),
+                    &stdlib,
+                    &dir.path().join("api"),
+                ])
+                .unwrap(),
+            )
+            .arg("-d")
+            .arg(staged.join("classes"))
+            .arg(&staged);
+        calls
+    });
+    for mut command in [host, list].into_iter().chain(calls) {
         let output = command.output().unwrap();
         assert!(
             output.status.success(),
@@ -1329,6 +986,41 @@ fn contacts_through_generated_calls() {
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn clipboard_through_generated_calls() {
     run_generated_calls("clipboard", "paste", "exact.android.ReadTextTestKt");
+    let doubles = ["android-write"];
+    run_with_doubles(
+        "clipboard",
+        "sensitive",
+        "exact.android.WriteTestKt",
+        &doubles,
+    );
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn clipboard_pictures_through_generated_calls() {
+    if ran_with_kotlin("native_views_tests::clipboard_pictures_through_generated_calls") {
+        return;
+    }
+    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests");
+    let dir = tempfile::tempdir().unwrap();
+    // Only an app that copies pictures has the provider, and the record that ties the APK to it.
+    for (app, copies) in [("sensitive", false), ("picture", true)] {
+        let staged = dir.path().join(app);
+        stage_package(&apps.join(app), &staged);
+        let manifest = std::fs::read_to_string(staged.join("AndroidManifest.xml")).unwrap();
+        assert_eq!(manifest.contains("ClipboardPictures"), copies, "{manifest}");
+        for file in ["WritePng.kt", "ExactModules.json", "component-digest"] {
+            assert_eq!(staged.join(file).is_file(), copies, "{app}: {file}");
+        }
+    }
+    let doubles = ["android-png", "android-write/Framework.kt"];
+    run_with_doubles(
+        "clipboard",
+        "picture",
+        "exact.android.WritePngTestKt",
+        &doubles,
+    );
 }
 
 #[test]
@@ -1343,19 +1035,53 @@ fn passkeys_through_generated_calls() {
     run_generated_calls("passkeys", "account", "exact.android.PasskeysTestKt");
 }
 
-/// build.sh gives the tool these when it links libraries. The tests of one process share them.
-fn set_link_inputs() {
-    let jdk = tools::Jdk::resolve(&["java"]);
-    std::env::set_var("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
-    std::env::set_var("EXACT_ANDROID_JAR", tools::android_jar(36, true));
-    std::env::set_var("EXACT_AAPT2", crate::hybrid_sdk(false).unwrap().0.aapt2);
-    std::env::set_var("EXACT_ANDROID_PACKAGE", "dev.exact.alarm");
+/// `ran_apart` for a test whose app also links libraries against the host's Kotlin.
+fn ran_with_kotlin(test: &str) -> bool {
+    let apart = !links();
+    if apart {
+        let jdk = tools::Jdk::resolve(&["java"]);
+        let mut process = link_process(test, "dev.exact.alarm");
+        process.env("KOTLIN_STDLIB", tools::kotlin(&jdk).1);
+        assert!(passed(&mut process), "{test}");
+    }
+    apart
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn apps_that_link_at_once_keep_their_own_packages() {
+    let settings = || {
+        let all = std::env::vars_os();
+        all.filter(|(name, _)| name.to_string_lossy().starts_with("EXACT_"))
+            .collect::<Vec<_>>()
+    };
+    let before = settings();
+    let test = "native_views::sdk_tests::seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl";
+    let packages = ["org.example.first", "org.example.second", "unqualified"];
+    let start = std::sync::Barrier::new(packages.len());
+    let ended = std::thread::scope(|scope| {
+        packages
+            .map(|package| {
+                let mut process = link_process(test, package);
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    passed(&mut process)
+                })
+            })
+            .map(|run| run.join().unwrap())
+    });
+    // A package needs a dot, so the last one fails.
+    assert_eq!(ended, [true, true, false]);
+    assert_eq!(settings(), before);
 }
 
 #[test]
 #[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
 fn push_through_generated_calls() {
-    set_link_inputs();
+    if ran_with_kotlin("native_views_tests::push_through_generated_calls") {
+        return;
+    }
     let doubles = &["android", "firebase"];
     run_with_doubles(
         "notifications",
@@ -1366,9 +1092,90 @@ fn push_through_generated_calls() {
 }
 
 #[test]
+#[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
+fn timed_reminders_through_generated_calls() {
+    if ran_with_kotlin("native_views_tests::timed_reminders_through_generated_calls") {
+        return;
+    }
+    let main = "exact.android.TimedReminderTestKt";
+    run_with_doubles("notifications", "timed", main, &["android", "alarms"]);
+
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/timed");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("staged");
+    stage_package(&app, &out);
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("android.permission.RECEIVE_BOOT_COMPLETED"));
+    let (_, receiver) = manifest
+        .split_once("exact.modules.exact_notifications.ReminderReceiver")
+        .expect(&manifest);
+    let (receiver, _) = receiver.split_once("</receiver>").unwrap();
+    for action in ["BOOT_COMPLETED", "TIMEZONE_CHANGED", "TIME_SET"] {
+        let row = format!("\"android.intent.action.{action}\"");
+        assert!(receiver.contains(&row), "{row} is not in {receiver}");
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Gradle and Java 17 or newer"]
+fn firebase_shows_the_notification_icon_of_the_app() {
+    if ran_with_kotlin("native_views_tests::firebase_shows_the_notification_icon_of_the_app") {
+        return;
+    }
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/alarm");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir_all(app.join("assets")).unwrap();
+    for file in ["app.contract", "google-services.json"] {
+        std::fs::copy(fixture.join(file), app.join(file)).unwrap();
+    }
+    let settings = std::fs::read_to_string(fixture.join("app.json")).unwrap();
+    let stage = |name: &str, icon: &str| {
+        let row = format!(r#""host": {{"android": {{{icon}"#);
+        let json = settings.replace(r#""host": {"android": {"#, &row);
+        std::fs::write(app.join("app.json"), json).unwrap();
+        let out = dir.path().join(name);
+        stage_android_native_views(&android_plan(&fixture), &app, &out).map(|_| out)
+    };
+    let error = stage("missing", r#""notificationIcon": "assets/bell.xml","#).unwrap_err();
+    assert!(error.contains("the notification icon \"assets/bell.xml\" cannot be read"));
+
+    std::fs::write(
+        app.join("assets/bell.xml"),
+        r##"<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+  android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#fff" android:pathData="M4 4h16v16z"/></vector>"##,
+    )
+    .unwrap();
+    let name = "com.google.firebase.messaging.default_notification_icon";
+    let plain = linked_manifest(&stage("plain", "").unwrap(), "dev.exact.alarm");
+    assert!(!plain.contains(name), "{plain}");
+    let out = stage("icon", r#""notificationIcon": "assets/bell.xml","#).unwrap();
+    let tree = linked_manifest(&out, "dev.exact.alarm");
+    let aapt = std::env::var("EXACT_AAPT2").unwrap();
+    let mut dump = std::process::Command::new(aapt);
+    let dump = dump.args(["dump", "resources"]).arg(out.join("app.apk"));
+    let resources = String::from_utf8(dump.output().unwrap().stdout).unwrap();
+    let mut ids = resources.lines().filter_map(|line| {
+        let row = line.trim().strip_prefix("resource ")?;
+        row.strip_suffix(" drawable/exact_notification_icon")
+    });
+    let id = ids.next().expect(&resources);
+    let (_, row) = tree.split_once(name).expect(&tree);
+    let value = row.lines().nth(1).unwrap();
+    assert!(
+        value.contains(&format!("resource(0x01010025)=@{id}")),
+        "{value}"
+    );
+}
+
+#[test]
 #[ignore = "requires the Android SDK, Gradle and Java 17 or newer"]
 fn only_an_iframe_with_a_tab_setting_links_webkit() {
-    set_link_inputs();
+    if ran_with_kotlin("native_views_tests::only_an_iframe_with_a_tab_setting_links_webkit") {
+        return;
+    }
     for (setting, linked) in [
         (r#"sandbox="allow-scripts""#, false),
         (r#"partition="persist:work""#, true),
@@ -1446,7 +1253,7 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
         .join("../../modules/packages")
         .join(package)
         .join("tests");
-    let staged = dir.path().join(app);
+    let staged = dir.path().join(app.replace('/', "-"));
     let app = fixtures.join(app);
     stage_package(&app, &staged);
     build_for_java(&android_plan(&app), &app, dir.path());
@@ -1496,4 +1303,17 @@ fn compile_generated_calls(
         .arg(host.join("localcalls/ExactLocalCalls.kt"))
         .args(doubles);
     compile
+}
+
+#[test]
+fn passkeys_link_only_the_requested_operations() {
+    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/passkeys/tests");
+    let dir = tempfile::tempdir().unwrap();
+    for (name, probe) in [("signing", false), ("probe", true)] {
+        let out = dir.path().join(name);
+        stage_package(&apps.join(name), &out);
+        assert_eq!(out.join("Capabilities.kt").exists(), probe);
+        assert_eq!(out.join("Passkeys.kt").exists(), !probe);
+    }
 }

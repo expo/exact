@@ -22,7 +22,7 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
         (BuildAction::Compile, Some(&canvas), false, false),
         (BuildAction::Compile, Some(&canvas_calls), false, false),
         (
-            BuildAction::ModuleHost(std::path::Path::new("kit")),
+            BuildAction::ModuleHost(std::path::Path::new("kit"), false),
             None,
             true,
             true,
@@ -613,15 +613,59 @@ fn only_alpha_shadows_link_filter_layers() {
 }
 
 #[test]
-fn only_an_app_with_a_percent_knee_measures_its_boxes() {
+fn gestures_select_measurement_and_feedback_independently() {
     use crate::build::{
         core_product::{Own, Selected},
         BuildAction,
     };
-    for (gesture, measures) in [
-        (r#""swipe(left, knee=25%, commit=200)""#, true),
-        (r#""swipe(left, knee=64)" swipeleft=act"#, false),
-        (r#""tap(taps=2)" dblclick=act"#, false),
+    for (gesture, measures, plays, changes) in [
+        (r#""swipe(left, knee=25%, commit=200)""#, true, true, false),
+        (
+            r#""swipe(left, knee=64)" swipeleft=act"#,
+            false,
+            true,
+            false,
+        ),
+        (r#""swipe(left, haptic=none)""#, false, false, false),
+        (r#""swipe(left, haptic=both)""#, false, true, false),
+        (
+            r#""tap(taps=2)" data-help="haptic=both""#,
+            false,
+            false,
+            false,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left)" : "swipe(right)") data-help="haptic=both""#,
+            false,
+            true,
+            false,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(left, haptic=none)")"#,
+            false,
+            true,
+            true,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(right, haptic=both)")"#,
+            false,
+            true,
+            false,
+        ),
+        (
+            r#"`swipe(left, haptic=${n == 1 ? "both" : "none"})`"#,
+            false,
+            true,
+            true,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both), swipe(right, haptic=both)" : "swipe(left, haptic=both), swipe(right, haptic=none)")"#,
+            false,
+            true,
+            true,
+        ),
+        (r#""tap(taps=2)" dblclick=act"#, false, false, false),
+        (r#""long-press""#, false, true, false),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state n = 0\n  action act:\n    n = 1\n  view:\n    box gesture={gesture}\n"
@@ -632,6 +676,16 @@ fn only_an_app_with_a_percent_knee_measures_its_boxes() {
         let mut links = String::new();
         hooks.emit(&mut links);
         assert!(links.contains("func measureKnee("));
+        assert_eq!(
+            links.contains("HapticFeedback.forSession"),
+            plays,
+            "{gesture}"
+        );
+        assert_eq!(
+            links.contains("let changesSwipeCues = true"),
+            changes,
+            "{gesture}"
+        );
         assert_eq!(
             links.contains("exact_gesture_measure("),
             measures,

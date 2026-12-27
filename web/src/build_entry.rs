@@ -220,6 +220,8 @@ fn publish(
 ) -> Envelope {
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {
+            #[cfg(test)]
+            crate::unbound_tests::check(&prepared.files);
             match output::publish_recorded(
                 &options.out,
                 prepared.files,
@@ -388,10 +390,13 @@ pub(super) fn compile_publication_warned(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("app.contract");
-    let (padded, others): (Vec<_>, Vec<_>) = lowered_warnings
-        .into_iter()
-        .partition(|w| w.id == "lower-width-padding");
-    let mut layout_warnings: Vec<_> = padded
+    let (layout, others): (Vec<_>, Vec<_>) = lowered_warnings.into_iter().partition(|w| {
+        matches!(
+            w.id.as_str(),
+            "lower-width-padding" | "lower-visible-ellipsis"
+        )
+    });
+    let mut layout_warnings: Vec<_> = layout
         .into_iter()
         .map(|w| {
             format!(

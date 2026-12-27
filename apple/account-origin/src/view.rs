@@ -97,10 +97,14 @@ impl View {
         unsafe { self.origin.as_mut() }
     }
 
+    fn shown(&mut self) -> Result<&mut ViewEngine, String> {
+        let mount = self.mount;
+        self.origin().engine_for(mount)
+    }
+
     /// Run `f` on the view's engine, keeping its refusal for `exact_account_view_error`.
     fn call<T>(&mut self, f: impl FnOnce(&mut ViewEngine) -> Result<T, String>) -> Option<T> {
-        let mount = self.mount;
-        let result = self.origin().engine_for(mount).and_then(f);
+        let result = self.shown().and_then(f);
         self.remember(result)
     }
 
@@ -109,9 +113,13 @@ impl View {
     fn run(&mut self) -> bool {
         let ran = self.run_engine();
         if ran {
-            self.origin().woke();
+            self.post_released();
         }
         ran
+    }
+
+    fn post_released(&mut self) {
+        self.origin().woke();
     }
 
     /// Forget every turn the engine recorded: the host reads none back.
@@ -165,6 +173,8 @@ macro_rules! entry {
 }
 
 include!("../../src/origin_view.rs");
+
+measured_entries!("exact_account_view_");
 
 #[cfg(exact_canvas_images)]
 entry!(exact_account_view_image_sizes(v, records: *const exact_scene::NaturalImageSize, n: usize, arena: *const u8, len: usize) -> bool {
@@ -245,6 +255,15 @@ entry!(exact_account_view_wake(v, now: f64) -> bool {
     ran
 });
 
+#[cfg(exact_page)]
+entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
+    match v.call(|engine| engine.set_window_visibility(focused, hidden)) {
+        Some(false) => 0,
+        Some(true) if v.run() => 1,
+        _ => -1,
+    }
+});
+
 entry!(exact_account_view_run(v) -> bool { v.run() });
 
 entry!(exact_account_view_take_delivery_check(v) -> bool {
@@ -298,13 +317,14 @@ entry!(exact_account_view_native_decision(s, out: *mut exact_scene::NativeDecisi
 });
 
 #[cfg(exact_native)]
-entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usize) -> () {
+entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usize, snapshot: *const c_void) -> () {
     let open = if count == 0 || nodes.is_null() {
         &[]
     } else {
         slice::from_raw_parts(nodes, count)
     };
     s.call(|engine| {
+        engine.report_modal_panels(exact_apple_session::modal_panels(snapshot));
         engine.set_presented_dialogs(open);
         Ok(())
     });
@@ -313,7 +333,7 @@ entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usi
 entry!(exact_account_view_take_clipboard(v, context: *mut c_void, emit: exact_apple_session::ClipboardEmit) -> () {
     let Some(emit) = emit else { return };
     v.call(|engine| {
-        engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len()));
+        engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len(), 0, 0));
         Ok(())
     });
 });

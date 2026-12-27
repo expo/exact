@@ -200,6 +200,7 @@ fn body(f: &Folding) -> String {
                 ("sf", &icon.sf),
                 ("material", &icon.material),
                 ("svg", &icon.svg),
+                ("role", &icon.role),
             ] {
                 body.push_str(&format!(", \"{key}\": "));
                 match source {

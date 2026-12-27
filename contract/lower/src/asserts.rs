@@ -62,6 +62,7 @@ pub fn compile_assert_plan(
         sharing: sharing::Sharing::new(ex),
         root,
         reveal_view: &root.view,
+        visible_readers: Vec::new(),
         canvas_targets: Default::default(),
         ty_ids: BTreeMap::new(),
         slots: Vec::new(),
@@ -84,7 +85,7 @@ pub fn compile_assert_plan(
         atoms: BTreeMap::new(),
         atom_scopes: BTreeMap::new(),
         keyframes: BTreeMap::new(),
-        transform_keyframes: Default::default(),
+        transform_motion: Default::default(),
         fns: file
             .fns
             .iter()
@@ -252,6 +253,7 @@ pub fn compile_route_pages_plan(
         sharing: sharing::Sharing::new(ex),
         root,
         reveal_view: &root.view,
+        visible_readers: Vec::new(),
         canvas_targets: Default::default(),
         ty_ids: BTreeMap::new(),
         slots: Vec::new(),
@@ -274,7 +276,7 @@ pub fn compile_route_pages_plan(
         atoms: BTreeMap::new(),
         atom_scopes: BTreeMap::new(),
         keyframes: BTreeMap::new(),
-        transform_keyframes: Default::default(),
+        transform_motion: Default::default(),
         fns: file
             .fns
             .iter()

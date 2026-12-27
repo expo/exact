@@ -246,6 +246,7 @@ pub(super) struct Operation {
     pub(super) module: String,
     pub(super) name: String,
     pub(super) grants: String,
+    pub(super) reads_picks: bool,
 }
 
 // This file belongs to the host. Only the session owner may acquire a live instance
@@ -268,12 +269,16 @@ pub(super) fn registry(
     separate: bool,
     out: &mut String,
 ) {
+    if entries.iter().any(|op| op.reads_picks) {
+        out.push_str("@_spi(Picker) import ExactAppModules\n");
+    }
     let mut operations = String::new();
     for Operation {
         key,
         module,
         name,
         grants,
+        reads_picks,
     } in entries
     {
         writeln!(operations, "  case {key:?}:").unwrap();
@@ -290,6 +295,14 @@ pub(super) fn registry(
       (host.services as? ExactSDKHost)?.bind(provider.context, context, grants: [{grants}])"#
             )
             .unwrap();
+            if *reads_picks {
+                operations.push_str(
+                    "      let sdk = host.services as? ExactSDKHost
+      sdk?.pickedFileArguments(bytes, for: context)
+      defer { sdk?.pickedFileArguments(nil, for: context) }
+",
+                );
+            }
         }
         writeln!(
             operations,
@@ -342,7 +355,13 @@ pub fn notice(development: bool) -> &'static str {
     }
 }
 
-pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mut String) {
+pub(crate) fn pump(
+    modules: bool,
+    (js, queries): (bool, bool),
+    views: bool,
+    hatches: bool,
+    out: &mut String,
+) {
     if modules || views {
         out.push_str(super::NAVIGATION_ITEM_HOOK);
     }
@@ -358,6 +377,16 @@ pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mu
         out.push_str(super::HATCH_HOOKS);
     }
 
+    if queries {
+        // Admission refuses module calls here, so no query waits for a module.
+        let first = if modules {
+            "view.pumpAppModules(); "
+        } else {
+            ""
+        };
+        out.push_str(&format!("@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {{ {first}return pumpQueries(view) }}\n"));
+        return;
+    }
     match (modules,js) {
         (true,true) => out.push_str(r#"
 @MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {

@@ -16,7 +16,9 @@ For example, a sound produces this message.
 Linux alpha supports static controls without tools, embedded surfaces or sounds
 ```
 
-Linux also refuses [`:active` looks](../styles.md#states) and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
+Linux also refuses `input type="radio"`. For one choice among several, use a [`select`](../controls.md#switches-pickers-and-radio-buttons). An [`:active` look](../styles.md#states) can set `background-color`, `opacity` and `scale`. Linux refuses `color` and `cursor` there.
+
+The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples.
 
 ## Install the tools
 
@@ -42,6 +44,28 @@ An app with [translations](../contract.md#translated-text), `exactTime()` or a c
 cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
 ```
 
+If it also makes requests or has sample rows, it needs core presenters with the `wall-clock` feature. Install them again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,wall-clock,wayland-desktop --bins
+```
+
+Requests and sample rows do not work beside `exactDelivery()` on Linux. An app that reads `exactDelivery()` together with [`exactPage()`](../../../@main/modules/BUILTINS.md), or that has a status item, needs `exact-linux-timed-commands` too.
+
+An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,transfers,wayland-desktop --bins
+```
+
+An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. For a [WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md), write `socket-streams` in its place, which reads both. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,event-streams,wayland-desktop --bins
+```
+
+The feature enlarges every app you build. Leave it out if none of your apps declares a stream. For an app with an account, add `account` to the features. Its stream can [send the sign-in credential](../../../@main/web/DATA.md#follow-a-declared-stream).
+
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 
 ## Run and build the app
@@ -55,7 +79,9 @@ exact build linux
 
 Add `--release` to also write a Debian package, `<app.id>_<version>_amd64.deb`, with `libgtk-4-1` 4.14 or later and `libc6` 2.39 or later as its base dependencies (optional features such as symbols, camera, accounts, Vulkan or updates add extra packages). Pass `--version` with a dotted numeric version to set the `.deb` version; `--build-number` also needs `--release` and is only accepted when the app reads `exactDelivery.buildNumber`.
 
-On Wayland, an app built with the `wayland-desktop` presenters draws its own window when it uses only boxes, text, pictures, vertical scrolling, plain text fields and buttons that set `appearance` to `none`. This keeps long lists and window resizing smooth. Every other app, and any app on X11 or in `exact dev linux`, opens in a GTK window. Fields without a background color and buttons without `appearance="none"` take the platform's look, so they also need GTK. To compare the two, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
+On Wayland, an app built with the `wayland-desktop` presenters draws its own window when it uses only boxes, text, pictures, vertical scrolling, plain text fields and buttons that set `appearance` to `none`. This keeps long lists and window resizing smooth. Every other app, and any app on X11 or in `exact dev linux`, opens in a GTK window.
+
+An app also opens in GTK if it has a field without a background color, a button without `appearance="none"`, a `symbol:` picture, an `:active` look or `-exact-press-opacity`. A `:hover` or `:focus-visible` look does the same, unless it sets only `box-shadow` or `outline`. To compare the two windows, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
 
 A built or installed app keeps its data, including root state declared with `persist`, in `exact/apps/<app.id>` under `$XDG_DATA_HOME` (or `$HOME/.local/share` when that is unset), and `exact dev linux` keeps a separate directory at `exact/dev/<app.id>`.
 
@@ -98,7 +124,11 @@ The icon is the button's first `image` or `svg`. A symbol such as `star-fill`, `
 
 While a panel shows the icon, closing the window hides it and `hideWindow()` works. KDE Plasma, Cinnamon and Xfce show such icons, and Ubuntu's GNOME does too. GNOME on other systems needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). On a desktop that shows no icon, closing the window ends the app, `hideWindow()` leaves the window open and prints the reason in the terminal, and the rest of the app works. If the panel stops while the window is hidden, the window comes back. Keep the menu's actions in the page as well, because some people never see the icon.
 
-The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have a status item on Linux.
+A person who opens the app again gets the window that is already open, also when it is hidden. The new process then ends. If the app is already running, a launch with `--url` is refused. This holds for each built executable by itself, and not in `exact dev linux`.
+
+To show that something waits, call [`setAppBadge`](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). The panel then marks the icon with the number until you call `clearAppBadge()`.
+
+The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, signed updates, server regions or a game cannot have a status item on Linux.
 
 An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
 
@@ -109,6 +139,10 @@ cargo install --locked --profile linux --path host/linux --features local,sends,
 For an app with a collection, add `origin` to the features, and for one with an account add `account`. An app with Rust packages needs no other presenter, because `exact build` compiles its window and links the item.
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
+
+## Start a command-line tool
+
+An app can run a program that is installed on the computer, such as `git`, and show its output line by line. Install the `process` module and [name the programs in `app.json`](../../../@main/modules/AUTHORING.md#run-a-command-line-tool).
 
 ## Show a page in an iframe
 
@@ -191,11 +225,11 @@ frames.advance(Duration::from_millis(20))?;
 let frame = frames.frame();
 ```
 
-`frame.pixels` holds premultiplied BGRA in rows of `frame.stride` bytes, and what the app does not paint is clear. `frame.damage` is the rectangle that changed since the last call, or `None`. The app's clock moves only with `advance`, so the same steps give the same bytes on one computer.
+`frame.pixels` holds premultiplied BGRA in rows of `frame.stride` bytes, and what the app does not paint is clear. `frame.damage` is the rectangle that changed since the last call, or `None`. The app's clock moves only with `advance`, so the same steps give the same bytes on one computer. `frames.surround` sets what the app finds around it: the time of day, the time zone, dark or light, and reduced motion.
 
 The CPU draws the picture. A program that composites on a GPU uploads it to a texture of its own. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.
 
-Frames show boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: presses, keys, routes, actions, images and data.
+Frames show boxes, text, images, buttons, boxes that scroll up and down, and dialogs, and animate `opacity`, `translate`, `scale`, `rotate` and `background-color`. A ticker moves smoothly between pixels. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: surroundings, presses, scrolling, keys, routes, actions, images and data.
 
 ## Show large photos
 
@@ -262,6 +296,8 @@ In `live` mode, the app can check for an update with `deliveryCheck()` and switc
 ```
 
 To carry state across live updates, map each transferable root `state` name to a unique, nonblank ID of at most 128 UTF-8 bytes, such as `"slots": { "filter": "filter.v1" }`. Keep the ID stable while the value has the same meaning.
+
+An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
 Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)`. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 

@@ -23,7 +23,9 @@ pub use setup::*;
 pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
-use exact_apple_stamp::classify::{classify_with_manifest, ClassifyRequest, DevelopmentHost};
+use exact_apple_stamp::classify::{
+    self, classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
+};
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::{self, info_keys, BundleOverrides};
 use exact_apple_stamp::stamp::{assemble, LinkModules, PrepareSigner, StampRequest, Tools};
@@ -32,7 +34,7 @@ use exact_apple_tool::build::module_pack;
 use exact_apple_tool::developer_dir::{self, has_sdk};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
-use exact_diag::{ids, Applicability, Diagnostic, Fix};
+use exact_diag::{ids, Applicability, Diagnostic, Fix, Id};
 use exact_op::{Outcome, Request, Verdict};
 use exact_toolchain_api::{
     plan_host_target, DistributionProfile, HostBuildMode, HostEnvironment, Refusal,
@@ -168,6 +170,54 @@ pub(super) fn installed_host_pack(
     Ok((entry.directory.clone(), Some(core.commit), pin))
 }
 
+/// The refusal of an app that no prebuilt iOS host can hold, with the command that links it whole.
+fn pack_refusal(id: Id, reasons: &[NativeReason], app: &Path, sdk: &str) -> Diagnostic {
+    let details: Vec<_> = reasons.iter().map(|r| r.detail.as_str()).collect();
+    let message = format!(
+        "The prebuilt iOS host cannot run this app: {}",
+        details.join(" ")
+    );
+    let command = if sdk.contains("sim") {
+        "cargo run --locked -p exact-apple-tool -- build simulator --app {}/app.contract core"
+    } else {
+        "python3 -B toolchain/mobile_worker.py ios-payload {} --version 1.0.0 --build-number 1 --out {}-ipa"
+    };
+    let app = app.to_string_lossy();
+    Diagnostic::new(id, message).fix(Fix::command(
+        "If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout",
+        Applicability::None,
+        command.split(' ').map(|word| word.replace("{}", &app)),
+    ))
+}
+
+/// What the host pack that `exact check ios` names cannot hold of an app that iOS admits.
+pub(super) fn check_host_pack(request: &Request, app: &Path, pack: &str) -> Vec<Diagnostic> {
+    let sdk = request.string("sdk").unwrap_or("device");
+    let pack = request.cwd.join(pack).to_string_lossy().into_owned();
+    let argv = ["build", "ios", "--plan", "--sdk", sdk, "--host-pack", &pack].map(String::from);
+    let planned = crate::parse::parse(&crate::grammar(), &argv, app)
+        .map_or_else(Outcome::refused, |(op, plan)| (op.handler)(&plan));
+    match serde_json::from_value::<Vec<NativeReason>>(planned.result["native_reasons"].clone()) {
+        Ok(reasons) if reasons.is_empty() || planned.result["module_link"] == true => Vec::new(),
+        Ok(reasons) => vec![pack_refusal(ids::CHECK_FINDING, &reasons, app, sdk)],
+        Err(_) => (planned.findings.into_iter())
+            .map(|refused| Diagnostic::new(ids::CHECK_FINDING, refused.message))
+            .collect(),
+    }
+}
+
+/// Links the whole app from the checkout.
+fn link_whole(request: &Request) -> Outcome {
+    exact_apple_tool::build::actor::link(request).unwrap_or_else(|err| {
+        if let exact_apple_tool::Failure::Internal(log) = &err {
+            if let Some(d) = crate::module_error(&request.cwd, log, &request.argv) {
+                return Outcome::refused(vec![d]);
+            }
+        }
+        err.outcome_of(request.argv.clone())
+    })
+}
+
 fn build_ios(
     request: &Request,
     profile: DistributionProfile,
@@ -175,21 +225,13 @@ fn build_ios(
 ) -> Outcome {
     let release = request.flag("release");
     let planning = release || request.flag("plan");
-    let refuse = |message: String, fix: &str, argv: &[&str]| {
-        let lost = if planning {
-            "No iOS build plan or bundle was produced."
-        } else {
-            "No iOS development bundle was stamped."
-        };
-        Outcome::refused(vec![Diagnostic::new(ids::BUILD_STAMP_REFUSED, message)
-            .lost(lost)
-            .fix(Fix::command(fix, Applicability::None, argv.iter().copied()))])
-    };
+    let refuse =
+        |message: String, fix: &str, argv: &[&str]| ios_refusal(request, message, fix, argv);
     let help = ["exact", "help", "build"];
     let plan = ["exact", "build", "ios", "--plan", "--json"];
-    let sdk = match SdkTarget::parse(request.string("sdk").unwrap_or("device")) {
-        Ok(s) => s,
-        Err(e) => return refuse(e.message, "Use --sdk device or --sdk simulator", &help),
+    let sdk = match ios_sdk(request) {
+        Ok(sdk) => sdk,
+        Err(refusal) => return refusal,
     };
     if let Some(refusal) = super::check::browser_refusal(request, manifest) {
         return refusal;
@@ -242,6 +284,7 @@ fn build_ios(
             manifest,
             part_pin: pin.as_ref(),
         }),
+        keeps_secrets: exact_apple_tool::build::keeps_secrets(&request.cwd),
     }) {
         Ok(c) => c,
         Err(e) if e.code == "stamp.compile-failed" => {
@@ -310,17 +353,24 @@ fn build_ios(
     }
 
     if !classification.stampable && !module_link {
-        let detail = classification
-            .native_reasons
-            .iter()
-            .map(|r| format!("{}: {}", r.kind, r.detail))
-            .collect::<Vec<_>>()
-            .join("; ");
-        return refuse(
-            format!("app is not stampable onto prebuilt iOS development host: {detail}"),
-            "Inspect structured blockers with --plan --json",
-            &plan,
-        );
+        // For what no iOS app can hold, the check gives the source line and the repair.
+        let mut target = request.clone();
+        target.host = Some("ios");
+        let (checked, _) = super::check::check_source(&target, "app.contract", false, None);
+        if Verdict::of(&checked.findings, request.flag("strict")) != Verdict::Pass {
+            return Outcome::refused(checked.findings);
+        }
+        let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
+        let own = cfg!(target_os = "macos")
+            && profile == DistributionProfile::Direct
+            && request.string("host-pack").is_none()
+            && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+        if own && classify::standalone_sdk(request.string("sdk"), unsigned).is_ok() {
+            return link_whole(request);
+        }
+        let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
+        let lost = "No iOS development bundle was stamped.";
+        return Outcome::refused(vec![refusal.lost(lost)]);
     }
 
     if module_link && !cfg!(target_os = "macos") {
@@ -402,11 +452,16 @@ fn build_ios(
         }
         Ok(res) => res,
         Err(e) => {
+            if e.code == "stamp.module-link" {
+                if let Some(d) = crate::module_error(&request.cwd, &e.message, &request.argv) {
+                    return Outcome::refused(vec![d]);
+                }
+            }
             return refuse(
                 e.to_string(),
                 "Inspect host pack and app plan with --plan --json",
                 &plan,
-            )
+            );
         }
     };
 
@@ -472,11 +527,53 @@ pub fn build(request: &Request) -> Outcome {
     outcome
 }
 
+/// Only providers selected for iOS need the app's own Swift link. A package
+/// used on another platform must leave the build of a game unchanged.
+fn draws_with_providers(request: &Request, manifest: &contract::Manifest) -> bool {
+    let pack = request.string("host-pack").is_some()
+        || request.flag("allow-unpinned-host-pack")
+        || request.flag("export-host-pack");
+    let checkout =
+        super::check::direct_profile(request) && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    let supported = if request.flag("release") {
+        checkout && !pack && request.string("sdk") == Some("simulator")
+    } else {
+        // Route an explicit pack through the same refusal as `exact check ios`.
+        checkout || pack
+    };
+    if !supported
+        || !manifest.draws_in_rust()
+        || manifest.json.get("packages").is_none()
+        || request.string("store-input").is_some()
+    {
+        return false;
+    }
+    ios_plan(request).is_some_and(|plan| super::check::uses_swift_provider(&plan))
+}
+
+fn ios_plan(request: &Request) -> Option<exact_plan::Plan> {
+    let path = request.cwd.join("app.contract");
+    match contract::compile_path_ported_for_target(&path, "ios") {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => Some(plan),
+        _ => None,
+    }
+}
+
+/// Only the standalone linker includes the crate that answers the app's live queries.
+fn links_queries(request: &Request, manifest: &contract::Manifest) -> bool {
+    exact_apple_tool::build::queries::package(&request.cwd, manifest).is_some()
+        && ios_plan(request).is_some_and(|plan| exact_core_plan::has_app_sources(&plan))
+}
+
 fn build_admitted(request: &Request) -> Outcome {
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
     let host_str = request.host.unwrap_or("web");
+    let out = request.string("out").unwrap_or_default();
+    if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
+        return usage(format!("--out names a folder. Write `--out {dir}`."));
+    }
     if request.flag("link-resources")
         && (host_str != "android" || request.string("host-pack").is_none())
     {
@@ -492,35 +589,51 @@ fn build_admitted(request: &Request) -> Outcome {
     if let Some(Err(why)) = packages.map(|m| m.check_files(&request.cwd, host_str)) {
         return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why)]);
     }
-    let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release);
+    // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
+    let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
+        || host_str == "ios"
+            && (!release && exact_apple_tool::build::keeps_secrets(&request.cwd)
+                || manifest
+                    .as_ref()
+                    .is_ok_and(|m| links_queries(request, m) || draws_with_providers(request, m)));
+    // A command to correct comes before anything about the app.
+    if let Some(refusal) = refused_options(request, host_str, standalone) {
+        return refusal;
+    }
     if standalone {
         let mut target = request.clone();
         target.host = Some(host_str);
         let (checked, tools) = super::check::check_source(&target, "app.contract", false, None);
-        if Verdict::of(&checked.findings, request.flag("strict")) != Verdict::Pass {
+        let refused = |strict| Verdict::of(&checked.findings, strict) != Verdict::Pass;
+        if refused(false) {
             return Outcome::refused(checked.findings);
         }
-        if host_str == "ios" {
-            let mut result = if cfg!(windows) && !release {
-                match exact_apple_stamp::classify::standalone_plan(request) {
-                    Err(why) => {
-                        let title = "Correct the standalone build options and retry";
-                        let fix = Fix::command(title, Applicability::None, &request.argv);
-                        Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why).fix(fix)])
-                    }
-                    Ok(_) if !request.flag("plan") || tools.is_some() => {
-                        let mut refusal = windows_ios_refusal();
-                        refusal.findings.extend(tools);
-                        refusal
-                    }
-                    Ok((_, mut plan)) => {
-                        block_ios(&mut plan);
-                        plan
-                    }
+        // Only an app that links whole refuses these options, so its errors come first.
+        let planned =
+            (host_str == "ios").then(|| exact_apple_stamp::classify::standalone_plan(request));
+        let planned = match planned.transpose() {
+            Ok(planned) => planned,
+            Err(why) => {
+                let title = "Correct the standalone build options and retry";
+                let fix = Fix::command(title, Applicability::None, &request.argv);
+                return Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why).fix(fix)]);
+            }
+        };
+        if refused(request.flag("strict")) {
+            return Outcome::refused(checked.findings);
+        }
+        if let Some((_, mut plan)) = planned {
+            let mut result = if cfg!(windows) {
+                if !request.flag("plan") || tools.is_some() {
+                    let mut refusal = windows_ios_refusal();
+                    refusal.findings.extend(tools);
+                    refusal
+                } else {
+                    block_ios(&mut plan);
+                    plan
                 }
             } else {
-                exact_apple_tool::build::actor::link(request)
-                    .unwrap_or_else(|err| err.outcome_of(request.argv.clone()))
+                link_whole(request)
             };
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
@@ -531,7 +644,7 @@ fn build_admitted(request: &Request) -> Outcome {
         }
     }
     let manifest = manifest.as_ref().ok().filter(|_| !standalone);
-    let mut warnings = super::check::build_name_warnings(request);
+    let mut warnings = super::check::build_source_warnings(request);
     warnings.extend(super::check::build_grant_warning(request));
     if request.flag("strict") && !warnings.is_empty() {
         return Outcome::refused(warnings);
@@ -539,6 +652,115 @@ fn build_admitted(request: &Request) -> Outcome {
     let mut outcome = build_target(request, host_str, manifest);
     outcome.findings.append(&mut warnings);
     outcome
+}
+
+/// What the options of a build have wrong by themselves, whatever the app and this machine are.
+fn refused_options(request: &Request, host: &str, standalone: bool) -> Option<Outcome> {
+    if host == "linux" {
+        return super::linux::refused_options(request);
+    }
+    let profile_raw = request.string("profile").unwrap_or("direct");
+    let profile = match DistributionProfile::parse(profile_raw) {
+        Ok(p) => p,
+        Err(refusal) => return Some(profile_refusal(profile_raw, refusal)),
+    };
+    if standalone && host == "ios" {
+        return ios_sdk(request).err();
+    }
+    let macos_only = request.flag("dmg")
+        || request.string("notary-profile").is_some()
+        || request.flag("export-host-pack");
+    if macos_only && host != "macos" {
+        return Some(Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_HOST_UNSUPPORTED,
+            "`--dmg`, `--notary-profile` and `--export-host-pack` require host `macos`",
+        )
+        .lost("No build was started.")
+        .expected(
+            "`exact build macos --release [--dmg] [--sign-identity <identity>]`",
+        )]));
+    }
+    // An export checks the options of its own form.
+    if request.string("store-input").is_some() || request.string("expect").is_some() {
+        return (host == "android" && request.string("host-pack").is_some())
+            .then(|| usage("Android store exports do not accept --host-pack."));
+    }
+    match host {
+        "macos" => macos::refused_options(request, profile),
+        "windows" => refused_windows_options(request, profile),
+        "ios" | "android" => refused_mobile_options(request, host == "ios", profile),
+        _ => None,
+    }
+}
+
+fn refused_windows_options(request: &Request, profile: DistributionProfile) -> Option<Outcome> {
+    if profile != DistributionProfile::Direct {
+        return Some(usage("Use the direct profile for a Windows build plan."));
+    }
+    for (name, value) in &request.args {
+        if value.is_some() && !matches!(*name, "profile" | "out") {
+            return Some(usage(format!("Windows builds do not accept --{name}.")));
+        }
+    }
+    (request.flag("unsigned") || request.flag("allow-unpinned-host-pack"))
+        .then(|| usage("Omit --unsigned and --allow-unpinned-host-pack for Windows."))
+}
+
+fn refused_mobile_options(
+    request: &Request,
+    ios: bool,
+    profile: DistributionProfile,
+) -> Option<Outcome> {
+    let release = request.flag("release");
+    if (ios && profile == DistributionProfile::Play)
+        || (!ios && profile == DistributionProfile::AppStore)
+        || (!release && profile != DistributionProfile::Direct && !app_drop(request, ios, profile))
+    {
+        return Some(usage("Use app-store for an iOS release, play for an Android release, direct for development, or app-drop for device IPAs and Android APKs."));
+    }
+    if ios {
+        if release && request.string("sdk").is_some_and(|sdk| sdk != "device") {
+            return Some(usage("An iOS release requires --sdk device."));
+        }
+        return ios_sdk(request).err();
+    }
+    if request.flag("unsigned")
+        || request.flag("allow-unpinned-host-pack")
+        || ["sdk", "bundle-id", "version", "build-number"]
+            .iter()
+            .any(|arg| request.string(arg).is_some())
+    {
+        return Some(usage(
+            "Android plans do not accept Apple SDK, stamp or bundle options.",
+        ));
+    }
+    let packed = request.string("host-pack").is_some();
+    (packed && (release || profile != DistributionProfile::Direct))
+        .then(|| usage("Use --profile direct and omit --release with an Android host pack."))
+}
+
+/// Whether the build is for sharing. On iOS that takes a device.
+fn app_drop(request: &Request, ios: bool, profile: DistributionProfile) -> bool {
+    profile == DistributionProfile::AppDrop
+        && (!ios || ios_sdk(request).is_ok_and(|sdk| sdk == SdkTarget::Device))
+}
+
+fn ios_sdk(request: &Request) -> Result<SdkTarget, Outcome> {
+    SdkTarget::parse(request.string("sdk").unwrap_or("device")).map_err(|e| {
+        let fix = "Use --sdk device or --sdk simulator";
+        ios_refusal(request, e.message, fix, &["exact", "help", "build"])
+    })
+}
+
+fn ios_refusal(request: &Request, message: String, fix: &str, argv: &[&str]) -> Outcome {
+    let lost = if request.flag("release") || request.flag("plan") {
+        "No iOS build plan or bundle was produced."
+    } else {
+        "No iOS development bundle was stamped."
+    };
+    Outcome::refused(vec![Diagnostic::new(ids::BUILD_STAMP_REFUSED, message)
+        .lost(lost)
+        .fix(Fix::command(fix, Applicability::None, argv.iter().copied()))])
 }
 
 fn build_target(
@@ -567,20 +789,7 @@ fn build_target(
     };
     let release = request.flag("release");
     let dmg = request.flag("dmg");
-    if (dmg || request.string("notary-profile").is_some() || request.flag("export-host-pack"))
-        && platform != ReleasePlatform::Macos
-    {
-        return Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_HOST_UNSUPPORTED,
-            "`--dmg`, `--notary-profile` and `--export-host-pack` require host `macos`",
-        )
-        .lost("No build was started.")
-        .expected("`exact build macos --release [--dmg] [--sign-identity <identity>]`")]);
-    }
     if request.string("store-input").is_some() || request.string("expect").is_some() {
-        if platform == ReleasePlatform::Android && request.string("host-pack").is_some() {
-            return usage("Android store exports do not accept --host-pack.");
-        }
         return store::export(request, platform, profile);
     }
     if platform == ReleasePlatform::Web {
@@ -590,17 +799,6 @@ fn build_target(
         return build_macos(request, profile, release, dmg, manifest);
     }
     if platform == ReleasePlatform::Windows {
-        if profile != DistributionProfile::Direct {
-            return usage("Use the direct profile for a Windows build plan.");
-        }
-        for (name, value) in &request.args {
-            if value.is_some() && !matches!(*name, "profile" | "out") {
-                return usage(format!("Windows builds do not accept --{name}."));
-            }
-        }
-        if request.flag("unsigned") || request.flag("allow-unpinned-host-pack") {
-            return usage("Omit --unsigned and --allow-unpinned-host-pack for Windows.");
-        }
         return match windows::source_hello(request) {
             true => windows::build(request, profile),
             false => super::windows::build(request),
@@ -658,33 +856,9 @@ fn build_mobile(
     manifest: Option<&contract::Manifest>,
 ) -> Outcome {
     let ios = platform == ReleasePlatform::Ios;
-    let app_drop = profile == DistributionProfile::AppDrop
-        && (!ios
-            || SdkTarget::parse(request.string("sdk").unwrap_or("device")).ok()
-                == Some(SdkTarget::Device));
-    if (ios && profile == DistributionProfile::Play)
-        || (!ios && profile == DistributionProfile::AppStore)
-        || (!release && profile != DistributionProfile::Direct && !app_drop)
-    {
-        return usage("Use app-store for an iOS release, play for an Android release, direct for development, or app-drop for device IPAs and Android APKs.");
-    }
-    if ios && release && request.string("sdk").is_some_and(|sdk| sdk != "device") {
-        return usage("An iOS release requires --sdk device.");
-    }
-    if !ios
-        && (request.flag("unsigned")
-            || request.flag("allow-unpinned-host-pack")
-            || ["sdk", "bundle-id", "version", "build-number"]
-                .iter()
-                .any(|arg| request.string(arg).is_some()))
-    {
-        return usage("Android plans do not accept Apple SDK, stamp or bundle options.");
-    }
+    let app_drop = app_drop(request, ios, profile);
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
-        if release || profile != DistributionProfile::Direct {
-            return usage("Use --profile direct and omit --release with an Android host pack.");
-        }
         if let Some(refusal) = super::check::browser_refusal(request, manifest) {
             return refusal;
         }
@@ -785,6 +959,9 @@ fn build_mobile(
     outcome.findings = check.findings;
     if !plan && blockers.is_empty() {
         return build_android(request, root.as_deref(), outcome).unwrap_or_else(|message| {
+            if let Some(d) = crate::module_error(&request.cwd, &message, &request.argv) {
+                return Outcome::refused(vec![d]);
+            }
             Outcome::refused(vec![Diagnostic::new(ids::BUILD_ANDROID_REFUSED, message)
                 .lost("No new Android APK was published.")
                 .fix(Fix::command(
@@ -851,7 +1028,9 @@ fn build_android(
     {
         let release = request.flag("release");
         let flavor = if release { "release" } else { "host-dev" };
-        let built = std::process::Command::new("sh")
+        let exact = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut builder = std::process::Command::new("sh");
+        builder
             .current_dir(root.ok_or("Missing Android builder directory")?)
             .arg("android/hybrid/build.sh")
             .arg(app)
@@ -860,15 +1039,26 @@ fn build_android(
             .args(["--profile", flavor, "--core", "--steps"])
             .args(development.then_some("--all-features"))
             .envs(exact_android_tool::builder_java()?)
+            .env("EXACT_ANDROID_TOOLS", exact)
             // Show the steps as they start. Standard output carries only the result.
-            .stdout(std::io::stderr())
-            .output()
+            .stdout(std::io::stderr());
+        let built = exact_apple_tool::stage("building for Android", || builder.output())
             .map_err(|e| format!("Cannot start the Android builder: {e}"))?;
         if !built.status.success() {
             let diagnostic = String::from_utf8_lossy(&built.stderr);
             // A single module refusal can span every archive in the app.
-            if let Some((_, report)) = diagnostic.split_once("exact-android-tool: ") {
+            if let Some((compiler, report)) = diagnostic.split_once("exact-android-tool: ") {
+                // The same pipe carries warnings from building the Android host.
+                for line in compiler
+                    .split_inclusive('\n')
+                    .skip_while(|line| !build_log::starts(line, "error"))
+                {
+                    eprint!("{line}");
+                }
                 return Err(report.trim_end().into());
+            }
+            if let Some(d) = crate::module_error(app, &diagnostic, &request.argv) {
+                return Ok(Outcome::refused(vec![d]));
             }
             return Err(format!(
                 "Android build failed ({}).\n{}",

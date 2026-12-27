@@ -113,6 +113,7 @@ fn plain(c: &Control) -> bool {
         && c.meta.opacity == 1.
         && !c.meta.mouse_press
         && !c.meta.has_hover
+        && inline::parts(c).is_none()
         && !layers::asks_context(&c.meta)
         && !c.meta.has_gesture
         && !c.meta.has_key
@@ -124,7 +125,7 @@ fn plain(c: &Control) -> bool {
         && c.meta.widget.is_none()
         && !c.meta.toggle
         && !c.meta.pointer_ignored
-        && !c.meta.negative_tab_index
+        && !c.meta.negative_tab_index()
         && !c.meta.retain_focus
         && c.meta.href.is_none()
         && c.meta.translation.is_none()

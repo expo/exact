@@ -94,7 +94,10 @@ fn transaction(case: &str, token: bool) {
             format!(
                 "import {{chromium as select}} from {module};\n\
                  export {{Cdp,quitBrowser}} from {module};\n\
-                 export const chromium=()=>select({{needs:['bfcache']}});\n",
+                 // The headless shell keeps no page in its back-forward cache.\n\
+                 const {{CHROME,...pinned}}=process.env;\n\
+                 const environment=/headless.shell/.test(CHROME)?pinned:process.env;\n\
+                 export const chromium=()=>select({{needs:['bfcache'],environment}});\n",
                 module = json!(transport),
             ),
         )
@@ -355,7 +358,7 @@ fn transaction(case: &str, token: bool) {
         "back" | "back-seed" => {
             source = inject(
                 source,
-                "const surface='document.body.sessionHost';",
+                "const surface='exactSessionSurface()';",
                 "let offeredDocument;",
             );
             source = inject(
@@ -395,7 +398,7 @@ fn transaction(case: &str, token: bool) {
             let answer = if mutation == "closed" {
                 source = inject(
                     source,
-                    "const surface='document.body.sessionHost';",
+                    "const surface='exactSessionSurface()';",
                     "let falseClose;",
                 );
                 source = inject(
@@ -517,9 +520,9 @@ fn transaction(case: &str, token: bool) {
         resources["port"].as_u64().unwrap()
     };
     let opened = call(host(Record::Open("/".into())));
+    assert!(opened.result.is_ok(), "{opened:?}");
     let mut previous_port = conditional.then(port);
     let mut checkpoint = opened.checkpoint;
-    assert!(opened.result.is_ok());
     let style = Record::Style {
         test_id: "edit".into(),
         property: if ranged {

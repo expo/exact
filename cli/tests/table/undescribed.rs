@@ -103,6 +103,58 @@ fn the_web_refuses_what_every_other_check_and_build_warns_about() {
 }
 
 #[test]
+fn a_strict_build_refuses_its_options_before_the_warnings_of_the_app() {
+    let entry = br#"export function probe() { return typeof fetch; }
+export const grants = "net.fetch https://api.example.test";"#;
+    let fetching = b"component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
+    let json =
+        br#"{"app": {"id": "dev.exact.fixture.harbour", "name": "Harbour", "version": "1"}}"#;
+    let unnamed: &[(&str, &[u8])] = &[
+        ("app.contract", APP.as_bytes()),
+        ("photo.contract", PHOTO),
+        ("app.json", json),
+    ];
+    let fetch: &[(&str, &[u8])] = &[
+        ("app.contract", fetching),
+        ("app.ts", entry),
+        ("app.json", json),
+    ];
+    for (host, option, said) in [
+        ("ios", "--sdk watch", "watch"),
+        ("ios", "--profile play", "app-store"),
+        ("macos", "--profile shop", "shop"),
+        ("macos", "--dmg", "--release"),
+        ("linux", "--profile play", "direct"),
+        ("linux", "--build-number 1", "--release"),
+        ("windows", "--sdk device", "--sdk"),
+        ("android", "--sdk device", "SDK"),
+    ] {
+        for (files, warning) in [
+            (unnamed, "[lower-image-unnamed]"),
+            (fetch, "[grant-stateless-fetch]"),
+        ] {
+            let build = format!("exact build {host} --plan --strict");
+            let (out, _scratch) = run(&format!("{build} {option}"), files);
+            let [refused] = &out.findings[..] else {
+                panic!("{host} {option}: {:?}", out.findings);
+            };
+            assert_eq!(refused.severity, Severity::Error, "{host} {option}");
+            assert!(refused.message.contains(said), "{refused:?}");
+            // Windows and Linux do not check the grant of a TypeScript function.
+            if warning.contains("image") || matches!(host, "ios" | "android" | "macos") {
+                let (out, _scratch) = run(&build, files);
+                assert_eq!(out.exit_code, 1, "{build}");
+                assert!(
+                    finding(&out, warning).is_some(),
+                    "{build}: {:?}",
+                    out.findings
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_check_of_every_host_the_app_names_reports_each_element_once() {
     let json = br#"{"app": {"id": "dev.exact.fixture.harbour", "name": "Harbour", "version": "1"}, "host": {"ios": {}, "web": {}}}"#;
     let files: &[(&str, &[u8])] = &[
@@ -117,4 +169,34 @@ fn a_check_of_every_host_the_app_names_reports_each_element_once() {
         assert_eq!(d.severity, Severity::Error, "{d:?}");
         assert!(d.message.starts_with("[web] "), "{d:?}");
     }
+}
+
+const APPLE: &[u8] =
+    b"use Paper from \"./paper.contract\"\ncomponent Card:\n  view:\n    Paper()\n";
+
+#[test]
+fn a_finding_that_several_hosts_share_is_reported_once_with_their_names() {
+    let json = br#"{"app": {"id": "dev.exact.fixture.harbour", "name": "Harbour", "version": "1"}, "host": {"ios": {}, "macos": {}, "android": {}, "web": {}}}"#;
+    let files: &[(&str, &[u8])] = &[
+        ("app.json", json),
+        (
+            "app.contract",
+            b"use Card from \"./card.contract\" by platform\ncomponent App:\n  view:\n    column:\n      Card()\n",
+        ),
+        ("card.contract", b"component Card:\n  view:\n    text \"Card\"\n"),
+        ("card.ios.contract", APPLE),
+        ("card.macos.contract", APPLE),
+        (
+            "paper.contract",
+            b"component Paper:\n  view:\n    text \"Paper\" color=\"#111111\"\n",
+        ),
+    ];
+    let (out, _scratch) = run("exact check", files);
+    let messages: Vec<_> = out.findings.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].starts_with("[ios, macos] [lower-colour-one-scheme] "),
+        "{messages:?}"
+    );
+    assert_eq!(out.result["errors"], 0);
 }

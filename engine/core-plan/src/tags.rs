@@ -6,6 +6,7 @@ use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use exact_core::style_ir::{
     StyleIr, StyleOperand, StylePropId as P, StyleRule, StyleSite, StyleValue as V,
 };
+use exact_core::SmallSort;
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Opcode, Plan, RegionKind, StrId};
 
@@ -311,7 +312,7 @@ pub(crate) fn sheet_headers(p: &Plan) -> Vec<u32> {
         headers.push(id.0);
     }
     if !headers.is_empty() {
-        headers.sort_unstable();
+        headers.small_sort();
         headers.dedup();
         for parent in p
             .nodes

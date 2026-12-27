@@ -54,6 +54,28 @@ impl WidgetImpl for PressableData {
     }
 }
 
+/// The GTK face that shows the `buttonStyle` of a native button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ButtonLook {
+    Raised,
+    Flat,
+    Prominent,
+}
+
+impl ButtonLook {
+    pub(super) fn of(c: &Control) -> Self {
+        let style = usize::from(c.meta.button_style).checked_sub(1);
+        match style.and_then(|at| exact_schema::BUTTON_STYLES.get(at).copied()) {
+            _ if c.kind != Kind::Button => Self::Raised,
+            Some("filled" | "bordered-prominent" | "prominent-glass" | "prominent-clear-glass") => {
+                Self::Prominent
+            }
+            Some("plain" | "borderless") => Self::Flat,
+            _ => Self::Raised,
+        }
+    }
+}
+
 // Keep a label when its words add to the accessible name.
 pub(in crate::desktop) fn plain_caption(c: &Control) -> bool {
     c.symbol.is_none()
@@ -73,6 +95,7 @@ pub(in crate::desktop) fn solid(c: &Control) -> Option<u32> {
         .filter(|p| {
             c.material.is_none()
                 && c.motion.is_none()
+                && c.hover.is_none()
                 && c.sticky.is_none()
                 && [p.top, p.right, p.bottom, p.left] == [0.; 4]
                 && [

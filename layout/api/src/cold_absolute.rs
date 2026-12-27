@@ -150,6 +150,33 @@ impl AbsoluteParent {
 }
 
 impl ColdContext<'_> {
+    /// Offers an absolute child that holds boxes the width that fits its content. For `used`, see
+    /// `try_answer`.
+    #[inline(never)]
+    pub fn shrink_absolute(
+        &mut self,
+        ctx: &StepContext<'_>,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        child: &mut AbsoluteBox,
+        used: u8,
+        budget: &mut Budget,
+    ) -> Option<()> {
+        // A minimum within the room does not show (CSS 2 §10.3.7).
+        let (input, room) = (child.space.intrinsic_input(info.epoch), child.room[0]);
+        let display = info.style.display;
+        let mut find = |cold: &mut Self| {
+            cold.try_widths(display, input, room, &ctx.cold_child(node), used, budget)
+        };
+        let follows = info.deps.reads_basis(0, false) || info.hints.intrinsic_depends_on_block != 0;
+        let sizes = if follows || !(self.resizes() || self.edits()) {
+            find(self)
+        } else {
+            self.kept_widths(node, room, false, find)
+        }?;
+        child.space.available[0] = Available::Definite(sizes.fit(child.space.available[0]));
+        Some(())
+    }
+
     /// Lays out an absolute child without children: an empty box, or a leaf whose natural
     /// block size is final. Returns its run.
     #[inline(never)]
@@ -184,12 +211,8 @@ impl ColdContext<'_> {
         let mut out = ChildSummary::default();
         if info.has_leaf {
             let source = tree.leaf_source(node).flatten()?.as_ref();
-            // Its natural size and ratio decide nothing, whatever its limits are.
-            let sized_image = style.leaf_sizing.is_replaced()
-                && style.size.iter().all(|size| size.is_nonneg_finite_px())
-                && !source.text_can_overflow();
             // The baseline of any other leaf can follow a height that its style sets.
-            if !sized_image && !is_simple_leaf(style, source) {
+            if !is_simple_leaf(style, source) && !is_absolute_image_of_given_size(style, source) {
                 return None;
             }
             let memos = &mut *self.leaf_memos;

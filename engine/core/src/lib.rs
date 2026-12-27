@@ -15,7 +15,10 @@ pub mod launch;
 pub mod layout_seam;
 pub mod order_tree;
 pub mod ordered;
-pub use ordered::{small_map, Ordered};
+#[path = "../../../kernel/sort/src/sort.rs"]
+mod sort;
+pub use ordered::Ordered;
+pub use sort::{small_map, small_set, SmallSort};
 pub mod scene_delta;
 mod scene_delta_host;
 pub use scene_delta_host::HostPublication;
@@ -752,6 +755,10 @@ impl Turn<'_> {
     pub fn is_live(&self, id: SlotId) -> bool {
         self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)
     }
+    /// A format binding can describe a progress bar or a time label.
+    pub fn is_progress(&self, id: SlotId) -> bool {
+        self.session.layout.is_progress(id)
+    }
     /// Inspect staged time and interval bindings before publishing the turn.
     pub fn for_each_time_write(
         &self,
@@ -781,7 +788,7 @@ impl Turn<'_> {
                             };
                             if col == datetime_col {
                                 f(*id, TimeWrite::Datetime(dt));
-                            } else if self.session.layout.is_progress(*id) {
+                            } else if self.is_progress(*id) {
                                 f(
                                     *id,
                                     if col == start {

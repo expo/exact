@@ -86,10 +86,12 @@ pub(crate) mod mode;
 pub(crate) mod modules;
 pub(crate) mod motion;
 pub(crate) mod mutation;
+mod native_caption;
 pub(crate) mod native_route;
 pub(crate) mod number_rows;
 mod option_color;
 mod option_lines;
+mod orientation_lock;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
@@ -116,18 +118,23 @@ mod resource_heading;
 pub(crate) mod route_documents;
 pub mod route_embed;
 pub(crate) mod route_loading;
+pub(crate) mod route_results;
 mod route_scroll;
 pub(crate) mod route_window;
 pub(crate) mod routes;
 pub mod sanitize;
 mod scroll_clip;
 mod scroll_start;
+mod scroll_zoom;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
 mod static_pages;
+mod swipes;
 mod tab_keys;
 pub(crate) mod test_hooks;
+mod text_fit;
+mod text_ranges;
 mod texts;
 mod tint;
 pub(crate) mod tokens;
@@ -483,6 +490,7 @@ fn prepare_inner(
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
     plan.facts.route_options.embedded = census.embed.is_some();
+    plan.facts.route_options.hosted = census.embed.is_some() || options.fragment.is_some();
     if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {
         let key = route_window::app_id_hash(&plan, census.app_id.as_deref());
         let script = concat!("<script>", include_str!("past-page.js"), "</script>");
@@ -579,7 +587,6 @@ fn prepare_inner(
         manifest,
         &mut plan,
         map,
-        census,
         app,
         &mut external_inputs,
         &mut assets,
@@ -605,8 +612,10 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
-    // The pages' policy then lets the surfaces' worker start.
-    plan.facts.modules.local_workers |= plan.facts.worlds.has_surfaces();
+    world::link_host_records(&mut plan, standalone && snapshot.is_none());
+    census.worlds = plan.facts.worlds.clone();
+    // The pages' policy then lets the canvases' worker start.
+    plan.facts.modules.local_workers |= plan.facts.worlds.has_workers();
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
@@ -638,7 +647,7 @@ fn prepare_inner(
     let preview_head =
         previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
-    let control_paired_paint = census.paired_paint;
+    let control_sides = census.sides;
     let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
@@ -839,6 +848,13 @@ fn prepare_inner(
         && !client_shell
         && !plan.facts.replies.enabled();
     let cache_session = client_shell && standalone && !options.development;
+    // The one script of a client shell is a file already.
+    let shares_reader = plan.facts.replies.reads()
+        && standalone
+        && !options.development
+        && !client_shell
+        && routes.len() > 1;
+    plan.facts.replies.files = shares_reader.then(Default::default);
     let full_documents =
         can_split && standalone && snapshot.is_none() && !routes::split::selected(&plan);
     let supports_regions = full_documents && !drawing::Drawings::any_surface(&plan);
@@ -876,7 +892,7 @@ fn prepare_inner(
     let account = admission::auth::declared(&plan);
     let split_shell = cache_session && snapshot.is_none() && !uses_sdui;
     census.data_regions = (full_documents || split_shell)
-        && !account
+        && (!account || client_shell)
         && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed
         && !(options.development || census.split_regions || tx_split || census.edit_only)
@@ -952,7 +968,7 @@ fn prepare_inner(
         request_regions,
         literal_regions,
         baked_stack,
-        control_paired_paint,
+        control_sides,
     };
     if page_data::enabled(&plan, &shared) {
         census.own_resources();
@@ -1022,6 +1038,14 @@ fn prepare_inner(
         &mut files,
         &mut activations,
     )?;
+    if let Some(readers) = &plan.facts.replies.files {
+        let readers = readers.lock().unwrap();
+        files.extend(
+            readers
+                .iter()
+                .map(|(path, wasm)| (path.clone(), wasm.to_vec())),
+        );
+    }
     if split_shell && census.shell_codec.is_none() {
         census.data_regions = false;
     }
@@ -1196,8 +1220,11 @@ fn prepare_inner(
         let split = census.split_regions || tx_split || census.data_regions;
         let app_rules = [
             (
-                account,
-                "Cookie sign-in needs every request on the page's first script",
+                account && !client_shell,
+                match census.web_auth.as_ref().and_then(|a| a.pkce.as_ref()) {
+                    Some(_) => "Browser sign-in needs its worker on the page's first script",
+                    None => "Cookie sign-in needs every request on the page's first script",
+                },
             ),
             (uses_sdui, "The app has server-driven views"),
             (snapshot.is_some(), "The build publishes web.snapshots"),
@@ -1308,6 +1335,8 @@ mod many_routes_tests;
 pub(crate) mod regressions_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod unbound_tests;
 
 #[cfg(test)]
 pub(crate) mod route_tests;

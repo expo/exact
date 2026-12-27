@@ -11,6 +11,9 @@ use exact_kernel_style::svg::filter::{FilterFn, FilterList};
 use exact_kernel_style::{ColorValue, Dimension, RowValue, StyleId, StyleProps};
 use exact_plan::{BindingsId, BindingsRow, Opcode, Plan, Value};
 
+#[path = "display_corner.rs"]
+mod display_corner;
+
 const _: () = {
     assert!(exact_motion::MAX_ANIMATIONS == exact_scene::motion::MAX_ANIMS);
     assert!(exact_motion::MAX_KEYFRAMES == exact_scene::motion::MAX_STOPS);
@@ -42,7 +45,8 @@ pub(super) fn gradient(
 /// Bake both appearances once. The host only resolves the current appearance
 /// and Core Animation interpolates the kernel's premultiplied ramp.
 fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
-    use exact_kernel_style::gradient::{premultiplied_ramp, GradientKind, StopUnit};
+    use exact_color::ramp;
+    use exact_kernel_style::gradient::{GradientKind, StopUnit};
     let (axis, corner) = match g.kind {
         GradientKind::Linear(direction) => direction.axis(),
         GradientKind::Radial { .. } if LAYERS => ([0.; 2], false),
@@ -70,44 +74,10 @@ fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
         .iter()
         .any(|s| matches!(s.color, ColorValue::Wide(_)));
     let bake = |dark| {
-        let ramp = premultiplied_ramp(&g.resolved(dark));
-        let encode = |(pos, c): (f32, exact_kernel_style::Color)| [pos.to_bits(), c.0];
-        if (2..=max_stops).contains(&ramp.len()) {
-            return Some(ramp.into_iter().map(encode).collect::<Box<[_]>>());
-        }
-        if !has_wide || ramp.len() < 2 {
-            return None;
-        }
-        // Keep the end colours and both sides of each authored stop. Samples
-        // between coincident stops have no width on the painted line.
-        let mut keep = vec![0, ramp.len() - 1];
-        for stop in &g.stops {
-            let at = stop.at / 100.;
-            let first = ramp.partition_point(|s| s.0 < at);
-            let end = ramp.partition_point(|s| s.0 <= at);
-            if first == end {
-                return None;
-            }
-            keep.extend([first, end - 1]);
-        }
-        keep.sort_unstable();
-        keep.dedup();
-        if keep.len() > max_stops {
-            return None;
-        }
-        // Split the stretches with the most remaining interpolation samples.
-        while keep.len() < max_stops {
-            let Some((i, pair)) = keep
-                .windows(2)
-                .enumerate()
-                .filter(|(_, w)| w[1] > w[0] + 1 && ramp[w[0]].0 < ramp[w[1]].0)
-                .max_by_key(|(_, w)| w[1] - w[0])
-            else {
-                break;
-            };
-            keep.insert(i + 1, (pair[0] + pair[1]) / 2);
-        }
-        Some(keep.into_iter().map(|i| encode(ramp[i])).collect())
+        let resolved: Vec<_> = (g.resolved(dark).iter().map(|&(at, c)| (at, c.0))).collect();
+        let ramp = ramp::premultiplied(&resolved);
+        (has_wide || ramp.len() <= max_stops).then_some(())?;
+        ramp::thinned(&ramp, g.stops.iter().map(|s| s.at / 100.), max_stops)
     };
     let ramps = [bake(false)?, bake(true)?];
     match g.kind {
@@ -474,7 +444,9 @@ pub(super) fn parse(
         .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
-        if matches!(f, PaintField::Corner(_)) && relative::concentric(s).is_some() {
+        if matches!(f, PaintField::Corner(_))
+            && (relative::concentric(s).is_some() || display_corner::named(s))
+        {
             return false;
         }
         let s = s.trim().to_ascii_lowercase();
@@ -626,6 +598,9 @@ fn parse_row(
             Dimension::Percent(n) if n.is_finite() && n >= 0. => {
                 Some(PaintOp::percent(i, n.to_bits()))
             }
+            Dimension::Compare(length) => {
+                display_corner::radius(&length).map(|radius| PaintOp::display(i, radius))
+            }
             _ => None,
         },
         (F::Border(i), RowValue::Enum("currentcolor")) => Some(PaintOp::border_current(i)),
@@ -648,6 +623,9 @@ fn parse_row(
                 }
                 ColorValue::Role(role) => {
                     let pair = resolve_role_pair(p, role)?;
+                    if field == F::PressBackgroundColor && allow_roles == Roles::Scene {
+                        return Some(PaintOp::press_background_role(role + 1, pair));
+                    }
                     if supports_roles && dims(p, role) {
                         return match field {
                             F::Background => Some(PaintOp::accent_background(pair)),

@@ -29,10 +29,13 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_later_rows)");
+    println!("cargo:rustc-check-cfg=cfg(exact_layout_pan)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
+    println!("cargo:rustc-check-cfg=cfg(exact_dialog_backdrop)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_backdrop)");
     println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
@@ -40,6 +43,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_access_focus)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
@@ -47,26 +52,41 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
+    println!("cargo:rustc-check-cfg=cfg(exact_canvas_capture)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
+    println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
+    println!("cargo:rustc-check-cfg=cfg(exact_video_poster)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
+    println!("cargo:rustc-check-cfg=cfg(exact_video_part)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_slider)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_own_spinbutton)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");
+    println!("cargo:rustc-check-cfg=cfg(exact_select_push)");
+    println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
+    println!("cargo:rustc-check-cfg=cfg(exact_select_wheel)");
+    println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
+    println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_key_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_swipes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
-    println!("cargo:rustc-check-cfg=cfg(exact_mac_frames)");
+    println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
+    println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
+    println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_place)");
@@ -75,6 +95,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_language)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_clip)");
+    println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
+    println!("cargo:rustc-check-cfg=cfg(exact_scroll_zoom)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_fence_active)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
@@ -89,12 +111,21 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
+    println!("cargo:rustc-check-cfg=cfg(exact_pointer_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
+    println!("cargo:rustc-check-cfg=cfg(exact_live_streams)");
+    let streams = development || env::var_os("CARGO_FEATURE_EVENT_STREAMS").is_some();
+    if (general && streams) || enabled("EVENT_STREAMS") {
+        println!("cargo:rustc-cfg=exact_live_streams");
+    }
+    if general && env::var_os("CARGO_FEATURE_SOCKET_STREAMS").is_some() {
+        println!("cargo:rustc-cfg=exact_socket_streams");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_names_issuers)");
     if !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT")) {
         println!("cargo:rustc-cfg=exact_names_issuers");
@@ -109,6 +140,9 @@ fn main() {
         println!("cargo:rustc-cfg=exact_markdown_runs");
     }
     if !product || enabled("CORE_DYNAMIC") {
+        if env::var_os("EXACT_ORIGIN_CODE").is_none() {
+            println!("cargo:rustc-cfg=exact_layout_pan");
+        }
         println!("cargo:rustc-cfg=exact_invokers");
         if enabled("NATIVE") && !enabled("HOST_APPKIT") {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");
@@ -117,6 +151,12 @@ fn main() {
     // Origin cannot receive copies of pasted or dropped files.
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     let uikit = enabled("NATIVE") && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios");
+    println!("cargo:rustc-check-cfg=cfg(exact_route_flights)");
+    if (uikit && enabled("SHARED_ELEMENTS"))
+        || (!product && !enabled("ANDROID_CANVAS") && !enabled("HOST_APPKIT"))
+    {
+        println!("cargo:rustc-cfg=exact_route_flights");
+    }
     if (enabled("HOST_APPKIT") || uikit)
         && (!product || enabled("CORE_DYNAMIC"))
         && env::var_os("EXACT_ORIGIN_CODE").is_none()
@@ -128,6 +168,10 @@ fn main() {
         println!("cargo:rustc-cfg=exact_paste_html");
     }
     if general {
+        if enabled("NATIVE") && !uikit && !enabled("NO_SCENE_COLOURS") {
+            println!("cargo:rustc-cfg=exact_slider_limits");
+            println!("cargo:rustc-cfg=exact_suggestions");
+        }
         println!("cargo:rustc-cfg=exact_dynamic_host");
         if enabled("HOST_APPKIT") && enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_reader_links");
@@ -146,6 +190,9 @@ fn main() {
     let dynamic_canvas = general && enabled("ANDROID_CANVAS");
     if dynamic_canvas {
         println!("cargo:rustc-cfg=exact_canvas_pans");
+    }
+    if dynamic_canvas && enabled("NATIVE") {
+        println!("cargo:rustc-cfg=exact_pointer_events");
     }
     if dynamic_canvas && enabled("CANVAS_IMAGES") && enabled("NATIVE") {
         println!("cargo:rustc-cfg=exact_android_image_events");
@@ -179,15 +226,14 @@ fn sides_visit() -> String {
         let cfg = if t["sparse_extension"] == true {
             match t["feature"].as_str() {
                 None => "#[cfg(not(any(target_os = \"ios\", exact_no_scene_colours)))] ".into(),
+                Some("native") if name == "SliderLimits" => "#[cfg(all(exact_native, any(exact_slider_limits, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
+                Some("native") if name == "Suggestion" => "#[cfg(all(exact_native, any(exact_suggestions, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("sdui") => {
                     "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
                 }
-                Some("text_language") => {
-                    "#[cfg(any(exact_text_language, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] ".into()
-                }
-                Some("scroll_clip") => {
-                    "#[cfg(any(exact_scroll_clip, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] ".into()
-                }
+                Some(named @ ("text_language" | "scroll_clip" | "hover_look" | "scroll_zoom")) => format!(
+                    "#[cfg(any(exact_{named}, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] "
+                ),
                 Some(other) => panic!("map the sparse scene feature {other} to its selection"),
             }
         } else {
@@ -215,7 +261,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(exact_text_language, exact_scroll_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

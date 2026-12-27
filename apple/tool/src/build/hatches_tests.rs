@@ -314,7 +314,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
         if hatches {
             links += "@MainActor func exactAppHatch(_ name: String) -> ExactModule.Type? { name == \"marker\" ? exactModule : nil }\n";
         }
-        SwiftHooks {
+        let hooks = SwiftHooks {
             appearance: true,
             visual_effects: true,
             colour_scopes,
@@ -328,8 +328,8 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             native_views: include_dual,
             hatches,
             ..Default::default()
-        }
-        .emit(&mut links);
+        };
+        hooks.emit(&mut links);
         if include_dual {
             links += "@MainActor func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? { exactModule.views[tag] != nil ? (exactModule, tag) : nil }\n";
         }
@@ -343,6 +343,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             r.join("apple/swift/Applier.swift"),
             r.join("apple/swift/ApplierTake.swift"),
             r.join("apple/swift/ApplierApply.swift"),
+            r.join("apple/swift/ApplierMount.swift"),
             r.join("apple/swift/Snapshot.swift"),
             r.join("apple/scene/SceneReads.swift"),
             r.join("apple/swift/Reports.swift"),
@@ -353,7 +354,9 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             r.join("apple/swift/NativeInput.swift"),
             r.join("apple/keyboard/KeyboardHost.swift"),
             r.join("apple/tabs/TabBarHost.swift"),
+            r.join("apple/tabs/TabBarLayout.swift"),
         ];
+        sources.applier_sources(&hooks, false);
         if colour_scopes {
             sources.push(r.join("apple/swift/ColourScopes.swift"));
         }

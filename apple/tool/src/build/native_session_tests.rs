@@ -19,7 +19,7 @@ methods! {
     appearance heading text_styles typography button field padded_fields spaced_fields field_input field_keys
     textarea growing_textarea native_hints images material box_shadow transform hover
     visual_effects test_identifiers scene_content accessibility row_recycle scroll scroll_touch
-    viewport fold_env clock alerts gestures gesture_commits layout_pan command_drain reports
+    viewport fold_env clock alerts apple_backdrop gestures gesture_commits layout_pan command_drain reports
     navigation
 }
 
@@ -123,6 +123,31 @@ fn only_a_plan_with_room_between_lines_links_it() {
             let room = files.iter().any(|path| path.ends_with("LineRoom.swift"));
             assert_eq!(room, linked, "{height}: {files:?}");
         }
+    }
+}
+
+#[test]
+fn only_a_plan_with_type_options_links_them() {
+    for (style, options, variants) in [
+        ("font-variant-numeric=\"tabular-nums\"", false, false),
+        ("font-variant-caps=\"small-caps\"", true, false),
+        ("-exact-allows-tightening=\"true\"", true, false),
+        ("-exact-symbol-variant=\"fill\"", false, true),
+    ] {
+        let swift = host_without("")
+            .emit(&plan(&format!("text \"One\" {style}")))
+            .unwrap()
+            .swift;
+        assert_eq!(
+            swift.contains("kLowerCaseSmallCapsSelector"),
+            options,
+            "{style}"
+        );
+        assert_eq!(
+            swift.contains("name.hasSuffix(\"+fill\")"),
+            variants,
+            "{style}"
+        );
     }
 }
 
@@ -238,6 +263,13 @@ fn seeded_each_missing_need_is_refused_by_name() {
         ),
         ("alerts", ALERT),
         (
+            "apple_backdrop",
+            r#"dialog aria-label="Edit":
+      ::backdrop:
+        background-color="red"
+      text "A""#,
+        ),
+        (
             "gestures",
             r#"column gesture="pan(x)":
       text "A""#,
@@ -320,9 +352,39 @@ fn seeded_a_presenter_without_its_companion_is_refused_by_name() {
             Host::default().alerts(),
             &["native_hints", "scene_content", "accessibility"],
         ),
+        (
+            Host::default().apple_backdrop(),
+            &[
+                "appearance",
+                "native_hints",
+                "scene_content",
+                "accessibility",
+                "alerts",
+            ],
+        ),
     ] {
         let named = refusals(host, &plain).into_iter().map(|(method, _)| method);
         assert_eq!(named.collect::<Vec<_>>(), companions);
+    }
+}
+
+#[test]
+fn only_field_hosts_link_keyboard_dismissal_on_removal() {
+    for (host, view, linked) in [
+        (Host::default(), r#"text "Ready""#, false),
+        (
+            Host::default().field().native_hints().command_drain(),
+            r#"input aria-label="Name""#,
+            true,
+        ),
+    ] {
+        let files = host.emit(&plan(view)).unwrap().required_sources;
+        assert_eq!(
+            files
+                .iter()
+                .any(|file| file.ends_with("keyboard/LeavingField.swift")),
+            linked
+        );
     }
 }
 
@@ -352,6 +414,22 @@ fn seeded_button_hosts_link_the_configuration_and_read_overrides_with_native_hin
         let b = host.emit(&plan).unwrap();
         assert!(b.required_sources.contains(&config));
         assert_eq!(b.swift.contains("func sceneButtonFace("), face);
+    }
+}
+
+#[test]
+fn seeded_button_hosts_link_only_titles_that_can_shrink() {
+    let fit = crate::root().join("apple/glass/ButtonFit.swift");
+    for (value, linked) in [
+        ("shrink 75%", true),
+        ("shrink 100%", false),
+        ("none", false),
+    ] {
+        let plan = plan(&format!(
+            r#"button "Save" buttonStyle="bordered" white-space="nowrap" text-fit="{value}""#
+        ));
+        let sources = host_without("").emit(&plan).unwrap().required_sources;
+        assert_eq!(sources.contains(&fit), linked, "{value}");
     }
 }
 
@@ -396,6 +474,24 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
         let file = crate::root().join("apple/swift/FieldCommands.swift");
         assert_eq!(bindings.required_sources.contains(&file), command_drain);
     }
+}
+
+#[test]
+fn reloading_a_document_needs_the_command_drain() {
+    let plan = contract::compile(
+        r#"component App:
+  action again:
+    reload("chapter")
+  view:
+    column:
+      button "Again" press=again
+      iframe "/chapter.html" id="chapter" sandbox=""
+"#,
+    )
+    .unwrap();
+    let missing = refusals(host_without("command_drain"), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
 }
 
 #[test]
@@ -514,6 +610,35 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
             assert_eq!(bindings.required_sources.contains(&path), linked, "{file}");
         }
     }
+    // A box that hears keys keeps them as a field does.
+    let button = "column:\n      button \"More\" aria-expanded=open press=go";
+    let keys =
+        format!("{button}\n      view tabindex=0 keydown=edit role=\"group\" aria-label=\"Keys\"");
+    for (body, linked) in [(button, false), (&keys, true)] {
+        let host = Host::default().appearance().text_styles().button();
+        let host = host.native_hints().accessibility().heading();
+        let bindings = host.field_keys().command_drain().emit(&plan(body)).unwrap();
+        let path = crate::root().join("apple/swift/HiddenEditor.swift");
+        assert_eq!(bindings.required_sources.contains(&path), linked, "{body}");
+    }
+}
+
+#[test]
+fn seeded_a_scrolling_host_links_the_reading_position_of_its_lists() {
+    let apple = crate::root().join("apple");
+    let scroll = plan("scroll height=80:\n      text \"A\"");
+    for (host, plan, linked) in [
+        (Host::default().scroll(), scroll, true),
+        (Host::default(), plan("text \"A\""), false),
+    ] {
+        let files = host.emit(&plan).unwrap().required_sources;
+        for file in [
+            "list-placement/ReadingPosition.swift",
+            "scroll/ScrollExtents.swift",
+        ] {
+            assert_eq!(files.contains(&apple.join(file)), linked, "{files:?}");
+        }
+    }
 }
 
 #[test]
@@ -521,6 +646,14 @@ fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
     let bindings = host_without("").emit(&plan(ALERT)).unwrap();
     let path = crate::root().join("apple/swift/AlertUpdate.swift");
     assert!(bindings.required_sources.contains(&path));
+    let panels = crate::root().join("apple/controls/ModalPanels.swift");
+    assert!(!bindings.required_sources.contains(&panels));
+    let panel = plan(
+        r#"dialog id="warn" popover="manual" aria-label="Review":
+      text "Review""#,
+    );
+    let linked = host_without("").emit(&panel).unwrap();
+    assert!(linked.required_sources.contains(&panels));
 }
 
 #[test]
@@ -655,6 +788,16 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
     for (attributes, paste, limited) in [
         ("value=text input=edit", false, false),
         ("value=text input=edit maxlength=4", true, true),
+        (
+            r#"value=text input=edit maxlength=4 data-label="exact-maxlength-boundary""#,
+            true,
+            true,
+        ),
+        (
+            r#"value=text input=edit maxlength=4 -exact-maxlength-boundary="grapheme""#,
+            true,
+            true,
+        ),
         ("value=text input=edit readonly=true", true, false),
         ("value=text", true, false),
         ("value=\"fixed\"", false, false),
@@ -669,6 +812,11 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
             .unwrap();
         let sources = &linked.required_sources;
         assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldGraphemes.swift")),
+            attributes.contains("grapheme"),
+            "{attributes}"
+        );
+        assert_eq!(
             sources.iter().any(|p| p.ends_with("FieldPaste.swift")),
             paste,
             "{attributes}"
@@ -682,6 +830,125 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
                     .contains("class LimitedTextField: UITextField {"),
             limited,
             "{attributes}"
+        );
+    }
+}
+
+#[test]
+fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
+    let plan = plan(r#"text "Page" accessibilityfocuschange=over"#);
+    let error = host_without("")
+        .emit(&plan)
+        .err()
+        .expect("missing observer");
+    assert!(
+        error.to_string().contains("accessibilityfocuschange"),
+        "{error}"
+    );
+}
+
+#[test]
+fn page_pans_follow_sibling_mounts_in_an_embedded_host() {
+    let looped = r#"row:
+      for i in range(2) key=i:
+        scroll width=(i == 0 ? 80 : 240) height=120:
+          text "Pane""#;
+    let panes = |body: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state open = true
+  view:
+    row:
+      {body}
+component Pane(width: number):
+  view:
+    scroll width=width height=120:
+      text "Pane""#
+        ))
+        .unwrap()
+    };
+    let routes = r#"routes nav:
+  tab first "/"
+  tab second "/second"
+component App:
+  view:
+    main:
+      if nav.tab == "first":
+        scroll height=120:
+          text "First"
+      else:
+        scroll height=120:
+          text "Second"
+"#;
+    let choices = [
+        plan(looped),
+        plan("row:\n      if open:\n        scroll width=80 height=120\n        scroll width=240 height=120"),
+        plan("row:\n      if open:\n        for i in range(2) key=i:\n          scroll height=120"),
+        panes("Pane(width=80)\n      Pane(width=240)"),
+        plan("row:\n      column width=80:\n        scroll height=120\n      scroll width=240 height=120"),
+        panes("for i in range(2) key=i:\n        Pane(width=(i == 0 ? 80 : 240))"),
+        panes("if open:\n        Pane(width=80)\n        Pane(width=240)"),
+        panes("if open:\n        Pane(width=80)\n      else:\n        Pane(width=240)"),
+        contract::compile(routes).unwrap(),
+        plan("scroll height=200:\n      scroll height=120:\n        text \"Child\""),
+    ];
+    let selected = choices.map(|p| {
+        host_without("")
+            .emit(&p)
+            .unwrap()
+            .swift
+            .contains("class ChainScroll: ChainScrollBase")
+    });
+    assert_eq!(
+        selected,
+        [true, true, true, true, true, true, true, false, false, false]
+    );
+}
+
+#[test]
+fn embedded_layout_joins_link_their_presenter() {
+    let field = || Host::default().field().native_hints().command_drain();
+    for (host, view, joins, paint) in [
+        (Host::default(), r#"text "Ready""#, false, false),
+        (field(), r#"input aria-label="Name""#, true, false),
+        (
+            Host::default().viewport().native_hints(),
+            r#"text "Ready""#,
+            true,
+            true,
+        ),
+        (
+            field()
+                .textarea()
+                .growing_textarea()
+                .text_styles()
+                .typography(),
+            r#"textarea aria-label="Note" field-sizing="content""#,
+            true,
+            true,
+        ),
+    ] {
+        let bindings = host.emit(&plan(view)).unwrap();
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|file| file.ends_with("keyboard/FieldResize.swift")),
+            view.starts_with("textarea"),
+            "{view}"
+        );
+        assert_eq!(
+            bindings.swift.contains("joinLayout(self, l,"),
+            paint,
+            "{view}"
+        );
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|file| file.ends_with("keyboard/LayoutAnimation.swift")),
+            joins,
+            "{view}"
         );
     }
 }

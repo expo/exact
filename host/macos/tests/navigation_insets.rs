@@ -114,9 +114,15 @@ fn vector_sources(full_text: bool) -> String {
         } else {
             ""
         },
+        if full_text {
+            include_str!("../../../apple/fonts/FaceOptionsStub.swift")
+        } else {
+            ""
+        },
         &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
+        "let macosIsCanonical = false",
         include_str!("../swift/Vectors.swift"),
     ]
     .join("\n")
@@ -144,6 +150,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
         "struct MacGlyphMark { var range: Range<Int>? { nil } }",
+        "func macMovesWindow(_ hit: NSView?) -> Bool? { nil }",
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
     ]
@@ -162,6 +169,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/Borders.swift"),
         include_str!("../swift/Controls.swift"),
         include_str!("../swift/Text.swift"),
+        include_str!("../../../apple/fonts/FaceOptionsStub.swift"),
         include_str!("../../../apple/swift/FittingWidth.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
         include_str!("../swift/Vectors.swift"),
@@ -185,6 +193,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
 #[test]
 fn grouped_card_lines_follow_visible_rows_and_author_edges() {
     run_appkit(&[
+        include_str!("../../../apple/list-placement/GroupedTitle.swift"),
         include_str!("../swift/GroupedLines.swift"),
         include_str!("GroupedLines.swift"),
     ]);
@@ -238,6 +247,8 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         answers[0],
         answers[1],
         &format!("enum Plain {{\n{stub}\n}}"),
+        "let macosIsCanonical = false",
+        "@MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: CGPoint) {}",
         &scroll,
     ];
     let tests = [
@@ -292,6 +303,7 @@ fn layout_transitions_follow_the_scroll_clip() {
     let source = [
         include_str!("../../../apple/transform/TransitionTiming.swift"),
         include_str!("../swift/LayoutViewport.swift"),
+        include_str!("../swift/ScaleFactors.swift"),
         include_str!("../swift/Transform.swift"),
         include_str!("../swift/Pose.swift"),
         include_str!("../swift/Transitions.swift"),
@@ -531,6 +543,7 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/ImageOriginal.swift"),
         include_str!("../swift/Images.swift"),
+        include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
         include_str!("ImageEdges.swift"),
         include_str!("images/AppImageFiles.swift"),
@@ -1034,6 +1047,7 @@ fn finder_drop_copies_regular_files_for_the_live_receiver() {
         include_str!("../../../apple/motion/LocalDrop.swift"),
         &copy,
         include_str!("../swift/DropLinks.swift"),
+        include_str!("../swift/SheetDrops.swift"),
         include_str!("FileDrag.swift"),
         include_str!("FinderDrop.swift"),
     ]);

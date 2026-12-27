@@ -12,8 +12,13 @@ use std::sync::Arc;
 pub(crate) mod settings;
 
 pub struct AndroidApp {
+    #[cfg(any(test, exact_android_delivery))]
+    pub(crate) release_sequence: u64,
     #[cfg(any(test, exact_root_settings))]
     pub(crate) settings: Option<Arc<dyn exact_core_plan::RootSettings>>,
+    /// The rows of `event_streams`, which the APK carries.
+    #[cfg(exact_event_streams)]
+    pub event_streams: std::sync::OnceLock<String>,
     pub app: Arc<exact_core_engine::ExactApp>,
 }
 
@@ -22,8 +27,12 @@ impl AndroidApp {
         let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
             app: exact_core_engine::ExactApp::new(plan),
+            #[cfg(any(test, exact_android_delivery))]
+            release_sequence: 0,
             #[cfg(any(test, exact_root_settings))]
             settings: None,
+            #[cfg(exact_event_streams)]
+            event_streams: Default::default(),
         })
     }
 
@@ -132,12 +141,30 @@ impl Session {
         true
     }
 
+    /// Report the display's corner radius in dp, or that the display has none.
+    #[cfg(any(test, exact_display_corner))]
+    pub(crate) fn set_display_corner(&mut self, radius: Option<f32>, now_ms: u64) {
+        match self.engine.set_display_corner(radius) {
+            exact_engine_api::Verdict::Idle => {}
+            exact_engine_api::Verdict::Accepted => self.pump_loader(now_ms),
+            verdict => self.error = format!("display corner refused: {verdict:?} {radius:?}"),
+        }
+    }
+
     // A reused task can receive its URL while the activity is still stopped.
     #[cfg(any(test, exact_reduced_motion))]
     pub(crate) fn open_with_motion(&mut self, url: &str, reduced: bool, now_ms: u64) -> bool {
         self.set_reduced_motion(reduced, now_ms);
         (self.engine.viewport_sample().preferences & 1 != 0) == reduced
             && self.open_url_at(url, now_ms)
+    }
+
+    // The safe-area resize can repeat an inset refusal before the host reads the
+    // launch error, which may also report a damaged navigation snapshot.
+    pub(crate) fn record_resize_error(&mut self, error: String) {
+        if self.error.is_empty() {
+            self.error = error;
+        }
     }
 
     /// Apply one window sample and return the padding used by the native view.
@@ -152,7 +179,6 @@ impl Session {
         now_ms: u64,
     ) -> Option<f32> {
         use exact_core_engine::KeyboardPolicy;
-        use exact_engine_api::Verdict;
         let policy = self.engine().keyboard_policy();
         let bottom = match policy {
             Some(KeyboardPolicy::ResizeVisual | KeyboardPolicy::Overlay) => bars.bottom,
@@ -188,8 +214,10 @@ impl Session {
                 window.height - viewport.height
             };
             let verdict = self.engine_mut().resize_placed(sample, gap);
+            let refused = crate::resize_error(&self.engine, "resize", verdict);
             self.pump_loader(now_ms);
-            if !matches!(verdict, Verdict::Accepted | Verdict::Idle) {
+            if let Some(error) = refused {
+                self.record_resize_error(error);
                 return None;
             }
         }
@@ -249,6 +277,14 @@ impl Session {
         if !is_primary || rooted {
             inputs.kept = None;
         }
+        #[cfg(exact_event_streams)]
+        let inputs = crate::BootInputs {
+            event_streams: app
+                .event_streams
+                .get()
+                .map_or(inputs.event_streams, String::as_str),
+            ..inputs
+        };
         let url = if initial_url.is_empty() {
             "/"
         } else {

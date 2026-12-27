@@ -17,6 +17,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         mut q: Question,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
+        #[cfg(debug_assertions)]
+        assert!(
+            self.state.txn.undone.is_none() || self.state.deferred.roots.is_empty(),
+            "a question after a rollback, before `settle` drops the first layouts it undid"
+        );
         if !self.tree.contains(q.node) {
             return Err(LayoutRefusal::UnknownNode);
         }
@@ -181,7 +186,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 CacheInput::Intrinsic(*i)
             }
         };
-        let started = self.start(work, &q, input, caller, budget);
+        let started = self.start(work, &mut q, input, caller, budget);
         if started.is_err() {
             input.release(&self.state.arena);
         }
@@ -193,8 +198,8 @@ impl<T: LayoutTree> Asking<'_, T> {
     fn start(
         &mut self,
         work: &mut Work,
-        q: &Question,
-        input: CacheInput,
+        q: &mut Question,
+        mut input: CacheInput,
         caller: Option<Caller>,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
@@ -267,6 +272,14 @@ impl<T: LayoutTree> Asking<'_, T> {
                     }
                 }
             }
+            // These two find both widths, so they are asked for both, and the answer serves
+            // either question. A flex container and a text can leave out the minimum.
+            if let (Solver::Block | Solver::Grid, QuestionKind::Intrinsic(asked)) =
+                (q.solver, &mut q.kind)
+            {
+                asked.max_content_only = false;
+                input = CacheInput::Intrinsic(*asked);
+            }
             let framed = if let Some(framed) = self.registry.configured_frame(q) {
                 (framed?, false)
             } else {
@@ -280,7 +293,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             framed
         };
         // Frames read the records of the layout before.
-        if work.record_observations {
+        if work.record_observations && !work.nested {
             self.state.deferred.collecting = None;
             self.apply_waiting();
         }
@@ -380,7 +393,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) -> Option<FrameAnswer> {
         let node = q.node;
         let stack = core::mem::take(&mut work.stack);
-        let joins = work.joins.take();
+        debug_assert!(work.joins.is_none(), "{node:?} is asked in a resized root");
         let records = core::mem::take(&mut work.cold_obs.records);
         let bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
         let kept = core::mem::take(&mut work.cold_obs.kept);
@@ -395,13 +408,20 @@ impl<T: LayoutTree> Asking<'_, T> {
         let base = core::mem::replace(&mut self.state.pass_serial, first);
         // General frames take a cached layout as it is, so one that a boundary below has outdated
         // is renewed first. Where the cache is emptied instead, the box's last layout is in the
-        // records that wait.
-        if !self.state.renew(self.tree, node) {
+        // records that wait. Saved rows answer only while the box's record names their layout.
+        if !self.state.renew(self.tree, node) || self.state.asks_for_rows(node, &q.kind) {
             self.state.deferred.collecting = None;
             self.apply_waiting();
         }
         debug_assert!(!self.state.holds_patched(node), "{node:?} is handed over");
+        // These frames record at once, and the fast run around them may still wait. The records
+        // that they read can be older than a resize that waits: an edit then climbs further.
+        let collecting = self.state.deferred.collecting.take();
+        self.state.txn.framed |= collecting.is_some();
+        // The fast run records the answer. A rollback drops that record if it still waits.
+        self.state.txn.note_cached(node);
         let answer = self.answer_whole(work, q, budget);
+        self.state.deferred.collecting = collecting;
         let run = core::mem::replace(&mut self.state.last_root_run_serial, last_run);
         debug_assert!(
             run <= base || run > first,
@@ -415,8 +435,10 @@ impl<T: LayoutTree> Asking<'_, T> {
         sink.pass_serial = core::mem::replace(&mut self.state.pass_serial, base);
         (sink.records, sink.bookmarks, sink.kept) = (records, bookmarks, kept);
         (sink.measured, sink.any_measured) = (measured, any_measured);
+        // Without this the box counts as laid out by an unknown run, and an edit inside it does
+        // not stop there.
         sink.last_serial = run;
-        (work.stack, work.joins) = (stack, joins);
+        work.stack = stack;
         answer
     }
 

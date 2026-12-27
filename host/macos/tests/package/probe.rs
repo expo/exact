@@ -83,6 +83,8 @@ fn seeded_probe_waits_only_for_the_named_mount() {
   state blurs = 0
   state cue = ""
   state typed = false
+  state ring = false
+  state loud = false
   action play:
     playing = true
   action receive(value: string):
@@ -136,6 +138,9 @@ fn seeded_probe_waits_only_for_the_named_mount() {
       text `Sent ${sent}` testId="sent"
       text `Draft ${draft}` testId="drafted"
       text `Commits ${commits}, blurs ${blurs}` testId="left"
+      input type="checkbox" bind=ring aria-label="Ring" testId="ring"
+      input type="checkbox" switch bind=loud aria-label="Loud" testId="loud"
+      text `Ring ${ring}, loud ${loud}` testId="rung"
 "#,
     )
     .unwrap();
@@ -331,12 +336,26 @@ final class Typist: ExactNativeInstance {
         "{direct}"
     );
     assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
+    let toggled = run("press:ring;press:loud;press:ring");
+    assert!(
+        probe_texts(&toggled).contains(&"Ring false, loud true"),
+        "{toggled}"
+    );
+    // Tab leaves a field for the next stop, and Shift-Tab for the one before it.
+    for (steps, stop) in [
+        ("focus:query;tab", "quiet"),
+        ("focus:quiet;tab:back", "query"),
+    ] {
+        let report = run(steps);
+        assert_eq!(report["focused_test_id"], stop, "{steps}: {report}");
+    }
 
     // The report says why it left out each step, and the later steps still run.
     let reasons = [
         ("wait-for:playtest:60001", "whole number from 1 to 60000"),
         ("bench-press:playtest:5001", "whole number from 1 to 5000"),
         ("shortcut:cmd+z", "aria-keyshortcuts"),
+        ("key:cmd+z", "Write shortcut:cmd+z."),
         ("tap:playtest", "No step has this name"),
         ("sleep:500", "No step has this name"),
         ("press:absent", "No element with this testId"),
@@ -856,4 +875,217 @@ fn probe_submits_a_field_without_a_scroll_view() {
         );
         assert!(probe_texts(&probe).contains(&"Count 2"), "{name} {probe}");
     }
+}
+
+#[test]
+#[ignore = "drags the elements of a packaged AppKit app in a hidden window"]
+fn seeded_probe_drags_an_element_and_reports_a_drag_without_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.probedrag","name":"ProbeDrag"},"host":{"macos":{"window":{"width":600,"height":560,"minWidth":400,"minHeight":500}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state x = 0
+  state y = 0
+  state log = ""
+  state moves = 0
+  state level = 20
+  state notes = "one two"
+  state rows = ["Ada", "Bo", "Cy", "Di"]
+  state drop = "none"
+  action shift(dx: number, dy: number):
+    x = x + dx
+    y = y + dy
+  action start:
+    log = log + "D"
+  action move:
+    moves = moves + 1
+  action finish:
+    log = log + "U"
+  action moved(item: string, before: string?):
+    drop = `${item} before ${before ?? "end"}`
+  view:
+    column width="100%" height="100%":
+      box testId="dancer" width=60 height=40 pan=shift touch-action="none" translate=`${x}px ${y}px`
+      box testId="pad" width=200 height=40 pointerdown=start pointermove=move pointerup=finish
+      input type="range" min=0 max=100 step=1 bind=level aria-label="Level" testId="level" width=200 height=24
+      textarea bind=notes aria-label="Notes" testId="notes" width=200 height=40
+      select bind=drop aria-label="Drop" testId="menu":
+        option "None" value="none"
+      text "Still" testId="still"
+      text `at ${x},${y}`
+      text `log ${log} ${moves}`
+      text `level ${level}`
+      text `drop ${drop}`
+      list id="rows" testId="rows" virtualized=true reorderdrop=moved estimated-item-height=40 height=160 width="100%":
+        for name in rows key=name:
+          row height=40 width="100%":
+            column reorderFor="rows" testId=`grip-${name}` touch-action="none" aria-label=`Reorder ${name}` width=34 height=30
+            text name
+      box testId="below" width=60 height=40 pan=shift translate="0px 900px"
+"#,
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-probe-drag");
+    let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+    let run = |script: &str| {
+        run_with_probe_and_script(&host.executable, &app.join("report"), Some(script))
+    };
+
+    let dragged = run("drag:dancer:30,20;drag:pad:20,5;drag:level:60,0;drag:grip-Di:0,-90");
+    assert_eq!(dragged["script"]["steps"], 4, "{dragged}");
+    let texts = probe_texts(&dragged);
+    for text in ["at 30,20", "log DU 12", "drop Di before Bo"] {
+        assert!(texts.contains(&text), "no {text}: {dragged}");
+    }
+    let level = texts.iter().find_map(|text| text.strip_prefix("level "));
+    let level: f64 = level.unwrap().parse().unwrap();
+    assert!((75.0..90.0).contains(&level), "{dragged}");
+
+    let nothing = "changed nothing";
+    let reasons = [
+        ("drag:still:30,0", nothing),
+        ("drag:notes:60,0", nothing),
+        ("drag:dancer:30", "drag:<testId>:<dx>,<dy>"),
+        ("drag:absent:1,1", "No element with this testId"),
+        ("drag:below:1,1", "out of view"),
+        ("drag:menu:0,30", "a menu"),
+        ("resize:100:100", "400 by 500"),
+    ];
+    let refused = check_refusals(run, &reasons.map(|(step, _)| step));
+    for (row, (step, reason)) in
+        (refused["script"]["reasons"].as_array().unwrap().iter()).zip(reasons)
+    {
+        let given = row["reason"].as_str().unwrap();
+        assert!(given.contains(reason), "{step}: {given}");
+    }
+    assert_eq!(refused["window_width"], 400, "{refused}");
+    assert_eq!(refused["window_height"], 500, "{refused}");
+
+    let [small] = control_replies(
+        &host.executable,
+        [r#"{"op":"resize","width":100,"height":600}"#],
+    );
+    assert_eq!(
+        small,
+        serde_json::json!({"ok": true, "width": 400, "height": 600})
+    );
+}
+
+#[test]
+#[ignore = "steps through the tabs of a packaged AppKit app in a hidden window"]
+fn seeded_probe_takes_the_element_of_the_open_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.probetabs","name":"ProbeTabs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  tab first "/" First
+  tab second "/second" Second
+  notfound render=build
+
+component App:
+  action openSecond:
+    nav = select(nav, "second")
+  view:
+    main width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
+      button "Second" press=openSecond testId="tab-second"
+
+component First:
+  state presses = 0
+  action add:
+    presses = presses + 1
+  view:
+    column height="100%":
+      Page(name="first")
+      text "Only here" testId="only"
+    button "Another root" press=add testId="root"
+
+component Second:
+  view:
+    column height="100%":
+      Page(name="second")
+      button "Silent" testId="silent"
+
+component Page(name: string):
+  state presses = 0
+  state at = 0
+  state who = ""
+  action moved(x: number, y: number):
+    at = y
+  action add:
+    presses = presses + 1
+  view:
+    text `${name}: ${presses} presses, ${who} at ${at}`
+    for n in range(6) key=n:
+      button "Add" press=add testId=`add-${n}`
+    button "Gone" press=add testId="gone" display="none"
+    input bind=who aria-label="Name" testId="who"
+    scroll height=100 testId="main" scroll=moved:
+      box height=1000
+"#,
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-probe-tabs");
+    let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+    let adds: String = (0..6).map(|n| format!("press:add-{n};")).collect();
+    let steps = format!(
+        "press:tab-second;press:silent;{adds}type:who:Ada;scroll:main:300;scroll-settle:main"
+    );
+    let hidden = [
+        "press:only",
+        "hover:only",
+        "drag:only:9,9",
+        "press:gone",
+        "wait-for:only:25",
+        "press:root",
+    ];
+    let report = run_with_probe_and_script(
+        &host.executable,
+        &app.join("report"),
+        Some(&format!("{steps};{}", hidden.join(";"))),
+    );
+    assert!(
+        probe_texts(&report).contains(&"second: 6 presses, Ada at 300"),
+        "{report}"
+    );
+    assert_eq!(
+        report["script"]["missed"],
+        serde_json::json!(hidden),
+        "{report}"
+    );
+    let reasons = report["script"]["reasons"].as_array().unwrap();
+    for reason in &reasons[..4] {
+        let given = reason["reason"].as_str().unwrap();
+        assert!(given.contains("out of sight"), "{reason}");
+    }
+
+    let [_, pressed, moved, refused] = control_replies(
+        &host.executable,
+        [
+            r#"{"op":"press","testId":"tab-second"}"#,
+            r#"{"op":"press","testId":"add-0"}"#,
+            r#"{"op":"scroll","testId":"main","offset":200}"#,
+            r#"{"op":"press","testId":"only"}"#,
+        ],
+    );
+    assert!(
+        pressed.to_string().contains("second: 1 presses"),
+        "{pressed}"
+    );
+    assert!(moved.to_string().contains("at 200"), "{moved}");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused.to_string().contains("out of sight"), "{refused}");
 }

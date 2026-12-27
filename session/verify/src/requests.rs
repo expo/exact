@@ -35,6 +35,7 @@ pub(crate) fn unobserved<E: Carries + Provenance>(
     engine: &mut E,
     released: &Released<E::Capability>,
     ctx: &walk::Context<'_>,
+    world: &World,
     target: Target,
     seed: Option<Seed>,
 ) -> Result<Option<(Target, u64)>, String> {
@@ -43,8 +44,9 @@ pub(crate) fn unobserved<E: Carries + Provenance>(
     {
         return Ok(None);
     }
-    let key = walk::observe(engine, released.key(), ctx)?.key;
-    Ok(Some((target, key)))
+    let (observed, ..) =
+        walk::observe_full(engine, released.key(), world.state_key().as_deref(), ctx)?;
+    Ok(Some((target, observed.key)))
 }
 
 #[derive(Default)]
@@ -131,7 +133,7 @@ impl Checks {
                         ));
                     }
                     self.outcomes += 1;
-                    unobserved(&mut fork, &replayed, ctx, target, seed)
+                    unobserved(&mut fork, &replayed, ctx, world, target, seed)
                 };
                 match ctx.probe(&name, run) {
                     Ok(Some((failed, key))) => {
@@ -176,7 +178,9 @@ impl Checks {
         let mut coverage = format!("{} failure outcomes delivered for {} live HTTP releases; {} already cancelled at their release boundary", self.outcomes, self.requests, self.cancelled);
         if calls || self.app.releases > 0 {
             walked.varied.push("each live app call receives one UnknownSource, BadArguments or Unavailable failure in a separate fork".into());
-            walked.fixed.push(if calls {
+            walked.fixed.push(if ctx.native.is_some() {
+                "app.ts uses a fresh native model before the chosen app-call release batch; all other app-call answers withheld from that batch onward"
+            } else if calls {
                 "cached carrier answers before the chosen app-call release batch; all other app-call answers withheld from that batch onward"
             } else {
                 "every other native call left waiting"
@@ -204,7 +208,7 @@ impl Checks {
             .chain(&self.app.gap)
             .map(|why| format!("unread outcome in a failure probe: {why}"))
             .collect();
-        let mut replay_gaps = std::collections::BTreeSet::new();
+        let mut replay_gaps = std::collections::BTreeMap::new();
         for failure in candidates {
             let written = match (self.seed, failure.kind) {
                 (Some(Seed::RequestWrongFailureWord), Failure::Fetch(FailureKind::Network)) => {
@@ -229,7 +233,10 @@ impl Checks {
             match failure.reproduce(replay, app, ctx, written) {
                 Ok(test) => return Claim::refuted(Fact::Requests, evidence, test, detail, limits),
                 Err(why) => {
-                    replay_gaps.insert(why);
+                    replay_gaps
+                        .entry(why)
+                        .or_insert_with(std::collections::BTreeSet::new)
+                        .insert(failure.work.target.as_str());
                     if self.seed == Some(Seed::RequestStopsAtFirstFailure) {
                         break;
                     }
@@ -237,7 +244,14 @@ impl Checks {
             }
         }
         if !replay_gaps.is_empty() {
-            let reasons = replay_gaps.into_iter().collect::<Vec<_>>().join("; ");
+            let reasons = replay_gaps
+                .into_iter()
+                .map(|(why, targets)| {
+                    let names = targets.into_iter().collect::<Vec<_>>().join(", ");
+                    format!("{why} (targets: {names})")
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
             obligations.push(format!("a replayable failure-presentation test ({reasons})"));
             coverage
                 .push_str("; no active failure presentation for at least one delivered outcome");

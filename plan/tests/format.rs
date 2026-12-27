@@ -99,6 +99,24 @@ fn structure_remaps_table_and_bytecode_strings_independently_of_interning_order(
 }
 
 #[test]
+fn a_formula_over_a_dial_is_a_design_value_and_another_property_is_structure() {
+    let plan = |value: &str| {
+        let mut b = PlanBuilder::new(0, 0);
+        b.theme_entry("ink", "", value);
+        b.finish().unwrap()
+    };
+    let dial = |name: &str| plan(&format!("oklch(0.6 0.1 var(--{name}hue))"));
+    let fixed = plan("#112233");
+    let edited = dial("exact-dial-");
+    let live = fixed.with_design(&edited).unwrap();
+    assert_eq!(
+        live.str(live.theme[0].value),
+        edited.str(edited.theme[0].value)
+    );
+    assert!(fixed.with_design(&dial("")).is_none());
+}
+
+#[test]
 fn design_edits_cannot_replace_a_string_in_an_overlapping_body() {
     let mut b = PlanBuilder::new(0, 0);
     let ty = b.primitive(TypeKind::String);
@@ -232,6 +250,8 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Compositionstart,
         EventKind::Pointercancel,
         EventKind::Scrollsnapchange,
+        EventKind::Delete,
+        EventKind::Accessibilityfocuschange,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -878,7 +898,7 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x0f2f2305755d3afe,
+        FORMAT_DIGEST, 0x004e46ebb7234d53,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

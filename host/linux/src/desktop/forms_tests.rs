@@ -1,4 +1,4 @@
-use super::super::layers::tests::{in_window, labelled, Hand};
+use super::super::layers::tests::{in_app, in_window, labelled, Hand};
 use super::*;
 use std::time::Duration;
 
@@ -35,11 +35,15 @@ const SEEK: &str = r#"component App:
       text `Heard ${trail}from ${left}`
 "#;
 
-fn slider(root: &Widget) -> Option<gtk4::Scale> {
+fn first<W: IsA<Widget>>(root: &Widget) -> Option<W> {
     let children = std::iter::successors(root.first_child(), |w| w.next_sibling());
     root.downcast_ref()
         .cloned()
-        .or_else(|| children.into_iter().find_map(|child| slider(&child)))
+        .or_else(|| children.into_iter().find_map(|child| first(&child)))
+}
+
+fn slider(root: &Widget) -> Option<gtk4::Scale> {
+    first(root)
 }
 
 /// Move the pointer over a page of the slider, and press or release the button there.
@@ -114,6 +118,8 @@ async fn hide_slider() {
     point(&hand, 5., &[]).await;
     hand.shows("Heard begin cancel from 20").await;
     hand.shows("Page 2, saved 2").await;
+    // The tests after this one share the display, and its buttons.
+    hand.run(&["mouseup", "1"]).await;
     hand.0.close();
 }
 
@@ -283,4 +289,488 @@ fn controls_turn_with_the_page_in_a_real_window() {
         contract::compile(PAGE).unwrap(),
         use_turned_controls(),
     );
+}
+
+const TYPES: &str = r#"component App:
+  state kind = "basic"
+  view:
+    column width=300 height=300 direction="rtl":
+      select bind=kind aria-label="Type" width=200:
+        optgroup label="Installed":
+          option "Basic" value="basic"
+          option "Cloze" value="cloze"
+        optgroup label="Suggested":
+          option value="listening":
+            text "Listening"
+            text "Audio on front"
+          option value="reading":
+            text "Reading"
+            text "Text on front"
+        option "None" value="none"
+      text `Bound ${kind}`
+"#;
+
+async fn use_groups() {
+    let hand = Hand::opened("Bound basic").await;
+    let list = first::<DropDown>(hand.0.upcast_ref()).unwrap();
+    let popover = first::<gtk4::Popover>(list.upcast_ref()).unwrap();
+    let popover: &Widget = popover.upcast_ref();
+    let opened = async || {
+        hand.click_in("1", list.upcast_ref(), 0.5).await;
+        until("the menu opens", || {
+            let focus = gtk4::prelude::GtkWindowExt::focus(&hand.0);
+            focus.is_some_and(|row| row.is_ancestor(popover))
+        })
+        .await;
+    };
+    // The rows of the menu stand in a surface of their own.
+    let press = async |text: &str| {
+        let row = labelled(popover, text).unwrap();
+        let native = row.native().unwrap();
+        let place = row.compute_bounds(&native).unwrap();
+        let (dx, dy) = native.surface_transform();
+        let surface = native.surface().and_downcast::<gdk::Popup>().unwrap();
+        let (px, py) = (surface.position_x(), surface.position_y());
+        let x = px + (place.x() + place.width() / 2.) as i32 + dx as i32;
+        let y = py + (place.y() + place.height() / 2.) as i32 + dy as i32;
+        let [x, y] = [x, y].map(|v| v.to_string());
+        hand.run(&["mousemove", "--window", "%1", &x, &y, "click", "1"])
+            .await;
+    };
+    opened().await;
+    let shown = [
+        "Installed",
+        "Suggested",
+        "Basic",
+        "Listening",
+        "Audio on front",
+        "None",
+    ];
+    for text in shown {
+        let label = labelled(popover, text).unwrap_or_else(|| panic!("no {text}"));
+        assert_eq!(label.direction(), gtk4::TextDirection::Rtl, "{text}");
+    }
+    press("Suggested").await;
+    glib::timeout_future(Duration::from_millis(300)).await;
+    assert!(popover.is_mapped(), "a heading was chosen");
+    hand.shows("Bound basic").await;
+    press("Listening").await;
+    hand.shows("Bound listening").await;
+    let closed = || !popover.is_mapped() && labelled(list.upcast_ref(), "Listening").is_some();
+    until("the closed control has the title", closed).await;
+    assert!(labelled(list.upcast_ref(), "Audio on front").is_none());
+
+    // The keys go from the last option of one group to the first of the next.
+    hand.run(&["mousemove", "--window", "%1", "1", "1"]).await;
+    opened().await;
+    let mut stops = Vec::new();
+    while stops.last().is_none_or(|stop| stop != "Reading") {
+        assert!(stops.len() < 6, "{stops:?}");
+        hand.key("Down").await;
+        glib::timeout_future(Duration::from_millis(100)).await;
+        let row = gtk4::prelude::GtkWindowExt::focus(&hand.0).unwrap();
+        stops.push(first::<Label>(&row).unwrap().text());
+    }
+    // GTK can mark the first row before a key moves on from it.
+    stops.dedup();
+    assert!(
+        stops.ends_with(&["Cloze", "Listening", "Reading"].map(Into::into)),
+        "{stops:?}"
+    );
+    hand.key("Return").await;
+    hand.shows("Bound reading").await;
+    hand.0.close();
+}
+
+const GOALS: &str = r#"component App:
+  state goal = 15
+  state wide = 300
+  action widen:
+    wide = wide == 300 ? 600 : 300
+  view:
+    column width=600 height=260:
+      input type="range" min=5 max=25 step=5 list="goals" bind=goal aria-label="Minutes" width=300 height=40
+      datalist id="goals":
+        for n in ["25", "5", "10", "15", "15", "20"] key=n:
+          option `${n} minutes` value=n
+      input type="range" min=2 max=9 step=2 value=4 list="odd" aria-label="Odd" width=300 height=40
+      datalist id="odd":
+        option "2"
+        option "4" disabled=true
+        option "5"
+        option value="6"
+        option "8.0"
+        option "9"
+        option "30"
+        option "many"
+      input type="range" min=0 max=100 value=50 list="dense" aria-label="Dense" width=wide height=40
+      datalist id="dense":
+        for n in range(51) key=n:
+          option `${n * 2}`
+      button "Widen" press=widen
+      text `Goal ${goal}, ${wide} wide`
+"#;
+
+/// The middle of each part with this CSS name, across each slider.
+fn parts(root: &Widget, name: &str) -> Vec<Vec<f32>> {
+    fn walk(w: &Widget, name: &str, sliders: &mut Vec<Vec<f32>>) {
+        if w.is::<gtk4::Scale>() {
+            sliders.push(Vec::new());
+        }
+        if w.css_name() == name {
+            let slider = w.ancestor(gtk4::Scale::static_type()).unwrap();
+            let at = w.compute_bounds(&slider).unwrap();
+            sliders.last_mut().unwrap().push(at.center().x());
+        }
+        for child in std::iter::successors(w.first_child(), |w| w.next_sibling()) {
+            walk(&child, name, sliders);
+        }
+    }
+    let mut sliders = Vec::new();
+    walk(root, name, &mut sliders);
+    sliders
+}
+
+async fn use_marks() {
+    let hand = Hand::opened("Goal 15, 300 wide").await;
+    let goal = slider(hand.0.upcast_ref()).unwrap();
+    let shown = parts(hand.0.upcast_ref(), "indicator");
+    let [five, odd, dense] = &shown[..] else {
+        panic!("{shown:?}")
+    };
+    assert_eq!(five.len(), 5);
+    let gaps: Vec<_> = five.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    assert!(
+        gaps.iter().all(|gap| (gap - gaps[0]).abs() <= 1.),
+        "{five:?}"
+    );
+    // The thumb stands over the mark of its value.
+    let thumb = parts(goal.upcast_ref(), "slider")[0][0];
+    assert!((thumb - five[2]).abs() <= 1., "{thumb} {five:?}");
+    // The slider holds 2, 4, 6 and 8, and its app offers no 4.
+    assert_eq!(odd.len(), 3);
+    assert!(
+        ((odd[2] - odd[1]) * 2. - (odd[1] - odd[0])).abs() <= 2.,
+        "{odd:?}"
+    );
+    assert!(dense.is_empty());
+    // The marks stay in the height that layout gives the slider.
+    let (height, ..) = goal.measure(gtk4::Orientation::Vertical, 300);
+    assert!(height <= 40, "{height}");
+    // Enough room shows the crowded marks, and less hides them again.
+    for (width, count) in [(600, 51), (300, 0)] {
+        hand.click("1", "Widen").await;
+        hand.shows(&format!("Goal 15, {width} wide")).await;
+        assert_eq!(parts(hand.0.upcast_ref(), "indicator")[2].len(), count);
+    }
+    // A key moves by one step and reaches each value.
+    goal.grab_focus();
+    for (key, values) in [("Right", [20, 25].as_slice()), ("Left", &[20, 15, 10, 5])] {
+        for value in values {
+            hand.key(key).await;
+            hand.shows(&format!("Goal {value}, 300 wide")).await;
+        }
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_menu_with_groups_chooses_options_and_no_heading_in_a_real_window() {
+    let name = "forms::tests::a_menu_with_groups_chooses_options_and_no_heading_in_a_real_window";
+    in_window(name, contract::compile(TYPES).unwrap(), use_groups());
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_slider_marks_its_suggestions_in_a_real_window() {
+    let name = "forms::tests::a_slider_marks_its_suggestions_in_a_real_window";
+    in_window(name, contract::compile(GOALS).unwrap(), use_marks());
+}
+
+const LEVELS: &str = r#"component App:
+  state level = 0
+  action most:
+    level = 100
+  view:
+    column width=300 align-items="stretch":
+      input type="range" bind=level aria-label="Plain"
+      input type="range" bind=level list="levels" aria-label="Marked"
+      input type="range" bind=level aria-label="Low" height=20
+      datalist id="levels":
+        option "0"
+        option "50"
+        option "100"
+      button "Most" press=most
+      text `Level ${level}`
+"#;
+
+async fn fit_thumbs() {
+    fn all<W: IsA<Widget>>(root: &Widget, found: &mut Vec<W>) {
+        found.extend(root.downcast_ref().cloned());
+        for child in std::iter::successors(root.first_child(), |w| w.next_sibling()) {
+            all(&child, found);
+        }
+    }
+    let hand = Hand::opened("Level 0").await;
+    let mut sliders = Vec::<gtk4::Scale>::new();
+    all(hand.0.upcast_ref(), &mut sliders);
+    // The box with its padding, which `height` leaves out.
+    let room = |slider: &gtk4::Scale| slider.compute_bounds(slider).unwrap();
+    let need = |slider: &gtk4::Scale| slider.measure(gtk4::Orientation::Vertical, 300).0;
+    // GTK draws a slider past a lower box, so the next element tells the height of the box.
+    let top = |w: &Widget| w.compute_bounds(&hand.0).unwrap().y();
+    let below: Button = first(hand.0.upcast_ref()).unwrap();
+    let tops = [
+        top(sliders[0].upcast_ref()),
+        top(sliders[1].upcast_ref()),
+        top(sliders[2].upcast_ref()),
+        top(below.upcast_ref()),
+    ];
+    let boxes: Vec<_> = tops.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let needs: Vec<_> = sliders.iter().map(|slider| need(slider) as f32).collect();
+    assert!(
+        boxes[0] >= needs[0] && boxes[1] >= needs[1],
+        "{boxes:?} {needs:?}"
+    );
+    assert_eq!(boxes[2], 20.);
+    let ticks = parts(hand.0.upcast_ref(), "indicator");
+    assert_eq!(ticks[1].len(), 3);
+    for level in [0, 100] {
+        if level == 100 {
+            below.emit_clicked();
+            hand.shows("Level 100").await;
+        }
+        for slider in &sliders[..2] {
+            let room = room(slider);
+            let mut parts = Vec::<Widget>::new();
+            all(slider.upcast_ref(), &mut parts);
+            for part in parts
+                .iter()
+                .filter(|w| matches!(w.css_name().as_str(), "slider" | "indicator"))
+            {
+                let at = part.compute_bounds(slider).unwrap();
+                assert!(room.contains_rect(&at), "{at:?} in {room:?}");
+            }
+        }
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_slider_without_a_height_fits_its_thumb_in_a_real_window() {
+    let name = "forms::tests::a_slider_without_a_height_fits_its_thumb_in_a_real_window";
+    let plan = contract::compile(LEVELS).unwrap();
+    // An installed app with a slider starts here.
+    in_app(name, plan, fit_thumbs(), |app, plan| {
+        windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
+}
+
+#[cfg(feature = "origin")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_slider_without_a_height_fits_its_thumb_beside_a_collection() {
+    let name = "forms::tests::a_slider_without_a_height_fits_its_thumb_beside_a_collection";
+    let plan = contract::compile(LEVELS).unwrap();
+    in_app(name, plan, fit_thumbs(), |shown, _| {
+        let root = tempfile::tempdir().unwrap();
+        let notes = "type Note = {\n  id: string,\n}\ncollection notes: Note key id origin:\n  order (id)\n";
+        let list = "      list virtualized=true height=48 estimated-item-height=48:\n        for n in notes:\n          text n.id\n";
+        let source = format!("{notes}{LEVELS}{list}");
+        let (app, envelope) = origin::tests::compiled(root.path(), &source);
+        let options = Options::collection(&app.id, true, envelope.plan(), false);
+        let store = root.path().join("data");
+        window(shown.name, options, move |font, channels| {
+            origin::run(
+                store,
+                app,
+                envelope,
+                Default::default(),
+                font,
+                channels,
+                false,
+                #[cfg(any(feature = "script", feature = "notifications"))]
+                None,
+            )
+        })
+    });
+}
+
+const TINT: &str = r##"component App:
+  state tint = "#336699"
+  state log = ""
+  action preview(v: string):
+    tint = v
+    log = log + " input " + v
+  action save(v: string):
+    log = log + " change " + v
+  action reset:
+    tint = "#00ff00"
+  view:
+    column width=400 height=200 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight"
+      button "Reset" press=reset
+      text `Tint ${tint}`
+      text `Heard${log}`
+"##;
+
+#[allow(deprecated)]
+async fn use_color() {
+    use gtk4::prelude::{ColorChooserExt, DialogExt};
+    let hand = Hand::opened("Tint #336699").await;
+    let button: &Button = &first(hand.0.upcast_ref()).unwrap();
+    let face = button.child().unwrap();
+    assert_eq!((button.width(), button.height()), (36, 36));
+    let shown = || {
+        let paintable = gtk4::WidgetPaintable::new(Some(&face));
+        let frame = gtk4::Snapshot::new();
+        paintable.snapshot(&frame, 8., 8.);
+        let picture = hand.0.renderer().unwrap().render_texture(
+            frame.to_node()?,
+            Some(&gtk4::graphene::Rect::new(0., 0., 8., 8.)),
+        );
+        let mut pixels = vec![0; 8 * 8 * 4];
+        picture.download(&mut pixels, 8 * 4);
+        // Blue, green, red, alpha.
+        let at = &pixels[4 * (8 * 4 + 4)..][..3];
+        Some(format!("#{:02x}{:02x}{:02x}", at[2], at[1], at[0]))
+    };
+    let swatch = async |expected: &str| {
+        until(expected, || shown().as_deref() == Some(expected)).await;
+    };
+    let chooser = &|| {
+        let all = Window::list_toplevels().into_iter();
+        let open = all.filter_map(|w| w.downcast::<gtk4::ColorChooserDialog>().ok());
+        open.filter(|w| w.is_visible()).collect::<Vec<_>>()
+    };
+    let choose = |from: &'static str, to: &'static str, answer| async move {
+        // The second click finds the dialog open.
+        button.emit_clicked();
+        button.emit_clicked();
+        let open = chooser();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].rgba(), gdk::RGBA::parse(from).unwrap());
+        assert!(!open[0].uses_alpha());
+        open[0].set_rgba(&gdk::RGBA::parse(to).unwrap());
+        open[0].response(answer);
+        until("the colour dialog closes", || chooser().is_empty()).await;
+    };
+    swatch("#336699").await;
+    choose("#336699", "#cc3366", gtk4::ResponseType::Cancel).await;
+    choose("#336699", "#cc3366", gtk4::ResponseType::Ok).await;
+    // A cancelled dialog sent nothing before the one choice.
+    hand.shows("Heard input #cc3366 change #cc3366").await;
+    swatch("#cc3366").await;
+    let reset = labelled(hand.0.upcast_ref(), "Reset").unwrap();
+    reset
+        .ancestor(Button::static_type())
+        .and_downcast::<Button>()
+        .unwrap()
+        .emit_clicked();
+    hand.shows("Tint #00ff00").await;
+    swatch("#00ff00").await;
+    hand.shows("Heard input #cc3366 change #cc3366").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_color_button_opens_the_system_dialog_in_a_real_window() {
+    let name = "forms::tests::a_color_button_opens_the_system_dialog_in_a_real_window";
+    in_window(name, contract::compile(TINT).unwrap(), use_color());
+}
+
+const GROUP: &str = r#"component App
+  state log = ""
+  action left(e: FocusEvent)
+    log = log + " -" + e.target + ">" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  action entered(e: FocusEvent)
+    log = log + " +" + e.target + "<" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  view
+    column width=300 height=300
+      column focusin=entered focusout=left
+        input id="a" value="First" aria-label="First"
+        input id="b" value="Second" aria-label="Second"
+        button id="in" "Inside"
+      input id="c" value="Third" aria-label="Third"
+      text `Log${log}`
+"#;
+
+async fn move_through_a_group() {
+    let hand = Hand::opened("Log").await;
+    hand.click("1", "First").await;
+    let mut log = "Log +a<none".to_string();
+    hand.shows(&log).await;
+    for (key, heard) in [
+        ("Tab", " -a>b+ +b<a+"),
+        ("Tab", " -b>in+"),
+        ("shift+Tab", " +b<in+"),
+        ("Tab", " -b>in+"),
+        ("Tab", ""),
+        ("shift+Tab", ""),
+        ("shift+Tab", " +b<in+"),
+    ] {
+        hand.key(key).await;
+        log.push_str(heard);
+        hand.shows(&log).await;
+    }
+    hand.click("1", "Third").await;
+    log.push_str(" -b>c");
+    hand.shows(&log).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_group_hears_whether_the_focus_stays_inside_it_in_a_real_window() {
+    let name = "forms::tests::a_group_hears_whether_the_focus_stays_inside_it_in_a_real_window";
+    in_window(
+        name,
+        contract::compile(GROUP).unwrap(),
+        move_through_a_group(),
+    );
+}
+
+const PRESSES: &str = r#"component App
+  state log = ""
+  action pressed(e: MouseEvent)
+    log = log + " " + e.target + "[" + e.pointerType + "]" + (e.getModifierState("CapsLock") ? "caps" : "")
+  view
+    column width=300 height=300
+      button id="save" press=pressed
+        column
+          text "Draft" id="label"
+          text "Save"
+      text `Log${log}`
+"#;
+
+async fn press_in_turn() {
+    let hand = Hand::opened("Log").await;
+    let mut log = "Log".to_string();
+    for (key, part, heard) in [
+        (None, Some("Draft"), " label[mouse]"),
+        (None, Some("Save"), " save[mouse]"),
+        (Some("space"), None, " save[]"),
+        (Some("Caps_Lock"), Some("Save"), " save[mouse]caps"),
+        (Some("Caps_Lock"), Some("Draft"), " label[mouse]"),
+    ] {
+        if let Some(key) = key {
+            hand.key(key).await;
+        }
+        if let Some(part) = part {
+            hand.click("1", part).await;
+        }
+        log.push_str(heard);
+        hand.shows(&log).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_press_names_its_element_its_pointer_and_caps_lock_in_a_real_window() {
+    let name = "forms::tests::a_press_names_its_element_its_pointer_and_caps_lock_in_a_real_window";
+    in_window(name, contract::compile(PRESSES).unwrap(), press_in_turn());
 }

@@ -82,6 +82,7 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
             &env,
             actor,
         )
+        .map_err(String::from)
     };
     let hostless = |kept, actor| {
         exact_js_ts_build::calls::compile_hostless(
@@ -324,4 +325,41 @@ export function send(path: string): number {{
     return fetch(url, { exactBodyTo: path }).exactBodyTo?.bytes ?? 0;"#,
     );
     assert!(reply.ends_with(b"net.fetch https://api.example.test\nfs.write app:/data"));
+}
+
+/// `contract build` runs this driver without `exact check` before it.
+#[test]
+fn seeded_the_driver_checks_a_session_actor() {
+    use std::fs;
+    if resolve_tools_or_skip("driver actor").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let build = |source: &str, actor: bool, map: bool| {
+        fs::write(app.path().join("app.ts"), source).unwrap();
+        driver_output(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): Promise<number> }",
+            "dev": true, "skip_typecheck": true, "actor": actor, "source_map": map
+        }))
+        .map(|parts| parts.map(Option::unwrap))
+    };
+    let request = r#"import { fetch } from "exact:http";
+export async function run() { return (await fetch("https://api.example.test", {})).status; }"#;
+    let granted = format!("export const grants = 'net.fetch https://api.example.test';\n{request}");
+    let global = "export async function run() { return fetch('https://api.example.test'); }";
+    for map in [false, true] {
+        for (source, why) in [
+            (request, "dataActor needs valid `net.fetch` grants"),
+            (global, "dataActor cannot use the global `fetch`"),
+        ] {
+            let refusal = build(source, true, map).unwrap_err();
+            assert_eq!(refusal["code"], "contract-ts-admission");
+            let message = refusal["message"].as_str().unwrap();
+            assert!(message.contains(why), "{message}");
+        }
+    }
+    assert!(build(&granted, true, false).unwrap()[0].contains("exact:http"));
+    // Other sources keep the name, which no native realm defines.
+    assert!(build(global, false, false).unwrap()[0].contains("fetch("));
 }

@@ -438,6 +438,22 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn() -> Option<Mous
     })
 }
 
+/// The root overlay, which sits below the title and menu bars, outside page scrolling.
+fn viewport(window: &Window) -> Option<Widget> {
+    let root = window.child()?;
+    if root.is::<gtk4::Box>() {
+        root.last_child()
+    } else {
+        Some(root)
+    }
+}
+
+/// The box of a widget, from the corner of the viewport.
+pub(in super::super) fn bounds(widget: &Widget) -> Option<gtk4::graphene::Rect> {
+    let window = widget.native().and_downcast::<Window>()?;
+    widget.compute_bounds(&viewport(&window)?)
+}
+
 /// Where an event of the pointer is in the page and in the widget.
 pub(in super::super) fn place(
     widget: &Widget,
@@ -449,14 +465,7 @@ pub(in super::super) fn place(
     let window = widget.native().and_downcast::<Window>()?;
     let (dx, dy) = window.surface_transform();
     let point = gtk4::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
-    // The root overlay sits below the title and menu bars, outside page scrolling.
-    let root = window.child()?;
-    let viewport = if root.is::<gtk4::Box>() {
-        root.last_child()?
-    } else {
-        root
-    };
-    let client = window.compute_point(&viewport, &point)?;
+    let client = window.compute_point(&viewport(&window)?, &point)?;
     let local = window.compute_point(widget, &point)?;
     let bounds = widget.compute_bounds(widget)?;
     let mask = event.modifier_state();
@@ -467,5 +476,28 @@ pub(in super::super) fn place(
         meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
     };
     let border = [local.x() - bounds.x(), local.y() - bounds.y()];
-    Some(held.release([client.x(), client.y()], Some(border), detail))
+    let mut release = held.release([client.x(), client.y()], Some(border), detail);
+    release.modifiers |= pointer(event) << 4 | locks(event);
+    Some(release)
+}
+
+fn pointer(event: &gdk::Event) -> u8 {
+    use exact_engine_api::PointerType::{Mouse, Pen, Touch};
+    use gdk::EventType::{TouchBegin, TouchEnd};
+    let tool = event.device_tool().map(|tool| tool.tool_type());
+    (match (event.event_type(), tool) {
+        (TouchBegin | TouchEnd, _) => Touch,
+        (_, None | Some(gdk::DeviceToolType::Mouse)) => Mouse,
+        _ => Pen,
+    }) as u8
+}
+
+/// The lock keys that are on, as an event record has them.
+pub(in super::super) fn locks(event: &gdk::Event) -> u8 {
+    use exact_core_plan::{CAPS_LOCK, NUM_LOCK};
+    let keyboard = event.seat().and_then(|seat| seat.keyboard());
+    keyboard.map_or(0, |keys| {
+        let caps = if keys.is_caps_locked() { CAPS_LOCK } else { 0 };
+        caps | if keys.is_num_locked() { NUM_LOCK } else { 0 }
+    })
 }

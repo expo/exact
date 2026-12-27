@@ -99,6 +99,26 @@ fn a_build_takes_the_last_link_only_while_every_input_is_the_same() {
 }
 
 #[test]
+fn a_provider_reuses_only_the_same_rust_drawing() {
+    let dir = tempfile::tempdir().unwrap();
+    let object = dir.path().join("world-table-isolated.o");
+    fs::write(&object, "first").unwrap();
+    let inputs = || drawing_inputs(true, true, Some(&object));
+    let first = slot(dir.path(), "first");
+    link(&first, &inputs().unwrap(), "executable");
+    let same = slot(dir.path(), "same");
+    assert_eq!(same.restore(&inputs()).unwrap(), None);
+    fs::write(&object, "second").unwrap();
+    let next = slot(dir.path(), "changed");
+    assert_eq!(
+        next.restore(&inputs()).unwrap().as_deref(),
+        Some("the Rust drawing changed")
+    );
+    assert!(drawing_inputs(true, false, Some(&object)).is_err());
+    assert!(drawing_inputs(true, true, None).is_err());
+}
+
+#[test]
 fn a_file_saved_during_the_link_leaves_no_record() {
     let read = |text| Ok(digests(&[("Meter.swift", text)]));
     let denied = || Err("Meter.swift: denied".into());
@@ -123,7 +143,7 @@ fn a_link_that_changes_a_staged_file_leaves_no_record() {
 }
 
 #[test]
-fn the_link_reads_every_file_of_the_app_but_the_compiled_sources() {
+fn the_link_reads_the_assets_and_modules_but_the_compiled_sources() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     for file in [
@@ -132,7 +152,10 @@ fn the_link_reads_every_file_of_the_app_but_the_compiled_sources() {
         "assets/icon.png",
         "modules/meter/ios/Meter.swift",
         "modules/meter/ios/Resources/words.json",
+        "modules/meter/notes.md",
         "node_modules/left/index.js",
+        "scripts/bench.swift",
+        "bench.swift",
         ".exact/build",
     ] {
         fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
@@ -147,9 +170,13 @@ fn the_link_reads_every_file_of_the_app_but_the_compiled_sources() {
     assert!(icon.ends_with("icon.png") && swift.ends_with(".swift") && words.ends_with(".json"));
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(app.join("assets"), app.join("shared")).unwrap();
-        let error = app_files(app, &mut inputs).unwrap_err().to_string();
-        assert!(error.contains("shared"), "{error}");
+        for link in ["modules/shared", "modules"] {
+            let link = app.join(link);
+            let _ = fs::remove_dir_all(&link);
+            std::os::unix::fs::symlink(app.join("assets"), &link).unwrap();
+            let error = app_files(app, &mut inputs).unwrap_err().to_string();
+            assert!(error.contains("symbolic link"), "{error}");
+        }
     }
 }
 
@@ -176,6 +203,30 @@ fn an_icon_in_a_skipped_folder_is_an_input() {
 }
 
 #[test]
+fn a_widget_bundles_sources_and_assets_are_link_inputs() {
+    let app = tempfile::tempdir().unwrap();
+    let mut manifest = contract::Manifest::default();
+    let files = [
+        ("ios/Widgets/Widget.swift", "first"),
+        ("ios/Widgets/Art.xcassets/Contents.json", "{}"),
+    ];
+    for (name, contents) in files {
+        let path = app.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    for bundle in [
+        serde_json::json!("ios/Widgets"),
+        serde_json::json!({"folder":"ios/Widgets", "product":"ShelfKit"}),
+    ] {
+        manifest.json = serde_json::json!({"host": {"ios": {"widgetBundle": bundle}}});
+        let mut inputs = Digests::new();
+        widget_inputs(app.path(), &manifest, &mut inputs).unwrap();
+        assert_eq!(inputs, digests(&files));
+    }
+}
+
+#[test]
 fn an_edited_widget_is_an_input_and_the_app_beside_it_is_not() {
     let app = tempfile::tempdir().unwrap();
     let manifest = serde_json::json!({
@@ -191,7 +242,7 @@ fn an_edited_widget_is_an_input_and_the_app_beside_it_is_not() {
         fs::write(app.path().join("app.contract"), source).unwrap();
         let manifest = contract::Manifest::read(app.path()).unwrap();
         let mut inputs = Digests::new();
-        widget_plans(app.path(), &manifest, &mut inputs).unwrap();
+        widget_inputs(app.path(), &manifest, &mut inputs).unwrap();
         inputs
     };
     let first = plans("", "One");
@@ -216,6 +267,7 @@ fn an_app_whose_link_reads_further_is_linked_each_time() {
     });
     let further = |name: &str| Further {
         canvas: name == "canvas",
+        queries: name == "query",
         served: name == "collection",
         share: false,
         delivery: name == "delivery.json",
@@ -232,6 +284,7 @@ fn an_app_whose_link_reads_further_is_linked_each_time() {
             "share",
         ),
         (part(further("canvas"), &core, empty()), "canvas"),
+        (part(further("query"), &core, empty()), "query"),
         (part(further("collection"), &core, empty()), "collection"),
         (
             part(further("delivery.json"), &core, empty()),

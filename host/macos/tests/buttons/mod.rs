@@ -551,6 +551,7 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
         "tooltip",
         "application",
         "code",
+        "log",
     ];
     // A painted box keeps its own AppKit view, so each role has one to read.
     let node = |indent: usize, kind: &str, role: &str, tail: &str| {
@@ -610,6 +611,7 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
       ("meter", .levelIndicator, "AXMeter"), ("article", .group, "AXDocumentArticle"),
       ("note", .group, "AXDocumentNote"), ("tooltip", .group, "AXUserInterfaceTooltip"),
       ("application", .group, "AXWebApplication"), ("code", .group, "AXCodeStyleGroup"),
+      ("log", .group, "AXApplicationLog"),
       ("tree", .outline, nil), ("treeitem", .row, "AXOutlineRow"), ("table", .table, nil),
       ("row", .row, nil), ("columnheader", .cell, nil), ("cell", .cell, nil),
     ]
@@ -719,6 +721,52 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() {
         &workspace_root().join("target/macos-sizing-titles"),
         "SizingTitles",
         include_str!("SizingTitles.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "measures the titles of narrow buttons in an AppKit window"]
+fn a_narrow_button_keeps_one_line_unless_it_asks_for_more() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"WrappedTitle","id":"org.example.wrapped-title"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/wrapped-title.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-wrapped-title"),
+        "WrappedTitle",
+        include_str!("WrappedTitle.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "reads the pixels of narrow buttons in an AppKit window"]
+fn a_title_shrinks_to_its_limit_and_grows_back() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"TitleFit","id":"org.example.title-fit"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/title-fit.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-title-fit"),
+        "TitleFit",
+        include_str!("TitleFit.swift"),
         false,
     );
 }

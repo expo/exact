@@ -58,8 +58,12 @@ struct MacFieldCommand {
       words.append(arg)
       return true
     }
-    let outcome = select(host, arg, edits)
-    if let ticket { answerMacSelection(host, ticket, words[0], outcome) }
+    let id = words[0]
+    let apply = { @MainActor [self] (host: SessionView, accepted: Bool) in
+      let outcome = accepted ? select(host, arg, edits) : "unavailable"
+      if let ticket { answerMacSelection(host, ticket, id, outcome) }
+    }
+    if !host.routeSheets.holdSelection(host, id, apply) { apply(host, true) }
     ticket = nil
     words.removeAll(keepingCapacity: true)
     return true

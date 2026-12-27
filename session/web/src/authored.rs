@@ -19,6 +19,9 @@ impl Browser for Web {
         let settings = self.settings.as_ref();
         Ok(&settings.ok_or("the page has no plan")?.plan)
     }
+    fn streams(&self) -> &[String] {
+        self.settings.as_ref().map_or(&[], |s| &s.streams)
+    }
     fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem> {
         let at = format!("stored {name}");
         let settings = (self.settings.as_ref())
@@ -71,7 +74,7 @@ impl Browser for Web {
             serde_json::from_value(request["work"].take()).map_err(|e| e.to_string())?;
         Ok(Some(PageRequest {
             live: request["live"] == true,
-            stream: request["stream"] == true,
+            stream: (request.get("stream")).map(|index| index.as_u64().map(|i| i as usize)),
             imported: request["imported"] == true,
             awaited: request["awaited"].as_bool(),
             work,
@@ -107,7 +110,11 @@ impl Browser for Web {
 }
 
 impl Web {
-    pub fn launch_test(app: &Path, dir: &Path, cancel: Arc<AtomicBool>) -> Result<Self, String> {
+    pub fn launch_test(
+        app: &Path,
+        dir: &Path,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Self, Unpublished> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Test interrupted".into());
         }

@@ -69,7 +69,11 @@ impl Resident {
     }
     pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
         Self::validate(session, app)?;
-        let (manifest, plan, map) = Self::source_plan(app, read_manifest(app)?)?;
+        let manifest = read_manifest(app)?;
+        if super::keeps_secrets(app) {
+            super::check_secret_owner(&manifest).map_err(Failure::check)?;
+        }
+        let (manifest, plan, map) = Self::source_plan(app, manifest)?;
         let host = match Self::prebuilt_host(app, &manifest, &plan, &map) {
             Err(error) if links_whole_apps() && runs_standalone(&plan, &map, app) => {
                 InteractiveHost::Standalone(error.to_string())
@@ -88,6 +92,8 @@ impl Resident {
         map: &contract::SourceMap,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
+        reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
+            Failure::check("Live queries from rust.module.package need the app’s Rust crate. Run from an Exact checkout on a Mac."));
         let host = match check_swift(app, manifest, plan, map) {
             Ok(()) => {
                 let (draws, admission) = Self::admission(app, manifest, plan, map, true)?;
@@ -203,14 +209,19 @@ pub(super) fn check_canvas(plan: &exact_plan::Plan) -> Result<()> {
         "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. Remove the canvas or the source."
     )))
 }
-/// Refuse a page that the host's engine would not start. The window could only show the names of
-/// the missing constructs. The link options stated here have their own checks and messages.
-fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> Result<()> {
-    let mut links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Web, true)
+fn resident_links() -> exact_core_plan::Links {
+    let mut links = exact_core_link::apple_window(false, true)
         .with_clipboard_writer(true)
         .with_wakelock(true)
         .with_orientationlock(true);
     links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    links
+}
+
+/// Refuse a page that the host's engine would not start. The window could only show the names of
+/// the missing constructs. The link options stated here have their own checks and messages.
+fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> Result<()> {
+    let links = resident_links();
     let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
     let host = exact_core_plan::AdmissionHost::UIKit;
     let admission = links.admit_on(host, plan, |site, key| {
@@ -325,8 +336,14 @@ fn read_manifest(app: &Path) -> Result<contract::Manifest> {
     Ok(manifest)
 }
 
+/// Why a resident session refuses an app that draws with its own Rust.
+pub(super) const DRAWS_IN_RUST: &str = "The resident iOS host cannot mount the `worlds` or `surfaces` of app.json. Remove them, or build a standalone app from the root of an Exact checkout with `cargo run --locked -p exact-apple-tool -- build simulator --app PATH/app.contract core`.";
+
 /// What a host that is linked before it has seen the app cannot take from its manifest.
 fn check_manifest(manifest: &contract::Manifest) -> Result<()> {
+    reject_if!(manifest.draws_in_rust() => Failure::check(DRAWS_IN_RUST));
+    reject_if!(manifest.json.pointer("/host/ios/widgetBundle").is_some() =>
+        Failure::check("The resident host cannot embed host.ios.widgetBundle. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(manifest.json.get("controls").is_some() =>
         Failure::check("The resident host cannot embed controls. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(exact_module_schema::local::requests_background_audio(&manifest.json) =>
@@ -358,6 +375,7 @@ fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .map_err(|e| Failure::finding(e.message, &["exact", "check", "ios"]))
 }
@@ -369,6 +387,7 @@ pub(super) fn check_swift(
     map: &contract::SourceMap,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    check_kept_secrets(app)?;
     exact_apple_stamp::clipboard_writer(plan, &manifest.json).map_err(Failure::check)?;
     let packages = plan.package_extensions();
     if manifest.json.get("protocol_handlers").is_some()
@@ -388,6 +407,15 @@ pub(super) fn check_swift(
     let unused = classify::unused_local_packages(app, manifest, &packages, map.used_elsewhere());
     reject_loose_swift(app, app, unused)?;
     check_link_fields(app, manifest)
+}
+
+/// Neither prebuilt host, with or without the app's Swift, links a secret store.
+fn check_kept_secrets(app: &Path) -> Result<()> {
+    return_if!(!super::keeps_secrets(app) => Ok(()));
+    Err(Failure::environment(format!(
+        "The prebuilt host of `exact dev ios` cannot keep secrets for `exact:secrets`. {}",
+        crate::admit::STANDALONE_BUILD
+    )))
 }
 
 /// An app without its own Swift opens in a template, which cannot gain entitlement sections.
@@ -518,11 +546,13 @@ fn inspect(
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_part(plan),
         classify::unlinked_video_picture(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan),
         classify::unlinked_pane_choice(plan),
+        classify::unlinked_reader(plan),
     ];
     for (_, message) in checks.into_iter().flatten() {
         admission.push(message.into(), message.into());

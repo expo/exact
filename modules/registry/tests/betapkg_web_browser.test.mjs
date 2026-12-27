@@ -195,13 +195,14 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 176;
+const EXPECTED_CHECKS = 179;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
   { tag: "browser-opener", file: "in-app-browser/web/in-app-browser.mjs", edits: [["tab.opener = null;", ""]], fails: "in-app-browser: the tab has no opener" },
   { tag: "browser-listener", file: "in-app-browser/web/in-app-browser.mjs", edits: [['signal?.removeEventListener("abort", cancel);', ""]], fails: "in-app-browser: destroy leaves no listener or interval" },
   { tag: "contacts-cause", file: "contacts/web/contacts.mjs", edits: [["if (!contacts?.select)", "if (false)"]], fails: "contacts: a browser without a picker says so" },
+  { tag: "contacts-lacks", file: "contacts/web/contacts.mjs", edits: [[".catch(error => explain(contacts, properties, error))", ""]], fails: "contacts: a picker without addresses is named" },
   { tag: "contacts-abort", file: "contacts/web/contacts.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "contacts: an abort ends a waiting call" },
   { tag: "location-denied", file: "location/web/location.mjs", edits: [['1: "denied"', '1: "unavailable"']], fails: "location: error 1 answers denied without a position" },
   { tag: "location-abort", file: "location/web/location.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "location: an abort cancels a waiting request" },
@@ -523,8 +524,11 @@ test("a published app makes a passkey, signs in with it and keeps the derived va
     authenticatorSelection: { residentKey: "required", userVerification: "required" }, extensions: { prf },
   });
   const request = JSON.stringify({ challenge, userVerification: "required", extensions: { prf } });
-  const source = `use create, get, isSupported, PasskeyResult from "@exact/passkeys"
+  const source = `use getClientCapabilities, PasskeyCapabilities, create, get, isSupported, PasskeyResult from "@exact/passkeys"
 component App:
+  mutation capabilities as shape PasskeyCapabilities
+  action inspectDevice:
+    send capabilities = getClientCapabilities()
   state creation = ""
   state request = ""
   mutation made as shape PasskeyResult
@@ -542,6 +546,9 @@ component App:
     send signed = get(options=request)
   view:
     column:
+      button "Inspect" press=inspectDevice
+      if match capabilities { case some(c) => c.userVerifyingPlatformAuthenticator ?? false, case none => false }:
+        text "Authenticator available"
       input value=creation input=setCreation aria-label="Creation options"
       input value=request input=setRequest aria-label="Request options"
       button "Register" press=register
@@ -574,6 +581,8 @@ ${["made", "signed"].map((id) => `      text (match ${id} { case some(r) => \`\$
           hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true,
         } });
         await page.goto(origin);
+        await page.getByRole("button", { name: "Inspect" }).click();
+        await page.getByText("Authenticator available").waitFor({ timeout: 5000 });
         await page.getByLabel("Creation options").fill(creation);
         await page.getByLabel("Request options").fill(request);
         const ceremony = async (button, id) => {
@@ -1331,6 +1340,8 @@ test("published web push registers on demand and forwards receipt and click", as
         // The person dismisses the question. Nothing may ask it again.
         answer("default");
         const ended = [...await Promise.all(cancelled), prompts, window.calls.length];
+        window.permission = "denied";
+        const refused = await adapter.subscribePush().catch(error => error.code);
         window.permission = "granted";
         const workers = navigator.serviceWorker;
         const [own] = await workers.getRegistrations();
@@ -1346,10 +1357,11 @@ test("published web push registers on demand and forwards receipt and click", as
         const sender = new BroadcastChannel(own.active.scriptURL);
         sender.postMessage("after destroy");
         sender.close();
-        return {token, ended, occupied, unavailable, done: (await read).done};
+        return {token, ended, refused, occupied, unavailable, done: (await read).done};
       }, [key, push])).toEqual({
         token: {endpoint: "https://push.example/alerts", keys: {auth: "auth", p256dh: "key"}},
-        ended: ["Cancelled", "Cancelled", 1, 0], occupied: "Unavailable", unavailable: "Unavailable", done: true,
+        ended: ["Cancelled", "Cancelled", 1, 0],
+        refused: "PermissionDenied", occupied: "Unavailable", unavailable: "Unavailable", done: true,
       });
       await page.close();
     });

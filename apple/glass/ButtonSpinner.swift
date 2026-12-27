@@ -11,12 +11,21 @@ func buttonSpinnerImage(_ source: String) -> (
 @MainActor func showButtonSpinner(
   _ view: SessionView, _ config: inout UIButton.Configuration, _ button: SceneButton
 ) {
-  let words = view.buttonSymbolIdentity(button).flatMap { spinnerWords($0.2) }
-  button.accessibilityValue = words.flatMap(spokenProgress)
+  let words = buttonSymbolIdentityHook(view, button).flatMap { spinnerWords($0.2) }
+  button.accessibilityValue =
+    words.flatMap(spokenProgress) ?? authoredValue(view, UInt32(button.tag))
   guard words != nil else { return }
   config.image = nil
   config.showsActivityIndicator = true
 }
+
+@MainActor @inline(__always) private func authoredValue<T: UIView>(_: T, _: UInt32) -> String? {
+  nil
+}
+// An app without images links no symbols in its buttons.
+@MainActor @inline(__always) private func buttonSymbolIdentityHook<T: UIView>(
+  _: T, _: SceneButton
+) -> (UInt32, UInt32, String)? { nil }
 
 /// A bar button item has no spinner of its own, so it shows a button that has one.
 private final class BarSpinner: UIButton {

@@ -181,6 +181,7 @@ const SECTIONS: &[Section] = &[
         &[
             "android-",
             "character-range-",
+            "event-field-",
             "event-stream-",
             "focus-",
             "image-load-",
@@ -215,6 +216,7 @@ const SECTIONS: &[Section] = &[
 const NOT_DIAGNOSTICS: &[&str] = &[
     "app-param",
     "app-token",
+    "background-color",
     "button-context",
     "forma-check",
     "forma-dtcg",

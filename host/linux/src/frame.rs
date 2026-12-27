@@ -2,6 +2,13 @@
 
 use crate::font;
 
+#[cfg(feature = "drawn-tiles")]
+mod drawn;
+#[cfg(feature = "drawn-tiles")]
+pub use drawn::Drawn;
+#[cfg(feature = "frames")]
+mod layer;
+
 /// A rectangle of whole pixels. An empty one has no width or no height.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -41,8 +48,8 @@ impl Rect {
     }
 
     /// The smallest rectangle that holds both.
-    #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
-    pub(crate) fn span(self, other: Self) -> Self {
+    #[cfg(any(feature = "wayland-desktop", feature = "frames", feature = "places"))]
+    pub fn span(self, other: Self) -> Self {
         let (x, y) = (self.x.min(other.x), self.y.min(other.y));
         let right = (self.x + self.w).max(other.x + other.w);
         let bottom = (self.y + self.h).max(other.y + other.h);
@@ -82,17 +89,26 @@ impl Rect {
 pub struct Grid {
     layout: (u32, u32),
     pixels: (u32, u32),
+    #[cfg(feature = "frames")]
+    origin: (i32, i32),
 }
 
 impl Grid {
     pub const ONE: Self = Self {
         layout: (1, 1),
         pixels: (1, 1),
+        #[cfg(feature = "frames")]
+        origin: (0, 0),
     };
 
     pub fn new(layout: (u32, u32), pixels: (u32, u32)) -> Self {
         assert!(layout.0 != 0 && layout.1 != 0 && pixels.0 != 0 && pixels.1 != 0);
-        Self { layout, pixels }
+        Self {
+            layout,
+            pixels,
+            #[cfg(feature = "frames")]
+            origin: (0, 0),
+        }
     }
 
     pub fn scale(self) -> (f32, f32) {
@@ -124,12 +140,17 @@ impl Grid {
     }
 
     pub fn rect(self, r: Rect) -> Rect {
-        if self.layout == self.pixels {
-            return r;
+        let mut rect = r;
+        if self.layout != self.pixels {
+            let (x, y) = (self.x(r.x), self.y(r.y));
+            rect = Rect::new(x, y, self.x(r.x + r.w) - x, self.y(r.y + r.h) - y);
         }
-        let x = self.x(r.x);
-        let y = self.y(r.y);
-        Rect::new(x, y, self.x(r.x + r.w) - x, self.y(r.y + r.h) - y)
+        #[cfg(feature = "frames")]
+        {
+            rect.x -= self.origin.0;
+            rect.y -= self.origin.1;
+        }
+        rect
     }
 
     pub fn radii(self, radii: Radii) -> Radii {
@@ -165,7 +186,9 @@ impl Grid {
 
 fn edge(n: i32, logical: u32, pixels: u32) -> i32 {
     let logical = i64::from(logical);
-    (i64::from(n) * i64::from(pixels) + logical / 2).div_euclid(logical) as i32
+    let edge = (i64::from(n) * i64::from(pixels) + logical / 2).div_euclid(logical);
+    // Leave room for the width of a rectangle.
+    edge.clamp(-(1 << 29), 1 << 29) as i32
 }
 
 /// Blend a scene colour over a premultiplied frame pixel.
@@ -452,6 +475,9 @@ pub struct Frame {
     /// buffer represents the uniform ground below the commands. A single
     /// word in a desktop viewport fills the surface until a partial draw.
     pub pixels: Vec<u32>,
+    /// What [`Frame::mark`] recorded.
+    #[cfg(feature = "drawn-tiles")]
+    pub drawn: Drawn,
 }
 
 impl Frame {
@@ -460,6 +486,8 @@ impl Frame {
             width,
             height,
             pixels: vec![opaque(ground); (width * height) as usize],
+            #[cfg(feature = "drawn-tiles")]
+            drawn: Drawn::default(),
         }
     }
 
@@ -489,6 +517,12 @@ impl Frame {
         }
     }
 
+    /// Whatever writes to `pixels` first says where.
+    pub fn mark(&mut self, _area: Rect) {
+        #[cfg(feature = "drawn-tiles")]
+        self.drawn.mark(_area.intersect(self.bounds()));
+    }
+
     /// Fill `rect`'s rounded shape with `rgba`.
     pub fn fill(&mut self, rect: Rect, radii: Radii, clip: Clip, rgba: u32) {
         let seen = rect.intersect(clip.rect).intersect(self.bounds());
@@ -504,6 +538,7 @@ impl Frame {
                 return;
             }
             self.materialize();
+            self.mark(seen);
             for y in seen.y..seen.y + seen.h {
                 let edge = (y - rect.y).min(rect.y + rect.h - 1 - y);
                 let inset = cut(corner, edge);
@@ -587,6 +622,7 @@ impl Frame {
             return;
         }
         self.materialize();
+        self.mark(clip.rect);
         for y in clip.rect.y..clip.rect.y + clip.rect.h {
             let (from, to) = clip.masked(y, 0, self.width as i32, mask);
             if from < to {
@@ -620,6 +656,7 @@ impl Frame {
             // An opaque cell entirely inside a rectangular clip can write
             // its set bits directly. Each font row starts at the high bit.
             if direct && pen >= visible.x && visible.x + visible.w - pen >= 16 {
+                self.mark(Rect::new(pen, y, 16, font::LINE as i32));
                 let mut base = y as usize * self.width as usize + pen as usize;
                 for &row in rows {
                     let mut bits = row;
@@ -881,6 +918,8 @@ impl Frame {
             width,
             height,
             pixels,
+            #[cfg(feature = "drawn-tiles")]
+            drawn: Drawn::default(),
         }
     }
 

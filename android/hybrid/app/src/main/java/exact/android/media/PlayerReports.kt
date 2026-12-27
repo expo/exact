@@ -60,6 +60,11 @@ internal class PlayerReports(
         if (paused && !runs) player.stops()
     }
 
+    /** The sound or the film really runs, some time after the player was told to. */
+    fun starts(node: Int) {
+        players[node]?.starts()
+    }
+
     /** Android let the player not start. */
     fun refuses(node: Int) {
         players[node]?.refuses()
@@ -132,6 +137,11 @@ internal class PlayerReports(
             }
         }
 
+        /** A move that is still on its way starts the player again. */
+        fun starts() {
+            if (running && goal < 0) position()?.let { report(PLAYING, it) }
+        }
+
         fun rest() {
             if (!ticking) return
             ticking = false
@@ -198,9 +208,10 @@ internal class PlayerReports(
         const val ERROR = 55
         const val TIME = 56
         const val DURATION = 57
+        const val PLAYING = 72
 
         /** `PLAYER_TICKS` in `android/hybrid/src/player.rs`. */
-        private const val TICKS = 1 shl 8
+        private const val TICKS = 1 shl 10
         private const val TICK_MS = 250L
     }
 }

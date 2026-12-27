@@ -84,6 +84,21 @@ fn exact_canvas_images_with_typography_compiles_cleanly() {
     );
 }
 
+/// The selection of an Android app with a `:hover` block and only literal colours. The unit tests
+/// of the engine list the scene's sparse tables under conditions of their own.
+#[test]
+fn a_hover_look_without_colour_roles_or_a_text_language_compiles() {
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args(["check", "--offline", "--lib", "--profile", "test", "-p", "exact-core-engine"])
+        .arg("--target-dir")
+        .arg(check_target_dir("hover-literal"))
+        .env("RUSTFLAGS", "--cfg exact_no_scene_colours --cfg exact_hover_look")
+        .output()
+        .expect("spawn cargo check");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn hosted_ios_scene_catalogues_compile_without_native_tables() {
     let out = Command::new("cargo")
@@ -173,13 +188,28 @@ fn shipping_ios_no_std_session_and_apple_tool_compile_without_warnings() {
 /// `switch` or a range. The code that only a desktop window calls does not compile for Android.
 #[test]
 fn an_android_app_with_form_controls_compiles() {
-    let plan = contract::compile(
+    let target_dir = check_target_dir("android-forms");
+    fs::create_dir_all(&target_dir).expect("create the build folder");
+    fs::write(
+        target_dir.join("app.forma"),
+        "forma tints
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+theme
+  ink = oklch(0.6 0.1 hue)
+",
+    )
+    .expect("write the design");
+    let plan = contract::compile_path_source(
+        &target_dir.join("app.contract"),
         "component App:
   state on = false
   state level = 2
   state size = \"s\"
   view:
-    column:
+    column color=\"ink\":
       input type=\"checkbox\" bind=on aria-label=\"Checkbox\"
       input type=\"checkbox\" role=\"switch\" bind=on aria-label=\"Switch\"
       input type=\"range\" bind=level aria-label=\"Level\"
@@ -189,8 +219,6 @@ fn an_android_app_with_form_controls_compiles() {
 ",
     )
     .expect("compile the form controls");
-    let target_dir = check_target_dir("android-forms");
-    fs::create_dir_all(&target_dir).expect("create the build folder");
     let links = target_dir.join("core-links.rs");
     let source = exact_core_link::emit_android(&plan).expect("emit the links");
     fs::write(&links, source).expect("write the links");

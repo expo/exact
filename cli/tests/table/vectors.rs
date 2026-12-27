@@ -1,7 +1,7 @@
 use super::{finding, finding_sites, run};
 
 #[test]
-fn a_loop_in_a_drawing_is_drawn_or_answered_with_one_svg_per_series() {
+fn every_window_host_draws_a_loop_in_a_drawing_or_in_its_group() {
     let chart = r##"component App:
   state paths = ["M0 0L10 10"]
   view:
@@ -13,45 +13,12 @@ fn a_loop_in_a_drawing_is_drawn_or_answered_with_one_svg_per_series() {
         .replace("      for", "      g opacity=0.5:\n        for")
         .replace("        path", "          path");
     let app = br#"{"app":{"id":"org.example.chart","name":"Chart"}}"#;
-    let check = |source: &str, host: &str| {
-        let files = &[("app.contract", source.as_bytes()), ("app.json", app)];
-        run(&format!("exact check {host} --json"), files).0
-    };
-    let repair = |source: &str, host: &str| {
-        let refused = check(source, host);
-        assert_eq!(refused.exit_code, 1);
-        let mut messages = refused.findings.iter().map(|f| &f.message);
-        let found = messages.find_map(|m| m.split_once("a `for` loop inside an SVG"));
-        let fix = found.unwrap_or_else(|| panic!("{host}: {:?}", refused.findings));
-        // Android puts the reason in parentheses.
-        fix.1.trim_start_matches([')', '.', ' ']).to_owned()
-    };
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android", "linux", "windows"] {
         for source in [chart, &grouped] {
-            let out = check(source, host);
+            let files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+            let (out, _) = run(&format!("exact check {host} --json"), files);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
-    }
-    for host in ["android", "linux", "windows"] {
-        let fix = repair(chart, host);
-        let (advice, example) = fix.split_once('\n').unwrap();
-        assert!(advice.contains("stable series ID"), "{fix}");
-        assert!(example.contains("for s in series key=s.id:"));
-        assert!(example.contains(r#"svg position="absolute" inset=0"#));
-        let repaired = format!(
-            r#"type Series = {{ id: string, d: string }}
-component App:
-  state series = [Series(id="sales", d="M0 0L10 10")]
-  view:
-{example}
-"#
-        );
-        for host in ["ios", "android", "linux", "windows"] {
-            let out = check(&repaired, host);
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-        }
-        let fix = repair(&grouped, host);
-        assert!(fix.starts_with("Draw the items as one `path`"), "{fix}");
     }
 }
 
@@ -156,20 +123,23 @@ fn android_draws_shapes_that_follow_data() {
         "line x1=0 y1=n x2=9 y2=9",
         "circle cx=n cy=15 r=n stroke-width=n fill=(n > 5 ? \"red\" : \"blue\")",
         "rect x=2 y=2 width=n height=9 stroke-opacity=(n * 0.1)",
+        "path d=\"M0 0L9 9\" stroke-dasharray=\"4 2\" stroke-dashoffset=n",
+        "circle r=n pathLength=100 stroke-dasharray=`${n} 100`",
+        "circle r=9 stroke-dasharray=\"9\" stroke-dashoffset=n transition=\"stroke-dashoffset 1s\"",
     ] {
         android_vectors(&app(shape), true);
     }
     let key = "host.android.vector";
     for (shape, what, fix) in [
         (
-            "path d=\"M0 0L9 9\" stroke-dasharray=\"4 2\" stroke-dashoffset=n",
-            "stroke-dashoffset",
-            "literal",
+            "circle r=9 pathLength=n stroke-dasharray=\"4 2\"",
+            "a dynamic pathLength",
+            "literal number above 0",
         ),
         (
-            "circle r=n stroke-dasharray=\"4 2\"",
-            "dashes on a bound outline",
-            "solid stroke",
+            "circle r=n transition=\"r 1s\"",
+            "transition of r on <circle>",
+            "target iOS",
         ),
         (
             "circle r=n transition=\"r 1s\"",
@@ -209,9 +179,10 @@ fn svg_paint_accepts_a_system_role_token_on_ios_alone() {
         let report = check(host, value);
         assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
     }
+    // The engine gives the shape the accent, so only the token itself has a finding.
     let tint = check("ios", "AccentColor");
     assert!(finding(&tint, "theme.contextual").is_some());
-    assert!(finding(&tint, "host.ios.vector").is_some());
+    assert!(finding(&tint, "host.ios.vector").is_none());
 
     let report = check("macos", role);
     assert_eq!(report.exit_code, 1);
@@ -268,7 +239,7 @@ theme
 }
 
 #[test]
-fn a_ring_that_follows_state_passes_on_apple_and_the_desktops() {
+fn a_ring_that_follows_state_passes_on_every_native_host() {
     let source = r##"component App:
   state percent = 25
   view:
@@ -279,7 +250,7 @@ fn a_ring_that_follows_state_passes_on_apple_and_the_desktops() {
 "##;
     let app = br#"{"app":{"id":"org.example.ring","name":"Ring"}}"#;
     let files = &[("app.contract", source.as_bytes()), ("app.json", app)];
-    for host in ["ios", "macos", "linux", "windows"] {
+    for host in ["ios", "macos", "android", "linux", "windows"] {
         let (report, _) = run(&format!("exact check {host}"), files);
         assert_eq!(report.exit_code, 0, "{host}: {:?}", report.findings);
     }
@@ -356,7 +327,8 @@ fn a_refused_svg_transition_is_named_once_with_its_element() {
             let named = f.message.split_once("a transition of ");
             let named = named.and_then(|(_, rest)| Some(rest.split_once('>')?.0));
             let lines = f.range.iter().chain(f.related.iter().map(|r| &r.range));
-            assert_eq!(f.message.contains("literal"), named.is_none(), "{f:?}");
+            let own = f.actual.as_deref() == Some("value.style.transition");
+            assert_eq!(own, named.is_none(), "{f:?}");
             said.extend(lines.map(|r| (r.line, named)));
         }
         said.sort_unstable();
@@ -414,14 +386,8 @@ fn a_changing_child_of_an_svg_is_refused_with_a_drawing_that_the_host_accepts() 
         let named = ["an `if` on `whole` inside an SVG", hide];
         refused(&twice, &named, &[11, 13]);
         refused(&grouped, &named, &[12]);
-        let mut repairs = vec![&painted, &around, &sized, &joined];
-        if matches!(host, "ios" | "macos") {
-            refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
-            repairs.extend([&each, &sized_items]);
-        } else {
-            let said = ["a `for` loop inside an SVG", "path d=dots(points)"];
-            refused(&each, &said, &[11]);
-        }
+        let repairs = [&painted, &around, &sized, &joined, &each, &sized_items];
+        refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
         for repair in repairs {
             let (code, text) = check(repair);
             assert_eq!(code, 0, "{host}: {text}");

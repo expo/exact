@@ -469,11 +469,16 @@ impl<'a> FlexPatch<'a, '_> {
             width: self.width,
             height,
         };
+        let proof = if self.m.c_inner[1].is_some() && self.m.c_definite[1] {
+            HeightProof::Definite
+        } else {
+            HeightProof::Measured
+        };
         let frag = Fragment {
             node: self.m.node,
             size,
             overflow: overflow.unwrap_or(border_box(size)),
-            proof: HeightProof::Measured,
+            proof,
             padding: physical_sides(self.m.c_pad),
             border: self.m.c_border,
             baselines,
@@ -941,31 +946,27 @@ impl<'a> FlexPatch<'a, '_> {
             return None;
         }
 
+        // Vertical text at an edge gives its lower edge in place of a line.
+        let of_item = |i: usize| {
+            let placed = list.get(i)?;
+            let mode = tree.style(kids[i]).writing.mode;
+            let lines = ctx.arena.with(placed.fragment, |f| {
+                f.baselines
+                    .for_export(s.writing.mode, s.text_orientation, mode, f.size.height)
+            });
+            Some(lines.map(|line| placed.offset.y + line))
+        };
         let first_bl = if line_start == 0 {
-            let p0 = list.get(0)?;
-            Some(
-                p0.offset.y
-                    + ctx
-                        .arena
-                        .with(p0.fragment, |f| f.baselines.first.unwrap_or(f.size.height)),
-            )
+            Some(of_item(0)?[0])
         } else {
             old_bl.first
         };
-        let last_bl = if line_end == kids.len() {
-            if di + 1 == line_end {
-                Some(old_p.offset.y + di_last)
-            } else {
-                let pl = list.get(line_end - 1)?;
-                Some(
-                    pl.offset.y
-                        + ctx
-                            .arena
-                            .with(pl.fragment, |f| f.baselines.last.unwrap_or(f.size.height)),
-                )
-            }
-        } else {
+        let last_bl = if line_end < kids.len() {
             old_bl.last.map(|v| v + dy)
+        } else if di + 1 == line_end {
+            Some(old_p.offset.y + di_last)
+        } else {
+            Some(of_item(line_end - 1)?[1])
         };
         let baselines = Baselines {
             first: first_bl,

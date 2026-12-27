@@ -4,18 +4,33 @@
 //! refusals share one single source of truth without spawning `cargo` or `swiftc`.
 
 use crate::{build::select_for_plan, MacosAppConfig};
-pub use exact_apple_tool::admit::format_refusal_guidance;
+use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::{hosts_spinbutton, AdmissionSite};
+use exact_diag::Range;
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
-    let inspect = macos_checker(map.compiled_app_root(), Some(map), false);
+    let inspect = macos_checker(map.compiled_app_root(), Some(map), false, false, false);
     map.select_native_scroll_views(plan, "macos", inspect);
+}
+
+/// The warning for an app whose `persist` states macOS neither saves nor reads.
+pub fn unsaved(plan: &Plan) -> Option<&'static str> {
+    (plan.app_id.is_empty() && plan.root_settings_required()).then_some(
+        "macOS saves a `persist` state only for an app with an `app.id`. This app has none, so each launch starts from the declared value, and the app is not told. Give it one in app.json, as in `{ \"app\": { \"id\": \"com.example.notes\", \"name\": \"Notes\" } }`.",
+    )
+}
+
+/// Prints that warning for a development app's first generation. A later one is a rebuild.
+pub(crate) fn warn_unsaved(plan: &Plan, generation: Option<u64>) {
+    if let Some(message) = unsaved(plan).filter(|_| generation.is_none_or(|id| id == 1)) {
+        eprintln!("exact dev (macOS) warning: {message}");
+    }
 }
 
 /// One structured macOS target admission refusal with actionable guidance.
@@ -26,6 +41,17 @@ pub struct MacosAdmissionRefusal {
     pub message: String,
     pub guidance: Option<String>,
     pub gaps: Option<Box<exact_core_link::AppkitGaps>>,
+    /// The place in `app.ts`, whose file is relative to the app.
+    pub range: Option<Range>,
+}
+
+impl From<String> for MacosAdmissionRefusal {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            ..Default::default()
+        }
+    }
 }
 
 pub(super) fn keyed(key: impl Into<String>, message: impl Into<String>) -> MacosAdmissionRefusal {
@@ -170,17 +196,6 @@ pub(super) fn plan_refusals(
                 "Put dblclick on a button, a box, a text, an image or an SVG.",
             );
         }
-        if node.handlers.iter().any(|id| {
-            let h = plan.handler(id);
-            h.event == exact_plan::EventKind::Panrelease
-                && plan.takes_record(core::iter::once(h), 2, |_| true)
-        }) {
-            refuse(
-                "handlers.event.panrelease".into(),
-                "AppKit cannot deliver a PanEvent to panrelease.".into(),
-                "Use pan and panrelease without gesture on macOS, and add up the pan distances.",
-            );
-        }
         if is_origin && exact_core_plan::native_tables::is_audio(plan, &node) {
             refuse(
                 "node.Audio".into(),
@@ -279,12 +294,6 @@ pub(super) fn plan_refusals(
             "Page zoom requires a standalone AppKit session with window commands",
         ));
     }
-    if is_origin && exact_core_plan::uses_scroll_metrics(plan) {
-        out.push(keyed(
-            "stdlib.scrollMetrics",
-            "scrollMetrics requires a standalone Mac app without a collection",
-        ));
-    }
     if is_origin && !plan.selection_actions().is_empty() {
         out.push(keyed(
             "command.setSelectionRange.then",
@@ -317,6 +326,14 @@ pub(super) fn plan_refusals(
             "Build a standalone Mac app to receive playback events from a video.",
         ));
     }
+    if is_origin {
+        for (_, key) in exact_core_plan::native_tables::video_parts(plan) {
+            out.push(keyed(
+                key,
+                "Remove `startTime` and `endTime` from the video or build a standalone Mac app.",
+            ));
+        }
+    }
     let shared = is_origin && exact_core_plan::native_tables::drives_picture(plan);
     let picture = exact_apple_tool::admit::picture_refusal(plan).or(shared.then_some((
         "command.requestPictureInPicture",
@@ -332,21 +349,26 @@ pub(super) fn plan_refusals(
         ));
     }
     if exact_core_plan::clipboard_writer_required(plan) {
+        let command = if exact_core_plan::copy_image_required(plan) {
+            "copyImage"
+        } else {
+            "copyText"
+        };
         let result = if is_origin {
-            let why =
-                "copyText requires a standalone AppKit product with the clipboard writer linked";
-            Err(why.into())
+            Err(format!(
+                "{command} requires a standalone AppKit product with the clipboard writer linked"
+            ))
         } else {
             contract::Manifest::read(app_dir)
                 .and_then(|m| clipboard_writer(plan, &m.json).map(|_| ()))
         };
         if let Err(message) = result {
-            out.push(keyed("command.copyText", message));
+            out.push(keyed(&format!("command.{command}"), message));
         }
     }
     // A manifest that does not read is no fault of a stream: the build refuses it by itself.
     let streams = contract::Manifest::read(app_dir).ok();
-    let streams = streams.and_then(|m| m.native_streams(plan, !is_origin).err());
+    let streams = streams.and_then(|m| m.native_streams(plan, !is_origin, true).err());
     out.extend(streams.map(|message| keyed("event_streams", message)));
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
@@ -418,7 +440,18 @@ pub fn check_macos_plan(
     is_origin: bool,
     check_links: bool,
 ) -> AdmissionResult {
-    macos_checker(app_dir, map, is_origin)(plan, check_links)
+    macos_checker(app_dir, map, is_origin, true, false)(plan, check_links)
+}
+
+/// Check what a build presents, without opening the files of `host.macos.resources`.
+pub(crate) fn check_build_plan(
+    plan: &Plan,
+    app_dir: &Path,
+    map: &contract::SourceMap,
+    is_origin: bool,
+    release: bool,
+) -> AdmissionResult {
+    macos_checker(app_dir, Some(map), is_origin, false, release)(plan, true)
 }
 
 // Scroll selection changes only node kinds. Reuse the manifest and preflight
@@ -427,6 +460,8 @@ fn macos_checker<'a>(
     app_dir: &'a Path,
     map: Option<&'a contract::SourceMap>,
     is_origin: bool,
+    read_resources: bool,
+    release: bool,
 ) -> impl Fn(&Plan, bool) -> AdmissionResult + 'a {
     let config = std::cell::LazyCell::new(move || MacosAppConfig::load(app_dir));
     let preflight = std::cell::OnceCell::<AdmissionResult<_>>::new();
@@ -445,7 +480,9 @@ fn macos_checker<'a>(
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {
-                crate::resources::plan(app_dir, true).map_err(general)?;
+                if read_resources {
+                    crate::resources::plan(app_dir, true).map_err(general)?;
+                }
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
                 local::check_macos(plan, app_dir).map_err(|errors| {
@@ -454,8 +491,8 @@ fn macos_checker<'a>(
                         .map(|e| refusal(e.message, e.node))
                         .collect::<Vec<_>>()
                 })?;
-                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, false)
-                    .map_err(general)?;
+                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release)
+                    .map_err(|refusal| vec![refusal])?;
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;
                 }
@@ -474,7 +511,7 @@ fn macos_checker<'a>(
                 selected.scene_admission,
                 &mut gaps,
             ) {
-                refusals.push(link_refusal(err, gaps));
+                refusals.push(link_refusal(plan, err, gaps));
             }
         }
         refusals.is_empty().then_some(()).ok_or(refusals)
@@ -496,14 +533,31 @@ pub(super) fn development(plan: &Plan) -> AdmissionResult {
         gaps.appkit = Some(Box::new(exact_core_link::AppkitGaps { missing, sites }));
         supported
     });
-    supported.map_err(|error| vec![link_refusal(error, gaps)])
+    supported.map_err(|error| vec![link_refusal(plan, error, gaps)])
+}
+
+/// The shared Apple guidance, except where AppKit accepts less than UIKit.
+pub fn refusal_guidance<'a>(
+    plan: &Plan,
+    key: &str,
+    sites: impl IntoIterator<Item = &'a AdmissionSite>,
+) -> Option<String> {
+    if matches!(key, "handlers.player-target" | "handlers.ratechange-target") {
+        return Some("Put this handler on a `video`.".into());
+    }
+    exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }
 
 pub(super) fn link_refusal(
+    plan: &Plan,
     raw: String,
     gaps: exact_core_link::ProductGaps,
 ) -> MacosAdmissionRefusal {
-    let (key, guidance) = format_refusal_guidance(&raw);
+    let (key, _) = format_refusal_guidance(&raw);
+    let guidance = key.as_deref().and_then(|key| {
+        let sites = gaps.appkit.iter().filter_map(|gaps| gaps.sites.get(key));
+        refusal_guidance(plan, key, sites.flatten())
+    });
     let message = match &guidance {
         Some(hint) => format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}"),
         None => format!("exact-core-link did not admit plan whole: {raw}"),

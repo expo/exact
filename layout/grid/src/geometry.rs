@@ -191,6 +191,7 @@ impl BoxGeometry {
         let box_edges =
             core::array::from_fn(|a| start[a] + padding_sides[a][1] + border_sides[a][1]);
         let mut edges = box_edges;
+        space.fit_edges(style, &mut edges);
         if style.display == Display::Table && !style.grid.columns.is_empty() {
             for a in 0..2 {
                 let gap = used_gap(style.gap[a], None, calc)?;
@@ -308,7 +309,9 @@ impl BoxGeometry {
                     geometry.basis[0] = Some(geometry.clamp(0, width));
                 }
             }
+            // An orthogonal grid fits its columns to the offer instead of filling it.
             if geometry.basis[0].is_none()
+                && !space.orthogonal_flow
                 && matches!(style.display, Display::Grid | Display::GridLanes)
             {
                 if let Available::Definite(width) = space.available[0] {
@@ -339,17 +342,23 @@ impl BoxGeometry {
     }
 
     /// Whether the grid is laid out the same once its content height `inner` is given. At its
-    /// maximum the rows would share that height, and lanes align in it at their minimum too.
+    /// maximum the rows would share that height, unless they `fill` it by themselves, and lanes
+    /// align in it at their minimum too. A height that a column gives without a definite one of
+    /// its own is both limits.
     pub(super) fn height_proof(
         &self,
         inner: LayoutUnit,
+        fill: bool,
         measured: bool,
         lanes: bool,
     ) -> HeightProof {
         let [min, max] = self.limits[1];
         if self.definite_block && self.basis[1] == Some(inner) {
             HeightProof::Definite
-        } else if measured && inner < max && !(lanes && LayoutUnit::ZERO < min && inner == min) {
+        } else if measured
+            && (fill || inner < max)
+            && !(lanes && LayoutUnit::ZERO < min && inner == min)
+        {
             HeightProof::Measured
         } else {
             HeightProof::Unproved
@@ -1339,8 +1348,9 @@ pub(super) fn block_reads_percentage(style: &BoxStyle, calc: &CalcTable) -> bool
 }
 
 /// Whether a descendant can make the item's width depend on its height, as one with a ratio
-/// or a column that wraps does. In a block, only a child that asks for that height reads it.
-pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item) -> bool {
+/// or a column that wraps does. In a block, only a child that asks for that height reads it, and
+/// vertical text, whose lines are as long, only where `known_row`: the row has a fixed maximum.
+pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, known_row: bool) -> bool {
     let reads = |node| ctx.tree.hints(node).intrinsic_depends_on_block != 0;
     let style = ctx.tree.style(item.node);
     let calc = ctx.tree.calc_table();
@@ -1350,8 +1360,11 @@ pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item) -> bool {
             (style.aspect_ratio.is_none() || reads(child))
                 && (style.display != Display::Block
                     || style.block.is_some()
-                    || block_reads_percentage(inner, calc)
-                    || inner.uses_stretch(1))
+                    || if inner.writing.mode.is_vertical() == style.writing.mode.is_vertical() {
+                        block_reads_percentage(inner, calc) || inner.uses_stretch(1)
+                    } else {
+                        known_row
+                    })
         })
 }
 

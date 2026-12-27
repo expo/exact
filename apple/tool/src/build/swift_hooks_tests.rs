@@ -194,6 +194,24 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
 }
 
 #[test]
+fn rust_queries_and_module_views_share_one_pump() {
+    let queries = include_str!("../../../queries/Queries.swift");
+    for app_modules in [true, false] {
+        let mut hooks = String::new();
+        SwiftHooks {
+            rust_queries: true,
+            app_modules,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut hooks);
+        let linked = format!("{hooks}{queries}");
+        assert_eq!(linked.matches("func pumpIbexCarrier(").count(), 1);
+        assert_eq!(linked.contains("view.pumpAppModules()"), app_modules);
+        assert!(hooks.contains("return pumpQueries(view)"));
+    }
+}
+
+#[test]
 fn delivery_hooks_are_emitted_only_when_opted_in() {
     let mut plain = String::new();
     SwiftHooks::default().emit(&mut plain);
@@ -494,7 +512,7 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
     for editor in [&plain, &wired] {
         assert!(!editor.contains("func retireTextArea("));
         assert!(!editor.contains("func disposeTextArea("));
-        assert!(editor.contains(&super::text_input_hints(false, false)));
+        assert!(editor.contains(&super::text_input_hints(false, false, false)));
         assert!(editor.contains(super::TEXT_INPUT_ALIGNMENT));
         assert!(editor.contains(super::TEXT_INPUT_DIRECTION));
     }
@@ -1055,6 +1073,47 @@ fn plain_scroll_selects_reports_only_with_a_listener() {
     }
 }
 
+/// LLP 1263.004 D14: a swipe that no `toggle` hears links nothing for it.
+#[test]
+fn only_a_heard_swipe_links_the_report_of_its_rest() {
+    let grouped = "list listStyle=\"inset-grouped\":\n      section:\n        row delete=go";
+    for (row, base) in [
+        ("scroll height=100:\n      row delete=go", "SwipeScroll"),
+        (grouped, "DeleteScroll"),
+    ] {
+        for toggle in ["", " toggle=changed"] {
+            let source = format!(
+                "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    {row}{toggle}:\n          text \"Eggs\"\n"
+            );
+            let plan = contract::compile(&source).unwrap();
+            crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
+            let heard = !toggle.is_empty();
+            let mut hooks = SwiftHooks {
+                appearance: true,
+                snap: crate::selection::snap(&plan),
+                row_recycle: crate::selection::reports(&plan),
+                owner: super::owner_policy(&plan),
+                ..Default::default()
+            };
+            let mut sources = vec![];
+            hooks.select_list_paint(&plan, false, &mut sources);
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with("SwipeRest.swift")),
+                heard
+            );
+            let mut out = String::new();
+            hooks.emit(&mut out);
+            assert!(
+                out.contains(&format!("typealias SceneScrollBase = {base}")),
+                "{row}"
+            );
+            // An animated close sends its end only from this class.
+            let completes = out.contains(&format!("typealias {base}Base = CompletionScroll"));
+            assert_eq!(completes, heard, "{row}");
+        }
+    }
+}
+
 #[path = "pan_tests.rs"]
 mod pan;
 
@@ -1200,4 +1259,77 @@ fn viewport_scroll_selects_the_gesture_base_and_editor_reveal() {
             assert!(links.contains(&format!("typealias PlatformScroll = {expected}")));
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_batch_between_display_frames_keeps_the_next_rows_coming() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Later.swift");
+    let fixture = include_str!("../../tests/navigation/Later.swift");
+    std::fs::write(&source, format!("{fixture}\n{}", super::LATER_ROWS_HOOK)).unwrap();
+    let bin = dir.path().join("later");
+    assert!(std::process::Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library"])
+        .arg(source)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new(bin).status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn rust_queries_report_a_failed_worker_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = dir.path().join("main.swift");
+    std::fs::write(
+        &stub,
+        r#"
+import Foundation
+class ScreenController {}
+@MainActor class SessionView: NSObject {
+  var session: Int? = 1
+  var refusals = 0
+  func take() { _ = pumpQueries(self) }
+  func refuse(_ message: String) { refusals += 1 }
+}
+protocol AppWorkerOwner {}
+class AppWorker {
+  class Wake {}
+  let wake = Wake()
+  let raw = 0
+  @MainActor init?(owner: SessionView, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
+    if owner.session == 1 { return nil }
+  }
+}
+func exact_mac_calls_pump(_ worker: Int, _ session: Int) -> Bool { false }
+for session in [1, 2] {
+  let view = SessionView()
+  view.session = session
+  installIbexCarrier(ScreenController(), view)
+  view.take()
+  view.take()
+  closeIbexCarrierHost(view)
+  view.take()
+  print(view.refusals)
+}
+"#,
+    )
+    .unwrap();
+    let bin = dir.path().join("probe");
+    assert!(std::process::Command::new("xcrun")
+        .args(["swiftc", "-swift-version", "6"])
+        .arg(crate::root().join("apple/queries/Queries.swift"))
+        .arg(stub)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap()
+        .success());
+    let result = std::process::Command::new(bin).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"1\n1\n");
 }

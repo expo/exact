@@ -203,6 +203,8 @@ export function site(dir, moment, mutate = s => s, policy = false) {
       if (source === undefined) return classic.region(path);
       return new Response(source, {headers:{'content-type':'text/javascript'}});
     }
+    // The Markdown reader that the documents of a site share.
+    if (path.startsWith('/assets/')) return new Response(Bun.file(join(dir, path)));
     if (!['/', '/home', '/away', '/detail'].includes(path)) return new Response(null, {status:404});
     const file = path === '/' ? 'index.html' :
       documentFor(await Bun.file(join(dir,'routes.json')).json(), path).document;

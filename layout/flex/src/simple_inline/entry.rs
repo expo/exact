@@ -1,6 +1,7 @@
 //! The cold flex path's entry: which questions it takes, and the container's own sizes.
 use super::*;
 use core::cell::OnceCell;
+use exact_sort::SmallSort;
 
 #[inline(never)]
 pub(crate) fn try_answer_simple_flex(
@@ -201,7 +202,10 @@ pub(super) fn solve_simple_flex(
             return None;
         }
     }
-    let item_basis = [c_inner[0], c_inner[1].filter(|_| c_definite[1])];
+    let item_basis = [
+        c_inner[0],
+        item_block_basis(s, space, c_inner[1].filter(|_| c_definite[1])),
+    ];
     let c_gap = gaps(s, item_basis, calc).ok()?;
     if !(c_inner[a].is_some() && c_definite[a] && s.flex_wrap == FlexWrap::Nowrap) {
         sole_flex = None;
@@ -277,7 +281,7 @@ fn children_in_order(tree: &dyn LayoutTree, kids: &[NodeKey]) -> Option<Vec<Node
     };
     kids.iter().find(|ch| place(ch).1 != 0)?;
     let mut kids = kids.to_vec();
-    kids.sort_by_key(place);
+    kids.small_sort_by_key(place);
     Some(kids)
 }
 

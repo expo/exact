@@ -50,11 +50,13 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
-- On iOS and macOS, `then=finished(ticket)` runs `action finished(ticket: number, outcome:
-  string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
-  `"interrupted"`, `"superseded"` or `"removed"`.
+- On the web, iOS, macOS and Android, `then=finished(ticket)` runs `action finished(ticket:
+  number, outcome: string)` once when the scroll is over. The outcome is `"arrived"`,
+  `"unchanged"`, `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
-  nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+  nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`),
+  also when `scrollIntoView` or a new layout moved it. Only a finger sends
+  `scrolldragstart` (iOS, Android).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
   (`contract vocab snap`).
 
@@ -273,10 +275,9 @@ test "a course is picked"
 - In a test or a drive, `type` picks an option by its `value`; a tap does not open the menu.
 - An option whose `value` is `""` stands for none chosen ("None", "Choose…"). Two to five
   short options are a `choice` (a segmented control).
-- On the web, iOS and macOS, `optgroup label="Installed"` around some of the options puts them
-  under a heading in the menu, and its `disabled` disables them all. A second `text` in an
-  option stands under its title in the menu (on the web, beside it), and the option then needs
-  a `value`. The other hosts refuse both.
+- `optgroup label="Installed"` around some of the options puts them under a heading in the
+  menu, and its `disabled` disables them all. A second `text` in an option stands under its
+  title in the menu (on Windows, beside it), and the option then needs a `value`.
 - A `select` is no wider than what holds it (an implied `max-width: 100%`), however long its
   options. Beside a label in a row it keeps its width until the row is full: let the row
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
@@ -375,9 +376,10 @@ names: not-found, 404, unknown-route, unknown-url, missing-page
 
 A location no route matches (a mistyped link, a stale bookmark) keeps its URL and shows "Page not
 found" with a Go Home link: with no `notfound` line in `routes`, the compiler writes it and that
-screen into your `for e in stack(nav)`. Write `notfound` (last, no path) to draw your own, a
-route like any other. A detail whose id names nothing (`/recipe/999`) matches its route: say "No
-such recipe" there, with a way back (`pattern list-detail`).
+screen into your `for e in stack(nav)`. An `outlet` shows that screen with a `notfound` line (last,
+no path); `notfound MyNotFound` shows your own component. In a `for`, a `notfound` line lets you
+draw your own, a route like any other. A detail whose id names nothing (`/recipe/999`) matches its
+route: say "No such recipe" there, with a way back (`pattern list-detail`).
 
 ```contract
 routes nav
@@ -459,11 +461,12 @@ component App
 More: `contract vocab navigation-stack` (a list, its detail, a create sheet, a delete alert)
 
 ## confirm: ask before what can't be undone (delete, close, cancel)
-names: confirmation, alert, alertdialog, delete-confirmation, Alert, showModal, prompt, rename, action sheet, action-sheet, actionSheet, ActionSheetIOS, showActionSheetWithOptions, UIAlertController
+names: confirmation, alert, alertdialog, delete-confirmation, Alert, showModal, prompt, rename, action sheet, action-sheet, actionSheet, ActionSheetIOS, showActionSheetWithOptions, UIAlertController, NSAlert.icon, dialogIcon
 
 A `dialog role="alertdialog"`: its `aria-label` the question, a `text` the message, each action
 a `button` with `press` that also closes it, and one Cancel (a closing button with no
-`press`). It is iOS's alert, the web's modal `dialog`, macOS's alert. Open it from an action
+`press`). It is iOS's alert, the web's modal `dialog`, macOS's alert, where one `image` in it
+replaces the app's icon. Open it from an action
 with `showModal(id)` (an action that asks first), or from a button with
 `commandfor=id command="show-modal"`. It takes no `open`: in HTML `open` alone shows a dialog
 non-modally, and a dialog that state holds open is not available yet.
@@ -583,10 +586,11 @@ component App
 ```
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts the state from its declared value; keep data that must survive in
-  a source (`contract vocab files-and-grants`). Only the root's state
-  persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
-  keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
+  record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
+  web) is not saved, and only the log says so: bound a list. Keep data that must survive in
+  a source (`contract vocab files-and-grants`). Only the root's state persists. A test's
+  `reload` relaunches on the same store; so does a drive with `--storage s1` (on the web,
+  with `--keep-storage` too).
 
 More: `contract vocab persisted-setting`
 
@@ -685,6 +689,8 @@ names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeCon
 swipe on a grouped row runs the action. Set `disabled=true` beside `delete=`
 to disable deletion while keeping the row available. If the action needs
 confirmation, open an alert in the handler (`contract vocab confirm`).
+On a `list` with `bind=selected`, `delete=ask` runs the action for the
+selected rows: on macOS Edit > Delete and the two Delete keys send it.
 In tests, `tap "item-Milk-delete"` presses the generated button. Its test
 identifier is the row's `testId` followed by `-delete`.
 
@@ -740,14 +746,18 @@ also waits for a choice. A string such as `swipeTrailing="reset delete"`
 keeps its reveal-only behavior. VoiceOver offers each enabled button as a
 custom action on the content.
 
-On Android, `toggle=` on a row with `delete=` says when Delete opens and closes:
-`toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`, where
-`event.newState` is `"open"` or `"closed"`. The other hosts refuse it there.
+On iOS, Android and macOS, `toggle=` on a row with `delete=` says when Delete opens
+and closes: `toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`,
+where `event.newState` is `"open"` or `"closed"`. On iOS, macOS and
+the web it also works on a `scroll` with `SwipeActions`. The other hosts refuse it on both.
+
+The web takes `swipeTrailing=SwipeActions(ids=[…])` and shows its buttons. It refuses
+`swipeLeading`, `allowsFullSwipe=true` and `delete=`.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 
 ## task: a timer, once or repeating (every, after)
-names: every, after, timer, interval, setInterval, setTimeout, debounce
+names: every, after, timer, interval, setInterval, setTimeout, debounce, autosave
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
 ticks each frame. The action takes no parameters. A computed `ms` is read when the
@@ -767,10 +777,11 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- A new key in `Card() key=x` restarts state and timers. A keyed `for` row keeps
-  a stateful child's timers when it moves. Omit scheduling options in rows.
-  Hiding an unkeyed child with `if` or view `match` stops its timer but keeps
-  its state. Keep tasks outside option arms, tabs and routes.
+- A new key in `Card() key=x` restarts state and timers. A keyed row keeps its
+  timers as it moves. An unkeyed child hidden by `if` or view `match` stops its
+  timer, not its state.
+- A route's screen, tab panel or option arm cannot own a task. Put task and
+  state in the root. A screen reads them by `inject`.
 
 More: `contract vocab timers timer-in-a-component`
 
@@ -1204,7 +1215,7 @@ The web, Android, Linux and Windows refuse this `appearance`. Remove it there fo
 ## color-picker: the platform's own picker for a color
 names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
 
-`input type="color"` opens the picker of the browser, iOS or macOS. Its value is
+`input type="color"` opens the picker of the browser, iOS, macOS or Linux. Its value is
 `#rrggbb` text without opacity. `input` runs for each color a person tries and
 `change` once, when the picker closes on another color:
 
@@ -1222,8 +1233,9 @@ component App:
       text "Highlighted text" background-color=tint
 ```
 
-Android and Windows refuse it, and Linux shows a text field. Offer the colors as
-buttons or in a `select` there.
+On Linux it opens GTK's color dialog, which gives one color when the person
+presses Select, so `input` and `change` run once each. Android and Windows refuse
+it. Offer the colors as buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -1240,9 +1252,8 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
-On iOS and macOS, each `background-image` layer on a view can be linear or radial, with
-percentage stops. Conic and repeating layers and px stops need the web. Android takes one
-linear gradient with percentage stops.
+On iOS, macOS and Android, each `background-image` layer on a view can be linear or radial,
+with percentage stops. Conic and repeating layers and px stops need the web.
 
 ```contract
 component Hatch
@@ -1502,7 +1513,7 @@ component App
 More: `contract vocab keyboard-and-focus chat-thread`
 
 ## menubar: adding commands to the Mac and iPad menu bars
-names: -exact-menu, -exact-menu-remove, -exact-menu-keys
+names: -exact-menu, -exact-menu-remove, -exact-menu-keys, Option menu item, alternate menu item, isAlternate, menu command without a button, menu bar language
 
 Use `-exact-menu` on a button to place a command in the menu bar on macOS and
 iPadOS 26 or later. The front window supplies the button and its state.
@@ -1539,6 +1550,28 @@ keyboard without adding menu items. The system keeps its shortcuts.
 When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
 equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
 supported shortcut.
+
+On Mac, `alternate` is for a second command that Option reveals in the place of the first.
+Write it directly after the first command, in the same menu, with the same shortcut plus Alt. Write
+`button "Copy Link" -exact-menu="edit" aria-keyshortcuts="Meta+Shift+C" press=copyLink`, then
+`button "Copy Clean Link" -exact-menu="edit alternate" aria-keyshortcuts="Meta+Alt+Shift+C" press=copyClean`.
+Both shortcuts work with the menu closed. Disabling one command leaves the other available.
+If an editor or a standard item takes one shortcut, the menu hides both shortcut labels
+to keep one row. The other shortcut still works. Other menu bars list both commands.
+
+On Mac, `only` gives the button's place to its menu item, as in
+`button "Increase Text Size" -exact-menu="view only" aria-keyshortcuts="Meta+Plus" press=grow disabled=(size == 36)`.
+The window has no button, no gap and no Tab stop for it. The item runs by click and by
+shortcut and follows `disabled`, and a Contract test taps the button by its `testId`. To
+remove the command, put the button inside `if`. A button that `display="none"` hides
+without `only` leaves a disabled item. iOS, Android and the web draw the button
+and ignore the word. Linux and Windows refuse it. For a button on the Mac alone, write it
+inside `if page.platform == "macos":`.
+
+On Mac, an app with several strings tables lists its languages in System Settings.
+At launch the standard menus use the language of the app's text. A later `setLocale`
+changes the menus at the next launch. With one table or none, set `lang` in `app.json`.
+Languages without titles in `host/macos/src/menu_titles.rs` use English menu titles.
 
 The placement also accepts `icon` beside a menu id or alone, for the menu of the app's
 icon (`icon-menu` below). A `status` hint must stand alone (`lower-menu-status`,
@@ -1640,9 +1673,11 @@ the keyboard and assistive technology reach it.
 `-exact-menu="selection only"` shows the action in that menu alone. The page has no button and no
 gap for it, and Tab and VoiceOver do not find one there. VoiceOver reads the action in the menu.
 Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often.
-Set `disabled` to dim the action in the menu. To remove it, put the field and the button together
-inside `if`: an `if` around the button alone is refused. A Contract test taps the button by its
-`testId`. Without `only`, a button that `display="none"` hides is not in the menu either.
+Set `disabled` to dim the action in the menu. To leave it out while the selection does not suit it,
+write a condition: `display=(last <= 2 ? "flex" : "none")`, with `last` from the field's
+`selectionchange`. Its shortcut does nothing then, and the field stays as it is. An `if` around the
+button alone is refused. A Contract test taps the button by its `testId`. Without `only`, a button
+that `display="none"` hides is not in the menu either.
 
 The menu offers the action while the field has one unbroken selection and no input method is
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
@@ -1699,13 +1734,17 @@ field with `multiple` and a field whose `type` is not a literal take no action. 
 ## text-range: replace the text that a late answer belongs to, and learn what a field selected
 names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
-On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
-and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
-the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
+On the web, iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has
+`start` and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain
+field, or the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
 
 `commitTextRange(range=saved, replacement=some(text))` replaces the range if it still belongs to the
 field's text, as one step of the system's Undo. The answer is a `RangeResult` with a `status` and
 the `range` of the inserted text. `replacement=none` changes nothing and only checks the range.
+
+To include the surrounding word, give both `start=` and `end=` in UTF-16 units from the start of
+the field. For the last 日 in `今日と今日`, `commitTextRange(range=saved, start=3, end=5, replacement=some("きょう"))`
+checks the saved selection at `[4, 5)` and gives `今日ときょう`. A check alone returns the wider range.
 
 ```contract
 component App
@@ -1734,7 +1773,8 @@ component App
 
 - `applied`: the text is in the field. `current`: a check found the range unchanged.
 - `stale`: the range has ended, and nothing changed. `composing`: an input method has marked text in
-  the field. `readonly`: the field refuses the edit. `invalid`: the offsets split a character.
+  the field. `readonly`: the field refuses the edit. `invalid`: the range misses part of the saved selection or an offset
+  is fractional, outside the text or inside a surrogate pair.
 - A range ends with any edit, also one that puts the same text back, with a composition, Undo, a
   write by the app that changes the text, and when the field is removed. Losing the focus, moving
   the selection and changing other state leave it valid.
@@ -1980,7 +2020,7 @@ component App
   commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
-names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
+names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset, drag-window, drag-region, isMovableByWindowBackground, windowBackgroundDragBehavior
 
 Window Controls Overlay's `env(titlebar-area-x|y|width|height)` is the part of the title
 bar the page may draw in, beside the window's controls. On the Mac, under
@@ -2011,6 +2051,8 @@ component App
 ```
 
 - Nothing moves the traffic lights or sets the row's height: the title bar is AppKit's.
+- `app-region="drag"` on a box below the title bar moves the Mac window by the box's empty
+  space. Its controls and selectable text keep their own drag.
 - More: docs/site/pages/contract-grammar.md (lengths).
 
 ## share: share text, a link or a picture of an element
@@ -2548,4 +2590,4 @@ component App:
 
 - The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
 - Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
-- VoiceOver on iOS and macOS has each term and its description under More Content. The web writes the attribute. Android, Linux and Windows refuse it.
+- VoiceOver on iOS and macOS has each term and its description under More Content. On Linux and the web, a screen reader can follow the attribute to the list. Android and Windows refuse it.

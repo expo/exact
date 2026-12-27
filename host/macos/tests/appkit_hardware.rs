@@ -186,6 +186,8 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
     };
     run_swift(&[
         field_input::text_comparison(),
+        section("private let macAreaInset", "/// What AppKit adds"),
+        "let macFieldBorder: (line: Float, area: Float) = (0, 0)",
         section("private let macAreaLight", "extension NSTextField {"),
         section(
             "class SceneTextAreaView:",
@@ -202,6 +204,8 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
         include_str!("FieldSelectionStub.swift"),
         // The stub of a plan without `maxlength`.
         "@MainActor func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }",
+        include_str!("../swift/WritingSuggestionsStub.swift"),
+        include_str!("../swift/CompositionStartStub.swift"),
         include_str!("../swift/Composition.swift")
             .split("extension SessionView")
             .next()
@@ -512,6 +516,18 @@ fn build_window_fixture(
     if name == "TextExport" {
         links = export::isolated_panel(&links, &root);
     }
+    if name == "ListSheetReturn" {
+        // Let the host mount the authored editors. Supply only the plain paste action.
+        let source = fs::read_to_string(&links).unwrap();
+        let area = "typealias MacAreaView = SceneTextAreaView";
+        assert!(source.contains(area));
+        links = root.join("Links.swift");
+        fs::write(
+            &links,
+            source.replace(area, "typealias MacAreaView = SheetEditor"),
+        )
+        .unwrap();
+    }
     if name == "ListProtocol" && selected.worker_engine {
         // Hold admission at the worker boundary until the test delivers the capacity wake.
         let source = fs::read_to_string(&links).unwrap();
@@ -632,6 +648,9 @@ private let macSendSplitWidth = ";
     if selected.archive_plan.images || selected.video {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
     }
+    if selected.video_part {
+        compile.arg(ws.join("apple/video/VideoPart.swift"));
+    }
     if selected.video_picture {
         compile.arg(ws.join("apple/video/VideoPicture.swift"));
     }
@@ -646,14 +665,14 @@ private let macSendSplitWidth = ";
     if !config.url_schemes.is_empty() {
         compile.arg(work.join("ProtocolRoutes.swift"));
     }
-    if name == "Presenter" {
+    if matches!(name, "Presenter" | "Size") {
         compile
             .arg(work.join("AppModules.swift"))
             .arg(ws.join("modules/apple-runtime/ExactAppModules.swift"))
             .arg(ws.join("apple/native-views/NativeProviders.swift"))
             .arg(ws.join("apple/native-views/NativeMount.swift"))
             .arg(ws.join("apple/native-views/NativeViewHost.swift"))
-            .arg(app.join("modules/apple/Presenter.swift"));
+            .arg(app.join(format!("modules/apple/{name}.swift")));
     }
     if let Some(provider) = match name {
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
@@ -661,7 +680,7 @@ private let macSendSplitWidth = ";
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
         "Definitions" => Some("-lExactDictionary"),
-        "Pasteboard" => Some("-lExactClipboard"),
+        "Pasteboard" | "Article" => Some("-lExactClipboard"),
         _ => None,
     } {
         compile

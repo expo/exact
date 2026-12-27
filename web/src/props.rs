@@ -28,12 +28,13 @@ pub(crate) enum Printer {
     Image,
     Media,
     Href,
+    Frame,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disposition {
     Attribute(&'static str, Printer, Target),
     List(&'static str, Printer),
-    GroupedRow(&'static str),
+    GroupedRow,
     Text,
     Element,
     Route,
@@ -87,6 +88,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityActions => Attribute("aria-actions", Printer::References, Target::Any),
         P::AccessibilityDetails => Attribute("aria-details", Printer::References, Target::Any),
         P::AccessibilitySpeakAs => Attribute("data-exact-speak-as", Printer::String, Target::Any),
+        P::AppRegion => Attribute("data-exact-app-region", Printer::String, Target::Any),
         P::AccessibilityControls => Attribute("aria-controls", Printer::References, Target::Any),
         P::AccessibilityDescribedBy => Attribute("aria-describedby", Printer::References, Target::Any),
         P::AccessibilityLabelledBy => Attribute("aria-labelledby", Printer::References, Target::Any),
@@ -94,6 +96,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Interestfor => Attribute("data-exact-interestfor", Printer::Reference, Target::Any),
         P::Popovertarget => Attribute("popovertarget", Printer::Reference, Target::Button),
         P::Commandfor => Attribute("commandfor", Printer::Reference, Target::Button),
+        P::List => Attribute("list", Printer::Reference, Target::Html(&["input"])),
         P::Popovertargetaction => Attribute("popovertargetaction", Printer::String, Target::Button),
         P::Command => Attribute("command", Printer::String, Target::Button),
         P::Closedby => Attribute("closedby", Printer::String, Target::Dialog),
@@ -131,16 +134,19 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::LiftInset | P::LiftRadius | P::LiftBackground =>
             NotYet("link lifts require browser drag delivery"),
         P::Draggable | P::TransferText | P::TransferHtml | P::TransferType | P::TransferData
-        | P::TransferPictures | P::TransferFiles | P::TransferNames =>
-            NotYet("link transfers require browser drag delivery"),
+        | P::TransferPictures | P::TransferFiles | P::TransferNames | P::TransferEffect =>
+            NotYet("link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"),
         P::Springload =>
             Inert("the browser owns drag navigation for ordinary links"),
         P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
+        P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
+        P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
-        P::SmartQuotes | P::SmartDashes | P::TextReplacement =>
+        P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Accept => Attribute("accept", Printer::String, Target::Input),
         P::Min => Attribute("min", Printer::String, Target::Input),
@@ -244,7 +250,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Preload => Attribute("preload", Printer::String, media),
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
-        P::Volume | P::PlaybackRate | P::CurrentTime | P::Paused | P::PreservesPitch
+        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::Paused | P::PreservesPitch
         | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
             Elsewhere("the media controller synchronizes live playback properties")
         }
@@ -269,7 +275,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         }
         P::ButtonStyle => Inert("native button appearance is supplied by authored CSS on the web"),
         P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::Html(&["button"])),
-        P::GroupedRowSeparator => GroupedRow(crate::grouped::ROW),
+        P::GroupedRowSeparator => GroupedRow,
         P::ListStyle => Attribute(crate::grouped::LIST, Printer::String, Target::Any),
         P::GroupedAction => Inert("the compiler's sheet places and colours the action as a button row"),
         P::ContextPopover => Attribute("data-exact-context", Printer::String, Target::Any),
@@ -279,9 +285,9 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ContextMagnify => Behaviour("contextMagnify needs native preview gesture ownership; use authored dialog content"),
         P::ToolbarPlacement => Inert("the browser lays out the authored toolbar row where it is written"),
         P::BackgroundMaterial => Behaviour("backgroundMaterial needs material and backdrop compositing; use an authored background-color"),
-        P::SwipeContent => Behaviour("swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"),
-        P::SwipeLeading => Behaviour("swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"),
-        P::SwipeTrailing => Behaviour("swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"),
+        P::SwipeContent => Elsewhere("the content of a swipe is the first child of its scroll"),
+        P::SwipeLeading => Behaviour("swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"),
+        P::SwipeTrailing => Attribute(crate::swipes::ATTRIBUTE, Printer::String, Target::Any),
         P::SharedElement => Behaviour("the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
@@ -302,6 +308,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
+        P::MaxZoom => Attribute(crate::scroll_zoom::ATTRIBUTE, Printer::Number, Target::Any),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
@@ -320,9 +328,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
         P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
-        P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
-        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::ButtonRole | P::NeutralValue | P::Severity |
+        P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
@@ -381,12 +388,18 @@ pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool
     match written(plan, site, id) {
         Some((_, Printer::Presence)) => value == "false",
         Some((_, Printer::InversePresence)) => value == "true",
-        _ => matches!(disposition(id), Disposition::GroupedRow(_)) && value == "false",
+        _ => false,
     }
 }
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
 /// a page that it reloads or opens at a part, also when the first patch meets the printed box
 /// without an adoption, and a covered page moves no window.
+///
+/// A new scroller starts at its offsets, whatever its `scroll-behavior`. A slide from 0 would also
+/// displace the next jump: Chromium adds a frame of a slide to a jump made before the slide's first
+/// `scroll` event. Both axes move in one `scrollTo`, because a second one ends the slide of the first.
+/// The next frame of another smooth scroll can move this scroller too, so it is placed again there
+/// (`gliding` in `focus-turn.js`).
 pub(crate) fn scroll_offsets(plan: &Plan) -> String {
     let source = concat!("\n", include_str!("scroll-offsets.js"));
     crate::page_scroll::select(plan, "page", source)
@@ -453,6 +466,8 @@ fn own_attribute(id: PropId, tag: &str) -> Option<(&'static str, Printer)> {
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
     if namespace == super::nodes::HTML && matches!(tag, "iframe" | "exact-preview") {
         match id {
+            PropId::Src if tag == "iframe" => return Ok(("src", Printer::Frame)),
+            // `preview.js` reads the source as written.
             PropId::Src => return Ok(("src", Printer::String)),
             PropId::Sandbox => return Ok(("sandbox", Printer::String)),
             _ => {}
@@ -540,6 +555,9 @@ pub(crate) fn attribute(
         },
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
+    if printer == Printer::Media && tag != "source" && text.is_empty() {
+        return Ok(String::new());
+    }
     let text = printer.static_text(plan, text, namespace)?;
     if id == PropId::AccessibilityKeyShortcuts && text.contains("Mod") {
         if let Some(plan) = plan {
@@ -556,7 +574,10 @@ impl Printer {
         value: &str,
         namespace: &str,
     ) -> Result<String, String> {
-        if !matches!(self, Self::Tokens | Self::Image | Self::Media | Self::Href) {
+        if !matches!(
+            self,
+            Self::Tokens | Self::Image | Self::Media | Self::Href | Self::Frame
+        ) {
             return Ok(value.into());
         }
         if let Ok(text) = serde_json::from_str::<String>(value) {
@@ -568,6 +589,8 @@ impl Printer {
             Self::Image => plan.facts.live_rows.borrow_mut().image(value),
             Self::Media => plan.facts.live_rows.borrow_mut().media(value),
             Self::Href => plan.facts.live_rows.borrow_mut().href(value),
+            // Only a literal source has a plain `iframe` (`preview::managed`).
+            Self::Frame => value.into(),
             _ => unreachable!(),
         })
     }
@@ -589,6 +612,7 @@ impl Printer {
                 browser_url(&text, sink)?;
                 return Ok(text);
             }
+            Self::Frame => return Ok(crate::preview::local_document(&text).unwrap_or(text)),
             Self::Image => image_url(&text)?,
             Self::Media => media_url(&text)?,
             _ => return Ok(text),
@@ -673,6 +697,12 @@ fn expression(
     } else {
         printer.live_text(plan, value, namespace)?
     };
+    // A browser reports an error for an empty `src`, and none for a player without one. `mediaSync`
+    // takes the attribute away from a player that had a file.
+    if printer == Printer::Media && tag != "source" && (value == r#""""# || !value.starts_with('"'))
+    {
+        return Ok(format!("...(v=>v&&{{{name}:v}})({value})"));
+    }
     Ok(script_attribute(name, &value))
 }
 
@@ -840,10 +870,9 @@ pub(crate) fn expression_scoped(
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
         return Ok(format!("'{}':{}", id.name(), retained()?));
     }
-    if let Disposition::GroupedRow(name) = disposition(id) {
-        return crate::grouped::row(plan, site, value.parse().ok())?
-            .map(|text| Ok(format!("'{name}':{}", crate::resource::quote(&text))))
-            .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
+    if matches!(disposition(id), Disposition::GroupedRow) {
+        let (name, text) = crate::grouped::row(plan, site, value.parse().ok())?;
+        return Ok(format!("'{name}':{}", crate::resource::quote(&text)));
     }
     if paint_parts::MATERIAL.contains(&id) {
         return paint_parts::live_material(plan, site, id, code, scope, tag);
@@ -1139,10 +1168,9 @@ pub(crate) fn attribute_at(
         .view_site_path(node.id)
         .ok_or("property has no plan site")?;
     let site = source.0 as usize;
-    if let Disposition::GroupedRow(name) = disposition(id) {
-        return Ok(crate::grouped::row(plan, site, value.as_bool())?
-            .map(|text| html_attribute(name, &text))
-            .unwrap_or_default());
+    if matches!(disposition(id), Disposition::GroupedRow) {
+        let (name, text) = crate::grouped::row(plan, site, value.as_bool())?;
+        return Ok(html_attribute(name, &text));
     }
     if id == PropId::ImageSource && node.style.mask.has(exact_kernel_style::StyleId::TintColor) {
         return Err(RASTER_TINT.into());
@@ -1180,11 +1208,17 @@ pub(crate) fn attribute_at(
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
         let text = value.as_str().ok_or("id references need text")?;
+        idref::check_spaces(plan, site, id, name, text)?;
         if printer == Printer::Reference && text.split_ascii_whitespace().count() > 1 {
             return Err(format!("property {} needs one id", id.name()));
         }
         if plan.facts.mounted_refs {
-            return Ok(html_attribute(&format!("data-exact-ref-{name}"), text));
+            let mut out = html_attribute(&format!("data-exact-ref-{name}"), text);
+            let constant = literal(plan, site, id);
+            if let Some(copies) = idref::invoked_copies(plan, site, id, constant.as_deref()) {
+                out.push_str(&html_attribute("data-exact-copy", &copies));
+            }
+            return Ok(out);
         }
         let resolved = text
             .split_ascii_whitespace()

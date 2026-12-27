@@ -32,9 +32,16 @@ pub fn transfer_property(prop: PropId) -> bool {
             | TransferNames
             | TransferType
             | TransferData
+            | TransferEffect
             | DropAccept
             | DropReject
     )
+}
+
+/// The type of a drag item without public data, which only this app can take (LLP 1263.003 D1).
+pub fn private_item(p: &Plan, n: &NodesRow) -> Option<exact_plan::BindingsId> {
+    let find = |prop| n.bindings.iter().find(|&id| p.binding(id).is_prop(prop));
+    find(PropId::TransferType).filter(|_| find(PropId::TransferText).is_none())
 }
 
 /// Ordinals of the lift background on a native DragOffer (LLP 1263.003).
@@ -213,8 +220,9 @@ pub fn binding_uses_menu_placement(plan: &Plan, binding: &BindingsRow, token: &s
     if !binding.is_prop(PropId::MenuPlacement) {
         return false;
     }
+    // The compiler computes only the placement of a selection action that comes and goes.
     let Some(value) = literal_string(plan, binding.expr) else {
-        return true;
+        return matches!(token, "selection" | "only");
     };
     // A custom title can itself contain a placement token.
     let (before, after) = match value.split_once("menu(") {
@@ -401,7 +409,7 @@ pub fn uikit_popover_side(plan: &Plan) -> bool {
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {
-    matches!(role, "dialog" | "group" | "generic")
+    matches!(role, "dialog" | "group" | "generic" | "alert" | "status")
 }
 
 pub fn uikit_panel_mode(mode: &str) -> bool {
@@ -780,7 +788,8 @@ impl NativeTables {
             #[cfg(feature = "pointer-events")]
             "handlers.event.pointerdown"
             | "handlers.event.pointermove"
-            | "handlers.event.pointerup" => self.pointer_events,
+            | "handlers.event.pointerup"
+            | "handlers.event.pointercancel" => self.pointer_events,
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -1053,9 +1062,9 @@ fn check_sheet(
     };
     use crate::AdmissionHost::{Portable, UIKit};
     // A portable document keeps its popover and validates the optional sheet metadata.
-    let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
-    let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
-        || panel && adaptive_panel(plan, node);
+    let panel = (sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable))
+        && adaptive_panel(plan, node);
+    let dialog = panel || supports_sheets(sheet_host) && sheet_dialog(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
@@ -1064,7 +1073,9 @@ fn check_sheet(
         let key = crate::binding_name(binding);
         *admission.missing.entry(key).or_default() += 1;
     } else if crate::code::binding_closed_values(plan, binding, |v| {
-        valid(v.as_str()?).then_some(())
+        let word = v.as_str()?;
+        (valid(word) || panel && binding.is_prop(PropId::NavigationDetent) && word == "auto")
+            .then_some(())
     })
     .is_none()
     {
@@ -1144,6 +1155,14 @@ pub(super) fn editor(plan: &Plan, node: &NodesRow, single_line: bool) -> bool {
     node.node_type == NodeType::TextInput as u8
         && (single_line
             || crate::sites::literal_text(plan, node, PropId::SemanticTag) == Some("textarea"))
+}
+
+/// Whether the drag of a `textarea` can put its keyboard away (`keyboardDismissMode`).
+pub fn textarea_dismissal(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        editor(plan, &node, false)
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::KeyboardDismissMode))
+    })
 }
 
 /// Whether `node_type` is a `<scroll>` or `<list>` node eligible for pull-to-refresh.

@@ -52,7 +52,21 @@ pub fn symbol_runs(p: &Plan) -> bool {
     any_in_text(p, images)
 }
 
-/// Whether UIKit and AppKit can place this image in a line of text. The paragraph measures the
+/// The indices of the images among the runs of a paragraph, also of those that an inner component
+/// puts there.
+pub fn run_images(p: &Plan) -> Vec<usize> {
+    let images = |(_, node): &(usize, NodesRow)| node.node_type == NodeType::Image as u8;
+    let mut images = p.nodes.iter().enumerate().filter(images).peekable();
+    if images.peek().is_none() {
+        return Vec::new();
+    }
+    let mut cache = Default::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut cache);
+    let inside = images.filter(|(_, node)| in_text(&mounts, node));
+    inside.map(|(i, _)| i).collect()
+}
+
+/// Whether a native paragraph can place this image in a line of text. The paragraph measures the
 /// room for it before the image has a view, so its size has to be written in pixels.
 pub(super) fn run_symbol(p: &Plan, n: &NodesRow) -> bool {
     use PropId::{
@@ -114,11 +128,12 @@ pub fn inline_pills(p: &Plan) -> bool {
     })
 }
 
-/// The text view must own a single paragraph and be the one drawing its lines.
+/// The text view must own a single paragraph and be the one drawing its lines. Android's canvas
+/// selects in the lines of either renderer.
 pub(super) fn native_paragraph<const SELECT: u32>(
     mounts: &crate::Mounts<'_, SELECT>,
     id: NodesId,
-    uikit: bool,
+    host: crate::AdmissionHost,
     glyph_sites: &mut Option<alloc::collections::BTreeSet<u32>>,
 ) -> bool {
     use NodeType::{Control, Pressable, Text, TextInput};
@@ -131,13 +146,14 @@ pub(super) fn native_paragraph<const SELECT: u32>(
             .map(|(i, _)| i as u32)
             .collect()
     });
+    let canvas = host == crate::AdmissionHost::AndroidCanvas;
     for at in mounts.ancestors_until(Some(id), None, None, |_, _, _| false) {
         let node = p.node(at);
         // UIKit can wrap a long token in the frame the inline solver measured.
-        let native_wrap = uikit
+        let native_wrap = host == crate::AdmissionHost::UIKit
             && at == id
             && crate::tier2::promotions(p, &node).all(|(style, _)| style == StyleId::OverflowWrap);
-        if (promoted.contains(&at.0) && !native_wrap)
+        if (!canvas && promoted.contains(&at.0) && !native_wrap)
             || (at != id
                 && matches!(
                     NodeType::from_wire(node.node_type),
@@ -146,7 +162,8 @@ pub(super) fn native_paragraph<const SELECT: u32>(
         {
             return false;
         }
-        if !promoted.is_empty()
+        if !canvas
+            && !promoted.is_empty()
             && styles(p, &node).any(|(id, b)| {
                 matches!(id, StyleId::OverflowWrap | StyleId::TextAlign)
                     && b.direct_text(p).is_none()
@@ -224,6 +241,7 @@ fn reader_run(p: &Plan, n: &NodesRow) -> bool {
                 | FontStyle
                 | FontFamily
                 | FontVariantNumeric
+                | FontVariantCaps
                 | LetterSpacing
                 | TextColor
                 | TextDecorationLine

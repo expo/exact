@@ -147,7 +147,7 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some(enabled) = presentation.selection {
         side(sides, exact_scene::TextSelection::new(node, enabled.into()));
     }
-    // AppKit presents only swipes.
+    // AppKit shares a gesture bridge for swipes and pans.
     if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))
         && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
     {
@@ -188,15 +188,39 @@ pub(in super::super) fn present<const SELECT: u32>(
         || presentation.depth != 0
         || !sides.gestures.contains_key(&u64::from(node))
     {
-        #[cfg_attr(exact_core_product, allow(unused_mut))]
-        let mut presentation = presentation;
-        // The release and cancellation bits stay, for a contact that is still down.
-        #[cfg(not(exact_core_product))]
-        if presentation.touch & 4 != 0 && crate::input::pan_off(&row.properties) {
-            presentation.touch &= !4;
-        }
-        if let Some(tr) = crate::carried::transform_row(node, paint, presentation) {
+        #[cfg_attr(not(exact_layout_pan), allow(unused_mut))]
+        if let Some(mut tr) = crate::carried::transform_row(node, paint, presentation) {
+            // Keep the row that raises a bare pan to a view, even while it is off.
+            #[cfg(exact_layout_pan)]
+            if tr.touch_action & 4 != 0 && crate::input::pan_off(&row.properties) {
+                tr.touch_action &= !4;
+            }
             side(sides, tr);
+        }
+    } else {
+        // The gesture's row has the values of this box, except the percentages of its translation.
+        // Send those and how the values change.
+        const TIMED: u32 = 1 | 4 | 128;
+        if let Some(tr) = crate::carried::transform_row(node, paint, presentation).filter(|tr| {
+            tr.transitions & TIMED != 0
+                || cfg!(exact_android_canvas) && [tr.tx_pct, tr.ty_pct] != [0.; 2]
+        }) {
+            side(
+                sides,
+                exact_scene::Transform {
+                    node,
+                    tx_pct: tr.tx_pct,
+                    ty_pct: tr.ty_pct,
+                    scale: 1.,
+                    scale_y: 1.,
+                    axis_z: 1.,
+                    transitions: tr.transitions & TIMED,
+                    scale_timing: tr.scale_timing,
+                    translate_timing: tr.translate_timing,
+                    rotate_timing: tr.rotate_timing,
+                    ..Default::default()
+                },
+            );
         }
     }
     if let Some(press) = crate::carried::press_feedback_row(node, paint) {

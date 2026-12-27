@@ -17,11 +17,15 @@
 -keep class exact.android.ShareKt
 -keep class exact.android.MaterialBackdrop
 -keep class exact.android.BoundShapes
+-keep class exact.android.BoundDashes
+-keep class exact.android.VectorLoops
 -keep class exact.android.GestureController$StyleSlot
 -keep class exact.android.ProgressKt
 -keep class exact.android.TogglesKt
 -keep class exact.android.SliderKt
 -keep class exact.android.SpinbuttonKt
+-keep class exact.android.StateWordsKt
+-keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost
@@ -55,9 +59,16 @@
 -keep class exact.android.WallClockNative {
     public static native <methods>;
 }
+-keep class exact.android.CornerNative {
+    public static native <methods>;
+}
 -keep class exact.android.MotionNative {
     public static native <methods>;
 }
+-keep class exact.android.StreamNative {
+    public static native <methods>;
+}
+-keep class exact.android.SocketStream
 -keep class exact.android.PageNative {
     public static native <methods>;
 }
@@ -66,6 +77,10 @@
 }
 -keep class exact.android.SchemeNative {
     public static native <methods>;
+}
+# Keep the names that JNI finds, of the methods that the app calls.
+-keepclasseswithmembernames class exact.modules.exact_clipboard.ExactClipboardSanitizer {
+    native <methods>;
 }
 -keep class exact.android.ClipboardNative {
     public static native <methods>;
@@ -84,6 +99,9 @@
     public static native <methods>;
 }
 -keep class exact.android.ExitNative {
+    public static native <methods>;
+}
+-keep class exact.android.KeyNative {
     public static native <methods>;
 }
 -keep class exact.android.KeyframesNative {
@@ -130,6 +148,13 @@
 -keep class dev.exact.shell.ExactWorldGlyphs {
     *;
 }
+-keep class dev.exact.shell.ExactAppSurface {
+    private static native <methods>;
+    private void onNativeMessage();
+}
+-keep class exact.android.SurfaceNative {
+    public static native <methods>;
+}
 -keep class exact.android.ExactNativeViewHost
 -keep class exact.android.ExactModule
 -keep class exact.android.ExactNativeInstance
@@ -144,6 +169,10 @@
     private native <methods>;
 }
 -keep class exact.android.app.GeneratedLocalCalls {
+    public <init>();
+}
+-keep class exact.android.LaunchingApplication
+-keep class exact.android.app.GeneratedLaunch {
     public <init>();
 }
 -keep class exact.android.app.ExactModuleRelease_*

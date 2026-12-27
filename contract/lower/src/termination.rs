@@ -556,6 +556,10 @@ impl<'a> Pass<'a> {
         if row.owner.is_none() {
             placeholder.value = Value {
                 size: placeholder.value.size,
+                form: match evaluation.value.form {
+                    Form::Unknown => Form::Typed(row.ty),
+                    form => form,
+                },
                 ..evaluation.value
             };
         }
@@ -1109,12 +1113,14 @@ impl<'a> Pass<'a> {
     }
 
     /// A list of the viewport: at most two kinds of pointer, and the four segments a host samples.
+    /// Of the rows of a list, those on the screen: each takes a line of its pixels.
     fn sampled(&mut self, of: Input, field: &FieldsRow) -> Option<Value> {
         let Input::Reply(id) = of else { return None };
         let source = self.plan.str(self.plan.resources[id.0 as usize].source);
         let most = match (source, self.plan.str(field.name)) {
             ("exactViewport", "anyPointer") => 2,
             ("exactViewport", "segments") => 4,
+            ("exactGeometry", "visibleKeys") => 4096,
             _ => return None,
         };
         let size = self.graph.number(most);
@@ -1177,6 +1183,11 @@ impl<'a> Pass<'a> {
                 self.opened(b, a.form, *remaining),
             );
             match (a.form, b.form) {
+                (Form::Option(x), Form::Option(y)) if *remaining > 0 => {
+                    *remaining -= 1;
+                    let item = self.join_shape(self.values[x], self.values[y], remaining);
+                    Form::Option(self.save(item))
+                }
                 (Form::List(x), Form::List(y)) if *remaining > 0 => {
                     *remaining -= 1;
                     let item = self.join_shape(self.values[x], self.values[y], remaining);
@@ -1190,6 +1201,13 @@ impl<'a> Pass<'a> {
                     self.record(fields).form
                 }
                 _ if self.kind(a) == self.kind(b) => match self.kind(a) {
+                    Some(TypeKind::List) if *remaining > 0 => {
+                        *remaining -= 1;
+                        let left = self.element(a);
+                        let right = self.element(b);
+                        let item = self.join_shape(left, right, remaining);
+                        Form::List(self.save(item))
+                    }
                     Some(TypeKind::String) => Form::Text,
                     Some(TypeKind::Number) => Form::Number,
                     _ => Form::Unknown,
@@ -1227,6 +1245,10 @@ impl<'a> Pass<'a> {
             {
                 let fields = (0..n).map(|i| self.field(value, i)).collect();
                 self.record(fields)
+            }
+            Form::Option(_) if row.kind == TypeKind::Option => {
+                let item = self.element(value);
+                self.option(item)
             }
             Form::List(_) if row.kind == TypeKind::List => {
                 let item = self.element(value);

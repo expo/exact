@@ -22,6 +22,8 @@ const KEYBOARD_LINKS_SWIFT: &str = include_str!("navigation/KeyboardLinks.swift"
 mod harness;
 #[path = "keyboard/repeat.rs"]
 mod repeat;
+#[path = "keyboard/reveal.rs"]
+mod reveal;
 use harness::KEYBOARD_RESIZE_HARNESS_SWIFT;
 
 #[test]
@@ -292,14 +294,38 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "a scroll moved the page to an undocking keyboard",
         ),
         (
+            "drag_stationary_keyboard",
+            "if let sliding {",
+            "if let sliding, false {",
+            "a sliding sheet missed a stationary keyboard",
+        ),
+        (
             "drag_slid_sheet",
-            ", !slidesSheet(of: scroll)",
+            ", sliding == nil",
             "",
             "the page moved in a sheet that slides as a whole",
         ),
         (
+            "slide_no_return",
+            "followReturn(sliding, transition)",
+            "",
+            "a cancelled slide missed the return",
+        ),
+        (
+            "slide_model_position",
+            "return shown.convert(keys, from: root).minY",
+            "return nil",
+            "the sheet jumped to rest during cancellation",
+        ),
+        (
+            "slide_detached",
+            "sheet?.viewIfLoaded?.window != nil, ",
+            "",
+            "a detached sheet kept resizing",
+        ),
+        (
             "drag_sized_sheet",
-            " && page.frame.height >= rest.height - 1",
+            ", page.frame.height >= rest.height - 1",
             "",
             "the page stayed behind the finger in a sheet that changes its height",
         ),
@@ -773,4 +799,46 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         }
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+#[test]
+#[ignore = "uses a dedicated iOS simulator"]
+fn search_suggestions_keep_the_draft_until_one_completion() {
+    use exact_apple_tool::{root, sdk_tool, strings};
+    let sdk = sdk_tool(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let probe = dir.path().join("choices");
+    let hooks = dir.path().join("Hooks.swift");
+    let applier = include_str!("../../swift/Applier.swift");
+    let field = include_str!("../../swift/Field.swift");
+    let dispose = &applier[applier.find("  func dispose() {").unwrap()
+        ..applier.find("    closeActivities(self)").unwrap()];
+    let changed = &field[field.find("  func suggestionChanged").unwrap()
+        ..field.find("  @objc func edit(_ field:").unwrap()];
+    fs::write(
+        &hooks,
+        format!("import UIKit\nextension SessionView {{\n{dispose}  }}\n{changed}}}"),
+    )
+    .unwrap();
+    let compiled = Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library", "-sdk", &sdk, "-target"])
+        .arg(sim_target())
+        .arg(hooks)
+        .arg(root().join("apple/search/FieldSuggestions.swift"))
+        .arg(root().join("apple/scene/Suggestions.swift"))
+        .arg(root().join("apple/tool/tests/keyboard/Choices.swift"))
+        .arg("-o")
+        .arg(&probe)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let mut device = Simulator::fresh_named("b-datalist").unwrap();
+    let result = device.run_probe(&probe);
+    device.delete().unwrap();
+    let output = result.unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "passed");
 }

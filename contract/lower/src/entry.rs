@@ -516,10 +516,22 @@ fn lower_expanded<'a>(
         .filter(|p| refers || p.called.iter().skip(1).any(undecided))
         .map(|_| options.clone());
     let mut cx = LowerCx::from_options(options);
+    if let Some(entries) = manifest.and_then(|m| m["live_activities"].as_array()) {
+        cx.activity_states = entries
+            .iter()
+            .filter_map(|entry| {
+                Some((
+                    entry["kind"].as_str()?.into(),
+                    entry["state"].as_str()?.into(),
+                ))
+            })
+            .collect();
+    }
     cx.page_language = manifest
         .and_then(|manifest| manifest.get("lang")?.as_str())
         .filter(|lang| !lang.is_empty())
         .map(Into::into);
+    cx.drawn_controls = crate::drawn::chosen(manifest);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
         reads.targets = targets.clone();

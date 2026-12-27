@@ -476,13 +476,13 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
         ),
         (
             "simulator SDK",
-            BuildAction::ModuleHost(&app),
+            BuildAction::ModuleHost(&app, false),
             Options::release(true),
             None,
         ),
         (
             "device SDK",
-            BuildAction::ModuleHost(&app),
+            BuildAction::ModuleHost(&app, false),
             Options::release(false),
             None,
         ),
@@ -518,6 +518,12 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
         let every = own.links_every_reader(live);
         let dialogs = captured_inputs::DialogEntries::for_plan(&plan, false, every, false);
         for (reader, present) in [
+            (
+                "clipboard pictures",
+                sharing::select(&plan, false, false, every)
+                    .unwrap()
+                    .copy_image,
+            ),
             ("images", images && hits && events.load && events.error),
             (
                 "image sources",

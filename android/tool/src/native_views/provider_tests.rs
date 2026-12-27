@@ -200,7 +200,7 @@ component App:
 }
 
 #[test]
-fn only_an_app_that_reads_the_clipboard_links_its_reader() {
+fn an_app_links_only_the_clipboard_calls_that_it_makes() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/clipboard/tests/paste");
     let dir = tempfile::tempdir().unwrap();
@@ -212,25 +212,46 @@ fn only_an_app_that_reads_the_clipboard_links_its_reader() {
     let press = r#""local/@exact/clipboard/readText" -> setOf<String>()"#;
     assert!(read("calls.kt").contains(press));
     assert!(!read("calls.kt").contains("writeText"));
+    for writes in [
+        "Write.kt",
+        "WriteOptions.kt",
+        "WriteClip.kt",
+        "WriteHtml.kt",
+        "Sanitizer.kt",
+    ] {
+        assert!(!out.join(writes).exists(), "{writes}");
+    }
 
     let writer = dir.path().join("writer");
     std::fs::create_dir(&writer).unwrap();
     std::fs::copy(app.join("app.json"), writer.join("app.json")).unwrap();
-    std::fs::write(
-        writer.join("app.contract"),
-        r#"use writeText from "@exact/clipboard"
+    let entry = |options: &str| {
+        let text = format!(
+            r#"use writeText from "@exact/clipboard"
 component App:
   action copy:
-    writeText(text="one")
+    writeText(text="one"{options})
   view:
     button "Copy" press=copy
-"#,
-    )
-    .unwrap();
-    let plan = android_plan(&writer);
+"#
+        );
+        std::fs::write(writer.join("app.contract"), text).unwrap();
+        android_plan(&writer)
+    };
+    let plan = entry("");
     assert!(exact_module_schema::local::provider_ids(&plan)
         .next()
         .is_none());
+
+    entry(", sensitive=true");
+    let out = dir.path().join("sensitive");
+    stage_package(&writer, &out);
+    assert!(out.join("Write.kt").exists() && out.join("WriteClip.kt").exists());
+    for unused in ["ReadText.kt", "WriteHtml.kt", "Sanitizer.kt"] {
+        assert!(!out.join(unused).exists(), "{unused}");
+    }
+    let calls = std::fs::read_to_string(out.join("bindings_0.kt")).unwrap();
+    assert!(calls.contains("`writeText`(") && !calls.contains("`writeHtml`("));
 }
 
 #[test]
@@ -313,7 +334,7 @@ component App:
     stage_package(&voice, &out);
     let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
     // Both files are in one package, which the recorder's file gives its types.
-    assert!(read("MediaSlice.kt").contains("class RecordingOutput("));
+    assert!(read("ExactMedia_types.kt").contains("class RecordingOutput("));
     assert!(!read("PlaybackBindings.kt").contains("class "));
     let calls = read("calls.kt");
     assert!(
@@ -324,4 +345,124 @@ component App:
     );
     assert!(calls.contains("else recorder.invokeExact("), "{calls}");
     assert!(!out.join("RecordingLevel.kt").exists());
+}
+
+#[test]
+fn only_an_app_that_hears_the_microphone_asks_to_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = |name: &str, manifest: &str, body: &str| {
+        let app = dir.path().join(name);
+        let module = app.join("modules/microphone");
+        for (file, text) in exact_module_schema::local::install::files("microphone").unwrap() {
+            let file = module.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let head = r#"{"app":{"id":"dev.exact.hear","name":"Hear"}"#;
+        std::fs::write(app.join("app.json"), format!("{head}{manifest}}}")).unwrap();
+        std::fs::write(app.join("app.contract"), body).unwrap();
+        let out = dir.path().join(format!("{name}-out"));
+        stage_package(&app, &out);
+        out
+    };
+    let hears = stage(
+        "hears",
+        r#","packages":["local/microphone"],"grants":["media.microphone"],"android":{"permissions":["android.permission.RECORD_AUDIO"]}"#,
+        r#"use openMicrophone from "local/microphone"
+component App:
+  mutation access as shape string
+  action listen:
+    send access = openMicrophone(echoCancellation=false)
+  view:
+    button "Listen" press=listen
+"#,
+    );
+    let read = |name: &str| std::fs::read_to_string(hears.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(
+        manifest.contains("android.permission.RECORD_AUDIO"),
+        "{manifest}"
+    );
+    let calls = read("calls.kt");
+    let prompt =
+        r#""local/microphone/openMicrophone" -> setOf<String>("android.permission.RECORD_AUDIO")"#;
+    assert!(calls.contains(prompt), "{calls}");
+
+    let silent = stage("silent", "", "component App:\n  view:\n    text \"Hi\"\n");
+    for entry in std::fs::read_dir(silent).into_iter().flatten() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
+        assert!(
+            !text.contains("RECORD_AUDIO") && !text.contains("microphone"),
+            "{text}"
+        );
+    }
+}
+
+/// The class that the builder writes is the one that LaunchTest.kt runs.
+#[test]
+fn a_module_starts_with_the_app_only_when_both_ask_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = &dir.path().join("app");
+    let write = |path: &str, text: &str| {
+        let path = app.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let grant = |grants: &str| {
+        write(
+            "app.json",
+            &format!(
+                r#"{{"app":{{"id":"dev.exact.crash","name":"Crash"}},"packages":["local/reporter","local/quiet"],"link":["local/reporter","local/quiet"],"grants":[{grants}]}}"#
+            ),
+        );
+    };
+    write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
+    for (slug, requires) in [("reporter", "  requires app.launch\n"), ("quiet", "")] {
+        write(
+            &format!("modules/{slug}/module.contract"),
+            &format!("module:\n{requires}  async read() -> string\n"),
+        );
+        write(
+            &format!("modules/{slug}/android/Read.kt"),
+            &format!("package exact.local.{slug}\n"),
+        );
+    }
+    grant("\"app.launch\"");
+    let plan = super::android_plan(app);
+    let refused = |name: &str, reason: &str| {
+        let out = dir.path().join(name);
+        for error in [
+            crate::check_manifests(&plan, app, 29).unwrap_err(),
+            crate::stage_android_native_views(&plan, app, &out).unwrap_err(),
+        ] {
+            assert!(error.contains(reason), "{error}");
+        }
+        assert!(!out.exists());
+    };
+    grant("");
+    refused("ungranted", "Add app.launch to app.json grants");
+    grant("\"app.launch\"");
+    crate::check_manifests(&plan, app, 29).unwrap();
+    let out = dir.path().join("granted");
+    crate::stage_android_native_views(&plan, app, &out).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(out.join("launch.kt")).unwrap(),
+        include_str!("../../../hybrid/tests/material/GeneratedLaunch.kt")
+    );
+
+    write(
+        "modules/reporter/module.contract",
+        "module:\n  async read() -> string\n",
+    );
+    let out = dir.path().join("neither");
+    crate::stage_android_native_views(&plan, app, &out).unwrap();
+    assert!(!out.join("launch.kt").exists());
+
+    write(
+        "modules/reporter/module.contract",
+        "module:\n  requires app.launch\n  async read() -> string\n",
+    );
+    std::fs::remove_dir_all(app.join("modules/reporter/android")).unwrap();
+    write("modules/reporter/rust/lib.rs", "pub struct Provider;\n");
+    refused("rust", "needs a provider written in Kotlin");
 }

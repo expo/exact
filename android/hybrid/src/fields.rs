@@ -145,7 +145,15 @@ pub(crate) fn changed_select(scene: &Snapshot, id: u32, bit: u8) -> Option<u32> 
     match select(id) {
         Some(_) if bit & (MASK_CHILDREN | MASK_META_STR | MASK_TEXT_STR) == 0 => None,
         Some(id) => Some(id),
-        None => scene.parent(id).and_then(select),
+        None => {
+            let holder = scene.parent(id)?;
+            // An option can stand in a group of the select.
+            #[cfg(any(not(exact_core_product), exact_option_groups))]
+            if let Some(id) = scene.parent(holder).and_then(select) {
+                return Some(id);
+            }
+            select(holder)
+        }
     }
 }
 
@@ -165,7 +173,14 @@ pub(crate) fn choices(scene: &Snapshot, id: u32) -> Option<Choices> {
 #[cfg(exact_select_control)]
 pub(crate) fn chosen_title(scene: &Snapshot, id: u32) -> Option<String> {
     let mut choices = choices(scene, id)?;
-    let title = |i| choices.options.swap_remove(i).title;
+    let title = |i| {
+        let option = choices.options.swap_remove(i);
+        #[cfg(any(not(exact_core_product), exact_option_lines))]
+        if let (title, Some(_)) = option.lines() {
+            return title.to_owned();
+        }
+        option.title
+    };
     Some(choices.selected.map(title).unwrap_or_default())
 }
 
@@ -173,6 +188,44 @@ pub(crate) fn chosen_title(scene: &Snapshot, id: u32) -> Option<String> {
 #[cfg(exact_select_control)]
 fn option_row(option: &Choice) -> i64 {
     (u64::from(option.generation) << 32 | u64::from(option.node)) as i64
+}
+
+#[cfg(exact_select_control)]
+fn encode_option(buf: &mut Vec<u8>, option: &Choice) {
+    buf.extend_from_slice(&option_row(option).to_le_bytes());
+    crate::delta::push_str(buf, &option.title);
+    crate::delta::push_str(buf, &option.value);
+    buf.push(u8::from(option.enabled));
+}
+
+/// A heading travels as a disabled option in row -1, and the end of a group as one in row -2.
+/// The chosen index counts them, because it names a row of the menu.
+#[cfg(all(
+    exact_native,
+    exact_select_control,
+    any(not(exact_core_product), exact_option_groups)
+))]
+fn encode_groups(buf: &mut Vec<u8>, choices: &Choices) {
+    use exact_core_engine::forms::MenuRow;
+    let chosen = choices
+        .rows()
+        .position(|row| matches!(row, MenuRow::Option(i, _) if Some(i) == choices.selected));
+    buf.extend_from_slice(&chosen.map_or(-1, |i| i as i32).to_le_bytes());
+    buf.extend_from_slice(&(choices.rows().count() as u32).to_le_bytes());
+    for row in choices.rows() {
+        let (row, label) = match row {
+            MenuRow::Option(_, option) => {
+                encode_option(buf, option);
+                continue;
+            }
+            MenuRow::Heading(label) => (-1i64, label),
+            MenuRow::GroupEnd => (-2, ""),
+        };
+        buf.extend_from_slice(&row.to_le_bytes());
+        crate::delta::push_str(buf, label);
+        crate::delta::push_str(buf, "");
+        buf.push(0);
+    }
 }
 
 /// The option that a menu showed as `row NUL title NUL value`, if it is still offered. The options
@@ -267,7 +320,9 @@ fn caret_color(
 ///   for each option.
 /// - Tag 12 carries whether a time has a date, its minimum and maximum (i64::MIN if absent) in
 ///   minutes since midnight or 1970-01-01T00:00, and its step in minutes, with 0 for no step.
-/// - Tag 10 carries a slider's value, minimum, maximum and step, with 0 for no step.
+/// - Tag 10 carries a slider's value, minimum, maximum and step, with 0 for no step, then a
+///   byte with a bit for each styled part and, for a set bit, its word in the order of
+///   `SliderParts`: a colour as ARGB or a size.
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
 /// - Bit 20 adds a caret ARGB word before margins and insets.
 /// - Tag 3 adds the field's nonzero `FieldInsets` row after the colour words.
@@ -280,6 +335,8 @@ pub fn encode_field_hints(
     node: u32,
     dark: bool,
     seed_drop: bool,
+    #[cfg(all(exact_native, exact_android_slider))]
+    parts: impl FnOnce() -> exact_core_plan::slider_parts::SliderParts,
     #[cfg(exact_dynamic_colours)] _host_dark: bool,
     #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
 ) {
@@ -288,14 +345,16 @@ pub fn encode_field_hints(
         #[cfg(exact_select_control)]
         if let Some(choices) = choices(snapshot, node) {
             buf.push(8);
+            #[cfg(any(not(exact_core_product), exact_option_groups))]
+            if !choices.groups.is_empty() {
+                encode_groups(buf, &choices);
+                return;
+            }
             let chosen = choices.selected.map_or(-1, |i| i as i32);
             buf.extend_from_slice(&chosen.to_le_bytes());
             buf.extend_from_slice(&(choices.options.len() as u32).to_le_bytes());
             for option in &choices.options {
-                buf.extend_from_slice(&option_row(option).to_le_bytes());
-                crate::delta::push_str(buf, &option.title);
-                crate::delta::push_str(buf, &option.value);
-                buf.push(u8::from(option.enabled));
+                encode_option(buf, option);
             }
             return;
         }
@@ -307,6 +366,20 @@ pub fn encode_field_hints(
             buf.push(10);
             for value in [row.value, row.min, row.max, row.step] {
                 buf.extend_from_slice(&value.to_le_bytes());
+            }
+            let parts = parts();
+            let colour = |rgba: Option<u32>| rgba.map(crate::delta::rgba_to_argb);
+            let words = [
+                colour(parts.track),
+                colour(parts.fill),
+                colour(parts.thumb),
+                parts.track_height.map(f32::to_bits),
+                parts.thumb_width.map(f32::to_bits),
+            ];
+            let set = |(i, word): (usize, &Option<u32>)| u8::from(word.is_some()) << i;
+            buf.push(words.iter().enumerate().map(set).sum());
+            for word in words.into_iter().flatten() {
+                buf.extend_from_slice(&word.to_le_bytes());
             }
             return;
         }
@@ -467,6 +540,13 @@ fn encode_field_tag(buf: &mut Vec<u8>, _hints: &exact_scene::FieldHints, tag: u8
 /// unpaired surrogates fail-closed (`None`).
 pub fn decode_utf16_strict(units: &[u16]) -> Option<String> {
     String::from_utf16(units).ok()
+}
+
+/// The atoms of a plain field's text. An editor can hold half a surrogate pair, which is read as
+/// another character of one unit, so that the atoms keep their offsets.
+#[cfg(all(exact_native, exact_inline_atoms))]
+pub fn atoms(source: &[u16], kinds: &str, faces: &str) -> String {
+    exact_markdown::wire::atoms(&String::from_utf16_lossy(source), kinds, faces, true)
 }
 
 /// Hostless model of a field with both a value and an input action (LLP 1246.000 D4).

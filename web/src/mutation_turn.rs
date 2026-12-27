@@ -20,7 +20,7 @@ pub(super) fn wire(
     instance_slots: &crate::routes::InstanceSlots,
     adoption_inputs: &crate::viewport_list::Adoption,
     derive_validation: &str,
-    runtime: String,
+    mut runtime: String,
 ) -> Checked<(String, Turn)> {
     let Build {
         development,
@@ -63,6 +63,7 @@ pub(super) fn wire(
     ];
     let hooks = guarded_turn.iter();
     pairs.extend(hooks.map(|(hook, code)| (*hook, code.as_str())));
+    crate::route_results::wire(plan, &mut runtime)?;
     let mut runtime = host::replace_many(&runtime, &pairs, false).unwrap_or(runtime);
     let locals = instances
         && !cold_patch
@@ -132,7 +133,14 @@ pub(super) fn wire(
             "if(turn.boot)return;",
         )?;
     }
-    runtime = crate::commands::wire(plan, runtime, development, popovers, data_module)?;
+    runtime = crate::commands::wire(
+        plan,
+        runtime,
+        development,
+        popovers,
+        data_module,
+        census.list_windows.enabled(),
+    )?;
     runtime = crate::world::wire(plan, runtime)?;
     runtime = crate::media::wire(plan, runtime)?;
     if viewport_lists && !platform {

@@ -9,27 +9,31 @@ fn open(source: &str) -> (CoreEngine, Snapshot) {
 }
 
 fn open_in(column: Column, source: &str) -> (CoreEngine, Snapshot) {
+    open_plan_in(column, &compile(source))
+}
+
+fn open_plan_in(column: Column, plan: &Plan) -> (CoreEngine, Snapshot) {
     let mut inputs = host(sample_at(390., 800.).viewport());
     inputs.column = column;
     // Products resolve platform metrics separately from literal styles.
     let links = exact_core_link::DYNAMIC.in_column(column);
-    started(CoreEngine::selected(&compile(source), 1, inputs, links).unwrap())
+    started(CoreEngine::selected(plan, 1, inputs, links).unwrap())
 }
 
-fn started(mut engine: CoreEngine) -> (CoreEngine, Snapshot) {
+pub(super) fn started(mut engine: CoreEngine) -> (CoreEngine, Snapshot) {
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
     (engine, scene)
 }
 
-fn send(engine: &mut CoreEngine, scene: &mut Snapshot, event: Event) {
+pub(super) fn send(engine: &mut CoreEngine, scene: &mut Snapshot, event: Event) {
     assert_eq!(engine.post(event), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     sync_snapshot(engine, scene);
 }
 
-fn extent(engine: &mut CoreEngine, scene: &Snapshot) -> f32 {
+pub(super) fn extent(engine: &mut CoreEngine, scene: &Snapshot) -> f32 {
     let list = node_id(engine, "days");
     scene
         .row::<exact_scene::ScrollExtent>(list)
@@ -38,7 +42,7 @@ fn extent(engine: &mut CoreEngine, scene: &Snapshot) -> f32 {
         .height
 }
 
-fn frame(engine: &mut CoreEngine, scene: &Snapshot, name: &str) -> (f32, f32, f32, f32) {
+pub(super) fn frame(engine: &mut CoreEngine, scene: &Snapshot, name: &str) -> (f32, f32, f32, f32) {
     let id = node_id(engine, name);
     frame_of(engine, scene, id)
 }
@@ -324,6 +328,57 @@ fn section_margins_collapse_across_slots_and_follow_the_first_key() {
             let eager = positions("");
             let window = positions("virtualized=true estimated-item-height=220");
             assert_eq!(window, eager, "{column:?} {style} {attrs} labels {labels}");
+        }
+    }
+}
+
+#[test]
+fn a_permanent_footer_shares_the_gap_between_windowed_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma notes\n\ntheme\n  noteGap = 50px\n",
+    )
+    .unwrap();
+    for (footer, section) in [
+        ("margin-bottom=50", ""),
+        ("margin-bottom=10", ""),
+        ("margin-bottom=50", "margin-bottom=20"),
+        ("margin-bottom=10", "margin-bottom=50"),
+        (r#"margin-bottom=50 display="none""#, ""),
+        (r#"margin-bottom="noteGap""#, ""),
+    ] {
+        let build = |window: &str| {
+            let source = format!(
+                r#"component App:
+  view:
+    list listStyle="inset-grouped" height=230 {window} testId="days":
+      for day in range(2) key=day:
+        section {section} testId=`day-${{day}}`:
+          row min-height=98:
+            text "Day"
+          footer {footer}:
+            text "Note"
+"#
+            );
+            contract::compile_path_source(&path, &source).unwrap()
+        };
+        let full = build("");
+        let window = build("virtualized=true estimated-item-height=120");
+        for column in [Column::Ios, Column::Mac, Column::Web] {
+            let positions = |plan: &Plan| {
+                let (mut engine, scene) = open_plan_in(column, plan);
+                (
+                    frame(&mut engine, &scene, "day-1"),
+                    extent(&mut engine, &scene),
+                )
+            };
+            assert_eq!(
+                positions(&window),
+                positions(&full),
+                "{column:?} footer {footer} {section}"
+            );
         }
     }
 }

@@ -253,8 +253,10 @@ fn seeded_failed_live_presentation_resends_recovered_background() {
                 scale: 1,
                 whole: false,
                 drain_on_close: false,
+                #[cfg(feature = "event-streams")]
+                streams: String::new(),
                 settings: None,
-                system: Default::default(),
+                seen: Default::default(),
                 entry: LaunchUrl::default(),
                 #[cfg(feature = "commands")]
                 commands: false,

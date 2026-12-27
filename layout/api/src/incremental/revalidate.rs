@@ -80,7 +80,7 @@ impl LayoutJob {
             let obs = self.state.caches.observation(&node);
             if gives
                 && obs.is_some_and(|obs| !asked(obs))
-                && !stands_at_content_height(&self.tree, &self.state.arena, node)
+                && !stands_at_content_height(&self.tree, &self.state.arena, node, false)
             {
                 return true;
             }
@@ -447,7 +447,9 @@ impl LayoutJob {
                             ObservedEntry::Box(*ck, solver, asked, new_frag)
                         }
                         (ObservedEntry::Intrinsic(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
-                            if !old.agrees(new_sizes) {
+                            if !old.agrees(new_sizes)
+                                && !self.reads_only_for_its_widths(node, parent)
+                            {
                                 break;
                             }
                             let mut input = old.input();

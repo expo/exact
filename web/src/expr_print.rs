@@ -321,6 +321,7 @@ pub(crate) fn event_arguments(
 pub(super) fn load_slot(
     plan: &Plan,
     scope: &Scope,
+    code: Code,
     id: u32,
     format_numbers: bool,
 ) -> Checked<Entry> {
@@ -340,7 +341,7 @@ pub(super) fn load_slot(
         id,
         slots(plan)
             .binary_search(&id)
-            .map_err(|_| "unreached state")?,
+            .map_err(|_| crate::bindings::missing::why(plan, id, code))?,
     );
     if scope.gesture
         && crate::control::gesture_values::slots(plan)

@@ -175,7 +175,7 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     fs::write(&dropped_path, dropped).unwrap();
     compile(&obs_path, &dropped_path, &dropped_bin);
 
-    let ungrouped = acc_src.replace("return changed + alerts", "return changed");
+    let ungrouped = acc_src.replace("return changed + groups", "return changed");
     assert_ne!(ungrouped, acc_src);
     let ungrouped_path = tmp.path().join("Ungrouped.swift");
     let ungrouped_bin = tmp.path().join("ungrouped");
@@ -473,6 +473,8 @@ mod sidebar;
 
 const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("../../glass/ButtonConfiguration.swift"),
+    include_str!("navigation/BackTransition.swift"),
+    include_str!("../../swift/ClockScreen.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
 );
@@ -493,7 +495,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "UIUserInterfaceIdiom.pad",
     );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
@@ -501,6 +503,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         include_str!("../../system-bars/MenuCommands.swift"),
         include_str!("navigation/BarCommands.swift"),
         include_str!("../../swift/SheetBar.swift"),
+        include_str!("../../system-bars/BarScheme.swift"),
         include_str!("../../swift/BarInk.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();
@@ -566,6 +569,19 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    seeds.push(if stdout.contains("CHROME_AUTOMATIC_CLOCK") {
+        (
+            "if #available(iOS 27, *) { return inherited }",
+            "",
+            "the bar disabled automatic clock contrast",
+        )
+    } else {
+        (
+            "return under > 0.18 ? .darkContent : .lightContent",
+            "return under > 0.18 ? .lightContent : .darkContent",
+            "a dark page hid the clock on a light strip",
+        )
+    });
     if stdout.contains("PLACED_COMMANDS_PASSED") {
         seeds.extend_from_slice(bar_item_seeds::MENU_SEEDS);
     }
@@ -941,14 +957,23 @@ extension SessionView {{
 #[test]
 fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     // The image build links the leading-symbol test beside the painter.
-    let source = ["swift/GroupedLines", "image-pipeline/GroupedSymbol"]
-        .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
-        .concat();
+    let source = [
+        "swift/GroupedLines",
+        "image-pipeline/GroupedSymbol",
+        "image-pipeline/SymbolVariant",
+        "list-placement/GroupedTitle",
+        "list-placement/ReadableLines",
+    ]
+    .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+    .concat();
     let tmp = tempfile::tempdir().unwrap();
     let harness = repo_root().join("apple/tool/tests/appearance/GroupedLineProbe.swift");
+    let geometry = fs::read_to_string(repo_root().join("apple/swift/ViewGeometry.swift")).unwrap();
+    let (guide, _) = geometry.split_once("// Use the same settled").unwrap();
     let source = source
         + "\n"
-        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap()
+        + guide;
     let file = tmp.path().join("Lines.swift");
     let sim = acquire_simulator();
     for (name, before, after) in [
@@ -971,8 +996,25 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("edge", "? .separator : nil", "? .opaqueSeparator : nil"),
         ("direction", "row.flags & SceneFlag.layoutRtl != 0", "false"),
         ("symbol", "?.kind == 2", "?.kind != 0"),
+        ("title", "site.grouped_edges >> 31 != 0", "false"),
+        ("box", "frame.width == width ? 0 : frame.minX", "CGFloat(0)"),
+        (
+            "swipe",
+            "frame.width == width ? 0 : frame.minX",
+            "frame.minX",
+        ),
         ("top", "site.grouped_edges & 2 == 0", "true"),
         ("bottom", "site.grouped_edges & 4 == 0", "true"),
+        ("cell", "row.flags & SceneFlag.scrolls != 0", "false"),
+        ("readable", "site.grouped_edges & 8 == 0", "true"),
+        (
+            "window",
+            "readableGuideInsets(p.list)",
+            "readableGuideInsets(host)",
+        ),
+        ("section", "frame.origin.x += node.frame.minX", "_ = frame"),
+        ("guide", "lines.draw(host, scene, Set(cards))", "_ = cards"),
+        ("site", "for site in sites { changed(site.node) }", ""),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
         ("ambiguous", "matches.count == 1", "!matches.isEmpty"),
@@ -1031,16 +1073,12 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
-    let viewport = include_str!("../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let joins = include_str!("../../keyboard/LayoutAnimation.swift");
     let (owner_report, _) = include_str!("../../swift/ContentOwners.swift")
         .split_once("\nextension OwnerReport")
         .unwrap();
     let join_path = tmp.path().join("JoinLayout.swift");
-    fs::write(&join_path, format!("{owner_report}\n//{joins}\n")).unwrap();
+    fs::write(&join_path, format!("{owner_report}\n{joins}\n")).unwrap();
     let bin = tmp.path().join("arrangement");
     compile_swift(
         &[

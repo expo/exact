@@ -133,7 +133,7 @@ fn view_member(
             let (field, default) = raw
                 .split_once('=')
                 .map_or((raw, None), |(l, r)| (l, Some(r.trim())));
-            let mut prop = single(field.trim())?;
+            let prop = single(field.trim())?;
             if let Some(literal) = default {
                 let v: Value = serde_json::from_str(literal)
                     .map_err(|err| format!("invalid default: {err}"))?;
@@ -149,7 +149,6 @@ fn view_member(
                     return Err(format!("default has wrong type for {}", prop.name));
                 }
                 defaults.insert(prop.name.clone(), v);
-                prop.optional = true;
             }
             let n = prop.name.clone();
             view.props.push(prop);
@@ -286,7 +285,9 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             if text == apple::PUSH {
                 return Err(apple::NO_PUSH.into());
             }
-            if text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)) {
+            if install::group_id(text).is_none()
+                && (text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)))
+            {
                 return Err("expected a capability name".into());
             }
             schema.slices[0]

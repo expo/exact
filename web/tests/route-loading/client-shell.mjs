@@ -8,11 +8,15 @@
 // names that start as one more module.
 // The address and the session can change while a view loads. The page then opens as if they had been
 // so from the start, and a request that the document sent is still taken over.
+// A sign-in through auth.web opens its account channel once the page's view has arrived. A change of
+// login never waits for a view: the private page goes at once and the sign-in page fills in later. A
+// link after it waits as always. A press that waits for a view is dropped when the login changes.
 import assert from 'node:assert/strict';
 import {beforeAll, test} from 'bun:test';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {policyOf, withPublicationHost} from './publication-host.mjs';
+import {login} from '../auth-cookie/login.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
 const names = ['home', 'verify', ...Array.from({length: 42}, (_, i) => 'page' + (i + 2))];
@@ -122,6 +126,43 @@ ${names.slice(2, 10).map(name => `  ${name} "/${name}" render=client\n    when s
         text "Long" height=400
 ${names.slice(0, 10).map(view).join('')}`;
 
+// The guard asks the account that auth.web keeps.
+const account = text => text.replace(' persist', '').replace('routes nav', `type Account = { state: string, subject: string, error: string }
+type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+routes nav`).replace('  state count', `  resource account = exactAccount() as shape Account
+  mutation entered as shape AuthOutcome
+  mutation left as shape AuthOutcome
+  state count`).replace(/    session = "in"\n.*/, '    send entered = exactSignIn()')
+  .replace(/(  action leave:\n.*\n)?  action add/, `  action leave:
+    send left = exactSignOut()
+  action add`).replace(/(.*testId="leave"\n)?      link href/, `      button "Leave" press=leave testId="leave"
+      text account.state testId="state"
+      text top(nav).name testId="route"
+      link href="/" testId="first":
+        text "First"
+      link href`);
+const signed = account(source('account.state == "signed-in"', '', names.slice(0, 10)));
+const members = '    when account.state == "signed-in" else redirect verify\n';
+const {auth} = JSON.parse(readFileSync(new URL('../auth-cookie/app.json', import.meta.url)));
+
+// No guard, and a button and a link whose actions do more than open a page.
+const free = signed.replace(/\n    when account.state == "signed-in" else redirect verify/g, '').replace('routes nav', `type Kept = { ok: bool }
+source keep() -> Kept:
+  url "https://routes.example/keep"
+  method "POST"
+routes nav`).replace('  state count', '  mutation kept as shape Kept\n  state count')
+  .replace('  action visit(url: string):', `  action buy:
+    count = count + 10
+    send kept = keep()
+    nav = push(nav, "/page3")
+  action follow:
+    count = count + 1
+    nav = push(nav, "/page4")
+  action visit(url: string):`)
+  .replace('      link href="/page2"', `      button "Buy" press=buy testId="buy"
+      link "Follow" href="/page4" press=follow testId="follow"
+      link href="/page2"`);
+
 // `publish` writes the app at a directory beside `work()` and returns where and its regions.
 export function clientShellTests(engines, work, publish) {
   let sites;
@@ -158,6 +199,12 @@ export function clientShellTests(engines, work, publish) {
         'modules/hardware/module.contract': 'type DeviceInfo = {\n  os: string,\n}\n\nmodule:\n  async getInfo() -> DeviceInfo\n',
         'modules/hardware/web/index.mjs': readFileSync(new URL('../../../modules/packages/device/web/device.mjs', import.meta.url)),
       }),
+      signed: site('signed', signed, {auth}),
+      panels: site('panels', account(tabbed(stacks(' role="tabpanel"'), members)), {auth}),
+      browser: site('browser', signed, {host: {web: {csp: {'connect-src': ['https://account.example']}}}, auth: {...auth, web: {kind: 'oauth2-pkce', origin: 'https://account.example', clientId: 'web'},
+        issuer: 'https://account.example', authorizationEndpoint: 'https://account.example/authorize',
+        tokenEndpoint: 'https://account.example/token', userInfoEndpoint: 'https://account.example/userinfo'}}),
+      free: site('free', free, {auth}),
       asked: site('asked', source('who.id == "me"', '  resource who = whoami() as shape Who else empty()\n')),
     };
   }, 60000);
@@ -175,7 +222,7 @@ export function clientShellTests(engines, work, publish) {
             page.on('pageerror', error => errors.push(error.message));
             page.on('request', request => {
               const {pathname} = new URL(request.url());
-              if (pathname.startsWith('/regions/')) asked.push(holds.get(pathname) ?? 'runtime');
+              if (pathname.startsWith('/regions/') && request.method() === 'GET') asked.push(holds.get(pathname) ?? 'runtime');
             });
             const at = async (name, path = '/' + name) => {
               await page.locator('[data-testid=title]:not([inert] *)').filter({hasText: new RegExp(`^${name}$`)}).waitFor();
@@ -399,6 +446,263 @@ export function clientShellTests(engines, work, publish) {
       assert.deepEqual(errors, []);
     });
 
+    // Answers the account paths from a login that `account.current` holds.
+    const accounts = async context => {
+      const account = {current: null, posts: []};
+      await context.route('**/auth/*', async route => {
+        const path = new URL(route.request().url()).pathname, headers = {'exact-login': account.current?.generation ?? 'none', 'cache-control': 'no-store'};
+        if (path === '/auth/session') {
+          await account.held;
+          return route.fulfill({headers, json: {state: account.current ? 'signed-in' : 'signed-out', subject: account.current?.subject ?? '', error: ''}});
+        }
+        account.posts.push(path);
+        account.current = path === '/auth/sign-in' ? login('alice') : null;
+        return route.fulfill({headers, json: {ok: true, code: '', message: '', retryable: false}});
+      });
+      return account;
+    };
+
+    run('opens the account channel once the view of the page arrives', 'signed', async ({page, asked, errors, at, origin, module}) => {
+      const account = await accounts(page.context()), held = Promise.withResolvers(), waits = Promise.withResolvers();
+      await page.addInitScript(() => {
+        const Channel = BroadcastChannel;
+        globalThis.channels = [];
+        globalThis.BroadcastChannel = class extends Channel {
+          constructor(name) { super(name); if (name.startsWith('exact-auth:')) channels.push(name); }
+        };
+      });
+      await page.route(module('verify'), async route => {
+        waits.resolve();
+        await held.promise;
+        await route.fallback();
+      });
+      await page.goto(origin + 'verify', {waitUntil: 'commit'});
+      await waits.promise;
+      assert.deepEqual(await page.evaluate(() => channels), []);
+      held.resolve();
+      await at('verify');
+      await page.getByTestId('state').filter({hasText: 'signed-out'}).waitFor();
+      assert.equal(await page.evaluate(() => channels.length), 1);
+      assert.deepEqual(asked, ['runtime', 'verify']);
+      await page.getByTestId('open').click();
+      await at('verify', '/verify?next=%2Fpage2');
+      assert.deepEqual(asked, ['runtime', 'verify']);
+      asked.length = 0;
+      await page.getByTestId('enter').click();
+      await page.getByTestId('state').filter({hasText: 'signed-in'}).waitFor();
+      await page.getByTestId('open').click();
+      await at('page2');
+      assert.deepEqual(asked, ['page2']);
+      assert.equal(await page.evaluate(() => channels.length), 1);
+      assert.deepEqual(account.posts, ['/auth/sign-in']);
+      assert.deepEqual(errors, []);
+    });
+
+    for (const [site, name, path] of [['signed', 'page2', '/page2'], ['panels', 'order', '/account/order']]) run(`signs out at once while the view of the next page loads (${site})`, site, async ({page, asked, errors, at, origin, module}) => {
+      const account = await accounts(page.context()), held = Promise.withResolvers(), waits = Promise.withResolvers();
+      await page.goto(origin);
+      await page.getByTestId('enter').click();
+      await page.getByTestId('state').filter({hasText: 'signed-in'}).waitFor();
+      await page.getByTestId('open').click();
+      await at(name, path);
+      await page.evaluate(() => {
+        const set = setTimeout;
+        globalThis.retries = [];
+        globalThis.setTimeout = (run, delay, ...rest) => delay === 1000 ? retries.push(run) : set(run, delay, ...rest);
+      });
+      let tries = 0;
+      await page.route(module('verify'), async route => {
+        if (route.request().method() === 'HEAD') return route.fallback();
+        if (!tries++) return route.abort();
+        waits.resolve();
+        await held.promise;
+        await route.fallback();
+      });
+      asked.length = 0;
+      await page.getByTestId('leave').click();
+      await page.getByText(`Screen ${name} row 0`).waitFor({state: 'detached'});
+      await page.getByTestId('state').filter({hasText: 'signed-out'}).waitFor();
+      await page.waitForFunction(() => retries.length);
+      // A turn meanwhile keeps the page waiting for its view and starts no fetch of its own.
+      for (const count of ['1', '2']) {
+        await page.getByTestId('add').click();
+        await page.getByTestId('add').filter({hasText: count}).waitFor();
+      }
+      assert.deepEqual([tries, await page.evaluate(() => retries.length)], [1, 1]);
+      await page.evaluate(() => retries.pop()());
+      await waits.promise;
+      assert.equal(await page.locator('[data-testid=title]:not([inert] *)').count(), 0);
+      held.resolve();
+      await at('verify', '/verify?next=' + encodeURIComponent(path));
+      assert.deepEqual(account.posts, ['/auth/sign-in', '/auth/sign-out']);
+      assert.deepEqual(asked, ['verify', 'verify']);
+      assert.deepEqual(errors, []);
+    });
+
+    run('keeps the address when a new release has removed the view of the sign-in page', 'signed', async ({page, errors, at, origin, module}) => {
+      const account = await accounts(page.context()), asks = Promise.withResolvers(), held = Promise.withResolvers();
+      account.current = login('alice');
+      await page.goto(origin + 'page2');
+      await at('page2');
+      let removed = true;
+      page.on('request', request => { if (request.isNavigationRequest()) removed = false; });
+      await page.route(module('verify'), async route => {
+        if (!removed) return route.fallback();
+        if (route.request().method() === 'HEAD') return route.fulfill({status: 404});
+        asks.resolve();
+        await held.promise;
+        return route.abort();
+      });
+      await page.getByTestId('leave').click();
+      await asks.promise;
+      await page.waitForURL('**/verify?next=%2Fpage2');
+      await page.evaluate(() => history.replaceState(history.state, '', '#part'));
+      held.resolve();
+      await at('verify', '/verify?next=%2Fpage2');
+      assert.deepEqual([removed, new URL(page.url()).hash], [false, '#part']);
+      assert.deepEqual(errors, []);
+    });
+
+    run('holds a link that follows a change of login until its view arrives', 'signed', async ({page, asked, errors, at, origin, module}) => {
+      const account = await accounts(page.context());
+      account.current = login('alice');
+      await page.goto(origin + 'page2');
+      await at('page2');
+      const verify = await hold(page, module('verify')), home = await hold(page, module('home'));
+      asked.length = 0;
+      await page.getByTestId('leave').click();
+      await verify.waits.promise;
+      await page.getByTestId('route').filter({hasText: 'verify'}).waitFor();
+      await page.getByTestId('first').click();
+      await home.waits.promise;
+      await page.getByTestId('add').click();
+      await page.getByTestId('add').filter({hasText: '1'}).waitFor();
+      assert.equal(await page.getByTestId('route').textContent(), 'verify');
+      home.held.resolve();
+      await at('home', '/');
+      verify.held.resolve();
+      await page.getByTestId('add').click();
+      await page.getByTestId('add').filter({hasText: '2'}).waitFor();
+      await at('home', '/');
+      assert.deepEqual(asked, ['verify', 'home']);
+      assert.deepEqual(errors, []);
+    });
+
+    run('starts one worker for a browser sign-in, under its policy', 'browser', async ({page, asked, errors, at, origin}) => {
+      page.on('console', message => { if (/Content.Security.Policy/i.test(message.text())) errors.push(message.text()); });
+      await page.addInitScript(() => {
+        const Own = Worker;
+        globalThis.workers = [];
+        globalThis.Worker = class extends Own {
+          constructor(url) { super(url); workers.push(url); }
+        };
+      });
+      await page.goto(origin + 'page2');
+      await at('verify', '/verify?next=%2Fpage2');
+      await page.getByTestId('state').filter({hasText: 'signed-out'}).waitFor();
+      // The start that only asks for the view opens none.
+      assert.deepEqual(await page.evaluate(() => workers), ['/exact-oauth-worker.js']);
+      assert.deepEqual(asked, ['runtime', 'verify']);
+      assert.deepEqual(errors, []);
+    });
+
+    // Holds the fetch of a view until the test lets it go.
+    const hold = async (page, view) => {
+      const held = Promise.withResolvers(), waits = Promise.withResolvers();
+      await page.route(view, async route => {
+        waits.resolve();
+        await held.promise;
+        await route.fallback();
+      });
+      return {held, waits};
+    };
+
+    run('follows Back and Forward while the view of a link loads', 'free', async ({page, errors, at, origin, module}) => {
+      await accounts(page.context());
+      await page.goto(origin);
+      await page.getByTestId('state').filter({hasText: 'signed-out'}).waitFor();
+      const page2 = await hold(page, module('page2'));
+      await page.getByTestId('open').click();
+      await page2.waits.promise;
+      await page.goBack();
+      await at('home', '/');
+      await page.goForward();
+      page2.held.resolve();
+      await at('page2');
+      assert.deepEqual(errors, []);
+    });
+
+    run('drops what waits for a view when the login changes', 'free', async ({page, open, errors, at, origin, module}) => {
+      const account = await accounts(page.context());
+      let posts = 0;
+      await page.context().route('https://routes.example/keep', route => {
+        posts++;
+        return route.fulfill({json: {ok: true}, headers: {'access-control-allow-origin': '*'}});
+      });
+      const state = (page, text) => page.getByTestId('state').filter({hasText: text}).waitFor();
+      const ready = page => page.evaluate(() => new Promise(done => setTimeout(done)));
+      const start = async page => {
+        await page.goto(origin);
+        await page.getByTestId('buy').waitFor();
+      };
+      await start(page);
+      const known = async (page, act) => {
+        const answered = page.waitForResponse('**/auth/session');
+        await act();
+        await (await answered).finished();
+        await ready(page);
+      };
+      const stays = async (name, view) => {
+        view.held.resolve();
+        await page.evaluate(path => import(path), sites.free.regions.templates[name]);
+        await ready(page);
+        await at('home', '/');
+        assert.deepEqual([posts, await page.getByTestId('add').textContent()], [0, '0']);
+      };
+      // A press of the old login.
+      await page.getByTestId('enter').click();
+      await state(page, 'signed-in');
+      const page3 = await hold(page, module('page3')), page4 = await hold(page, module('page4'));
+      await page.getByTestId('buy').click();
+      await page3.waits.promise;
+      await known(page, () => page.getByTestId('leave').click());
+      await state(page, 'signed-out');
+      await stays('page3', page3);
+      // A press while the page does not know its next login yet.
+      await page.getByTestId('enter').click();
+      await state(page, 'signed-in');
+      const session = Promise.withResolvers();
+      account.held = session.promise;
+      await page.getByTestId('leave').click();
+      await state(page, 'signed-out');
+      await page.getByTestId('follow').click();
+      await page4.waits.promise;
+      await known(page, session.resolve);
+      await stays('page4', page4);
+      // A link has moved the address, so its page still opens.
+      await page.getByTestId('enter').click();
+      await state(page, 'signed-in');
+      const page2 = await hold(page, module('page2'));
+      await page.getByTestId('open').click();
+      await page2.waits.promise;
+      await page.getByTestId('leave').click();
+      await state(page, 'signed-out');
+      page2.held.resolve();
+      await at('page2');
+      assert.deepEqual(errors, []);
+      // The first answer of a document changes no login.
+      const next = await open(), first = Promise.withResolvers(), view = await hold(next.page, module('page4'));
+      account.held = first.promise;
+      await start(next.page);
+      await next.page.getByTestId('follow').click();
+      await view.waits.promise;
+      await known(next.page, first.resolve);
+      view.held.resolve();
+      await next.at('page4');
+      await next.page.getByTestId('add').filter({hasText: '1'}).waitFor();
+      assert.deepEqual(next.errors, []);
+    });
+
     run('takes over the request that the document sent', 'sent', async ({page, errors, at, origin, module}) => {
       const reads = [], held = Promise.withResolvers();
       await page.route('https://routes.example/**', route => {
@@ -458,9 +762,15 @@ export function clientShellTests(engines, work, publish) {
     });
 
     run('asks the guard of a tab before the view of any page', 'members', async ({page, asked, errors, at, origin}) => {
+      // The account tab is clean, so its guard leaves /find open (LLP 1212.001 D1).
       await page.goto(origin + 'find');
-      await at('verify', '/verify?next=%2Ffind');
+      await at('find');
+      assert.deepEqual(asked, ['runtime', 'find']);
+      asked.length = 0;
+      await page.goto(origin + 'account');
+      await at('verify', '/verify?next=%2Faccount');
       // The page that the guard names opens above the first page.
+      assert.equal(asked[0], 'runtime');
       assert.deepEqual(asked.sort(), ['home', 'runtime', 'verify']);
       asked.length = 0;
       await page.getByTestId('enter').click();

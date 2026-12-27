@@ -62,6 +62,10 @@ fn macos_selection_links_follow_the_owner() {
         assert_eq!(swift.contains("MacSelections"), field || reader);
         assert_eq!(swift.contains("let macSelectsDocuments = true"), reader);
         assert_eq!(swift.contains("class MacParagraph"), reader);
+        // The host's field types compile only into an app with a field.
+        if reader {
+            assert!(!swift.contains("MacTextDraft"));
+        }
         let replace = command.starts_with("setRangeText");
         assert_eq!(
             swift.matches("struct TextReplacement {").count(),
@@ -418,6 +422,31 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
     let dir = tempfile::tempdir().unwrap();
     for (app, paired) in [
         (source.to_owned(), true),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "row contextmenu=aim:\n      text \"Read\" user-select=\"text\"",
+            ),
+            true,
+        ),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                "column:\n      text \"Read\" user-select=\"text\"\n      row contextmenu=aim:\n        text \"Other\"",
+            ),
+            false,
+        ),
+        (
+            source.replace(
+                r#"text "Read" user-select="text" contextmenu=aim"#,
+                r#"row contextPopover="actions":
+      Reader()
+component Reader:
+  view:
+    text "Read" user-select="text""#,
+            ),
+            true,
+        ),
         (source.replace(" user-select=\"text\"", ""), false),
         (source.replace(" contextmenu=aim", ""), false),
         (source.replace("marked = true", "preventDefault()"), true),

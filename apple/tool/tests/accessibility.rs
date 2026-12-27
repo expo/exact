@@ -1,5 +1,7 @@
 //! The product screen's roles and states, read through UIKit's accessibility on a simulator,
 //! equal a hand-built UIKit screen of the same content before and after each state change.
+#[path = "accessibility/banner.rs"]
+mod banner;
 #[path = "accessibility/duplicate.rs"]
 mod duplicate;
 #[path = "hourly/mod.rs"]
@@ -16,6 +18,8 @@ use exact_apple_tool::{
 };
 use std::fs;
 
+#[path = "accessibility/group_press.rs"]
+mod group_press;
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
 #[path = "accessibility/press_point.rs"]
@@ -296,6 +300,30 @@ fn a_native_button_shows_a_spinner_and_takes_taps_in_its_slop() -> Result<()> {
 }
 
 #[test]
+#[ignore = "compares buttons too narrow for their title with UIKit's own at three text sizes"]
+fn a_button_too_narrow_for_its_title_grows_to_the_lines_it_needs() -> Result<()> {
+    observe_controls(
+        "wrapped-title",
+        "apple/tool/tests/accessibility/wrapped-title.contract",
+        false,
+        include_str!("accessibility/WrappedTitle.swift"),
+        "WrappedTitle",
+    )
+}
+
+#[test]
+#[ignore = "reads the pixels of narrow UIKit buttons and taps them through XCTest"]
+fn a_title_shrinks_to_its_limit_and_grows_back() -> Result<()> {
+    observe_controls(
+        "title-fit",
+        "apple/tool/tests/accessibility/title-fit.contract",
+        false,
+        include_str!("accessibility/TitleFit.swift"),
+        "TitleFit",
+    )
+}
+
+#[test]
 #[ignore = "turns a UIKit page from left to right while a field has the focus"]
 fn a_changed_direction_keeps_the_focus_the_words_and_the_scroll_place() -> Result<()> {
     observe_controls(
@@ -316,6 +344,18 @@ fn controls_begin_at_the_side_at_which_lines_begin() -> Result<()> {
         false,
         include_str!("accessibility/Mirrored.swift"),
         "Mirrored",
+    )
+}
+
+#[test]
+#[ignore = "types in a search field and presses controls in a list box, log, grid and dialog through XCTest"]
+fn search_and_widget_roles_name_their_groups_and_keep_their_controls() -> Result<()> {
+    observe_controls(
+        "widget-roles",
+        "apple/tool/tests/accessibility/widget-roles.contract",
+        false,
+        include_str!("accessibility/WidgetRoles.swift"),
+        "WidgetRoles",
     )
 }
 
@@ -437,6 +477,25 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
 }
 
 #[test]
+#[ignore = "sends UIKit's accessibility focus notification on a simulator"]
+fn a_group_hears_when_voiceover_comes_and_goes() -> Result<()> {
+    let step = |heard: &str| serde_json::json!({"heard": heard, "editing": true, "selected": 9});
+    assert_eq!(
+        accessibility_steps("access-focus")?,
+        serde_json::json!([
+            step(""),
+            step("reader+ bar+ "),
+            step("reader+ bar+ bar- "),
+            step("reader+ bar+ bar- bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ bar- reader- "),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "reads the names that Voice Control takes for a button on a simulator"]
 fn a_button_takes_other_spoken_names() -> Result<()> {
     let step = |names: &[&str], voice: &str, text: &str| {
@@ -458,6 +517,29 @@ fn a_button_takes_other_spoken_names() -> Result<()> {
 }
 
 #[test]
+#[ignore = "reads the value of a button beside its name on a simulator"]
+fn a_button_has_a_value_beside_its_name() -> Result<()> {
+    let step = |edit: &str, meaning: &str, save: &str| {
+        serde_json::json!({
+            "values": [edit, meaning, save, "none", edit],
+            "names": ["Edit reading for 生", "Edit meaning", "Save", "Next", "Preview"],
+        })
+    };
+    assert_eq!(
+        accessibility_steps("button-value")?,
+        serde_json::json!([
+            step("せい", "raw", "Draft"),
+            step("なま, 100%", "none", "Draft"),
+            step("none", "none", "Draft"),
+            // The words of the spinner stand in for the value until it stops.
+            step("none", "none", "Saving"),
+            step("none", "none", "Draft"),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "reads where VoiceOver's touch starts in a control on a simulator"]
 fn a_control_places_the_touch_of_voiceover() -> Result<()> {
     let step = |share: u32, width: u32, text: &str| {
@@ -465,7 +547,7 @@ fn a_control_places_the_touch_of_voiceover() -> Result<()> {
         let take = if share > 50 { [0, 20] } else { [50, 10] };
         serde_json::json!({
             "points": [[share, 24], [100, 8], take, [50, 22]],
-            "width": width, "text": text,
+            "width": width, "text": text, "route": [true, true],
         })
     };
     assert_eq!(
@@ -540,6 +622,34 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;
         Ok(())
     })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "taps the displayed words of shaped paragraphs through XCTest"]
+fn a_shaped_paragraph_keeps_the_controls_among_its_words() -> Result<()> {
+    // One balanced text gives every paragraph of the app the shaped renderer.
+    let source = include_str!("accessibility/inline.contract").replace(
+        "    column padding=32 gap=16:\n",
+        "    column padding=32 gap=16:\n      text \"Balanced\" text-wrap=\"balance\"\n",
+    );
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let fixture = out.path().join("app.contract");
+    fs::write(&fixture, source).map_err(|error| error.to_string())?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "inline-shaped", &fixture)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("inline-shaped-{}", std::process::id()))?;
+    let observe = include_str!("accessibility/InlineSnapshot.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    let result = inline_observer::install(&device.id, &product.bundle)
+        .and_then(|()| inline_observer::observe(&device.id, out.path(), &observe, "Inline"));
     let deleted = device.delete();
     result?;
     deleted

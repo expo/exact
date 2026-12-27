@@ -5,6 +5,47 @@ use exact_js_ibex::{ActorState, IbexActorRuntime, IbexEngine};
 use exact_js_ibex_compile::compile_module;
 use exact_plan::Value;
 
+fn run_standalone(source: &str) -> Value {
+    use exact_js_ibex_compile::{compile_app_entry, AppEntry};
+
+    let AppEntry::Standalone(bytes) = compile_app_entry(source).unwrap() else {
+        panic!("the entry has no runtime imports");
+    };
+    let module = compile_module("app.ts", source).unwrap();
+    assert_eq!(bytes, module.bytes);
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    let out = engine.call_stateless(&module, "run", &[], None).unwrap();
+    Value::from_bytes(&out.value_bytes).unwrap()
+}
+
+#[test]
+fn standalone_app_closures_keep_literal_resource_bindings() {
+    for (prefix, declaration) in [("", "using"), ("async ", "await using")] {
+        let source = format!(
+            "export {prefix}function run() {{
+                {declaration} x = null;
+                const read = () => x;
+                return read() === null;
+            }}"
+        );
+        assert_eq!(run_standalone(&source), Value::Bool(true), "{declaration}");
+    }
+}
+
+#[test]
+fn float64_array_and_map_agree_on_nan_bytes() {
+    let result = run_standalone(
+        r#"
+        export function run() {
+            const values = new Float64Array([0 / 0, -(0 / 0)]);
+            const bits = a => new BigUint64Array(a.buffer).join();
+            return bits(values) === bits(values.map(x => x));
+        }
+        "#,
+    );
+    assert_eq!(result, Value::Bool(true));
+}
+
 #[test]
 fn ibex3_enforces_typeof_process_undefined_and_disables_eval_and_function() {
     let module = compile_module(
@@ -153,6 +194,66 @@ export function topLevel() { return kind; }
         assert_eq!(call("unreached").unwrap(), Value::str("safe"));
         assert_eq!(call("topLevel").unwrap(), Value::str("absent"));
     });
+}
+
+/// `js/admit` writes the trap, and the same source runs with the grant that the error names.
+#[test]
+fn seeded_a_trapped_call_names_a_grant_only_if_the_grant_admits_it() {
+    use exact_js_admit::{Bundle, GrantedCapabilities, ModuleOrigin};
+    let run = |read: &str, grants: StatelessGrants| {
+        let src = format!("export function run() {{ return typeof {read}; }}");
+        let bundle = Bundle::confined_stateless(&src).unwrap();
+        let admitted = GrantedCapabilities {
+            clock: grants.clock,
+            crypto_random: grants.crypto_random,
+            timers: false,
+        };
+        let (text, _) = bundle
+            .admit_segment(0..src.len(), ModuleOrigin::NodeModules, admitted)
+            .unwrap();
+        let module = compile_module("package.js", &text)
+            .unwrap()
+            .with_grants(grants);
+        let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+        engine
+            .call_stateless(&module, "run", &[], None)
+            .map(|out| Value::from_bytes(&out.value_bytes).unwrap())
+            .map_err(|fault| fault.to_string())
+    };
+    for (read, name, grants, kind) in [
+        ("Date.now()", "clock", StatelessGrants::CLOCK, "number"),
+        ("new Date()", "clock", StatelessGrants::CLOCK, "object"),
+        (
+            "Math.random()",
+            "crypto.random",
+            StatelessGrants::CRYPTO_RANDOM,
+            "number",
+        ),
+        (
+            "crypto.randomUUID()",
+            "crypto.random",
+            StatelessGrants::CRYPTO_RANDOM,
+            "string",
+        ),
+        (
+            "crypto.getRandomValues(new Uint8Array(4))",
+            "crypto.random",
+            StatelessGrants::CRYPTO_RANDOM,
+            "object",
+        ),
+    ] {
+        let fault = run(read, StatelessGrants::default()).unwrap_err();
+        let named = format!("without the `{name}` grant");
+        assert!(fault.contains(&named), "{read}: {fault}");
+        assert_eq!(run(read, grants), Ok(Value::str(kind)), "{read}");
+    }
+    for read in ["navigator.userAgent.length", "crypto.subtle.encrypt()"] {
+        for grants in [StatelessGrants::default(), StatelessGrants::BOTH] {
+            let fault = run(read, grants).unwrap_err();
+            assert!(fault.contains("Native code may not read"), "{fault}");
+            assert!(!fault.contains("grant"), "{fault}");
+        }
+    }
 }
 
 /// Calls exports of `module` without arguments on the stateless engine, then on an actor.

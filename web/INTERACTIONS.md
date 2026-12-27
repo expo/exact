@@ -48,9 +48,22 @@ The video's `pictureinpictureerror` handler receives the browser's error name, `
 
 Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one.
 
-### Float a video on iOS and macOS
+### Float a video in an app
 
-The same commands, events and `disablepictureinpicture` work in standalone iOS and macOS apps.
+The same commands, events and `disablepictureinpicture` work in Android apps and in standalone iOS and macOS apps.
+
+`pictureinpictureerror` receives one of these names:
+
+| Name | Reason |
+| --- | --- |
+| `InvalidStateError` | The video has not loaded or has `disablepictureinpicture=true` |
+| `NotSupportedError` | The device has no floating windows. An iPhone in the simulator is one |
+| `NotAllowedError` | The system opened no window. iOS and macOS wait two seconds for it. On Android, a person can turn picture in picture off for each app |
+| `UnknownError` | The window failed to open |
+
+Linux and Windows apps read `false` for the capability and must leave out the commands and events.
+
+#### iOS and macOS
 
 On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. Without it, `exact check ios` refuses the commands and events:
 
@@ -65,26 +78,27 @@ The system's own button appears on a video with `controls=true`, unless you set 
 - The person's close button also pauses the film.
 - On macOS, the controls leave the page while a window from `requestPictureInPicture` is open.
 
-`pictureinpictureerror` receives one of these names:
+#### Android
 
-| Name | Reason |
-| --- | --- |
-| `InvalidStateError` | The video has not loaded or has `disablepictureinpicture=true` |
-| `NotSupportedError` | The device has no floating windows. An iPhone in the simulator is one |
-| `NotAllowedError` | The system opened no window within two seconds |
-| `UnknownError` | The window failed to open |
+Android shrinks the whole app to the small window. Exact shows only the video there and hides the rest of the page, so you write nothing for it. The page keeps its size and its scroll position.
 
-Android, Linux and Windows apps read `false` for the capability and must leave out the commands and events. Omit `disablepictureinpicture` on Android.
+- The build declares picture in picture in the Android manifest when the app uses one of the commands or events. `app.json` needs no setting.
+- The video plays on while the person uses another app. Your app can still pause it, change its source or go to another page.
+- When the person expands the window, the page returns with the video playing in it. If your app has gone to another page, the video stops and keeps its place.
+- When the person closes the window, the app goes to the background and its player closes. The video continues from the same place when they come back.
+- `exitPictureInPicture()`, `disablepictureinpicture=true` and removing the video close the window in the same way.
+- `pictureInPictureEnabled` is `false` on a device without picture in picture.
+- A video with `alpha="stacked"` cannot float and reports `InvalidStateError`.
 
 ## Early input
 
-A person can type, tick a checkbox or press a button before a page's script runs. By default, Exact records early input on admitted pages and delivers it once the script runs. When an admitted page has a `press` or `submit` and its script is part of the page, edits and actions are delivered in order, and an action sees the values the controls showed at the time. Other pages still build and work. Exact leaves their controls alone until the script runs, and keeps early presses only as the next paragraphs describe.
+A person can type, tick a checkbox or press a button before a page's script runs. By default, Exact records early input on admitted pages and delivers it once the script runs. When an admitted page has a `press` or `submit` and its script is part of the page, edits and actions are delivered in order, and an action sees the values the controls showed at the time. Other pages still build and work. Exact leaves their controls alone until the script runs, and keeps early edits and presses only as the next paragraphs describe.
 
-A large release page can show its buttons before its script has arrived. If the page is larger than about 12,500 bytes in Brotli and is not admitted, it keeps each press on a `button` and runs the actions in order once the script has run. An action then reads the state of that moment. Exact skips a press if its button has been removed, disabled or made inert by then, or if its element has become another button, for example because a `persist` state shows other content. If something is entered in a field before the script has run, none of the early presses run, so that an action never misses an edit. Some buttons wait for the script, and an early press on them runs no action: those with another event handler, and those whose action needs more than the state that the page shows, such as a command (`copyText`, `showModal`), a call to a module, a `persist` state, a state that a timer or a loaded image sets, loaded data, the route or the viewport. A button in a loop, an `if`, a `match` or a component with several uses also waits if any loop, key or condition of the app depends on one of these or on what a field edits. Its early press counts only if no other press ran before it, because that press can have changed the item. Some large pages keep no presses: a page of an app in which an action other than a press or a submit, such as an image's `load` action, runs a command, a visit that an app with routes restores after a reload or a return by Back, a page whose first render waits for a request, and any page of an app with `web_routes.transition` or a root that captures keys. A smaller page arrives together with its script and keeps none either. An early press is lost there if the connection stalls in the middle of the page or if the server sends the page without compression.
+A large release page can show its buttons before its script has arrived. If the page is larger than about 12,500 bytes in Brotli and is not admitted, it keeps each press on a `button`, and on a `label` element with a `press`, and runs the actions in order once the script has run. A page of an app with `web_routes.client_shell` loads its script from a file, so it keeps them at any size. An action then reads the state of that moment. A field's `input` action receives the draft that was on screen when you pressed Save. Its `change` action receives each committed value, even if you return to the field and type again before the script loads. A press on a label around a checkbox runs the label's action once, although the browser clicks the checkbox too. Exact skips a press if its button has been removed, disabled or made inert by then, or if its element has become another button, for example because a `persist` state shows other content. Some buttons wait for the script, and an early press on them runs no action: those with another event handler, a label around a control with its own `press`, and those whose action needs more than the state that the page shows, such as a command (`copyText`, `showModal`), a call to a module, a `persist` state, a state that a timer or a loaded image sets, loaded data, the route or the viewport. A button in a loop, an `if`, a `match` or a component with several uses also waits if any loop, key or condition of the app depends on one of these or on what a field edits. Its early press counts only if no other press ran before it, because that press can have changed the item. Some large pages keep no presses: a page of an app in which an action other than a press or a submit, such as an image's `load` action, runs a command, a visit restored after a reload or a return by Back in an app that draws several visits of a tab, several tabs, or pages that keep their state, and any page of an app with `web_routes.transition` or a root that captures keys. A smaller page with its script inside arrives in one piece and keeps none either. An early press is lost there if the connection stalls in the middle of the page or if the server sends the page without compression.
 
 Such a large page also keeps the choices made in a `select`, a checkbox, a switch, or a range, colour, date or time field with an `input` or `change` action. Once the script has run, each `input` and `change` action of a control runs once with its last choice, before the next press, and in the order in which the controls and the text fields were last used. A choice that the browser restores after a reload or a return by Back runs nothing. A choice in a loop, an `if`, a `match` or a component is not kept if a loop, key or condition of the app depends on more than the state that the page shows. The exceptions for whole pages named above also apply, except that a command in another action does not matter.
 
-Some release pages fetch their script from `regions/` on first interaction. Others use `<script defer>`, which four or more pages can share. Once the markup arrives, these pages keep `submit` events and button presses even when the page is not admitted.
+Some release pages fetch their script from `regions/` on first interaction. Others use `<script defer>`, which four or more pages can share. These pages keep `submit` events and button presses even when the page is outside admission. A page with a shared script records presses from the first control, while the rest of the markup is still arriving.
 
 These pages also keep clicks on widgets such as `text "Apple" role="option" press=pick` and on marks such as `text "▸" aria-hidden=true press=open`. Give the same action to a named control because screen readers skip the mark. Exact skips clicks inside links when recording presses.
 
@@ -98,11 +112,11 @@ Before the page's script runs, Exact records image, video and audio events that 
 
 If an action replaces a source, Exact drops pending events from the old load. A seek also supersedes any remaining recorded `timeupdate` events for that player. On a page that records media events, replaying an earlier action preserves a later play, pause or seek made with the player's controls. This also applies when the action belongs to another element. When several early presses start and stop the same player, the last press wins. If the page's initial `paused` setting cancels an automatic start, the app receives neither the start nor the stop.
 
-After `pass: Built N files`, the build says what early presses do on the pages that are not admitted, carry their own script and have a button with an action. For a large page that keeps presses it names up to five buttons that wait for the script, with their file, line and column in the Contract. The note asks for no change. For the full list, run the build with `--json` and read each page in `result.control_needs`: `early_presses` lists the buttons that wait, `early_input` gives the condition that keeps the page from admission, and `early_input_source` gives its place in the Contract file when there is one.
+After `pass: Built N files`, the build says what early presses do on the pages that are not admitted, carry their own script and have a button or label with an action. For a page that keeps presses it names up to five actions that wait for the script, with their file, line and column in the Contract. The note asks for no change. For the full list, run the build with `--json` and read each page in `result.control_needs`: `early_presses` lists the buttons that wait, `early_input` gives the condition that keeps the page from admission, and `early_input_source` gives its place in the Contract file when there is one.
 
 ## Keyboard focus in groups
 
-Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a `radiogroup`, or buttons inside a `menu`. Arrows move focus within the group and skip disabled members. Radio arrows press the new radio, so bind its `press` action to update `aria-checked`. In a menu, Up and Down move focus. Home and End focus the first and last available items. These keys do not activate a command. A tab list takes Left and Right, or Up and Down with `aria-orientation="vertical"`. A key handler on the group or one of its members takes over navigation.
+Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a `radiogroup`, or buttons inside a `menu`. Arrows move focus within the group and skip disabled members. Radio arrows press the new radio, so bind its `press` action to update `aria-checked`. In a menu, Up and Down move focus. Home and Page Up focus the first available item, End and Page Down the last. These keys do not activate a command. A tab list takes Left and Right, or Up and Down with `aria-orientation="vertical"`. A key handler on the group or one of its members takes over navigation.
 
 When a `role="menu"` with `popover="auto"` opens from its button, focus moves to its first available button or link. Press Enter or Down on the button to start there, or Up to start at the last one. An item with `autofocus`, or focus that your app sets elsewhere, takes precedence. If the items load later, the menu takes focus when one becomes available. A key handler on the menu or one of its items turns this off, so move focus yourself. Up and Down do not open the menu when its button is inside a tab list, radio group or menu that uses those keys or has a key handler, inside a grid or vertical toolbar with built-in keys, or when the button or its toolbar has a `keyup` action.
 
@@ -118,9 +132,20 @@ Lists whose tabs can disappear or become disabled also keep one Tab stop. When y
 
 Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. An explicit `focus(id)` in the action that removes or disables the tab takes precedence.
 
-Exact also gives a `role="toolbar"` and a `role="grid"` [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids-on-the-web), and moves the focus when the focused control is removed or disabled. A `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
+Exact also gives a `role="toolbar"` and a `role="grid"` [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids), and moves the focus when the focused control is removed or disabled. A `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
 
 To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. Exact still moves the focus when the focused button is removed or disabled.
+
+## Show selected words
+
+Double-click **west** in “The west gate” and the [selection app](tests/app-data-browser.test.mjs) shows `Selected: west`. This also works if you select the word before the module loads.
+
+- In Contract, declare `resource selection = exactSurface("selection") as shape Pick`, where `Pick` has a `words: string` field.
+- When your linked `app-sources` module starts and on each `selectionchange`, call `globalThis.exact?.surfaceRecord("selection", JSON.stringify({words: String(document.getSelection())}))`. Pass `null` to clear it. The `?.` lets the module also run on a page that does not read a record.
+
+The page keeps its last value if you send bad JSON or exceed 16 MiB in UTF-8. If you send a number for `words`, Contract reports `failed(selection)` until you fix or clear the record.
+
+Use this on live standalone pages with no canvas, declared worlds or account sign-in. To read a game’s state, [name its surface](AUTHORING.md#package-a-game-and-its-contract-hud).
 
 ## Declare editor shortcuts
 
@@ -138,13 +163,15 @@ With `web_routes.client_shell`, an unfocused page sends body key events to the s
 
 ## Reference a dynamic target
 
-Set `"web_mounted_references": true` in the manifest if an invoker, ARIA reference or dialog command names an ID that changes or mounts conditionally. This requires JavaScript. A keyed row keeps the authored DOM ID while it is the only copy. If more copies mount, each gets its own row ID. The browser sets the reference when it finds one matching element in the mount or keyed row. It removes the reference if that target disappears or becomes ambiguous. With this option, `showModal` and `close` look for a unique dialog after the turn commits. A missing or ambiguous target leaves the turn's state changes in place.
+Set `"web_mounted_references": true` in the manifest if an invoker, ARIA reference or dialog command names an ID that changes or mounts conditionally. This requires JavaScript. A keyed row keeps the authored DOM ID while it is the only copy. If more copies mount, each gets its own row ID. The browser sets the reference when it finds one matching element in the mount or keyed row. It removes the reference if that target disappears or becomes ambiguous. With this option, `showModal` and `close` look for a unique dialog after the turn commits. A missing or ambiguous target leaves the turn's state changes in place. If a component with a `dialog bind=` mounts more than once, each copy opens and closes its own dialog. An action that calls `showModal` or `close` means the dialog of the component that declares the action, also when you pass the action to another component.
 
 ## Dismiss a dialog
 
 Name the dialog so a screen reader announces its purpose when it opens. For a visible heading, give the heading `id="dialog-title"` and the dialog `aria-labelledby="dialog-title"`. Otherwise set `aria-label` on the dialog. The browser also accepts `title` as a fallback name. Both `aria-label` and `title` can read state.
 
 Bind `close=dismissed` on the `dialog` to handle Escape, light dismissal with `closedby="any"`, and a native `command="close"` button. To keep the modal open, bind `cancel` and call `preventDefault()` in that action. After a successful save, call `close("dialog-id")` from the mutation’s completion action. If two dialogs share a selection slot, clear it in the close handler only when it still identifies that dialog.
+
+In a dialog with `bind`, a `button` with a `value` and `command="close"` gives that value to the close action. See [Confirm before removing a row](../docs/site/pages/interactions.md#confirm-before-removing-a-row).
 
 ## Ask before leaving a page
 
@@ -204,8 +231,16 @@ In the message’s initial HTML, [allow the embedding page’s origin](https://d
 For a reader at `https://reader.example.org`, include
 `<meta name="responsive-embedded-sizing" content="allow-origins=https://reader.example.org">`.
 Without permission or browser support, the frame keeps its usual sizing, as with `frame-sizing="auto"`.
-Both values are literals. On web, use an HTTPS URL or loopback HTTP for local testing.
+Both values are literals. For local testing, a loopback HTTP URL works too.
 Android accepts the same declaration and needs no permission from the message.
+
+Exact adds the sizing permission to a local `data:text/html` document. This frame shows a received message with its scripts off.
+
+```contract
+iframe src=message sandbox="" title="Message" width="100%" frame-sizing="content-height" max-height=240
+```
+
+Here `message` is text such as `data:text/html,<p>Hello</p>`. For a bound `src`, set `"web_previews": {"origin": "data:"}` in `app.json`, or add `"data:"` to `origins` beside your servers. A literal document needs no setting. A local document on the web requires `sandbox=""`. Use a hosted preview if it needs scripts.
 
 For a bound URL or a frame with `allow-same-origin`, declare the preview server in `app.json`, for example `"web_previews": {"origin": "http://localhost:4911"}`. For multiple servers, use `"web_previews": {"origins": ["http://localhost:4911", "http://localhost:4912"]}`. Publish again to change the list.
 

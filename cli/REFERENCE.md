@@ -66,7 +66,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Manage app-owned native modules.
+  module           Manage app-owned modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1193,12 +1193,12 @@ exact dev: Preview the app with live reload and platform shortcuts.
 
 Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
 
-Watches the app in the current directory and reloads it on edits. The web
-preview uses loopback HTTP by default. In a terminal, press w for web, i
-for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
-l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux and Windows restart the native window on valid edits
-and keep development data separate.
+Reloads the app in this directory on edits. The web preview uses loopback
+HTTP by default. In a terminal, press w for web, i for iOS Simulator,
+Shift+I to pick a simulator, m for macOS, r to rebuild, l for logs or q
+to quit. The macOS host starts its web server only when you press w. Linux and
+Windows restart the native window on valid edits and keep development
+data separate.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
@@ -1206,14 +1206,14 @@ Arguments:
   --port <integer>  optional. HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
-  --pick            Open an interactive iOS Simulator picker before launching iOS.
+  --pick            Choose an iOS Simulator before launch.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
   --once            Build for the selected host (default web) and exit without launching.
   --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
-Refusals: dev.no-app, dev.refused, and the parser's.
+Refusals: dev.no-app, dev.refused, build.module-error, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1299,23 +1299,23 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Manage app-owned native modules.
+exact module: Manage app-owned modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`exact module new barcode` writes modules/barcode and adds it to app.json.
-`exact module install NAME` adds Apple camera, contacts, reminders, scanner or
-speech, Apple/Android storage, Android documents, web camera, maps or
-reading-text, Windows global-shortcuts or screen-capture, Mac/Windows
-desktop-window, audio or midi on standalone iOS, Android, web, or
-speech-synthesis on those and macOS.
-`exact module inspect ios` lists members and grants.
+`new NAME` creates modules/NAME and updates app.json.
+`install NAME` adds Apple camera, contacts, reminders, scanner or speech,
+Apple/Android storage, Android documents, web camera, maps or reading-text,
+Windows global-shortcuts or screen-capture, Linux process, Mac/Windows
+desktop-window or window-capture, Android/web microphone, audio or midi
+there and on standalone iOS, or speech-synthesis also on macOS.
+`inspect ios` lists members and grants.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
   <name>  required. Module name, or ios, android, macos or web for inspect.
-  --receipt <string>  optional. For inspect: save a push candidate in this new file.
+  --receipt <string>  optional. New file for inspect's push candidate.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1432,7 +1432,7 @@ Target: <path>, optional. Contract file or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
-  --host-pack <string>  optional. Host pack for dataActor.
+  --host-pack <string>  optional. Host pack that has to hold the app.
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
   --release             Check dataActor release eligibility.
@@ -3459,6 +3459,13 @@ Its result, when it passes:
         "accessibility_size": {
           "type": "boolean"
         },
+        "disclosure": {
+          "enum": [
+            "automatic",
+            "authored",
+            "none"
+          ]
+        },
         "incompatible": {
           "additionalProperties": false,
           "properties": {
@@ -4348,10 +4355,10 @@ exact why: Explain a request, state, node, style or build target from its record
 
 Usage: exact why [host] <subject> [<property>]
 
-Read the causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, source ranges and step reuse. `macos/publication` explains the last dev host build. `./output` or an absolute path reads a standalone receipt. Reads leave publications and checkpoints unchanged.
+Read a causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, ranges and step reuse. `macos/publication` explains the last dev host build. `<host>/platform` lists undecided platform conditions. `./output` or an absolute path reads a receipt. Reads change no publication or checkpoint.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <subject>, required. A ticket, state path, test id, `node <n>`, `<host>/publication` or `./output`.
+Target: <subject>, required. A ticket, state path, test id, `node <n>`, `<host>/publication`, `<host>/platform` or `./output`.
 Arguments:
   <property>  optional. A style property to explain on this node.
 Global flags: --json, --strict, --help.
@@ -4382,7 +4389,7 @@ Its result, when it passes:
       "type": "string"
     },
     "why": {
-      "description": "`request`, `state`, `node`, `absent`, `style` or `build`, with its causal record.",
+      "description": "`request`, `state`, `node`, `absent`, `style`, `build` or `platform`, with its causal record.",
       "properties": {
         "absent": {
           "properties": {
@@ -5295,7 +5302,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.android-refused, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
+Refusals: build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

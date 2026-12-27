@@ -35,6 +35,8 @@ handlers! {
     "blur",
     "focusin",
     "focusout",
+    // UIKit's accessibility focus came to the element or to one inside it, or left them both.
+    "accessibilityfocuschange",
     "keydown",
     "key",
     "keycapture",
@@ -146,7 +148,7 @@ handlers! {
     // `FrameNewWindow` or a `FrameDownload`.
     "newwindow",
     "download",
-    // A frame's `captureScreenshot` answered (LLP 1020.002 D7), with a
+    // The `captureScreenshot` of a canvas or a frame answered (LLP 1020.002 D7), with a
     // `FrameCapture`.
     "capture",
     // An agent-controlled frame's dialog (LLP 1020.002 D9), with a
@@ -209,8 +211,8 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
         | "navigate"
         | "error"
         | "pictureinpictureerror" => Some("string"),
-        "timeupdate" | "durationchange" => Some("number"),
-        "hover" | "fullscreenchange" => Some("bool"),
+        "playing" | "timeupdate" | "durationchange" | "ratechange" => Some("number"),
+        "hover" | "fullscreenchange" | "accessibilityfocuschange" => Some("bool"),
         "select" => Some("MarkdownSelection"),
         _ => None,
     }
@@ -218,12 +220,16 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
 
 /// The permitted action parameter counts after an event appends its payload.
 /// `None` means that this event forbids the supplied explicit arguments.
-/// Analysis and lowering share this rule, including navigate's optional payload.
+/// Analysis and lowering share this rule, including the optional payloads of `navigate`,
+/// `playing` and `ratechange`.
 /// A list's edges and a pull to refresh carry no payload, so their action takes
 /// exactly the arguments bound at the site (LLP 1054.000.006).
 pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusive<usize>> {
     if attr == "navigate" {
         return (given == 0).then_some(0..=1);
+    }
+    if matches!(attr, "playing" | "ratechange") {
+        return Some(given..=given + 1);
     }
     let payload = match attr {
         "transformgeometry" => 4,
@@ -312,8 +318,14 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
             "why the platform's window did not open or ended",
         ),
         ("hover", _) => one("hovered", "bool", "whether the pointer is over, `hovered`"),
-        ("timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
+        ("accessibilityfocuschange", _) => one(
+            "within",
+            "bool",
+            "whether VoiceOver is on the element or inside it, `within`",
+        ),
+        ("playing" | "timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
         ("durationchange", _) => one("duration", "number", "the media's `duration`"),
+        ("ratechange", _) => one("playbackRate", "number", "the media's `playbackRate`"),
         ("select", Some("field")) => one("event", "InputEvent", "the field's `InputEvent`"),
         ("fullscreenchange", _) => one(
             "fullscreen",
@@ -448,6 +460,13 @@ pub fn handler_arity_message(
             format!("`action {name}({})`", declared.join(", "))
         }
     };
+    if matches!(event, "playing" | "ratechange") {
+        let bound = declare(&declared[..args.len()]);
+        return format!(
+            "{calls} when the action takes it; declare {bound} or {}",
+            declare(&declared)
+        );
+    }
     let mut declaration = declare(&declared);
     if let Some(record) = record {
         declared.push(format!("event: {record}"));
@@ -468,7 +487,13 @@ pub fn handler_arity_message(
             declare(&["location: string".into()])
         );
     }
-    format!("{calls}; declare {declaration}")
+    let hint = match event {
+        "close" if !params.is_empty() => {
+            ". To learn which button closed the dialog, use dialog `bind` and give the button a `value`"
+        }
+        _ => "",
+    };
+    format!("{calls}; declare {declaration}{hint}")
 }
 
 /// The refusal of a payload `ty` that the parameter it lands on, declared `declared`, cannot hold.
@@ -528,6 +553,18 @@ pub fn handler_signature(event: &str) -> Option<String> {
         [] => "`action act`".to_string(),
         _ => format!("`action act({})`", params.join(", ")),
     };
+    if matches!(event, "playing" | "ratechange") {
+        return Some(format!(
+            "`{event}=act` calls {}, or {} for the media's `{}`",
+            declare(&[]),
+            declare(&params),
+            if event == "playing" {
+                "currentTime"
+            } else {
+                "playbackRate"
+            }
+        ));
+    }
     let mut signature = format!("`{event}=act` calls {}", declare(&params));
     if let Some(record) = crate::event_record(event) {
         params.push(format!("event: {record}"));

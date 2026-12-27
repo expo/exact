@@ -3,12 +3,13 @@ use exact_scene::NativeEvent;
 
 #[test]
 fn press_records_require_four_modifier_bits_and_a_positive_click_count() {
-    let mouse = |s: &str| super::mouse(s, [4., 6.]);
+    let mouse = |s: &str| super::mouse(s, [4., 6.]).map(|(record, ..)| record);
     for value in [
         "",
         "1,2,0",
         "1,2,3,4,5",
-        "1,2,16,1,0,0",
+        "1,2,48,1,0,0",
+        "1,2,256,1,0,0",
         "1,2,0,0,0,0",
         "1,2,0,1,1e80,0",
     ] {
@@ -56,14 +57,14 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
     );
     let click = |pointer, button, buttons, flags, character| {
         super::super::pointer_record(
-            pointer,
+            (pointer, 1.),
             [3., 4.],
             [5., 6.],
             button,
             buttons,
             0.,
             flags,
-            [None, character],
+            character,
         )
     };
     let character = Value::record(vec![Value::Number(2.), Value::Number(3.)]);
@@ -98,14 +99,14 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
     ] {
         let at = ([3., 4.], [5., 6.]);
         let record = super::super::pointer_record(
-            "mouse",
+            ("mouse", 1.),
             at.0,
             at.1,
             0.,
             1.,
             0.,
             0,
-            [Some(Value::Bool(primary)), None],
+            [Value::Bool(primary)],
         );
         assert_eq!(
             parse_core_gesture_commit(kind, payload, [0.; 2], [true, false]),
@@ -341,5 +342,36 @@ fn a_pan_release_hands_its_event_only_to_an_action_that_takes_it() {
             host.engine.slot_by_name("result"),
             Some(&Value::Number(result))
         );
+    }
+}
+
+#[test]
+#[cfg(exact_pointer_events)]
+fn contact_ids_are_nonzero_u32s_and_preserve_the_optional_character_slot() {
+    let parse = |id: &str, character| {
+        parse_core_gesture_commit(
+            NativeEvent::PointerDown,
+            &format!("3,4,5,6,0.5,1,16,{id}"),
+            [0.; 2],
+            [true, character],
+        )
+    };
+    for id in ["0", "-1", "1.5", "4294967296", "NaN"] {
+        assert!(parse(id, true).is_none(), "{id}");
+    }
+    for (id, character) in [(1, false), (42, true), (u32::MAX, true)] {
+        let expected = super::super::pointer_record(
+            ("touch", f64::from(id)),
+            [3., 4.],
+            [5., 6.],
+            0.,
+            1.,
+            0.5,
+            16,
+            [Value::Bool(true)]
+                .into_iter()
+                .chain(character.then_some(Value::NONE)),
+        );
+        assert_eq!(parse(&id.to_string(), character), Some(vec![expected]));
     }
 }

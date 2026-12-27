@@ -82,6 +82,7 @@ fn owns_paragraph(mounts: &Mounts, node: &NodesRow, style: StyleId) -> bool {
         match NodeType::from_wire(parent.node_type) {
             Some(NodeType::Text | NodeType::Control | NodeType::TextInput) => false,
             _ if style == StyleId::TextBoxTrim => !parent.bindings.iter().any(selected),
+            _ if style == StyleId::OverflowWrap => true,
             _ => !exact_core_plan::button_box(plan, &parent),
         }
     })
@@ -137,6 +138,7 @@ pub fn uikit_node_style<'p, 'plan>(
             // Only an anchored panel can prefer a side. UIKit places menus itself.
             || (id == StyleId::PositionArea as u32 && anchored(site))
             || presented
+            || (id == StyleId::Resize as u32 && exact_core_plan::editor_sizing(plan, &node, binding))
             || presentation::scale_origin(plan, &node, binding)
             || exact_scene::uikit_style(id).is_some_and(|r| r.1)
             || row_default(mounts, &node, binding, glyph_conflict)

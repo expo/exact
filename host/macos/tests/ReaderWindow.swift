@@ -57,6 +57,7 @@ extension ExactMacAppDelegate {
     waitFor("link activation") { clicked }
     RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     precondition(web.url?.fragment == nil, "guest was allowed to navigate")
+    let inlineID = host.testIds.first(where: { $0.value == "inline" })!.key
     // Each size changes the layout of the same guest without replacing its document.
     for (width, height): (CGFloat, Float) in [
       (470, 486), (750, 312), (600, 150), (650, 160), (700, 145), (525, 190),
@@ -66,6 +67,10 @@ extension ExactMacAppDelegate {
       window.layoutIfNeeded()
       waitFor("height \(height) after resizing to \(width)") {
         host.snapshot?.node(id)?.height == height
+      }
+      let expected: Float = width <= 500 ? 240 : 90
+      waitFor("inline height \(expected) after resizing to \(width)") {
+        host.snapshot?.node(inlineID)?.height == expected
       }
       precondition(host.views[id] === reader && reader.subviews.first === web)
       window.layoutIfNeeded()
@@ -90,9 +95,7 @@ extension ExactMacAppDelegate {
       let button = host.testIds.first(where: { $0.value == name })!.key
       precondition(host.performAccessiblePress(button))
     }
-    let inlineID = host.testIds.first(where: { $0.value == "inline" })!.key
     let inline = host.views[inlineID] as! ExactWebViewReader
-    waitFor("first inline body") { host.snapshot?.node(inlineID)?.height == 90 }
     let loads = host.testIds.first(where: { $0.value == "loads" })!.key
     waitFor("first document delivered one load") { host.snapshot?.text(loads) == "1" }
     let first = inline.subviews.first as! WKWebView
@@ -116,7 +119,7 @@ extension ExactMacAppDelegate {
     var oldBody = ExactSceneTarget(
       revision: before.revision, node: inlineID,
       generation: host.snapshot!.node(inlineID)!.generation)
-    precondition(macReaderPolicy(host.session!, before.session, &oldBody) != 0)
+    precondition(readerPolicy(host.session!, before.session, &oldBody) != 0)
     func scrollInbox(_ offset: Double, to row: String) {
       guard macCoreOffMain else { return }
       let list = host.testIds.first { $0.value == "rows" }!.key
@@ -127,7 +130,7 @@ extension ExactMacAppDelegate {
     }
     scrollInbox(6_400, to: "row-199")
     precondition(inline.subviews.first === first)
-    precondition(macReaderPolicy(host.session!, before.session, &oldBody) != 0)
+    precondition(readerPolicy(host.session!, before.session, &oldBody) != 0)
     firstGate.report = { _, _ in false }
     first.evaluateJavaScript(
       "document.querySelector('a').click()", in: nil, in: .defaultClient
@@ -143,7 +146,7 @@ extension ExactMacAppDelegate {
     precondition(host.views[inlineID] === inline && first.superview == nil)
     if macCoreOffMain {
       precondition(
-        macReaderPolicy(host.session!, before.session, &oldBody) == 0,
+        readerPolicy(host.session!, before.session, &oldBody) == 0,
         "previous message is still current at the same node")
     }
     let next = inline.subviews.first as! WKWebView

@@ -1,6 +1,11 @@
 //! The writer owns the directory. Only the worker drives the collection engine.
 use super::*;
-use crate::{host::viewport, navigation::Navigation, paint::View, Painted};
+use crate::{
+    host::{viewport, WindowFacts},
+    navigation::Navigation,
+    paint::View,
+    Painted,
+};
 use backend::{Backend, Surface};
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
 #[cfg(feature = "context-menus")]
@@ -38,6 +43,8 @@ impl Options {
             drain_on_close: true,
             #[cfg(feature = "commands")]
             commands: _commands.then(|| commands::Policy::read(_plan)),
+            #[cfg(feature = "commands")]
+            slider: exact_core_plan::needs_slider(_plan),
             #[cfg(feature = "tray")]
             tray: tray::Spec::read(_id, _plan),
             ..Default::default()
@@ -47,23 +54,60 @@ impl Options {
 
 pub fn run_product(commands: bool) -> Result<(), String> {
     let provider = api::Provider::origin(commands && cfg!(feature = "commands"));
-    run_presenter(provider, commands)
+    run_presenter(
+        provider,
+        commands,
+        |bytes| decode(bytes, provider),
+        #[cfg(any(feature = "script", feature = "notifications"))]
+        |_| None,
+    )
 }
 
 #[cfg(feature = "script")]
-pub fn run_script_product() -> Result<(), String> {
-    run_presenter(api::Provider::OriginScript, true)
+pub fn run_script_product<S: crate::worker::Requests + Default>() -> Result<(), String> {
+    let provider = match S::HTTP {
+        true => api::Provider::OriginScriptHttp,
+        false => api::Provider::OriginScript,
+    };
+    let read = |bytes: &[u8]| match S::HTTP {
+        true => admitted(api::origin::decode_sending(bytes)?, provider),
+        false => decode(bytes, provider),
+    };
+    run_presenter(provider, true, read, script::connect::<S>)
 }
 
-fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> {
+fn run_presenter(
+    provider: api::Provider,
+    commands: bool,
+    read: impl Fn(&[u8]) -> Result<Opened, String> + Sync,
+    #[cfg(any(feature = "script", feature = "notifications"))] connect: impl FnOnce(
+        &mut api::App,
+    ) -> Option<
+        script::Connect,
+    >,
+) -> Result<(), String> {
     let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
         return Ok(());
     };
-    let (app, plan) = bundle.decode(|bytes| decode(bytes, provider))?;
-    entry.check(plan.plan())?;
+    #[cfg_attr(
+        not(any(feature = "script", feature = "notifications")),
+        allow(unused_mut)
+    )]
+    let (mut app, plan) = bundle.decode(read)?;
+    // `package_for` leaves a package with a client to this check.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--verify")
+    {
+        return Ok(());
+    }
+    entry.admit(plan.plan())?;
     if dev && !app.dev {
         return Err("wrong Linux host or launch mode".into());
     }
+    let Some(entry) = entry.first(plan.plan(), dev)? else {
+        return Ok(());
+    };
     let catalogue = vector::decode(&app)?;
     let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
     #[cfg(feature = "wayland-desktop")]
@@ -72,6 +116,8 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
     }
     options.entry = entry;
     options.hint_delays = app.hint_delays;
+    #[cfg(any(feature = "script", feature = "notifications"))]
+    let calls = connect(&mut app);
     window(app.name.clone(), options, move |font, channels| {
         run(
             data_dir(&app)?,
@@ -81,21 +127,24 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
             font,
             channels,
             dev,
-            #[cfg(feature = "notifications")]
-            None,
+            #[cfg(any(feature = "script", feature = "notifications"))]
+            calls,
         )
     })
 }
 
-pub(super) fn decode(
-    bytes: &[u8],
-    provider: api::Provider,
-) -> Result<(api::App, exact_plan::collection::CollectionPlan), String> {
-    let (app, plan) = match provider {
+type Opened = (api::App, exact_plan::collection::CollectionPlan);
+
+pub(super) fn decode(bytes: &[u8], provider: api::Provider) -> Result<Opened, String> {
+    let opened = match provider {
         #[cfg(feature = "script")]
         api::Provider::OriginScript => api::origin::decode_script(bytes)?,
         _ => api::origin::decode(bytes)?,
     };
+    admitted(opened, provider)
+}
+
+fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, String> {
     if app.provider(plan.plan()) != provider {
         return Err("wrong Linux collection presenter".into());
     }
@@ -179,20 +228,33 @@ pub(super) fn clock(engine: &mut Collecting, start: Instant) -> Result<bool, Str
     Ok(exact_origin_state::time::reads_wall_clock(plan) || api::origin::has_datetime(plan))
 }
 
+/// No controls are mounted yet. The desktop can report preferences before the first size.
+pub(super) fn first_size(
+    events: &Receiver<Action>,
+    seen: &mut appearance::Seen,
+) -> Result<Option<(u32, u32)>, String> {
+    loop {
+        match events.recv() {
+            Ok(Action::Size(w, h)) => return worker::dimensions(w, h).map(Some),
+            Ok(Action::End) | Err(_) => return Ok(None),
+            Ok(action) => seen.hear(&action),
+        }
+    }
+}
+
 pub(super) fn run(
     directory: std::path::PathBuf,
     app: api::App,
     envelope: exact_plan::collection::CollectionPlan,
     catalogue: vector::Catalogue,
     font: text::Font,
-    channels: worker::Channels,
+    mut channels: worker::Channels,
     dev: bool,
-    #[cfg(feature = "notifications")] services: Option<crate::providers::Services>,
+    #[cfg(any(feature = "script", feature = "notifications"))] calls: Option<script::Connect>,
 ) -> Result<(), String> {
-    let Ok(Action::Size(w, h)) = channels.events.recv() else {
+    let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
     };
-    let size = worker::dimensions(w, h)?;
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);
@@ -200,31 +262,14 @@ pub(super) fn run(
         return Ok(());
     };
     #[cfg(any(feature = "script", feature = "notifications"))]
-    let calls = match app.payload {
-        #[cfg(feature = "notifications")]
-        Some(api::Payload::Providers(_)) => Some(script::CollectionCalls::linked(
-            services.ok_or("Missing Linux collection providers")?,
-            channels.input.clone(),
-        )),
-        #[cfg(feature = "script")]
-        Some(api::Payload::DeviceScript(_, module)) => Some(script::CollectionCalls::open(
-            session.engine.0.engine().plan(),
-            module,
-            channels.input.clone(),
-        )?),
-        _ => None,
-    };
-    let size = startup.size;
+    let calls = calls
+        .map(|open| open(session.engine.0.engine().plan(), channels.input.clone()))
+        .transpose()?;
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
-    let engine = &mut session.engine.0;
-    let launch = wall.posix_launch(engine.engine().plan().locale.is_some(), |key| {
-        std::env::var(key).ok()
-    });
-    launching_with(launch, || engine.open(channels.entry.url()))
-        .map_err(|e| format!("could not open the collection: {e:?}"))?;
-    let timed = clock(engine, zero)?;
-    engine.resize(viewport(size));
+    let timed = startup.open(&mut session.engine.0, &wall)?;
+    let size = startup.size;
+    channels.seen = startup.seen;
     let mut host = Device {
         wall: timed.then_some(wall),
         #[cfg(any(feature = "script", feature = "notifications"))]
@@ -330,6 +375,12 @@ impl Backend for Device {
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }
+    fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        if facts.tell(&mut self.session.engine.0) {
+            self.settle()?;
+        }
+        Ok(())
+    }
 
     fn stale(&self) -> bool {
         self.view.dirty
@@ -357,7 +408,17 @@ impl Backend for Device {
         #[cfg(any(feature = "script", feature = "notifications"))]
         if let Some(calls) = &mut self.calls {
             use exact_engine_api::Calls;
-            calls.dispatch(self.session.engine.0.take_calls());
+            let engine = &mut self.session.engine.0;
+            #[cfg_attr(not(feature = "script"), allow(unused_mut))]
+            let mut sent = engine.take_calls();
+            #[cfg(feature = "script")]
+            {
+                let cancelled = engine.take_cancelled();
+                // An action can cancel the call that it has just sent.
+                sent.retain(|call| !cancelled.contains(&Collecting::info(&call.capability).ticket));
+                calls.retire(|capability| cancelled.contains(&Collecting::info(capability).ticket));
+            }
+            calls.dispatch(sent, |capability| Some(Collecting::info(capability).kind));
         }
         self.view.update(&mut self.session.engine.0)
     }
@@ -367,7 +428,7 @@ impl Backend for Device {
     }
 
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         let accepted = self
             .view
             .pick_files(&mut self.session.engine.0, target, wire)?;
@@ -485,11 +546,14 @@ impl Display {
                 typed: &self.typed,
                 #[cfg(feature = "slider")]
                 slider: None,
+                #[cfg(feature = "slider")]
+                suggestions: None,
                 pictures: &self.pictures,
                 #[cfg(feature = "artwork")]
                 artwork: None,
                 #[cfg(feature = "dialogs")]
                 actions: None,
+                plan: engine.engine().plan(),
                 #[cfg(feature = "places")]
                 places: false,
                 focus: None,
@@ -764,13 +828,13 @@ impl Display {
         &mut self,
         engine: &mut Collecting,
         target: Target,
-        wire: &str,
+        wire: Option<&str>,
     ) -> Result<bool, String> {
         if !engine.engine().posted_is_empty() {
             return Ok(false);
         }
         let before = engine.next_turn_index();
-        self.shown_field(engine, target, FieldAction::Files(wire.to_owned()))?;
+        self.shown_field(engine, target, FieldAction::Files(wire.map(str::to_owned)))?;
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();
@@ -812,7 +876,7 @@ impl Display {
                 return Ok(());
             }
             #[cfg(feature = "tray")]
-            Action::Status(node, generation) => {
+            Action::Status(_, node, generation) => {
                 let mut rows = self.placed.iter().flat_map(|placed| placed.icons());
                 if !rows.any(|row| row.takes(node, generation)) {
                     return Ok(());
@@ -962,7 +1026,9 @@ impl Display {
             Action::Pick(t, _, text) => {
                 return self.shown(engine, t.generation, Event::Text { node: t.node, text });
             }
-            Action::Editor(t, n, true) if self.identity.is_some() && n > self.focus_serial => {
+            Action::Editor(t, n, true, other)
+                if self.identity.is_some() && n > self.focus_serial =>
+            {
                 self.focus_serial = n;
                 let initial = engine.engine().terminal_needs_commit(t.node).then(|| {
                     crate::paint::field_value(&self.scene, &self.companion, &self.typed, t.node)
@@ -973,15 +1039,15 @@ impl Display {
                     initial,
                     changed: None,
                 });
-                return self.field(engine, t, FieldAction::Focus);
+                return self.field(engine, t, FieldAction::Focus(other));
             }
             Action::Change(t, value) => return self.field(engine, t, FieldAction::Change(value)),
-            Action::Editor(t, n, false)
+            Action::Editor(t, n, false, other)
                 if n == self.focus_serial
                     && self.editor.as_ref().is_some_and(|e| e.target == t) =>
             {
                 self.editor = None;
-                return self.field(engine, t, FieldAction::Blur);
+                return self.field(engine, t, FieldAction::Blur(other));
             }
             Action::Submit(t, n)
                 if n == self.focus_serial

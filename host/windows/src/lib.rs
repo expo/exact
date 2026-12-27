@@ -47,6 +47,10 @@ pub use artwork::Artwork;
 #[cfg(feature = "fields")]
 pub mod field;
 #[cfg(feature = "forms")]
+mod fonts;
+#[cfg(feature = "forms")]
+pub use fonts::Fonts;
+#[cfg(feature = "forms")]
 pub mod forms;
 #[cfg(feature = "web")]
 pub mod frames;
@@ -137,6 +141,33 @@ mod web_pictures;
 #[path = "win32/wheel.rs"]
 mod wheel;
 use display::paint::Effects;
+
+/// The declared streams that a window reads.
+#[cfg(feature = "event-streams")]
+pub type Streams = display::event_streams::Declared;
+
+/// `rows` as `CoreEngine::declare_event_streams` reads them.
+#[cfg(feature = "event-streams")]
+pub fn streams(rows: &str) -> Streams {
+    Streams {
+        rows: rows.into(),
+        interrupt,
+    }
+}
+
+/// End the call in which a thread waits for a server. Socket shutdown can leave a synchronous
+/// receive waiting for the peer.
+#[cfg(any(feature = "event-streams", feature = "local-stream"))]
+fn interrupt(_thread: &std::thread::JoinHandle<()>) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: the handle is open for as long as the borrow.
+        unsafe {
+            windows_sys::Win32::System::IO::CancelSynchronousIo(_thread.as_raw_handle());
+        }
+    }
+}
 
 type Sample<C> = dyn FnMut(&Host<C>, Duration, &mut HashMap<u32, Effect>) -> Result<Option<Duration>, String>
     + Send
@@ -577,7 +608,9 @@ impl Program {
         }
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
-            ("focus" | "setLocale", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
+            ("focus" | "setLocale", 1)
+            | ("preventDefault" | "stopPropagation", 0)
+            | ("scrollIntoView", 4) => false,
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
             #[cfg(feature = "resident")]
@@ -679,6 +712,9 @@ pub enum Input {
     Cancel,
     Wheel(i32, i32, f32),
     Stroke(&'static str, Held, bool),
+    /// A key that types a character, outside a field.
+    #[cfg(feature = "tray")]
+    Typed(char, Held, bool),
     #[cfg(feature = "fields")]
     FieldFocus(bool),
     #[cfg(feature = "fields")]
@@ -892,6 +928,8 @@ impl<C: Sources> Display<C> {
             .then(labels::Labels::new)
             .transpose()
             .map_err(|e| e.to_string())?;
+        #[cfg(all(windows, feature = "forms"))]
+        let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
         #[cfg(all(windows, feature = "directwrite"))]
         let platform = match &labels {
             Some(labels) => labels.platform(),
@@ -937,19 +975,7 @@ impl<C: Sources> Display<C> {
                 }
                 #[cfg(feature = "local-stream")]
                 if let Some(stream) = &program.stream {
-                    host.stream_with(stream.clone(), |_thread| {
-                        // Socket shutdown can leave a synchronous receive waiting for the peer.
-                        #[cfg(windows)]
-                        {
-                            use std::os::windows::io::AsRawHandle;
-                            // SAFETY: the dedicated reader owns this thread until its handle drops.
-                            unsafe {
-                                windows_sys::Win32::System::IO::CancelSynchronousIo(
-                                    _thread.as_raw_handle(),
-                                );
-                            }
-                        }
-                    })?;
+                    host.stream_with(stream.clone(), interrupt)?;
                 }
             }
             host.wake_with(Box::new(move || {

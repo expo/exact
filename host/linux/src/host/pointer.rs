@@ -4,6 +4,7 @@
 
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
+use crate::paint::Target;
 use exact_engine_api::{Engine, Event, MouseRelease, Verdict};
 use exact_scene::flag;
 use std::time::{Duration, Instant};
@@ -13,6 +14,8 @@ pub(crate) struct Clicks {
     target: Option<(u32, u32)>,
     down: Option<(Instant, f32, f32)>,
     pub(crate) count: u32,
+    /// Whether the press came from a finger.
+    pub(crate) touch: bool,
 }
 
 impl Clicks {
@@ -30,6 +33,11 @@ impl Clicks {
         };
         self.target = target;
         self.down = Some((at, x, y));
+    }
+
+    /// The kind of the pointer in the bits of `MouseRelease::modifiers`.
+    pub(crate) fn pointer(&self) -> u8 {
+        u8::from(self.touch) << 4
     }
 }
 
@@ -234,6 +242,7 @@ impl<
                 .pressed
                 .and_then(|id| Some((id, self.snapshot.item(id)?.node.generation)));
             clicks.begin(target, x, y, at);
+            clicks.touch = false;
         }
         self.aim(self.pressed);
         #[cfg(feature = "dialogs")]
@@ -263,7 +272,10 @@ impl<
         }
         #[cfg(feature = "slider")]
         if self.slider.is_some() {
+            #[cfg(not(feature = "pointer-events"))]
             return self.release_slider(x);
+            #[cfg(feature = "pointer-events")]
+            return self.pointer_lift(x, y, held);
         }
         #[cfg(feature = "pointer-events")]
         self.release_hold(x, y, held)?;
@@ -341,7 +353,10 @@ impl<
     pub fn touch_down(&mut self, id: i32, x: f32, y: f32) {
         let target = self.hit(x, y);
         if let Some(clicks) = self.clicks.as_deref_mut() {
-            *clicks = Clicks::default();
+            *clicks = Clicks {
+                touch: true,
+                ..Clicks::default()
+            };
         }
         self.contact.get_or_insert(Contact {
             id,
@@ -419,16 +434,29 @@ impl<
         }
         let (x, y) = (x.floor() as i32, y.floor() as i32);
         let frame = self.presented()?;
-        let mut controls = frame.controls.iter();
-        let hit = controls.rposition(|c| c.covers(x, y));
-        let hit = hit.map(|at| (at, frame.controls[at].node));
+        let mut controls = frame.controls.iter().enumerate();
+        let hit = controls
+            .rfind(|(at, c)| c.covers(x, y) && frame.shows(Target::Control(*at), x, y))
+            .map(|(at, c)| (at, c.node));
         #[cfg(feature = "toggles")]
-        let hit = hit.or_else(|| {
-            let label = frame.labels.iter().rfind(|c| c.covers(x, y))?;
-            let mut controls = frame.controls.iter();
-            let at =
-                controls.position(|c| !c.pointer_ignored && self.inside(c.node, label.node))?;
-            Some((at, label.node))
+        let hit = hit.filter(|&(_, node)| !self.container(node)).or_else(|| {
+            // A box or a text that only takes the focus leaves a press to the label that is
+            // in it or around it.
+            let near = |label: u32| {
+                hit.is_none_or(|(_, node)| {
+                    label == node || self.inside(label, node) || self.inside(node, label)
+                })
+            };
+            let mut labels = frame.labels.iter();
+            let label = labels.rfind(|c| c.covers(x, y) && near(c.node));
+            let labelled = label.and_then(|label| {
+                let mut controls = frame.controls.iter();
+                let at = controls.position(|c| {
+                    !c.pointer_ignored && !self.container(c.node) && self.inside(c.node, label.node)
+                })?;
+                Some((at, label.node))
+            });
+            labelled.or(hit)
         });
         #[cfg(feature = "pointer-events")]
         let hit = hit.filter(|&(at, node)| {
@@ -445,8 +473,15 @@ impl<
         x: i32,
         y: i32,
     ) -> impl DoubleEndedIterator<Item = &crate::paint::Scroller> + Clone + '_ {
-        let ports = self.presented.iter().flat_map(|p| &p.scrollers);
-        ports.filter(move |s| s.port.contains(x, y) && !self.inert(s.node))
+        let shown = self.presented.iter();
+        let ports = shown.flat_map(move |p| {
+            let ports = p.scrollers.iter().enumerate();
+            let at = move |(at, s): &(usize, &crate::paint::Scroller)| {
+                s.port.contains(x, y) && p.shows(Target::Scroller(*at), x, y)
+            };
+            ports.filter(at).map(|(_, s)| s)
+        });
+        ports.filter(|s| !self.inert(s.node))
     }
 
     /// The scroll target and whether it is the only port at the point. At an edge only
@@ -472,7 +507,7 @@ impl<
         let before = self.painted_focus();
         self.focus = match target {
             Some(node) if flags(node) & flag::DISABLED != 0 => return,
-            Some(node) if flags(node) & takes != 0 => Some(node),
+            Some(node) if flags(node) & takes != 0 || self.text_action(node) => Some(node),
             _ => None,
         };
         self.ring = false;
@@ -492,11 +527,20 @@ impl<
             };
             let border = self
                 .presented()
-                .into_iter()
-                .flat_map(|f| &f.controls)
-                .find(|c| c.node == node)
+                .and_then(|frame| {
+                    let mut parts = frame.controls.iter().filter(|c| c.node == node);
+                    let first = parts.next()?;
+                    let covers =
+                        |c: &crate::paint::Control| c.covers(x.floor() as i32, y.floor() as i32);
+                    if cfg!(feature = "text-links") && !covers(first) {
+                        // A tap can drift just outside the link without becoming a pan.
+                        return parts.find(|c| covers(c)).or(Some(first));
+                    }
+                    Some(first)
+                })
                 .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
-            let release = held.release([x, y], border, clicks.count.max(1));
+            let mut release = held.release([x, y], border, clicks.count.max(1));
+            release.modifiers |= clicks.pointer();
             return self.press_with(node, release.press(node));
         }
         self.settle()

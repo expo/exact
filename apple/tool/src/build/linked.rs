@@ -124,6 +124,19 @@ fn file_digest(path: &Path) -> Result<String> {
 /// Signing writes this directory for each build.
 const SIGNATURE: &str = "_CodeSignature/";
 
+fn drawing_inputs(worlds: bool, providers: bool, archive: Option<&Path>) -> Result<Digests> {
+    if !worlds {
+        return Ok(Digests::new());
+    }
+    let Some(archive) = archive.filter(|_| providers) else {
+        return Err("an app with a canvas is linked for each build".into());
+    };
+    Ok(Digests::from([(
+        "the Rust drawing".into(),
+        file_digest(archive)?,
+    )]))
+}
+
 fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
     // A new field stops this pattern: hash it, or refuse an app that has it.
     let SwiftLinkInputs {
@@ -161,8 +174,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         probe,
         selected_inputs,
         app_worlds,
-        // Only an app with `worlds` has surfaces, and it is refused below.
-        given: _,
+        world_archive,
         two_contacts,
         delivery_json,
         auth,
@@ -175,7 +187,8 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         piece,
     } = ctx;
     let further = Further {
-        canvas: canvas_product.is_some() || !app_worlds.is_empty(),
+        canvas: canvas_product.is_some(),
+        queries: own.config.queries.is_some(),
         served: origin.is_some() || auth.is_some() || !own.is_core(),
         share: share_code.is_some(),
         delivery: delivery_json.is_some(),
@@ -184,7 +197,11 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
     if let Some(part) = further.part(own, &manifest.json, &[app_dir, &root()]) {
         return Err(format!("an app with {part} is linked for each build").into());
     }
-    let mut inputs = Digests::new();
+    let mut inputs = drawing_inputs(
+        !app_worlds.is_empty(),
+        own.packages.selected(),
+        world_archive.as_deref(),
+    )?;
     let settings = (
         (
             app, app_dir, out, bundle, executable, names, identifier, versions,
@@ -225,7 +242,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
     inputs.insert("what the app uses".into(), digest(&features));
     app_files(app_dir, &mut inputs)?;
     named_files(app_dir, &manifest.json, &mut inputs)?;
-    widget_plans(app_dir, manifest, &mut inputs)?;
+    widget_inputs(app_dir, manifest, &mut inputs)?;
     inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
     Ok(inputs)
 }
@@ -234,6 +251,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
 #[derive(Default)]
 struct Further {
     canvas: bool,
+    queries: bool,
     served: bool,
     share: bool,
     delivery: bool,
@@ -251,6 +269,7 @@ impl Further {
         let native = "a Swift package, a Rust module, a Metal shader or Swift outside a module";
         let parts = [
             ("a canvas", self.canvas),
+            ("a Rust query crate", self.queries),
             ("a watch app", own.watch.is_some()),
             ("a share target", self.share || declared("share_target")),
             ("a control", declared("controls")),
@@ -304,8 +323,9 @@ fn files(bundle: &Path) -> Result<Digests> {
     Ok(files)
 }
 
-/// Every file of the app that the link could read. An earlier step compiles the Contract and
-/// TypeScript files, and the receipt of the packages covers each resource of a module.
+/// Every file of the app that the link could read, which `app.json` names or one of these
+/// folders holds. An earlier step compiles the Contract and TypeScript files, and the receipt of
+/// the packages covers each resource of a module.
 fn app_files(app: &Path, inputs: &mut Digests) -> Result<()> {
     let read = |name: &str, dir: bool| {
         let compiled =
@@ -317,11 +337,22 @@ fn app_files(app: &Path, inputs: &mut Digests) -> Result<()> {
                 !compiled.contains(&true)
             }
     };
-    tree(app, Path::new(""), &read, inputs)
+    for folder in ["assets", "modules"] {
+        let path = app.join(folder);
+        reject_if!(path.is_symlink() => "{folder} is a symbolic link");
+        if path.is_dir() {
+            tree(app, Path::new(folder), &read, inputs)?;
+        }
+    }
+    Ok(())
 }
 
-/// The plan of each declared widget. The link step puts it into the extension.
-fn widget_plans(app: &Path, manifest: &contract::Manifest, inputs: &mut Digests) -> Result<()> {
+/// The link packages either the supplied extension or the plans of the declared widgets.
+fn widget_inputs(app: &Path, manifest: &contract::Manifest, inputs: &mut Digests) -> Result<()> {
+    if let Some(name) = widgets::own::folder(manifest) {
+        join_confined(app, name).map_err(|e| e.to_string())?;
+        return tree(app, Path::new(name), &|_, _| true, inputs);
+    }
     for (kind, entry) in widgets::declared::entries(app, manifest)? {
         inputs.insert(format!("the widget {kind}"), digest(&entry.plan.encode()));
     }

@@ -62,9 +62,15 @@ impl<
         item.is_some_and(|i| i.node.flags & flag::LAYOUTRTL != 0)
     }
 
+    /// A text or box that takes input through its own press handler or link.
+    pub fn text_action(&self, node: u32) -> bool {
+        self.kind(node)
+            .is_some_and(|kind| crate::paint::text_action(kind, self.companion.node(node)))
+    }
+
     /// A button, or a box an author made pressable.
     pub(super) fn button(&self, node: u32) -> bool {
-        matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
+        self.text_action(node) || matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
     }
 
     pub(super) fn pressable(&self, node: u32) -> bool {
@@ -72,14 +78,22 @@ impl<
         let flagged = item.is_some_and(|item| item.node.flags & flag::PRESSABLE != 0);
         #[cfg(feature = "toggles")]
         let flagged = flagged || self.kind(node) == Some(Kind::Select);
-        flagged || self.companion.nodes.get(&node).is_some_and(|m| m.has_press)
+        flagged
+            || self
+                .companion
+                .node(node)
+                .is_some_and(|m| m.has_press || (m.href.is_some() && self.text_action(node)))
     }
 
-    /// A node that is focusable for its handlers alone: not a control, a field or a
-    /// pressable. One that holds a stop is no stop itself.
+    /// An element that only takes focus, such as a box or progress bar with `tabindex`.
+    /// One that holds a stop is no stop for the arrows.
     pub(super) fn container(&self, node: u32) -> bool {
-        let plain = |kind: Kind| !kind.drawn_by_role() && kind != Kind::Pressable;
+        let plain = |kind: Kind| kind.flags() & flag::FOCUSABLE == 0;
         self.kind(node).is_some_and(plain) && !self.pressable(node)
+    }
+
+    pub(super) fn tab_index(&self, node: u32) -> Option<i64> {
+        self.companion.node(node)?.tab_index
     }
 
     pub(super) fn inside(&self, node: u32, ancestor: u32) -> bool {
@@ -130,18 +144,27 @@ impl<
 
     /// The presented controls the focus stops at, in paint order, each with its box. On
     /// a keypad a control with a key of its own is reached by that key and is no stop for
-    /// the arrows; `keyed` says whether such a control is a stop, as it is for Tab.
+    /// the arrows; `keyed` says whether such a control is a stop, as it is for Tab. Tab
+    /// also stops at a container with a `tabindex` before it goes to the stops inside.
     pub(super) fn stops(&self, keyed: bool) -> Vec<(u32, Rect)> {
         let Some(shown) = self.presented.as_ref() else {
             return Vec::new();
         };
         let reachable = |node: u32| {
-            let flags = self.snapshot.item(node).map_or(0, |item| item.node.flags);
-            let takes =
-                flags & flag::DISABLED == 0 && flags & (flag::FOCUSABLE | flag::EDITABLE) != 0;
+            let Some(item) = self.snapshot.item(node) else {
+                return false;
+            };
+            // Only the document inside the border is a stop. with_pages adds it below.
+            #[cfg(feature = "pages")]
+            if Kind::of(item.node.kind) == Some(Kind::WebView) {
+                return false;
+            }
+            let flags = item.node.flags;
+            let takes = flags & flag::DISABLED == 0
+                && (flags & (flag::FOCUSABLE | flag::EDITABLE) != 0 || self.text_action(node));
             takes
                 && self.companion.nodes.get(&node).is_none_or(|meta| {
-                    !meta.negative_tab_index
+                    !meta.negative_tab_index()
                         && (keyed || !self.keyed(meta.aria_keyshortcuts.as_deref()))
                 })
         };
@@ -154,7 +177,8 @@ impl<
         #[cfg(feature = "pages")]
         let all = self.with_pages(all);
         let holds = |node: u32| all.iter().any(|&(other, _)| self.inside(other, node));
-        let stop = |&(node, _): &(u32, Rect)| !(self.container(node) && holds(node));
+        let own = |node: u32| keyed && self.tab_index(node).is_some();
+        let stop = |&(node, _): &(u32, Rect)| own(node) || !(self.container(node) && holds(node));
         all.iter().copied().filter(stop).collect()
     }
 

@@ -538,6 +538,16 @@ extension ExactWindow {
         include_str!("../../../apple/motion/GestureEvents.swift"),
         include_str!("../swift/GestureInput.swift")
     ]);
+    if gestures {
+        swift_sources!(swift; selected.swipe_cues => [
+            "let changesSwipeCues = true\n",
+            include_str!("../swift/SwipeCues.swift")
+        ] else r#"let changesSwipeCues = false
+@MainActor extension MacGestureInput {
+  func playHaptic(_: UInt32, in _: SessionView, swipe _: Bool) {}
+}
+"#);
+    }
     swift_sources!(swift; selected.reorder => [
         include_str!("../../../apple/motion/AppleReorder.swift"),
         &include_str!("../swift/Reorder.swift").replace("/* $final */", optional(!selected.swipes, "final")),
@@ -582,6 +592,13 @@ extension SessionView {
 "#);
     swift_sources!(swift; selected.hover || selected.pointer => [include_str!("../swift/LeafPad.swift")]
         else "@inline(__always) func syncMacLeafPad(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32, _ node: ExactSceneNode) {}\n");
+    swift_sources!(swift; selected.archive_plan.layout_pan => [r#"
+@MainActor func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  let box = view as? SceneBoxView ?? (view as? SceneIdentifiedView)?.pad as? SceneBoxView
+  let row: ExactSceneTransform? = snapshot.row(id, .transform)
+  return ((box?.pointerTarget.touch ?? 0) ^ (row?.touch_action ?? 0)) & 4 != 0
+}
+"#] else "@inline(__always) func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
     swift_sources!(swift; selected.pointer => [
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!gestures, "final"))
     ]
@@ -599,6 +616,20 @@ struct MacPointerInput {
 }
 @inline(__always) func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
+"#);
+    use exact_scene::state::{REGIONDRAG, REGIONNODRAG};
+    swift_sources!(swift; selected.app_region => [
+        &format!("private let macRegionDrag: UInt32 = {REGIONDRAG}, macRegionNoDrag: UInt32 = {REGIONNODRAG}\n"),
+        include_str!("../swift/WindowRegion.swift")
+    ]
+        else r#"enum MacWindowRegion {
+  case around
+  var hits: Bool { false }
+}
+@inline(__always) func macWindowRegion(_ snapshot: Snapshot, _ id: UInt32) -> MacWindowRegion { .around }
+@inline(__always) func applyMacWindowRegion(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
+@inline(__always) func macKeepsTextPress(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+@inline(__always) func macMovesWindow(_ hit: NSView?, unless taker: NSView? = nil) -> Bool? { nil }
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
     let keys = replay_keys || selected.editor_keys || selected.shortcuts;

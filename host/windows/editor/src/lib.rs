@@ -7,6 +7,7 @@ use std::{borrow::Cow, ops::Range};
 pub mod draft;
 #[cfg(feature = "markdown")]
 mod markdown;
+pub mod share;
 #[cfg(windows)]
 pub mod tsf;
 #[cfg(feature = "markdown")]

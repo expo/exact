@@ -1071,3 +1071,76 @@ component App
     let mono = hint(&mut host, 1, ColorDepth::Monochrome, true);
     assert_eq!(mono, (None, true));
 }
+
+/// No target names a terminal, so its compile accepts the dial and the frame follows it.
+#[test]
+fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
+    use exact_terminal::{image::Protocol, ColorDepth, Rgb};
+    let app = tempfile::tempdir().unwrap();
+    let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.55 0.2 hue)\n";
+    std::fs::write(app.path().join("app.forma"), design).unwrap();
+    let entry = app.path().join("app.contract");
+    let source = r#"component App:
+  action pick:
+    setDial("hue", 25)
+  view:
+    column width="100%":
+      text "Hue" color="ink"
+      button "Pick" press=pick
+"#;
+    std::fs::write(&entry, source).unwrap();
+    let plan = contract::compile_path_terminal(&entry).unwrap();
+    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 4).unwrap();
+    let ink = |host: &mut Host, colors| {
+        host.set_capabilities(colors, Protocol::Blocks, (8, 16), false);
+        host.frame().grid.cell(0, 0).style.fg
+    };
+    let read = |host: &mut Host| {
+        [
+            ColorDepth::TrueColor,
+            ColorDepth::Ansi16,
+            ColorDepth::Monochrome,
+        ]
+        .map(|c| ink(host, c))
+    };
+    assert_eq!(
+        read(&mut host),
+        [Some(Rgb(126, 78, 215)), Some(Rgb(128, 128, 128)), None]
+    );
+    host.handle_key(Key::Named("Tab")).unwrap();
+    host.handle_key(Key::Named("Enter")).unwrap();
+    assert_eq!(
+        read(&mut host),
+        [Some(Rgb(204, 39, 46)), Some(Rgb(255, 0, 0)), None]
+    );
+}
+
+/// The words of a Markdown text are read once: what they spell starts no Markdown, and their
+/// looks and addresses reach the cells (LLP 1211 D4).
+#[test]
+fn a_markdown_text_draws_its_styles_and_reads_its_source_once() {
+    let src = r##"component App
+  state plain = false
+  action toggle
+    plain = !plain
+  view
+    column
+      button press=toggle aria-keyshortcuts="t"
+        text "t"
+      text "\\# h &amp;lt;" markup="markdown"
+      text (plain ? "word" : "**word**") markup="markdown"
+      text "Q&amp;A [Go](https://example.org/Ab)" markup="markdown" text-transform="uppercase"
+"##;
+    let mut host = Host::boot(compile_terminal(src), "/", (), (), Mode::Fullscreen, 40, 6).unwrap();
+    let mut vt = Vt::new(&host);
+    let bytes = vt.render(&mut host);
+    let text = vt.text(false);
+    let lines: Vec<_> = text.lines().map(str::trim_end).collect();
+    assert_eq!(lines[1..4], ["# h &lt;", "word", "Q&A GO"]);
+    assert!(bytes.contains("https://example.org/Ab"), "{bytes:?}");
+    let bold = |host: &mut Host, row: usize| host.frame().grid.cell(0, row).style.bold;
+    assert!(!bold(&mut host, 1) && bold(&mut host, 2));
+    // The words stay, so only their looks change.
+    host.handle_key(Key::Char('t')).unwrap();
+    assert!(!bold(&mut host, 2));
+}

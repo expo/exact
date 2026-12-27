@@ -203,7 +203,7 @@ pub(super) fn product_styles(
             column_links::<BOUND_ROWS, true>(exact_kernel_style::style::metrics::column())
         }
         (_, true, AdmissionHost::AppKit) => APPKIT_LITERAL_COLOURS,
-        (_, true, AdmissionHost::UIKit) => DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Web),
+        (_, true, AdmissionHost::UIKit) => DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios),
         _ => DYNAMIC_LITERAL_COLOURS,
     }
 }
@@ -317,6 +317,7 @@ pub fn enable_plan_updates(links: &mut String) {
         GRID_ROWS,
         ITEM_ORDER,
         TEXT_FIT,
+        FACE_OPTIONS,
         TEXT_LANGUAGE,
         REREADS,
         SHARED_ANSWERS,
@@ -351,16 +352,13 @@ pub(super) fn read_values(
     styles: &mut String,
     theme: &mut String,
 ) {
-    let links = match (host, images) {
-        (AdmissionHost::UIKit, false) => "dynamic(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::UIKit, true) => "dynamic_images(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::AppKit, false) => "appkit_development(false)",
-        (AdmissionHost::AppKit, true) => "appkit_development(true)",
-        _ => return,
-    };
+    let mac = host == AdmissionHost::AppKit;
+    if !mac && host != AdmissionHost::UIKit {
+        return;
+    }
     for (link, field) in [(styles, "styles"), (theme, "theme")] {
         if link != "None" {
-            *link = format!("exact_core_link::{links}.{field}");
+            *link = format!("exact_core_link::apple_development({mac}, {images}).{field}");
         }
     }
 }
@@ -407,6 +405,8 @@ fn static_bodies(
 ) -> Result<(), String> {
     // Thousands of overlapping patterns exhaust rustc's pattern checker.
     let indexed = bodies.len() > 256;
+    let mut natives = exact_core_eval::native::link::Functions::default();
+    let start = out.len();
     out.push_str("    fn linked(wire: &[u8]) -> Option<&'static [exact_core_eval::Step]> {\n");
     out.push_str(if indexed {
         "        static BODIES: &[(&[u8], &[exact_core_eval::Step])] = &[\n"
@@ -427,7 +427,7 @@ fn static_bodies(
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
-        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, out)?;
+        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, &mut natives, out)?;
         out.push_str("),\n");
     }
     out.push_str(if indexed {
@@ -438,6 +438,9 @@ fn static_bodies(
     } else {
         "        _ => None,\n        }\n    }\n"
     });
+    let bodies = out.split_off(start);
+    natives.write(out);
+    out.push_str(&bodies);
     Ok(())
 }
 
@@ -513,9 +516,13 @@ pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
         .any(|row| exact_core_plan::clipboard_module(plan, row))
     {
         "Some(exact_core_plan::admit_clipboard::<true>)"
-    } else if plan.strings.iter().any(|name| name == "copyText")
-        && plan.module_named("copyText").is_none()
-        && exact_core_plan::any_command(plan, |name, argc| name == "copyText" && argc == 1)
+    } else if ["copyText", exact_core_plan::COPY_IMAGE]
+        .iter()
+        .any(|&command| {
+            plan.strings.iter().any(|name| name == command)
+                && plan.module_named(command).is_none()
+                && exact_core_plan::any_command(plan, |name, argc| name == command && argc == 1)
+        })
     {
         "Some(exact_core_plan::admit_clipboard::<false>)"
     } else {
@@ -543,7 +550,14 @@ pub fn clipboard_writer(
         .flatten()
         .any(|v| v.as_str() == Some("clipboard.write"));
     if !granted {
-        return Err("copyText(text) requires the clipboard.write grant in app.json".into());
+        let command = if exact_core_plan::copy_image_required(plan) {
+            "copyImage"
+        } else {
+            "copyText(text)"
+        };
+        return Err(format!(
+            "{command} requires the clipboard.write grant in app.json"
+        ));
     }
     Ok(true)
 }
@@ -705,6 +719,7 @@ pub(super) fn supports_open_paint(
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
         || host == AdmissionHost::AppKit && id == StyleId::PlaceholderColor
+        || host == AdmissionHost::UIKit && field == Some(F::CaretColor)
         || matches!(host, AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
             && matches!(
                 field,
@@ -823,6 +838,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
     let mut readers = BTreeMap::<_, Vec<_>>::new();
     let mut pending = Vec::new();
     let mut unread = BTreeMap::new();
+    let mut returned = BTreeMap::new();
     for (index, b) in p.bindings.iter().enumerate() {
         let Some(id) = b.style_id().filter(|&id| is_length(id)) else {
             continue;
@@ -836,7 +852,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
             if parse(p, &b, &value).is_some_and(|decl| !lowers(&decl)) {
                 unread.insert(key, value.as_str().and_then(math_function));
             } else if let (StyleId::LineHeight, Some(word)) = (id, value.as_str()) {
-                words.push((key, word.to_owned(), ""));
+                words.push((key, word.to_owned(), String::new()));
             }
         } else if let Some(forms) = product_forms(p, &b, links) {
             for (value, decl) in forms {
@@ -851,19 +867,25 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 .flatten();
             for (v, _) in known.map(|(values, _)| values).unwrap_or_default() {
                 let decl =
-                    super::style::metric(p, &b, &v, StyleColumn::Web).or_else(|| parse(p, &b, &v));
+                    super::style::metric(p, &b, &v, links.style_column.unwrap_or(StyleColumn::Web))
+                        .or_else(|| parse(p, &b, &v));
                 if let (Some(text), true) = (v.as_str(), decl.as_ref().is_some_and(lowers)) {
-                    words.push((key, text.into(), ""));
+                    words.push((key, text.into(), String::new()));
                 }
             }
             let lengths = open_lengths(p, &b, index, parse);
             for (v, _) in lengths.fixed {
                 if let Some(text) = v.as_str() {
-                    words.push((key, text.into(), ""));
+                    words.push((key, text.into(), String::new()));
                 }
             }
-            for (head, tail, _) in lengths.terms {
-                words.push((key, head.into(), tail));
+            for term in lengths.terms {
+                let (head, tails) = term.pieces.split_first().expect("a text before the number");
+                words.push((key, head.clone(), tails.join("0")));
+            }
+            if !by_platform {
+                let texts = lengths.returned.into_iter();
+                returned.extend(texts.map(|(text, action)| ((action, id.name()), text)));
             }
             if !by_platform && !lengths.unread.is_empty() {
                 pending.push((key, b, lengths.unread));
@@ -881,25 +903,24 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 .any(|(owner, prefix, suffix)| {
                     let head = text.trim_end_matches('-') == prefix;
                     let whole = |tail| {
-                        suffix.is_empty() && prefix.starts_with(text) && prefix.contains(tail)
+                        suffix.is_empty() && prefix.starts_with(&*text) && prefix.contains(tail)
                     };
                     match tail {
                         Missing::Invalid => false,
-                        Missing::Template(tail) => {
-                            head && *suffix == tail || *joined && whole(tail)
-                        }
+                        Missing::Template(tail) => head && suffix == tail || *joined && whole(tail),
                         Missing::Partial(tail) => {
                             head && suffix.starts_with(tail)
                                 || (*owner != key || *joined) && whole(tail)
                         }
                         Missing::Whole | Missing::Part => {
                             let covered = *owner != key || matches!(tail, Missing::Part) && *joined;
-                            head || suffix.contains(text) || covered && prefix.contains(text.trim())
+                            head || suffix.contains(&*text)
+                                || covered && prefix.contains(text.trim())
                         }
                     }
                 });
             if !linked {
-                unread.insert(key, math_function(text));
+                unread.insert(key, math_function(&text));
                 break;
             }
         }
@@ -934,7 +955,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 Some(name) if live => (
                     format!("style.{names}"),
                     format!("The product cannot link this computed `{name}()` for {names}."),
-                    "Use one numeric pixel term, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.",
+                    "Use one live number, as in `calc(50% - ${gap}px)`, or add two in one unit, as in `calc(${a}px + ${b}px)`. Write a zero length as 0px.",
                 ),
                 _ => (COMPUTED.into(), format!("The product cannot read a length computed for {names}."), LENGTH_REPAIR),
             };
@@ -945,6 +966,19 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 sites: [AdmissionSite::NodeBinding(exact_plan::NodesId(index), id)].into(),
             });
         }
+    }
+    for ((action, property), text) in returned {
+        let name = property.replace('_', "-");
+        refused.push(PresenterRefusal {
+            key: format!("style.{name}"),
+            message: format!(
+                "The product cannot read `{text}` for {name}, which this action gives to the screen that opened it."
+            ),
+            repair: format!(
+                "Return a length that {name} can take as a literal, such as `24px` or `calc(10vw + 4px)`."
+            ),
+            sites: [AdmissionSite::Action(action)].into(),
+        });
     }
     refused.into_iter()
 }
@@ -1028,8 +1062,11 @@ pub use android::{
 /// On iOS, macOS and Linux, which play a transition and cannot yet skip it for one update.
 pub const MOTION_REPAIR: &str = "Remove `motion(transition=\"none\")` from this entry. Only the web and Android skip the transitions of one update. Here, bind `transition` to a state that each action sets, as in `transition=(still ? \"none\" : \"opacity 200ms ease\")`.";
 
+/// What an app can do where the host does not say when a motion ends.
+pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this entry. Only the web runs an action when a motion ends. Here, run the action from a gated task's `after(ms, action)`, with the length that the motion declares.";
+
 /// What an app can do where the host does not report `compositionstart`.
-pub const COMPOSITION_START_REPAIR: &str = "Only the web and Android report `compositionstart`. On iOS, set the flag when the `InputEvent` of `input` has `isComposing` true and clear it in `compositionend`. macOS and Linux run `input` only after a composition ends, so they need no flag.";
+pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";
 
 /// Check that the selected native target can present every admitted style and control.
 pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
@@ -1039,13 +1076,13 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
     let host = target.map(|t| t.host.presenter());
     // The Apple metric column alone does not select a scene presenter.
     let apple_scene = scene && matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let reason = if !matches!(
+    let composes = matches!(
         host,
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
-    ) && super::plan_uses_composition_end(p)
-    {
+    );
+    let reason = if !composes && super::plan_uses_composition_end(p) {
         "This host cannot report compositionend. Use submit on a single-line input."
-    } else if host != Some(AdmissionHost::AndroidCanvas) && super::plan_uses_composition_start(p) {
+    } else if !composes && super::plan_uses_composition_start(p) {
         COMPOSITION_START_REPAIR
     } else if !scene
         && host != Some(AdmissionHost::AndroidCanvas)
@@ -1061,7 +1098,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
-        return check_android_commands(p, true, true).map_err(String::from);
+        return check_android_commands(p, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
     } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {
@@ -1070,7 +1107,9 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return Ok(());
     } else if super::plan_uses_refresh(p) {
         "pull-to-refresh requires a native Table::Refresh presenter. Remove `refresh` and `refreshing`. Use a button to run the refresh action."
-    } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
+    } else if !matches!(host, Some(AdmissionHost::AppKit | AdmissionHost::Gtk))
+        && super::plan_uses_press_feedback(p)
+    {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {
         "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"

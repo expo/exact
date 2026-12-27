@@ -210,16 +210,17 @@ impl NavPlace {
                     .map_or(span, |a| a.span),
             );
         }
-        // Only a route is presented. gradebook wrote `navigationPresentation="modal"` on the
-        // root of a form component its stack drew with no `navigationKey`: every host drew
-        // the form in place, and on iOS its header sat under the status bar, where Save and
-        // Cancel got no touches.
+        // Only a route is presented, or the list of a `select` (`controls::pushed_select`). A
+        // form drawn in place with no `navigationKey` would put its header under the status
+        // bar, where its buttons get no touches.
         if let Some(a) = attrs
             .iter()
             .rev()
             .find(|a| a.name == "navigationPresentation")
             .filter(|a| {
-                !has("navigationKey") && !matches!(&a.value, Expr::Str(s, _) if s.is_empty())
+                tag != "select"
+                    && !has("navigationKey")
+                    && !matches!(&a.value, Expr::Str(s, _) if s.is_empty())
             })
         {
             return err(
@@ -313,7 +314,19 @@ impl NavPlace {
         }
         if has("navigationKey") {
             let shown = match self {
-                NavPlace::InRoot(p, _) => p.join(" > "),
+                NavPlace::InRoot(p, _) => {
+                    // The author wrote the `outlet`, not the key it gives each screen.
+                    let given = |a: &&Attr| a.name == "navigationKey" && a.written == crate::IMPLIED;
+                    if let Some(key) = attrs.iter().find(given) {
+                        let (root, inside) = (&p[0], p.join(" > "));
+                        return err(
+                            "lower-route-place",
+                            format!("the `outlet` that draws this `{tag}` is inside `{inside}`, where no host finds its screens. Put the `outlet` directly in `{root}`. Only an app with tabs has a box around it, beside a `role=\"tablist\"` whose tabs name their panels in `aria-controls`"),
+                            key.span,
+                        );
+                    }
+                    p.join(" > ")
+                }
                 // @ref LLP 1116.020 D2 — 's contacts took its add sheet out of the
                 // tab's stack and drew it beside the tabs: no host presented it, and its
                 // header sat under the status bar with Save and Cancel dead.

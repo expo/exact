@@ -67,6 +67,7 @@ reason = "A comparison (min, max, clamp) evaluates each term in single precision
 "evaluate" = "local 1, call 2"
 "flatten" = "local 1, call 1"
 "fmt" = "local 1"
+"has_nan" = "local 1, call 1"
 "header" = "named 2, cast 1, constant 1"
 "impl" = "named 2"
 "insert_value" = "named 1, local 1, call 4, constant 1, field 3"
@@ -105,8 +106,9 @@ reason = "Computed style holds authored pixels, binary fractions, flex factors, 
 
 ["layout/api/src/style/resolve.rs"]
 class = "style"
-reason = "Length resolution turns authored pixels, binary percentages, and calc results into layout units once, toward zero (LLP 1186 §1.1)."
+reason = "Length resolution turns authored pixels, binary percentages, and calc results into layout units once, toward zero (LLP 1186 §1.1). `is_wrapper` copies the flex factors, which a wrapper may have, and computes nothing with them."
 "SIGNED" = "named 3"
+"is_wrapper" = "constant 1, field 2"
 "resolve_edge" = "local 1, call 1"
 "resolve_edge_px" = "local 1, call 2"
 "resolve_edges" = "local 4, call 6"
@@ -399,8 +401,8 @@ reason = "An edited column of given height keeps its earlier layout only if no i
 
 ["layout/flex/src/simple_inline/record.rs"]
 class = "distribution"
-reason = "An item's grow factor is tested against zero, one and the sum of its line's to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
-"record_flex_child_obs" = "named 1, local 2, arithmetic 2, comparison 6, cast 1, call 4, constant 6, field 4"
+reason = "An item's grow factor is tested against zero, one and the sum of its line's, and its shrink factor against zero, to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
+"record_flex_child_obs" = "named 1, local 2, arithmetic 2, comparison 7, cast 1, call 4, constant 7, field 5"
 
 ["layout/grid/src/simple_inline/patch.rs"]
 class = "distribution"

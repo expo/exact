@@ -1,10 +1,10 @@
 //! Attribute-to-binding/handler lowering for [`Lowerer`].
 
 use crate::{
-    err, expr, fields, lint, native, prop_row, shorthands, style_row, svg, symbols, tags, values,
-    FontUse, LowerError, Lowerer,
+    err, expr, fields, lint, native, prop_row, shorthands, sites::DragPath, style_row, svg,
+    symbols, tags, values, FontUse, LowerError, Lowerer,
 };
-use contract_syntax::{Attr, Expr};
+use contract_syntax::{Attr, BinOp, Expr, TemplatePart};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, BindingsRow, Code, EventKind};
@@ -80,6 +80,7 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
 // A condition or match subject can use the same string for a different purpose.
 fn result_arms(
     value: &mut Expr,
+    strip_types: bool,
     rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
 ) -> Result<(), LowerError> {
     match value {
@@ -89,18 +90,192 @@ fn result_arms(
             none: no,
             ..
         } => {
-            result_arms(yes, rewrite)?;
-            result_arms(no, rewrite)?;
+            result_arms(yes, strip_types, rewrite)?;
+            result_arms(no, strip_types, rewrite)?;
         }
         Expr::EnumMatch { arms, .. } => {
             for arm in arms {
-                result_arms(&mut arm.body, rewrite)?;
+                result_arms(&mut arm.body, strip_types, rewrite)?;
             }
         }
-        Expr::Let { body, .. } | Expr::Typed(body, _, _) => result_arms(body, rewrite)?,
+        Expr::Let { body, .. } => result_arms(body, strip_types, rewrite)?,
+        Expr::Typed(body, _, span) => {
+            result_arms(body, strip_types, rewrite)?;
+            // The caller’s type applies only to the original result.
+            if strip_types {
+                *value = std::mem::replace(body, Expr::None(*span));
+            }
+        }
         _ => rewrite(value)?,
     }
     Ok(())
+}
+
+const THUMBLESS: &str = "-exact-thumbless";
+
+#[derive(Clone, Copy, Default)]
+struct AppearanceChoices {
+    thumbless: Option<contract_syntax::Span>,
+    wheel: Option<contract_syntax::Span>,
+    invalid: Option<contract_syntax::Span>,
+}
+
+impl AppearanceChoices {
+    fn union(self, other: Self) -> Self {
+        Self {
+            thumbless: self.thumbless.or(other.thumbless),
+            wheel: self.wheel.or(other.wheel),
+            invalid: self.invalid.or(other.invalid),
+        }
+    }
+}
+
+// Follow only values returned as appearances. A shared prop or a match subject
+// contributes its choices where the result reads its binding.
+fn appearance_choices<'a>(
+    value: &'a Expr,
+    bindings: &mut Vec<(&'a str, AppearanceChoices)>,
+) -> AppearanceChoices {
+    let mut result = AppearanceChoices::default();
+    match value {
+        Expr::Ternary(_, yes, no, _) => {
+            return appearance_choices(yes, bindings).union(appearance_choices(no, bindings));
+        }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                result = result.union(appearance_choices(&arm.body, bindings));
+            }
+        }
+        Expr::Let {
+            name,
+            value: input,
+            body,
+            ..
+        }
+        | Expr::Match {
+            var: name,
+            subject: input,
+            some: body,
+            ..
+        } => {
+            let bound = appearance_choices(input, bindings);
+            bindings.push((name, bound));
+            result = appearance_choices(body, bindings);
+            bindings.pop();
+            if let Expr::Match { none, .. } = value {
+                result = result.union(appearance_choices(none, bindings));
+            }
+        }
+        Expr::Typed(inner, ..) | Expr::Some(inner, _) => {
+            return appearance_choices(inner, bindings)
+        }
+        Expr::Ident(name, _) => {
+            if let Some((_, choices)) = bindings.iter().rev().find(|(n, _)| *n == name) {
+                return *choices;
+            }
+            result.invalid = Some(value.span());
+        }
+        Expr::Str(word, span) if word == THUMBLESS => result.thumbless = Some(*span),
+        Expr::Str(word, span) if word == "-exact-wheel" => result.wheel = Some(*span),
+        Expr::Str(word, _) if word == "auto" => {}
+        Expr::None(_) => {}
+        _ => result.invalid = Some(value.span()),
+    }
+    result
+}
+
+pub(super) fn check_control_appearance(
+    tag: &str,
+    class: &[Attr],
+    attrs: &[Attr],
+) -> Result<(), LowerError> {
+    let Some(a) = class.iter().chain(attrs).rfind(|a| a.name == "appearance") else {
+        return Ok(());
+    };
+    if contract_syntax::input_control(tag, attrs) != Some("range") {
+        let choices = appearance_choices(&a.value, &mut Vec::new());
+        if tag == "select" && !matches!(a.value, Expr::Str(..)) {
+            if let Some(span) = choices.wheel {
+                return err(
+                    "lower-appearance",
+                    r#"A wheel needs a fixed appearance. Write the literal `appearance="-exact-wheel"` on the `select` or omit `appearance` for the menu."#,
+                    span,
+                );
+            }
+        }
+        if let Some(span) = choices.thumbless {
+            return err(
+                "lower-appearance",
+                r#"`appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here."#,
+                span,
+            );
+        }
+    }
+    Ok(())
+}
+
+// Inlining can settle an optional prop's `look ?? "auto"`.
+fn supplied_appearance(value: &Expr) -> Option<&Expr> {
+    let Expr::Match {
+        subject,
+        var,
+        some,
+        none,
+        ..
+    } = value
+    else {
+        return None;
+    };
+    if !matches!(&**some, Expr::Ident(name, _) if name == var) {
+        return None;
+    }
+    let mut option = &**subject;
+    while let Expr::Typed(inner, ..) = option {
+        option = inner;
+    }
+    match option {
+        Expr::Some(inner, _) => Some(inner),
+        Expr::None(_) => Some(none),
+        _ => None,
+    }
+}
+
+// Keep a range's native kind and bind just the choice of thumb (LLP 1258.001 D1).
+fn slider_thumbless(value: &Expr) -> Result<Option<Expr>, LowerError> {
+    let choices = appearance_choices(value, &mut Vec::new());
+    if choices.thumbless.is_none() {
+        return Ok(None);
+    }
+    if let Some(span) = choices.invalid.or(choices.wheel) {
+        return err(
+            "lower-appearance",
+            r#"Choose between "-exact-thumbless" and "auto" for a slider's `appearance`."#,
+            span,
+        );
+    }
+    let value = supplied_appearance(value).unwrap_or(value);
+    // Preserve local bindings and evaluate each shared argument only once.
+    if value
+        .walk()
+        .any(|e| matches!(e, Expr::Let { .. } | Expr::Match { .. }))
+    {
+        let span = value.span();
+        return Ok(Some(Expr::Binary(
+            BinOp::Eq,
+            Box::new(value.clone()),
+            Box::new(Expr::Str(THUMBLESS.into(), span)),
+            span,
+        )));
+    }
+    let mut choice = value.clone();
+    result_arms(&mut choice, true, &mut |arm| {
+        *arm = Expr::Bool(
+            matches!(arm, Expr::Str(word, _) if word == THUMBLESS),
+            arm.span(),
+        );
+        Ok(())
+    })?;
+    Ok(Some(choice))
 }
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
@@ -125,6 +300,58 @@ fn style_fallback(value: &Expr) -> Option<&Expr> {
 
 fn is_string_list(ty: &Ty) -> bool {
     matches!(ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
+}
+
+/// Whether an author writes this element as a button in every state, so that no other role
+/// gives it a value of its own.
+fn is_button(tag: &str, attrs: &[Attr]) -> bool {
+    match attrs.iter().find(|a| a.name == "role") {
+        Some(role) => matches!(&role.value, Expr::Str(word, _) if word == "button"),
+        None => tag == "button",
+    }
+}
+
+/// The paths that `files` can hold, as far as the source says them.
+fn drag_paths(files: &Expr, found: &mut Vec<DragPath>) {
+    let (text, whole) = match files {
+        Expr::Str(s, _) => (s, true),
+        Expr::Template(parts, _) => match &parts[..] {
+            [TemplatePart::Text(s), rest @ ..] => (s, rest.is_empty()),
+            _ => return,
+        },
+        Expr::List(items, _) => return items.iter().for_each(|item| drag_paths(item, found)),
+        Expr::Ternary(_, a, b, _) => {
+            drag_paths(a, found);
+            return drag_paths(b, found);
+        }
+        Expr::Match { some, none, .. } => {
+            drag_paths(some, found);
+            return drag_paths(none, found);
+        }
+        Expr::EnumMatch { arms, .. } => {
+            return arms.iter().for_each(|arm| drag_paths(&arm.body, found));
+        }
+        // `"app:/data/" + name`
+        Expr::Binary(BinOp::Add, start, ..) => {
+            let first = found.len();
+            drag_paths(start, found);
+            return found[first..]
+                .iter_mut()
+                .for_each(|path| path.whole = false);
+        }
+        Expr::Call(name, args, _) => match (name.as_str(), &args[..]) {
+            ("map", [_, Expr::Arrow { body, .. }]) => return drag_paths(body, found),
+            ("filter" | "sortBy", [list, ..]) => return drag_paths(list, found),
+            _ => return,
+        },
+        Expr::Let { body, .. } | Expr::Typed(body, ..) => return drag_paths(body, found),
+        _ => return,
+    };
+    found.push(DragPath {
+        text: text.clone(),
+        whole,
+        span: files.span(),
+    });
 }
 
 impl Lowerer<'_> {
@@ -208,14 +435,14 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         use exact_kernel_style::PropId::*;
         const GUIDE: &str =
-            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, or DataTransfer(files=..., names=...)";
+            "use DataTransfer(text=...) with optional html, pictures for html and paired type and data, DataTransfer(type=..., data=...) for an item that stays in the app, or DataTransfer(files=..., names=...)";
         let Expr::Call(name, fields, _) = &a.value else {
             return err("lower-attr-value", GUIDE, a.span);
         };
         if name != "DataTransfer" {
             return err("lower-attr-value", GUIDE, a.span);
         }
-        let mut seen = Vec::new();
+        let (mut seen, mut local_type, mut moves) = (Vec::new(), false, None);
         for field in fields {
             let Expr::NamedArg(key, value, span) = field else {
                 return err("lower-attr-value", GUIDE, field.span());
@@ -238,6 +465,19 @@ impl Lowerer<'_> {
                 );
             }
             seen.push(prop);
+            match prop {
+                TransferType => {
+                    local_type = matches!(&**value, Expr::Str(s, _) if s.starts_with("x-exact/") && crate::controls::drop_token(s))
+                }
+                // The default needs no column.
+                TransferEffect if matches!(&**value, Expr::Str(s, _) if s == "copy") => continue,
+                TransferEffect => moves = Some(*span),
+                _ => {}
+            }
+            if let (TransferFiles, Some(sites)) = (prop, &mut self.sites) {
+                sites.drag_files.push(value.span());
+                drag_paths(value, &mut sites.drag_paths);
+            }
             let code = if matches!(prop, TransferPictures | TransferFiles | TransferNames) {
                 let (mut asm, mut depth) = (Asm::new(), locals);
                 let ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
@@ -247,6 +487,25 @@ impl Lowerer<'_> {
                 compile_positional_prop(self, &a.name, value, prop, scope, locals)?
             };
             bindings.push(prop_row(prop, code, a.written));
+        }
+        seen.retain(|prop| *prop != TransferEffect);
+        // The absence of a public field decides, so an empty text never makes an export private.
+        if seen.len() == 2 && seen.contains(&TransferType) && seen.contains(&TransferData) {
+            if !local_type {
+                return err(
+                    "lower-attr-value",
+                    "write the type of an item that stays in the app as a literal, such as type=\"x-exact/card\"",
+                    a.span,
+                );
+            }
+            return Ok(());
+        }
+        if let Some(span) = moves {
+            return err(
+                "lower-attr-value",
+                "an item can move only inside the app. Remove its text, html, pictures or files and keep type and data, or remove effectAllowed",
+                span,
+            );
         }
         let files = seen.contains(&TransferFiles) || seen.contains(&TransferNames);
         let valid = if files {
@@ -290,6 +549,23 @@ impl Lowerer<'_> {
             "bind" if tag == "list" => {
                 handlers.push((EventKind::Change, self.bind_selection(a)?, vec![]));
                 return Ok(());
+            }
+            "delete" if tag == "list" => {
+                if let Some(own) = siblings.iter().find(|a| a.name == "aria-selected") {
+                    return err(
+                        "lower-attr-tag",
+                        "The `bind` of this list says which rows are selected. Remove `aria-selected`.",
+                        own.span,
+                    );
+                }
+                let held = self.holds_selection(a, siblings, scope)?;
+                let (held, _) = self.typed_code(&held, scope, locals)?;
+                bindings.push(prop_row(
+                    exact_kernel_style::PropId::AccessibilitySelected,
+                    held,
+                    crate::IMPLIED,
+                ));
+                return self.handler(tag, "delete", None, a, scope, locals, handlers);
             }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
             "-exact-sizing-titles" => {
@@ -400,7 +676,7 @@ impl Lowerer<'_> {
         crate::var_tokens::carried(&mut self.cx, a)?;
         let placed;
         let a = if a.name == "-exact-menu" {
-            placed = crate::menus::menu_placement(tag, a)?;
+            placed = crate::menus::menu_placement(tag, a, self.cx.shortcut_platform)?;
             &placed
         } else {
             a
@@ -618,6 +894,31 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Styles(rows) => {
                 use values::StyleSyntax;
+                if a.name == "appearance"
+                    && control == Some("range")
+                    && a.value
+                        .walk()
+                        .any(|e| matches!(e, Expr::Str(s, _) if s == THUMBLESS))
+                {
+                    // A supplied "auto" overrides a thumbless fallback. The plain
+                    // slider needs no binding for the platform to measure.
+                    if matches!(supplied_appearance(&a.value), Some(Expr::Str(s, _)) if s == "auto")
+                    {
+                        return Ok(());
+                    }
+                    if let Some(choice) = slider_thumbless(&a.value)? {
+                        if let Some(sites) = &mut self.sites {
+                            sites.slider_thumbless.get_or_insert(a.span);
+                        }
+                        let code = self.typed_code(&choice, scope, locals)?.0;
+                        bindings.push(prop_row(
+                            exact_kernel_style::PropId::SliderThumbless,
+                            code,
+                            a.written,
+                        ));
+                        return Ok(());
+                    }
+                }
                 let syntax = values::style_syntax(&target);
                 if syntax == StyleSyntax::FontFamily {
                     if self.family_token(a, scope, locals, bindings)? {
@@ -651,9 +952,24 @@ impl Lowerer<'_> {
                         crate::theme::motion_tokens(&self.cx),
                     ),
                     StyleSyntax::Grid => values::grid_tokens(&self.cx, a).map(|g| vec![g]),
+                    _ if *rows == [StyleId::AllowsTightening]
+                        && matches!(scope.probe(&a.value, &self.types.shapes), Ok(Ty::Bool)) =>
+                    {
+                        let word = |b: bool| Expr::Str(b.to_string(), a.span);
+                        let value = match a.value {
+                            Expr::Bool(b, _) => word(b),
+                            _ => Expr::Ternary(
+                                Box::new(a.value.clone()),
+                                Box::new(word(true)),
+                                Box::new(word(false)),
+                                a.span,
+                            ),
+                        };
+                        Some(vec![Attr { value, ..a.clone() }])
+                    }
                     _ if *rows == [StyleId::ControlSize] => {
                         let mut attr = a.clone();
-                        result_arms(&mut attr.value, &mut |value| {
+                        result_arms(&mut attr.value, false, &mut |value| {
                             if let Expr::Str(word, _) = value {
                                 if word == "regular" {
                                     *word = "medium".into();
@@ -735,6 +1051,22 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Prop(prop) => {
                 use exact_kernel_style::PropId;
+                if prop == PropId::KeyboardAccessory {
+                    if tag != "textarea" {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-keyboard-accessory` belongs on a `textarea`",
+                            a.span,
+                        );
+                    }
+                    if !matches!(&a.value, Expr::Str(value, _) if value == "done") {
+                        return err(
+                            "lower-attr-value",
+                            r#"`-exact-keyboard-accessory` takes the literal "done""#,
+                            a.span,
+                        );
+                    }
+                }
                 if tag == "textarea" && prop == PropId::KeyboardDismissMode {
                     if let Some(sites) = &mut self.sites {
                         sites.textarea_dismissal.get_or_insert(a.span);
@@ -759,6 +1091,22 @@ impl Lowerer<'_> {
                         sites.speak_as.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AppRegion {
+                    let boxed = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View);
+                    // A label and a pressable box take every press on them.
+                    let pressed = tag == "label" || siblings.iter().any(|b| b.name == "press");
+                    if !boxed || pressed || tag == "dialog" {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`app-region` moves the window by the empty space of a box, such as a `column`. Write it on the box around `{tag}`. A control and selectable text keep their own drag without it."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.app_region.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::AccessibilityActivationPoint {
                     if let Some(sites) = &mut self.sites {
                         sites.activation_point.get_or_insert(a.span);
@@ -772,6 +1120,25 @@ impl Lowerer<'_> {
                     bindings.push(prop_row(prop, code, a.written));
                     return Ok(());
                 }
+                if prop == PropId::AccessibilityValueText && is_button(tag, siblings) {
+                    return err(
+                        "lower-attr-tag",
+                        "ARIA gives a button no `aria-valuetext`. Write `-exact-accessibility-value` for iOS, macOS and Android, or put the value into `aria-label`.",
+                        a.span,
+                    );
+                }
+                if prop == PropId::AccessibilityValue {
+                    if !is_button(tag, siblings) {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-accessibility-value` is the value of a `button`, or of an element with `role=\"button\"`. A slider or a spinbutton takes `aria-valuetext`.",
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.button_value.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::Lang {
                     if let Some(sites) = &mut self.sites {
                         sites.text_language.get_or_insert(a.span);
@@ -780,6 +1147,28 @@ impl Lowerer<'_> {
                 if prop == PropId::ScrollClipMargin {
                     if let Some(sites) = &mut self.sites {
                         sites.scroll_clip_margin.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::MaxZoom {
+                    if let Some(sites) = &mut self.sites {
+                        sites.max_zoom.get_or_insert(a.span);
+                    }
+                }
+                if matches!(prop, PropId::EnabledMin | PropId::EnabledMax) {
+                    if let Some(sites) = &mut self.sites {
+                        sites.slider_limits.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::ListOnly {
+                    if control != Some("date") || !siblings.iter().any(|a| a.name == "list") {
+                        return err(
+                            "lower-attr-tag",
+                            r#"Use `-exact-list-only` on an `input type="date"` with `list` naming a `datalist`."#,
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_only.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::NeutralValue {
@@ -819,6 +1208,7 @@ impl Lowerer<'_> {
                     PropId::SmartQuotes
                         | PropId::SmartDashes
                         | PropId::TextReplacement
+                        | PropId::SmartInsertDelete
                         | PropId::WritingSuggestions
                 ) && control != Some("field")
                     && tag != "textarea"
@@ -826,6 +1216,13 @@ impl Lowerer<'_> {
                     return err(
                         "lower-attr-tag",
                         format!("`{}` belongs on a text input or textarea", a.name),
+                        a.span,
+                    );
+                }
+                if prop == PropId::Alpha && tag != "video" {
+                    return err(
+                        "lower-attr-tag",
+                        "`alpha` belongs on a `source` in a `video`. For the opacity of an element, use `opacity`",
                         a.span,
                     );
                 }
@@ -838,7 +1235,7 @@ impl Lowerer<'_> {
                 let rewritten = match values::prop_syntax(&a.name, prop) {
                     _ if prop == PropId::AccessibilityKeyShortcuts => {
                         let mut value = a.value.clone();
-                        result_arms(&mut value, &mut |v| {
+                        result_arms(&mut value, false, &mut |v| {
                             if !matches!(v, Expr::Str(..) | Expr::None(_)) {
                                 computed_keys = command_key;
                             }
@@ -885,7 +1282,21 @@ impl Lowerer<'_> {
                         ty = Ty::String;
                     }
                 }
-                values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                if prop == PropId::NavigationDetent
+                    && matches!(value, Expr::Str(s, _) if s == "auto")
+                {
+                    if self.cx.named_host.is_some_and(|host| host != "ios")
+                        || !siblings.iter().any(|other| other.name == "popover")
+                    {
+                        return err(
+                            "lower-attr-value",
+                            r#"`navigationDetent="auto"` belongs on a named iOS popover. Remove it here or use `navigationDetent="large"` on a sheet."#,
+                            a.span,
+                        );
+                    }
+                } else {
+                    values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                }
                 if let Some(key) = computed_keys {
                     self.computed_shortcuts(&mut asm, value, scope, depth, key)?;
                 }

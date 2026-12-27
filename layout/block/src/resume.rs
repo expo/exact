@@ -239,6 +239,8 @@ pub(crate) fn compute_baselines(
     if len == 0 {
         return Some(bl);
     }
+    // Vertical text gives a horizontal block no baseline.
+    let vertical = |i: usize| tree.style(children[i]).writing.mode.is_vertical();
     let front_end = if len <= BASELINE_SCAN * 2 {
         len
     } else {
@@ -246,7 +248,8 @@ pub(crate) fn compute_baselines(
     };
     for i in 0..front_end {
         let p = list.get(i)?;
-        if let Some(first) = arena.with(p.fragment, |f| f.baselines.first) {
+        let first = arena.with(p.fragment, |f| f.baselines.first);
+        if let Some(first) = first.filter(|_| !vertical(i)) {
             bl.first = Some(y_in_flow(p, tree.style(children[i]), tree.calc_table())? + first);
             break;
         }
@@ -262,8 +265,8 @@ pub(crate) fn compute_baselines(
     for i in (back_start..len).rev() {
         let p = list.get(i)?;
         let disp = tree.style(children[i]).display;
-        if let Some(last) = arena.with(p.fragment, |f| super::alignment_baseline(disp, f.baselines))
-        {
+        let last = arena.with(p.fragment, |f| super::alignment_baseline(disp, f.baselines));
+        if let Some(last) = last.filter(|_| !vertical(i)) {
             bl.last = Some(y_in_flow(p, tree.style(children[i]), tree.calc_table())? + last);
             break;
         }
@@ -508,7 +511,7 @@ impl Resuming for Resume {
         let block = if cs.display == Display::Block
             && space.needs_orthogonal_fallback(ctx.tree.deps(key))
         {
-            space.available[1]
+            space.orthogonal_fallback()
         } else {
             Available::MaxContent
         };
@@ -608,7 +611,6 @@ impl super::MeasuredBlockFrame {
                 self.has_content = true;
                 self.adjoins = false;
                 self.independent = true;
-                self.measured = true;
                 self.phase = super::Phase::Publish;
                 FrameStep::Continue
             }
@@ -627,7 +629,6 @@ impl super::MeasuredBlockFrame {
                 self.baselines = Baselines::default();
                 self.overflow = LayoutRect::default();
                 self.independent = false;
-                self.measured = true;
                 self.phase = super::Phase::Children;
                 FrameStep::Continue
             }

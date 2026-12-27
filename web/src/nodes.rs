@@ -158,7 +158,7 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
     }
     match (tag, written) {
         (_, true) => true,
-        ("option" | "optgroup" | "source", false) => {
+        ("option" | "optgroup" | "datalist" | "source", false) => {
             id != exact_kernel_style::StyleId::Display as u16
         }
         // The browser fixes an open modal dialog to the viewport.
@@ -237,11 +237,18 @@ pub(crate) fn inline_run(tag: &str, href: bool) -> &str {
 
 /// The semantic tags that name their own HTML element.
 const SEMANTIC: &[&str] = &[
-    "a", "option", "optgroup", "time", "hr", "main", "label", "section", "article", "aside", "nav",
-    "source", "header", "footer", "dialog", "progress", "ul", "ol", "li", "span", "strong", "em",
-    "table", "caption", "form", "fieldset", "legend", "details", "summary", "thead", "tbody",
-    "tfoot", "tr", "th", "td", "dl", "dt", "dd",
+    "a", "option", "optgroup", "datalist", "time", "hr", "main", "label", "section", "article",
+    "aside", "nav", "source", "header", "footer", "dialog", "progress", "ul", "ol", "li", "span",
+    "strong", "em", "table", "caption", "form", "fieldset", "legend", "details", "summary",
+    "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
 ];
+
+/// Why the web refuses a canvas whose surface has no drawer. The document and its script both ask.
+pub(crate) fn undrawn(plan: &crate::plan::Plan, node: &NodesRow) -> Option<String> {
+    let surface = plan.surface(node.surface?);
+    let drawn = plan.facts.drawings.admits(plan, node) || plan.facts.worlds.admits(plan, node);
+    (!drawn).then(|| contract::surfaces::undrawn(plan.str(surface.name)))
+}
 
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {
     super::props::editor_scope(
@@ -395,7 +402,10 @@ pub(crate) fn input_attributes(
     if tag == "iframe" {
         emit("referrerpolicy", "no-referrer");
     } else if tag == "exact-preview" && plan.node(id).node_type == NodeType::WebView as u8 {
-        emit("data-exact-preview", "");
+        emit(
+            "data-exact-preview",
+            crate::preview::marker(plan, &plan.node(id)),
+        );
     }
     crate::height_drag::attributes(plan, id, |name, target| emit(name, &target.to_string()));
     if let Some(name) = crate::press_haptic::marker(plan, id, tag) {
@@ -823,6 +833,9 @@ pub(crate) fn plan_element_in(
     } else {
         kind
     };
+    if let Some(why) = undrawn(plan, node) {
+        return Err(why);
+    }
     let (tag, ns) = element(kind, &props)?;
     Ok((tag.into(), if ns == SVG { SVG } else { HTML }))
 }

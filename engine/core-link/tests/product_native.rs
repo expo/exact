@@ -952,7 +952,7 @@ fn a_capped_body_size_tracks_the_host_below_a_fixed_size_parent() {
 }
 
 #[test]
-fn a_product_carries_an_answer_for_each_column_and_refuses_what_it_cannot() {
+fn a_product_carries_an_answer_for_each_column() {
     let app = |sample: &str| {
         let source = format!(
             "component App\n  state wide = false\n  action widen\n    wide = !wide\n  view\n    column width=200\n      {sample}\n"
@@ -1011,7 +1011,15 @@ fn a_product_carries_an_answer_for_each_column_and_refuses_what_it_cannot() {
         4 * 6
     );
     let conditional = app(r#"view margin-left=(wide ? "space.xl" : "space.xs")"#);
-    assert!(exact_core_link::emit(&conditional).is_err());
+    // A choice is read once, in the column that the product is emitted for.
+    let links = exact_core_link::emit(&conditional).unwrap();
+    for (name, points) in [("space.xl", 32), ("space.xs", 4)] {
+        let arm = format!(
+            "{row} if b.written == true && v.as_str() == Some({name:?}) => Some(Set(Length({}))),",
+            points * 64
+        );
+        assert!(links.contains(&arm), "{arm}\n{links}");
+    }
     let dynamic = exact_core_link::dynamic(exact_core_plan::StyleColumn::Mac);
     for plan in [radius, conditional] {
         assert!(dynamic.admit(&plan).unwrap().missing.is_empty());
@@ -1412,6 +1420,8 @@ mod bodies;
 mod cursor;
 #[path = "product_native/edges.rs"]
 mod edges;
+#[path = "product_native/face_options.rs"]
+mod face_options;
 #[path = "product_native/filters.rs"]
 mod filters;
 #[path = "product_native/gradients.rs"]

@@ -384,6 +384,11 @@ pub fn tag(name: &str) -> Option<Tag> {
             &[(StyleId::Display, "none")],
             &[(PropId::SemanticTag, "optgroup")],
         ),
+        // HTML's `datalist`: the options that an `input` names with `list`. It shows nothing.
+        "datalist" => view(
+            &[(StyleId::Display, "none")],
+            &[(PropId::SemanticTag, "datalist")],
+        ),
         // @ref LLP 1048.003 D1 — the document's metadata: no space, no children.
         "head" => Tag {
             node_type: NodeType::Head,
@@ -502,6 +507,10 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "max" => Prop(Max),
         "step" => Prop(Step),
         "-exact-neutral-value" => Prop(NeutralValue),
+        "-exact-enabled-min" => Prop(EnabledMin),
+        "-exact-enabled-max" => Prop(EnabledMax),
+        "list" => Prop(List),
+        "-exact-list-only" => Prop(ListOnly),
         "rows" => Prop(Rows),
         "maxlength" => Prop(Maxlength),
         "cancel" => Handler("cancel"),
@@ -512,6 +521,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "focus" => Handler("focus"),
         "blur" => Handler("blur"),
         "focusin" => Handler("focusin"),
+        "accessibilityfocuschange" => Handler("accessibilityfocuschange"),
         "focusout" => Handler("focusout"),
         "keydown" => Handler("key"),
         "keycapture" => Handler("keycapture"),
@@ -574,7 +584,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D5 — a guest's window request and its downloads.
         "newwindow" => Handler("newwindow"),
         "download" => Handler("download"),
-        // @ref LLP 1020.002 D7 — the answer to a frame's `captureScreenshot`.
+        // @ref LLP 1020.002 D7 — the answer to the `captureScreenshot` of a canvas or a frame.
         "capture" => Handler("capture"),
         // @ref LLP 1020.002 D9 — an agent-controlled frame's dialog.
         "userpromptopened" => Handler("userpromptopened"),
@@ -605,7 +615,10 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "volume" => Prop(Volume),
         "playbackRate" => Prop(PlaybackRate),
         "currentTime" => Prop(CurrentTime),
+        "startTime" => Prop(StartTime),
+        "endTime" => Prop(EndTime),
         "paused" => Prop(Paused),
+        "alpha" => Prop(Alpha),
         "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
@@ -693,11 +706,13 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
         "-exact-input-labels" => Prop(AccessibilityInputLabels),
         "-exact-accessibility-activation-point" => Prop(AccessibilityActivationPoint),
+        "-exact-accessibility-value" => Prop(AccessibilityValue),
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
         "aria-actions" => Prop(AccessibilityActions),
         "aria-details" => Prop(AccessibilityDetails),
         "speak-as" => Prop(AccessibilitySpeakAs),
+        "app-region" => Prop(AppRegion),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
@@ -716,6 +731,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // HTML's attribute is `inputmode`; the kernel's prop keeps the DOM
         // property's spelling, as the schema does for every prop.
         "inputmode" => Prop(InputMode),
+        "-exact-keyboard-accessory" => Prop(KeyboardAccessory),
         "enterkeyhint" => Prop(EnterKeyHint),
         "autocomplete" => Prop(Autocomplete),
         "alt" => Prop(AccessibilityLabel),
@@ -727,6 +743,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-text-axis" => Prop(TextAxis),
         "-exact-smart-dashes" => Prop(SmartDashes),
         "-exact-text-replacement" => Prop(TextReplacement),
+        "-exact-smart-insert-delete" => Prop(SmartInsertDelete),
         // The viewport meta's `viewport-fit=cover`, read from the first root
         // (LLP 1008 §9): the layout viewport becomes the whole screen and
         // `env(safe-area-inset-*)` lengths carry the insets.
@@ -756,6 +773,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // Where a virtualized list opens: at its start, or at its end (a
         // transcript), CSS Scroll Snap 2's container-level `scroll-start`.
         "scroll-start" => Prop(ScrollStart),
+        "-exact-max-zoom" => Prop(MaxZoom),
         // @ref LLP 1145 D4 — how far ahead a virtualized list's edges fire.
         "reach-margin" => Prop(ReachMargin),
         // @ref LLP 1010 §6.11 — the rows a virtualized list keeps mounted.
@@ -950,6 +968,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "fontStretch" => "font-stretch",
         "fontVariationSettings" => "font-variation-settings",
         "fontFeatureSettings" => "font-feature-settings",
+        "fontVariantCaps" => "font-variant-caps",
         "fontOpticalSizing" => "font-optical-sizing",
         "fontFamily" => "font-family",
         "background" | "backgroundColor" => "background-color",
@@ -1022,9 +1041,14 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "accessibilityInputLabels" | "accessibilityUserInputLabels" => "-exact-input-labels",
         "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
+        "accessibilityValue" => "-exact-accessibility-value",
+        "listOnly" => "-exact-list-only",
         "neutralValue" => "-exact-neutral-value",
+        "enabledMin" => "-exact-enabled-min",
+        "enabledMax" => "-exact-enabled-max",
         "overflow-clip-margin" | "scrollClipDisabled" => "-exact-scroll-clip-margin",
         "severity" | "dialogSeverity" => "-exact-severity",
+        "-webkit-app-region" | "appRegion" | "WebkitAppRegion" => "app-region",
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",
@@ -1070,6 +1094,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "-exact-press-scale" | "press-scale" => ":active scale",
         "symbol-rendering" => "-exact-symbol-rendering",
         "symbol-palette" => "-exact-symbol-palette",
+        "symbol-variant" => "-exact-symbol-variant",
         "symbol-value" => "-exact-symbol-value",
         "symbol-effect" => "-exact-symbol-effect",
         "press-haptic" => "-exact-press-haptic",

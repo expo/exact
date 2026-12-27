@@ -76,6 +76,8 @@ impl Candidate {
         let injection = written.step(self.work.url.clone());
         steps.push(injection.failure_line().expect("the failure has a test word"));
         steps.push(trigger);
+        // `before data` holds the failure until the test waits for data.
+        steps.push("clock data".into());
         steps.push(format!("expect tree has {}", replay::quote(&witness)));
         let source =
             format!("test \"the failed request is presented\"\n  {}\n", steps.join("\n  "));

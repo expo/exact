@@ -48,7 +48,11 @@ impl Probe {
 }
 
 impl Surface for Probe {
-    const ARGS: &'static [Arg] = &[Arg::string("name"), Arg::number("tint")];
+    const ARGS: &'static [Arg] = &[
+        Arg::string("name"),
+        Arg::number("tint"),
+        Arg::boolean("focused"),
+    ];
     const PIPELINES: &'static [Pipeline] = &[];
 
     fn new(cx: &mut Cx) -> Result<Self, Refusal> {
@@ -71,7 +75,12 @@ impl Surface for Probe {
 
     fn args(&mut self, args: &Args, cx: &mut Cx) -> Result<(), Refusal> {
         self.tint = args.number("tint")? as f32;
-        cx.send(format!("args {} {}", args.string("name")?, self.tint))?;
+        cx.send(format!(
+            "args {} {} {}",
+            args.string("name")?,
+            self.tint,
+            args.boolean("focused")?
+        ))?;
         Ok(())
     }
 
@@ -81,6 +90,7 @@ impl Surface for Probe {
             Input::Wheel(w) => format!("Wheel {:?} {}", w.delta, w.precise),
             Input::Pinch(p) => format!("Pinch {:?} {:.2}", p.phase, p.scale),
             Input::Key(k) => format!("{} {}", k.code, k.down),
+            Input::Visibility(visible) => format!("visible {visible}"),
             Input::Focus(focused) => format!("focus {focused}"),
             Input::Message(message) => {
                 self.messages += 1;
@@ -91,7 +101,17 @@ impl Surface for Probe {
                         cx.send(self.drawn("ui-monospace")).unwrap();
                         cx.send(self.drawn("Term")).unwrap();
                     }
-                    "timer" => later(self.waker.clone(), self.woken.clone()),
+                    "timer" => {
+                        let (waker, woken) = (self.waker.clone(), self.woken.clone());
+                        later(move || {
+                            woken.store(true, Ordering::Relaxed);
+                            waker.wake();
+                        });
+                    }
+                    "tell" => {
+                        let waker = self.waker.clone();
+                        later(move || waker.send("from a timer").unwrap());
+                    }
                     "busy" => self.next = Next::Frame,
                     "still" => self.still = true,
                     "fail" => self.fails = true,
@@ -136,23 +156,18 @@ impl Surface for Broken {
     }
 }
 
-/// Wakes the surface from a timer of the browser.
+/// Runs from a timer of the browser.
 #[cfg(target_arch = "wasm32")]
-fn later(waker: Waker, woken: Arc<AtomicBool>) {
+fn later(run: impl FnOnce() + 'static) {
     use wasm_bindgen::prelude::*;
     #[wasm_bindgen]
     extern "C" {
         #[wasm_bindgen(js_name = setTimeout)]
         fn set_timeout(run: JsValue, milliseconds: i32);
     }
-    let run = Closure::once_into_js(move || {
-        woken.store(true, Ordering::Relaxed);
-        waker.wake();
-    });
-    set_timeout(run, 50);
+    set_timeout(Closure::once_into_js(run), 50);
 }
 #[cfg(not(target_arch = "wasm32"))]
-fn later(waker: Waker, woken: Arc<AtomicBool>) {
-    woken.store(true, Ordering::Relaxed);
-    waker.wake();
+fn later(run: impl FnOnce() + 'static) {
+    run();
 }

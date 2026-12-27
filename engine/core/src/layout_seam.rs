@@ -1,11 +1,16 @@
 //! Style cascade, DOM links and delegated layout seam in slot pages.
 //! `exact-core` owns no layout solver: geometry is delegated through [`LayoutDriver`].
+#[cfg(exact_dials)]
+mod dials;
+#[cfg(exact_dials)]
+pub use dials::{dial_set, DialPaint, DialSet};
 pub mod driver;
 pub mod env;
 pub use env::{LayoutEnv, LayoutRegions, SegmentRect, ViewportFold};
 pub(crate) mod insets;
 pub use insets::{
-    enable as enable_insets, enable_with_env as enable_layout_env, FontCalculation, FontResolver,
+    enable as enable_insets, enable_with_env as enable_layout_env, FontBases, FontCalculation,
+    FontResolver,
 };
 #[cfg(exact_button_metrics)]
 mod button;
@@ -15,10 +20,13 @@ pub use button::{ButtonMetrics, ButtonRequest};
 mod kind;
 #[cfg(exact_theme_modes)]
 pub use crate::style_ir::modes::Modes;
-pub use kind::{form_control_size, measured_button_ordinal, native_button_size, LayoutKind};
+pub use kind::{
+    form_control_size, measured_button_ordinal, measured_button_size, native_button_size,
+    LayoutKind,
+};
 mod output;
 pub use output::{Extended, LayoutOutput, ScrollPort};
-use output::{HORIZONTAL_SCROLL, IGNORES_BOTTOM, OVERSCROLL_Y};
+use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
 pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest, TextRunSpan};
@@ -39,6 +47,7 @@ pub struct AtomSource {
     pub faces: alloc::string::String,
 }
 mod session;
+mod shift;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
     LayoutRefusalKey, LayoutRetirement, OwnerBlock, ScrollBounds,
@@ -122,6 +131,8 @@ pub struct FontSize {
     pub alignment: u8,
     /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow, bit 5: single-line editor, bit 6: Markdown, bit 7: AppKit field without the system's border.
     flags: u8,
+    /// The `text-transform` of a Markdown source, for its reader to apply.
+    transform: u8,
     /// A named style's leading times the size; `None` is normal.
     leading_bits: u32,
     pub face: crate::style_ir::TextFace,
@@ -145,8 +156,10 @@ impl FontSize {
     pub fn field(self) -> bool {
         self.flags & 1 != 0
     }
-    pub fn with_markdown(mut self, enabled: bool) -> Self {
-        self.flags = (self.flags & !64) | (u8::from(enabled) << 6);
+    /// The font of a Markdown source, whose reader applies `transform` to the words it shows.
+    pub fn with_markdown(mut self, transform: u8) -> Self {
+        self.flags |= 64;
+        self.transform = transform;
         self
     }
     pub fn is_markdown(self) -> bool {
@@ -205,6 +218,11 @@ pub trait TextMeasurer {
     fn min_content(&self, text: &str, size: MeasureFont<'_>) -> Result<Measurement, CoreFault>;
     /// The host answers in points, and positions follow its receipts.
     fn point_geometry(&self) -> bool;
+    /// The height of the platform's slider, where that is not the control table's.
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> Option<i32> {
+        None
+    }
 }
 /// A hostless measurer on the 1/64 grid: one question, no point receipts.
 pub trait GridMeasure {
@@ -383,6 +401,9 @@ pub(crate) struct LayoutRow {
     atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
+    /// Zero until a step changes the box's paint, then 1 and 2 by turns.
+    #[cfg(exact_dials)]
+    dial: u8,
     kind: LayoutKind,
     pub(crate) text: Text,
     site: StyleSite,
@@ -419,7 +440,8 @@ const _: () = {
     } else {
         208
     } + if cfg!(exact_inline_atoms) { 8 } else { 0 }
-        + if cfg!(exact_run_room) { 8 } else { 0 };
+        + if cfg!(exact_run_room) { 8 } else { 0 }
+        + if cfg!(exact_dials) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
     let extended = if crate::style_ir::TEXT_LANGUAGE {
         132
@@ -439,6 +461,21 @@ pub(crate) struct Unstyled {
 }
 /// The styles the seam keeps for the next box styled alike.
 const KEPT: usize = 32;
+/// The modes in force and the boxes that a step of a dial visits, behind one pointer.
+#[cfg(exact_theme_modes)]
+#[derive(Default)]
+pub(crate) struct ShownModes {
+    pub(crate) modes: Modes,
+    #[cfg(exact_dials)]
+    readers: dials::Readers,
+}
+#[cfg(exact_theme_modes)]
+impl core::ops::Deref for ShownModes {
+    type Target = Modes;
+    fn deref(&self) -> &Modes {
+        &self.modes
+    }
+}
 #[derive(Default)]
 pub struct LayoutSeam {
     #[cfg(exact_markdown_runs)]
@@ -463,7 +500,7 @@ pub struct LayoutSeam {
     pub(crate) named: Option<Box<named::Held>>,
     insets: Option<Box<insets::Insets>>,
     #[cfg(exact_theme_modes)]
-    pub(crate) modes: Box<Modes>,
+    pub(crate) modes: Box<ShownModes>,
     needs_flush: bool,
     has_mount_memo: bool,
     /// `CoreSession::set_native_button_sizing`, for a layout driver that is installed later.
@@ -590,7 +627,7 @@ impl LayoutSeam {
         let style = row.style.get();
         Some((
             self.row_output(row, &style),
-            row.extended_with_style(&style, borders, self.body),
+            row.extended_with_style(&style, borders, self),
         ))
     }
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
@@ -604,7 +641,7 @@ impl LayoutSeam {
         id: SlotId,
         borders: Option<BorderReader>,
     ) -> Option<Extended> {
-        self.rows.get(id)?.extended(borders, self.body)
+        self.rows.get(id)?.extended(borders, self)
     }
     pub fn style(&self, id: SlotId) -> Option<Ref<'_, ComputedStyle>> {
         self.rows.get(id).map(|r| r.style.get())
@@ -788,6 +825,7 @@ impl LayoutSeam {
                 self.mount_cascades += 1;
             }
             let parent_style = parent.and_then(|p| self.style(p));
+            let pane = || self.font_pane(driver.as_deref(), id, parent);
             #[cfg_attr(not(exact_theme_modes), allow(unused_mut))]
             let mut style = site.compute(
                 &state,
@@ -797,12 +835,13 @@ impl LayoutSeam {
                 kind,
                 self.body,
                 &self.token_work,
-                self.insets.as_deref(),
+                self.insets.as_deref().map(|e| (e, &pane as _)),
                 self.border_grid,
             )?;
             #[cfg(exact_theme_modes)]
             self.modes.resolve(&mut style, parent_style.as_deref())?;
-            let cacheable = inline.is_empty().then_some(mount_key);
+            let cacheable = (inline.is_empty() && style.inset_readers() & insets::FONT_PANE == 0)
+                .then_some(mount_key);
             drop(parent_style);
             let (named, inherits) = (style.named, style.inherits);
             if let Some(insets) = &mut self.insets {
@@ -825,6 +864,8 @@ impl LayoutSeam {
             atoms: None,
             formatted_time: false,
             reads_body: false,
+            #[cfg(exact_dials)]
+            dial: 0,
             kind,
             text,
             site,
@@ -853,6 +894,8 @@ impl LayoutSeam {
         };
         self.rows.insert(id, row)?;
         self.subscribe(id, 0, inherits, j)?;
+        #[cfg(exact_dials)]
+        self.sync_dial(id, j)?;
         self.sync_paragraph_runs(id, parent, j, driver)?;
         self.needs_flush = true;
         Ok(())
@@ -943,11 +986,11 @@ impl LayoutSeam {
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
-        if modes == *self.modes {
+        if modes == self.modes.modes {
             return Ok(());
         }
         let roots_only = modes.inks == self.modes.inks && modes.bits == self.modes.bits;
-        j.before_modes(core::mem::replace(&mut self.modes, Box::new(modes)))?;
+        j.before_modes(core::mem::replace(&mut self.modes.modes, modes))?;
         self.clear_mount_memo();
         let boxes: Vec<_> = (self.rows.iter())
             .filter(|(_, row)| !roots_only || row.parent.is_none())
@@ -955,6 +998,8 @@ impl LayoutSeam {
             .collect();
         for id in boxes {
             self.restyle(id, j, driver)?;
+            #[cfg(exact_dials)]
+            self.sync_dial(id, j)?;
         }
         Ok(())
     }
@@ -1048,6 +1093,7 @@ impl LayoutSeam {
             let new = match borrowed.as_deref() {
                 Some(style) => style,
                 None => {
+                    let pane = || self.font_pane(driver.as_deref(), id, row.parent);
                     let style = fresh.insert(row.site.compute(
                         &row.state,
                         &row.inline,
@@ -1056,7 +1102,7 @@ impl LayoutSeam {
                         row.kind,
                         self.body,
                         &self.token_work,
-                        self.insets.as_deref(),
+                        self.insets.as_deref().map(|e| (e, &pane as _)),
                         self.border_grid,
                     )?);
                     #[cfg(exact_theme_modes)]
@@ -1095,6 +1141,8 @@ impl LayoutSeam {
             drop(borrowed);
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
             self.edit(id, j)?.style = new;
+            #[cfg(exact_dials)]
+            self.sync_dial(id, j)?;
             #[cfg(exact_text_fit)]
             if relayout && self.row(id)?.shrunk != 0 {
                 // The share by which its runs shrink depends on the paragraph's own size too.

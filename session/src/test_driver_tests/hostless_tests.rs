@@ -281,6 +281,33 @@ fn a_handler_that_stops_focusout_keeps_it_from_the_elements_around_it() {
     passes(source, tests);
 }
 
+#[test]
+fn a_focus_event_names_the_other_element_and_whether_it_is_inside() {
+    let source = r#"component App:
+  state log = ""
+  action left(e: FocusEvent):
+    log = `${log}-${e.target}>${e.relatedTarget ?? "none"}${e.within ? "+" : ""};`
+  action entered(e: FocusEvent):
+    log = `${log}+${e.target}<${e.relatedTarget ?? "none"}${e.within ? "+" : ""};`
+  view:
+    column:
+      column focusin=entered focusout=left:
+        input id="a" value="" aria-label="A" testId="a"
+        input id="b" value="" aria-label="B" testId="b"
+      input id="c" value="" aria-label="C" testId="c"
+      text log testId="log"
+"#;
+    let tests = r#"test "moves inside the group and out of it":
+  tap "a"
+  expect text "log" == "+a<none;"
+  tap "b"
+  expect text "log" == "+a<none;-a>b+;+b<a+;"
+  tap "c"
+  expect text "log" == "+a<none;-a>b+;+b<a+;-b>c;"
+"#;
+    passes(source, tests);
+}
+
 /// A handler that takes only the key's name ends the route, as on iOS and macOS.
 #[test]
 fn a_key_goes_in_through_keycapture_and_out_through_keydown() {
@@ -539,11 +566,14 @@ fn a_drag_on_a_box_that_an_ignored_style_can_move_is_unknown() {
 fn a_refusal_gives_both_models_reasons_and_every_line() {
     let source = r#"component App:
   derive ids = ["a"]
+  state pages = 1
+  action more:
+    pages = pages + 1
   view:
     column:
       list virtualized=true height=200 estimated-item-height=20:
         for id in ids key=id:
-          list virtualized=true height=100 estimated-item-height=20:
+          list virtualized=true height=100 estimated-item-height=20 reachend=more:
             for other in ids key=other:
               text other
 "#;
@@ -553,6 +583,514 @@ fn a_refusal_gives_both_models_reasons_and_every_line() {
         assert!(rows.contains(said), "{said}: {rows}");
     }
     let named =
-        "A test cannot run `list` (app.contract:7). Use an eager list inside a windowed row.";
+        "A test cannot run `list` (app.contract:10). Use an eager list inside a windowed row.";
     assert_eq!(rows.matches(named).count(), 2, "{rows}");
+}
+
+#[test]
+fn plain_drags_scroll_the_named_port_and_deliver_its_actions() {
+    let source = r#"component App:
+  state top = 0
+  state stops = 0
+  derive ns = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
+  action moved(x: number, y: number):
+    top = y
+  action stop:
+    stops = stops + 1
+  view:
+    column:
+      scroll width=200 height=80 scroll=moved scrollend=stop testId="port":
+        column width=200 height=300 flex-shrink=0
+      list width=200 height=80 virtualized=true estimated-item-height=40 scrollend=stop testId="rows":
+        for n in ns key=n:
+          text n height=40 testId=`row-${n}`
+      scroll width=100 height=60 overflow-x="auto" overflow-y="hidden" testId="strip":
+        row:
+          column width=200 height=50 flex-shrink=0 testId="tile"
+      scroll width=100 height=60 overflow-x="auto" overflow-y="hidden" direction="rtl" testId="left":
+        row:
+          column width=200 height=50 flex-shrink=0 testId="end"
+"#;
+    passes(
+        source,
+        r#"test "move, clamp and return":
+  clock settle
+  tap "port" drag 0 -120
+  expect state top == 120
+  expect state stops == 1
+  tap "port" drag 0 300
+  expect state top == 0
+  expect state stops == 2
+  tap "rows" drag 0 -60
+  expect state stops == 3
+  expect layout "row-2" top == layout "rows" top + 20
+  tap "strip" drag -40 0
+  expect layout "tile" left == layout "strip" left - 40
+  expect layout "end" left == layout "left" left - 100
+  tap "left" drag 40 0
+  expect layout "end" left == layout "left" left - 60
+"#,
+    );
+    assert!(
+        unknown(source, "test \"across\":\n  tap \"port\" drag 30 0\n").contains("needs a host")
+    );
+}
+
+#[test]
+fn a_drag_moves_each_axis_that_scrolls_and_stops_at_its_end() {
+    let source = r#"component App:
+  state said = ""
+  action moved(x: number, y: number):
+    said = `${said} ${x},${y}`
+  action stop:
+    said = `${said} end`
+  view:
+    column:
+      scroll overflow="auto" width=100 height=100 scroll=moved scrollend=stop testId="port":
+        column width=140 height=300 flex-shrink=0 testId="sheet"
+      box overflow="auto" width=100 height=100 testId="box":
+        column width=140 height=300 testId="page"
+      box overflow-x="hidden" overflow-y="auto" width=100 height=100 testId="down":
+        column width=140 height=300 testId="roll"
+      scroll overflow-x="auto" overflow-y="auto" direction="rtl" width=100 height=100 testId="left":
+        column width=140 height=300 flex-shrink=0
+      row overflow="auto" direction="rtl" width=100 height=100 testId="row":
+        column width=140 height=50 flex-shrink=0
+"#;
+    passes(
+        source,
+        r#"test "each axis":
+  tap "port" drag -30 -60
+  expect layout "sheet" left == layout "port" left - 30
+  expect layout "sheet" top == layout "port" top - 60
+  tap "port" drag -60 20
+  tap "port" drag 5 0
+  tap "port" drag 90 900
+  tap "port" drag 10 10
+  expect state said == " 30,60 end 40,40 end 35,40 end 0,0 end"
+test "a box":
+  tap "box" drag -30 -60
+  tap "box" drag 10 -900
+  expect layout "page" left == layout "box" left - 20
+  expect layout "page" top == layout "box" top - 200
+test "one axis":
+  tap "down" drag -30 -60
+  expect layout "roll" left == layout "down" left
+  expect layout "roll" top == layout "down" top - 60
+"#,
+    );
+    let across = "test \"across\":\n  tap \"left\" drag 30 -30\n";
+    assert!(unknown(source, across).contains("needs a host"));
+    let right = "test \"right to left\":\n  tap \"row\" drag 30 0\n";
+    assert!(unknown(source, right).contains("needs a host"));
+}
+
+#[test]
+fn a_list_in_a_row_scrolls_alone_and_shows_the_rows_around_its_viewport() {
+    let source = r#"component App:
+  derive lanes = ["a", "b", "c", "d", "e", "f"]
+  state opened = ""
+  action open(card: string):
+    opened = card
+  view:
+    column:
+      list virtualized=true estimated-item-height=120 width=300 height=200 testId="lanes":
+        for lane in lanes key=lane:
+          column height=120 testId=`lane-${lane}`:
+            list virtualized=true estimated-item-height=30 width=300 height=90 testId=`cards-${lane}`:
+              for card in range(40) key=card:
+                button `Card ${lane} ${card}` press=open(`${card}`) height=30 testId=`${lane}-${card}`
+"#;
+    let far = run_fixture(source, "test \"far\":\n  tap \"Card a 39\"\n");
+    let said = format!("{:?}", failures(&far));
+    assert!(said.contains("found no"), "{said}");
+    passes(
+        source,
+        r#"test "a name":
+  tap "Card a 1"
+  expect state opened == "1"
+test "inner":
+  expect tree has "a-2"
+  expect tree missing "a-6"
+  tap "cards-a" drag 0 -300
+  expect layout "a-10" top == layout "cards-a" top
+  expect tree has "a-12"
+  expect tree missing "a-0"
+  expect tree missing "a-39"
+  expect layout "lane-a" top == layout "lanes" top
+  expect layout "b-0" top == layout "cards-b" top
+"#,
+    );
+}
+
+#[test]
+fn an_inner_list_that_acts_at_an_edge_or_keeps_a_place_needs_a_host() {
+    let mut admitted = vec![
+        "reachend=more",
+        "reachstart=more",
+        "scroll-start=\"end\"",
+        "scrollFollowEnd=true",
+    ];
+    admitted.retain(|attribute| {
+        let source = format!(
+            r#"component App:
+  derive ids = ["a"]
+  state pages = 1
+  action more:
+    pages = pages + 1
+  view:
+    column:
+      list virtualized=true height=200 estimated-item-height=20:
+        for id in ids key=id:
+          list virtualized=true height=100 estimated-item-height=20 {attribute}:
+            for other in ids key=other:
+              text other
+"#
+        );
+        let outcome = run_fixture(&source, "test \"x\":\n  expect state pages == 1\n");
+        let said = format!("{:?}", failures(&outcome));
+        !said.contains("A test cannot run `list` (app.contract:10).")
+    });
+    assert!(admitted.is_empty(), "{admitted:?}");
+}
+
+#[test]
+fn content_that_shrinks_keeps_each_axis_of_a_dragged_box_in_its_range() {
+    let source = r#"component App:
+  state wide = true
+  state tall = true
+  action narrow:
+    wide = false
+  action low:
+    tall = false
+  view:
+    column:
+      row overflow="auto" width=100 height=100 testId="row":
+        column width=(wide ? 140 : 80) height=(tall ? 300 : 80) flex-shrink=0 testId="page"
+      box overflow="auto" width=100 height=100 testId="box":
+        column width=(wide ? 140 : 80) height=(tall ? 300 : 80) testId="sheet"
+      scroll overflow="auto" width=100 height=100 testId="port":
+        column width=(wide ? 140 : 80) height=(tall ? 300 : 80) flex-shrink=0 testId="roll"
+      button "Narrow" press=narrow testId="narrow"
+      button "Low" press=low testId="low"
+"#;
+    for (outer, inner) in [("row", "page"), ("box", "sheet"), ("port", "roll")] {
+        for (press, left, top) in [("narrow", 0, 60), ("low", 30, 0)] {
+            let test = format!(
+                r#"test "{outer} {press}":
+  tap "{outer}" drag -30 -60
+  tap "{press}"
+  expect layout "{inner}" left == layout "{outer}" left - {left}
+  expect layout "{inner}" top == layout "{outer}" top - {top}
+"#
+            );
+            passes(source, &test);
+        }
+    }
+}
+
+#[test]
+fn an_action_and_a_scroll_step_see_a_box_where_a_drag_left_it() {
+    let source = r#"component App:
+  state said = ""
+  action read:
+    let at = frame("sheet")
+    let port = frame("box")
+    said = `${at.x - port.x},${at.y - port.y}`
+  view:
+    column:
+      box overflow="auto" width=100 height=100 testId="box" id="box":
+        column width=140 height=300 testId="sheet" id="sheet":
+          column height=250
+          text "Low" testId="low"
+      button "Read" press=read testId="read"
+"#;
+    passes(
+        source,
+        r#"test "frame":
+  tap "read"
+  expect state said == "0,0"
+  tap "box" drag -30 -60
+  tap "read"
+  expect state said == "-30,-60"
+test "scroll":
+  scroll "low"
+  expect layout "low" bottom == layout "box" bottom
+test "scroll after a drag":
+  tap "box" drag -30 -60
+  scroll "low"
+  expect layout "low" bottom == layout "box" bottom
+  expect layout "sheet" left == layout "box" left - 30
+"#,
+    );
+}
+
+const TILE: &str = "  column width=200 height=300 flex-shrink=0";
+
+fn dragged(view: &str, by: &str) -> serde_json::Value {
+    let actions = "  state top = 0\n  action moved(x: number, y: number):\n    top = y\n  action panned(x: number, y: number):\n    hot = true\n";
+    let test = format!("test \"drag\":\n  tap \"port\" drag {by}\n  expect state top == 60\n");
+    let outcome = run_fixture(&app(["", actions, view]), &test);
+    outcome.result["tests"][0].clone()
+}
+
+fn port(attributes: &str) -> String {
+    format!("scroll width=200 height=80 scroll=moved {attributes} testId=\"port\":")
+}
+
+fn inside(parent: &str, view: &str) -> String {
+    format!("{parent}:\n  {}", view.replace('\n', "\n  "))
+}
+
+fn needs_host(view: &str, by: &str) {
+    let test = dragged(view, by);
+    let said = test["unknown"].as_str().unwrap_or_default();
+    assert!(said.contains("needs a host"), "{by}\n{view}\n{test:#}");
+}
+
+#[test]
+fn a_drag_that_does_more_or_less_than_scroll_needs_a_host() {
+    for attributes in [
+        "refresh=flip",
+        "scrolldragstart=flip",
+        "scrolldragend=flip",
+        "scrollsnapchange=flip",
+        "scroll-snap-type=\"y mandatory\"",
+        "overflow=\"hidden\"",
+        "overflow=\"clip\"",
+        "overflow=\"visible\"",
+        "overflow-y=\"visible\"",
+        "pointer-events=\"none\"",
+        "touch-action=\"none\"",
+        "pan=panned",
+        "keyboardDismissMode=\"on-drag\"",
+    ] {
+        needs_host(&format!("{}\n{TILE}", port(attributes)), "0 -60");
+    }
+    let swiped = port("overflow=\"auto\" gesture=\"swipe(left)\" swipeleft=flip");
+    needs_host(
+        &format!("{swiped}\n  column width=400 height=300 flex-shrink=0"),
+        "-60 -60",
+    );
+    let across = port("overflow-x=\"auto\" gesture=\"swipe(left)\" swipeleft=flip");
+    needs_host(
+        &format!("{across}\n  column width=400 height=50 flex-shrink=0"),
+        "-60 0",
+    );
+    let plain = format!("{}\n{TILE}", port(""));
+    for by in [
+        "0 0",
+        "0 -60 from 10 10",
+        "0 -60 press 10",
+        "0 -60 over 10",
+        "0 -60 hold 10",
+    ] {
+        needs_host(&plain, by);
+    }
+}
+
+#[test]
+fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
+    let plain = format!("{}\n{TILE}", port(""));
+    for child in ["touch-action=\"none\"", "pan=panned", "pointermove=flip"] {
+        needs_host(&format!("{plain} {child}"), "0 -60");
+    }
+    let nested = "  scroll width=200 height=80:\n    column width=200 height=300 flex-shrink=0";
+    needs_host(&format!("{}\n{nested}\n{TILE}", port("")), "0 -60");
+    for parent in ["column pan=panned", "column pointerdown=flip"] {
+        needs_host(&inside(parent, &plain), "0 -60");
+    }
+    let cover = |style: &str| {
+        let boxes =
+            format!("{plain}\nbox position=\"absolute\" top=0 left=0 width=200 height=80{style}");
+        inside("box width=200 height=80 position=\"relative\"", &boxes)
+    };
+    needs_host(&cover(""), "0 -60");
+    let covered = cover(" role=\"group\"");
+    let names_the_cover = |by: &str| {
+        let test = dragged(&covered, by);
+        let said = test["unknown"].as_str().unwrap_or_default();
+        assert!(said.contains("needs a host"), "{by}\n{test:#}");
+        said.contains("because group node ") && said.contains("at the center")
+    };
+    assert!(names_the_cover("0 -60"));
+    // This touch does not start in the center.
+    assert!(!names_the_cover("0 -60 from 10 10"));
+
+    // These do not hold the finger, as in a browser.
+    let strip = "  scroll width=200 height=80 overflow-x=\"auto\" overflow-y=\"hidden\":\n    row:\n      column width=400 height=50 flex-shrink=0";
+    for view in [
+        cover(" pointer-events=\"none\""),
+        inside("column touch-action=\"none\"", &plain),
+        format!("{}\n{strip}\n{TILE}", port("")),
+        format!("{plain} gesture=\"swipe(left)\" swipeleft=flip"),
+        format!(
+            "{}\n  button \"Act\" press=flip width=200 height=80\n{TILE}",
+            port("")
+        ),
+        format!(
+            "{}\n{TILE}",
+            port("overflow-x=\"hidden\" overflow-y=\"visible\"")
+        ),
+    ] {
+        let test = dragged(&view, "0 -60");
+        let ran =
+            test.get("unknown").is_none() && test["failures"].as_array().is_some_and(Vec::is_empty);
+        assert!(ran, "{view}\n{test:#}");
+    }
+}
+
+#[test]
+fn a_page_reads_the_pointer_that_a_test_prefers() {
+    let source = r#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string, anyPointer: string[], anyHover: string }
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    text `${screen.pointer} ${screen.hover} ${screen.anyPointer.join(",")} ${screen.anyHover}` testId="screen"
+"#;
+    passes(
+        source,
+        r#"test "finger":
+  prefer pointer coarse
+  expect text "screen" == "coarse none coarse none"
+  prefer pointer fine
+  expect text "screen" == "fine hover fine hover"
+test "no preference":
+  expect text "screen" == "fine hover fine hover"
+"#,
+    );
+}
+
+#[test]
+fn aria_disabled_refuses_the_input_that_a_browser_test_refuses() {
+    let source = r#"component App:
+  state said = ""
+  action press:
+    said = "press"
+  action edit(value: string):
+    said = value
+  action picked(files: Picked[]):
+    said = "picked"
+  view:
+    column aria-disabled=true:
+      button "Under" press=press testId="under"
+      input value=said input=edit aria-label="Draft" testId="draft"
+      input type="file" change=picked aria-label="Photo" testId="photo"
+      column width=40 height=40 pointerdown=press testId="pad"
+"#;
+    passes(
+        source,
+        r#"test "refused":
+  tap "under" expect refusal
+  type "draft" "b" expect refusal
+  expect enabled "under"
+  expect state said == ""
+"#,
+    );
+    let pad = run_fixture(source, "test \"pad\":\n  tap \"pad\" drag 0 9\n");
+    assert!(format!("{:?}", failures(&pad)).contains("is unavailable"));
+    let photo = run_fixture(source, "test \"photo\":\n  pick \"photo\" cancel\n");
+    let said = format!("{:?}", failures(&photo));
+    assert!(
+        said.contains("needs a visible, enabled file input"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_touch_goes_out_from_its_target_until_a_handler_stops_it() {
+    let source = r#"component App:
+  state said = ""
+  action tell(what: string):
+    said = `${said} ${what}`
+  action keep(what: string):
+    said = `${said} ${what}`
+    stopPropagation()
+  action place(e: PointerEvent):
+    said = `${said} page+${e.offsetX},${e.offsetY}`
+  view:
+    column width=300 padding-top=10 padding-left=20 pointerdown=place pointerup=tell("page-") testId="page":
+      column width=100 height=40 pointerdown=tell("tip+") pointerup=tell("tip-") testId="tip"
+      column width=100 height=40 pointerdown=tell("held+") pointerup=keep("held-") testId="held"
+      column width=100 height=40 pointerdown=keep("shut+") pointerup=keep("shut-") testId="shut"
+      column pointerup=tell("around-"):
+        column width=100 height=40 pointerup=keep("lift-") testId="lift"
+"#;
+    passes(
+        source,
+        r#"test "pairs":
+  tap "tip" drag 0 9
+  expect state said == " tip+ page+70,30 tip- page-"
+test "a stopped lift":
+  tap "held" drag 0 9
+  expect state said == " held+ page+70,70 held- page-"
+test "a stopped touch":
+  tap "shut" drag 0 9
+  expect state said == " shut+ shut-"
+test "a lift alone":
+  tap "lift" drag 0 9
+  expect state said == " page+70,150 page- lift-"
+"#,
+    );
+}
+
+#[test]
+fn a_plain_text_has_the_baseline_that_layout_measured() {
+    let source = r#"component App:
+  view:
+    column align-items="flex-start":
+      text "Words" font-size=16 testId="words"
+      text "Words" font-size=32 padding-top=10 testId="large"
+      column height=10 testId="box"
+"#;
+    passes(
+        source,
+        r#"test "baseline":
+  expect layout "words" baseline >= layout "words" top + 12
+  expect layout "words" baseline <= layout "words" bottom
+  expect layout "large" baseline >= layout "large" top + 34
+  expect layout "large" baseline <= layout "large" bottom
+"#,
+    );
+    let none = "test \"box\":\n  expect layout \"box\" baseline == 0\n";
+    let said = format!("{:?}", failures(&run_fixture(source, none)));
+    assert!(said.contains("no reported text baseline"), "{said}");
+}
+
+#[test]
+fn a_key_a_tap_and_a_drag_say_what_they_were_meant_for() {
+    let source = r#"component App:
+  state log = ""
+  action first(k: string, e: KeyboardEvent):
+    if k == "ArrowDown":
+      preventDefault()
+  action last(k: string, e: KeyboardEvent):
+    log = `${k} ${e.target}${e.defaultPrevented ? " prevented" : ""}`
+  action pressed(e: MouseEvent):
+    log = `press ${e.target}[${e.pointerType}]${e.defaultPrevented}`
+  action down:
+    log = ""
+  action moved(e: PointerEvent):
+    log = `${log}${e.target} ${e.movementX},${e.movementY} ${e.width}x${e.height};`
+  view:
+    column:
+      column keydown=last:
+        input id="title" keydown=first value="" aria-label="Title" testId="title"
+      button id="save" press=pressed testId="save":
+        text "Save" id="label"
+      view id="pad" width=100 height=100 pointerdown=down pointermove=moved testId="pad"
+      text log testId="log"
+"#;
+    let tests = r#"test "each event names its element":
+  tap "title"
+  type "title" key "ArrowDown"
+  expect text "log" == "ArrowDown title prevented"
+  type "title" key "ArrowUp"
+  expect text "log" == "ArrowUp title"
+  tap "save"
+  expect text "log" == "press save[]false"
+  tap "pad" drag 0 -20
+  expect text "log" == "pad 0,-20 1x1;"
+"#;
+    passes(source, tests);
 }

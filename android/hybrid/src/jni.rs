@@ -73,19 +73,27 @@ mod dynamic_colours;
 mod exit;
 #[cfg(not(exact_no_gestures))]
 mod gestures;
+#[cfg(exact_app_secrets)]
+mod kept_secrets;
 #[cfg(exact_layout_motion)]
 mod layout;
 #[cfg(exact_orientationlock)]
 mod orientation;
 #[cfg(exact_page)]
 mod page;
+#[cfg(exact_video_picture)]
+mod picture;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]
 mod player;
 mod raw;
+#[cfg(exact_event_streams)]
+mod streams;
 #[cfg(test)]
 mod strings_tests;
+#[cfg(all(exact_native, exact_android_surfaces))]
+mod surfaces;
 #[cfg(exact_wakelock)]
 mod wake;
 #[cfg(exact_wall_clock)]
@@ -250,6 +258,10 @@ unsafe fn try_read_jstring(env: JNIEnv, s: JString) -> Option<String> {
 }
 
 unsafe fn try_read_jstring_utf16(env: JNIEnv, s: JString) -> Option<String> {
+    crate::fields::decode_utf16_strict(&try_read_utf16(env, s)?)
+}
+
+unsafe fn try_read_utf16(env: JNIEnv, s: JString) -> Option<Vec<u16>> {
     if s.is_null() {
         return None;
     }
@@ -260,7 +272,7 @@ unsafe fn try_read_jstring_utf16(env: JNIEnv, s: JString) -> Option<String> {
         return None;
     }
     if len == 0 {
-        return Some(String::new());
+        return Some(Vec::new());
     }
     let mut units = vec![0u16; len as usize];
     let region_fn: extern "C" fn(JNIEnv, JString, JSize, JSize, *mut u16) =
@@ -269,7 +281,7 @@ unsafe fn try_read_jstring_utf16(env: JNIEnv, s: JString) -> Option<String> {
     if raw::exception_pending(env) {
         return None;
     }
-    crate::fields::decode_utf16_strict(&units)
+    Some(units)
 }
 
 unsafe fn read_jstring(env: JNIEnv, s: JString) -> String {
@@ -1084,6 +1096,21 @@ session_jni!(Java_exact_android_KeyNative_send(
     u8::from(session.key(revision as u64, node as u32, generation as u32, key, now_ms.max(0) as u64))
 });
 
+/// The atoms of a plain field's text, which its editor asks for after each edit.
+#[cfg(all(exact_native, exact_inline_atoms))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_AtomNative_tokens(
+    env: JNIEnv,
+    _class: JClass,
+    source: JString,
+    kinds: JString,
+    faces: JString,
+) -> JString {
+    let source = try_read_utf16(env, source).unwrap_or_default();
+    let [kinds, faces] = [kinds, faces].map(|text| read_jstring(env, text));
+    new_jstring(env, &crate::fields::atoms(&source, &kinds, &faces))
+}
+
 session_jni!(Java_exact_android_Native_nativeEvent(
     env, session: &mut Session,
     revision: JLong,
@@ -1116,11 +1143,11 @@ session_jni!(Java_exact_android_Native_scroll(
 });
 
 session_jni!(Java_exact_android_Native_quietInterval(
-    env, session: &Session,
+    env, session: &mut Session,
     node: JInt,
     out_arr: JFloatArray,
 ) -> JBoolean, fallback(0), reject(out_arr.is_null()) {
-    let Some((lo, hi)) = session.quiet_interval(node as u32) else {
+    let Some((lo, hi)) = session.hand_quiet_interval(node as u32) else {
         return 0;
     };
     let pair = [lo, hi];
@@ -1182,6 +1209,17 @@ session_jni!(Java_exact_android_Native_resizeWindow(
     #[cfg(exact_material_type)]
     session.engine_mut().stage_window_font(None);
     bottom.unwrap_or(f32::NAN)
+});
+
+// NaN is a display that reports no round corner.
+#[cfg(exact_display_corner)]
+session_jni!(Java_exact_android_CornerNative_set(
+    _env, session: &mut Session,
+    radius: JFloat,
+    now_ms: JLong,
+) -> (), fallback(()) {
+    let radius = Some(radius).filter(|radius| !radius.is_nan());
+    session.set_display_corner(radius, now_ms.max(0) as u64);
 });
 
 #[cfg(exact_reduced_motion)]
@@ -1253,7 +1291,7 @@ session_jni!(Java_exact_android_Native_nextDeadline(
     if !out_arr.is_null() {
         let len_fn: extern "C" fn(JNIEnv, JArray) -> JSize =
             std::mem::transmute(env_fn(env, FN_GET_ARRAY_LENGTH));
-        if len_fn(env, out_arr) < 2 {
+        if len_fn(env, out_arr) < 3 {
             return 0;
         }
     }
@@ -1262,12 +1300,20 @@ session_jni!(Java_exact_android_Native_nextDeadline(
         return 0;
     };
     if !out_arr.is_null() {
-        let pair = [scheduled.delay_ms, scheduled.at_ms];
+        let answer = [scheduled.delay_ms, scheduled.at_ms, scheduled.frame_ms];
         let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
             std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
-        set(env, out_arr, 0, 2, pair.as_ptr());
+        set(env, out_arr, 0, 3, answer.as_ptr());
     }
     scheduled.token as JLong
+});
+
+#[cfg(any(not(exact_core_product), exact_clock))]
+session_jni!(Java_exact_android_Native_presentFrames(
+    _env, session: &mut Session,
+    interval_ms: JDouble,
+) -> (), fallback(()) {
+    session.present_frames(interval_ms);
 });
 
 #[cfg(any(not(exact_core_product), exact_clock))]
@@ -1281,14 +1327,6 @@ session_jni!(Java_exact_android_Native_wakeDeadline(
         crate::WakeOutcome::Ran => 1,
         crate::WakeOutcome::Refused => 2,
     }
-});
-
-#[cfg(any(not(exact_core_product), exact_clock))]
-session_jni!(Java_exact_android_Native_setClockPaused(
-    _env, session: &mut Session,
-    paused: JBoolean,
-) -> (), fallback(()) {
-    session.set_clock_paused(paused != 0);
 });
 
 #[cfg(all(exact_native, exact_dialogs))]
@@ -1368,19 +1406,26 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     env, session: &mut Session,
     id: JLong,
     reply: JByteArray,
-    target_gone: JBoolean,
+    failure: JInt,
     now: JLong,
 ) -> JBoolean, fallback(0) {
-    if target_gone != 0 {
-        return session.lose_command_target(id as u64, now as u64) as JBoolean;
-    }
-    // Kotlin sends null for a call that failed.
+    // A failed call has no reply, or for 4 its code, a space and its reason.
     let bytes = if reply.is_null() {
         None
     } else {
         read_byte_array(env, reply)
     };
-    session.complete_local_call(id as u64, bytes, now as u64) as JBoolean
+    let failure = match failure {
+        1 => Some("targetGone"),
+        2 => Some("TooLarge"),
+        3 => Some("PermissionDenied"),
+        4 => {
+            let named = bytes.and_then(|text| String::from_utf8(text).ok());
+            return session.answer_local_call(id as u64, Err(named.as_deref()), now as u64) as JBoolean;
+        }
+        _ => None,
+    };
+    session.answer_local_call(id as u64, bytes.ok_or(failure), now as u64) as JBoolean
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls), feature = "app-modules"))]

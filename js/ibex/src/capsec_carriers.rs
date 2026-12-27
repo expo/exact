@@ -9,10 +9,11 @@
 
 use crate::capsec::{
     cap_denied_js, sanitize_summary, BudgetDebit, BudgetLease, CapSecSession, DenialReason,
-    DenialRecord,
+    DenialRecord, LOCAL_NETWORK_GRANT,
 };
 use crate::download::{self, Download, StagedFile, Written};
 use crate::upload::{self, FilePart, RequestBody, Upload};
+use exact_grants::policy::APP_PRINCIPAL;
 use exact_grants::{
     is_cloud_metadata, is_local_network, origin_of, Grant, HttpMethod, Operation, Origin,
 };
@@ -100,8 +101,8 @@ pub struct HttpRequest {
     pub body: Vec<u8>,
     /// Sent instead of `body`, which is then empty. Only a transport that opens files gets one.
     pub file: Option<Arc<FilePart>>,
-    /// The body of the reply can go to an app file, so it may be long.
-    pub saves: bool,
+    /// A file or a reader takes the body as it arrives. Use an idle timeout.
+    pub streaming: bool,
 }
 
 /// Raw HTTP response returned by [`HttpTransport`].
@@ -360,6 +361,43 @@ impl ExactHttpCarrier {
         vm_heap_headroom: usize,
         to: Option<Download>,
     ) -> Result<(HttpResponse, Option<Written>), CarrierError> {
+        let mut response = self.response(
+            principal,
+            url,
+            method_str,
+            headers,
+            body,
+            vm_heap_headroom,
+            Destination::Collect(to),
+        )?;
+        let mut head = response.head();
+        let written = match response.save {
+            Some(save) => Some(save(&response.lease, response.reply.body)?),
+            None => {
+                head.body = read_response(
+                    &self.session,
+                    &response.lease,
+                    response.reply.body,
+                    response.headroom,
+                )?;
+                None
+            }
+        };
+        Ok((head, written))
+    }
+
+    /// Hold the final hop's grant until the consumer has finished with its body.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn response(
+        &self,
+        principal: &str,
+        url: &str,
+        method_str: &str,
+        headers: Vec<(String, String)>,
+        body: RequestBody,
+        vm_heap_headroom: usize,
+        destination: Destination,
+    ) -> Result<AdmittedResponse<'_>, CarrierError> {
         if self
             .armed
             .as_ref()
@@ -392,9 +430,10 @@ impl ExactHttpCarrier {
                 (Vec::new(), (upload.open)(self, principal, upload, epoch)?)
             }
         };
-        let mut save = match to {
-            Some(to) => Some((to.stage)(self, principal, to.path, epoch)?),
-            None => None,
+        let streaming = !matches!(destination, Destination::Collect(None));
+        let mut save = match destination {
+            Destination::Collect(Some(to)) => Some((to.stage)(self, principal, to.path, epoch)?),
+            _ => None,
         };
         for hop in 0..=MAX_REDIRECT_HOPS {
             let (current_origin, url) = parse_http_origin(&current_url)?;
@@ -449,7 +488,9 @@ impl ExactHttpCarrier {
                 ));
             }
             for &ip in &ips {
-                if !self.is_resolved_ip_permitted(principal, &current_origin, current_method, ip) {
+                if let Err(suggested_minimal_grant) =
+                    self.check_resolved_ip(principal, &current_origin, current_method, ip)
+                {
                     let denial = DenialRecord {
                         turn_id: self.session.turn_id(),
                         principal: principal.to_string(),
@@ -460,7 +501,7 @@ impl ExactHttpCarrier {
                         )),
                         reason: DenialReason::OutsideGrant,
                         untrusted: true,
-                        suggested_minimal_grant: None,
+                        suggested_minimal_grant,
                     };
                     self.session.emit_denial(&denial);
                     return Err(CarrierError::Denied(denial));
@@ -475,7 +516,7 @@ impl ExactHttpCarrier {
                 headers: current_headers,
                 body: current_body,
                 file: current_file,
-                saves: save.is_some(),
+                streaming,
             };
             self.session
                 .debit_response_bytes(&lease, 0)
@@ -500,28 +541,15 @@ impl ExactHttpCarrier {
             let resp = resp?;
             // Enforce the minimum even for in-memory transports with no delegate.
             reserve(header_bytes(&resp.headers).saturating_add(3))?;
-            let save = save.take_if(|_| (200..300).contains(&resp.status));
-            let (body, written) = match save {
-                Some(save) => (Vec::new(), Some(save(&lease, resp.body)?)),
-                None => {
-                    let headroom = vm_heap_headroom - reserved;
-                    let body = read_response(&self.session, &lease, resp.body, headroom)?;
-                    (body, None)
-                }
-            };
-            let resp = HttpResponse {
-                status: resp.status,
-                headers: resp.headers,
-                body,
-            };
-
-            if is_redirect_status(resp.status) {
+            let headroom = vm_heap_headroom - reserved;
+            let location =
+                find_header(&resp.headers, "location").filter(|_| is_redirect_status(resp.status));
+            if let Some(location) = location {
                 if hop == MAX_REDIRECT_HOPS {
                     return Err(CarrierError::Transport("too many HTTP redirects".into()));
                 }
-                let Some(location) = find_header(&resp.headers, "location") else {
-                    return Ok((resp, None));
-                };
+                // Charge intermediate bodies under their own leases.
+                read_response(&self.session, &lease, resp.body, headroom)?;
                 let next_url = resolve_redirect_url(&req.url, location)?;
                 current_headers = req.headers;
                 current_body = req.body;
@@ -543,7 +571,14 @@ impl ExactHttpCarrier {
                 current_url = next_url;
                 continue;
             }
-            return Ok((resp, written));
+            let save = save.take_if(|_| (200..300).contains(&resp.status));
+            return Ok(AdmittedResponse {
+                session: &self.session,
+                reply: resp,
+                lease,
+                headroom,
+                save,
+            });
         }
         Err(CarrierError::Transport("too many HTTP redirects".into()))
     }
@@ -629,22 +664,23 @@ impl ExactHttpCarrier {
         self.fetch(principal, url, method, Vec::new(), body, vm_heap_headroom)
     }
 
-    fn is_resolved_ip_permitted(
+    /// A package or session may refuse an address the app already allows.
+    fn check_resolved_ip(
         &self,
         principal: &str,
         req_origin: &Origin,
         method: HttpMethod,
         ip: IpAddr,
-    ) -> bool {
+    ) -> Result<(), Option<String>> {
         // The global check excludes metadata addresses, including embedded IPv4.
         // Only the remaining addresses need formatting for the grant checks.
         if is_globally_routable_ip(ip) {
-            return true;
+            return Ok(());
         }
         // Cloud instance metadata endpoints (including CGNAT metadata 100.100.100.200)
         // are NEVER permitted under any grant.
         if is_disallowed_metadata_ip(ip) {
-            return false;
+            return Err(None);
         }
         let ip_host = host_of(ip);
         // Non-global resolved IP (unspecified, loopback, private, link-local, CGNAT,
@@ -654,7 +690,7 @@ impl ExactHttpCarrier {
         let session_grant = self.session.session_grant_snapshot();
         let app_grants = &self.session.policy().policy().app;
         let pkg_grants = self.session.policy().grants_for_principal(principal);
-        let all_admit_ip = |grants: &exact_grants::GrantSet| {
+        let admits_ip = |grants: &exact_grants::GrantSet| {
             grants.iter().any(|g| match g {
                 Grant::Fetch(o) => o == &ip_origin,
                 Grant::FetchLocalNetwork { loopback } => {
@@ -674,7 +710,16 @@ impl ExactHttpCarrier {
                 _ => false,
             })
         };
-        all_admit_ip(app_grants) && all_admit_ip(pkg_grants) && all_admit_ip(&session_grant)
+        if !admits_ip(app_grants) {
+            return Err(
+                (principal == APP_PRINCIPAL && needs_local_network(req_origin, ip))
+                    .then(|| LOCAL_NETWORK_GRANT.into()),
+            );
+        }
+        if !admits_ip(pkg_grants) || !admits_ip(&session_grant) {
+            return Err(None);
+        }
+        Ok(())
     }
 }
 
@@ -695,6 +740,13 @@ fn choose_address(origin: &Origin, ips: &[IpAddr]) -> Result<IpAddr, CarrierErro
             origin.host, ips[0]
         ))
     })
+}
+
+/// Whether [`LOCAL_NETWORK_GRANT`] would let a request for `origin` go to `ip`. [`choose_address`]
+/// refuses a public name in plain HTTP with the grant too.
+fn needs_local_network(origin: &Origin, ip: IpAddr) -> bool {
+    is_local_network(&host_of(ip), false)
+        && (origin.scheme != "http" || is_local_network(&origin.host, false))
 }
 
 /// Whether a redirect leaves a device that answers in plain HTTP for anything outside the local
@@ -851,6 +903,33 @@ fn is_globally_routable_v6(v6: Ipv6Addr) -> bool {
 /// Writes the body of a reply that was admitted under the lease.
 pub(crate) type Save<'a> =
     Box<dyn FnOnce(&BudgetLease, Box<dyn Read>) -> Result<Written, CarrierError> + 'a>;
+
+pub(crate) enum Destination {
+    Collect(Option<Download>),
+    Reader,
+}
+
+pub(crate) struct AdmittedResponse<'a> {
+    session: &'a CapSecSession,
+    reply: HttpResponse<Box<dyn Read>>,
+    lease: BudgetLease,
+    headroom: usize,
+    save: Option<Save<'a>>,
+}
+
+impl AdmittedResponse<'_> {
+    pub(crate) fn head(&mut self) -> HttpResponse {
+        HttpResponse {
+            status: self.reply.status,
+            headers: std::mem::take(&mut self.reply.headers),
+            body: Vec::new(),
+        }
+    }
+
+    pub(crate) fn read(&mut self, bytes: &mut [u8]) -> Result<usize, CarrierError> {
+        read_admitted(self.session, &self.lease, &mut *self.reply.body, bytes)
+    }
+}
 
 /// The next bytes under the initiating lease, or none at the end of the body.
 fn read_admitted(

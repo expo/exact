@@ -491,7 +491,7 @@ Set `Sources::MEDIA_RATE` to bind `playbackRate` on audio or video.
 Use 1 for normal speed. The host clamps the ratio to 0.25–4. The
 decoder can support a smaller range. After opening a track, the host
 applies the latest request before playing. A confirmed speed sends
-`ratechange` with no arguments. If the decoder declines, `error` receives
+`ratechange`, whose action can take it as a number. If the decoder declines, `error` receives
 `"playbackRate"` and the track remains playable. Keep this case separate
 from a failed track.
 
@@ -1765,8 +1765,10 @@ to bind the same action on buttons inside the root.
 In [Files](../../apps/files/app.contract) the root binds `keydown=navigate(-1)` and each row button binds
 `keydown=navigate(i)`. In `navigate(rowIndex: number, key: string,
 event: KeyboardEvent)`, a negative index means the key reached
-the root. Tab moves focus without requiring a second cursor in
-application state. A button listener gets one key at a time.
+the root. A row calls `stopPropagation()`, because the key would
+go on to the root and act twice. Tab moves focus without
+requiring a second cursor in application state. A button listener
+gets one key at a time.
 Leave this option off for grids.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to

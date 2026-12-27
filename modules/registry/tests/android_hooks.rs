@@ -117,12 +117,17 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "events",
-        Refused("Remove pushEvents(), setAppBadge() and clearAppBadge() on Android"),
+        Called("PushProvider.kt", &[], &[]),
     ),
     (
         "@exact/notifications",
         "badge",
         Refused("Android has no call that sets the number on an icon"),
+    ),
+    (
+        "@exact/notifications",
+        "settings",
+        Refused("notificationSettings()"),
     ),
     (
         "@exact/background",
@@ -158,7 +163,18 @@ const SLICES: &[(&str, &str, Android)] = &[
         "camera",
         Served("ExactMediaCamera.kt", &["android.permission.CAMERA"]),
     ),
-    ("@exact/media", "video", Refused("only in an iOS app.")),
+    (
+        "@exact/media",
+        "video",
+        Called(
+            "VideoProvider.kt",
+            &[
+                "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO",
+            ],
+            &["startVideoRecording"],
+        ),
+    ),
     (
         "@exact/media",
         "playback",
@@ -176,6 +192,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "@exact/clipboard",
         "kinds",
         Refused("clipboardKinds on Linux"),
+    ),
+    (
+        "@exact/clipboard",
+        "detect",
+        Refused("hasProbableWebURL on iOS and macOS"),
     ),
     ("@exact/keyboard", "core", Served("ExactKeyboard.kt", &[])),
     (
@@ -391,7 +412,8 @@ fn served_failures(
         };
         if let Some(pressed) = pressed {
             let mut calls: Vec<_> = (schema.operations.iter())
-                .filter(|op| op.slice == slice)
+                // Contract refuses this call by name on Android.
+                .filter(|op| op.slice == slice && op.name != exact_pkg_media::MUTE_VIDEO)
                 .map(|op| (&op.name, op.requires_user_activation))
                 .collect();
             if calls.is_empty() {
@@ -483,7 +505,7 @@ fn refused_failures(package: &Package, slice: &str, phrase: &str) -> Vec<String>
     let declared = (schema.providers.iter())
         .flat_map(|p| &p.targets)
         .filter(|t| t.target == Target::Android)
-        .find_map(|t| t.refusal_for_slice(slice));
+        .find_map(|t| schema.slice_refusal(t, slice));
     match android_closure(&[schema], &[(&schema.package_id, slice)]) {
         Ok(_) => failures.push(format!("{subject}: links on Android, declared refused")),
         Err(refusal) => {

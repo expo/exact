@@ -208,9 +208,11 @@ where
     /// This door's own identity, which every sign-in ticket it issues carries.
     pub(crate) id: u128,
     pub(crate) config: DoorConfig,
-    windows: W,
+    pub(crate) windows: W,
+    #[cfg(exact_root_settings)]
+    settings: Option<crate::windows::OpenSettings>,
     directories: Directories<D>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     /// The inner plan: the shapes of the account sources' rows.
     plan: Plan,
     name: String,
@@ -327,7 +329,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     pub fn open_window(&mut self, id: u64, url: &str) {
         let first = self.windows.vacant();
         let wake = self.wake.clone();
-        self.windows.app.register_window(id, None, move || wake());
+        self.windows.app().register_window(id, None, move || wake());
         self.windows.open.insert(id, url.into());
         if self.leaving() {
             return;
@@ -344,7 +346,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         let opened = match &mut self.stage {
             Stage::Inside(started, key) => {
                 let kept = read_account_kept(&self.config.base, key);
-                let account = Account { key, kept: &kept };
+                let account = Account {
+                    key,
+                    kept: &kept,
+                    #[cfg(exact_root_settings)]
+                    settings: self.settings,
+                };
                 self.windows.inside(&mut started.engine, &select, &account)
             }
             Stage::Outside(engines, _) => {
@@ -365,7 +372,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         if self.windows.open.remove(&id).is_none() {
             return;
         }
-        self.windows.app.unregister_window(id);
+        self.windows.app().unregister_window(id);
         self.forget(id);
         match &mut self.stage {
             Stage::Inside(started, _) => started.engine.close(id),
@@ -480,6 +487,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             name: opened.declaration().name.clone(),
             config,
             windows,
+            #[cfg(exact_root_settings)]
+            settings: None,
             directories,
             wake,
             live: Arc::new(AtomicU64::new(0)),
@@ -506,6 +515,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         };
         door.stage = door.enter_stage();
         Ok(door)
+    }
+
+    /// Select a store for each partition before pumping or opening any windows.
+    #[cfg(exact_root_settings)]
+    pub fn set_account_settings(&mut self, open: crate::windows::OpenSettings) {
+        self.settings = Some(open);
     }
 
     pub fn snapshot(&self) -> &AccountSnapshot {
@@ -687,6 +702,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             }
         }
         self.advance();
+        let shares = true;
+        #[cfg(test)]
+        let shares = shares && self.seed != Seed::SharesNothing;
+        if shares {
+            W::share(&mut self.stage);
+        }
         // Answering a call can deliver to the engine and release more work and calls.
         loop {
             self.collect_work();
@@ -1125,6 +1146,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let fence = self.fence();
         let mut started = started.with_door(move |writer| Fenced::new(writer, fence));
         let account = Account {
+            #[cfg(exact_root_settings)]
+            settings: self.settings,
             kept: &read_account_kept(&self.config.base, &key),
             key: &key,
         };
@@ -1148,6 +1171,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     fn enter_stage(&mut self) -> Stage<W> {
         let _ = self.verify();
         let snapshot = self.controller.snapshot().clone();
+        let renews = snapshot.generation != self.login;
+        #[cfg(test)]
+        let renews = renews && self.seed != Seed::KeepsSettings;
+        if renews {
+            self.windows.renew();
+        }
         (self.login, self.opened) = (snapshot.generation, self.verified);
         if snapshot.state == AccountState::SignedIn && !self.windows.vacant() {
             if W::LEAVES_FIRST && self.contended {

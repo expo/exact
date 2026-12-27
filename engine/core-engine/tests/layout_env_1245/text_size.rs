@@ -226,7 +226,10 @@ fn a_grouped_value_moves_below_its_title_as_in_a_value_cell() {
     let symbol = "image \"symbol:settings\" testId=\"lead\"";
     let tile = "column width=30 height=30 testId=\"lead\":\n            image \"symbol:settings\"";
     let long = "text \"Saturday, October 17, 2026 at 7:30 PM\" testId=\"value\"";
-    let cut = "text \"A title that needs more than the whole line\" testId=\"title\" flex=1 white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"";
+    let long_title = r#"text "A title that needs more than the whole line" testId="title""#;
+    let cut =
+        format!(r#"{long_title} white-space="nowrap" overflow="hidden" text-overflow="ellipsis""#);
+    let clamped = format!("{long_title} line-clamp=1");
     let chosen = "if true:\n            text \"English\" testId=\"value\"";
     for (parts, lead, fits) in [
         (vec![title, value], None, true),
@@ -234,7 +237,9 @@ fn a_grouped_value_moves_below_its_title_as_in_a_value_cell() {
         (vec![tile, title, value], Some(30.), true),
         (vec![title, long], None, false),
         (vec![title, chosen], None, true),
-        (vec![cut, value], None, true),
+        (vec![&format!("{cut} flex=1"), value], None, true),
+        (vec![symbol, &cut, value], Some(24.), true),
+        (vec![symbol, &clamped, value], Some(24.), true),
     ] {
         let parts = parts.join("\n          ");
         let plan = compile(&format!(
@@ -259,7 +264,7 @@ fn a_grouped_value_moves_below_its_title_as_in_a_value_cell() {
                     value.1 >= title.1 + title.3,
                     "below at {font}: {parts} {title:?} {value:?}"
                 );
-                assert_eq!(value.0, title.0, "{parts}");
+                assert_eq!(value.0, 0., "{parts}");
             }
             if let Some(width) = lead {
                 let lead = node_frame(&mut engine, &scene, "lead");
@@ -385,5 +390,80 @@ fn a_grouped_value_moves_below_a_title_with_a_size_of_its_own() {
                 "{name} at {font}: {title:?} {value:?}"
             );
         }
+    }
+}
+
+/// UICollectionViewListCell with one body label on a 3x phone.
+#[test]
+fn grouped_row_tracks_the_uikit_cell_at_each_body_size() {
+    let plan = compile(
+        r#"style Tall:
+  height=120
+style Plain:
+  color="red"
+component App:
+  state tall = false
+  action toggle:
+    tall = !tall
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row testId="row":
+          text "Trail"
+        row testId="choice" class=(tall ? Tall : Plain):
+          text "Trail"
+        column testId="tinted" background-color="red":
+          text "Trail" testId="label"
+        row testId="custom" min-height=120:
+          text "Trail"
+        button "Toggle" testId="toggle" press=toggle
+"#,
+    );
+    let at = |font| Viewport {
+        width: 402.,
+        height: 874.,
+        font,
+    };
+    let mut inputs = grid_host(at(17.), Some(20.33));
+    inputs.column = StyleColumn::Ios;
+    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for (font, height) in [
+        (14., 49.),
+        (15., 50.),
+        (16., 51.),
+        (17., 52.),
+        (19., 54.),
+        (21., 56.),
+        (23., 59.),
+        (28., 63.667),
+        (33., 69.667),
+        (40., 78.),
+        (47., 86.333),
+        (53., 93.333),
+    ] {
+        assert_eq!(engine.resize(at(font)), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        let row = node_frame(&mut engine, &scene, "row").3;
+        assert!((row - height).abs() <= 1. / 3., "{font}: {row} vs {height}");
+        assert_eq!(node_frame(&mut engine, &scene, "custom").3, 120.);
+        assert_eq!(node_frame(&mut engine, &scene, "choice").3, row);
+        let label = node_frame(&mut engine, &scene, "label").3;
+        assert_eq!(
+            node_frame(&mut engine, &scene, "tinted").3,
+            label.max(52.),
+            "{font}"
+        );
+    }
+    for expected in [120., node_frame(&mut engine, &scene, "row").3] {
+        let node = node_id(&mut engine, "toggle");
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_frame(&mut engine, &scene, "choice").3, expected);
     }
 }

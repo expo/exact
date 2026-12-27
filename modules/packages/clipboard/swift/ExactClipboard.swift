@@ -202,6 +202,13 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
 
   /// Sanitizes a PNG/APNG through the shared Rust sanitizer and writes the kept chunks.
   public func writePng(context: CallContext, args: ExactClipboard_WritePngArgs) async throws {
+    try await writePng(context: context, args: args, whileMounted: { true })
+  }
+
+  public func writePng(
+    context: CallContext, args: ExactClipboard_WritePngArgs,
+    whileMounted: @escaping @MainActor @Sendable () -> Bool
+  ) async throws {
     try admit("writePng", context, needsActivation: false)
     if args.png.count > Self.maxClipboardBytes {
       throw Self.tooLarge("clipboard PNG")
@@ -217,17 +224,22 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     }
     #if os(tvOS)
       throw Self.noPasteboard
-    #elseif canImport(UIKit)
+    #else
       let name = pasteboardName
       try await MainActor.run {
-        try Self.board(name).setData(clean, forPasteboardType: UTType.png.identifier)
-      }
-    #elseif canImport(AppKit)
-      let name = pasteboardName
-      await MainActor.run {
-        let pasteboard = Self.board(name)
-        pasteboard.clearContents()
-        pasteboard.setData(clean, forType: .png)
+        guard !Task.isCancelled, canWriteText(), whileMounted() else {
+          throw ModuleCallError.custom(
+            code: "FOREGROUND_REQUIRED", message: "writePng requires a mounted foreground session")
+        }
+        #if canImport(UIKit)
+          try Self.board(name).setData(clean, forPasteboardType: UTType.png.identifier)
+        #elseif canImport(AppKit)
+          let pasteboard = Self.board(name)
+          pasteboard.clearContents()
+          guard pasteboard.setData(clean, forType: .png) else {
+            throw Self.writeFailed("the pasteboard refused the PNG")
+          }
+        #endif
       }
     #endif
   }

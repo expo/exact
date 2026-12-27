@@ -4,6 +4,7 @@
 mod abs;
 mod intrinsic;
 mod patch;
+mod wrapper;
 use super::content_alignment;
 use super::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -40,13 +41,30 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
         && info.deps.viewport == 0
         && !s.uses_ratio()
         && s.block.is_none()
-        && !s.uses_intrinsic_keyword(0)
+        && !s.has_intrinsic_bounds(0)
+        && (!s.size[0].is_intrinsic_keyword() || s.fits_content())
         && zero_gutter_overflow(s)
         && plain_justify_items(s)
         && !content_alignment::Alignment::new(s).is_active()
         && !info.has_text
         && !info.has_leaf
         && tree.text_style(node).properties.is_none()
+}
+
+/// Whether the leaf is an image whose width its style gives, in lengths or percentages of the known
+/// width around it, and whose height its style or that width gives. The caller leaves out ratios. A
+/// percentage of a height is left out too: the height around the image can follow from its own.
+#[cold]
+fn is_image_of_given_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    let px = |v: LengthValue| v.is_nonneg_finite_px();
+    let given = |v: LengthValue| px(v) || v.is_percentage();
+    let limits = |a: usize| [style.min_size[a], style.max_size[a]].into_iter();
+    style.leaf_sizing.is_replaced()
+        && given(style.size[0])
+        && (style.size[1].is_auto() || px(style.size[1]))
+        && limits(0).all(|v| v.is_auto() || given(v))
+        && limits(1).all(|v| v.is_auto() || px(v))
+        && !source.text_can_overflow()
 }
 
 type Source<'a> = Option<&'a Rc<dyn MeasureLeaf>>;
@@ -60,7 +78,10 @@ fn simple_child<'a>(
     cold: &mut ColdContext<'_>,
 ) -> Option<Source<'a>> {
     let cs = info.style;
-    if !reusable_child_style_ok(cs, info) || cs.uses_intrinsic_keyword(0) {
+    if !reusable_child_style_ok(cs, info)
+        || cs.has_intrinsic_bounds(0)
+        || cs.size[0].is_intrinsic_keyword() && (info.children.is_empty() || !cs.fits_content())
+    {
         return None;
     }
     let supported = match cs.display {
@@ -85,7 +106,9 @@ fn simple_child<'a>(
             }
             let source = tree.leaf_source(ch).flatten();
             return source
-                .filter(|src| is_simple_leaf(cs, src.as_ref()))
+                .filter(|src| {
+                    is_simple_leaf(cs, src.as_ref()) || is_image_of_given_width(cs, src.as_ref())
+                })
                 .map(Some);
         }
         Display::Flex => zero_gutter_overflow(cs) && cold.has_builtin(Solver::Flex),
@@ -377,11 +400,36 @@ fn try_answer_cold_block_inner(
         if !separate && cs.uses_stretch(1) {
             child_space.stretch_fit[1] = metrics.flow_block_fit(inner_h, m.top, m.bottom);
         }
+        let mut fitted = None;
+        if cs.fits_content() && !cinfo.children.is_empty() {
+            let child = (ch, cinfo);
+            fitted = fit_width(child, &mut child_space, ctx, cold, budget, depth);
+            if fitted.is_none() {
+                cold.note_misfit(node);
+                return refuse(&placed, child_idx, tree, cold);
+            }
+        }
         // A text as wide as the box was laid out at another width with it.
-        let follows = !same_width && child_space.fixed[0].is_some();
+        let follows = !same_width && child_space.fixed[0].is_some() && fitted.is_none();
         let slot = prev.filter(|_| !follows).map(|pf| (pf, child_idx));
         let childless = cinfo.children.is_empty();
-        let reused = if childless && missed > 1 {
+        let chain = if cinfo.is_wrapper() {
+            let slot = (prev, child_idx, metrics.used(0, Z));
+            wrapper::solve_wrappers(
+                (ch, cinfo),
+                slot,
+                &child_space,
+                ctx,
+                cold,
+                budget,
+                depth + 1,
+            )
+        } else {
+            None
+        };
+        let reused = if chain.is_some() {
+            Err(None)
+        } else if childless && missed > 1 {
             let kept = cold.reuse_slot(ctx.arena, slot, (ch, cinfo), &child_space);
             kept.map(|id| (id, true)).ok_or(None)
         } else {
@@ -391,6 +439,7 @@ fn try_answer_cold_block_inner(
             missed = if reused.is_ok() { 0 } else { missed + 1 };
         }
         let solved = match reused {
+            _ if chain.is_some() => chain.flatten(),
             Ok((id, _))
                 if prev.is_none() && simple_child(tree, ch, cinfo, cold).is_none()
                     || !reusable_child_style_ok(cs, cinfo) =>
@@ -446,15 +495,20 @@ fn try_answer_cold_block_inner(
                 && (!scrolls || super::resume::independent_height(tree, ch, cs, false))
                 && super::resume::child_fits(&child, m, flow_offset.x, inner_w, metrics.start.x);
         }
-        if rec_obs && !(keeps_run && reused.is_ok_and(|(_, in_slot)| in_slot)) {
-            cold.record_obs(ColdObs {
+        let stands = keeps_run && reused.is_ok_and(|(_, in_slot)| in_slot);
+        if rec_obs && !(stands && fitted.is_none()) {
+            let obs = ColdObs {
                 intrinsic_sizes: shrink_intrinsics.get(child_idx).copied().flatten(),
                 ..ColdObs::layout(
                     (node, Solver::Block, my_serial),
                     (ch, cs.display.child_solver(), child_run),
                     child_id,
                 )
-            });
+            };
+            let obs = fitted.map_or(obs, |(sizes, room)| obs.fitted(sizes, room));
+            if !stands || !cold.observed(&obs) {
+                cold.record_obs(obs);
+            }
         }
         let item = PlacedChild {
             fragment: child_id,
@@ -575,7 +629,6 @@ fn try_answer_cold_block_inner(
         bfc_block_offset: Some(sp.bfc_offset.map_or(resolved_leading, |p| p.y)),
         self_collapsing: collapsing,
         end_margin_strut: end_strut,
-        // An unproved child counts here too: a block's own height stretches none of its children.
         proof: metrics.block_proof(height),
         provisional: ctx.provisional,
         ..Default::default()
@@ -632,6 +685,45 @@ fn in_flow_space(
         space.fixed[0] = Some((avail_w, Definite(true)));
     }
     space
+}
+
+/// Gives a child as wide as its content that width in `space`. Returns the content's widths and
+/// the room that limits them, if the keyword lets it.
+#[cold]
+#[inline(never)]
+fn fit_width(
+    (ch, info): (NodeKey, &NodeInfo<'_>),
+    space: &mut ConstraintSpace,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+    depth: u8,
+) -> Option<(MinMaxSizes, U)> {
+    simple_child(ctx.tree, ch, info, cold)?;
+    let style = info.style;
+    let widest = style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent);
+    let room = match space.available[0] {
+        Available::Definite(room) if !widest => room,
+        _ => U::MAX,
+    };
+    let input = IntrinsicInput {
+        max_content_only: widest,
+        ..space.intrinsic_input(info.epoch)
+    };
+    let mut find = |cold: &mut ColdContext<'_>| {
+        let child = ctx.cold_child(ch);
+        cold.try_widths(style.display, input, room, &child, depth, budget)
+    };
+    let sizes = if (cold.edits() || cold.resizes()) && !info.deps.reads_basis(0, false) {
+        cold.kept_widths(ch, room, widest, find)?
+    } else {
+        find(cold)?
+    };
+    let width = sizes.fit(Available::Definite(room));
+    space.fixed[0] = Some((width, Definite(true)));
+    // The box reads no more of the room, and stands in another that leaves it as wide.
+    space.available[0] = Available::Definite(width);
+    Some((sizes, room))
 }
 
 /// Refuses a box after its first `done` boxes in flow, whose layouts it hands over.

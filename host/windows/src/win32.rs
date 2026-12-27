@@ -502,7 +502,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         #[cfg(feature = "fields")]
         find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
-        children: entry::Children::new::<C>(),
+        children: entry::Children::new(&app.calls),
         #[cfg(feature = "web")]
         frames: frames::Frames::new(app.calls.web().cloned(), tx.clone(), targets.clone()),
         #[cfg(feature = "hints")]
@@ -843,11 +843,15 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             if let (Input::Down(x, y), Some(window)) = (input, &(*sender).outgoing) {
                 event.lift = window.down(hwnd, x, y);
             }
-            if matches!(
+            #[cfg(feature = "tray")]
+            let typed = matches!(input, Input::Typed(_, _, false));
+            #[cfg(not(feature = "tray"))]
+            let typed = false;
+            let presses = matches!(
                 input,
                 Input::Up(..) | Input::MouseUp(..) | Input::Stroke(_, _, false)
-            ) && foreground()
-            {
+            );
+            if (typed || presses) && foreground() {
                 event.press = Some(targets.copies.lock().unwrap().interval());
             }
             event
@@ -926,7 +930,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             post(Input::Down(x, y));
             SetCapture(hwnd);
         }
-        #[cfg(feature = "slider")]
+        // With `pointers`, a slider follows the moves that the elements hear.
+        #[cfg(all(feature = "slider", not(feature = "pointers")))]
         WM_MOUSEMOVE if GetCapture() == hwnd => {
             // One replaceable sample per capture. A release carries its own final position.
             let drag = (*sender).drag.borrow().clone();
@@ -1011,6 +1016,15 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                         return 0;
                     }
                 }
+            }
+            #[cfg(feature = "tray")]
+            match keys::typed(hwnd, held) {
+                Some(keys::Typed::Character(typed)) => {
+                    post(Input::Typed(typed, held, repeat));
+                    return 0;
+                }
+                Some(keys::Typed::Accent) => return 0,
+                None => {}
             }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);

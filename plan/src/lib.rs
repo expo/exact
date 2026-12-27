@@ -32,6 +32,7 @@
 extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
+use exact_sort::SmallSort;
 mod answers;
 mod components;
 mod defaults;
@@ -126,10 +127,16 @@ pub const REVEAL_THEN: &str = "@then/";
 /// Begins the command that follows a `setSelectionRange` with `then=` (LLP 1258.001 D3.3).
 pub const SELECTION_THEN: &str = "@selected/";
 
-/// The action that the command after a reveal or a selection names, if `command` is one.
+/// Begins the command of `motion("id", then=action)`. The action's name completes it. Its arguments
+/// are the element's `id` and then the held values (LLP 1172.012 E13).
+pub const MOTION_THEN: &str = "@moved/";
+
+/// The action that takes the result of `command`, if it names one with `then=`.
 pub fn command_result(command: &str) -> Option<&str> {
     let after = |prefix| command.strip_prefix(prefix);
-    after(REVEAL_THEN).or_else(|| after(SELECTION_THEN))
+    [REVEAL_THEN, SELECTION_THEN, MOTION_THEN]
+        .into_iter()
+        .find_map(after)
 }
 
 /// The type of a range that a field's selection hands an action (LLP 1258.001 D3.2).
@@ -958,7 +965,7 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 
 pub use sources::{
     account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, RUNNER_OWNED_SOURCES,
+    ResourceSource, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {
@@ -1053,6 +1060,15 @@ impl Plan {
     /// The package view row of `tag`, if a package serves it.
     pub fn view_named(&self, tag: &str) -> Option<&ViewsRow> {
         self.views.iter().find(|v| self.str(v.tag) == tag)
+    }
+
+    /// Whether a token's value reads a custom property other than a run-time
+    /// dial's. What such a property holds is not in the plan, so the value is
+    /// part of the structure; a formula over a dial is a value like any other.
+    fn names_property(&self, value: StrId) -> bool {
+        self.str(value)
+            .split("(--exact-dial-")
+            .any(|part| part.contains("(--"))
     }
 
     /// Apply the values of a structurally equivalent design without renumbering
@@ -1191,7 +1207,7 @@ impl Plan {
             .map(|p| (self.str(p.name), self.str(p.value)))
     }
 
-    /// The action that takes the result of the command before this one ([`command_result`]).
+    /// The action that takes the result of a command ([`command_result`]).
     pub fn result_action(&self, command: &str) -> Option<ActionsId> {
         let name = command_result(command)?;
         let at = self.actions.iter().position(|a| self.str(a.name) == name)?;
@@ -1225,7 +1241,7 @@ impl Plan {
                     }
                 }
             });
-            found.sort_unstable();
+            found.small_sort();
             found.dedup();
         }
         found

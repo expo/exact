@@ -2,6 +2,16 @@
 use super::*;
 use exact_plan::collection::{Admission, CollectionPlan, ORIGIN};
 
+/// Whether the window needs the desktop's clock. The same sample supplies the language of `t`.
+pub fn needs_clock(plan: &Plan) -> bool {
+    plan.locale.is_some()
+        || plan
+            .resources
+            .iter()
+            .any(|r| plan.str(r.source) == "exactTime")
+        || has_datetime(plan)
+}
+
 pub fn has_datetime(plan: &Plan) -> bool {
     plan.bindings
         .iter()
@@ -29,7 +39,7 @@ pub(super) fn validated(
         || (!linked && !p.modules.is_empty())
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
-            name != "exactTime"
+            !matches!(name, "exactTime" | "exactViewport")
                 && !(linked && p.module_named(name).is_some())
                 && (!scripted || exact_plan::host_owned_source(name))
         })
@@ -97,7 +107,8 @@ pub(super) fn presentation(envelope: &CollectionPlan) -> Result<(), String> {
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
                 Hover | Pointerdown | Pointerup | Pointercancel if cfg!(feature = "commands") => {}
                 Cancel | Close if cfg!(feature = "commands") && tag("dialog") => {}
-                Error if cfg!(feature = "commands") && exact_core_plan::file_input(p, &node) => {}
+                Cancel | Error
+                    if cfg!(feature = "commands") && exact_core_plan::file_input(p, &node) => {}
                 Focus | Blur if field => {}
                 Submit if field && !tag("textarea") => {}
                 _ => return Err(format!("unsupported Linux collection event {event:?}")),
@@ -113,6 +124,12 @@ pub fn local_path(path: &str) -> bool {
         && !path.starts_with("//")
         && !path.contains(['#', '\\'])
         && !path.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// A reminder can name a section of a page.
+#[cfg(feature = "providers")]
+pub fn reminder_path(path: &str) -> bool {
+    local_path(&path.replace('#', "-"))
 }
 
 fn web_address(value: &str) -> bool {
@@ -179,10 +196,19 @@ pub fn decode(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
     ))
 }
 
+/// The plan of a collection whose app.ts has been checked.
 #[cfg(feature = "script")]
-fn script_plan(bytes: &[u8], module: &[u8]) -> Result<CollectionPlan, String> {
-    let envelope = validated(bytes, true, false)?;
-    script::verify(envelope.plan(), module, &[])?;
+pub fn scripted_plan(bytes: &[u8]) -> Result<CollectionPlan, String> {
+    validated(bytes, true, false)
+}
+
+#[cfg(feature = "script")]
+type Check = fn(&Plan, &[u8], &[String]) -> Result<(), String>;
+
+#[cfg(feature = "script")]
+fn script_plan(bytes: &[u8], module: &[u8], check: Check) -> Result<CollectionPlan, String> {
+    let envelope = scripted_plan(bytes)?;
+    check(envelope.plan(), module, &[])?;
     Ok(envelope)
 }
 
@@ -193,16 +219,31 @@ pub fn describe_script(
     dev: bool,
     module: Vec<u8>,
 ) -> Result<(App, Plan), String> {
-    let p = script_plan(&bytes, &module)?.into_plan();
+    let check = match script::sends(&module) {
+        true => script::IbexAppCarrier::verify_sending,
+        false => script::verify,
+    };
+    let p = script_plan(&bytes, &module, check)?.into_plan();
     let payload = Payload::DeviceScript(bytes, module);
     Ok((describe_inner(root, &p, dev, Some(payload))?, p))
 }
 
 #[cfg(feature = "script")]
 pub fn decode_script(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_checked(bytes, script::verify)
+}
+
+/// As [`decode_script`], in the presenter with a client.
+#[cfg(feature = "script")]
+pub fn decode_sending(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_checked(bytes, script::IbexAppCarrier::verify_sending)
+}
+
+#[cfg(feature = "script")]
+fn decode_checked(bytes: &[u8], check: Check) -> Result<(App, CollectionPlan), String> {
     let (mut header, payload) = unpack(bytes)?;
     let (bytes, module) = script::split_module(payload)?;
-    let envelope = script_plan(bytes, module)?;
+    let envelope = script_plan(bytes, module, check)?;
     header.app.payload = Some(Payload::DeviceScript(bytes.to_vec(), module.to_vec()));
     Ok((
         validate_header::<false, false>(header, envelope.plan())?,

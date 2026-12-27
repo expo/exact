@@ -79,6 +79,7 @@ pub(crate) fn emit_button_spinner(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/ButtonSpinner.swift")
     ] else r#"@inline(__always) func macButtonSpinner(_ face: MacButtonFace, _ source: String) -> NSImage? { nil }
 @inline(__always) func placeMacButtonSpinner(_ face: MacButtonFace) {}
+@inline(__always) func hasMacButtonSpinner(_ face: MacButtonFace?) -> Bool { false }
 @inline(__always) func isMacToolbarSpinner(_ symbol: String?) -> Bool { false }
 @inline(__always) func showMacToolbarSpinner(_ symbol: String?, in button: NSButton) {}
 "#);
@@ -260,7 +261,8 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     if selected.archive_plan.event_streams.is_empty() {
         swift.push_str("@inline(__always) func drainEventStreams(_: SessionView) {}\n@inline(__always) func closeEventStreams(_: SessionView) {}\n");
     } else {
-        exact_apple_tool::build::streams::register(prefix, header, swift);
+        let rows = &selected.archive_plan.event_streams;
+        exact_apple_tool::build::streams::register(prefix, rows, header, swift);
     }
     if selected.haptic_commands {
         let prefix = if selected.account.is_some() {
@@ -275,7 +277,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     } else {
         swift.push_str("@inline(__always) func drainHapticCommands(_: SessionView) {}\n");
     }
-    if selected.haptic_commands || selected.press_cues {
+    if selected.haptic_commands || selected.press_cues || selected.swipe_cues {
         exact_apple_tool::build::haptics::cues(swift);
         swift.push_str(include_str!("../swift/Haptics.swift"));
     }
@@ -284,7 +286,12 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         @MainActor "cueMacPress(_ host: SessionView, _ event: NSEvent)" => "HapticFeedback.press(host, event)";
     }
     if selected.archive_plan.clipboard_writer {
-        exact_apple_tool::build::clipboard::register(prefix, header, swift);
+        exact_apple_tool::build::clipboard::register(
+            prefix,
+            selected.archive_plan.copy_image,
+            header,
+            swift,
+        );
     } else {
         swift.push_str("func activateClipboardPopover(_: SessionView, _: NSView) {}\n");
         swift.push_str("@inline(__always) func afterClipboardWrites(_: SessionView, _ close: () -> Void) { close() }\n");
@@ -303,7 +310,7 @@ struct MacExportCommand {
         else "let macMouseActivation: UInt32? = nil\n");
     emit_window_page(selected, header, swift);
     emit_video_and_world_links(selected, swift);
-    emit_form_control_links(selected, swift);
+    emit_form_control_links(selected, header, swift);
     emit_box_shadow_links(selected, swift);
     swift_sources!(swift; selected.archive_plan.inline_atoms => [
         include_str!("../../../apple/fonts/AtomPill.swift"),
@@ -379,6 +386,9 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [
+        include_str!("../swift/GlyphLinks.swift")
+    ]);
     swift_sources!(swift; selected.link_titles && selected.tooltips && (selected.inline_paragraphs || selected.origin) => [
         include_str!("../swift/InlineToolTips.swift")
     ] else r#"struct MacInlineToolTips {
@@ -426,6 +436,9 @@ struct NativeGradient {
   @inline(__always) func paint(_ owner: CALayer, dark: Bool) {}
 }
 "#);
+    swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [
+        include_str!("../swift/MountedPicture.swift")
+    ]);
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
         include_str!("../swift/Share.swift"),
@@ -442,6 +455,7 @@ struct MacShare {
 }
 "#);
     swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
   @inline(__always) func refresh(_ host: SessionView) {}
@@ -547,8 +561,8 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
     .map(picture);
     let report = optional(selected.video_reports, "  reportMacVideo(vid, host, id)\n");
     swift_sources!(swift; selected.video_reports => [&format!(
-        "enum MediaPlayback {{ static let videoTicks = {} }}\n",
-        selected.archive_plan.playback.video_ticks
+        "enum MediaPlayback {{ static let videoTicks = {}\n  static let videoSeeked = {} }}\n",
+        selected.archive_plan.playback.video_ticks, selected.archive_plan.playback.video_seeked
     )]);
     swift_sources!(swift; selected.video_controls => [
         &format!("@MainActor func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {{ view.presentPlaybackControls(shown{layer}) }}\n")
@@ -696,7 +710,8 @@ struct MacVideoSeek {{
   }
 }"#];
         @MainActor "forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool" => [r#"{
-  for v in host.views.values {
+  // Without the focus on one of several, the first that was added has the keys.
+  for (_, v) in host.views.filter({ $0.value is MacWorldView }).sorted(by: { $0.key < $1.key }) {
     if let wv = v as? MacWorldView, !wv.isHiddenOrHasHiddenAncestor, wv.sendKeyEvent(event, down: down) {
       return true
     }
@@ -730,7 +745,7 @@ struct MacVideoSeek {{
     }
 }
 
-fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
+fn emit_form_control_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources!(swift; selected.archive_plan.select_control => [r#"let macTracksSelectPicks = macCoreOffMain
 typealias MacSelectPicks = Set<UInt32>
 
@@ -775,6 +790,13 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/ColorWell.swift")
             ];
         }
+        swift.push_str(include_str!("../../../apple/swift/RangeSteps.swift"));
+        exact_apple_tool::build::emit_slider_limits(
+            selected.archive_plan.slider_limits,
+            false,
+            header,
+            swift,
+        );
         swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
             else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
         swift_sources!(swift; selected.range_text => [include_str!("../swift/SliderText.swift")]

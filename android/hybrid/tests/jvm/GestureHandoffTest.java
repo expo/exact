@@ -152,10 +152,22 @@ public final class GestureHandoffTest {
         send(c, ACTION_UP, 7, 60, -1, 0);
         expect("7:0:20", cues, "7:1:60",
                 "retune 1 swipe(both, haptic=both) > swipe(both, knee=80, haptic=both)", "7:3:0");
+        node.setGestureSpec("swipe(both, commit=110)");
+        c.syncFromScene();
+        Native.replacing = false;
+        node.setGestureSpec("swipe(both, commit=120)");
+        c.syncFromScene();
+        if (!Native.replacing || !node.getGestureSpec().equals(Native.registered)) {
+            throw new AssertionError("the new swipe must keep the open card's position");
+        }
+        node.setGeneration(2);
+        c.syncFromScene();
+        if (Native.replacing) throw new AssertionError("a recycled card kept the old position");
     }
 
     public static void main(String[] args) throws ReflectiveOperationException {
         WindowBarsTest.run();
+        DisplayCornerTest.run();
         movingCanvas();
         changedCues();
         measuredWidth();
@@ -189,13 +201,20 @@ public final class GestureHandoffTest {
         CanvasHandoffTest.run();
         PressFeedbackTest.run();
         KeyframesTest.run();
+        HoverLookTest.run();
         KeyboardDismissalTest.run();
         ScrollDragsTest.run();
         SnapChangesTest.run();
+        InterruptedScrollTest.run();
+        RevealResultsTest.run();
         PullRefreshTest.run();
+        TileReorderTest.run();
         ExitMotionTest.run();
+        SlidingPagesTest.run();
         ScrollClipTest.run();
+        ScrollZoomTest.run();
         KeySurfaceTest.run();
+        PhotoTimingTest.run();
         System.out.println("GestureHandoffTest passed");
     }
 }
@@ -205,10 +224,14 @@ final class Native {
 
     static long gestureCreate(double touchSlop) { return 1L; }
     static final java.util.Set<Long> handoff = new java.util.HashSet<>();
-    static void gestureDetachNode(long handle, long id) {
+    static boolean replacing;
+    static String registered;
+    static void gestureUnregister(long handle, long id, boolean replacement) {
+        replacing = replacement;
         handoff.remove(id);
     }
     static int gestureRegisterDsl(long handle, long id, String spec, boolean height) {
+        registered = spec;
         if (spec.contains("scroll=handoff")) handoff.add(id);
         else handoff.remove(id);
         return 1;
@@ -221,7 +244,28 @@ final class Native {
     static void gestureMeasure(long handle, long id, double width) {
         received.add("width " + id + " " + width);
     }
-    static boolean gestureSyncReorder(long handle, byte[] data, double now) { return false; }
+    /** The last description of the lists, and what the reorder session answers. */
+    static byte[] lists;
+    static int stepped;
+    static double[] siblings, autoscroll;
+
+    static boolean gestureSyncReorder(long handle, byte[] data, double now) {
+        lists = data;
+        return autoscroll != null;
+    }
+    static int gestureReorderStepPointer(long handle, int id, int phase, double x, double y, double time, long[] hits) {
+        received.add("reorder " + phase + " " + (int) x + "," + (int) y + (hits.length > 0 ? " on " + hits[0] : ""));
+        return stepped;
+    }
+    static boolean gestureReorderStepScroll(long handle, long list, double y, double now) {
+        received.add("scroll " + list);
+        return true;
+    }
+    static String[] gestureReorderActions(long handle, long id) { return new String[] {"3"}; }
+    static boolean gestureReorderStepAction(long handle, long id, int kind, long list, double now) {
+        received.add("action " + id + " " + kind);
+        return true;
+    }
 
     static boolean gestureHandoffBounds(long handle, long id, double[] bounds) {
         if (!handoff.contains(id)) return false;
@@ -229,7 +273,9 @@ final class Native {
         return true;
     }
 
-    static boolean active, still;
+    static boolean active, still, observedStill;
+
+    static void gestureSetStill(long handle, boolean reduced) { still = reduced; }
 
     static int gestureAdvance(long handle, double now, boolean reduced) {
         still = reduced;
@@ -239,12 +285,26 @@ final class Native {
     /** Each style call: the node, the property, the curve and the first value. */
     public static final List<String> styles = new ArrayList<>();
     private static final Map<String, Double> targets = new java.util.HashMap<>();
-    static boolean gestureObserveStyle(long handle, long id, int prop, double x, double y, double now) {
+    /** The order of timings and values that the controller gives to gestures, while a test records it. */
+    static List<String> motion;
+    static boolean gestureSetClocks(long handle, long id, double[] rows, double now) {
+        if (motion != null) {
+            motion.add(id + " clocks " + (rows == null ? "none" : rows[0] + " " + rows[7] + " " + rows[14]));
+        }
+        return true;
+    }
+    static boolean gestureObserveStyle(long handle, long id, int prop, double x, double y, double z, double w,
+            double width, double height, double now) {
+        String share = z == 0 && w == 0 ? "" : " " + z + "% " + w + "% of " + width + " " + height;
+        if (motion != null) motion.add(id + " " + prop + " " + x + share);
+        observedStill = still;
         Double last = targets.put(id + ":" + prop, x);
         return last == null || last != x;
     }
 
     static double[] style;
+    /** Without animations, an element that a finger lets go is at rest in the next sample. */
+    static boolean landsOnLift;
     static boolean gestureSetBoxStyle(long handle, long id, int prop, double x, double y, double z,
             double w, double width, double height, int curve, double duration, double delay,
             double p1, double p2, double p3, double p4, double now) {
@@ -254,7 +314,10 @@ final class Native {
         if (prop != 1) received.add(prop + ":" + curve + ":" + x);
         return true;
     }
-    static boolean gestureReorderAutoscroll(long handle, double[] sample) { return false; }
+    static boolean gestureReorderAutoscroll(long handle, double[] sample) {
+        if (autoscroll != null) System.arraycopy(autoscroll, 0, sample, 0, 3);
+        return autoscroll != null;
+    }
 
     static boolean gestureSampleTransform(long handle, long id, double now, double[] sample) {
         if (style != null) {
@@ -268,12 +331,23 @@ final class Native {
     }
 
     static double liftY;
+    /** What the next samples report. */
+    static final java.util.ArrayDeque<Integer> steps = new java.util.ArrayDeque<>();
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
             double time, double leading, double trailing, long[] hits, boolean still) {
         Native.still = still;
+        if (phase == 2 && still && landsOnLift) style[0] = 0;
         if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
-        return 0;
+        return steps.isEmpty() ? 0 : steps.remove();
+    }
+
+    /** The quiet interval that core answers, if it has one. */
+    static float[] quiet;
+    static boolean quietInterval(long handle, int node, float[] out) {
+        if (quiet == null) return false;
+        System.arraycopy(quiet, 0, out, 0, 2);
+        return true;
     }
 
     static double gestureNextDeadline(long handle) { return -1; }
@@ -287,5 +361,5 @@ final class Native {
         values[6] = values[8] = 1;
         return liftedRow != 0;
     }
-    static double[] gestureReorderSiblingOffsets(long handle, double time) { return null; }
+    static double[] gestureReorderSiblingOffsets(long handle, double time) { return siblings; }
 }

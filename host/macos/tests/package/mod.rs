@@ -577,6 +577,74 @@ component App:
     }
 }
 
+#[test]
+#[ignore = "builds and launches a collection app"]
+fn a_scroller_answers_in_a_collection_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(
+        workspace_root().join("apps/notes/fixtures/local/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    // The guide's example with forty rows and with one. The bars of the third scroller take 30
+    // points at each end.
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state long = "none"
+  state short = "none"
+  state barred = "none"
+  action look:
+    long = (match scrollMetrics("feed") { case some(m) => `${m.clientHeight} ${m.scrollTop + m.clientHeight < m.scrollHeight}`, case none => "none" })
+    short = (match scrollMetrics("one") { case some(m) => `${m.clientHeight} ${m.scrollTop + m.clientHeight < m.scrollHeight}`, case none => "none" })
+    barred = (match scrollMetrics("bars") { case some(m) => `${m.clientHeight} ${m.scrollTop + m.clientHeight < m.scrollHeight}`, case none => "none" })
+  action sized(width: number, height: number):
+    look()
+  view:
+    column:
+      text long
+      text short
+      text barred
+      button "Look" press=look testId="look"
+      scroll id="feed" testId="feed" height=300 resize=sized scrollend=look:
+        for i in range(40) key=i:
+          text `Row ${i}`
+      scroll id="one" height=300 resize=sized:
+        text "Row"
+      scroll id="bars" height=300 -exact-scroll-content-inset="30px 0px":
+        column height=400
+      list virtualized=true height=100 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    let read = |script: &str| -> Vec<String> {
+        let report = dir.path().join("probe.json");
+        let mut cmd = Command::new(&host.executable);
+        cmd.args(["--exact-background", "--exact-exit-after-probe"])
+            .args(["--exact-script", script, "--exact-probe"])
+            .arg(&report)
+            .arg("--exact-origin-dir")
+            .arg(dir.path().join("data"))
+            .arg("--exact-settings-dir")
+            .arg(dir.path().join("settings"));
+        assert!(run_probe_command(&host.executable, &mut cmd).success());
+        let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let texts = probe_texts(&probe);
+        texts.iter().take(3).map(|text| text.to_string()).collect()
+    };
+    assert_eq!(read("")[..2], ["300 true", "300 false"], "the first layout");
+    assert_eq!(read("press:look"), ["300 true", "300 false", "240 true"]);
+    let end = read("scroll:feed:100000;scroll-settle:feed");
+    assert_eq!(end[0], "300 false", "at the end");
+}
+
 fn localized_window(declarations: &str, list: &str) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
@@ -641,3 +709,143 @@ fn localized_window(declarations: &str, list: &str) {
 }
 
 mod helpers;
+
+fn query_app(dir: &Path, origin: &str) {
+    let write = |file: &str, text: &str| {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.queries","name":"Queries"},"rust":{"module":{"package":"reader-logic"}}}"#,
+    );
+    write(
+        "app.contract",
+        &r#"api desk:
+  url "ORIGIN"
+  source label() -> string:
+    get "/label"
+component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource title = article(page) as shape string
+  resource label = desk.label() as shape string
+  view:
+    column:
+      text title
+      if label != "":
+        text label testId="remote"
+      button "Next" press=next testId="next"
+"#
+        .replace("ORIGIN", origin),
+    );
+    let sdk = workspace_root();
+    write(
+        "logic/Cargo.toml",
+        &format!(
+            r#"[package]
+name = "reader-logic"
+version = "0.1.0"
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+reader-data = {{ path = "../data" }}
+exact-logic-abi = {{ path = {:?} }}
+"#,
+            sdk.join("logic/abi")
+        ),
+    );
+    write(
+        "logic/src/lib.rs",
+        "exact_logic_abi::export!(reader_data::Reader, Default::default());",
+    );
+    write(
+        "data/Cargo.toml",
+        &format!(
+            r#"[package]
+name = "reader-data"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+exact-data-seam = {{ path = {:?} }}
+"#,
+            sdk.join("data/seam")
+        ),
+    );
+    write(
+        "data/src/lib.rs",
+        r#"use exact_data_seam::{DataSource, DataError, Value};
+#[derive(Default)]
+pub struct Reader(u32);
+impl DataSource for Reader {
+    fn query(&mut self, name: &str, args: &[Value]) -> Result<Value, DataError> {
+        self.0 += 1;
+        let page = args[0].as_number().unwrap();
+        Ok(Value::str(&format!("{name} {page} call {}", self.0)))
+    }
+}
+"#,
+    );
+}
+
+#[test]
+#[ignore = "links the Rust query product with each Apple session archive"]
+fn live_rust_queries_link_each_archive() {
+    use exact_apple_tool::build::{build_target_core_archive, queries, CoreArchivePlan};
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path().canonicalize().unwrap();
+    query_app(&dir, "https://example.com");
+    let plan = exact_macos::build::compile_app_plan(&dir).unwrap().0;
+    let source = queries::select(&dir, "reader-logic", &plan, false).unwrap();
+    // App calls currently select the clock even without an authored timer. Exercise
+    // the HTTP and shown-input archives independently of that selection.
+    let mut archive = CoreArchivePlan {
+        target: "aarch64-apple-darwin".into(),
+        development: true,
+        quick: true,
+        appkit_host: true,
+        catalogue: "rust-native".into(),
+        queries: Some(Box::new(source)),
+        ..Default::default()
+    };
+    for piece in ["transport", "shown", "inputs", "session"] {
+        archive.piece = piece.into();
+        let product = build_target_core_archive(&dir.join("work"), &archive, None).unwrap();
+        assert!(product.is_file(), "{piece}");
+    }
+}
+
+#[test]
+#[ignore = "builds a linked data crate and presses a button in AppKit"]
+fn live_rust_queries_keep_one_source_per_window() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    query_app(dir, &format!("http://{}", listener.local_addr().unwrap()));
+    let product = build_app(dir, &MacosBuildOptions::default()).unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
+            assert!(lines.next().unwrap().starts_with("GET /label "));
+            assert!(lines.any(|line| line.is_empty()));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n\"Library\"").unwrap();
+        }
+    });
+    let report = dir.join("probe.json");
+    for (script, expected) in [
+        ("wait-for:remote:5000", "article 1 call 1"),
+        ("wait-for:remote:5000;press:next", "article 2 call 2"),
+    ] {
+        let probe = run_with_probe_and_script(&product.executable, &report, Some(script));
+        let texts = probe_texts(&probe);
+        assert!(
+            texts.contains(&"Library") && texts.contains(&expected),
+            "{probe}"
+        );
+    }
+    server.join().unwrap();
+}

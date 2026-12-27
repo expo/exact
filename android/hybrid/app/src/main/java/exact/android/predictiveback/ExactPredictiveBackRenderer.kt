@@ -9,6 +9,8 @@ import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal const val MAX_EXIT_RENDER_NODE_PX = 4096
+
 /**
  * HWUI rendering helper for interactive Predictive Back route stack previews and post-pop commit
  * exit glide/fade overlays. Compiled only when `has_routes == 1` (`P9`).
@@ -26,6 +28,17 @@ internal class ExactPredictiveBackRenderer(
         strokeWidth = density
     }
     val stepRunnable = Runnable { onStep() }
+
+    /** The page that slides away. It has left the scene. */
+    private var leaving: RenderNode? = null
+    private var leavingIsNew = false
+
+    /** A picture of a page that can leave is being taken. It holds nothing from the views in the page. */
+    var recording = false
+        private set
+
+    /** The touch began on a page that was going away. */
+    var takesTouch = false
 
     private var exitSnapshot: RenderNode? = null
     private var exitHasSnapshot: Boolean = false
@@ -60,10 +73,12 @@ internal class ExactPredictiveBackRenderer(
         val clipW = if (colClipWPx > 0f) colClipWPx else wPx
         val clipH = if (colClipWPx > 0f) hPx.coerceAtLeast(viewHeightPx) else hPx
         canvas.clipRect(0f, 0f, clipW, clipH)
-        // Fill only the incoming route's own bounds [0, 0, clipW, hPx] before parallax/scale so
-        // edges never expose raw window slivers and split columns never overpaint past hPx.
-        surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, node.id, isDarkMode)
-        canvas.drawRect(0f, 0f, clipW, hPx, surfacePaint)
+        if (!pbFrame.slides) {
+            // Fill only the incoming route's own bounds [0, 0, clipW, hPx] before parallax/scale so
+            // edges never expose raw window slivers and split columns never overpaint past hPx.
+            surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, node.id, isDarkMode)
+            canvas.drawRect(0f, 0f, clipW, hPx, surfacePaint)
+        }
         val innerSave = canvas.save()
         canvas.translate(pbFrame.incomingTxPx, 0f)
         if (pbFrame.incomingScale != 1f) {
@@ -77,8 +92,18 @@ internal class ExactPredictiveBackRenderer(
                 canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (gt.opacity * 255f).roundToInt().coerceIn(0, 255))
             }
         }
-        drawBody(canvas)
+        if (pbFrame.incomingAlpha > 0f) {
+            if (pbFrame.incomingAlpha < 0.999f) {
+                canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (pbFrame.incomingAlpha * 255f).roundToInt())
+            }
+            drawBody(canvas)
+        }
         canvas.restoreToCount(innerSave)
+        leaving?.takeIf { pbFrame.outgoingAlpha > 0f && canvas.isHardwareAccelerated }?.let {
+            it.alpha = pbFrame.outgoingAlpha
+            it.translationX = pbFrame.outgoingTxPx
+            canvas.drawRenderNode(it)
+        }
         if (pbFrame.scrimAlpha > 0.001f && !scene.backdrops.stopped) {
             scrimPaint.color = ((pbFrame.scrimAlpha * 255f).roundToInt().coerceIn(0, 255) shl 24)
             canvas.drawRect(0f, 0f, clipW, hPx, scrimPaint)
@@ -101,14 +126,17 @@ internal class ExactPredictiveBackRenderer(
         hasVideoDescendant: Boolean,
         drawBody: (Canvas) -> Unit,
     ) {
-        val canCaptureExitSnapshot = !hasVideoDescendant && node.kind != KIND_VIDEO &&
-            !hasEditableDescendant(scene, node.id)
+        val canCaptureExitSnapshot = !hasVideoDescendant && node.kind != KIND_VIDEO
         val rw = ceil(wPx).toInt().coerceAtLeast(1)
         val rh = ceil(hPx).toInt().coerceAtLeast(1)
         val recordExit = canCaptureExitSnapshot &&
             canvas.isHardwareAccelerated &&
             rw <= MAX_EXIT_RENDER_NODE_PX &&
             rh <= MAX_EXIT_RENDER_NODE_PX
+        if (recordExit && pbFrame.outgoingAlpha <= 0f) {
+            exitFrame = pbFrame
+            return
+        }
         val save = canvas.save()
         canvas.translate(xPx, yPx)
         if (colClipWPx > 0f) {
@@ -129,9 +157,11 @@ internal class ExactPredictiveBackRenderer(
             val rn = exitSnapshot ?: RenderNode("pb-exit").also { exitSnapshot = it }
             rn.setPosition(0, 0, rw, rh)
             val rec = rn.beginRecording(rw, rh)
+            recording = true
             try {
                 drawOutgoingCardContents(rec, scene, node, isDarkMode, wPx, hPx, radius, pbFrame, drawBody)
             } finally {
+                recording = false
                 rn.endRecording()
             }
             rn.alpha = pbFrame.outgoingAlpha
@@ -169,7 +199,7 @@ internal class ExactPredictiveBackRenderer(
         pbFrame: ExactPredictiveBack.StackFrame,
         drawBody: (Canvas) -> Unit,
     ) {
-        if ((node.bgColor ushr 24) < 0xFF || node.opacity < 0.999f) {
+        if (!pbFrame.slides && ((node.bgColor ushr 24) != 0xFF || node.opacity < 0.999f)) {
             surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, node.id, isDarkMode)
             canvas.drawRect(0f, 0f, wPx, hPx, surfacePaint)
         }
@@ -202,7 +232,7 @@ internal class ExactPredictiveBackRenderer(
             return
         }
         val eased = ExactPredictiveBack.easeProgress(pb.commitExitProgress)
-        val alpha = (1f - eased).coerceIn(0f, 1f)
+        val alpha = (1f - eased).coerceIn(0f, 1f) * base.outgoingAlpha
         if (alpha <= 0.005f) return
         val edgeSign = if (pb.swipeEdge == ExactPredictiveBack.EDGE_RIGHT) -1f else 1f
         val extraShift = edgeSign * 36f * density * eased
@@ -217,8 +247,11 @@ internal class ExactPredictiveBackRenderer(
             )
         }
         canvas.translate(exitAbsX, exitAbsY)
+        // The page moves on inside its own box, so it covers nothing that stands beside it.
         if (exitColClipW > 0f) {
             canvas.clipRect(0f, 0f, exitColClipW, exitH.coerceAtLeast(exitViewH))
+        } else {
+            canvas.clipRect(0f, 0f, exitW, exitH)
         }
         canvas.translate(base.outgoingTxPx + extraShift, base.outgoingTyPx)
         canvas.scale(base.outgoingScale * extraScale, base.outgoingScale * extraScale, base.pivotXPx, base.pivotYPx)
@@ -236,22 +269,66 @@ internal class ExactPredictiveBackRenderer(
         canvas.restoreToCount(save)
     }
 
-    private fun hasEditableDescendant(scene: SceneState, rootId: Int): Boolean {
-        if (scene.editableIds.isEmpty()) return false
-        for (eid in scene.editableIds) {
-            if (ExactPredictiveBack.isDescendantOrSelf(scene, eid, rootId)) return true
-        }
-        return false
+    /** Draw the picture of the old page over `page`, which has taken its place. */
+    fun drawOver(canvas: Canvas, scene: SceneState, page: Int, frame: ExactPredictiveBack.StackFrame) {
+        val picture = leaving ?: return
+        if (frame.outgoingAlpha <= 0f || !canvas.isHardwareAccelerated) return
+        val save = canvas.save()
+        val clip = FloatArray(4)
+        if (ExactPredictiveBack.computeAncestorClipRect(scene, page, density, clip)) canvas.clipRect(clip[0], clip[1], clip[2], clip[3])
+        val origin = ExactPredictiveBack.absOriginPx(scene, page, density)
+        canvas.translate(ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
+        canvas.clipRect(0f, 0f, picture.width.toFloat(), picture.height.toFloat())
+        picture.alpha = frame.outgoingAlpha
+        picture.translationX = frame.outgoingTxPx
+        canvas.drawRenderNode(picture)
+        canvas.restoreToCount(save)
     }
 
-    fun discardExitSnapshot() {
+    /**
+     * Keep how `page` looks before it goes. One that goes `over` the next page gets a surface, or both
+     * would show at once.
+     */
+    fun recordLeaving(
+        scene: SceneState,
+        page: SceneNode,
+        widthPx: Float,
+        heightPx: Float,
+        isDarkMode: Boolean,
+        over: Boolean,
+        drawBody: (Canvas) -> Unit,
+    ) {
+        val picture = RenderNode("page-leaving")
+        picture.setPosition(0, 0, ceil(widthPx).toInt(), ceil(heightPx).toInt())
+        val canvas = picture.beginRecording(picture.width, picture.height)
+        recording = true
+        try {
+            if (over) {
+                surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, page.id, isDarkMode)
+                canvas.drawRect(0f, 0f, widthPx, heightPx, surfacePaint)
+            }
+            drawBody(canvas)
+        } finally {
+            recording = false
+            picture.endRecording()
+        }
+        leaving = picture
+        leavingIsNew = true
+    }
+
+    /** The change is in place. The picture stays only if the page slides away. */
+    fun settleLeaving(shows: Boolean) {
+        leavingIsNew = false
+        if (!shows) leaving = null
+    }
+
+    /** The picture of a page that leaves keeps its size, so it stays when the window is `resized`. */
+    fun discardExitSnapshot(resized: Boolean = false) {
+        // The change that ends one motion can start the next.
+        if (!leavingIsNew && !resized) leaving = null
         exitHasSnapshot = false
         exitHasAncestorClip = false
         exitFrame = null
         exitSnapshot?.discardDisplayList()
-    }
-
-    private companion object {
-        const val MAX_EXIT_RENDER_NODE_PX = 4096
     }
 }

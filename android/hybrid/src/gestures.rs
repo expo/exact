@@ -4,46 +4,23 @@
 
 use exact_motion::gesture::{
     EdgeDistances, GestureCommit, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime,
-    HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ReorderAvailableActions,
-    ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
-    REORDER_OFFSET_NODE_BIT,
+    HapticCue, HapticKind, KneePress, PlatformFeel, PointerPhase, PointerSample,
+    ReorderAvailableActions, ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot,
+    ReorderStepAction, ScrollAxes, REORDER_OFFSET_NODE_BIT,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
 
-pub(crate) fn android_transition(
-    property: TransitionProperty,
-    curve: i32,
-    duration: f64,
-    delay: f64,
-    parameters: [f64; 4],
-) -> Option<Transition> {
-    use exact_motion::{Easing, SpringConfig};
-    let timing = match curve {
-        0 => TimingFunction::Easing(Easing::Linear),
-        1 => TimingFunction::Easing(Easing::Ease),
-        2 => TimingFunction::Easing(Easing::EaseIn),
-        3 => TimingFunction::Easing(Easing::EaseOut),
-        4 => TimingFunction::Easing(Easing::EaseInOut),
-        5 => TimingFunction::Spring(SpringConfig {
-            stiffness: parameters[0],
-            damping: parameters[1],
-            mass: parameters[2],
-        }),
-        6 => {
-            let [x1, y1, x2, y2] = parameters;
-            TimingFunction::Easing(Easing::CubicBezier { x1, y1, x2, y2 })
-        }
-        _ => return None,
-    };
-    Some(Transition {
-        property,
-        duration: if curve == 5 { 0.0 } else { duration },
-        delay,
-        timing,
-    })
-}
+pub(crate) use exact_motion::native::transition as android_transition;
+
+/// The properties of a gesture that an authored `transition` can time, in the order of their rows.
+const CLOCKED: [Property; 3] = [Property::Translate, Property::Scale, Property::Rotate];
+const CLOCK_COLUMNS: usize = 7;
+pub(crate) type ClockRows = [f64; CLOCKED.len() * CLOCK_COLUMNS];
+/// Curve codes of `CanvasMotion.kt` beside those of [`android_transition`].
+const CLOCK_NONE: i32 = -1;
+const CLOCK_SPRING: i32 = -2;
 
 pub(crate) const STYLE_PROPERTIES: &[Property] = Property::ALL.split_at(5).0;
 
@@ -58,11 +35,14 @@ pub const STATE_BEGAN: u32 = 1;
 pub const STATE_CHANGED: u32 = 2;
 pub const STATE_ENDED: u32 = 3;
 pub const STATE_CANCELLED: u32 = 4;
+/// Set beside a state code while the press under the drag waits for the knee of its swipe.
+pub const PRESS_WAITS: u32 = 1 << 3;
 
 /// Session-scoped Android gesture runtime + motion spring engine (`P12`).
 pub struct HybridGestureSession {
     engine: Engine,
     runtime: GestureRuntime,
+    press: KneePress,
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
     height_handles: std::collections::BTreeSet<u64>,
@@ -82,6 +62,7 @@ impl HybridGestureSession {
         Self {
             engine: Engine::new(),
             runtime,
+            press: KneePress::default(),
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
             height_handles: Default::default(),
@@ -103,12 +84,66 @@ impl HybridGestureSession {
                 self.observe_value(node, prop, val);
             }
         }
-        let spring = Transition::new(
+        let _ = self
+            .engine
+            .set_transitions(node, Transitions(vec![Self::spring()]));
+    }
+
+    fn spring() -> Transition {
+        Transition::new(
             TransitionProperty::All,
             0.0,
             TimingFunction::Spring(PlatformFeel::android().spring),
-        );
-        let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
+        )
+    }
+
+    /// Set how a node with a gesture reaches the values that the app writes. Each row holds the
+    /// curve, duration, delay and parameters of one property. A property without a transition of
+    /// its own keeps the gesture's spring. Without `rows` every change is immediate.
+    pub fn set_clocks(&mut self, node: u64, rows: Option<&ClockRows>, now: f64) -> bool {
+        let mut list = Transitions::NONE;
+        let mut ended = Vec::new();
+        if let Some(rows) = rows {
+            // The last row that covers a property governs it.
+            list.0.push(Self::spring());
+            for (&property, row) in CLOCKED.iter().zip(rows.chunks_exact(CLOCK_COLUMNS)) {
+                let [curve, duration, delay, parameters @ ..] = row else {
+                    return false;
+                };
+                let named = TransitionProperty::Property(property);
+                list.0.push(match *curve as i32 {
+                    CLOCK_SPRING => continue,
+                    CLOCK_NONE => {
+                        ended.push(property);
+                        Transition {
+                            property: named,
+                            ..Transition::INITIAL
+                        }
+                    }
+                    curve => {
+                        let parameters = parameters.try_into().expect("four parameters");
+                        match android_transition(named, curve, *duration, *delay, parameters) {
+                            Some(row) => row,
+                            None => return false,
+                        }
+                    }
+                });
+            }
+        }
+        if now > self.engine.now() && self.engine.advance(now).is_err()
+            || self.engine.set_transitions(node, list).is_err()
+        {
+            return false;
+        }
+        // `none` also ends a transition on its way to an unchanged value. A finger keeps its hold.
+        ended.into_iter().all(|property| self.land(node, property))
+    }
+
+    /// End a running transition at its value. Leave a property under a finger alone.
+    fn land(&mut self, node: u64, property: Property) -> bool {
+        !self.engine.is_active(node, property)
+            || (self.engine.target(node, property))
+                .is_none_or(|value| self.engine.snap(node, property, value).is_ok())
     }
 
     /// Registers a Contract `gesture="..."` DSL on `node` and returns the primary `GestureId` (`0` on error).
@@ -239,8 +274,10 @@ impl HybridGestureSession {
             return;
         };
         let timeline = follow.source.map_or(NamedTimeline::Inactive, |source| {
-            // A source whose gesture is off stands at rest.
-            self.seed_node(source);
+            // A source whose gesture is off stands at rest. One that is on keeps its transitions.
+            if self.engine.value(source, Property::Translate).is_none() {
+                self.seed_node(source);
+            }
             self.engine
                 .set_drag_timeline(source, Some(follow.horizontal));
             NamedTimeline::Source(source)
@@ -281,7 +318,8 @@ impl HybridGestureSession {
         self.engine.set_still(still);
     }
 
-    /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`.
+    /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`, with
+    /// [`PRESS_WAITS`] while the press goes on.
     #[allow(clippy::too_many_arguments)]
     pub fn step_pointer(
         &mut self,
@@ -312,19 +350,25 @@ impl HybridGestureSession {
                 trailing: trailing_edge,
             },
         };
-        let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
-        match res {
-            Ok(evs) => self.record_events(evs),
-            Err(_) => STATE_POSSIBLE,
+        if phase == PointerPhase::Down {
+            self.press = KneePress::default();
         }
+        let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
+        self.answer(res.ok())
     }
 
-    /// Advances active recognizer deadlines to `now_s`.
+    /// Advances active recognizer deadlines to `now_s` and returns what [`Self::step_pointer`] does.
     pub fn advance(&mut self, now_s: f64) -> u32 {
-        match self.runtime.advance(now_s, &mut self.engine) {
-            Ok(evs) => self.record_events(evs),
-            Err(_) => STATE_POSSIBLE,
-        }
+        let res = self.runtime.advance(now_s, &mut self.engine);
+        self.answer(res.ok())
+    }
+
+    fn answer(&mut self, events: Option<Vec<GestureProgramEvent>>) -> u32 {
+        let state = events.map_or(STATE_POSSIBLE, |events| {
+            self.press.step(&events, &self.runtime);
+            self.record_events(events)
+        });
+        state | u32::from(self.press == KneePress::Waits) * PRESS_WAITS
     }
 
     /// Returns the earliest active recognizer deadline in seconds, or `-1.0` when idle.
@@ -334,11 +378,16 @@ impl HybridGestureSession {
 
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
-        let evs = self.runtime.detach_node(node, &mut self.engine);
+        self.unregister(node, false);
+    }
+
+    pub(crate) fn unregister(&mut self, node: u64, replacing: bool) {
+        let evs = self
+            .runtime
+            .unregister_host(&mut self.engine, node, replacing);
         self.height_handles.remove(&node);
         #[cfg(any(test, exact_android_drag_timelines))]
         self.follows.remove(&node);
-        self.engine.remove(node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
@@ -351,6 +400,12 @@ impl HybridGestureSession {
         if now_s > self.engine.now() {
             let _ = self.engine.advance(now_s);
             let _ = self.engine.frame();
+        }
+        // System animations are off. That ends what already runs, except under a finger.
+        if self.engine.is_still() {
+            for &property in STYLE_PROPERTIES {
+                self.land(node, property);
+            }
         }
         // A move of the finger takes no time, so no frame seeks its followers.
         #[cfg(any(test, exact_android_drag_timelines))]
@@ -392,10 +447,18 @@ impl HybridGestureSession {
     }
 
     /// Feeds an authored style update into `Engine` for `prop_code` (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`).
+    /// `z` and `w` are the percentages of a translation, and `size` is the box they refer to.
     /// Returns `true` when a spring to the new target should wake. A held property keeps its presentation and
     /// goes to the new target when the gesture lets go.
-    pub fn observe_style(&mut self, node: u64, prop_code: u32, x: f64, y: f64, now_s: f64) -> bool {
-        if !x.is_finite() || !y.is_finite() {
+    pub fn observe_box_style(
+        &mut self,
+        node: u64,
+        prop_code: u32,
+        [x, y, z, w]: [f64; 4],
+        size: (f64, f64),
+        now_s: f64,
+    ) -> bool {
+        if [x, y, z, w].iter().any(|n| !n.is_finite()) {
             return false;
         }
         let Some(&prop) = STYLE_PROPERTIES.get(prop_code as usize) else {
@@ -404,13 +467,34 @@ impl HybridGestureSession {
         if prop == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
             return false;
         }
-        let value = Value::new(x, y);
-        if self.engine.target(node, prop) == Some(value) {
+        let value = Value::four(x, y, z, w);
+        if !self
+            .runtime
+            .needs_style_update(&self.engine, node, prop, value)
+        {
             return false;
+        }
+        if prop == Property::Translate {
+            // The place that the box leaves can have percentages too.
+            self.engine.set_translate_box(node, Some(size));
         }
         (now_s <= self.engine.now() || self.engine.advance(now_s).is_ok())
             && self.observe_value(node, prop, value)
             && !self.engine.is_held(node, prop)
+    }
+
+    /// What keyframes show of a property that rests at `value`.
+    #[cfg(any(test, exact_android_keyframes))]
+    pub(crate) fn sample_over(
+        &mut self,
+        node: u64,
+        property: Property,
+        value: Value,
+    ) -> Option<Value> {
+        if self.engine.target(node, property) != Some(value) {
+            self.observe_value(node, property, value);
+        }
+        self.engine.sampled_value(node, property)
     }
 
     fn observe_value(&mut self, node: u64, property: Property, value: Value) -> bool {
@@ -562,24 +646,29 @@ impl HybridGestureSession {
         ))
     }
 
-    /// Samples additive vertical sibling offsets as `[row0, dy0, ..., active_flag]`.
+    /// Samples additive sibling offsets as `[row0, dy0, ..., active_flag]`. With a grid they are
+    /// `[row0, dx0, dy0, ..., active_flag + 2]`.
     pub fn reorder_sibling_offsets(&mut self, now_s: f64) -> Vec<f64> {
         if now_s > self.engine.now() {
             let _ = self.engine.advance(now_s);
             let _ = self.engine.frame();
         }
         let rows = self.runtime.reorder().active_sibling_nodes();
-        let mut out = Vec::with_capacity(rows.len() * 2 + 1);
+        let grid = TILES && self.runtime.reorder().has_grid();
+        let mut out = Vec::with_capacity(rows.len() * (2 + usize::from(grid)) + 1);
         let mut active = self.runtime.reorder().is_active();
         for row in rows {
             active |= self
                 .engine
                 .is_active(REORDER_OFFSET_NODE_BIT | row, Property::Translate);
-            let dy = self.runtime.reorder().sibling_offset(row, &self.engine);
+            let [dx, dy] = self.runtime.reorder().sibling_shift(row, &self.engine);
             out.push(row as f64);
+            if grid {
+                out.push(dx);
+            }
             out.push(dy);
         }
-        out.push(if active { 1.0 } else { 0.0 });
+        out.push(f64::from(u8::from(active) + 2 * u8::from(grid)));
         out
     }
 
@@ -664,7 +753,7 @@ pub(crate) fn encode_gesture_tail(
     gesture_updates: &[(u32, String)],
     removed_gestures: &[u32],
     gesture_nodes: &mut std::collections::BTreeSet<u32>,
-    prev_gesture_styles: &mut std::collections::HashMap<u32, (u8, [u32; 6])>,
+    prev_gesture_styles: &mut std::collections::HashMap<u32, (u8, [u32; 6], [u32; 2])>,
     snapshot: &crate::Snapshot,
 ) {
     let push_u32 = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
@@ -690,12 +779,12 @@ pub(crate) fn encode_gesture_tail(
     }
     if whole {
         gesture_nodes.clear();
-        prev_gesture_styles.clear();
         for (id, spec) in gesture_updates {
             if !spec.is_empty() {
                 gesture_nodes.insert(*id);
             }
         }
+        prev_gesture_styles.retain(|id, _| gesture_nodes.contains(id));
     } else {
         for &id in removed {
             gesture_nodes.remove(&id);
@@ -709,12 +798,20 @@ pub(crate) fn encode_gesture_tail(
         let Some((g, _)) = snapshot.row::<crate::Gesture>(gid) else {
             continue;
         };
-        let smask = (g.style_mask & 0x1F) as u8;
+        // A removed transform returns to its initial value. Paint owns opacity, so leave
+        // its wire slot at one even if a transform changes in the same revision.
+        let sent = prev_gesture_styles.get(&gid).map_or(0, |(mask, ..)| *mask);
+        let smask = (g.style_mask & 0x17) as u8 | sent & 7;
         if smask == 0 {
             continue;
         }
-        let vals = [g.tx, g.ty, g.scale, g.rotate, g.opacity, g.height];
-        let key = (smask, vals.map(f32::to_bits));
+        let vals = [g.tx, g.ty, g.scale, g.rotate, 1., g.height];
+        // The transform section carries the percentages. The host reads them with this row, so a
+        // new percentage sends the row again.
+        let percent = snapshot
+            .row::<exact_scene::Transform>(gid)
+            .map_or([0.; 2], |(t, _)| [t.tx_pct, t.ty_pct]);
+        let key = (smask, vals.map(f32::to_bits), percent.map(f32::to_bits));
         if whole || prev_gesture_styles.get(&gid) != Some(&key) {
             prev_gesture_styles.insert(gid, key);
             style_updates.push((gid, smask, vals));
@@ -754,6 +851,8 @@ pub(crate) fn encode_gesture_tail(
     }
 }
 
+const TILES: bool = cfg!(any(not(exact_core_product), exact_tile_reorder));
+
 fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<ReorderHandleDesc>)> {
     let mut off = 0usize;
     let read_u32 = |o: &mut usize| -> Option<u32> {
@@ -783,13 +882,23 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
         let list_id = read_str(&mut off)?;
         let group_raw = read_str(&mut off)?;
         let group = (!group_raw.is_empty()).then_some(group_raw);
-        let slot_count = read_u32(&mut off)? as usize;
+        // The high bit marks a grid, whose slots also carry a left edge and a width.
+        let slot_count = read_u32(&mut off)?;
+        let grid = TILES && slot_count >> 31 != 0;
+        let slot_count = (slot_count & !(1 << 31)) as usize;
         let mut slots = Vec::with_capacity(slot_count.min(256));
+        let mut tiles = Vec::new();
         for _ in 0..slot_count {
             let row_node = u64::from(read_u32(&mut off)?);
             let logical_index = read_u32(&mut off)? as usize;
             let y = f64::from(read_f32(&mut off)?);
             let height = f64::from(read_f32(&mut off)?);
+            if grid {
+                tiles.push([
+                    f64::from(read_f32(&mut off)?),
+                    f64::from(read_f32(&mut off)?),
+                ]);
+            }
             let key = read_str(&mut off)?;
             slots.push(ReorderSlot {
                 row_node,
@@ -800,6 +909,7 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
                 selected: false,
             });
         }
+        // The host sends a grid in order, so `tiles` matches the sorted slots.
         slots.sort_by_key(|s| s.logical_index);
         lists.push(ReorderListDesc {
             list_node,
@@ -815,7 +925,9 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
             content_extent,
             total_count,
             slots,
-            several: false,
+            #[cfg(any(not(exact_core_product), exact_tile_reorder))]
+            tiles,
+            ..Default::default()
         });
     }
     let handle_count = read_u32(&mut off)? as usize;

@@ -92,6 +92,45 @@ fn only_an_app_that_skips_transitions_pays_for_it_and_none_loads_the_motion_libr
 }
 
 #[test]
+fn only_an_app_that_waits_for_a_motion_pays_for_it() {
+    let publish = |command: &str| {
+        let source = format!(
+            r#"component App:
+  state wide = false
+  state shown = true
+  action done:
+    shown = !shown
+  action turn:
+    wide = !wide
+    {command}
+  view:
+    column:
+      button press=turn id="card" width=(wide ? 80 : 40) -exact-layout-transition="200ms ease":
+        text "Turn"
+      if shown:
+        text "Here"
+"#
+        );
+        let (_dir, request) = fixture(&source);
+        crate::prepare(&request).map(|page| page.files)
+    };
+    for (command, waits) in [("motion(\"card\", then=done)", true), ("blur()", false)] {
+        let files = publish(command).unwrap();
+        let page = files.iter().find(|(name, _)| name.ends_with("index.html"));
+        let page = String::from_utf8_lossy(&page.unwrap().1);
+        for part in ["getAnimations().some(", "._move"] {
+            assert_eq!(page.contains(part), waits, "{command}: {part}");
+        }
+        assert!(files.iter().all(|(name, _)| !name.ends_with(".wasm")));
+    }
+    let Err(again) = publish("motion(\"card\", then=turn)") else {
+        panic!("an action that repeats itself")
+    };
+    let again = format!("{again:?}");
+    assert!(again.contains("`keyframes` with `infinite`"), "{again}");
+}
+
+#[test]
 fn boxes_with_the_same_layout_timing_share_it() {
     let source = r#"style Slide:
   -exact-layout-transition="1s ease, 240ms cubic-bezier(0, 0, 0.58, 1) 45ms"
@@ -152,6 +191,36 @@ fn a_dialog_or_a_popover_warns_that_it_moves_immediately() {
         let html = std::str::from_utf8(&page.files["index.html"]).unwrap();
         assert!(html.contains("[[1000,0,'"), "{html}");
         assert!(!html.contains("[1000,77,"), "{html}");
+    }
+}
+
+#[test]
+fn a_layout_style_that_dialogs_share_warns_once() {
+    let source = format!(
+        r#"style Slide:
+  {LAYOUT}="1s ease"
+component App:
+  view:
+    column:
+      dialog id="first" class=Slide aria-label="First"
+      box id="second" popover="auto" class=Slide
+      dialog id="own" {LAYOUT}="2s ease" aria-label="Own"
+      Note(id="third")
+      Note(id="fourth")
+component Note(id: string):
+  view:
+    dialog id=id class=Slide aria-label="Note"
+"#
+    );
+    let (_dir, request) = fixture(&source);
+    let check = crate::check_source(&request.app.join("app.contract"), &source);
+    for findings in [check, crate::prepare(&request).unwrap().warnings] {
+        assert!(findings.iter().all(|f| f.id == "web.motion-ignored"));
+        let starts = findings.iter().map(|f| f.range.as_ref().unwrap().start);
+        let mut starts: Vec<_> = starts.collect();
+        starts.sort_unstable();
+        let declared: Vec<_> = source.match_indices(LAYOUT).map(|(at, _)| at).collect();
+        assert_eq!(starts, declared, "{findings:?}");
     }
 }
 

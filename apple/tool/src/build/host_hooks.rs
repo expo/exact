@@ -15,7 +15,8 @@ impl SwiftHooks {
         let covered =
             self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
         swift_sources! { out;
-            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { child is SurfaceView && child.isAccessibilityElement }\n"];
+            !self.window_host => ["extension SessionView { @inline(__always) func navigationAccessibility(_ content: () -> [Any]) -> [Any]? { content() } }\n"];
+            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { (child as? SurfaceView)?.isSpoken == true }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
@@ -55,7 +56,8 @@ impl SwiftHooks {
                 else "@MainActor @inline(__always) func hasMenuInteraction(_ view: UIView) -> Bool { false }\n";
             self.colour_scopes => [
                 "@MainActor @inline(__always) func routeScopeRoot(_ host: SessionView, _ visit: UInt64) -> UIView? { ",
-                swift(self.window_host, "host.controllers[visit]?.viewIfLoaded", "nil"), " }\n"
+                swift(self.window_host, "host.controllers[visit]?.viewIfLoaded", "nil"), " }\n",
+                swift(self.window_host, include_str!("../../../system-bars/BarScheme.swift"), "")
             ];
             self.scene_content => [
                 "typealias SceneContentBase = ",
@@ -144,6 +146,16 @@ impl SwiftHooks {
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
         out.when(self.tier2_text, "@MainActor @inline(__always) func isGlyphTextHook(_ view: SessionView, _ child: UIView) -> Bool { child is GlyphTextView }\n");
         self.emit_media_hooks(out);
+        // These views have content that the scene does not describe.
+        let contained = [
+            (self.native_views, "child is SceneNativeViewContainer"),
+            (self.reader.is_some(), "isReader(child)"),
+        ];
+        let contained: Vec<_> = contained.iter().filter(|c| c.0).map(|c| c.1).collect();
+        if !contained.is_empty() {
+            let contained = contained.join(" || ");
+            let _ = writeln!(out, "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}");
+        }
         swift_sources! { out;
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
                 else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n\
@@ -226,6 +238,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.when(self.text_styles, "@inline(__always) func resolveCustomMeasureFontHook(_ measurer: StyledTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> UIFont? { measurerCustomFontsHost(for: measurer).resolveUIFont(family: family, size: size, weight: weight, slant: slant) }\n");
             out.when(self.worker_engine, "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { family >= 3 ? workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) : nil }\n");
         }
+        swift_sources! { out;
+            self.face_options => [include_str!("../../../fonts/FaceOptions.swift")]
+                else include_str!("../../../fonts/FaceOptionsStub.swift");
+            self.symbol_variants => [include_str!("../../../image-pipeline/SymbolVariant.swift")]
+                else include_str!("../../../image-pipeline/SymbolVariantStub.swift");
+        }
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),
@@ -285,7 +303,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         window_hooks::emit_owner_hooks(out, self);
         out.when(
-            self.ibex_carrier && !self.app_http,
+            (self.ibex_carrier || self.rust_queries) && !self.app_http,
             crate::build::APP_HTTP_STUB,
         );
         out.when(
@@ -307,7 +325,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         );
         crate::build::native_views::calls::pump(
             self.app_modules,
-            self.ibex_carrier,
+            (self.ibex_carrier, self.rust_queries),
             self.native_views,
             self.hatches,
             out,
@@ -392,6 +410,25 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            if self.apple_backdrop {
+                out.push_str(include_str!("../../../backdrop/DialogBackdrop.swift"));
+                out.push_str("@MainActor private func dialogStyle(_ snapshot: Snapshot, _ dialog: UInt32) -> UIUserInterfaceStyle {\n");
+                if self.colour_scopes {
+                    out.push_str(
+                        "  var at = Int64(dialog)
+  while let node = UInt32(exactly: at) {
+    if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope),
+      let scheme = SceneScopeScheme(rawValue: scope.scheme), scheme != .inherit
+    {
+      return scheme == .dark ? .dark : .light
+    }
+    at = snapshot.parent(node)
+  }
+",
+                    );
+                }
+                out.push_str("  return .unspecified\n}\n");
+            }
             if self.alert_default {
                 out.push_str(include_str!("../../../controls/AlertReturn.swift"));
             }
@@ -412,6 +449,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         if self.images {
             self.emit_image_loader(out);
+        }
+        if self.captured_clock {
+            out.push_str(if self.frame_timers {
+                include_str!("../../../swift/FrameWake.swift")
+            } else {
+                "struct FrameWake {\n  @inline(__always) func present(_: SessionView, _: UnsafeMutableRawPointer) {}\n  @inline(__always) func applied(_: () -> Void) {}\n  @inline(__always) func wakes(_: SessionView, _: WakeArm, leeway: Double) -> Bool { false }\n}\n"
+            });
         }
         if self.clock {
             out.push_str("extension Wake {\n");

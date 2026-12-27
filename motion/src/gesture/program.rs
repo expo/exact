@@ -191,7 +191,8 @@ pub enum ReleaseRule {
         /// Velocity projection horizon in seconds (default `0.15`).
         projection_tau_s: f64,
     },
-    /// Commit when projected value crosses `threshold` in `direction`.
+    /// Commit when projected value crosses `threshold` in `direction`. A translation counts from
+    /// the element's authored place, as do the program's bounds, haptics and both targets.
     CommitThreshold {
         /// Positive commit distance threshold.
         threshold: f64,
@@ -358,6 +359,8 @@ impl GestureProgram {
         resistance: f64,
         committed_target: Option<f64>,
     ) -> Self {
+        // The start lies outside the hysteresis, so that each drag from there plays its cue.
+        let hysteresis = (knee / 2.0).min(4.0);
         let (min, max, haptics) = match direction {
             CommitDirection::Positive => (
                 0.0,
@@ -365,7 +368,7 @@ impl GestureProgram {
                 vec![HapticThreshold {
                     value: knee,
                     kind: HapticKind::Commit,
-                    hysteresis: 4.0,
+                    hysteresis,
                     direction: CrossingDirection::Rising,
                 }],
             ),
@@ -375,7 +378,7 @@ impl GestureProgram {
                 vec![HapticThreshold {
                     value: -knee,
                     kind: HapticKind::Commit,
-                    hysteresis: 4.0,
+                    hysteresis,
                     direction: CrossingDirection::Falling,
                 }],
             ),
@@ -386,13 +389,13 @@ impl GestureProgram {
                     HapticThreshold {
                         value: knee,
                         kind: HapticKind::Commit,
-                        hysteresis: 4.0,
+                        hysteresis,
                         direction: CrossingDirection::Rising,
                     },
                     HapticThreshold {
                         value: -knee,
                         kind: HapticKind::Commit,
-                        hysteresis: 4.0,
+                        hysteresis,
                         direction: CrossingDirection::Falling,
                     },
                 ],
@@ -538,6 +541,12 @@ impl GestureProgram {
 }
 
 impl SingleProgram {
+    /// Whether the program moves its element out from its authored place and back.
+    pub(super) fn is_swipe(&self) -> bool {
+        self.property == Property::Translate
+            && matches!(self.release, ReleaseRule::CommitThreshold { .. })
+    }
+
     /// Choose the cues of a [`GestureProgram::swipe`].
     pub(super) fn set_swipe_haptic(&mut self, choice: SwipeHaptic) {
         for cue in &mut self.haptics {
@@ -796,7 +805,8 @@ pub enum GestureProgramEvent {
         property: Property,
         /// Transition kind (`Began`, `Changed`, `Ended`, `Cancelled`).
         kind: GestureEventKind,
-        /// Committed target on `Ended` when a detent or commit threshold updated the target.
+        /// Committed target on `Ended` when a detent or commit threshold updated the target. On
+        /// `Began`, the authored place that a swipe measures from.
         committed_target: Option<Value>,
         /// Whether a `CommitThreshold` triggered on `Ended`.
         committed: bool,

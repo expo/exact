@@ -398,3 +398,44 @@ fn a_broken_link_in_a_crate_hides_no_file() {
     watch.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 4);
 }
+
+#[test]
+fn a_log_in_the_apps_folder_starts_no_build() {
+    let app = tempfile::tempdir().unwrap();
+    let mut inputs = InputWatch::new(app.path());
+    fs::write(app.path().join("server.log"), "GET /").unwrap();
+    inputs.rebuild(false, |_| panic!("a log started a build"));
+    fs::write(app.path().join("words.json"), "[]").unwrap();
+    let mut builds = 0;
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
+}
+
+#[test]
+fn contents_are_compared_only_until_the_clock_has_moved_on() {
+    let app = tempfile::tempdir().unwrap();
+    let words = app.path().join("words.json");
+    fs::write(&words, "[]").unwrap();
+    let mut inputs = InputWatch::new(app.path());
+    inputs.rebuild(false, |_| panic!("nothing changed"));
+    assert_eq!(inputs.fresh.files.len(), 1);
+    inputs.fresh.since -= 2 * TIME_STEP;
+    inputs.rebuild(false, |_| panic!("nothing changed"));
+    assert!(inputs.fresh.files.is_empty());
+}
+
+#[test]
+fn a_large_file_is_known_by_its_stamp_alone() {
+    let app = tempfile::tempdir().unwrap();
+    let words = app.path().canonicalize().unwrap().join("words.json");
+    fs::write(&words, "[]").unwrap();
+    let film = fs::File::create(app.path().join("film.mp4")).unwrap();
+    film.set_len(FRESH_SIZE + 1).unwrap();
+    let mut inputs = InputWatch::new(app.path());
+    let compared: Vec<_> = inputs.fresh.files.iter().map(|(path, _)| path).collect();
+    assert_eq!(compared, [&words]);
+    film.set_len(FRESH_SIZE + 2).unwrap();
+    let mut builds = 0;
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
+}

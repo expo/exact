@@ -10,7 +10,7 @@ extension ExactMacAppDelegate {
       let deadline = Date().addingTimeInterval(5)
       while !ready() {
         guard Date() < deadline else { fatalError("waiting for \(label), saw \(text("seen"))") }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
       }
     }
     until("first frame") { host.firstFrameTime != nil && find("once") != nil }
@@ -21,6 +21,7 @@ extension ExactMacAppDelegate {
     // points over the lower edge, which is no drag.
     func click(
       _ name: String, _ count: Int, to other: String? = nil, slip: Bool = false,
+      cancel: Bool = false,
       adding marks: String
     ) {
       let view = host.views[find(name)!]!
@@ -48,14 +49,28 @@ extension ExactMacAppDelegate {
       // A text view reads the queue until the release.
       if hit is NSTextView { NSApp.postEvent(event(.leftMouseUp, up), atStart: false) }
       if !(content && host.routePointer(press, from: window)) { hit.mouseDown(with: press) }
-      if !(hit is NSTextView) {
+      if other != nil {
+        let drag = event(.leftMouseDragged, up)
+        if !host.routePointer(drag, from: window) { hit.mouseDragged(with: drag) }
+      }
+      if cancel {
+        window.resignKey()
+        window.becomeKey()
+      } else if !(hit is NSTextView) {
         let release = event(.leftMouseUp, up)
         if !(content && host.routePointer(release, from: window)) { hit.mouseUp(with: release) }
       }
       expected += marks
-      until("click \(count) on \(name), expecting \(expected)") { text("seen") == expected }
+      until("click \(count) on \(name) hit \(type(of: hit)), expecting \(expected)") {
+        text("seen") == expected
+      }
     }
 
+    // Two separate clicks on the title each change the checkbox once.
+    click("keepTitle", 1, adding: "+")
+    click("keepTitle", 1, adding: "-")
+    click("label", 1, adding: "+")
+    click("label", 2, adding: "-y")
     // The first click selects at once, and the second one also edits.
     click("card", 1, adding: "p")
     click("card", 2, adding: "pe")
@@ -65,8 +80,8 @@ extension ExactMacAppDelegate {
       ("only", "", "o"), ("tile", "c", "C"), ("tileText", "c", "C"), ("box", "", "b"),
       ("inside", "", "b"), ("inner", "i", ""), ("word", "", "w"), ("linked", "t", "T"),
       ("drawing", "", "s"), ("picture", "", "m"), ("heard", "u", "U"), ("off", "", ""),
-      ("under", "", "n"), ("label", "", "y"), ("within", "", "a"), ("glyphs", "", "g"),
-      ("swiped", "", "z"),
+      ("under", "", "n"), ("within", "", "a"), ("glyphs", "", "g"),
+      ("swiped", "", "z"), ("child", "h", "H"),
     ] {
       click(name, 1, adding: press)
       click(name, 2, adding: press + double)
@@ -80,6 +95,8 @@ extension ExactMacAppDelegate {
     click("box", 2, to: "word", adding: "")
     click("word", 2, to: "box", adding: "")
     click("heard", 2, slip: true, adding: "u")
+    click("heard", 1, to: "box", adding: "u")
+    click("heard", 1, cancel: true, adding: "u")
     // The press of the second click disables or removes the button, so nothing hears the rest.
     click("lock", 2, adding: "k")
     click("once", 2, adding: "l")

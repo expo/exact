@@ -197,6 +197,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
             P::Command => vec![("\"show-popover\"", "show-popover")],
             P::Popovertargetaction => vec![("\"toggle\"", "toggle")],
             P::Closedby => vec![("\"any\"", "any")],
+            P::Orientationlock => vec![("\"portrait\"", "portrait"), ("\"none\"", "none")],
             P::Href => vec![("\"#target\"", "#target")],
             P::X1
             | P::Y1
@@ -359,7 +360,7 @@ fn cases() -> Value {
                 props::Disposition::Element => "the element table projects the semantic tag",
                 props::Disposition::Route => "the URL projection owns this row",
                 props::Disposition::List(..) => "the list lowering owns containment, estimates and edge margins; its runner and browser comparisons cover these rows",
-                props::Disposition::GroupedRow(_) => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
+                props::Disposition::GroupedRow => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
                 props::Disposition::Attribute(..) => unreachable!(),
             };
             assert!(!reason.is_empty());
@@ -787,9 +788,7 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
         P::ContextTarget,
         P::ContextMagnify,
         P::BackgroundMaterial,
-        P::SwipeContent,
         P::SwipeLeading,
-        P::SwipeTrailing,
         P::MenuRemove,
         P::MenuKeys,
     ] {

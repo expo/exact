@@ -1,5 +1,10 @@
 import UIKit
 
+// Shadows UIKit's, so the probe decides.
+final class UIAccessibility {
+  class var isReduceMotionEnabled: Bool { UserDefaults.standard.bool(forKey: "still") }
+}
+
 enum SceneFlag {
   static let scrolls: UInt32 = 1, scrollCompletion: UInt32 = 2, scrollChanges: UInt32 = 4
 }
@@ -55,6 +60,7 @@ final class Snapshot {
 func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
 
 @MainActor final class SessionView: UIView {
+  var joinsLayout = false
   let snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   let reports = ScrollReports()

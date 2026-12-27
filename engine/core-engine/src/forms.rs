@@ -1,5 +1,15 @@
 //! Shared form controls for desktop presenters (LLP 1258.001 D1, LLP 1231.000 D22).
 use super::*;
+use exact_core::SmallSort;
+
+/// The only import failure a handler receives. Keep provider URLs and system errors private.
+#[cfg(any(
+    feature = "form-controls",
+    not(exact_core_product),
+    exact_file_error,
+    all(exact_host_appkit, exact_mac_file_drops)
+))]
+pub(crate) const COPY_FAILED: &str = "copy-failed";
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -8,8 +18,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &self,
         id: exact_core::SlotId,
         value: &str,
-    ) -> Option<(Value, Value)> {
-        let session = self.session.as_ref()?;
+    ) -> Result<(Value, Value), Verdict> {
+        let session = self.session.as_ref().ok_or(Verdict::CommitRefused)?;
         let node_kind = self.view.sites.site(session.core(), id).map(|(k, _)| k);
         crate::input::controls::control_args(node_kind, value, || {
             session.reader().get(id).map(|row| row.properties)
@@ -22,10 +32,6 @@ mod desktop {
     use super::*;
     use exact_plan::EventKind;
     use exact_scene::Snapshot;
-
-    /// What a file input's `error` action gets when the chosen files could not be copied.
-    /// It names no path and no error of the system.
-    pub(crate) const COPY_FAILED: &str = "copy-failed";
 
     /// The options for the next file dialog. As in a browser, a change leaves an open one alone.
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +47,8 @@ mod desktop {
         pub value: String,
         pub min: Option<String>,
         pub max: Option<String>,
+        /// The days or minutes between two choices, counted from `min`, 1970-01-01 or midnight.
+        pub step: Option<i64>,
         pub read_only: bool,
         site: u32,
         row: Option<exact_core::keyed::Scalar>,
@@ -48,11 +56,15 @@ mod desktop {
 
     impl Picker {
         pub fn accepts(&self, text: &str) -> bool {
-            use crate::input::controls::{accepts_time, time_units};
+            use crate::input::controls::{accepts_time, simple_color, time_units};
+            if self.kind == Kind::Color {
+                return simple_color(text);
+            }
             accepts_time(self.kind, text, |id| {
                 let limit = match id {
                     PropId::Min => &self.min,
                     PropId::Max => &self.max,
+                    PropId::Step => return self.step,
                     _ => return None,
                 };
                 time_units(self.kind, limit.as_deref()?)
@@ -64,12 +76,12 @@ mod desktop {
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
     {
         pub fn picker(&self, node: u32) -> Option<Picker> {
-            use crate::input::controls::time_units;
+            use crate::input::controls::{step_units, time_units};
             use exact_core::scene_delta::columns::Value;
             let target = self.form_target(node)?;
             let session = self.session.as_ref()?;
             let slot = session.shown_target(&self.view.numbers, node, target.generation)?;
-            let (kind @ (Kind::Date | Kind::Time | Kind::File), _) =
+            let (kind @ (Kind::Date | Kind::Time | Kind::File | Kind::Color), _) =
                 self.view.sites.site(session.core(), slot)?
             else {
                 return None;
@@ -77,12 +89,11 @@ mod desktop {
             let reader = session.reader();
             let properties = reader.get(slot)?.properties;
             let carried = properties.carried();
-            let bound = |id: PropId| {
-                let Value::Str(value) = carried.as_ref()?.get(id as u16)? else {
-                    return None;
-                };
-                value.with_str(|s| time_units(kind, s).map(|_| s.to_owned()))
+            let text = |id: PropId| match carried.as_ref()?.get(id as u16)? {
+                Value::Str(value) => Some(value.with_str(str::to_owned)),
+                _ => None,
             };
+            let bound = |id| text(id).filter(|s| time_units(kind, s).is_some());
             let min = bound(PropId::Min);
             let max = bound(PropId::Max)
                 .filter(|hi| kind == Kind::Time || min.as_ref().is_none_or(|lo| hi >= lo));
@@ -94,7 +105,10 @@ mod desktop {
                     .unwrap_or_default(),
                 min,
                 max,
-                read_only: properties.flag(PropId::Editable as u16) == Some(false),
+                step: text(PropId::Step).and_then(|s| step_units(kind, &s)),
+                // In HTML, `readonly` does not apply to a colour.
+                read_only: kind != Kind::Color
+                    && properties.flag(PropId::Editable as u16) == Some(false),
                 site: session.node_site(slot)?.0,
                 row: session
                     .core()
@@ -123,46 +137,121 @@ mod desktop {
     }
 
     pub use exact_engine_api::FieldChoice as Choice;
+    fn text(scene: &Snapshot, node: u32) -> &str {
+        let row = scene.row::<exact_scene::Text>(node);
+        row.map_or("", |(_, text)| text)
+    }
+
+    /// The option at `node`, with the flags of the group that holds it.
+    fn option(scene: &Snapshot, node: u32, group_flags: u32) -> Option<Choice> {
+        let item = scene.item(node)?;
+        let title = text(scene, node);
+        let label = scene.row::<exact_scene::Label>(node);
+        let label = label.map_or(title, |(_, label)| label);
+        let value = label.split_once('\0').map_or(label, |(value, _)| value);
+        Some(Choice {
+            node,
+            generation: item.node.generation,
+            title: title.to_owned(),
+            value: value.to_owned(),
+            // The host judges the select, so an option answers only for itself.
+            enabled: (item.node.flags | group_flags)
+                & (exact_scene::flag::DISABLED | exact_scene::flag::AUTHOREDINERT)
+                == 0,
+        })
+    }
+
+    /// The options of a `datalist`, which has no groups.
+    pub fn options(scene: &Snapshot, node: u32) -> Option<Vec<Choice>> {
+        let children = scene.item(node)?.children.iter();
+        children.map(|&child| option(scene, child, 0)).collect()
+    }
+
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct Choices {
         pub options: Vec<Choice>,
         pub selected: Option<usize>,
+        /// The groups that hold options, in their order.
+        #[cfg(any(not(exact_core_product), exact_option_groups))]
+        pub groups: Vec<OptionGroup>,
+    }
+    #[cfg(any(not(exact_core_product), exact_option_groups))]
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct OptionGroup {
+        pub label: String,
+        pub options: core::ops::Range<usize>,
+    }
+    /// A row of a menu that has no sections of its own.
+    #[cfg(any(not(exact_core_product), exact_option_groups))]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum MenuRow<'a> {
+        Heading(&'a str),
+        /// The options after it stand in no group.
+        GroupEnd,
+        Option(usize, &'a Choice),
     }
     impl Choices {
+        #[cfg(any(not(exact_core_product), exact_option_groups))]
+        pub fn rows(&self) -> impl Iterator<Item = MenuRow<'_>> {
+            let mut groups = self.groups.iter().peekable();
+            let mut end = None;
+            self.options
+                .iter()
+                .enumerate()
+                .flat_map(move |(i, option)| {
+                    let ended = end.take_if(|end| *end == i).is_some();
+                    let edge = match groups.next_if(|group| group.options.start == i) {
+                        Some(group) => {
+                            end = Some(group.options.end);
+                            Some(MenuRow::Heading(&group.label))
+                        }
+                        None => ended.then_some(MenuRow::GroupEnd),
+                    };
+                    edge.into_iter().chain([MenuRow::Option(i, option)])
+                })
+        }
+
         pub fn read(scene: &Snapshot, node: u32) -> Option<Self> {
             let control = scene.item(node)?;
             if Kind::of(control.node.kind) != Some(Kind::Select) {
                 return None;
             }
-            let text = |id| {
-                scene
-                    .row::<exact_scene::Text>(id)
-                    .map_or("", |(_, text)| text)
-            };
             let mut options = Vec::new();
+            #[cfg(any(not(exact_core_product), exact_option_groups))]
+            let mut groups = Vec::new();
             for &child in &control.children {
-                let item = scene.item(child)?;
-                let title = text(child);
-                let label = scene.row::<exact_scene::Label>(child);
-                let label = label.map_or(title, |(_, label)| label);
-                let value = label.split_once('\0').map_or(label, |(value, _)| value);
-                options.push(Choice {
-                    node: child,
-                    generation: item.node.generation,
-                    title: title.to_owned(),
-                    value: value.to_owned(),
-                    // The host judges the select, so an option answers only for itself.
-                    enabled: item.node.flags
-                        & (exact_scene::flag::DISABLED | exact_scene::flag::AUTHOREDINERT)
-                        == 0,
-                });
+                #[cfg(any(not(exact_core_product), exact_option_groups))]
+                if let Some(group) = scene
+                    .item(child)
+                    .filter(|item| Kind::of(item.node.kind) != Some(Kind::Text))
+                {
+                    let start = options.len();
+                    for &held in &group.children {
+                        options.push(option(scene, held, group.node.flags)?);
+                    }
+                    if options.len() > start {
+                        let label = scene.row::<exact_scene::Label>(child);
+                        groups.push(OptionGroup {
+                            label: label.map_or("", |(_, label)| label).to_owned(),
+                            options: start..options.len(),
+                        });
+                    }
+                    continue;
+                }
+                options.push(option(scene, child, 0)?);
             }
+            let value = text(scene, node);
             let selected = options
                 .iter()
-                .position(|c| c.value == text(node))
+                .position(|c| c.value == value)
                 .or_else(|| options.iter().position(|c| c.enabled))
                 .or_else(|| (!options.is_empty()).then_some(0));
-            Some(Self { options, selected })
+            Some(Self {
+                options,
+                selected,
+                #[cfg(any(not(exact_core_product), exact_option_groups))]
+                groups,
+            })
         }
     }
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -174,8 +263,17 @@ mod desktop {
             choice: &Choice,
         ) -> Result<Option<Target>, String> {
             let scene = self.view.scene.snapshot();
+            let holder = scene.parent(choice.node);
+            // A group that has been disabled since the menu opened disables its options.
+            let grouped = |group| {
+                let generation = scene.item(group)?.node.generation;
+                let target = Target::new(scene.header.revision, group, generation);
+                self.live_native_slot(target, true)?;
+                scene.parent(group)
+            };
+            let groups = cfg!(any(not(exact_core_product), exact_option_groups));
             if !choice.enabled
-                || scene.parent(choice.node) != Some(node)
+                || holder != Some(node) && !(groups && holder.and_then(grouped) == Some(node))
                 || scene.item(node).and_then(|i| Kind::of(i.node.kind)) != Some(Kind::Select)
             {
                 return Ok(None);
@@ -214,8 +312,9 @@ mod desktop {
     }
     impl CoreEngine {
         /// Import metadata travels through the same Picked decoder as native control events.
-        /// An empty `value` reports a failed copy: `false` means that no action heard of it.
-        pub fn pick_files(&mut self, node: u32, value: &str) -> Result<bool, String> {
+        /// An empty `value` reports a failed copy, and `None` that the person cancelled: `false`
+        /// means that no action heard of it.
+        pub fn pick_files(&mut self, node: u32, value: Option<&str>) -> Result<bool, String> {
             let Some(target) = self.form_target(node) else {
                 return Ok(false);
             };
@@ -225,24 +324,29 @@ mod desktop {
             {
                 return Ok(false);
             }
-            if value.is_empty() {
-                let kind = EventKind::Error;
+            let report = match value {
+                None => Some((EventKind::Cancel, None)),
+                Some("") => Some((EventKind::Error, Some(Value::str(COPY_FAILED)))),
+                Some(_) => None,
+            };
+            if let Some((kind, reason)) = report {
                 let listener = self
                     .live_native_slot(target, true)
                     .filter(|&id| self.session.as_ref().unwrap().handler(id, kind).is_some());
                 let Some(id) = listener else {
                     return Ok(false);
                 };
-                self.dispatch_control(id, kind, &[Value::str(COPY_FAILED)])?;
+                self.dispatch_control(id, kind, reason.as_slice())?;
                 return Ok(true);
             }
+            let value = value.unwrap_or_default();
             if self.change_control(target, value, &COMMITTED)? {
                 return Ok(true);
             }
             // A file button can display its selection without an app handler.
             Ok(self
                 .live_native_slot(target, true)
-                .is_some_and(|slot| self.control_value(slot, value).is_some()))
+                .is_some_and(|slot| self.control_value(slot, value).is_ok()))
         }
     }
 
@@ -275,7 +379,7 @@ mod desktop {
                 {
                     continue;
                 }
-                let Some((payload, record)) = self.control_value(id, value) else {
+                let Ok((payload, record)) = self.control_value(id, value) else {
                     break;
                 };
                 self.dispatch_control(id, kind, &[payload, record])?;
@@ -309,10 +413,14 @@ mod desktop {
         }
     }
 }
-#[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
-pub(crate) use desktop::COPY_FAILED;
 #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
-pub use desktop::{Choice, Choices, FileInput, Picker};
+pub use desktop::{options, Choice, Choices, FileInput, Picker};
+#[cfg(all(
+    feature = "form-controls",
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_option_groups)
+))]
+pub use desktop::{MenuRow, OptionGroup};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FormState {
     Toggle {
@@ -348,14 +456,48 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         ))
     }
 
-    pub fn form_state(&self, node: u32) -> Option<FormState> {
+    fn form_row<R>(
+        &self,
+        node: u32,
+        read: impl FnOnce(Kind, &exact_core::scene_delta::Properties) -> Option<R>,
+    ) -> Option<R> {
         let target = self.form_target(node)?;
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, target.generation)?;
         let (kind, _) = self.view.sites.site(session.core(), slot)?;
         let reader = session.reader();
-        FormState::read(kind, &reader.get(slot)?.properties)
+        read(kind, &reader.get(slot)?.properties)
     }
+
+    pub fn form_state(&self, node: u32) -> Option<FormState> {
+        self.form_row(node, FormState::read)
+    }
+
+    /// The id of the `datalist` that a control names.
+    pub fn suggestion_list(&self, node: u32) -> Option<String> {
+        self.form_row(node, |_, properties| {
+            let set = properties.carried()?;
+            let id = crate::carried::column_text(set.as_ref(), PropId::List)?;
+            Some(id.with_str(str::to_owned))
+        })
+    }
+
+    /// A range that names suggestions, and those that it can hold.
+    #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+    pub fn track_marks(
+        &self,
+        scene: &exact_scene::Snapshot,
+        companion: &crate::TerminalCompanion,
+        node: u32,
+    ) -> Option<(FormState, Vec<f64>)> {
+        let list = self.suggestion_list(node)?;
+        let state = self.form_state(node)?;
+        let named = companion.nearest(scene, |id| id == list);
+        let options = options(scene, named.find(scene, node, &list)?)?;
+        let marks = state.marks(&options);
+        Some((state, marks))
+    }
+
     /// The value of an edit and the events that it sends.
     pub(super) fn control_edit(
         &self,
@@ -396,6 +538,40 @@ impl FormState {
                 crate::carried::sanitize_range_value(min, max, step, value)
             }
             Self::Toggle { .. } => value,
+        }
+    }
+
+    /// The suggestions that a range can hold, in order. Any other one has no place on its track.
+    #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+    pub fn marks(&self, suggestions: &[Choice]) -> Vec<f64> {
+        let Self::Range { min, max, .. } = *self else {
+            return Vec::new();
+        };
+        let enabled = suggestions.iter().filter(|c| c.enabled);
+        let numbers = enabled.filter_map(|c| c.value.trim().parse::<f64>().ok());
+        let mut marks: Vec<_> = numbers
+            .filter(|n| (min..=max).contains(n) && (self.stop(*n) - n).abs() < 1e-9)
+            .collect();
+        marks.small_sort_by(f64::total_cmp);
+        marks.dedup();
+        marks
+    }
+
+    /// The suggestions to mark on a track of this length in pixels: all of them, or none
+    /// where two would touch.
+    #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
+    pub fn spaced<'a>(&self, marks: &'a [f64], track: f64) -> &'a [f64] {
+        /// The least distance between two marks, in pixels.
+        const GAP: f64 = 8.;
+        let Self::Range { min, max, .. } = *self else {
+            return &[];
+        };
+        let gap = GAP * (max - min) / track.max(1.);
+        let crowded = marks.windows(2).any(|pair| pair[1] - pair[0] < gap);
+        if crowded {
+            &[]
+        } else {
+            marks
         }
     }
 

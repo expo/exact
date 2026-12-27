@@ -240,6 +240,23 @@ fn authored_nodes(
     use crate::projection::props;
     use exact_kernel_style::{NodeType, PropId};
     for (site, node) in plan.view_nodes() {
+        if exact_core_plan::native_tables::is_audio(plan, &node) {
+            for (id, name) in [
+                (PropId::StartTime, "startTime"),
+                (PropId::EndTime, "endTime"),
+            ] {
+                if let Some(binding) = first_prop(plan, &node, id) {
+                    let mut diagnostic = refusal(
+                        STATIC,
+                        format!("Audio `{name}` requires a standalone iOS app."),
+                        format!("Remove `{name}` from the audio"),
+                    );
+                    diagnostic.range =
+                        provenance::binding(map, site, &binding, app).map(|(_, range)| range);
+                    census.record_refusal(format!("node:{site}:{name}"), diagnostic);
+                }
+            }
+        }
         if node.node_type == NodeType::TextInput as u8 {
             if let Err(why) = props::password_type(plan, site) {
                 let mut diagnostic = refusal(
@@ -264,6 +281,11 @@ fn authored_nodes(
                 "A virtualized row moves with its window. Put the fixed box outside the `list`.",
                 "Move the box beside the virtualized list",
             );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
+        }
+        if let Some([why, fix]) = crate::swipes::refusal(plan, &node) {
+            let mut diagnostic = refusal(STATIC, why, fix);
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
         }
@@ -363,12 +385,26 @@ pub(crate) fn admit(
     if !live && (snapshot || !turn_candidate) {
         admit_static(plan, map, app, census)?;
     }
-    let unsupported_surface = plan.view_nodes().find_map(|(id, n)| {
-        (n.surface.is_some()
-            && ((snapshot || census.fragment.is_some())
-                || (!plan.facts.drawings.admits(plan, &n) && !plan.facts.worlds.admits(plan, &n))))
-        .then_some(id)
-    });
+    for (site, node) in plan.view_nodes() {
+        let Some(surface) = node.surface else {
+            continue;
+        };
+        let why = match crate::projection::nodes::undrawn(plan, &node) {
+            Some(why) => why,
+            None if snapshot || census.fragment.is_some() => {
+                let name = plan.str(plan.surface(surface).name);
+                format!("surface {name:?} needs a live standalone document")
+            }
+            None => continue,
+        };
+        let mut diagnostic = refusal(
+            STATIC,
+            why,
+            "Give the surface a drawer or remove its canvas",
+        );
+        diagnostic.range = provenance::range(map, site, app).ok();
+        census.record_refusal(format!("node:{site}"), diagnostic);
+    }
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
     if !standalone && crate::commands::selected(plan).locale {
         return Err(refusal(
@@ -378,8 +414,8 @@ pub(crate) fn admit(
         )
         .into());
     }
-    let mut missing_resource = None;
     let mut delivery = None;
+    let mut unsupplied_record = None;
     if live {
         for row in &plan.resources {
             let source = plan.str(row.source);
@@ -394,64 +430,63 @@ pub(crate) fn admit(
                 delivery.get_or_insert(name);
                 continue;
             }
-            missing_resource.get_or_insert(name);
+            if source == exact_plan_analysis::surface_record::SOURCE {
+                unsupplied_record.get_or_insert(name);
+                continue;
+            }
+            let mut diagnostic = refusal(
+                STATIC,
+                format!("`{name}` reads `{source}`, which the web does not provide"),
+                format!("Remove the resource `{name}`"),
+            );
+            diagnostic.range = provenance::declared(map, name, app).ok().flatten();
+            census.record_refusal("plan:resource", diagnostic);
         }
     }
     let requirements = [
         (
             !standalone && crate::commands::selected(plan).root_font,
             "setRootFontSize on a live standalone document",
-            None,
         ),
         (
             !standalone && crate::commands::selected(plan).scheme,
             "setScheme on a live standalone document",
-            None,
-        ),
-        (
-            missing_resource.is_some(),
-            "a resource answer or refresh",
-            missing_resource.map(Source::Declaration),
         ),
         (
             clock::requirement(plan, snapshot).is_some(),
             clock::requirement(plan, snapshot).unwrap_or("a timer"),
-            None,
         ),
-        (!plan.sequences.is_empty(), "a sequence clock", None),
+        (!plan.sequences.is_empty(), "a sequence clock"),
         (
             !plan.module_events.is_empty() && !plan.facts.modules.enabled(),
             "a module event",
-            None,
-        ),
-        (
-            unsupported_surface.is_some(),
-            "a drawing surface",
-            unsupported_surface.map(Source::Node),
         ),
         (
             !plan.faces.is_empty() && (census.fragment.is_some() || census.embed.is_some()),
             "an external font in an embedded document",
-            None,
         ),
         (
             !plan.keyframes.is_empty() && census.fragment.is_some(),
             "standalone document scope for CSS keyframes",
-            None,
         ),
     ];
-    for (needed, requirement, source) in requirements {
+    for (needed, requirement) in requirements {
         if needed {
-            let d = reject(requirement, source, map, app);
+            let d = reject(requirement, None, map, app);
             census.record_refusal("plan:requirement", d);
         }
     }
-    if let Some(name) = delivery {
-        let mut diagnostic = refusal(
-            STATIC,
-            format!("The web target cannot publish this `exactDelivery()` shape or lifetime for resource `{name}`"),
-            format!("Remove `{name}` or use a fixed record with version, buildNumber or production"),
-        );
+    let host_record = delivery.map(|name| (
+        name,
+        format!("The web target cannot publish this `exactDelivery()` shape or lifetime for resource `{name}`"),
+        format!("Remove `{name}` or use a fixed record with version, buildNumber or production"),
+    )).or_else(|| unsupplied_record.map(|name| (
+        name,
+        format!("Nothing in this app supplies the `exactSurface` record for resource `{name}`"),
+        "For a game, declare the canvas surface in app.json \"worlds\". For a page with no canvas, declared worlds or account sign-in, add modules/web/index.mjs with \"modules\": [\"app-sources\"] and publish a live standalone document".into(),
+    )));
+    if let Some((name, message, fix)) = host_record {
+        let mut diagnostic = refusal(STATIC, message, fix);
         match provenance::declared(map, name, app) {
             Ok(range) => diagnostic.range = range,
             Err(error) => diagnostic.message.push_str(&format!(". {error}")),

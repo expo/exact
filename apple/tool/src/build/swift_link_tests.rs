@@ -339,9 +339,18 @@ fn colour_scopes_use_loaded_controllers_only_for_routed_apps() {
                 );
                 assert_eq!(root.contains("{ nil }"), !window_host);
             }
+            assert_eq!(
+                out.contains("func barLuminance("),
+                colour_scopes && window_host
+            );
+            // An app without scheme scopes or without routes has no code for them.
+            assert_eq!(
+                out.contains("func refreshBarSchemes"),
+                colour_scopes && window_host
+            );
         }
     }
-    for (colour_scopes, owner) in [(false, "host"), (true, "content")] {
+    for (colour_scopes, owner) in [(false, "host"), (true, "placed.0")] {
         let mut hooks = SwiftHooks {
             window_host: true,
             modal_sheets: true,
@@ -351,7 +360,8 @@ fn colour_scopes_use_loaded_controllers_only_for_routed_apps() {
             ..SwiftHooks::default()
         };
         hooks.owner.enabled = true;
-        assert!(emitted(hooks).contains(&format!("traits: {owner}.traitCollection")));
+        let ground = format!("pageGround(placed.1, paint, {owner}.traitCollection, in: area)");
+        assert!(emitted(hooks).contains(&ground));
     }
 }
 
@@ -677,8 +687,10 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         super::core_product::Own::DynamicCore,
     ));
     assert!(dev_device.is_shared_host());
-    let module_host =
-        super::core_product::Selected::of(&super::BuildAction::ModuleHost(Path::new("/tmp/host")));
+    let module_host = super::core_product::Selected::of(&super::BuildAction::ModuleHost(
+        Path::new("/tmp/host"),
+        false,
+    ));
     assert!(module_host.is_shared_host());
     let core_app = super::core_product::Selected::of(&super::BuildAction::LinkOwn(
         super::core_product::Own::Core,
@@ -1026,7 +1038,7 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
 }
 
 #[test]
-fn inert_tabs_link_only_beside_a_native_bar_in_an_app_with_inert() {
+fn native_tabs_link_only_the_behavior_the_list_uses() {
     let page = |tabs: &str| {
         format!(
             r#"
@@ -1049,8 +1061,9 @@ component App:
     };
     let selects = |source: &str, dynamic_core| {
         let mut sources = Vec::new();
-        select_opt_in_hosts(
-            &contract::compile(source).unwrap(),
+        let plan = contract::compile(source).unwrap();
+        let hooks = select_opt_in_hosts(
+            &plan,
             &super::root().join("apps/hello"),
             false,
             false,
@@ -1060,17 +1073,189 @@ component App:
         )
         .unwrap();
         let linked = |name: &str| sources.iter().any(|s| s.ends_with(name));
+        assert_eq!(
+            linked("tabs/TabBarLayout.swift"),
+            linked("tabs/TabBarHost.swift")
+        );
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),
+            hooks.native_tab_bar
+                && crate::selection::tab_fade(
+                    &plan,
+                    plan.router.is_some() || dynamic_core,
+                    dynamic_core,
+                ),
         )
     };
-    assert_eq!(selects(&page(""), false), (true, false));
-    assert_eq!(selects(&page(""), true), (true, true));
+    assert_eq!(selects(&page(""), false), (true, false, false));
+    assert_eq!(selects(&page(""), true), (true, true, true));
+    let plain = page("");
+    let plan = contract::compile(&plain).unwrap();
+    assert!(!crate::selection::tab_fade(&plan, false, true));
+    let (prefix, row) = plain.split_once("      row").unwrap();
+    let list = format!("        row{}", row.replace("\n", "\n  "));
+    let hidden_list = list.replace("tablist\"", "tablist\" display=\"none\"");
+    let arms = format!("{prefix}      if nav.tab == \"more\":\n{hidden_list}\n      else:\n{list}");
+    assert_eq!(selects(&arms, false), (true, false, true));
+    let container = format!(
+        "        column display=\"none\":\n  {}",
+        list.replace("\n", "\n  ")
+    );
+    let wrapped = arms.replace(&hidden_list, &container);
+    assert_eq!(selects(&wrapped, false), (true, false, true));
+    assert_eq!(
+        selects(&page(r#" display="none""#), false),
+        (true, false, false)
+    );
     let inert = page(r#" inert=(nav.tab == "more")"#);
-    assert_eq!(selects(&inert, false), (true, true));
+    assert_eq!(selects(&inert, false), (true, true, false));
     let drawn = page(r#" appearance="none" inert=true"#);
-    assert_eq!(selects(&drawn, false), (false, false));
+    assert_eq!(selects(&drawn, false), (false, false, false));
+    let hidden = page(r#" display=(nav.tab == "more" ? "none" : "flex")"#);
+    assert_eq!(selects(&hidden, false), (true, false, true));
+}
+
+fn shelf(files: bool) -> exact_plan::Plan {
+    let target = if files {
+        r#"dropAccept="x-exact/file" drop=receive"#
+    } else {
+        ""
+    };
+    contract::compile(&format!(
+        r#"component App:
+  state count = 0
+  action receive(e: DragEvent):
+    count = e.files.length
+  view:
+    column {target}:
+      text `Count ${{count}}`
+"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn file_drops_require_a_uikit_host() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let plan = shelf(true);
+    for host in [(true, false, false), (false, false, true)] {
+        let mut own = Selected::of(&BuildAction::Link);
+        let error = own
+            .configure_plan_providers(&plan, &serde_json::json!({}), host)
+            .unwrap_err();
+        assert!(error.to_string().contains("x-exact/file"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.books","name":"Books"}}"#,
+    )
+    .unwrap();
+    let errors = crate::admit::admit_ios_plan(&plan, dir.path(), true).unwrap_err();
+    assert!(errors.iter().any(|r| r.message.contains("x-exact/file")));
+}
+
+#[test]
+fn file_drop_archives_match_the_swift_receiver() {
+    use crate::build::{core_archive_recipe, core_product::Selected, BuildAction};
+    let target = "aarch64-apple-ios";
+    for files in [false, true] {
+        let plan = shelf(files);
+        let mut sources = Vec::new();
+        let mut own = Selected::of(&BuildAction::Link);
+        let hooks = select_opt_in_hosts(
+            &plan,
+            &super::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        assert_eq!(
+            sources.iter().any(|s| s.ends_with("motion/FileDrop.swift")),
+            files
+        );
+        own.config.select_controls(&hooks);
+        let core = own.ios_plan(false, ("rust-native", target, "shown"), false);
+        let fixed = core_archive_recipe("out", &core, None).unwrap();
+        let (_, session) = own.select_session_archive(Some(&plan), false, false, None);
+        let ordinary = session
+            .map(|a| a.recipe("out", target, "rust-native", "shown").2)
+            .unwrap_or_default();
+        for args in [fixed, ordinary] {
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_mac_file_drops")),
+                files
+            );
+        }
+    }
+}
+
+#[test]
+fn a_native_bar_links_the_menus_and_drops_of_its_tabs_alone() {
+    let page = |page: &str, tab: &str| {
+        format!(
+            r#"
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state log = ""
+  action pick(tab: string):
+    nav = select(nav, tab)
+  action receive(e: DragEvent):
+    log = e.items.slice(0, 1).map((item) => item.data).join(",")
+  view:
+    column width="100%" height="100%" navigationKey=`${{top(nav).id}}`:
+      link href="/more" draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1") {page}:
+        text log
+      column id="options" popover="auto" role="menu":
+        button "More" press=pick("more") popovertarget="options" popovertargetaction="hide"
+      row role="tablist":
+        for tab in ["home", "more"] key=tab:
+          button role="tab" aria-selected=(nav.tab == tab) press=pick(tab) flex=1 {tab}:
+            image "symbol:book"
+            text tab
+"#
+        )
+    };
+    let selects = |source: &str| {
+        let mut sources = Vec::new();
+        let plan = contract::compile(source).unwrap();
+        let mut own = super::core_product::Selected::of(&super::BuildAction::Link);
+        own.config.uikit.bar_menus = true;
+        select_opt_in_hosts(
+            &plan,
+            &super::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        ["TabMenus", "TabDrops", "TabContext"].map(|name| {
+            let file = format!("tabs/{name}.swift");
+            sources.iter().any(|s| s.ends_with(&file))
+        })
+    };
+    let menu = r#"contextPopover="options""#;
+    let action = r#"contextmenu=pick("more")"#;
+    let drop = r#"dropAccept="x-exact/card" drop=receive"#;
+    assert_eq!(selects(&page("", "")), [false; 3]);
+    let elsewhere = page(&format!("{menu} {action}"), "");
+    assert_eq!(selects(&elsewhere), [false; 3]);
+    assert_eq!(selects(&page("", menu)), [true, false, true]);
+    assert_eq!(selects(&page("", action)), [false, false, true]);
+    assert_eq!(selects(&page("", drop)), [false, true, true]);
+    let files = page("", r#"dropAccept="x-exact/file" drop=receive"#).replace(
+        r#"draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1")"#,
+        "",
+    );
+    assert_eq!(selects(&files), [false; 3]);
 }
 
 #[test]

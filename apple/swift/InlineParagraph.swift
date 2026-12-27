@@ -111,7 +111,8 @@ func inlineParagraph(
     let spacing = CGFloat(run?.spacing ?? 0)
     var attributes = lineAttributes(
       host.platformFont(styled), height, label.textAlignment, label.lineBreakMode,
-      spacing, direction, hyphenate: hyphenate)
+      spacing, direction, hyphenate: hyphenate,
+      tightening: label.allowsDefaultTighteningForTruncation)
     attributes.merge(textDecoration(symbol ? 0 : run?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = ink(child, linked)
     if let pill { attributes[inlinePillKey] = pill }
@@ -126,7 +127,7 @@ func inlineParagraph(
         host, child, text, label, height, direction, hyphenate, spacing, attributes)
         ?? NSAttributedString(string: text, attributes: attributes))
   }
-  directAtoms(content, label)
+  directAtoms(content)
   let final = paragraphText(content, white)
   if let owner = host.views[id], snapshot.role(id) != .none,
     exact_snapshot_row(snapshot.raw, SceneTable.label.rawValue, UInt64(id)) == nil
@@ -142,7 +143,7 @@ func inlineParagraph(
 let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
 
 // A text with inline atoms links the concrete overload.
-@inline(__always) private func directAtoms<T>(_: T, _: UIView?) {}
+@inline(__always) private func directAtoms<T>(_: T) {}
 
 // A paragraph with an element that hears the pointer links the concrete overloads.
 @inline(__always) private func markHover<T>(_: inout T, _: Snapshot, _: UInt32, in _: UInt32) {}

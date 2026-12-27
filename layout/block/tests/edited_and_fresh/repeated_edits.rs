@@ -276,3 +276,151 @@ fn an_edit_between_two_resizes_writes_no_records_for_a_later_one() {
     assert!(6 * last("rere") < 5 * recorded);
     assert_eq!(last("reree"), recorded);
 }
+
+/// Where a wrapping row breaks, an item counts with the least width of its content, which is over
+/// its flex basis here. Each edit that keeps that width stays in the text, however many are beside
+/// it, also where the fast path leaves another box of the page to the general solver.
+#[test]
+fn an_edit_stays_in_an_item_that_is_wider_than_its_flex_basis() {
+    let row = |flex_wrap| BoxStyle {
+        flex_wrap,
+        ..flex(FlexDirection::Row)
+    };
+    let item = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: px(0.),
+        ..column()
+    };
+    let words = || text(style(Display::Block), 2);
+    for wrap in [FlexWrap::Wrap, FlexWrap::WrapReverse] {
+        let [few, many] = [4, 40].map(|lines| {
+            let lines = (0..lines).map(|_| node(column(), vec![words()])).collect();
+            let wide = node(row(FlexWrap::Wrap), vec![node(item.clone(), lines)]);
+            let below = node(row(wrap), vec![words()]);
+            let tree = node(wide_column(300.), vec![wide, below]);
+            let edits = [1, 2, 1, 2].map(|words| Edit::Text(4, words));
+            let [work, _] = assert_fresh(tree, &edits);
+            work[1..].to_vec()
+        });
+        assert_eq!(few, many);
+    }
+}
+
+/// The last item leaves the grid to the general solver, which measures each card before it lays
+/// it out, and each box of a percentage height in it. The fast path answers both questions, so an
+/// edit costs less than the first layout.
+#[test]
+fn an_edit_below_a_grid_of_the_general_solver_measures_on_the_fast_path() {
+    let words = || text(style(Display::Block), 2);
+    let filled = || BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..flex(FlexDirection::Column)
+    };
+    for depth in 1..5 {
+        let card = || (0..depth).fold(words(), |inside, _| node(filled(), vec![inside, words()]));
+        let mut cards = grid(Display::Grid, 2);
+        cards.grid.columns = vec![GridTrackSize::Length(px(150.)); 2];
+        let mut last = style(Display::Block);
+        last.min_size[1] = LengthValue::Keyword(SizeKeyword::MinContent);
+        let page = block(vec![node(cards, vec![card(), card(), text(last, 1)])]);
+        let at = depth + 2;
+        let edits = [Edit::Text(at, 30), Edit::Text(at, 2), Edit::Text(at, 40)];
+        let [work, _] = assert_fresh(page, &edits);
+        assert!(
+            work[1..].iter().all(|edit| *edit < work[0]),
+            "{depth}: {work:?}"
+        );
+    }
+}
+
+/// One turn edits a text of a card and stretches the card, which was as tall as its content. The
+/// grid measures the card again as it was laid out before, and lays it out at the row's height.
+/// Its half as tall box answers there as before, whatever it holds, but not where it is measured.
+#[test]
+fn a_box_in_a_card_records_what_the_card_asks_where_it_is_measured() {
+    let words = |n| text(style(Display::Block), n);
+    let mut half = style(Display::Block);
+    half.min_size[1] = LengthValue::Percent(0.5);
+    let mut last = style(Display::Block);
+    last.min_size[1] = LengthValue::Keyword(SizeKeyword::MinContent);
+    let mut cards = grid(Display::Grid, 2);
+    cards.grid.columns = vec![GridTrackSize::Length(px(150.)); 2];
+    let mut start = cards.clone();
+    start.align_items = AlignItems::FlexStart;
+    let card = node(
+        flex(FlexDirection::Column),
+        vec![words(4), node(half, vec![words(9), words(2)])],
+    );
+    let page = block(vec![node(start, vec![card, words(40), text(last, 1)])]);
+    let edits = [
+        Edit::Text(7, 90),
+        Edit::AtOnce(vec![
+            Edit::Style(1, cards),
+            Edit::Text(3, 16),
+            Edit::Text(7, 1),
+        ]),
+        Edit::Text(6, 5),
+        Edit::Text(5, 3),
+        Edit::Text(6, 1),
+        Edit::Text(3, 9),
+        Edit::Text(5, 30),
+    ];
+    assert_fresh(page, &edits);
+}
+
+/// A card that grows is measured and then laid out at a given height, so an edit in it asks it
+/// both. Of a long list in it, each asks only the text that changed.
+#[cfg(debug_assertions)]
+#[test]
+fn an_edit_in_a_card_asked_twice_asks_no_other_text_of_a_list() {
+    let words = |n| text(style(Display::Block), n);
+    let asked = [40, 80].map(|lines| {
+        let list = block((0..lines).map(|_| words(2)).collect());
+        let (mut page, mut card) = (flex(FlexDirection::Column), flex(FlexDirection::Column));
+        page.size[1] = px(4000.);
+        card.flex_grow = 1.;
+        let card = node(card, vec![words(1), list, words(3)]);
+        let page = block(vec![node(page, vec![card, words(3)])]);
+        assert_fresh(page, &[9, 30, 9, 2, 12, 1].map(|n| Edit::Text(10, n)));
+        QUESTIONS.take()
+    });
+    assert_eq!(asked[0], asked[1]);
+}
+
+/// A card is measured and then laid out at the height of its row. The edit after one of the box
+/// in it asks no more of that box: the rows that the measurement found are of no layout.
+#[cfg(debug_assertions)]
+#[test]
+fn a_measured_card_leaves_no_rows_to_its_layout() {
+    let words = |n| text(style(Display::Block), n);
+    let mut half = style(Display::Block);
+    half.min_size[1] = LengthValue::Percent(0.5);
+    let mut last = style(Display::Block);
+    last.min_size[1] = LengthValue::Keyword(SizeKeyword::MinContent);
+    let mut cards = grid(Display::Grid, 2);
+    cards.grid.columns = vec![GridTrackSize::Length(px(150.)); 2];
+    let card = node(
+        flex(FlexDirection::Column),
+        vec![words(4), node(half, vec![words(9), words(2)])],
+    );
+    let page = block(vec![node(cards, vec![card, words(40), text(last, 1)])]);
+    assert_fresh(page, &[Edit::Text(6, 5), Edit::Text(3, 6)]);
+    let asked = QUESTIONS.take();
+    assert!(asked[2] < asked[1] / 2, "{asked:?}");
+}
+
+/// A box of its card's full height is as tall as its text where the card is measured, and as the
+/// row where it is laid out. It holds what both asked, so the row follows the text.
+#[test]
+fn a_row_follows_the_text_of_a_box_of_full_height() {
+    let words = |n| text(style(Display::Block), n);
+    let mut last = style(Display::Block);
+    last.min_size[1] = LengthValue::Keyword(SizeKeyword::MinContent);
+    let mut full = style(Display::Block);
+    full.size[1] = LengthValue::Percent(1.);
+    let mut cards = grid(Display::Grid, 2);
+    cards.grid.columns = vec![GridTrackSize::Length(px(150.)); 2];
+    let card = block(vec![node(full, vec![words(9)])]);
+    let page = block(vec![node(cards, vec![card, words(1), text(last, 1)])]);
+    assert_fresh(page, &[Edit::Text(4, 30), Edit::Text(4, 2)]);
+}

@@ -80,12 +80,27 @@ pub fn unlinked_video_seek(plan: &Plan) -> Option<(&'static str, &'static str)> 
     ))
 }
 
+pub fn video_handles(plan: &Plan, event: exact_plan::EventKind) -> bool {
+    plan.nodes
+        .iter()
+        .any(|n| is_video(plan, &n) && exact_core_plan::handles(plan, &n, event))
+}
+
 /// A shared host reports no playback of a video.
 pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)> {
     let hears = |n: &_| exact_core_plan::native_tables::hears_player(plan, n) && is_video(plan, n);
     plan.nodes.iter().any(|n| hears(&n)).then_some((
         "handlers.player-unlinked",
         "Build a standalone UIKit app to receive playback events from a video.",
+    ))
+}
+
+/// A shared host plays whole files.
+pub fn unlinked_video_part(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let (_, key) = exact_core_plan::native_tables::video_parts(plan).next()?;
+    Some((
+        key,
+        "Remove `startTime` and `endTime` from the video or build a standalone iOS app.",
     ))
 }
 
@@ -133,6 +148,14 @@ pub fn tier2_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::atom_faces(plan).then_some((
         "prop.atomFaces",
         "Tier-2 text cannot draw `atomFaces`. Remove them, or the styles that need Tier-2 text.",
+    ))
+}
+
+/// A shared host has no bundle for the documents of an app (LLP 1253.002 D1).
+pub fn unlinked_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_link::reader::selected(plan).then_some((
+        "host.ios.unpresented-iframe",
+        "An `iframe` needs its own bundle for local documents. Build a standalone UIKit app without a collection, a `canvas` drawer or `worlds`.",
     ))
 }
 

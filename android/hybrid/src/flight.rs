@@ -82,7 +82,9 @@ impl Session {
             exact_field_commands,
             all(exact_native, exact_android_frames),
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction,
+            exact_video_picture,
             exact_app_scheme,
             not(exact_core_product)
         )) {
@@ -114,10 +116,18 @@ impl Session {
                 Frame(..) => self.host_commands.push(command),
                 #[cfg(exact_media_seek)]
                 SeekMedia(..) => self.host_commands.push(command),
+                #[cfg(exact_video_picture)]
+                FloatVideo(..) => self.host_commands.push(command),
+                #[cfg(exact_canvas_capture)]
+                CaptureCanvas(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
+                #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
+                RevealTicket(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
-                Focus(_) | Blur | BlurField(_) => self.host_commands.push(command),
+                Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => {
+                    self.host_commands.push(command)
+                }
                 // The engine has stored it.
                 SetScheme(_) => {}
                 _ => {}
@@ -157,7 +167,9 @@ impl Session {
             exact_field_commands,
             exact_android_frames,
             exact_media_seek,
-            exact_motion_transaction
+            exact_canvas_capture,
+            exact_motion_transaction,
+            exact_video_picture
         ))]
         if !self.host_commands.is_empty() {
             return true;
@@ -191,7 +203,7 @@ impl Session {
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_gradients))]
         self.gradient_schemes.clear();
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         self.atom_schemes.clear();
         #[cfg(all(exact_native, exact_field_decorations))]
         self.decoration_schemes.clear();
@@ -269,7 +281,13 @@ impl Session {
             #[cfg(all(
                 exact_native,
                 exact_dialogs,
-                any(exact_field_commands, exact_android_frames, exact_media_seek)
+                any(
+                    exact_field_commands,
+                    exact_android_frames,
+                    exact_media_seek,
+                    exact_canvas_capture,
+                    exact_video_picture
+                )
             ))]
             self.host_commands.clear();
             self.need_whole_delta = !skip_reset;
@@ -302,7 +320,13 @@ impl Session {
         #[cfg(all(
             exact_native,
             exact_dialogs,
-            any(exact_field_commands, exact_android_frames, exact_media_seek)
+            any(
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek,
+                exact_canvas_capture,
+                exact_video_picture
+            )
         ))]
         if !self.host_commands.is_empty() {
             let h = self.snapshot.header;
@@ -318,6 +342,11 @@ impl Session {
                 .then_some(|node| self.test_ids.get(&node).map(String::as_str));
             match self.engine.take_revision_with_test_ids(previous) {
                 Ok(Some((rev, renamed))) => {
+                    // The rows that show are known once the scene is laid out.
+                    #[cfg(exact_android_diagnostics)]
+                    while let Some(warning) = self.engine.next_limit() {
+                        crate::log_warning(Some(warning));
+                    }
                     let h = rev.header;
                     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
                     #[cfg(not(exact_dynamic_colours))]
@@ -430,7 +459,9 @@ impl Session {
             exact_field_commands,
             exact_android_frames,
             exact_media_seek,
-            exact_motion_transaction
+            exact_canvas_capture,
+            exact_motion_transaction,
+            exact_video_picture
         ))]
         self.engine
             .take_scene_commands(ack, &mut self.host_commands);
@@ -458,7 +489,13 @@ impl Session {
         #[cfg(all(
             exact_native,
             exact_dialogs,
-            any(exact_field_commands, exact_android_frames, exact_media_seek)
+            any(
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek,
+                exact_canvas_capture,
+                exact_video_picture
+            )
         ))]
         let held = (self.engine.has_in_flight_dialog_commands()
             || !self.dialogs.deferred_invokers.is_empty())
@@ -467,7 +504,19 @@ impl Session {
         #[cfg(all(
             exact_native,
             exact_dialogs,
-            any(exact_field_commands, exact_android_frames, exact_media_seek)
+            any(exact_route_sheets, not(exact_core_product))
+        ))]
+        self.release_route_sheets();
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek,
+                exact_canvas_capture,
+                exact_video_picture
+            )
         ))]
         if let Some(commands) = held {
             self.host_commands = commands;

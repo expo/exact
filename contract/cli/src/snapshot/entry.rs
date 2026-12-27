@@ -24,6 +24,8 @@ pub struct Entry {
     pub plan: Plan,
     /// The private build record for these exact plan bytes.
     pub admission: Option<String>,
+    /// For each placement of an activity, whether a locked phone shows it.
+    pub public: [bool; 8],
 }
 
 /// The entry kind determines whether a timeline refresh exists.
@@ -245,6 +247,7 @@ fn loaded_widget(
             declaration: Declaration::Widget(widget),
             plan,
             admission: None,
+            public: [false; 8],
         },
         sites,
     ))
@@ -279,6 +282,7 @@ fn loaded_activity(
             declaration: Declaration::Activity(activity),
             plan,
             admission: None,
+            public: [false; 8],
         },
         sites,
     ))
@@ -428,6 +432,7 @@ pub(crate) fn inspect_entries<T>(
                     declaration: Declaration::Watch(watch),
                     plan,
                     admission: None,
+                    public: [false; 8],
                 };
                 entries.insert(
                     WATCH_KIND.to_owned(),
@@ -618,7 +623,7 @@ fn viewport_boxes(
 /// configuration: the wrapper holds it in a slot of that name, initially each
 /// parameter's default, which the host replaces with the person's choices. The
 /// inject and the manifest's `configuration` come together, and the shape has
-/// one field per parameter, a `string` or an enum of exactly its values.
+/// one field per parameter, a `string?` for an entity or a string or enum for fixed choices.
 fn configuration(
     file: &File,
     widget: &RenderEntry<'_>,
@@ -694,6 +699,15 @@ fn configuration(
         let Some(field) = declared.fields.iter().find(|f| f.name == parameter.name) else {
             return Err(fail(format!("`{slot}`: `{name}` has no field `{}`; its fields must be the configuration's parameters: {}", parameter.name, names(parameters)), at));
         };
+        if parameter.entity.is_some() {
+            let text = |ty: &TypeExpr| matches!(ty, TypeExpr::Named(name, _) if name == "string");
+            if !matches!(&field.ty, TypeExpr::Option(ty, _) if text(ty)) {
+                return Err(fail(format!("`{slot}`: declare `{name}.{}` as `string?`: the `id` of the row that the person chose, or `none`", parameter.name), at));
+            }
+            let none = Box::new(Expr::None(at));
+            args.push(Expr::NamedArg(parameter.name.clone(), none, at));
+            continue;
+        }
         let fits = match &field.ty {
             TypeExpr::Named(n, _) => n == "string",
             TypeExpr::Enum(values, _) => {
@@ -1074,6 +1088,10 @@ pub(super) fn compile_file(
                     .iter()
                     .find(|p| &p.name == name)
                     .unwrap();
+                if parameter.entity.is_some() {
+                    let text = builder.primitive(exact_plan::TypeKind::String);
+                    return (name.as_str(), builder.option(text));
+                }
                 let mut values = vec![parameter.default.clone()];
                 values.extend(
                     parameter

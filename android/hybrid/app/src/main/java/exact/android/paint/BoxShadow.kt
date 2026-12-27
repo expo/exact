@@ -1,7 +1,6 @@
 package exact.android
 
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import java.nio.ByteBuffer
@@ -73,7 +72,7 @@ open class ShadowHost : StatusHost() {
         inset: Boolean = false,
     ) {
         val layers = shadows[n] ?: return
-        val opacity = if (overlay == null) 1f else n.opacity * (overlay.transformFor(n.id)?.opacity ?: 1f)
+        val opacity = if (overlay == null) 1f else overlay.transformFor(n.id).drawnOpacity(n.opacity)
         // The first layer is on top.
         for (i in layers.indices.reversed()) if (layers[i].inset == inset) drawLayer(canvas, p, n, layers[i], w, h, opacity)
     }
@@ -95,19 +94,20 @@ open class ShadowHost : StatusHost() {
         val color = (alpha shl 24) or (s.color and 0xffffff)
         val x = s.dx * p.density
         val y = s.dy * p.density
+        val edge = abs(x) + abs(y) + abs(spread) + 2 * s.blur * p.density + 1f
         val save = canvas.save()
         val path = p.roundPath(n, w, h)
         if (s.inset) canvas.clipPath(path) else canvas.clipOutPath(path)
         if (s.inset || spread != 0f) {
             val radii = p.outerRadii(n)
             insetRadii(radii, w, h, top, w - right, h - bottom, left)
+            if (s.inset) {
+                path.setInnerBox(left, top, right, bottom, radii)
+                canvas.clipPath(path)
+            }
             path.rewind()
             if (s.inset) {
-                path.addRoundRect(left, top, right, bottom, radii, Path.Direction.CW)
-                canvas.clipPath(path)
-                path.rewind()
                 // The shape is a frame. Its outer edge stays out of sight, blur included.
-                val edge = abs(x) + abs(y) + abs(spread) + 2 * s.blur * p.density + 1f
                 path.addRect(left - edge, top - edge, right + edge, bottom + edge, Path.Direction.CW)
             }
             for (i in radii.indices) {
@@ -116,19 +116,25 @@ open class ShadowHost : StatusHost() {
                 val t = if (r < spread) 1f - r / spread else 0f
                 radii[i] = (r + spread * (1f - t * t * t)).coerceAtLeast(0f)
             }
-            if (open) path.addRoundRect(
-                left - spread, top - spread, right + spread, bottom + spread, radii,
-                if (s.inset) Path.Direction.CCW else Path.Direction.CW,
-            )
+            if (open && s.inset) {
+                path.subtractInnerBox(left - spread, top - spread, right + spread, bottom + spread, radii)
+            } else if (open) {
+                path.addRoundRect(left - spread, top - spread, right + spread, bottom + spread, radii, Path.Direction.CW)
+            }
         }
         val paint = brush ?: Paint(Paint.ANTI_ALIAS_FLAG).also { brush = it }
+        paint.color = color
         if (s.blur > 0f) {
             // Match CSS sigma (half the blur length) to Android's radius / sqrt(3) + 0.5.
-            paint.color = Color.TRANSPARENT
-            paint.setShadowLayer(((s.blur * p.density - 1f) * 0.8660254f).coerceAtLeast(0.01f), x, y, color)
+            val radius = ((s.blur * p.density - 1f) * 0.8660254f).coerceAtLeast(0.01f)
+            // Android 10 takes an opaque shadow's alpha from the caster. Keep the caster
+            // outside the clip, or its antialiased edge shows along a rounded face.
+            val shift = w + 2 * edge
+            canvas.clipRect(-edge, -edge, w + edge, h + edge)
+            path.offset(shift, 0f)
+            paint.setShadowLayer(radius, x - shift, y, color)
         } else {
             paint.clearShadowLayer()
-            paint.color = color
             path.offset(x, y)
         }
         canvas.drawPath(path, paint)

@@ -3,7 +3,6 @@ use super::support::{SimpleItem, SimpleLine};
 use crate::distribution::factor;
 use crate::geometry::*;
 use crate::simple_inline::cold_path;
-use core::num::NonZeroU64;
 use exact_layout::*;
 
 /// Out of line: a first layout records nothing.
@@ -39,6 +38,41 @@ pub(super) fn record_flex_child_obs(
         || (!it.obs_content_main()
             && !it.has_ratio()
             && (!it.needs_auto_min() || it.minimum_within(a, hides_no_minimum)));
+    // Laid out at its natural width, an item's layout alone does not show its minimum.
+    let reads_minimum = it.shrinks() && ctx.tree.style(it.node).automatic_content_minimum(0);
+    let layout = ColdObs {
+        max_content_only: it.min_deferred(),
+        ..ColdObs::layout(
+            (node, Solver::Flex, my_serial),
+            (it.node, it.child_display.child_solver(), it.obs_serial),
+            child_id,
+        )
+    };
+    let record = |obs: ColdObs, cold: &mut ColdContext<'_>| {
+        if !keeps_run || !it.obs_reused_prev() || !cold.observed(&obs) {
+            cold.record_obs(obs);
+        }
+    };
+    // The layout of most items shows all that the line read of them. What follows adds nothing
+    // to those, which a development build checks.
+    let shown = main_ok
+        && (given[0] || !reads_minimum)
+        && !it.takes_widest()
+        && if a == 0 {
+            !given[1] || it.cross_known.is_some() || single_line && c_inner[1].is_some()
+        } else {
+            given[0]
+                && c_inner[0].is_some()
+                && !it.measured_unconstrained()
+                && if it.stretch() {
+                    single_line
+                } else {
+                    it.size[0].is_some()
+                }
+        };
+    if shown && !cfg!(debug_assertions) {
+        return record(layout, cold);
+    }
     let mut content_height = false;
     // Stretched to its line or to the widest item, an item does not have the width at which its
     // height was measured.
@@ -54,18 +88,19 @@ pub(super) fn record_flex_child_obs(
             || it.is_leaf() && !c_definite[1] && {
                 let natural = it.nat_h + it.edges[1];
                 // The line weighed the height without a limit, which counts where other items
-                // grow too.
-                let weighed =
-                    !it.obs_content_main() || grow > 0. && (grow < 1. || grow < line.grow_total);
-                it.target + it.edges[1] == it.clamp(1, natural) && !(natural < it.min[1] && weighed)
+                // grow too, or where it shrinks: at its minimum an item takes part in that, and
+                // under it does not (CSS Flexbox 1 §9.7 step 2).
+                let weighed = !it.obs_content_main()
+                    || grow > 0. && (grow < 1. || grow < line.grow_total)
+                    || room < 0 && it.shrink > 0.;
+                let held = natural <= it.min[1] && it.min[1] > it.edges[1];
+                it.target + it.edges[1] == it.clamp(1, natural) && !(held && weighed)
             };
         main_ok = content_height;
     }
     // A wrapping column takes an item's height from a layout at the width it offers, and then
     // stretches the item to its line. No record holds the first layout.
     main_ok &= !(a == 1 && !single_line && it.stretch());
-    // Laid out at its natural width, an item's layout alone does not show its minimum.
-    let reads_minimum = it.shrinks() && ctx.tree.style(it.node).automatic_content_minimum(0);
     main_ok &= given[0] || !reads_minimum;
     // Its limits hide the flex base size the line weighed.
     let base_hidden = || {
@@ -104,9 +139,16 @@ pub(super) fn record_flex_child_obs(
         && it.measured_unconstrained()
         && (it.cross_known.is_some() || gives_cross && it.is_leaf())
         || gives_cross && empty;
-    let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
-        min_content: it.clamp(0, it.nat_min_w + it.edges[0]),
-        max_content: it.clamp(0, it.nat_w + it.edges[0]),
+    let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| {
+        // Asked again, a box of `max-content` gives that width for its minimum too. A row that
+        // shrinks it reads the minimum of its content, which that answer does not show.
+        let widest = a == 1
+            && ctx.tree.style(it.node).size[0] == LengthValue::Keyword(SizeKeyword::MaxContent);
+        let min = if widest { it.nat_w } else { it.nat_min_w };
+        MinMaxSizes {
+            min_content: it.clamp(0, min + it.edges[0]),
+            max_content: it.clamp(0, it.nat_w + it.edges[0]),
+        }
     });
     main_ok |= intrinsic_main;
     // A record can ask a container for its max-content width again, but not for its minimum.
@@ -152,7 +194,7 @@ pub(super) fn record_flex_child_obs(
         !it.is_container()
             || given[1]
             || !height_is_definite
-            || stands_at_content_height(ctx.tree, ctx.arena, it.node)
+            || stands_at_content_height(ctx.tree, ctx.arena, it.node, a == 1)
     );
     // Where the content of an item only had to allow the width it has, a record holds that.
     let mut allows = false;
@@ -180,7 +222,7 @@ pub(super) fn record_flex_child_obs(
         // that of a container than the base size. `U::MAX` stands for the item's own maximum,
         // which is then its target.
         let fits = (it.tried.get())
-            .or(it.is_container().then_some(it.base))
+            .or((it.is_container() && it.min_content_main <= it.base).then_some(it.base))
             .filter(|_| !it.obs_content_main() && !it.has_ratio());
         debug_assert!(fits.is_none() || it.basis_definite());
         // Where the item's own size or maximum is no more than that, its content can be over it.
@@ -202,25 +244,21 @@ pub(super) fn record_flex_child_obs(
         });
     }
     let obs = ColdObs {
-        parent: node,
-        parent_solver: Solver::Flex,
-        parent_run: my_serial,
-        child: it.node,
-        child_solver: it.child_display.child_solver(),
-        child_run: NonZeroU64::new(it.obs_serial),
-        fragment: child_id,
         ineligible,
         measure_unconstrained_block: content_height && !ineligible,
-        content_kept: false,
         intrinsic_sizes,
         max_content_only: !allows && (it.min_deferred() || widest),
         allows,
-        held: false,
+        ..layout
     };
+    let added = obs.ineligible || obs.measure_unconstrained_block || obs.intrinsic_sizes.is_some();
+    debug_assert!(
+        !shown || !added && !allows && obs.max_content_only == it.min_deferred(),
+        "its layout does not show all that the line read of {:?}",
+        it.node
+    );
     if obs.measure_unconstrained_block && it.is_container() {
         cold.note_content_height();
     }
-    if !keeps_run || !it.obs_reused_prev() || !cold.observed(&obs) {
-        cold.record_obs(obs);
-    }
+    record(obs, cold);
 }

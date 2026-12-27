@@ -112,7 +112,10 @@ extension SessionView: UIScrollViewDelegate {
     let origin = CGFloat(max(0, min(axis.maximum, start + offset)) - axis.inset)
     var next = scroll.contentOffset
     if axis.across { next.x = origin } else { next.y = origin }
-    if next != scroll.contentOffset { scroll.setContentOffset(next, animated: false) }
+    if next != scroll.contentOffset {
+      endRevealTravel(scroll)
+      scroll.setContentOffset(next, animated: false)
+    }
   }
 
   // Sample once after layout because the first delegate call can already be a jump.
@@ -134,6 +137,8 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    resetPagePan(scroll)
+    discardRevealTravel(scroll)
     #if SCROLL && VIEWPORT
       retireScrollInset(id, scroll, keepingDisplay: false)
     #endif
@@ -150,6 +155,7 @@ extension SessionView: UIScrollViewDelegate {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return }
     interruptEndReveal(scroll)
+    endRevealTravel(scroll)
     beginSnapDrag(self, scroll)
     (scroll as? CompletionScroll)?.requestedAnimation = false
     reports.scrollingToTop.remove(id)
@@ -186,6 +192,7 @@ extension SessionView: UIScrollViewDelegate {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return false }
     interruptEndReveal(scroll)
+    endRevealTravel(scroll)
     guard revealListStartHook(self, scroll) else { return false }
     if scroll.contentOffset.y + scroll.adjustedContentInset.top > 0 {
       reports.scrollingToTop.insert(id)
@@ -275,10 +282,14 @@ extension SessionView: UIScrollViewDelegate {
       let raw = previous?.raw ?? 0
       let adjusted = max(0, min(axis.maximum, raw + axis.inset))
       let rounding = 4 * max(1, abs(old), abs(raw), abs(axis.inset)).ulp
-      if !reports.applying && !ending && abs(offset - min(axis.maximum, old)) > rounding
+      if !ending && abs(offset - min(axis.maximum, old)) > rounding
         && abs(offset - adjusted) > rounding
       {
-        reports.moved[id] = node.generation
+        if reports.applying {
+          reportSwipeWrite(self, id, node.generation, scroll)
+        } else {
+          reports.moved[id] = node.generation
+        }
       }
       // A jump has no end delegate call. Its queued position is already final.
       if !active && !reports.applying {
@@ -449,10 +460,14 @@ private func boundListDragHook(_: some UIView, _: UIScrollView) {}
 private func revealListStartHook(_: some UIView, _: UIScrollView) -> Bool { true }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
+private func resetPagePan(_: some UIScrollView) {}
 private func resetAuthoredSwipe(_: some UIView, _: UIScrollView) {}
+private func reportSwipeWrite(_: some UIView, _: UInt32, _: UInt32, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}
 
 private func moveIntersections(_: some UIView, _: UInt32?) {}
 private func endRevealActive(_: some UIScrollView) -> Bool { false }
 private func interruptEndReveal(_: some UIScrollView) {}
+private func discardRevealTravel(_: some UIView) {}
+private func endRevealTravel(_: some UIScrollView) {}
 private func resetListSelection(_: some UIView) {}

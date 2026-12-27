@@ -1,11 +1,18 @@
 use exact_op::Verdict;
 use std::fs;
 
+#[path = "module/collection.rs"]
+mod collection;
+#[path = "module/compiler.rs"]
+mod compiler;
+
 #[path = "module/installed.rs"]
 mod installed;
 #[cfg(unix)]
 #[path = "module/opened.rs"]
 mod opened;
+#[path = "module/platform.rs"]
+mod platform;
 
 /// The TypeScript build itself admits the import and its grant.
 #[cfg(unix)]
@@ -196,6 +203,60 @@ export function words(): string { return hello() }
         assert!(refused.is_none(), "{host}: {refused:?}");
         assert_eq!(check.verdict, Verdict::Pass, "{host}: {:?}", check.findings);
     }
+}
+
+/// Android keeps each secret under the app's package, so `exact check android` needs an app
+/// identity, and it refuses a presence policy, which the Keystore store does not apply yet.
+#[test]
+fn android_checks_an_app_that_keeps_secrets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.contract",
+        "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n",
+    );
+    let source = |grants: &str| {
+        format!(
+            "import {{ read }} from \"exact:secrets\"\nexport const grants = \"{grants}\"\nexport async function probe(): Promise<string> {{ return (await read(\"totp.entries\")) ?? \"\" }}\n"
+        )
+    };
+    let check = || exact_cli::run(&["check".into(), "android".into()], tmp.path());
+    write("app.ts", &source("secret.keep totp.entries"));
+    for manifest in [
+        None,
+        Some(r#"{"id":""}"#),
+        Some(r#"{"app":{"id":"  ","name":"Kept"}}"#),
+    ] {
+        if let Some(json) = manifest {
+            write("app.json", json);
+        }
+        let refused = check();
+        assert_ne!(refused.verdict, Verdict::Pass, "{:?}", refused.findings);
+        assert!(
+            refused
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app identity")),
+            "{:?}",
+            refused.findings
+        );
+    }
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.kept","name":"Kept"}}"#,
+    );
+    let passed = check();
+    assert_eq!(passed.verdict, Verdict::Pass, "{:?}", passed.findings);
+    write("app.ts", &source("secret.keep totp.entries user-presence"));
+    let policy = check();
+    assert!(
+        policy
+            .findings
+            .iter()
+            .any(|f| f.message.contains("user-presence")),
+        "{:?}",
+        policy.findings
+    );
 }
 
 /// The TypeScript build keeps the `secret.keep` lines for a hostless test, and the store
@@ -615,6 +676,8 @@ fn local_module_starter_preserves_the_manifest_and_refuses_overwrites() {
         ] {
             assert!(app.join("modules/barcode").join(expected).is_file());
         }
+        let swift = fs::read_to_string(app.join("modules/barcode/ios/Barcode.swift")).unwrap();
+        assert!(swift.contains("import enum ExactModules.ModuleCallError\n"));
         let file = app.join("modules/barcode/module.contract");
         fs::write(&file, "authored").unwrap();
         assert_ne!(run("barcode").verdict, Verdict::Pass);
@@ -1104,5 +1167,140 @@ fn a_plan_lists_the_info_plist_keys_of_the_app_or_refuses_them() {
             "{:?}",
             refused.findings
         );
+    }
+}
+
+/// The record of an APK names the packages whose libraries the build links.
+#[test]
+fn android_inspection_lists_what_the_apk_records() {
+    let settings =
+        include_str!("../../modules/packages/notifications/tests/alarm/google-services.json");
+    // The import, state, action and view of each package.
+    let push = (
+        "use subscribePush, PushSubscription from \"@exact/notifications\"",
+        "  mutation token as shape PushSubscription",
+        "  action join:\n    send token = subscribePush()",
+        "      button \"Join\" press=join",
+    );
+    let meter = (
+        "use read from \"local/meter\"",
+        "  mutation level as shape string",
+        "  action measure:\n    send level = read()",
+        "      button \"Read\" press=measure",
+    );
+    let scanner = (
+        "use barcode-scanner from \"@exact/barcode-scanner\"",
+        "",
+        "",
+        "      barcode-scanner active=true width=100 height=100",
+    );
+    let map = (
+        "use Map, MapCenter from \"@exact/maps\"",
+        "  derive here = MapCenter(latitude=1, longitude=2)",
+        "",
+        "      map center=here zoom=3 width=100 height=100",
+    );
+    let elsewhere = (
+        map.0,
+        "  derive here = MapCenter(latitude=1, longitude=2)\n  resource page = exactPage() as shape Page",
+        "",
+        "      if page.platform != \"android\":\n        map center=here zoom=3 width=100 height=100",
+    );
+    let page = (
+        "",
+        "",
+        "",
+        "      iframe src=\"https://a.example/\" partition=\"persist:a\"",
+    );
+    let [alarm, codes, maps, own] = [
+        "@exact/notifications",
+        "@exact/barcode-scanner",
+        "@exact/maps",
+        "local/meter",
+    ];
+    for (uses, packages, expected) in [
+        (&[push][..], &[alarm][..], &[alarm][..]),
+        (&[scanner], &[codes], &[codes]),
+        (&[map], &[maps], &[maps]),
+        (
+            &[push, meter, scanner, map],
+            &[alarm, codes, maps, own],
+            &[codes, maps, alarm, own],
+        ),
+        (&[push, elsewhere], &[alarm, maps], &[alarm]),
+        (&[push, page], &[alarm], &[alarm, "@exact/webview"]),
+    ] {
+        let part =
+            |of: fn(&(&'static str, &'static str, &'static str, &'static str)) -> &'static str| {
+                let lines = uses.iter().map(of).filter(|text| !text.is_empty());
+                lines.collect::<Vec<_>>().join("\n")
+            };
+        let source = format!(
+            "{}\ntype Page = {{ platform: string }}\ncomponent App:\n{}\n{}\n  view:\n    column:\n      text \"Hi\"\n{}\n",
+            part(|u| u.0), part(|u| u.1), part(|u| u.2), part(|u| u.3)
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = tmp.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let mut manifest = serde_json::json!({
+            "app": {"id": "dev.exact.alarm", "name": "Alarm"},
+            "packages": packages,
+            "grants": ["notifications.push", "media.camera"],
+            "permissions": {
+                "android.permission.POST_NOTIFICATIONS": "Tells you.",
+                "android.permission.CAMERA": "Scans.",
+            },
+        });
+        if packages.contains(&maps) {
+            manifest["config"] =
+                serde_json::json!({(maps): {"styleUrl": "https://example.com/style.json"}});
+        }
+        write("app.json", &manifest.to_string());
+        write("app.contract", &source);
+        write("google-services.json", settings);
+        if packages.contains(&own) {
+            write(
+                "modules/meter/module.contract",
+                "module:\n  async read() -> string\n",
+            );
+            write(
+                "modules/meter/android/Meter.kt",
+                "package exact.local.meter\n",
+            );
+        }
+        let args = [
+            "module",
+            "inspect",
+            "android",
+            "--receipt",
+            "candidate.json",
+        ];
+        let outcome = exact_cli::run(&args.map(String::from), tmp.path());
+        assert_eq!(
+            outcome.verdict,
+            Verdict::Pass,
+            "{source}: {:?}",
+            outcome.findings
+        );
+        let receipt = fs::read(tmp.path().join("candidate.json")).unwrap();
+        let receipt: exact_module_schema::local::Release =
+            serde_json::from_slice(&receipt).unwrap();
+        assert!(
+            receipt.implementations.keys().eq(expected),
+            "{source}: {receipt:?}"
+        );
+        let mut listed: Vec<_> = receipt
+            .surface
+            .entries
+            .iter()
+            .map(|e| e.package_id.as_str())
+            .collect();
+        listed.dedup();
+        // The library of the web view serves an element, so it has no entry of its own.
+        let entries = expected.iter().filter(|id| **id != "@exact/webview");
+        assert!(listed.iter().eq(entries), "{source}: {listed:?}");
     }
 }

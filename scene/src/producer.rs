@@ -78,6 +78,15 @@ impl Producer {
         self.walked.modal_panels.clone_from(&shown.modal_panels);
     }
 
+    #[cfg(exact_popovers)]
+    pub fn report_modal_panels(&mut self, panels: &[(u32, u32)]) -> bool {
+        if self.walked.modal_panels == panels {
+            return false;
+        }
+        panels.clone_into(&mut self.walked.modal_panels);
+        true
+    }
+
     /// The immutable snapshot of the latest walked revision, including one in flight.
     pub fn snapshot(&self) -> &Snapshot {
         &self.walked

@@ -481,6 +481,8 @@ pub enum BoxPart {
     /// The first in-flow block of a fieldset, placed over its block-start
     /// border. The caller supplies a blockified legend with zero block margins.
     RenderedLegend,
+    /// A measurement wrapper whose children resolve heights against its parent.
+    VirtualRow,
     TableCaption,
     TableRow,
     TableHead,
@@ -711,6 +713,12 @@ impl BoxStyle {
         // An inline percentage or stretch in vertical writing can read the
         // initial containing block even when no block percentage is present.
         deps.viewport += u32::from(self.writing.mode.is_vertical() && deps.reads_basis(0, false));
+        // The height around a vertical box is the room for its lines, and what the percentages of
+        // its inline size are of.
+        if self.writing.mode.is_vertical() {
+            deps.percentage[1] += 1 + deps.percentage[0];
+            deps.calc[1] += deps.calc[0];
+        }
         deps.available_block += u32::from(deps.reads_basis(1, false));
         let beside_floats = self.float != FloatSide::None || self.clear != ClearSide::None;
         deps.clearance += u32::from(beside_floats);
@@ -930,6 +938,16 @@ impl NodeInfo<'_> {
         let kept = self.hints.node_flags & SubtreeHints::NODE_SIMPLE_FLEX != 0;
         debug_assert!(!kept || self.style.is_simple_flex(), "a stale style flag");
         kept || self.style.is_simple_flex()
+    }
+
+    /// Whether the box is a block as large as the one around it that only holds one child.
+    #[inline(always)]
+    pub fn is_wrapper(&self) -> bool {
+        self.hints.node_flags & SubtreeHints::NODE_WRAPPER != 0
+            && self.children.len() == 1
+            && !self.has_text
+            && self.deps.viewport == 0
+            && self.deps.nan_lengths == 0
     }
 
     #[inline(always)]

@@ -308,8 +308,8 @@ captures also wait up to 30 seconds for two identical consecutive external image
 animation can continue beyond the app's own display callbacks. The unchanged
 pixel check still refuses an incorrect settled image.
 
-See `pieces.toml` for Apple source ceilings and `apple/ratchets.toml` for
-the measured product limits.
+See `pieces.toml` for Apple source ceilings, `apple/ratchets.toml` for the limits on
+Swift lines and `apple/ledger.toml` for the measured product limits.
 Release builds retain unwind information and omit unused Swift reflection metadata
 and the function-start debug index. Development builds retain those indices.
 A route-free plan omits the navigation source, entry-work scopes and common hooks at build time.
@@ -427,6 +427,21 @@ observed pair below; a notes development build compiles that file without the de
 for its geometry helper. An app observed so and launched with `--tree <name>` writes the
 three to `Documents/<name>` no sooner than its third display-link callback. The build
 refuses any other device executable that holds the observer's log subsystem.
+
+In both the app and the reference, `--tree` writes `sessions[i].traits` beside
+`viewport`. Each capture reads the mounted `SessionView`'s `traitCollection`.
+Two sessions in one window can differ. A descendant can override these values
+locally without changing the session sample.
+
+| Field | UIKit value |
+|---|---|
+| `userInterfaceStyle` | `light`, `dark` or `unspecified` |
+| `preferredContentSizeCategory` | The raw category string, such as `UICTContentSizeCategoryL` for Large or `UICTContentSizeCategoryAccessibilityM` for Accessibility 1 |
+| `accessibilityContrast` | `normal`, `high` or `unspecified` |
+| `layoutDirection` | `leftToRight`, `rightToLeft` or `unspecified` |
+
+An unrecognized style, contrast or direction reads as `unknown`. Check the
+sample against the intended settings before comparing screenshots.
 
 The tool builds device products (`prebuild device`, then `build device` with
 `development`, `reference`, `core` or `core-seed`) and reads their bytes. They are

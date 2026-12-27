@@ -79,7 +79,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let controller = makeWindowScreen(scene)
     let url =
       options.urlContexts.first?.url.absoluteString ?? quickActionLocation(controller, options)
-      ?? activity.flatMap(activityLocation)
+      ?? reminderLocation(scene, options) ?? activity.flatMap(activityLocation)
     let restorable = supportsWindowRestoration(controller)
     let incoming: String?
     if restorable {
@@ -231,15 +231,18 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
   guard !keepsViewportHeight(view), !readsKeyboardHeight(view), let host = view.superview,
     let content, content.window === host.window, let keys = dockedKeyboardFrame(in: host)
   else { return 0 }
-  return min(page.height - 1, max(0, page.maxY - content.convert(keys, from: host).minY))
+  let top = returningSheetTop(content, host, keys) ?? content.convert(keys, from: host).minY
+  return min(page.height - 1, max(0, page.maxY - top))
 }
 
+private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat? { nil }
 @MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func hearPads(_: some UIViewController) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
 @MainActor private func askForMicrophone(_: some UIViewController) {}
+@MainActor private func reminderLocation<T>(_: some UIScene, _: T) -> String? { nil }
 @MainActor private func quickActionLocation(
   _: some UIViewController, _: UIScene.ConnectionOptions
 ) -> String? { nil }
@@ -301,6 +304,11 @@ class ScreenController: WindowScreen {
           sessions.enumerated().map { idx, s in s.resize(slot(idx, of: area)) }.contains(true))
       #endif
     }
+    openSessions(in: area)
+  }
+
+  /// Called at each layout that finds no session.
+  func openSessions(in area: CGRect) {
     count = CommandLine.arguments.contains("--two") ? 2 : 1
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
@@ -317,7 +325,7 @@ class ScreenController: WindowScreen {
       installAppTransport(self, session)
       installIbexCarrier(self, session)
       followPage(self, session)
-      followActivities(session)
+      followPlacedWidgets(session)
       adoptLaunchedModules(self, session)
       #if !RESIDENT
         session.open(location, launching: true)
@@ -430,147 +438,9 @@ class ScreenController: WindowScreen {
       #if ALERTS
         if dialogues.coversAccessibility(of: dialogues.hostController()) { return [] }
       #endif
-      guard let elements = rootAccessibilityCore(content) else { return [] }
+      guard let elements = navigationAccessibility(content) else { return [] }
       return appendTabBarAccessibility(self, elements)
     }
-    @inline(__always)
-    private func rootAccessibilityCore(_ content: () -> [Any]) -> [Any]? {
-      #if NAVIGATION
-        // A sheet can leave its presenter interactive. Use the mounted visit's
-        // published state, including any blocking sheet below an undimmed one.
-        var sheets = [UIView]()
-        for (group, nav) in modals.navigation where !nav.isBeingDismissed {
-          guard nav.presentingViewController?.presentedViewController === nav else { continue }
-          guard let root = nav.viewControllers.first, let sheet = nav.viewIfLoaded,
-            let tag = root.viewIfLoaded?.tag, let node = UInt32(exactly: tag),
-            let entry = entryByNode[node], entry.modal_group == group,
-            controllers[entry.visit] === root, entry.presenterLive
-          else { return nil }
-          sheets.append(sheet)
-        }
-        // UIKit asks each sheet for its own controls and viewless elements.
-        func page() -> [Any] {
-          if sheets.isEmpty { return content() }
-          return content().filter { element in
-            let container = (element as? UIAccessibilityElement)?.accessibilityContainer
-            guard let view = element as? UIView ?? container as? UIView else { return true }
-            return !sheets.contains { view.isDescendant(of: $0) }
-          }
-        }
-        if !navigation.isEmpty, let snapshot {
-          let controllers =
-            mountOrder(snapshot.all).compactMap { navigation[$0] } + splitColumnNavs()
-          // UIKit can place controls next to the page, including on the
-          // enclosing split. The session publishes the page itself.
-          var bars: [Any] = []
-          var visitedSplitParents = Set<ObjectIdentifier>()
-          func visible(_ view: UIView) -> Bool {
-            !view.isHidden && !view.accessibilityElementsHidden && view.alpha > 0.01
-          }
-          func mounted(_ view: UIView) -> Bool {
-            sequence(first: view, next: \.superview).first { $0 === self || !visible($0) } === self
-          }
-          for controller in controllers {
-            guard let root = controller.viewIfLoaded, mounted(root) else { continue }
-            guard let page = controller.topViewController?.viewIfLoaded,
-              page.isDescendant(of: root)
-            else {
-              if visible(controller.navigationBar) { bars.append(controller.navigationBar) }
-              continue
-            }
-            let editor = floatingSearchEditor(controller)
-            for child in root.subviews where visible(child) {
-              if page.isDescendant(of: child) {
-                if let editor, editor.isDescendant(of: child) { bars.append(editor) }
-              } else {
-                bars.append(child)
-              }
-            }
-            // A split can own the detail's buttons. Follow its column up to
-            // the split root, leaving sibling columns to their own publishers.
-            guard let split = controller.parent as? UISplitViewController,
-              let container = split.viewIfLoaded, root.isDescendant(of: container)
-            else { continue }
-            let columns = split.children.compactMap(\.viewIfLoaded)
-            var branch = root
-            while branch !== container, let parent = branch.superview {
-              // Beyond a shared parent both columns reach the same controls.
-              guard visitedSplitParents.insert(ObjectIdentifier(parent)).inserted else { break }
-              for sibling in parent.subviews where sibling !== branch && visible(sibling) {
-                if !columns.contains(where: { $0.isDescendant(of: sibling) }) {
-                  bars.append(sibling)
-                }
-              }
-              branch = parent
-            }
-          }
-          return bars + page()
-        }
-        return page()
-      #else
-        return content()
-      #endif
-    }
-    #if !ACCESSIBILITY
-      @inline(__always)
-      func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] {
-        guard let snapshot else { return [] }
-        // Viewless identifiers must not intercept their controls in the flat list either.
-        var markers = [UIAccessibilityElement]()
-        let content = snapshot.order.compactMap { id -> Any? in
-          if let root {
-            var at = Int64(id)
-            while at >= 0 && at != Int64(root) { at = snapshot.parent(at) }
-            if at < 0 { return nil }
-          }
-          if spokenByParagraph(self, id, forAutomation) { return nil }
-          let role = snapshot.role(id)
-          // The button already speaks its caption, even through layout-only wrappers.
-          if hasButtonCaptions(snapshot) && !forAutomation && (role == .text || role == .heading) {
-            var parent = snapshot.parent(id)
-            while let ancestor = UInt32(exactly: parent) {
-              if snapshot.role(ancestor) == .button { return nil }
-              parent = snapshot.parent(ancestor)
-            }
-          }
-          if role == .none {
-            if let view = views[id],
-              isNativeViewHook(self, view) || isSystemPicker(self, view)
-                || isSpokenSurface(self, view)
-            {
-              return view
-            }
-            let entry = identifiedContainer(id, forAutomation: forAutomation, children: { [] })?
-              .first
-            if let marker = entry as? UIAccessibilityElement {
-              markers.append(marker)
-              return nil
-            }
-            return entry
-          }
-          if !forAutomation, isStructure(id) { return nil }
-          if let view = views[id] { return view }
-          guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {
-            return nil
-          }
-          #if NOTES && DEVELOPMENT && !RESIDENT
-            let element = ComparedAccessibilityElement(id, parent: parent)
-          #else
-            let element = rowAccessElement(self, node, parent)
-          #endif
-          element.isAccessibilityElement = role != .list && role != .listitem
-          element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
-          element.accessibilityLabel = snapshot.name(id)
-          element.accessibilityTraits = role.traits(for: node.kind)
-          element.accessibilityFrameInContainerSpace =
-            frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite
-              && frame.size.height.isFinite ? frame : .zero
-          return element
-        }
-        if !markers.isEmpty { return content + markers }
-        return content
-      }
-    #endif
   }
 #endif
 #if NAVIGATION || ALERTS
@@ -693,36 +563,24 @@ private func ensureSharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutab
   -> UnsafeMutableRawPointer?
 { nil }
 private func destroySharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutableRawPointer?) {}
-private func floatingSearchEditor(_: some UIViewController) -> UIView? { nil }
 private func appendTabBarAccessibility(_: some UIView, _ base: [Any]) -> [Any] { base }
-@MainActor
-private func rowAccessElement<T: UIView, N>(_: T, _: N, _ parent: UIView) -> UIAccessibilityElement
-{
-  UIAccessibilityElement(accessibilityContainer: parent)
-}
 private func applyWindowAccent(_: some UIView) {}
 private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
 @MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
+@MainActor private func followPlacedWidgets(_: some UIView) {}
 @MainActor private func followPage(_: some UIViewController, _: some UIView) {}
-@MainActor private func followActivities(_: some UIView) {}
 @MainActor private func adoptLaunchedModules(_: some UIViewController, _: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}
 private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}
 private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 
-private func hasButtonCaptions<T>(_: T) -> Bool { false }
-private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
-private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
-
 @inline(__always) private func sceneLocation<T: UIViewController>(
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
-private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
-private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }
 
 @inline(__always) private func freshWindowLocation<T: UIViewController>(_: T) -> String {

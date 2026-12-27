@@ -23,6 +23,8 @@ public class View {
     public static final int ACCESSIBILITY_LIVE_REGION_POLITE = 1;
     public static final int ACCESSIBILITY_LIVE_REGION_ASSERTIVE = 2;
 
+    public void setOnClickListener(OnClickListener listener) {}
+    public void setPadding(int left, int top, int right, int bottom) {}
     public interface OnClickListener {
         void onClick(View v);
     }
@@ -96,7 +98,9 @@ public class View {
     public void setSystemUiVisibility(int flags) { systemUiVisibility = flags; }
     public android.os.IBinder getWindowToken() { return null; }
     public void getLocationInWindow(int[] out) { getLocationOnScreen(out); }
-    public android.graphics.drawable.Drawable getBackground() { return null; }
+    private android.graphics.drawable.Drawable background;
+    public android.graphics.drawable.Drawable getBackground() { return background; }
+    public void setBackground(android.graphics.drawable.Drawable value) { background = value; }
     public void setBackgroundColor(int color) {}
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
@@ -106,7 +110,15 @@ public class View {
             setSizeForTest(lp.width, lp.height);
         }
     }
-    public int getLayoutDirection() { return 0; }
+    private int layoutDirection;
+    public int getLayoutDirection() { return layoutDirection; }
+    public void setLayoutDirection(int value) { layoutDirection = value; }
+    private boolean accessibilityHeading;
+    public boolean isAccessibilityHeading() { return accessibilityHeading; }
+    public void setAccessibilityHeading(boolean value) { accessibilityHeading = value; }
+    private int minimumHeight;
+    public int getMinimumHeight() { return minimumHeight; }
+    public void setMinimumHeight(int value) { minimumHeight = value; }
     public int getWidth() { return width; }
     public int getHeight() { return height; }
     public void setPositionForTest(int x, int y) {
@@ -191,8 +203,11 @@ public class View {
     private java.util.List<Rect> gestureExclusions = java.util.List.of();
     public java.util.List<Rect> getSystemGestureExclusionRects() { return gestureExclusions; }
     public void setSystemGestureExclusionRects(java.util.List<Rect> rects) { gestureExclusions = rects; }
-    public void setTranslationX(float value) {}
-    public void setTranslationY(float value) {}
+    private float translationX, translationY;
+    public void setTranslationX(float value) { translationX = value; }
+    public void setTranslationY(float value) { translationY = value; }
+    public float getTranslationX() { return translationX; }
+    public float getTranslationY() { return translationY; }
     public void setLayerType(int type, android.graphics.Paint paint) {}
     public void layout(int l, int t, int r, int b) {
         setPositionForTest(l, t);
@@ -208,7 +223,12 @@ public class View {
     public void postInvalidateOnAnimation() { invalidate(); }
     public boolean hardwareForTest = true;
     public boolean isHardwareAccelerated() { return hardwareForTest; }
-    public void postOnAnimation(Runnable task) { frameForTest = task; }
+    /** Every task that waits for the next frame. `frameForTest` is the last one. */
+    public final java.util.List<Runnable> framesForTest = new java.util.ArrayList<>();
+    public void postOnAnimation(Runnable task) {
+        frameForTest = task;
+        framesForTest.add(task);
+    }
     public void invalidate() { invalidateCount++; }
     public boolean layoutForTest;
     public void requestLayout() {
@@ -243,6 +263,11 @@ public class View {
         focused = value;
         onFocusChanged(value, 0, null);
     }
+    public static final int FOCUS_FORWARD = 2;
+    public static final int FOCUSABLES_ALL = 0;
+    public static final int FOCUSABLES_TOUCH_MODE = 1;
+    public void addFocusables(ArrayList<View> views, int direction, int mode) {}
+    public boolean requestFocus(int direction, Rect from) { return requestFocus(); }
     public boolean requestFocus() {
         setFocusedForTest(true);
         return true;
@@ -269,6 +294,7 @@ public class View {
     }
     public boolean removeCallbacks(Runnable r) {
         if (frameForTest == r) frameForTest = null;
+        framesForTest.remove(r);
         if (delayedForTest == r) delayedForTest = null;
         waitingForTest.remove(r);
         return true;
@@ -287,7 +313,8 @@ public class View {
     public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) contentChangesForTest++;
     }
-    public void announceForAccessibility(CharSequence text) {}
+    public CharSequence announcedForTest;
+    public void announceForAccessibility(CharSequence text) { announcedForTest = text; }
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}
     public void detachForTest() { onDetachedFromWindow(); }
@@ -310,7 +337,9 @@ public class View {
         if (genericMotionListener != null && enabled && genericMotionListener.onGenericMotion(this, ev)) return true;
         return false;
     }
-    public boolean dispatchKeyEvent(KeyEvent ev) { return false; }
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        return keysForTest != null && keysForTest.onKey(this, ev.getKeyCode(), ev);
+    }
     public AccessibilityNodeProvider getAccessibilityNodeProvider() {
         return accessibilityDelegate != null ? accessibilityDelegate.getAccessibilityNodeProvider(this) : null;
     }

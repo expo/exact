@@ -64,8 +64,11 @@ const OWN_BUILD_ONLY: [(&str, &str); 20] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 7] = [
+const STAND_INS: [&str; 10] = [
+    "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
+    "apple/fonts/FaceOptionsStub.swift",
+    "apple/image-pipeline/SymbolVariantStub.swift",
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
@@ -226,6 +229,7 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
                 manifest: &host,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         });
         if !stamp.is_ok_and(|plan| plan.stampable) {
             continue;
@@ -264,7 +268,7 @@ fn the_module_sdk_links_the_hooks_of_the_device_template() {
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let development = Options::development(false);
     let template = link(template, development, "apple/development/app.contract");
-    let kit = BuildAction::ModuleHost(Path::new("kit"));
+    let kit = BuildAction::ModuleHost(Path::new("kit"), false);
     let kit = link(kit, Options::release(false), "apps/frame/app.contract");
     let (filled, in_kit) = (hooks(&template.links), hooks(&kit.links));
     let mut left_out = Vec::from_iter(filled.difference(&in_kit).copied());
@@ -301,6 +305,92 @@ fn each_control_alone_links_the_input_that_it_sends() {
         assert!(
             own.names.contains("apple/swift/NativeInput.swift"),
             "{control}"
+        );
+    }
+}
+
+#[test]
+fn notes_without_scroll_still_links_scroll_extents_and_reading_position() {
+    let mut files = Vec::new();
+    files.applier_sources(&SwiftHooks::default(), true);
+    for file in [
+        "scroll/ScrollExtents.swift",
+        "list-placement/ReadingPosition.swift",
+    ] {
+        assert!(files.contains(&root().join("apple").join(file)), "{file}");
+    }
+}
+
+/// Hello and Notes both use the flat list. An alert links the accessibility tree instead.
+#[test]
+fn unrelated_apps_share_only_the_files_that_every_app_links() {
+    let link = |app: &str| {
+        let source = root().join(format!("apps/{app}/app.contract"));
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        let flag = |name| linked.names.contains(&format!("-D {name}"));
+        for (file, selected) in [
+            ("accessibility/FlatAccessibility", !flag("ACCESSIBILITY")),
+            ("accessibility/NavigationAccessibility", flag("NAVIGATION")),
+            ("appearance/SessionAppearance", flag("APPEARANCE")),
+            ("scroll/ScrollExtents", flag("SCROLL") || flag("NOTES")),
+        ] {
+            let path = format!("apple/{file}.swift");
+            assert_eq!(linked.names.contains(&path), selected, "{app} {file}");
+        }
+        linked
+            .names
+            .into_iter()
+            .filter(|name| name.ends_with(".swift"))
+            .collect::<BTreeSet<_>>()
+    };
+    let shared = &link("hello") & &link("notes");
+    let mut every = BTreeSet::from(crate::ratchets::LINKED.map(|file| format!("apple/{file}")));
+    assert_eq!(&shared & &link("apple-alerts"), every);
+    every.insert("apple/accessibility/FlatAccessibility.swift".to_owned());
+    assert_eq!(shared, every);
+}
+
+#[test]
+fn tab_menu_readers_follow_the_presentation_and_action() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let readers = |contract: &str| {
+        fs::write(&source, contract).unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        ["swift/ButtonMenu", "swift/LinkMenu", "tabs/TabMenus"]
+            .map(|file| linked.names.contains(&format!("apple/{file}.swift")))
+    };
+    let native = include_str!("../../tests/navigation/tab_menu.contract");
+    let drawn = native.replace(
+        r#"toolbarPlacement="sidebar-adaptable""#,
+        r#"appearance="none""#,
+    );
+    let both = drawn.replace("contextPopover=", "contextmenu=settings contextPopover=");
+    assert_eq!(readers(native), [true; 3]);
+    assert_eq!(readers(&drawn), [true, false, false]);
+    assert_eq!(readers(&both), [true, true, false]);
+
+    let empty = native
+        .replace(r#"contextPopover="options""#, r#"contextPopover="""#)
+        .lines()
+        .filter(|line| !line.contains("popover"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(readers(&empty), [false; 3]);
+
+    let template = Linked::of(
+        BuildAction::LinkOwn(Own::DynamicCore),
+        Options::development(false),
+        &root().join("apple/development/app.contract"),
+        &Included::new(),
+    )
+    .unwrap();
+    for file in ["swift/ButtonMenu", "swift/LinkMenu", "tabs/TabMenus"] {
+        assert!(
+            template.names.contains(&format!("apple/{file}.swift")),
+            "{file}"
         );
     }
 }

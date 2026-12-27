@@ -137,6 +137,47 @@ extension ExactMacAppDelegate {
     check(window.performKeyEquivalent(with: chord), "⇧⌘Y")
     until("quoted by its shortcut") { text("quoted") == "quoted 2 4:7" }
 
+    // The app leaves "Define" out of the menu while the selection passes the first word. The field
+    // keeps its focus and its Undo history.
+    let defineChord = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.command, .shift],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, characters: "D", charactersIgnoringModifiers: "D", isARepeat: false,
+      keyCode: 2)!
+    func defines(_ selection: NSRange) -> [NSMenuItem] {
+      note.setSelectedRange(selection)
+      until("selection \(selection)") {
+        text("quoted") == "quoted 2 \(selection.location):\(NSMaxRange(selection))"
+      }
+      return menu(note).items.filter { $0.title == "Define" }
+    }
+    let inside = NSRange(location: 0, length: 3)
+    let across = NSRange(location: 0, length: 5)
+    let typed = NSRange(location: 7, length: 0)
+    note.insertText("!", replacementRange: typed)
+    until("typed") { note.string == "one two!" }
+    check(defines(inside).count == 1, "the action inside the word")
+    let offered = defines(inside)[0]
+    check(defines(across).isEmpty, "the action across the boundary")
+    check(menu(note).item(withTitle: "Quote") != nil, "the other action across the boundary")
+    choose(offered)
+    check(!window.performKeyEquivalent(with: defineChord), "the shortcut of an absent action")
+    settle()
+    check(text("defined") == "defined 0", "an absent action ran")
+    check(defines(inside).count == 1, "the action returns once")
+    check(node("define").width == 0 && node("define").height == 0, "the action has a box")
+    check(window.performKeyEquivalent(with: defineChord), "⇧⌘D")
+    until("defined by its shortcut") { text("defined") == "defined 1" }
+    choose(defines(inside)[0])
+    until("defined") { text("defined") == "defined 2" }
+    check(
+      window.firstResponder === note && host.views[find("note")!] === note.enclosingScrollView,
+      "the field was replaced")
+    note.undoManager!.undo()
+    until("undone") { note.string == "one two" }
+    note.setSelectedRange(NSRange(location: 4, length: 3))
+    until("note selection again") { text("quoted") == "quoted 2 4:7" }
+
     // A split selection, an editor that left the page and a disabled editor have no action.
     let stale = quote.item(withTitle: "Quote")!
     let last = note.selectedRange()

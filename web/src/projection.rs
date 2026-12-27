@@ -61,6 +61,9 @@ pub(crate) struct Page {
     pub activation_view: Option<std::ops::Range<usize>>,
     /// The data split passes the document root to the route module.
     pub activation_module: bool,
+    /// The script runs turns and holds every binding that the app can change. The script without turns
+    /// leaves out what no action of its page writes.
+    pub turns: bool,
     pub edit_activation: Option<String>,
     pub region_edits: Vec<crate::regions::Edit>,
     pub(crate) region_draft: Option<crate::regions::Draft>,
@@ -111,7 +114,7 @@ pub(crate) struct Page {
     popover_display: bool,
     dialog_display: bool,
     pub animation_style: String,
-    pub paired_paint: bool,
+    pub(crate) sides: styles::Sides,
     pub media_styles: bool,
     pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
@@ -344,7 +347,7 @@ pub(crate) fn project_plan<'p>(
     census.events_multiple = false;
     census.root_height = false;
     census.local_insets = 0;
-    census.paired_paint = false;
+    census.sides = Default::default();
     census.unreachable_destructive.clear();
     census.mounted_shadows.clear();
     if crate::resource::sources::platforms(plan) {
@@ -417,6 +420,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.large);
+        page.cold.reopens =
+            page.cold.routed && crate::routes::reopens(plan).map_err(unsupported)?;
     } else {
         let fragment = context.census.fragment.is_some();
         page.cold.fragment = fragment;
@@ -431,6 +436,7 @@ pub(crate) fn project_plan<'p>(
     if let Some(why) = &auth {
         context.census.refuse("plan:script", why.as_ref());
     }
+    page.turns = live;
     if live {
         context.census.unreachable_destructive =
             props::destructive::live(plan, runner, &mut page.destructive_ink);
@@ -448,7 +454,12 @@ pub(crate) fn project_plan<'p>(
             if auth.is_none() {
                 let result =
                     crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
-                context.census.take("plan:script", result, ());
+                let undeclared =
+                    matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
+                let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
+                if !undeclared || !sites.any(|site| site == "plan:resource") {
+                    context.census.take("plan:script", result, ());
+                }
             }
         }
         page.root_height |= context.census.root_height;
@@ -475,7 +486,7 @@ pub(crate) fn project_plan<'p>(
     if page.activation.is_empty() {
         plan.facts.motion.drop_layout_marks(&mut page.html);
     }
-    page.paired_paint |= context.census.paired_paint;
+    page.sides |= context.census.sides;
     if context.census.fragment.is_some() {
         crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
     }
@@ -484,11 +495,12 @@ pub(crate) fn project_plan<'p>(
     if active && live {
         submit::document(plan, &mut page, context.census, runner);
     }
+    page.cold.late = page.boot.startup.is_some();
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });
-    let chosen = optional(page.cold.picks.is_some(), || {
-        crate::control::large_presses::chosen(plan)
+    let recorder = optional(page.cold.picks.is_some(), || {
+        crate::control::large_presses::recorder(plan, page.cold)
     });
     crate::control::cold_doors(
         &mut page.html,
@@ -496,7 +508,7 @@ pub(crate) fn project_plan<'p>(
         &page.media,
         &page.cold_unread,
         &pressed,
-        &chosen,
+        &recorder,
         active,
         page.activation_module,
         crate::control::retain_focus(plan),
@@ -527,6 +539,7 @@ pub(crate) fn project_plan<'p>(
     crate::tooltip::publish(plan, &mut page);
     let root = crate::embed_build::script_root(context.census.fragment.as_deref());
     crate::css_sheet::speech(plan);
+    crate::css_sheet::window_regions(plan);
     if let Some(script) = crate::css_sheet::anchors(plan, &root) {
         if context.census.embed.is_none() {
             // The session adopts the page's boxes by their places, so it may not find a script there.
@@ -538,7 +551,11 @@ pub(crate) fn project_plan<'p>(
     let exits = motion.publish_closing(&mut page, plan, context.census);
     motion.publish_layouts(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
-    crate::scroll_start::publish(plan, &mut page, context.census);
+    crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
+    crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
+    crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
+    crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
+    let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
@@ -572,9 +589,14 @@ pub(crate) fn project_plan<'p>(
         }
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
+    if crate::webmcp::confirms(plan) {
+        styles::add_alert_rules(plan);
+    }
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
+    page.part_style.push_if(swipes, crate::swipes::RULE);
     // Only the finished page tells us whether a hint can need ::after for a shortcut.
     for rule in plan.facts.materials.borrow().iter() {
+        page.sides.system |= rule.contains("--exact-tint:light-dark(");
         if page.shortcut_blur && rule.contains("::after") {
             let blur = "[data-exact-material=progressive-blur]";
             page.part_style.push_str(&rule.replace(

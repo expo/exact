@@ -277,6 +277,7 @@ fn seeded_account_origin_and_hello_request_only_their_own_groups() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         })
         .unwrap();
         let xml = classified.entitlements;
@@ -322,6 +323,7 @@ component App:
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .unwrap()
 }
@@ -485,6 +487,80 @@ fn seeded_app_groups_reach_the_app_and_its_extensions() {
         let widget = grants.widget_extension(&source);
         assert_eq!(widget.application_groups, [shared, inbox.as_str()]);
         assert!(grants.watch_app(&source).application_groups.is_empty());
+
+        // The widgets and the app share the saved values, and no other extension reads them.
+        let values = format!("group.{id}.widgets");
+        source.json["widgets"] = json!([{}]);
+        source.json["host"]["ios"]["appGroups"] = json!([shared]);
+        let grants = Entitlements::new(&source, id, sdk, true, false, false);
+        assert_eq!(
+            grants.application_groups,
+            [inbox.as_str(), values.as_str(), shared]
+        );
+        let widget = grants.widget_extension(&source);
+        assert_eq!(widget.application_groups, [values.as_str(), shared]);
+        let share = grants.share_extension(&source);
+        assert_eq!(share.application_groups, [inbox.as_str(), shared]);
+    }
+}
+
+#[test]
+fn seeded_a_mail_app_registers_mailto_and_requests_the_entitlement() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+
+    let app = TempDir::new().unwrap();
+    let id = "org.example.mail";
+    let manifest = |host: &str, value: bool, protocol: &str| {
+        json!({"app":{"id":id,"name":"Mail"},"host":{(host):{"mailClient":value}},
+            "protocol_handlers":[{"protocol":protocol,"url":"/compose?to=%s"}]})
+    };
+    let mut archived = manifest("ios", true, "mailto");
+    archived["protocol_handlers"][0]["distribution_only"] = true.into();
+    for invalid in [manifest("ios", true, "mail"), archived] {
+        write_hello_app(app.path(), invalid);
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(error.contains("/host/ios/mailClient"), "{error}");
+        assert!(error.contains("needs the mailto scheme"), "{error}");
+    }
+    write_hello_app(app.path(), manifest("ios", true, "mailto"));
+    contract::Manifest::read(app.path()).unwrap();
+    for host in [
+        "android", "macos", "linux", "windows", "tvos", "watchos", "web",
+    ] {
+        write_hello_app(app.path(), manifest(host, true, "mailto"));
+        let error = contract::Manifest::read(app.path()).unwrap_err();
+        assert!(
+            error.contains(&format!("/host/{host}/mailClient"))
+                && error.contains("host.ios.mailClient"),
+            "{error}"
+        );
+    }
+    write_hello_app(app.path(), manifest("ios", false, "mail"));
+    contract::Manifest::read(app.path()).unwrap();
+
+    let entitlement = "<key>com.apple.developer.mail-client</key><true/>";
+    let schemes = |value| {
+        json!({"app":{"id":id,"name":"Mail"},
+            "host":{"ios":{"mailClient":value,"urlSchemes":["MailTo"]}}})
+    };
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plain = development_plan(app.path(), sdk, schemes(false));
+        assert!(plain.stampable && !plain.entitlements.contains("mail-client"));
+        let plan = development_plan(app.path(), sdk, schemes(true));
+        assert!(plan.entitlements.contains(entitlement), "{plan:?}");
+        assert_eq!(plan.stampable, sdk == SdkTarget::Device);
+        assert_eq!(plan.module_link, sdk == SdkTarget::Simulator);
+
+        let source = contract::Manifest::read(app.path()).unwrap();
+        let grants = Entitlements::new(&source, id, sdk, true, false, false);
+        for bundle in [
+            grants.share_extension(&source),
+            grants.widget_extension(&source),
+            grants.watch_app(&source),
+        ] {
+            assert!(!bundle.plist(false).contains("mail-client"));
+        }
     }
 }
 
@@ -996,4 +1072,52 @@ fn a_launch_colour_is_compiled_with_xcode_and_left_to_ios_without_it() {
         let err = stamp(&req, |_| {}).unwrap_err();
         assert!(err.message.contains("color_scheme_dark"), "{err}");
     });
+}
+
+#[test]
+fn seeded_memory_switches_sign_only_the_device_app() {
+    use exact_apple_stamp::plist::Entitlements;
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let id = "org.example.buffers";
+    for (field, suffix) in [
+        ("extendedVirtualAddressing", "extended-virtual-addressing"),
+        ("increasedMemoryLimit", "increased-memory-limit"),
+    ] {
+        let key = format!("com.apple.developer.kernel.{suffix}");
+        let config = |host: &str, value| json!({"app":{"id":id,"name":"Buffers"},"host":{(host):{(field):value}}});
+        for (host, value) in [("ios", json!(1)), ("macos", json!(true))] {
+            write_hello_app(app.path(), config(host, value));
+            let error = contract::Manifest::read(app.path()).unwrap_err();
+            assert!(error.contains(field), "{error}");
+        }
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            for enabled in [false, true] {
+                let plan = development_plan(app.path(), sdk, config("ios", json!(enabled)));
+                assert!(plan.stampable, "{plan:?}");
+                let signed = enabled && sdk == SdkTarget::Device;
+                assert_eq!(
+                    plan.entitlements
+                        .matches("com.apple.developer.kernel.")
+                        .count(),
+                    usize::from(signed)
+                );
+                assert_eq!(
+                    plan.entitlements
+                        .contains(&format!("<key>{key}</key><true/>")),
+                    signed
+                );
+            }
+        }
+        let source = contract::Manifest::read(app.path()).unwrap();
+        let grants = Entitlements::new(&source, id, SdkTarget::Device, false, false, false);
+        assert_eq!(grants.devices[&key], true);
+        for bundle in [
+            grants.share_extension(&source),
+            grants.widget_extension(&source),
+            grants.watch_app(&source),
+        ] {
+            assert!(!bundle.plist(false).contains(&key));
+        }
+    }
 }

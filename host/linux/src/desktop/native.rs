@@ -1,5 +1,6 @@
 //! Project the scene into GTK widgets. Each activation belongs to one shown target.
 pub(super) mod aim;
+pub(super) mod hover;
 use super::*;
 use exact_scene::{state, Role};
 use gtk4::{
@@ -118,9 +119,23 @@ impl Background {
     }
 
     // Keep the provider local to the widget and its session.
-    #[allow(deprecated)]
     fn set(&mut self, w: &impl IsA<Widget>, properties: String, priority: u32) {
-        if properties.is_empty() && self.0.is_none() {
+        let sheet = if properties.is_empty() {
+            properties
+        } else {
+            format!("* {{{properties}}}")
+        };
+        self.load(w, sheet, priority);
+    }
+
+    /// Replace what `apply` gave the widget with a whole style sheet.
+    fn style(&mut self, w: &impl IsA<Widget>, sheet: String) {
+        self.load(w, sheet, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+
+    #[allow(deprecated)]
+    fn load(&mut self, w: &impl IsA<Widget>, sheet: String, priority: u32) {
+        if sheet.is_empty() && self.0.is_none() {
             return;
         }
         let (css, old) = self.0.get_or_insert_with(|| {
@@ -128,14 +143,14 @@ impl Background {
             w.style_context().add_provider(&css, priority);
             (css, String::new())
         });
-        if properties != *old {
-            css.load_from_string(&format!("* {{{properties}}}"));
+        if sheet != *old {
+            css.load_from_string(&sheet);
             // Clearing the last declaration can leave a cached background
             // in the next child snapshot, even after the style is empty.
-            if properties.is_empty() {
+            if sheet.is_empty() {
                 w.queue_draw();
             }
-            *old = properties;
+            *old = sheet;
         }
     }
 }
@@ -218,7 +233,7 @@ pub(super) struct Native {
     pub link: Option<std::sync::Arc<origin::links::Link>>,
     handle: Option<Box<height::Mount>>,
     dataset: Option<String>,
-    kind: Kind,
+    pub kind: Kind,
     role: Role,
     mouse_press: bool,
     asks_context: bool,
@@ -313,6 +328,8 @@ impl ObjectSubclass for GroupData {
 
 impl ObjectImpl for GroupData {}
 impl FixedImpl for GroupData {}
+// SAFETY: A group has no class structure of its own, so its subclass inherits only that of `Fixed`.
+unsafe impl IsSubclassable<fading::FadingData> for Group {}
 impl WidgetImpl for GroupData {
     #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
@@ -476,18 +493,20 @@ pub(super) fn restack<'a>(
 }
 
 pub(super) mod content;
+mod fading;
 mod fields;
 mod hints;
 mod pressable;
 mod roles;
 mod rows;
 mod sets;
+pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-pub(super) use fields::{editor, Editors};
+pub(super) use fields::{editor, keep_language, Editors};
 use fields::{field_hints, field_state, FieldEdit};
-use pressable::Pressable;
 pub(super) use pressable::{plain_caption, solid};
+use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;
 #[cfg(feature = "wayland-desktop")]
 pub(super) use roles::structures;
@@ -524,7 +543,9 @@ impl Native {
         }
         let canvas =
             cfg!(any(feature = "canvas-trial", feature = "surfaces")) && c.kind == Kind::Canvas;
-        self.menu == c.menu
+        (self.kind != Kind::Text
+            || self.widget.is::<inline::Paragraph>() == inline::parts(c).is_some())
+            && self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
@@ -534,6 +555,7 @@ impl Native {
             && self.role == c.role
             && (!canvas && standalone_image(c)) == self.widget.is::<DrawingArea>()
             && self.parent == c.parent
+            && (c.fades && c.port.is_none()) == self.widget.is::<fading::Fading>()
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
@@ -611,7 +633,7 @@ impl Native {
                 widget
             }
             #[cfg(feature = "commands")]
-            Kind::Date | Kind::Time | Kind::File => {
+            Kind::Date | Kind::Time | Kind::File | Kind::Color => {
                 picker.as_ref().unwrap().button.clone().upcast()
             }
             #[cfg(feature = "commands")]
@@ -641,6 +663,7 @@ impl Native {
                     b.insert(at, &text[..fits]);
                 });
                 field.buffer().connect_changed(move |b| {
+                    fields::keep_language(b);
                     let (start, end) = b.bounds();
                     changed(b.text(&start, &end, true).into());
                 });
@@ -692,7 +715,11 @@ impl Native {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
                 content::keep_measured(&text);
-                text.upcast()
+                if inline::parts(c).is_some() {
+                    inline::Paragraph::new(text, motion.clone()).upcast()
+                } else {
+                    text.upcast()
+                }
             }
             Kind::Progress if c.state & state::VALUED != 0 => ProgressBar::new().upcast(),
             Kind::Progress => {
@@ -757,11 +784,16 @@ impl Native {
         if c.meta.has_hover {
             let controller = gtk4::EventControllerMotion::new();
             let enter = motion.clone();
-            controller.connect_enter(move |_, _, _| {
-                let _ = enter.send(Action::Hover(target, true));
+            controller.connect_enter(move |controller, _, _| {
+                if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
+                    let _ = enter.send(Action::Hover(
+                        target,
+                        Some([r.x(), r.y(), r.width(), r.height()]),
+                    ));
+                }
             });
             controller.connect_leave(move |_| {
-                let _ = motion.send(Action::Hover(target, false));
+                let _ = motion.send(Action::Hover(target, None));
             });
             widget.add_controller(controller);
         }
@@ -769,8 +801,10 @@ impl Native {
         if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
         }
+        fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {
-            widget.set_accessible_role(role);
+            let text = inline::label(&widget).map(|text| text.upcast_ref());
+            text.unwrap_or(&widget).set_accessible_role(role);
         }
         Ok(Self {
             #[cfg(feature = "providers")]
@@ -879,13 +913,20 @@ impl Native {
             if let Some(size) = c.font.filter(|&size| size > 0.) {
                 write!(properties, "font-size: {size}px;").unwrap();
             }
+            text::from_meta(&c.meta, 0, None, c.language).push_face(&mut properties);
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }
         }
-        if c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some()) {
+        let look = ButtonLook::of(c);
+        let prominent = look == ButtonLook::Prominent && c.enabled && !c.meta.destructive;
+        let tinted = prominent && c.palette.accent.is_some();
+        // GTK draws the face without an accent of the app, and the face of a disabled button.
+        let themed = !tinted && (look == ButtonLook::Prominent || look == ButtonLook::Flat);
+        if !themed && (c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some())) {
             use exact_scene::ColourRole;
             let (face, label) = match c.kind {
+                _ if tinted => (Some(ColourRole::AccentColor), ColourRole::AccentColorText),
                 Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
                 Kind::Field => (Some(ColourRole::Field), ColourRole::FieldText),
                 _ => (None, ColourRole::CanvasText),
@@ -898,12 +939,13 @@ impl Native {
             }
         }
         if c.symbol.is_some() {
+            let accent = c.palette.accent.filter(|_| look != ButtonLook::Prominent);
             if let Some(ink) = c
                 .meta
                 .tint
                 .map(|pair| c.palette.pick(pair))
                 .or(c.ink)
-                .or_else(|| c.palette.accent.map(|pair| c.palette.pick(pair)))
+                .or_else(|| accent.map(|pair| c.palette.pick(pair)))
             {
                 write!(properties, "color: #{ink:08x};").unwrap();
             }
@@ -935,7 +977,7 @@ impl Native {
             }
             push_insets(&mut properties, &p);
         }
-        self.background.apply(w, properties);
+        hover::apply(&mut self.background, w, c, properties, tinted);
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
@@ -956,15 +998,18 @@ impl Native {
         if let Some(view) = w.downcast_ref::<surface::View>() {
             view.apply(c);
         }
-        w.set_opacity(f64::from(c.meta.opacity.clamp(0., 1.)));
+        w.set_opacity(hover::widget_opacity(c));
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
-        let accessible = w.upcast_ref::<gtk4::Accessible>();
+        // A screen reader reads the label of a paragraph, whose own text has its spacers.
+        let text = inline::label(w).map(|text| text.upcast_ref::<Widget>());
+        let accessible = text.unwrap_or(w).upcast_ref::<gtk4::Accessible>();
         content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
         let described = c.meta.described_by.is_some();
         // A text area is an editor in a scroller. A screen reader reads the editor.
         let area = editor(w);
-        let spoken = area.as_ref().map_or(w, |field| field.upcast_ref());
+        let field = area.as_ref().map(|field| field.upcast_ref());
+        let spoken = field.or(text).unwrap_or(w);
         if std::mem::replace(&mut self.described, described) && !described {
             spoken.reset_property(gtk4::AccessibleProperty::Description);
         }
@@ -1026,7 +1071,13 @@ impl Native {
             }
             _ => {}
         }
-        class("suggested-action", selected || checked || pressed);
+        class(
+            "suggested-action",
+            selected || checked || pressed || prominent,
+        );
+        if c.kind == Kind::Button {
+            class("flat", look == ButtonLook::Flat);
+        }
         class("destructive-action", c.meta.destructive);
         #[cfg(feature = "commands")]
         if let (Some(picker), Some(field)) = (&self.picker, &c.picker) {
@@ -1036,7 +1087,7 @@ impl Native {
         #[cfg(feature = "commands")]
         if let Some(form) = c.form.as_deref() {
             self.applying.set(true);
-            forms::apply(w, form, self.kept.as_ref());
+            forms::apply(w, form, c.rect.w, self.kept.as_ref());
             self.applying.set(false);
         }
         if pressable.is_some_and(|button| button.update_caption(c, sources)) {
@@ -1057,6 +1108,7 @@ impl Native {
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
+            fields::speak_entry(field, c.language);
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
@@ -1109,6 +1161,7 @@ impl Native {
             edit.limit.set(c.meta.maxlength());
             hints::apply(field, c, edit);
             let buffer = field.buffer();
+            fields::speak_area(field, c.language);
             let differs = || {
                 let (a, b) = buffer.bounds();
                 buffer.text(&a, &b, true).as_str() != c.title
@@ -1143,9 +1196,14 @@ impl Native {
                 text.set_text(&c.title);
                 text::apply(&text, c);
             }
-        } else if let Some(text) = w.downcast_ref::<Label>() {
-            text.set_text(&c.title);
-            text::apply(text, c);
+        } else if c.kind == Kind::Text {
+            if let Some(text) = inline::label(w) {
+                text.set_text(&c.title);
+                text::apply(text, c);
+            }
+            if let Some(paragraph) = w.downcast_ref::<inline::Paragraph>() {
+                paragraph.update(c);
+            }
         }
         // Setting a label's text can replace its accessible name.
         content::set_name(accessible, name);

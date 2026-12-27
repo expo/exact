@@ -4,10 +4,7 @@
 pub(crate) mod updates;
 
 use crate::build::SelectedPlan;
-use exact_apple_tool::build::{
-    appkit, carrier_bindings, image_loader_swift, link_wall_clock, LinkSelection,
-    TIER2_TEXT_C_HEADER,
-};
+use exact_apple_tool::build::{appkit, image_loader_swift, LinkSelection, TIER2_TEXT_C_HEADER};
 use exact_apple_tool::swift_sources;
 use exact_scene::state::{DISPLAYNONE, VALUED};
 use std::fmt::Write;
@@ -136,6 +133,16 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     crate::launch::emit(&selected.launch, &mut swift);
     let settings = selected.archive_plan.root_settings && selected.account.is_none();
+    if selected.menu_titles && selected.menu_languages {
+        let choice = settings && selected.menu_language_choice;
+        swift_sources!(header; choice => ["#include <CoreFoundation/CFString.h>\nCFStringRef exact_mac_copy_chosen_language(CFStringRef) CF_RETURNS_RETAINED;\n"]);
+        hooks! { swift, choice;
+            "macChosenLanguage(_ info: [String: Any]) -> String?" => [r#"{
+  guard let app = info["ExactLanguageChoice"] as? String else { return nil }
+  return exact_mac_copy_chosen_language(app as CFString) as String?
+}"#], "nil";
+        }
+    }
     swift_sources!(header; settings => ["void exact_mac_prepare_probe_settings(void);\n"]);
     swift_sources!(swift; settings => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
@@ -160,6 +167,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             else TIER2_TEXT_C_HEADER);
     }
     swift_sources!(header; selected.transport => ["#include \"Carrier.h\"\n"]);
+    swift_sources!(header; selected.canonical => ["#include \"Canonical.h\"\n"]);
 
     crate::calls::emit(selected, &mut header, &mut swift);
     emit_session_and_input_links(selected, &mut header, &mut swift);
@@ -206,8 +214,28 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
     }
     if selected.field {
-        swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
+        if selected.archive_plan.suggestions {
+            header.push_str(
+                "const uint8_t *exact_snapshot_suggestion(const void *, uint32_t, size_t *);\n",
+            );
+            swift.push_str("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { stringBytes { exact_snapshot_suggestion(scene.raw, id, $0) } }\n");
+            swift.push_str(include_str!("../../../apple/scene/Suggestions.swift"));
+            swift.push_str(include_str!("../swift/MacSuggestions.swift"));
+        }
+        swift_sources!(swift; selected.archive_plan.writing_suggestions => [include_str!("../swift/WritingSuggestions.swift")]
+            else include_str!("../swift/WritingSuggestionsStub.swift"));
+        let observes = selected.marked_input || selected.archive_plan.composition;
+        swift_sources!(swift; observes => [include_str!("../swift/Composition.swift")]
             else include_str!("../swift/CompositionStub.swift"));
+        if observes {
+            swift_sources!(swift; selected.archive_plan.composition => [
+                include_str!("../swift/CompositionEvents.swift")
+            ] else include_str!("../swift/CompositionEventsStub.swift"));
+            swift_sources!(swift; selected.composition_start => [
+                include_str!("../../../apple/scene/ComposedDraft.swift"),
+                include_str!("../swift/CompositionStart.swift")
+            ] else include_str!("../swift/CompositionStartStub.swift"));
+        }
         let area = if selected.markdown_editor {
             "MacMarkdownArea"
         } else {
@@ -230,6 +258,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         let area = if selected.archive_plan.field_length {
             writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/FieldLength.swift"));
+            swift.push_str(include_str!("../../../apple/controls/FieldLimit.swift"));
+            if selected.archive_plan.field_graphemes {
+                swift.push_str(include_str!("../../../apple/controls/FieldGraphemes.swift"));
+            }
             swift.push_str(if selected.markdown_editor {
                 r#"/// The UTF-16 units of the source, in which a picture is Markdown.
 @MainActor func sourceUnits(_ text: NSAttributedString) -> Int {
@@ -278,13 +310,32 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(swift; selected.selection_actions || selected.archive_plan.text_ranges => [
         include_str!("../../../apple/scene/ActionButtons.swift")
     ]);
-    swift_sources!(swift; selected.selection_actions => [
-        include_str!("../swift/SelectionActions.swift")
-    ] else "@inline(__always) func macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
+    swift_sources!(swift; selected.selection_actions => [include_str!("../swift/SelectionActions.swift")]);
+    if selected.menu_only && selected.menus {
+        swift.push_str(
+            r#"func macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  guard decodeLenPrefixed3(snapshot.sideText(id, .menucommand)).0.hasSuffix(" only") else {
+    return false
+  }
+  var above = snapshot.parent(id)
+  while let parent = UInt32(exactly: above) {
+    if snapshot.displayNone(parent) { return false }
+    above = snapshot.parent(parent)
+  }
+  return true
+}
+"#,
+        );
+    } else {
+        hooks! { swift, selected.selection_actions;
+            "macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool" => "snapshot.isMenuOnly(id)", "false";
+        }
+    }
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
+    emit_canonical_links(selected, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
     emit_font_links(selected, &mut swift);
@@ -405,7 +456,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         }
         if selected.worker_engine && selected.dialogs {
             header.push_str(
-                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t);\n",
+                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n",
             );
             swift.push_str(include_str!("../swift/WorkerDialogs.swift"));
         } else if commands {
@@ -559,119 +610,9 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
     swift.push_str("}\n");
 }
 
-fn emit_transport_and_clock_links(
-    selected: &SelectedPlan,
-    header: &mut String,
-    swift: &mut String,
-) {
-    if selected.transport && selected.captured.is_some() {
-        let (declarations, aliases) = carrier_bindings(selected.session_prefix());
-        header.push_str(&declarations);
-        swift.push_str(&aliases);
-    }
-    let worker = |call| optional(selected.worker_engine, call);
-    let attach = worker("WorkerSessionHost.attach(to: host, session: session)");
-    let detach = if selected.account.is_some() {
-        "closeAuthHost(host)"
-    } else {
-        worker("WorkerSessionHost.detach(from: host)")
-    };
-    swift_sources!(swift; selected.transport => [&format!(r#"func attachAppTransport(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
-  {attach}
-  let th = MacTransportHost()
-  th.attach(session: session, host: host, persistKept: host.isPrimaryWindow)
-  host.transportStorage = th
-}}
-func closeAppTransport(_ host: SessionView) {{
-  (host.transportStorage as? MacTransportHost)?.close()
-  host.transportStorage = nil
-  {detach}
-}}
-"#)] else &format!(r#"@inline(__always) func attachAppTransport(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{ {attach} }}
-@inline(__always) func closeAppTransport(_ host: SessionView) {{ {detach} }}
-"#));
-    hooks! { swift, selected.transport;
-        "pumpAppTransport(_ host: SessionView)" => "(host.transportStorage as? MacTransportHost)?.pump()";
-        "appTransportProbeMetrics(_ host: SessionView) -> [String: Any]?" =>
-            "(host.transportStorage as? MacTransportHost)?.probeMetrics()", "nil";
-    }
-    swift.push_str("func openAppSession(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ url: String) -> Bool {\n");
-    swift_sources!(swift; selected.transport => ["  if (host.transportStorage as? MacTransportHost)?.open(location: url) == true { return true }\n"]);
-    swift.push_str("  return Array(url.utf8).withUnsafeBufferPointer { exact_session_open(session, $0.baseAddress, $0.count) }\n}\n");
-
-    let observer = if selected.archive_plan.wall_clock {
-        link_wall_clock(header, swift, selected.worker_engine, selected.origin);
-        swift.push_str(include_str!("../swift/WallClock.swift"));
-        // The language list and regional settings can have different first choices.
-        if selected.archive_plan.localized {
-            swift.push_str(
-                r#"@_cdecl("exact_mac_locale")
-public func exactMacLocale(
-  _ language: UnsafeMutablePointer<CChar>, _ format: UnsafeMutablePointer<CChar>, _ size: Int
-) -> Bool {
-  let current = Locale.current
-  var components = Locale.Components(locale: current)
-  if current.hourCycle != Locale(identifier: current.identifier).hourCycle {
-    components.hourCycle = current.hourCycle
-  }
-  let tag = Locale.preferredLanguages.first ?? current.identifier(.bcp47)
-  let regional = Locale(components: components).identifier(.bcp47)
-  return strlcpy(language, tag, size) < size && strlcpy(format, regional, size) < size
-}
-"#,
-            );
-            r#"observeWallClock(host)
-  NotificationCenter.default.addObserver(
-    host, selector: #selector(SessionView.wallClockChanged(_:)),
-    name: NSLocale.currentLocaleDidChangeNotification, object: nil)"#
-        } else {
-            "observeWallClock(host)"
-        }
-    } else {
-        ""
-    };
-    let frame_paced = selected.frame_timers;
-    swift_sources!(swift; selected.clock => [&format!(r#"@MainActor func installAppClock(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
-  {observer}
-  _ = exact_session_live_clock(session, macHostNowMs)
-  host.wakeStorage = MacWakeHost(framePaced: {frame_paced})
-}}
-func rearmAppClock(_ host: SessionView) {{
-  (host.wakeStorage as? MacWakeHost)?.rearm(host)
-}}
-func cancelAppClock(_ host: SessionView) {{
-  (host.wakeStorage as? MacWakeHost)?.cancel()
-  host.wakeStorage = nil
-}}
-"#)] else &format!(r#"@inline(__always) @MainActor func installAppClock(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{ {observer} }}
-@inline(__always) func rearmAppClock(_ host: SessionView) {{}}
-@inline(__always) func cancelAppClock(_ host: SessionView) {{}}
-"#));
-    if selected.clock {
-        swift_sources!(swift; selected.captured.is_some_and(|c| c.clock) => [r#"let queryAppDeadline = exact_session_deadline
-let releaseAppDeadlineArm = exact_armed_deadline_release
-func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ now: Double) -> Bool {
-  guard let token else { return false }
-  var ran = false
-  _ = exact_session_wake(session, token, now, &ran)
-  return ran
-}
-func sameAppDeadlineArm(_ lhs: OpaquePointer?, _ rhs: OpaquePointer?) -> Bool {
-  guard let lhs, let rhs else { return lhs == nil && rhs == nil }
-  return exact_armed_deadline_same(lhs, rhs)
-}
-"#] else r#"func queryAppDeadline(_ session: UnsafeMutableRawPointer, _ now: Double, _ at: UnsafeMutablePointer<Double>, _ leeway: UnsafeMutablePointer<Double>, _ token: UnsafeMutablePointer<OpaquePointer?>) -> Bool {
-  token.pointee = nil
-  return exact_session_deadline(session, now, at, leeway)
-}
-func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ now: Double) -> Bool {
-  exact_session_wake(session, now)
-}
-@inline(__always) func releaseAppDeadlineArm(_ token: OpaquePointer) {}
-@inline(__always) func sameAppDeadlineArm(_ lhs: OpaquePointer?, _ rhs: OpaquePointer?) -> Bool { true }
-"#);
-    }
-}
+#[path = "transport_links.rs"]
+mod transport_links;
+use transport_links::emit_transport_and_clock_links;
 
 fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
     selected.emit_swift_flags(swift);
@@ -780,12 +721,20 @@ struct ScrollPositionWrites {
 "#);
     swift_sources!(swift; selected.swipe_actions && selected.scroll => [
         include_str!("../../../apple/list-placement/SwipeRow.swift"),
-        include_str!("../swift/Swipe.swift")
+        include_str!("../swift/Swipe.swift"),
+        if selected.archive_plan.swipe_toggles { include_str!("../swift/SwipeRest.swift") } else {
+            r#"extension MacSwipe {
+  @inline(__always) var moving: Bool { false }
+  @inline(__always) func rest(_ scroll: NSView, placed: UInt32? = nil) {}
+}
+"#
+        }
     ] else r#"struct MacSwipe {
   struct Presentation {}
   @inline(__always) static func needsPlacement(_ view: NSView) -> Bool { false }
   @inline(__always) func close(_ scroll: NSView) {}
   @inline(__always) static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {}
+  @inline(__always) var moving: Bool { false }
   @inline(__always) func reset(_ scroll: NSView) {}
   @inline(__always) func place(_ scroll: NSView) {}
   @inline(__always) func wheel(_ scroll: NSView, _ event: NSEvent) -> Bool { false }
@@ -1085,7 +1034,12 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   let alignment = macTextAlignment(ts)
   if let field = view as? NSTextField & MacBorderSurface {
     field.isEnabled = enabled
-    field.isEditable = editable
+"#,
+        optional(
+            selected.composition_start,
+            "    (field as? any MacSingleLine)?.changeEditable(editable)\n",
+        ),
+        r#"    field.isEditable = editable
     if field.font != font { field.font = font }
     field.applyMacAlignment(alignment)
     applyMacFieldBox(field, node, snapshot, dark)
@@ -1160,17 +1114,42 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
   glyphView.pointerEventsNone = pointerNone
+  glyphView.keepsPress = macKeepsTextPress(snapshot, id)
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
     paint: snapshot.row(id, .paint), inks: inks)
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
+  glyphView.paragraphId = id
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";
         "resetRecycledMacGlyphText(_ view: NSView, _ snapshot: Snapshot?, _ id: UInt32)" =>
             "(view as? MacGlyphTextView)?.resetForRecycle(keeping: snapshot?.sideText(id, .glyphlines))";
+    }
+}
+
+fn emit_canonical_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.canonical;
+        @MainActor "applyMacCanonical(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
+            "MacCanonical.of(host)?.apply(revision, snapshot)";
+        @MainActor "showMacCanonical(_ host: SessionView)" => "MacCanonical.of(host)?.show()";
+        @MainActor "scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ to: CGPoint)" =>
+            "MacCanonical.of(host)?.scroll(node, to)";
+        @MainActor "closeMacCanonical(_ host: SessionView)" => "MacCanonical.close(host)";
+        @MainActor "stillMacCanonical(_ host: SessionView) -> [(CALayer, Any?)]" =>
+            ["{ MacCanonical.still(host) }"], "[]";
+    }
+    hooks! { swift, selected.canonical;
+        @MainActor "giveMacCanonical(_ host: SessionView, _ source: String, _ image: CGImage)" =>
+            "MacCanonical.of(host)?.give(source, image)";
+    }
+    hooks! { swift, selected.canonical && selected.archive_plan.images;
+        @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
+    }
+    hooks! { swift, selected.canonical && selected.vectors;
+        "macCanonicalDrawings() -> Data" => ["{ macVectorData() }"], "Data()";
     }
 }
 
@@ -1228,6 +1207,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         let status_image = optional(
             selected.status_items,
             "if let host { refreshMacStatusImage(host, id) }",
+        );
+        let alert_icon = optional(
+            selected.alert_icon,
+            "if let host { refreshMacAlertIcon(host, id) }",
         );
         let (pending, sync, capture) = if events.any() {
             ("MacImageResults.pending(host) || ", "MacImageResults.syncSource(host, id: id, generation: gen, kind: row?.kind ?? 0, source: source)", ", weak imgView")
@@ -1301,6 +1284,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
   ) {{ [weak host{capture}] size in
     {outcome}
     {status_image}
+    {alert_icon}
     guard let host, let size, size.width > 0, size.height > 0 else {{ return }}
     let record = ExactSceneNaturalImageSize(
       session: sessionId, revision: revision, node: id, generation: gen,

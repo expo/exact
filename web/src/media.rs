@@ -10,6 +10,7 @@ use crate::{
     projection::props,
 };
 use exact_kernel_style::{NodeType, PropId, PropList};
+use exact_module_schema::local::media;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow};
 use std::collections::BTreeSet;
 
@@ -18,8 +19,11 @@ pub(crate) struct Media {
     pub(crate) enabled: bool,
     pub(crate) recorded: Recorded,
     picture_events: bool,
+    rate_events: bool,
     /// A player names what the system's controls show.
     metadata: bool,
+    /// A video plays one part of its file.
+    parts: bool,
     /// A player names several files in `source` children.
     listed: bool,
     /// A player can go on in a hidden page.
@@ -36,12 +40,16 @@ impl Media {
         for (site, node) in plan.view_nodes() {
             media.enabled |= node.node_type == NodeType::Video as u8;
             media.metadata |= props::has_prop(plan, site, PropId::MediaTitle);
+            media.parts |= [PropId::StartTime, PropId::EndTime]
+                .iter()
+                .any(|id| props::has_prop(plan, site, *id));
             media.listed |= sources(plan, site, &node).next().is_some();
             media.sounds |=
                 playback && props::direct(plan, site, PropId::SemanticTag) == Some("audio");
             media.background |= media.sounds
                 || props::has_prop(plan, site, PropId::AudiovisualBackgroundPlaybackPolicy);
             for event in plan.events(&node) {
+                media.rate_events |= event == EventKind::Ratechange;
                 if matches!(
                     event,
                     EventKind::Enterpictureinpicture
@@ -111,6 +119,15 @@ pub(crate) fn seek_target(plan: &Plan, from: Option<usize>, argument: &str) -> R
         |_, _, node| node.node_type == NodeType::Video as u8,
         "fastSeek needs a player. Pass the id of a video or audio.",
     )
+}
+
+/// Whether an imported operation is `playbackLevel`.
+pub(crate) fn is_level(plan: &Plan, row: &exact_plan::ModulesRow) -> bool {
+    plan.str(row.declared) == media::PLAYBACK_LEVEL && plan.str(row.package) == media::PACKAGE_ID
+}
+
+pub(crate) fn reads_level(plan: &Plan) -> bool {
+    plan.modules.iter().any(|row| is_level(plan, row))
 }
 
 pub(crate) fn level_target(plan: &Plan, argument: &str) -> Result<(), String> {
@@ -190,6 +207,8 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
             PropId::Volume => "volume",
             PropId::PlaybackRate => "playbackRate",
             PropId::CurrentTime => "currentTime",
+            PropId::StartTime => "startTime",
+            PropId::EndTime => "endTime",
             PropId::PreservesPitch => "preservesPitch",
             PropId::PlaybackVisibilityThreshold => "playbackVisibilityThreshold",
             PropId::Disablepictureinpicture => "disablepictureinpicture",
@@ -259,7 +278,7 @@ pub(crate) struct Recorded {
 impl Recorded {
     pub(crate) fn player_event(self, mut row: Lowered) -> Lowered {
         row.carried = match row.dom {
-            "timeupdate" if self.time => {
+            "playing" | "timeupdate" if self.time => {
                 Carried::Fixed(&["(v=>Number.isFinite(v)?v:0)((e._media??e.target)?.currentTime)"])
             }
             "durationchange" if self.duration => {
@@ -333,7 +352,7 @@ impl Early {
         needs.sources |= sources && (!silent || paused || times);
         needs.listed |= needs.sources && listed;
         if node.node_type == NodeType::Video as u8 {
-            needs.recorded.time |= heard.contains(&"timeupdate");
+            needs.recorded.time |= heard.contains(&"timeupdate") || heard.contains(&"playing");
             needs.recorded.duration |= heard.contains(&"durationchange");
             needs.recorded.error |= heard.contains(&"error");
         }
@@ -418,13 +437,15 @@ impl ColdControls {
         let (kinds, early) = (&early.kinds, early.needs);
         // An event keeps the values it carried. Where an action can change a source, or
         // change it away and back, it counts while its element keeps the load that sent it.
+        let time = kinds.contains("timeupdate") || kinds.contains("playing");
         let read = [
-            ("timeupdate", "currentTime"),
-            ("durationchange", "duration"),
-            ("error", "error"),
+            (time, "currentTime"),
+            (kinds.contains("durationchange"), "duration"),
+            (kinds.contains("ratechange"), "playbackRate"),
+            (kinds.contains("error"), "error"),
         ]
         .into_iter()
-        .filter_map(|(kind, value)| kinds.contains(kind).then_some(value));
+        .filter_map(|(kept, value)| kept.then_some(value));
         let values = crate::resource::comma(read);
         let (read, values) = if values.is_empty() {
             Default::default()
@@ -527,12 +548,16 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "media.seek", selected.media_seek);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
     let media = &plan.facts.media;
+    let source = crate::routes::select_template(&source, "media.rate", media.rate_events);
+    let source = crate::routes::select_template(&source, "media.part", media.parts);
     let sounds = pick(media.sounds, "el.localName==='audio'||");
     let source = crate::routes::select_template(&source, "media.listed", media.listed);
     let source = crate::routes::select_template(&source, "media.session", media.metadata);
     let source = crate::routes::select_template(&source, "media.background", media.background)
         .replace("/*media.sounds*/", sounds);
-    crate::events::compact_script(&source)
+    let modal = cold.inert != crate::control::Inert::Ancestors;
+    let source = crate::routes::select_template(&source, "modal", modal);
+    crate::events::compact_script(&cold.inert.guard(&source))
 }
 
 /// Wire `pagehide` teardown into the transactional runtime when media is active.

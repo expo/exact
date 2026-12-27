@@ -44,6 +44,16 @@ fn an_indicator_fades_under_the_finger_that_swipes_a_card() -> Result<()> {
 }
 
 #[test]
+#[ignore = "grades a card with swipe feedback on and off on an owned iOS simulator"]
+fn swipe_feedback_keeps_both_release_actions() -> Result<()> {
+    drag_test(
+        "../../../apps/apple-gestures/review",
+        "review-cues",
+        "testReviewCues",
+    )
+}
+
+#[test]
 #[ignore = "swipes a card and the page behind it with real touches on an owned simulator"]
 fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
     drag_test("gestures/swipe-back", "swipe-back", "testSwipeBack")
@@ -53,6 +63,12 @@ fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
 #[ignore = "swipes cards in a scrolling page to their Delete with real touches on an owned iOS simulator"]
 fn a_card_is_swiped_to_delete_like_a_list_row() -> Result<()> {
     drag_test("gestures/card-delete", "card-delete", "testCardDelete")
+}
+
+#[test]
+#[ignore = "opens and closes swipe actions in every way with real touches on an owned iOS simulator"]
+fn a_row_says_when_its_swipe_actions_open_and_close() -> Result<()> {
+    drag_test("gestures/swipe-state", "swipe-state", "testSwipeState")
 }
 
 #[test]
@@ -81,6 +97,39 @@ fn a_photo_measures_both_touches_in_its_own_space() -> Result<()> {
         "photo-contacts",
         "testPhotoContacts",
     )
+}
+
+#[test]
+#[ignore = "samples the mounted photo and gesture layers on an owned simulator"]
+fn gesture_timing_follows_the_current_style() -> Result<()> {
+    let source = root().join("apple/tool/tests/gestures/gesture-timing/app.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "gesture-timing", &source)?;
+    let mut device = Simulator::named(&format!("gesture-timing-{}", std::process::id()))?;
+    let result = device
+        .install(&product)
+        .and_then(|_| device.launch_once(&product, "timing.json", &["--gesture-timing-suite"]));
+    device.delete()?;
+    let samples = result?;
+    eprintln!("{samples}");
+    assert_eq!(samples["mounted"], 50.0);
+    assert_eq!(samples["competing"], false);
+    assert_eq!(samples["fade"], true);
+    assert!((samples["midpoint"].as_f64().unwrap() - 100.).abs() < 2.);
+    assert_eq!(samples["stopped"], 50.0);
+    assert_eq!(samples["card"], 150.0);
+    assert_eq!(samples["swipe"], serde_json::json!([150, 150, 40, 160]));
+    Ok(())
+}
+
+#[test]
+#[ignore = "drives two fingers, a scroll and a sheet on an owned iOS simulator"]
+fn a_pointer_hold_has_one_end() -> Result<()> {
+    drag_test("gestures/pointer", "pointer", "testPointer")
 }
 
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {

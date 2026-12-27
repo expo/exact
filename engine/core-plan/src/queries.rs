@@ -16,6 +16,11 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "fastSeek")
 }
 
+/// Whether an action writes a file of what a canvas shows with `captureScreenshot`.
+pub fn uses_canvas_capture(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "captureScreenshot")
+}
+
 /// Whether an action skips the transitions of its update with `motion(transition="none")`.
 pub fn uses_motion_transaction(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "motion")
@@ -23,8 +28,21 @@ pub fn uses_motion_transaction(plan: &Plan) -> bool {
 
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
-    crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
+    use EventKind::{Key, Keycapture, Keyup};
+    if crate::key_surfaces(p, &[Key, Keyup]).next().is_some()
         || any_command(p, |name, _| name == "stopPropagation")
+    {
+        return true;
+    }
+    let mut index = crate::ComponentCache::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut index);
+    crate::text_fields(p).any(|field| {
+        [Key, Keyup, Keycapture]
+            .into_iter()
+            .any(|event| crate::handles(p, &field, event))
+            || (mounts.ancestors(&field).into_iter())
+                .any(|id| crate::handles(p, &p.node(id), Keycapture))
+    })
 }
 
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
@@ -43,7 +61,7 @@ pub fn frame_command(name: &str, arity: usize) -> bool {
         (
             "navigate" | "traverseHistory" | "reload" | "replyMessage",
             2
-        ) | ("stopLoading", 1)
+        ) | ("stopLoading" | "clearStorageData", 1)
     )
 }
 
@@ -198,6 +216,20 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
         })
 }
 
+/// Whether the plan has a dialog with `bind` (LLP 1259.003).
+pub fn binds_dialog(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
+}
+
+/// Whether the handler clears the item of a dialog with `bind` (LLP 1259.003).
+/// `contract_syntax::BOUND_DIALOG_CLOSE` names the action.
+pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    handler.event == EventKind::Close
+        && plan
+            .str(plan.action(handler.action).name)
+            .contains("@__dialog_close_")
+}
+
 /// Whether the text of a binding can pass `test`. A computed text can.
 fn may_be(plan: &Plan, b: &exact_plan::BindingsRow, test: &dyn Fn(&str) -> bool) -> bool {
     if let Some(word) = b.direct_text(plan) {
@@ -300,6 +332,22 @@ pub fn app_sources(plan: &Plan) -> Vec<String> {
     app_source_names(plan).map(String::from).collect()
 }
 
+/// Every name a `{secret:name}` header of the plan's requests uses. The account door keeps
+/// these, so `exact:secrets` cannot take them.
+pub fn secret_header_names(plan: &Plan) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for row in &plan.fetches {
+        for (_, value) in plan.fetch_parts(row.headers) {
+            for rest in value.split("{secret:").skip(1) {
+                if let Some((name, _)) = rest.split_once('}') {
+                    names.insert(name.into());
+                }
+            }
+        }
+    }
+    names
+}
+
 /// Whether `plan` declares any app source rows needing a call carrier.
 pub fn has_app_sources(plan: &Plan) -> bool {
     app_source_names(plan).next().is_some()
@@ -317,16 +365,35 @@ fn uses_midi(plan: &Plan) -> bool {
         })
 }
 
+pub(crate) fn sends_activity(name: &str) -> bool {
+    matches!(name, "startActivity" | "updateActivity" | "endActivity")
+}
+
+/// Whether the plan reads `exactActivities()`, or starts, updates or ends a Live Activity.
+pub fn uses_activities(plan: &Plan) -> bool {
+    let mut sources = plan.resources.iter().map(|row| plan.str(row.source));
+    sources.any(|source| source == "exactActivities")
+        || any_instruction(plan, |ins| {
+            ins.op == Opcode::Send && sends_activity(plan.str(StrId(ins.args[1] as u32)))
+        })
+}
+
+/// Whether an element shows the host's time: a `time`, or a `progress` between two instants.
+pub fn shows_time(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == BindingKind::Prop
+            && matches!(
+                PropId::from_wire(b.id),
+                Some(PropId::Datetime | PropId::Start | PropId::End)
+            )
+    })
+}
+
 /// True only when no input, reply or frame can ever make this plan report a due
 /// time: a host may link it with no clock receiver.
 pub fn never_wakes(plan: &Plan) -> bool {
     let fetched = |name| plan.fetch_named(name).is_some();
-    let activity = |name| {
-        matches!(
-            name,
-            "startActivity" | "updateActivity" | "endActivity" | exact_plan::COMMIT_TEXT_RANGE
-        )
-    };
+    let activity = |name| sends_activity(name) || name == exact_plan::COMMIT_TEXT_RANGE;
     let quiet_read =
         |name| fetched(name) || (exact_plan::runner_owned_source(name) && !activity(name));
     let actions_quiet = plan.actions.iter().all(|row| {

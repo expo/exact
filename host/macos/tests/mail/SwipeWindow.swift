@@ -65,6 +65,41 @@ extension ExactMacAppDelegate {
     let card = view("card")
     let home = card.frame.minX
     let start = point(card, 150)
+    let recorder = PressRecorder.install()
+    func toggle(_ on: Bool) {
+      let before = card.frame
+      check(host.performAccessiblePress(find("cues")!), "missing switch")
+      until("the cue setting") {
+        host.snapshot?.sideText(find("card")!, .gesture).contains(
+          on ? "haptic=both" : "haptic=none") == true
+      }
+      check(card.frame == before, "changing cues moved the held card")
+    }
+    for sign: CGFloat in [-1, 1] {
+      recorder.patterns = []
+      drag(start, sign * 90)
+      send(.leftMouseDragged, NSPoint(x: start.x + sign * 30, y: start.y))
+      end(start, sign * 30)
+      until("the card at rest") { card.frame.minX == home }
+      check(recorder.patterns == [.alignment, .alignment], "missing paired cues")
+      check(text("score") == "0", "a return graded the card")
+    }
+    recorder.patterns = []
+    drag(start, 30)
+    toggle(false)
+    send(.leftMouseDragged, NSPoint(x: start.x + 90, y: start.y))
+    toggle(true)
+    check(recorder.patterns.isEmpty, "a silent crossing replayed")
+    send(.leftMouseDragged, NSPoint(x: start.x + 30, y: start.y))
+    check(recorder.patterns == [.alignment], "missing return after enabling cues")
+    send(.leftMouseDragged, NSPoint(x: start.x + 90, y: start.y))
+    toggle(false)
+    end(start, 90)
+    until("the silent release") { text("score") == "1" && card.frame.minX == home }
+    swipe("card", -90)
+    until("the silent left swipe") { text("score") == "0" && card.frame.minX == home }
+    check(recorder.patterns == [.alignment, .alignment], "a silent swipe played a cue")
+    toggle(true)
     drag(start, 40)
     check(abs(card.frame.minX - home - 40) < 6, "the card moved \(card.frame.minX - home)")
     end(start, 40)
@@ -140,7 +175,7 @@ extension ExactMacAppDelegate {
     let shadow = appOuterShadowCarriers(host, find("flip")!).first!
     let gap = shadow.frame.minX - flip.frame.minX
     let flipStart = point(flip, 150)
-    drag(flipStart, 90)
+    drag(flipStart, 90, events: 1)
     check(
       flip.frame.minX > home + 60 && abs(shadow.frame.minX - flip.frame.minX - gap) < 1,
       "the shadow stayed at \(shadow.frame) for \(flip.frame)")
@@ -150,6 +185,17 @@ extension ExactMacAppDelegate {
     until("the flipped card") { flip.frame.minX == home }
 
     // A drag can start on a button in the card, or on a card in a button.
+    let read = point(view("read"), 20)
+    check(host.contentHit(at: read) is MacLinkControl, "missing link")
+    let down = NSEvent.mouseEvent(
+      with: .leftMouseDown, location: read, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime - 0.03, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    check(host.routePointer(down, from: window), "link took the swipe")
+    send(.leftMouseDragged, NSPoint(x: read.x + 90, y: read.y))
+    end(read, 90)
+    logs("R")
+    until("the link back") { view("holder").frame.minX == home }
     press(point(view("answer"), 20))
     logs("A")
     let answer = point(view("answer"), 20)
@@ -187,14 +233,23 @@ extension ExactMacAppDelegate {
 
     // `commit` leaves the card away. It takes clicks where it is shown.
     let stay = view("stay")
+    let stayID = find("stay")!
+    func timing() -> ExactSceneTransform { host.snapshot!.row(stayID, .transform)! }
     let origin = stay.frame.minX
     let place = stay.accessibilityFrame().minX
-    swipe("stay", 90, at: 20)
-    logs("R")
+    let from = point(stay, 20)
+    drag(from, 90)
+    let lifted = stay.frame.minX - origin
+    let release = ProcessInfo.processInfo.systemUptime - 0.03
+    end(from, 90)
     var pose = [Double](repeating: 0, count: 6)
+    _ = exact_gesture_sample_transform(
+      host.pointerInput.raw, UInt64(stayID), release + 0.3, &pose)
+    check(abs(pose[0] - (lifted + 110) / 2) < 3, "halfway from \(lifted) to 110 at \(pose[0])")
+    logs("R")
     until("the card to stay") {
       !exact_gesture_sample_transform(
-        host.pointerInput.raw, UInt64(find("stay")!), 0, &pose)
+        host.pointerInput.raw, UInt64(stayID), 0, &pose)
         && abs(stay.frame.minX - origin - 110) < 0.01
     }
     check(
@@ -213,11 +268,27 @@ extension ExactMacAppDelegate {
     // Once no frame is due, the app moves it from there to the place that it gives.
     RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     check(host.performAccessiblePress(find("home")!), "no home button")
-    until("the card at its authored place") { abs(stay.frame.minX - origin - 30) < 0.01 }
-    // As on the other hosts, a swipe counts from the place without the translation.
+    until("the new target") { timing().tx == 30 }
+    // The worker can publish the target before the run loop returns. Measure a quarter
+    // of the curve from the current sample, wherever the first frame fell.
+    let now = CACurrentMediaTime()
+    _ = exact_gesture_sample_transform(host.pointerInput.raw, UInt64(stayID), now, &pose)
+    let first = pose[0]
+    _ = exact_gesture_sample_transform(host.pointerInput.raw, UInt64(stayID), now + 0.15, &pose)
+    check(abs(first - pose[0] - 20) < 0.01, "150 ms of the edit moved from \(first) to \(pose[0])")
+    check(host.performAccessiblePress(find("freeze")!), "no freeze button")
+    let deadline = Date().addingTimeInterval(15)
+    while timing().translate_timing.curve != .max && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    check(timing().translate_timing.curve == .max, "transition still enabled")
+    check(
+      abs(stay.frame.minX - origin - 30) < 0.01, "none left the card at \(stay.frame.minX - origin)"
+    )
+    let authored = stay.frame.minX
     swipe("stay", -120, at: 150)
     logs("L")
-    until("the card to its other side") { abs(stay.frame.minX - origin + 110) < 0.01 }
+    until("the card to its other side") { abs(stay.frame.minX - authored + 110) < 0.01 }
 
     // A knee in percent follows the width that the card has when a drag starts.
     let share = view("share")

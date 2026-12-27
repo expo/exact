@@ -174,6 +174,11 @@ pub struct HostTemplate {
     pub system_bars: bool,
     #[serde(default)]
     pub clipboard_writer: bool,
+    /// Both the template and its module SDK can capture a mounted element.
+    #[serde(default)]
+    pub clipboard_pictures: bool,
+    #[serde(default)]
+    pub show_picker: bool,
     #[serde(default)]
     pub gesture_bridge: bool,
     #[serde(default)]
@@ -495,7 +500,7 @@ impl HostPackManifest {
                 id: id.into(),
                 flavor: "development".into(),
                 engine: engine.into(),
-                style_column: "web".into(),
+                style_column: "ios".into(),
                 bundle_dir: format!("apple/{id}/Hello.app"),
                 executable_name: "Hello".into(),
                 executable_sha256: "0".repeat(64),
@@ -505,7 +510,9 @@ impl HostPackManifest {
                 scroll_policy: true,
                 view_margins: true,
                 system_bars: true,
-                clipboard_writer: false,
+                clipboard_writer: true,
+                clipboard_pictures: true,
+                show_picker: true,
                 gesture_bridge: true,
                 svg_vectors: true,
                 images: true,

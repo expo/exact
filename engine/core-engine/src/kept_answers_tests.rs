@@ -132,6 +132,23 @@ fn core_kept_first_frame_round_trip_and_invariants_1240_002() {
         "unrelated state turn must encode 0 kept bytes"
     );
 
+    // A new version can mark a previously kept resource transient.
+    let transient = contract::compile(&KEPT_NOTES.replace(" keep\n", " transient\n")).unwrap();
+    let mut live = CoreEngine::new(&transient, 4, test_host(vp)).unwrap();
+    live.open_kept("/item/42", &image).unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    let (texts, _) = apply_and_texts(&mut live, &mut scene);
+    assert!(texts.iter().any(|t| t == "loading"), "{texts:?}");
+    let work = live.take_work();
+    assert_eq!(work.len(), 1);
+    assert_eq!(
+        live.deliver(&work[0].capability, response(r#"{"title":"Live"}"#)),
+        Verdict::Accepted
+    );
+    let (texts, _) = apply_and_texts(&mut live, &mut scene);
+    assert!(texts.iter().any(|t| t == "Live"), "{texts:?}");
+    assert_eq!(live.take_kept(), None);
+
     // Session B: boots offline with Session A's image at commit 0!
     let mut b = CoreEngine::new(&plan, 3, test_host(vp)).unwrap();
     let mut scene_b = exact_scene::Snapshot::default();
@@ -690,6 +707,7 @@ component App:
         let (mut session, mut shown) = opened(&[]);
         deliver(&mut session, &ready);
         session.take_kept().unwrap();
+        assert_eq!(session.kept.as_ref().unwrap().sizes.len(), 2);
         let (_, buttons) = apply_and_texts(&mut session, &mut shown);
         session.post(Event::Press { node: buttons[0] });
         assert_eq!(session.run(), Verdict::Accepted);
@@ -699,6 +717,7 @@ component App:
             shows(&texts, &["login", "none", "stale"]);
             let image = engine.take_kept().expect("the kept answers are gone");
             assert!(image.is_empty());
+            assert!(engine.kept.as_ref().unwrap().sizes.is_empty());
             // Asking again brings back nothing while the answer is on its way.
             engine.post(Event::Press { node: buttons[0] });
             assert_eq!(engine.run(), Verdict::Accepted);
@@ -829,6 +848,8 @@ fn a_reset_ends_every_kept_answer() {
         window.answer(FIRST);
         let (image, names) = window.kept(&plan).unwrap();
         assert_eq!(names, ["orders", "session"], "{case}");
+        let sizes = |window: &SignOut| window.engine.kept.as_ref().unwrap().sizes.len();
+        assert_ne!(sizes(&window), 0, "{case}");
         match case {
             // The guard of a tab that is not open refuses, and the engine resets the router.
             "a guard" => {
@@ -845,6 +866,7 @@ fn a_reset_ends_every_kept_answer() {
             _ => window.press(OUT),
         }
         assert_eq!(window.engine.url(), "/login", "{case}");
+        assert_eq!(sizes(&window), 0, "{case}");
         let (image, names) = window.kept(&plan).expect("a changed image");
         assert!(names.is_empty(), "{case}: {names:?}");
 

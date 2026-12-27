@@ -2457,6 +2457,15 @@ component A
     iframe "https://example.com" id="page" partition="work"
     button "back" press=back
 ---
+== lower-frame-command
+# LLP 1020.002 D7: a picture is of an iframe or a canvas.
+component A
+  action snap
+    captureScreenshot("ink", "app:/tmp/ink.png")
+  view
+    column id="ink"
+      button "snap" press=snap
+---
 == lower-frame-capture-path
 # LLP 1020.002 D7: a capture writes under the app's own roots.
 component A
@@ -5163,3 +5172,63 @@ component App:
         saved = none
   view:
     button "Insert" press=insert
+---
+== type-geometry-argument
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", 0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== type-geometry-threshold
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=50) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words") as shape Seen
+  view:
+    column id="words":
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Box = { available: bool }
+component App:
+  resource box = exactGeometry("words", threshold=0.5) as shape Box
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Edges = { top: number }
+type Port = { visibleKeys: string[], adjustedContentInset: Edges? }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words") as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word

@@ -19,8 +19,14 @@ pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
 pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
+pub use exact_js_ibex::LocalRequest;
 pub use fetch::checks_requests;
 use fetch::take_requests;
+
+/// Answers the package calls from app.ts for a verifier. Arguments and replies use plan values.
+/// The request names the package as the plan links it: `local/@exact/…` for an Exact package.
+pub type NativeAnswers =
+    Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, exact_engine_api::CallFailure> + Send>;
 
 mod calls;
 pub(crate) mod clock;
@@ -309,12 +315,17 @@ pub fn check_calls(
         }
         if named_call(step).is_some() {
             let plan = plan()?;
-            if let Some((span, json)) = activities_answer(step) {
-                if (plan.resources.iter()).any(|row| plan.str(row.source) == ACTIVITIES) {
-                    if exact_core_plan::host_facts::admits_activities(plan, json) {
+            if let Some((span, source, json)) = host_answer(step) {
+                if (plan.resources.iter()).any(|row| plan.str(row.source) == source) {
+                    if exact_core_plan::host_facts::admits_answer(plan, source, json) {
                         continue;
                     }
-                    return Err(format!("{span}: answer source {ACTIVITIES:?} needs every field that the app declares except `linked`, with its type"));
+                    let but = if source == ACTIVITIES {
+                        " except `linked`"
+                    } else {
+                        ""
+                    };
+                    return Err(format!("{span}: answer source {source:?} needs every field that the app declares{but}, with its type"));
                 }
             }
             let modules = crate::test_faults::module_calls(plan);
@@ -328,10 +339,15 @@ pub fn check_calls(
 
 const ACTIVITIES: &str = "exactActivities";
 
-/// The JSON of a step that gives what the host knows of the app's Live Activities.
-pub(crate) fn activities_answer(step: &Step) -> Option<(Span, &str)> {
+/// The source and the JSON of a step that gives what the host knows of the app's Live Activities
+/// or placed widgets.
+pub(crate) fn host_answer(step: &Step) -> Option<(Span, &str, &str)> {
     match step {
-        Step::AnswerCall { source, body, span } if source == ACTIVITIES => Some((*span, body)),
+        Step::AnswerCall { source, body, span }
+            if [ACTIVITIES, exact_plan::PLACED_WIDGETS].contains(&source.as_str()) =>
+        {
+            Some((*span, source, body))
+        }
         _ => None,
     }
 }
@@ -577,7 +593,8 @@ fn run_case<T>(
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
-        let ended = crate::close(dir.path()).map_err(|refusal| refusal.message)?;
+        let ended =
+            crate::close_client(&Client::local(&handle)).map_err(|refusal| refusal.message)?;
         handle.join();
         warnings.extend(crate::after_close(Ok(()), Ok(ended))?.1);
         Ok(())
@@ -597,16 +614,9 @@ fn run_case<T>(
         let Started::New(session) = started else {
             return Err("a session already answered at a fresh test directory".into());
         };
-        match Client::connect(dir.path()) {
-            Ok(client) => {
-                handle = Some(session);
-                Ok(client)
-            }
-            Err(error) => {
-                close(session)?;
-                Err(error.to_string())
-            }
-        }
+        let client = Client::local(&session);
+        handle = Some(session);
+        Ok(client)
     };
     let mut client = launch(initial, 0.)?;
     let mut result = TestResult::default();
@@ -626,7 +636,10 @@ fn run_case<T>(
             );
             result.unknown = Some((table.active_step, reason));
         } else {
-            result.failures = table.unmet();
+            // A rule can be unused only because the test stopped before the step that uses it.
+            if result.unknown.is_none() {
+                result.failures = table.unmet();
+            }
             if let Err(why) = steps {
                 table.error(why);
             }
@@ -643,7 +656,7 @@ fn run_case<T>(
     Ok((value, warnings))
 }
 
-fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
+pub(crate) fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
     let Ok(sources) = crate::authored::Sources::read(app, platform) else {
         return Vec::new();
     };
@@ -662,7 +675,7 @@ fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
 }
 
 /// Why a node was not found: a source names it but it is not mounted, or it is misspelt.
-fn missing_hint(target: &str, known: &[String]) -> String {
+pub(crate) fn missing_hint(target: &str, known: &[String]) -> String {
     if known.iter().any(|id| id == target) {
         return " (the source has it; it is not on screen at this step)".into();
     }
@@ -858,10 +871,7 @@ fn run_lines(
                 target, present, ..
             } => {
                 let node = find(client, target)?;
-                if *present != node.is_some() {
-                    let verb = if *present { "have" } else { "omit" };
-                    fail(format!("expected tree to {verb} {target:?}"));
-                }
+                (expect::tree(target, *present, node.is_some()).into_iter()).for_each(fail);
             }
             Step::ExpectName { target, .. } => {
                 let Answer::TestName(name) = call(client, Op::TestName(target.clone()))? else {
@@ -890,9 +900,19 @@ fn run_lines(
                 }
                 let op = match step {
                     Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
-                    _ => Op::TestPointerMount(node),
+                    Step::Drag { dx, dy, .. } => Op::TestPointerMount {
+                        node,
+                        by: [*dx, *dy],
+                    },
+                    _ => unreachable!("matched above"),
                 };
-                let refusal = match call(client, op)? {
+                let answer = match call(client, op)? {
+                    Answer::TestScrollPort { horizontal, by } => {
+                        drag::scroll(client, step, node, horizontal, by)?
+                    }
+                    answer => answer,
+                };
+                let refusal = match answer {
                     Answer::Verdict(Verdict::Accepted) => {
                         settle(client)?;
                         continue;
@@ -908,10 +928,19 @@ fn run_lines(
                             None => None,
                         }
                     }
-                    Answer::TestPointerMount(None) => {
+                    answer
+                    @ (Answer::TestPointerMount(None) | Answer::TestScrollBlocked { .. }) => {
+                        let why = match (answer, step) {
+                            // The blocking node was found at the center, where only a drag without `from` starts.
+                            (
+                                Answer::TestScrollBlocked { node, role },
+                                Step::Drag { from: None, .. },
+                            ) => format!(" because {role} node {node} receives the touch at the center of the scroll box"),
+                            _ => ", explicit pointer handlers or a local view drag in views.test.json".into(),
+                        };
                         let reason =
-                            format!("drag on {target:?} needs a host, explicit pointer handlers or a local view drag in views.test.json");
-                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+                            format!("line {}: drag on {target:?} needs a host{why}", span.line);
+                        result.unknown = Some((*span, reason));
                         break;
                     }
                     Answer::Verdict(Verdict::Dropped) => {
@@ -1029,19 +1058,12 @@ fn run_lines(
                 }
             }
             Step::ExpectText { target, value, .. } => {
-                let Some(node) = find(client, target)? else {
-                    let hint = missing_hint(target, &known_ids);
-                    fail(format!(
-                        "expected text {target:?} to be {value:?}, but no node has testId {target:?}{hint}"
-                    ));
-                    continue;
+                let actual = match find(client, target)? {
+                    Some(node) => Some(read_text(client, node, target)?),
+                    None => None,
                 };
-                let actual = read_text(client, node, target)?;
-                if actual != *value {
-                    fail(format!(
-                        "expected text {target:?} to be {value:?}, got Some({actual:?})"
-                    ));
-                }
+                let hint = || missing_hint(target, &known_ids);
+                (expect::text(target, value, actual.as_deref(), hint).into_iter()).for_each(fail);
             }
             Step::ExpectWakelock { held, .. } => {
                 // The session's committed wake result, the one a UIKit host applies

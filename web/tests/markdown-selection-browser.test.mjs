@@ -693,11 +693,12 @@ component App:
     // Swapping the heading and paragraph needs one more newline.
     expect(await page.getByRole('menuitem',{name:'Move block down'}).isDisabled()).toBe(true);
     await page.keyboard.press('Escape');
-    // Nothing outside a modal dialog can have the focus, and the handle is outside.
     await page.getByRole('button',{name:'Box'}).click();
     await page.getByLabel('Boxed').click();
-    await page.keyboard.press('Tab');
-    expect(await focused()).toBe('Title');
+    for(const name of ['Move block','Title']){
+      await page.keyboard.press('Tab');
+      expect(await focused()).toBe(name);
+    }
     await page.getByRole('button',{name:'Close'}).click();
     await page.setViewportSize({width:540,height:640});
     expect(await limited.evaluate(n=>getComputedStyle(n).paddingLeft)).toBe('42px');
@@ -853,9 +854,9 @@ test.each(engines)('%s: changing Markdown and its field keep the lists, quotes a
       const s=getComputedStyle(n);
       return [s.backgroundImage.match(/-?\d+deg/)?.[0],s.backgroundPositionX.split(',')[0]];
     }));
-    expect(await bars()).toEqual([['90deg','0px'],['90deg','0px']]);
+    expect(await bars()).toEqual(Array(3).fill(['90deg','0px']));
     await field.evaluate(n=>n.dir='rtl');
-    expect(await bars()).toEqual([['-90deg','100%'],['-90deg','100%']]);
+    expect(await bars()).toEqual(Array(3).fill(['-90deg','100%']));
     await field.evaluate(n=>n.removeAttribute('dir'));
     const cases=[
       ['a\n\nb',3,3,['ArrowUp'],['a\n\nb',2,2]],

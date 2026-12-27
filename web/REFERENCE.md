@@ -178,6 +178,20 @@ To check, run `curl -sI -H 'Accept-Encoding: br, gzip' https://example.com/`
 and look for `content-encoding`. A page answers no input until its script has
 arrived, so on a slow connection the difference can be ten seconds.
 
+If the site has an `audio` or `video`, its server has to answer byte ranges
+([RFC 9110, section 14](https://www.rfc-editor.org/rfc/rfc9110#section-14)).
+Some static hosts ignore the `Range` header, and so does
+`python3 -m http.server`. Chrome then cannot jump in the file and plays from
+0:00, and Firefox jumps only within the part it has loaded. To check, run this
+with the address of the file. It prints 206 if the server answers ranges, and
+200 if it sends the whole file:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Range: bytes=0-0' https://example.com/assets/talk.m4a
+```
+
+`exact dev web` and `web/serve/serve.mjs` answer them.
+
 A web build prints its largest HTML file:
 
 ```
@@ -196,7 +210,7 @@ Set `host.web.offline` in `app.json` for an app that people open where there is 
 {"app": {"id": "com.example.field", "name": "Field"}, "host": {"web": {"offline": true}}}
 ```
 
-The build then writes a [service worker](https://www.w3.org/TR/service-workers/), `exact-offline.js`, with a list of every file it published. On the first visit, once the page has loaded, the browser stores all of them. After that every route opens and reloads without a connection, and a view from `modules/web` works on its first use.
+The build then writes a [service worker](https://www.w3.org/TR/service-workers/), `exact-offline.js`, with a list of every file it published. On the first visit, once the page has loaded, the browser stores all of them. After that every route opens and reloads without a connection, a view from `modules/web` works on its first use, and an `audio` or `video` file of the site plays and seeks.
 
 - **What it needs.** Serve the site over HTTPS from the root of its origin. `http://localhost` works for a trial. The host must send each file as the build wrote it: if it adds to the HTML, that version is not stored. The first visit downloads the whole site.
 - **Large files.** Leave out what a person may never need, such as a model or a dictionary. Name files and folders under `modules/web` or `assets`:
@@ -205,12 +219,14 @@ The build then writes a [service worker](https://www.w3.org/TR/service-workers/)
   {"host": {"web": {"offline": {"except": ["modules/web/handwriting", "assets/words.bin"]}}}}
   ```
 
-  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is never kept. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` with the scripts that it imports with `import … from`.
+  For a file that a standard package loads on demand, name the package as in `packages`, or the package and the file, as for the [barcode scanner](../modules/PACKAGES.md#exactbarcode-scanner).
+
+  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is kept once all of its parts have come, such as after it has played from start to end. It is not kept if its server sends `Cache-Control: no-store`. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` or the entry of a package with the scripts that it imports with `import … from`.
 - **A new version.** The next visit fetches only the files that changed. The new version is used once every tab and window of the site has been closed. Until then all of them stay on the version they opened with, also after a reload.
 - **A failed download.** It is tried four times. Then the console says that this version is not stored and names the file, and the next visit fetches what is missing. The site itself works as before.
 - **Turning it off.** Remove the setting and publish, so that `/exact-offline.js` answers 404. The next visit still opens the stored site and finds that out. The page load after it comes from the server, and the browser drops the worker and its files.
 - **Design warnings.** Any `host.web` setting tells Exact that the app ships on the web. If nothing else did, a warning such as `forma-unreachable` now also names the controls where the web does not use a colour that your design sets. If you had accepted that warning, accept its new text.
-- **What it does not do.** Requests to your API go to the network as before, so [keep the app's own data](DATA.md#offline-data-on-the-web) yourself. A declared `redirect` and an address that no route matches need a connection. So can an `audio` or `video` file, because some browsers play one only from a server that sends it in parts. It sends no push messages and shows no install prompt. `exact dev web` ignores the setting.
+- **What it does not do.** Requests to your API go to the network as before, so [keep the app's own data](DATA.md#offline-data-on-the-web) yourself. A declared `redirect` and an address that no route matches need a connection. Firefox may not store the site when the first page that it opens has an `audio` or a `video` whose file the server sends in parts. It sends no push messages and shows no install prompt. `exact dev web` ignores the setting.
 
 ### Results and provenance
 
@@ -383,10 +399,9 @@ The feed uses unseeded list resources with an empty placeholder, scalar
 record fields and constant string arguments. A press can pass scalar arguments
 to an action that assigns a value or refreshes a resource. You can match
 `failure(feed)` inside a keyed loop or put the loop inside a match arm.
-Show the failure's `code` and the list's `length`. The feed has no mutation,
-`pages` or event stream, so the build refuses the failure's `message`. See
-[when a page can show the message](../docs/site/pages/contract.md#limit-how-long-a-request-may-take).
-The build also refuses a whole list interpolated as text.
+Show the failure's `code` or `message` and the list's `length`. A page that
+shows a `message` takes the larger transactional runtime. The build refuses a
+whole list interpolated as text.
 The build omits unused state, actions and sources.
 
 The page keeps at most the last 64 entries of each diagnostic list.
@@ -619,6 +634,14 @@ A browser reload opens the current URL in a fresh app session because the new
 document initializes transient app state and starts its resource requests.
 Compatible visit history comes from the browser's entries, including visit
 slots on scalar routes.
+
+`push(nav, path(...), result=action)` keeps its receiver in the document's
+memory, under the ids of the picker's visit and the visit below it. The history
+entry holds the ids and no action. A back with a `result` runs the receiver in
+its own turn, after the guards admit the move. The turn is refused if the page
+that acts is not the visit on top. Any other way out of the picker, and a guard
+that shows another page instead, drops the receiver. A reload, a second tab and an entry reached with Forward
+have none, and there `back` only goes back.
 
 ### Slide between pages in one document
 
@@ -1170,8 +1193,11 @@ page with a single palette. An authored subtree scheme takes precedence.
 Fixed and empty shadows leave the page's scheme alone. A color with a side for
 each scheme does the same as a paired shadow: `light-dark()`, an Exact color
 role such as `-exact-background`, or an `-exact-platform-color()` with a paired
-fallback. The accent, a link's color and CSS system colors such as `Canvas`
-follow the page's scheme but do not enable it.
+fallback. CSS system colors such as `Canvas`, `-exact-link`, `-exact-symbol` and
+a `backgroundMaterial` such as `glass` enable it on a page of its own that has
+no fixed color. The color of a link that sets none does not enable it.
+A `--fragment` build with a fixed `userInterfaceStyle` also sets its default
+text color, which could otherwise come from a page of the other scheme.
 An `--embed` build with a fixed `userInterfaceStyle` keeps that scheme and its
 text color inside any page. Give its root a background. Without the setting, it
 takes the scheme of the page around it.
@@ -1188,5 +1214,6 @@ a style table.
 | --- | --- |
 | Adjacent images and outer SVGs in a plain block | Inline baseline alignment leaves the text descent below them. |
 | A link with an href in a plain block | The browser supplies inline flow and an underline. |
+| A link that is a row of a grouped list | No underline: a chevron marks it, as in native lists. The focus ring stands inside the row. Write `text-decoration-line="underline"` for an underline. |
 | A horizontal rule | The browser supplies its margins and inset border. |
 | A padded search field with an explicit width | Native search input keeps border-box sizing. |

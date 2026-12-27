@@ -72,7 +72,7 @@
     field.isEnabled = enabled
     if !enabled { field.retireFocus() }
   }
-  if field.isEditable != editable { field.isEditable = editable }
+  field.changeEditable(editable)
   field.changeOnly = policy && flags & SceneFlag.fieldInput == 0
   if macFieldHasValue(flags), macFieldSettled(host, node) {
     field.applyControlledValue(scene.text(spec.nodeId))
@@ -120,6 +120,9 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
     willSet { if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() } }
   }
 
+  // Disabling the search revokes input. Detaching it also revokes the end of a composition.
+  var compositionOwner: SessionView? { owner }
+
   var host: SessionView? {
     guard let owner, appSearchField(owner, nodeId) === self else { return nil }
     // A preceding blur may replace this field before the new input is sent.
@@ -144,6 +147,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   // Revoking a target also revokes its focus visit. A late delegate call from a detached
   // field must never end the replacement editor's visit.
   func retireFocus(detaching: Bool = false) {
+    stopChoices()
     composition.stop()
     clearVisit()
     // Revise ownership before aborting. AppKit can synchronously call the delegate
@@ -178,6 +182,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   func controlTextDidChange(_ obj: Notification) { lineChanged() }
   func controlTextDidEndEditing(_ obj: Notification) {
     if host == nil {
+      stopChoices()
       if (window?.toolbar?.items.last as? NSSearchToolbarItem)?.searchField === self {
         clearVisit()
       }

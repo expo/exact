@@ -144,6 +144,7 @@ final class SessionView: UIView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     placements[id].map { (self, $0) }
   }
+  func isStructure(_ id: UInt32) -> Bool { false }
   func observeStatusProjection(_ observation: String) {}
   func observeStatusArgument(
     _ observation: String?, _ text: String, _ attributes: [NSAttributedString.Key: Any]
@@ -643,6 +644,17 @@ struct AccessObsMain {
     s.authoredRows[1]?.state = SceneState.hidden
     applyToken("Invisible", generation: 7)
     check(host.postedStatuses.last == "Load failed", "hidden alert interrupted")
+
+    s.roles[2] = .status
+    s.roles[4] = .status
+    s.all = [6, 1, 4, 2, 5]
+    host.postedStatuses = []
+    announceBanner(host, 1)
+    check(host.postedStatuses.isEmpty, "a hidden banner spoke")
+    s.authoredRows[1]?.state = 0
+    s.roles[1] = SceneRole.none
+    announceBanner(host, 1)
+    check(host.postedStatuses == ["Retry", "Load failed"], "banner announcements out of order")
 
     print("OBSERVATION_AND_LIVE_REGION_PASSED")
     exit(0)

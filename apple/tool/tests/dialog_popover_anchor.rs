@@ -90,24 +90,19 @@ fn create_ephemeral_simulator(
         };
         ver(b).cmp(&ver(a))
     });
-    let Some(runtime) = avail.first().copied() else {
+    if avail.is_empty() {
         return Ok(None);
-    };
-    let runtime_id = runtime["identifier"].as_str().ok_or("missing runtime id")?;
-    let device_type = runtime["supportedDeviceTypes"]
-        .as_array()
-        .and_then(|arr| {
-            arr.iter()
-                .find(|d| {
-                    d["identifier"].as_str().is_some_and(|id| {
-                        if pad {
-                            id.contains("iPad-Pro-11")
-                        } else {
-                            id.contains("iPhone")
-                        }
-                    })
-                })
-                .and_then(|d| d["identifier"].as_str())
+    }
+    let model = if pad { "iPad-Pro-11" } else { "iPhone" };
+    let (runtime_id, device_type) = avail
+        .into_iter()
+        .find_map(|runtime| {
+            let device = runtime["supportedDeviceTypes"]
+                .as_array()?
+                .iter()
+                .filter_map(|d| d["identifier"].as_str())
+                .find(|id| id.contains(model))?;
+            Some((runtime["identifier"].as_str()?, device))
         })
         .ok_or("no matching device type for runtime")?;
     eprintln!("{device_type} on {runtime_id}");
@@ -183,6 +178,7 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
     for file in [
         "swift/FieldCommands.swift",
         "swift/ShareRequest.swift",
+        "clipboard/MountedPicture.swift",
         "swift/Share.swift",
         "excerpt/Excerpt.swift",
         "excerpt/Sheet.swift",
@@ -429,6 +425,8 @@ struct DialogPopoverAnchorMain {
       hero.isHidden = false
       host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
       check(child.shares.count == 2, "no partial request or stale delivery")
+      checkClipboardPicture(in: host, chart: hero, parent: child.view)
+      check(child.shares.count == 2, "copy without presenting a share sheet")
       checkExcerpt(in: host)
       host.views[77] = nil
       host.views[78] = nil
@@ -852,7 +850,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
 }
 
 const ALERT_POPOVER_LIFECYCLE_HARNESS: &str = r##"
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "medium large" }
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "auto" }
 
 final class Snapshot {
   let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
@@ -866,6 +864,7 @@ final class Snapshot {
   ]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [2: (260, 140)]
+  func parent(_: UInt32) -> Int64 { -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (260, 140)

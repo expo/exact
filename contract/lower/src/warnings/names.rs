@@ -17,6 +17,7 @@
 //! unexpanded slot. A call left unexpanded gives what its component does with the blank
 //! texts and the children of that call. A drawn shape takes its activation from a named control around it.
 
+use super::calls::Calls;
 use super::described::{Body, Described, Finding, Place};
 use super::BOXES;
 use crate::LowerError;
@@ -243,8 +244,7 @@ fn hidden(attrs: &[Attr]) -> bool {
 }
 
 pub(super) struct Names<'a> {
-    expanded: &'a Expanded,
-    components: BTreeMap<&'a str, &'a Component>,
+    calls: Calls<'a>,
     /// The components that draw their children.
     drawing: BTreeSet<&'a str>,
     /// What a call gives as content.
@@ -275,8 +275,7 @@ pub(crate) fn refusals(file: &File, expanded: &Expanded) -> (Vec<LowerError>, Ve
 impl<'a> Names<'a> {
     fn read(file: &'a File, expanded: &'a Expanded) -> Self {
         let mut names = Names {
-            expanded,
-            components: BTreeMap::new(),
+            calls: Calls::new(file, expanded),
             drawing: BTreeSet::new(),
             contents: BTreeMap::new(),
             fills: BTreeMap::new(),
@@ -290,9 +289,6 @@ impl<'a> Names<'a> {
         };
         if !expanded.unexpanded.is_empty() {
             names.drawing = file.child_renderers();
-            // The first component of a name is the one that a call means.
-            let components = file.components.iter().rev();
-            names.components = components.map(|c| (c.name.as_str(), c)).collect();
         }
         names.walk(&expanded.root.view, &Call::default(), &(0, None));
         names
@@ -312,6 +308,10 @@ impl<'a> Names<'a> {
             {
                 if place.1.is_none() {
                     inside.0 = *instance;
+                }
+                // Nothing in a `datalist` shows by itself, and an `option` there can be only a value.
+                if tag == "datalist" {
+                    continue;
                 }
                 self.described.element((tag, attrs, *span), at, &inside);
                 let refused = match classify(tag, attrs) {
@@ -372,25 +372,10 @@ impl<'a> Names<'a> {
         node: &'a Node,
         at: &Call<'a>,
     ) -> Option<(&'a Component, Call<'a>, &'a [Node])> {
-        let Node::Use {
-            name,
-            args,
-            children,
-            ..
-        } = node
-        else {
+        let Node::Use { args, .. } = node else {
             return None;
         };
-        let c = *self.components.get(name.as_str())?;
-        // The children of one call can end in a copy of the body.
-        let fill = match children.split_last() {
-            Some((Node::Element { instance, .. }, fill))
-                if self.expanded.bodies.contains(instance) =>
-            {
-                fill
-            }
-            _ => children,
-        };
+        let (c, fill) = self.calls.read(node)?;
         let blank = args.iter().filter(|a| at.blank(&a.value));
         let mut call = Call {
             blank: blank.map(|a| a.name.as_str()).collect(),

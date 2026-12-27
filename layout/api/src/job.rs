@@ -368,8 +368,11 @@ pub(crate) struct Work {
     pub(crate) root: Option<FragmentId>,
     pub(crate) preserve_layout_root: bool,
     pub(crate) record_observations: bool,
-    /// Nodes whose cold-inline path declined dynamically during this layout run.
+    /// Nodes whose cold-inline path declined dynamically during this layout run, where they are
+    /// laid out, or where they are measured while it `measures`. The other marks are in `declined`.
     pub(crate) cold_declined: NodeMarks,
+    declined: NodeMarks,
+    measures: bool,
     pub(crate) intrinsic_memos: widths::WidthMemos,
     /// The turn and the environment `intrinsic_memos` were read in.
     pub(crate) memos_of: (Epoch, EnvRevision),
@@ -426,6 +429,16 @@ impl Work {
             self.intrinsic_memos.forget(arena);
         }
         self.memos_of = of;
+    }
+
+    /// Takes the marks of the boxes declined where they are measured, or those of the boxes
+    /// laid out: one that is not measured here may still be laid out. Returns what it was.
+    #[inline]
+    pub(crate) fn set_measures(&mut self, measures: bool) -> bool {
+        if self.measures != measures {
+            core::mem::swap(&mut self.cold_declined, &mut self.declined);
+        }
+        core::mem::replace(&mut self.measures, measures)
     }
 
     #[inline]
@@ -562,7 +575,7 @@ pub(crate) struct JobState {
     pub(crate) last_root_run_serial: u64,
     pub(crate) current: Option<Box<Work>>,
     pub(crate) spare_work: Option<Box<Work>>,
-    pub(crate) cold_dispatch: [Option<Rc<dyn SolverFrame>>; 3],
+    pub(crate) cold_dispatch: [Option<Rc<Box<dyn SolverFrame>>>; 3],
     pub(crate) builtin_solvers: [u8; 3],
     pub(crate) retired: RetiredWork,
     pub(crate) reclaim_next: bool,
@@ -1083,6 +1096,7 @@ impl JobState {
             }
         }
         work.cold_declined.reclaim(&self.arena);
+        work.declined.reclaim(&self.arena);
         work.cold_obs.recycle();
         work.next_run = 0;
         work.requested = 0;

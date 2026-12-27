@@ -203,7 +203,7 @@ pub(super) fn outlet_geometry<const DATA: bool, const SELECT: u32>(
                     outlet_x = x;
                     outlet_w = w;
                 }
-                rtl = layout.direction == exact_core::style_ir::Direction::Rtl;
+                rtl = layout.direction() == exact_core::style_ir::Direction::Rtl;
                 found_outlet = true;
             }
         }
@@ -1198,6 +1198,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let store = self.kept.get_or_insert_with(Default::default);
             store.dirty = true;
             store.image.entries.clear();
+            store.sizes.clear();
         }
     }
 }

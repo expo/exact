@@ -5,6 +5,7 @@
 //! turn renders a part of a row.
 use super::*;
 use exact_core::keyed::tree::{reconcile_siblings, Siblings, Subscriptions};
+use exact_core::SmallSort;
 use exact_plan::RegionKind;
 
 /// How many rows a list has at least when a render keeps it. The work of a turn over the
@@ -36,6 +37,7 @@ struct Change {
     live: Option<Instances<Value>>,
     bytes: usize,
     split: BTreeSet<u32>,
+    refreshed: Refreshes,
     #[cfg(test)]
     rendered: usize,
 }
@@ -100,11 +102,12 @@ pub(crate) const FNS: Fns = Fns {
             let mut stands = stands.into_iter();
             root.lists.retain(|_| stands.next() == Some(true));
             root.lists.extend(lists);
-            root.lists.sort_unstable_by_key(|list| list.at.rows.region);
+            root.lists.small_sort_by_key(|list| list.at.rows.region);
         }
         if let Some(now) = change.live {
             *live = now;
         }
+        live.install_refreshed(change.refreshed);
         root.bytes = change.bytes;
         root.split = change.split;
     },
@@ -221,6 +224,7 @@ impl Root {
             live: None,
             bytes: self.bytes,
             split: BTreeSet::new(),
+            refreshed: Default::default(),
             #[cfg(test)]
             rendered: 0,
         };
@@ -231,6 +235,7 @@ impl Root {
                 Ok(rendered) => content = Some((rendered, core::mem::take(sites(scope)?.1))),
                 // A list that stands before the refused site could be refused first.
                 Err(_) if apart => return Ok(None),
+                Err(_) if restarts(scope) => return Ok(None),
                 Err(trap) => return Err(trap.into()),
             }
         }
@@ -321,6 +326,7 @@ impl Root {
                 rows.before += parts.standing_before(&list.at.node, &rows.path) as u32;
                 list.at.place(turn, parent);
             }
+            change.refreshed = refreshes(turn, Some(parts));
             let parts = Box::new(core::mem::take(parts));
             change.around = Some((Subscriptions::new(reads, Some(parts)), lists));
             change.live = Some(live);

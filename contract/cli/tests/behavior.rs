@@ -197,6 +197,12 @@ fn notification_targets_admit_only_bound_operations() {
     scheduleLocal(id="note", title="Review note", body="Chapter 3", requestPermission=true)"#,
         ),
         (
+            "NotificationSettings, notificationSettings",
+            "  mutation settings as shape NotificationSettings
+  action notify:
+    send settings = notificationSettings()",
+        ),
+        (
             "PushSubscription, subscribePush",
             "  mutation registered as shape PushSubscription
   action notify:
@@ -225,13 +231,20 @@ component App:
                     let error = &errors[0];
                     assert_eq!(error.id, "contract-module-target-unsupported");
                     assert!(error.message.contains(target), "{error}");
-                    if target == "linux" {
-                        assert!(
-                            error
-                                .message
-                                .contains("Linux supports scheduleLocal and cancelLocal"),
-                            "{error}"
-                        );
+                    let call = imports.rsplit(", ").next().unwrap();
+                    let names = error
+                        .message
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .collect::<Vec<_>>();
+                    for operation in [
+                        "scheduleLocal",
+                        "cancelLocal",
+                        "setAppBadge",
+                        "subscribePush",
+                        "unsubscribePush",
+                        "notificationSettings",
+                    ] {
+                        assert_eq!(names.contains(&operation), call == operation, "{error}");
                     }
                 }
             }
@@ -244,6 +257,7 @@ component App:
             ("macos", "scheduleLocal"),
             ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
+            ("macos", "NotificationSettings, notificationSettings"),
             ("web", "PushSubscription, subscribePush"),
             ("android", "PushSubscription, subscribePush"),
             ("web", "unsubscribePush"),
@@ -267,12 +281,11 @@ component App:
       button "Clear" press=clear
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["ios", "macos", "web"] {
+    for host in ["ios", "macos", "web", "linux"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
     for (host, why) in [
-        ("android", "a launcher counts the notifications"),
-        ("linux", "setAppBadge() and clearAppBadge()"),
+        ("android", "launcher counts the notifications"),
         ("windows", "windows"),
     ] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
@@ -300,17 +313,17 @@ component App:
     button "Remind" press=remind("/notes/1")
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["android", "linux"] {
+    for host in ["ios", "android", "linux"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    for host in ["ios", "macos", "web"] {
+    for host in ["macos", "web"] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
     }
 }
 
 #[test]
-fn reminders_at_a_set_time_need_an_apple_host() {
+fn reminders_at_a_set_time_need_a_host_that_keeps_them() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     for (option, value) in [("at", "due"), ("daily", "time")] {
         let source = format!(
@@ -325,10 +338,10 @@ component App:
 "#
         );
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for host in ["ios", "macos"] {
+        for host in ["ios", "macos", "android"] {
             contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
         }
-        for host in ["android", "linux", "web"] {
+        for host in ["linux", "web"] {
             let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
             let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
             assert!(errors[0].message.starts_with(&expected), "{errors:?}");
@@ -498,14 +511,21 @@ component App:
     for &host in contract::MODULE_TARGETS {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if host == "web" {
+        if matches!(host, "web" | "ios" | "macos" | "android" | "linux") {
             built.unwrap();
             checked.unwrap();
             continue;
         }
         let errors = built.unwrap_err();
         assert_eq!(errors[0].span.line, 3, "{host}: {errors:?}");
-        assert!(errors[0].message.contains("::backdrop"), "{errors:?}");
+        let message = &errors[0].message;
+        assert!(message.contains(&format!(
+            "`{host}` cannot paint a dialog's `::backdrop` yet"
+        )));
+        assert!(
+            message.contains("target web, iOS, macOS, Android or Linux"),
+            "{message}"
+        );
         let checked = checked
             .err()
             .expect("native check must refuse the same declaration");
@@ -530,6 +550,110 @@ component App:
     let error = contract::compile(&slider.replace("#00000066", "light-dark(#00000066, #00000099)"))
         .unwrap_err();
     assert_eq!(error.span.line, 5, "{error}");
+}
+
+#[test]
+fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
+    let path = std::path::Path::new("app.contract");
+    let refused = |color: &str, host: &str| {
+        let source = format!("theme:\n  veil=\"light-dark(#00000066, #00000099)\"\n  vivid=\"oklch(0.7 0.2 30)\"\ncomponent App:\n  view:\n    dialog aria-label=\"Editor\":\n      ::backdrop:\n        background-color=\"{color}\"\n      text \"Draft\"\n");
+        let (mut plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        // Forma reserves CSS names. A loaded plan can still give a token one.
+        if color == "vivid" {
+            let name = plan.strings.iter().position(|s| s == "vivid").unwrap();
+            plan.strings.set(name, "red");
+            assert_eq!(
+                exact_core_plan::backdrops::backdrop_color(&plan, "red"),
+                None
+            );
+            plan.strings.set(name, "vivid");
+        }
+        contract::check_plan_target(&plan, host, Some(&map), path).err()
+    };
+    for host in ["ios", "macos", "android", "linux"] {
+        for color in ["veil", "#0006", "rgb(0 0 0 / 40%)", "light-dark(red, blue)"] {
+            assert_eq!(refused(color, host), None, "{host} {color}");
+        }
+        for color in ["vivid", "oklch(0.7 0.2 30)", "Canvas"] {
+            let errors = refused(color, host).expect(color);
+            assert_eq!(errors[0].span.line, 8, "{errors:?}");
+            let named = format!("`{host}` cannot read `{color}`");
+            assert!(errors[0].message.contains(&named), "{errors:?}");
+        }
+    }
+}
+
+#[test]
+fn ios_notes_system_dimming_only_for_unpainted_backgrounds() {
+    for (background, sheet) in [
+        (r#""surface""#, false),
+        (r##""light-dark(#0000, #111)""##, false),
+        (r##"(dark ? "#111" : "#fff")"##, false),
+        (r#""clear""#, true),
+        (r##"(dark ? "#0000" : "clear")"##, true),
+        (r##""light-dark(transparent, #0000)""##, true),
+    ] {
+        let source = format!(
+            r##"theme:
+  surface="light-dark(#fff, #111)"
+  clear="transparent"
+component App:
+  state dark = false
+  view:
+    dialog aria-label="Editor" background-color={background}:
+      ::backdrop:
+        background-color="#0006"
+      text "Draft"
+"##
+        );
+        let (_, map) =
+            contract::compile_path_source_mapped("app.contract".as_ref(), &source).unwrap();
+        assert_eq!(
+            map.backdrop_notes("ios").len(),
+            usize::from(sheet),
+            "{background}"
+        );
+    }
+}
+
+#[test]
+fn each_backdrop_block_has_at_most_one_note() {
+    let path = std::path::Path::new("app.contract");
+    let notes = |attrs: &str, rows: &str, host: &str| {
+        let source = format!("component App:\n  view:\n    dialog {attrs} aria-label=\"Editor\":\n      ::backdrop:\n{rows}      text \"Draft\"\n");
+        let (_, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let notes = map.backdrop_notes(host).into_iter();
+        notes.map(|(at, text)| (at.line, text)).collect::<Vec<_>>()
+    };
+    let color = "        background-color=\"#0006\"\n";
+    let both = &format!("{color}        backdrop-filter=\"blur(8px)\"\n");
+    for (attrs, rows, host, line, word) in [
+        ("", both.as_str(), "linux", 6, "does not blur"),
+        ("background-color=\"#0000\"", both, "ios", 5, "page sheet"),
+        (
+            "background-color=\"white\" navigationDetent=\"medium\"",
+            both,
+            "ios",
+            5,
+            "page sheet",
+        ),
+        ("", both, "ios", 5, "page sheet"),
+        ("", both, "macos", 5, "sheets"),
+        ("popover=\"auto\"", both, "macos", 5, "popover"),
+        ("role=\"alertdialog\"", both, "ios", 5, "alert"),
+        ("popover=\"auto\"", both, "ios", 5, "popover"),
+        ("role=\"alertdialog\"", both, "android", 5, "own dimming"),
+        ("popover=\"auto\"", both, "android", 5, "popover"),
+        ("popover=\"auto\"", both, "linux", 5, "does not blur"),
+    ] {
+        let found = notes(attrs, rows, host);
+        assert_eq!(found.len(), 1, "{host} {attrs}: {found:?}");
+        assert!(found[0].0 == line && found[0].1.contains(word), "{found:?}");
+    }
+    assert_eq!(notes("background-color=\"white\"", both, "ios"), []);
+    for (rows, host) in [(color, "linux"), (both, "android"), (both, "web")] {
+        assert_eq!(notes("", rows, host), [], "{host}");
+    }
 }
 
 #[test]
@@ -567,9 +691,9 @@ component Panel(shown: bool)
     );
     session.set_contract_overlay(path, dialog);
     let errors = session
-        .check_target(path, Some("ios"), &mut Default::default())
+        .check_target(path, Some("windows"), &mut Default::default())
         .err()
-        .expect("UIKit cannot paint a dialog backdrop");
+        .expect("Windows cannot paint a dialog backdrop");
     assert_eq!(errors[0].span.line, 10);
     assert!(errors[0].message.contains("::backdrop"));
 }
@@ -620,25 +744,36 @@ fn labelled_controls_follow_their_row_titles() {
 }
 
 #[test]
-fn textarea_keyboard_dismissal_requires_ios() {
+fn textarea_keyboard_dismissal_is_for_ios_and_ignored_on_the_web() {
     let path = std::path::Path::new("app.contract");
     let source = r#"component App:
   state definition = "Acorn"
   view:
-    textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition"
+    scroll height=300 keyboardDismissMode="on-drag":
+      input bind=definition aria-label="Word"
+      textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition"
 "#;
+    let compile = |source: &str| contract::compile_path_source_mapped(path, source).unwrap();
+    let (plan, map) = compile(source);
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
+    // The drag of a scroller around a field needs no text view.
+    let (scroller, _) = compile(&source.replace("keyboardDismissMode=\"interactive\" ", ""));
     for &host in contract::MODULE_TARGETS {
-        let result = session.check_target(path, Some(host), &mut Default::default());
-        if host == "ios" {
-            result.unwrap();
-        } else {
-            let errors = result.err().expect(host);
-            let error = &errors[0];
-            assert_eq!(error.span.line, 4);
+        contract::check_plan_target(&scroller, host, None, path).unwrap();
+        let checked = session.check_target(path, Some(host), &mut Default::default());
+        let built = contract::check_plan_target(&plan, host, Some(&map), path);
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        for (result, line) in [(checked.map(drop), 6), (built, 6), (saved, 0)] {
+            if matches!(host, "ios" | "web") {
+                result.unwrap();
+                continue;
+            }
+            let errors = result.unwrap_err();
+            assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+            assert_eq!(errors[0].span.line, line, "{host}");
             for word in [host, "textarea", "keyboardDismissMode", "Omit", "blur()"] {
-                assert!(error.message.contains(word), "{error}");
+                assert!(errors[0].message.contains(word), "{}", errors[0]);
             }
         }
     }

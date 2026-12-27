@@ -85,6 +85,44 @@ fn frame_health_selects_a_standalone_link_only_for_core() {
 }
 
 #[test]
+fn a_strict_standalone_build_refuses_its_options_before_the_warnings_of_the_app() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    frame_health_app(dir, "core");
+    let image = "image \"https://example.com/harbour.png\" width=48 height=48";
+    fs::write(
+        dir.join("app.contract"),
+        format!("component App:\n  view:\n    {image}\n"),
+    )
+    .unwrap();
+    for (option, said) in [
+        ("--dmg", "app.json identity"),
+        ("--version 2", "app.json identity"),
+        ("--sdk watch", "watch"),
+        ("", "[lower-image-unnamed]"),
+    ] {
+        let sdk = if option.contains("sdk") {
+            ""
+        } else {
+            "--sdk simulator"
+        };
+        let build = mobile(
+            dir,
+            &format!("build ios --plan --strict {sdk} {option}"),
+            false,
+        );
+        assert_eq!(build["exit_code"], 1, "{option}: {build}");
+        let [refused] = &build["findings"].as_array().unwrap()[..] else {
+            panic!("{option}: {build}");
+        };
+        assert!(
+            refused["message"].as_str().unwrap().contains(said),
+            "{build}"
+        );
+    }
+}
+
+#[test]
 fn an_account_collection_needs_a_standalone_ios_link() {
     let app = TempDir::new().unwrap();
     let dir = app.path();
@@ -140,6 +178,69 @@ fn an_account_collection_needs_a_standalone_ios_link() {
     assert_eq!(refused["exit_code"], 1, "{refused}");
     let message = refused["findings"][0]["message"].as_str().unwrap();
     assert!(message.contains("account"), "{message}");
+}
+
+#[test]
+fn a_websocket_source_needs_its_grant_and_a_filled_header() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    let check = |url: &str, header: &str, grant: &str| {
+        let source = format!(
+            r#"source updates() -> string:
+  url "{url}/updates"
+{header}component App:
+  resource value = updates() as shape string else empty()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    text `${{count}} ${{value}}`
+"#
+        );
+        fs::write(dir.join("app.contract"), source).unwrap();
+        let manifest = serde_json::json!({
+            "app": {"id": "dev.exact.live", "name": "Live"},
+            "grants": [grant],
+            "event_streams": {"value": {"on_event": "record"}}
+        });
+        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        ["check ios", "check macos"].map(|command| mobile(dir, command, false))
+    };
+    let (feed, grant) = ("wss://feed.example", "net.websocket wss://feed.example");
+    let token = "  header \"Authorization\" \"Bearer key\"\n";
+    // `exact check` admits what a development build opens.
+    let (local, local_grant) = ("ws://127.0.0.1", "net.websocket ws://127.0.0.1");
+    for (url, grant) in [(feed, grant), (local, local_grant)] {
+        for run in check(url, token, grant) {
+            assert_eq!(run["exit_code"], 0, "{run}");
+        }
+    }
+    let secret = "  header \"Authorization\" \"Bearer {secret:feed.key}\"\n";
+    for (url, header, grant, why) in [
+        (
+            feed,
+            "",
+            "net.fetch https://feed.example",
+            "Add `net.websocket wss://feed.example`",
+        ),
+        (
+            "ws://feed.example",
+            "",
+            "net.websocket ws://feed.example",
+            "needs wss://",
+        ),
+        (
+            feed,
+            secret,
+            grant,
+            "cannot fill the kept secret `feed.key`",
+        ),
+    ] {
+        for run in check(url, header, grant) {
+            assert_eq!(run["exit_code"], 1, "{run}");
+            assert!(run["findings"].to_string().contains(why), "{run}");
+        }
+    }
 }
 
 #[test]
@@ -235,6 +336,35 @@ fn a_module_that_runs_at_launch_needs_a_standalone_ios_link() {
 }
 
 #[test]
+fn sleep_probe_confirms_a_silent_access_request() {
+    let probe =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures/sleep-probe");
+    let run = exact_cli::run(&["test", "--target", "ios"].map(String::from), &probe);
+    assert_eq!(run.exit_code, 0, "{:?}", run.findings);
+    assert_eq!(run.result["tests"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn an_app_with_its_own_widget_bundle_needs_a_standalone_ios_link() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures");
+    let shelf = fixtures.join("widget-bundle");
+    for sdk in ["simulator", "device --unsigned"] {
+        let build = mobile(&shelf, &format!("build ios --plan --sdk {sdk}"), false);
+        assert_eq!(build["result"]["state"], "prepared", "{build}");
+    }
+    let pack = TempDir::new().unwrap();
+    make_host_pack(pack.path(), SdkTarget::Simulator);
+    let args = format!(
+        "build ios --host-pack {} --sdk simulator",
+        pack.path().display()
+    );
+    let packed = mobile(&shelf, &args, false);
+    let message = packed["findings"][0]["message"].as_str().unwrap();
+    let expected = "host.ios.widgetBundle needs a standalone iOS";
+    assert!(message.contains(expected), "{message}");
+}
+
+#[test]
 fn a_text_share_needs_a_standalone_ios_link_and_a_readable_parameter() {
     let app = TempDir::new().unwrap();
     let dir = app.path();
@@ -301,6 +431,30 @@ component App:
             .to_string()
             .contains("share_target")
     );
+    let mut claimed = manifest.clone();
+    claimed["share_target"]["claim"] = "acknowledged".into();
+    fs::write(dir.join("app.json"), claimed.to_string()).unwrap();
+    for host in ["android", "macos", "windows", "linux", "web"] {
+        refuses(&format!("check {host}"), "share_target.claim");
+    }
+    for command in ["check", "check ios", cmd] {
+        refuses(command, "shareId");
+    }
+    fs::write(
+        &source,
+        format!("{original}      text searchParam(top(nav), \"shareId\")\n"),
+    )
+    .unwrap();
+    refuses("check ios", "Swift");
+    claimed["share_target"]["params"]["text"] = "shareId".into();
+    fs::write(dir.join("app.json"), claimed.to_string()).unwrap();
+    refuses("check ios", "reserved");
+    claimed["share_target"]["params"]["text"] = "score".into();
+    claimed["share_target"]["handle"] = "submitShared".into();
+    fs::write(dir.join("app.json"), claimed.to_string()).unwrap();
+    refuses(cmd, "share_target.handle");
+    fs::write(&source, original).unwrap();
+
     let mut handled = manifest.clone();
     handled["share_target"]["handle"] = "submitShared".into();
     fs::write(dir.join("app.json"), handled.to_string()).unwrap();
@@ -347,4 +501,302 @@ component App:
         serde_json::json!({"action": "/box/missing", "params": {"text": "score"}});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
+}
+
+#[test]
+fn a_macos_app_that_keeps_secrets_needs_an_identity() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n",
+    )
+    .unwrap();
+    let module = r#"import { read } from "exact:secrets"
+export const grants = "secret.keep totp.entries"
+export async function load(): Promise<string> { return (await read("totp.entries")) ?? "" }
+"#;
+    fs::write(dir.join("app.ts"), module).unwrap();
+    // macOS makes up an identifier from the folder name, which another app can share.
+    for command in ["check macos", "build macos --plan"] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("because macOS keeps each secret"),
+            "{command}: {message}"
+        );
+    }
+    let manifest = r#"{"app": {"id": "org.example.vault", "name": "Vault"}}"#;
+    fs::write(dir.join("app.json"), manifest).unwrap();
+    // The check goes on to compile `app.ts`, which this test gives no tools for.
+    let checked = mobile(dir, "check macos", false);
+    let findings = checked["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .all(|f| !f["message"].as_str().unwrap().contains("app identity")),
+        "{checked}"
+    );
+}
+
+#[test]
+fn an_app_that_keeps_secrets_needs_a_standalone_ios_link() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n",
+    )
+    .unwrap();
+    let module = |import: &str| {
+        let text =
+            format!("{import}\nexport async function load(): Promise<string> {{ return \"\" }}\n");
+        fs::write(dir.join("app.ts"), text).unwrap();
+    };
+    let keep = r#"import { read } from "exact:secrets"
+export const grants = "secret.keep totp.entries"
+void read"#;
+    make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
+    module(keep);
+    // Two apps without an identity would share one Keychain service.
+    for command in [
+        "check ios",
+        "build ios --sdk simulator --plan",
+        "build ios --sdk simulator",
+        "build ios --release --unsigned --plan",
+    ] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        let line = r#"`{ "app": { "id": "com.example.app""#;
+        assert!(message.contains(line), "{command}: {message}");
+    }
+    let manifest = r#"{"app": {"id": "org.example.vault", "name": "Vault"}}"#;
+    fs::write(dir.join("app.json"), manifest).unwrap();
+    for sdk in ["simulator", "device --unsigned"] {
+        let checked = mobile(dir, &format!("check ios --sdk {sdk}"), false);
+        assert_eq!(checked["exit_code"], 0, "{checked}");
+        let build = mobile(dir, &format!("build ios --plan --sdk {sdk}"), false);
+        assert_eq!(build["exit_code"], 0, "{build}");
+        assert_eq!(build["result"]["build_mode"], "local-xcode");
+    }
+    let expected = "exact:secrets needs a standalone iOS";
+    for command in [
+        "check ios --host-pack pack --sdk simulator",
+        "check ios --profile app-drop",
+        "check ios --profile app-store",
+        "build ios --host-pack pack --sdk simulator",
+        "build ios --host-pack pack --sdk simulator --plan",
+        "build ios --allow-unpinned-host-pack --sdk simulator",
+        "build ios --profile app-drop --sdk device --unsigned",
+        #[cfg(not(windows))]
+        "build ios --sdk device --sign-identity test --provisioning-profile test.mobileprovision",
+    ] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains(expected), "{command}: {message}");
+    }
+    let installed = Command::new(exact_bin())
+        .current_dir(dir)
+        .env("EXACT_TOOLCHAIN_ROOT", dir)
+        .args(["check", "ios", "--json"])
+        .output()
+        .unwrap();
+    let refused: serde_json::Value = serde_json::from_slice(&installed.stdout).unwrap();
+    let message = refused["findings"][0]["message"].as_str().unwrap();
+    assert!(message.contains(expected), "{refused}");
+    // A device build has to say who signs it, and the check says so too.
+    for verb in ["check", "build"] {
+        let refused = mobile(dir, &format!("{verb} ios --sdk device"), false);
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("--unsigned"), "{verb}: {refused}");
+    }
+    let group = |release: &serde_json::Value| {
+        let signed = release["result"]["entitlements"].as_str().unwrap();
+        signed.contains("<key>keychain-access-groups</key>")
+            && signed.contains("$(AppIdentifierPrefix)org.example.vault")
+    };
+    let plan = "build ios --release --unsigned --plan";
+    let release = mobile(dir, plan, false);
+    assert!(group(&release), "{release}");
+    module("");
+    let release = mobile(dir, plan, false);
+    let signed = release["result"]["entitlements"].as_str().unwrap();
+    assert!(!signed.contains("keychain-access-groups"), "{release}");
+}
+
+#[test]
+fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.vault", "name": "Vault"},
+        "auth": {
+            "kind": "oauth2-pkce", "issuer": "https://id.example.test",
+            "authorizationEndpoint": "https://id.example.test/authorize",
+            "tokenEndpoint": "https://id.example.test/token", "clientId": "vault",
+            "scopes": ["openid"], "callback": "org.example.vault:/oauth", "secret": "auth.session"
+        }
+    });
+    let source = "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n";
+    fs::write(dir.join("app.contract"), source).unwrap();
+    let commands = [
+        "check ios",
+        "build ios --sdk simulator --plan",
+        "build ios --release --unsigned --plan",
+    ];
+    for (grant, reason) in [
+        ("secret.keep totp.entries", None),
+        (
+            "secret.keep auth.session",
+            Some("reserved by app.json auth.secret"),
+        ),
+        (
+            "secret.keep totp.entries user-presence",
+            Some("`user-presence` policy of `totp.entries`"),
+        ),
+        ("secret.hold totp.entries", Some("held for one launch")),
+    ] {
+        let mut app = manifest.clone();
+        if !grant.ends_with("auth.session") {
+            app.as_object_mut().unwrap().remove("auth");
+        }
+        fs::write(dir.join("app.json"), app.to_string()).unwrap();
+        let code = "export function load() { return ''; }";
+        let module = exact_js_ibex_compile::compile_module("app.bundle.mjs", code).unwrap();
+        let bytes = module.with_secret_grants(&[grant.to_owned()]).bytes;
+        fs::write(dir.join("app.ibc"), bytes).unwrap();
+        for command in commands {
+            let out = mobile(dir, command, false);
+            let message = out["findings"][0]["message"].as_str().unwrap_or_default();
+            match reason {
+                None => assert_eq!(out["exit_code"], 0, "{command}: {out}"),
+                Some(reason) => assert!(
+                    out["exit_code"] == 1 && message.contains(reason),
+                    "{command}, {grant}: {out}"
+                ),
+            }
+        }
+    }
+}
+
+/// Without Xcode the link itself stops, so the test compiles nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_build_from_a_checkout_links_an_app_that_no_prebuilt_host_holds() {
+    let app = TempDir::new().unwrap();
+    make_app(app.path());
+    fs::create_dir_all(app.path().join("assets")).unwrap();
+    fs::write(app.path().join("assets/a.m4a"), "sound").unwrap();
+    let source = "component App:\n  view:\n    audio \"assets/a.m4a\" paused=true\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for (args, stamps) in [
+        (&["--sdk", "simulator"][..], false),
+        (&["--sdk", "device", "--unsigned"], false),
+        (&["--profile", "app-drop", "--unsigned"], true),
+        (&["--sdk", "simulator", "--host-pack", "missing"], true),
+    ] {
+        let output = Command::new(exact_bin())
+            .current_dir(app.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .env("DEVELOPER_DIR", app.path())
+            .args(["build", "ios", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let id = envelope["findings"][0]["id"].as_str().unwrap();
+        assert_eq!(id == "build.stamp-refused", stamps, "{args:?}: {envelope}");
+    }
+}
+
+#[test]
+fn a_host_pack_that_cannot_hold_an_app_names_the_whole_build() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    make_app(dir);
+    make_host_pack(&dir.join("pack"), SdkTarget::Device);
+    make_host_pack(&dir.join("sim"), SdkTarget::Simulator);
+    let held = mobile(dir, "check ios --host-pack pack", false);
+    assert_eq!(held["findings"], serde_json::json!([]), "{held}");
+
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/a.m4a"), "sound").unwrap();
+    let source = "component App:\n  view:\n    column:\n      text \"Tape\"\n      audio \"assets/a.m4a\" paused=true\n";
+    fs::write(dir.join("app.contract"), source).unwrap();
+    // An app that uses no host pack is not told of one.
+    let alone = mobile(dir, "check ios", false);
+    assert_eq!(alone["findings"], serde_json::json!([]), "{alone}");
+    let missing = mobile(dir, "check ios --host-pack missing", false);
+    assert_eq!(missing["findings"][0]["id"], "check.finding", "{missing}");
+    let device = ["python3", "-B", "toolchain/mobile_worker.py", "ios-payload"];
+    let simulator = ["cargo", "run", "--locked", "-p"];
+    for (command, whole) in [
+        ("check ios --host-pack pack", device),
+        ("check ios --host-pack sim --sdk simulator", simulator),
+        #[cfg(not(windows))]
+        (
+            "build ios --profile app-drop --unsigned --host-pack pack",
+            device,
+        ),
+    ] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let finding = &refused["findings"][0];
+        let message = finding["message"].as_str().unwrap();
+        assert!(message.contains("audio"), "{command}: {message}");
+        let argv = finding["fixes"][0]["action"]["argv"].as_array().unwrap();
+        assert_eq!(argv[..4], whole, "{command}");
+    }
+}
+
+#[test]
+fn a_swift_provider_beside_a_rust_drawing_needs_a_standalone_link() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
+    fs::create_dir_all(dir.join("modules/ping/ios")).unwrap();
+    fs::write(dir.join("modules/ping/ios/Ping.swift"), "").unwrap();
+    fs::write(
+        dir.join("modules/ping/module.contract"),
+        "module:\n  read ping() -> string\n",
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.meter", "name": "Meter"},
+        "packages": ["local/ping"],
+        "surfaces": {"meter": "meter_view::Meter"}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"use ping from "local/ping"
+component App:
+  resource answer = ping() as shape string
+  view:
+    column:
+      canvas surface=meter() width=40 height=32
+      text answer
+"#,
+    )
+    .unwrap();
+    for command in [
+        "build ios --plan --sdk simulator --host-pack pack",
+        "check ios --sdk simulator --host-pack pack",
+        "build ios --sdk simulator --host-pack pack",
+        "build ios --sdk device --sign-identity me --provisioning-profile phone",
+    ] {
+        let plan = mobile(dir, command, false);
+        assert_eq!(plan["exit_code"], 1, "{plan}");
+        let why = plan["findings"][0]["message"].as_str().unwrap();
+        assert!(
+            why.contains("standalone iOS")
+                && why.contains("Swift")
+                && why.contains("surfaces")
+                && why.contains("--sdk device --unsigned"),
+            "{why}"
+        );
+    }
 }

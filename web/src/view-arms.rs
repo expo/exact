@@ -243,14 +243,55 @@ pub(super) fn emit(
                 format!("'r{id}:'+key")
             };
             let arm = arm.as_deref().unwrap_or("[]");
-            let row = census.view_functions.declare(
-                &format!("{pattern},key,[parentKey{layout}]"),
-                &format!("const k={instance};{frames}return {arm}"),
-            );
+            let mut row_function = |value: &str| {
+                census.view_functions.declare(
+                    &format!("{pattern},key,[parentKey{layout}]"),
+                    &format!("const k={instance};{frames}return {value}"),
+                )
+            };
+            let row = row_function(arm);
             if let Some(window) = lazy {
                 census.list_windows.include_lazy(window);
+                // A row out of view keeps its height without a new drawing while these stay the same.
+                let inputs = if window.row_content() {
+                    let (_, row_scope) = &arms[0];
+                    let deps = plan
+                        .facts
+                        .binding_graph
+                        .get()
+                        .then(|| {
+                            crate::bindings::row_plan(
+                                plan,
+                                window.row_root,
+                                row_scope,
+                                census.development,
+                            )
+                        })
+                        .transpose()?;
+                    match deps {
+                        Some(row) => {
+                            let values = crate::shapes::inputs(plan, row_scope, row.deps);
+                            let name = row_function(&values);
+                            format!(",{name}")
+                        }
+                        None => ",null".into(),
+                    }
+                } else {
+                    String::new()
+                };
+                let footed = match window.section_gap {
+                    Some(gap) => {
+                        let shown = gap.footed(plan, &item_scope)?;
+                        let name = census.view_functions.declare(
+                            &format!("{pattern},[k{layout}]"),
+                            &format!("{frames}return {shown}"),
+                        );
+                        format!(",{name}")
+                    }
+                    None => String::new(),
+                };
                 return Ok(format!(
-                    "windowEach({subject},{key},{row},[k{parent}],'n{}',{id},{})",
+                    "windowEach({subject},{key},{row},[k{parent}],'n{}',{id},{}{inputs}{footed})",
                     window.row_root,
                     usize::from(window.item_only_key)
                 ));

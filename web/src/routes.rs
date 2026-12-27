@@ -631,6 +631,7 @@ pub(crate) fn session_state(plan: &Plan) -> bool {
         || crate::drawing::Drawings::any_surface(plan)
         || crate::window_mode::repaints(plan)
         || crate::app_data::esm::enabled(plan)
+        || enabled(plan) && sources::failures(plan).message
         || plan.router.is_some() && moving_stack(plan)
         || enabled(plan) && reached(plan).stack && reached(plan).depth
         || (plan.router.is_some()
@@ -1008,6 +1009,13 @@ fn record_key(plan: &Plan) -> serde_json::Value {
 
 pub(crate) use kept::scope_key;
 
+/// Whether a visit that the history restores can show other pages than its document, or give one
+/// of them other state: the view draws the visits below the top one, or a page keeps its state.
+pub(crate) fn reopens(plan: &Plan) -> Result<bool, String> {
+    let several = crate::regions::draws_stack(plan) || crate::regions::every_tab(plan);
+    Ok(several || scope_key(plan)?.1)
+}
+
 pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
     plan.router.is_some()
         && (development || enabled(plan) || moving_stack(plan))
@@ -1123,7 +1131,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
     let source = source.replace("/*own-hash*/", pick(embed, &own));
     let source = select_template(&source, "embed", embed);
-    let waits = options.data_module && (redirects || guarded);
+    let waits = options.data_module && crate::regions::holds_waits(plan, redirects);
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
     // A guard or an action can answer a link with another page than its address names.
@@ -1134,7 +1142,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let after_history = defers_until_stamp(plan, options.data_module);
     let timed = after_history && !plan.timers.is_empty();
     let source = select_template(&source, "timed-commit", timed);
-    let native = ops.shorten || plan.facts.development;
+    // `navigate(url)` of an embedded app can return to a page below without any action.
+    let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
     let source = select_template(&source, "field-blur", !blur.is_empty());
@@ -1153,7 +1162,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "platform-gates", sources::platforms(plan));
     let source = select_template(&source, "page-gates", !plan.resource_pages.is_empty());
     let source = select_template(&source, "input-gates", sources::tracks_inputs(plan));
-    let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
+    let source = select_template(&source, "world-gates", plan.facts.worlds.reads_records());
     let source = select_template(&source, "route-gates", !plan.resources.is_empty());
     let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
     let source = select_template(&source, "route-delivery", !options.deferred_local && !bare);
@@ -1169,6 +1178,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
     let source = select_template(&source, "answers", sources::drops_answers(plan));
+    let source = select_template(&source, "guard-reset", refusable_tabs(plan));
     let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
     // A guard drops the refused visit before it opens the page that it names.

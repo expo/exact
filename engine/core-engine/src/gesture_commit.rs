@@ -23,9 +23,8 @@ pub(super) fn height_release_allowed<const DATA: bool, const SELECT: u32>(
     }
 }
 
-/// Whether a condition has the layout pan of this element off (LLP 1215.003 D1). `exact check`
-/// refuses the condition on every native host, so a product does not link this.
-#[cfg(all(exact_native, not(exact_core_product)))]
+/// Whether a condition has the layout pan of this element off (LLP 1215.003 D1).
+#[cfg(all(exact_native, exact_layout_pan))]
 pub(crate) fn pan_off(properties: &exact_core::scene_delta::Properties) -> bool {
     properties.carried().is_some_and(|set| {
         crate::carried::column_text(set.as_ref(), PropId::Dataset)
@@ -48,7 +47,8 @@ fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
     (out.len() == expected).then_some(out)
 }
 
-pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
+/// The record of a press, its flags and its place in the padding box, if the sample has one.
+pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<(Value, u8, Option<[f64; 2]>)> {
     // Four-field samples carry only the window point, modifiers and count.
     let count = if value.matches(',').count() == 3 {
         4
@@ -60,26 +60,22 @@ pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
         return None;
     };
     let offset = match nums[4..] {
-        [u, v] => [u - edge[0], v - edge[1]],
-        _ => [0.; 2],
+        [u, v] => Some([u - edge[0], v - edge[1]]),
+        _ => None,
     };
-    if ![x, y, offset[0], offset[1]]
-        .iter()
-        .all(|&n| (n as f32).is_finite())
-        || !(0.0..=15.0).contains(&flags)
+    let [u, v] = offset.unwrap_or_default();
+    if ![x, y, u, v].iter().all(|&n| (n as f32).is_finite())
+        || !(0.0..=255.0).contains(&flags)
         || flags.fract() != 0.0
+        || flags as u8 >> 4 & 3 > 2
         || detail < 1.0
         || detail != detail as u32 as f64
     {
         return None;
     }
-    Some(exact_core_plan::mouse_record(
-        flags as u8,
-        x,
-        y,
-        detail,
-        offset,
-    ))
+    let flags = flags as u8;
+    let record = exact_core_plan::mouse_record(flags, x, y, detail, [u, v]);
+    Some((record, flags, offset))
 }
 
 /// Whether the pointer is over an element, and the `HoverEvent`: the box under the pointer, or
@@ -110,12 +106,15 @@ pub(super) fn parse_core_gesture_commit(
         {
             Vec::new()
         }
-        #[cfg(any(exact_host_appkit, exact_context_events))]
-        PointerDown | PointerMove | PointerUp | Contextmenu => {
+        #[cfg(any(exact_host_appkit, exact_context_events, exact_pointer_events))]
+        PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu => {
             // A host that measures text ends the value with the character's offsets, or -1 twice.
             // The development host always does, also for a plan whose record has no such field.
-            let (nums, character) = match parse_n(value, 7) {
-                Some(nums) => (nums, None),
+            let contact = cfg!(exact_pointer_events)
+                && kind != Contextmenu
+                && value.matches(',').count() == 7;
+            let (nums, character) = match parse_n(value, if contact { 8 } else { 7 }) {
+                Some(nums) => (nums, (contact && names_character).then_some(Value::NONE)),
                 None if !cfg!(any(test, exact_mac_characters, exact_context_events)) => {
                     return None
                 }
@@ -131,6 +130,15 @@ pub(super) fn parse_core_gesture_commit(
                     (nums, names_character.then_some(character))
                 }
             };
+            let id = if contact {
+                let id = nums[7];
+                if !(1.0..=u32::MAX as f64).contains(&id) || id.fract() != 0. {
+                    return None;
+                }
+                id
+            } else {
+                1.
+            };
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
             };
@@ -141,28 +149,31 @@ pub(super) fn parse_core_gesture_commit(
             {
                 return None;
             }
-            // The modifiers take four bits, and the next two name a pointer without buttons.
+            // The modifiers take four bits, and the next two name a finger or a pen.
             let flags = flags as u8;
             let pointer = ["mouse", "touch", "pen"][usize::from(flags >> 4)];
             let button = match (kind, buttons) {
                 (Contextmenu, 0.0) if flags > 15 => -1.0,
-                _ if flags > 15 => return None,
-                (PointerDown | Contextmenu, 1.0) | (PointerUp, 0.0) => 0.0,
+                _ if flags > 15 && (kind == Contextmenu || !cfg!(exact_pointer_events)) => {
+                    return None
+                }
+                (PointerDown | Contextmenu, 1.0) | (PointerUp | PointerCancel, 0.0) => 0.0,
                 (PointerMove, 0.0 | 1.0) => -1.0,
                 (Contextmenu, 2.0) => 2.0,
                 _ => return None,
             };
             // As in a browser, only a pointer's own events have a primary pointer.
             let primary = names_primary.then_some(Value::Bool(kind != Contextmenu));
+            let optional = primary.into_iter().chain(character);
             vec![super::pointer_record(
-                pointer,
+                (pointer, id),
                 [x, y],
                 [client_x, client_y],
                 button,
                 buttons,
                 pressure,
                 flags,
-                [primary, character],
+                optional,
             )]
         }
         _ => {
@@ -249,6 +260,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Value::Bool(settling == 1.),
         ]);
         self.deliver_action(id, event, Some(release), writes)
+    }
+
+    /// Ends the press that this element's `pointerdown` began, even when the page has since covered
+    /// or disabled the element. Such a press ends as a cancelled one does: with `pointercancel`, or
+    /// with `pointerup` where nothing hears that.
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
+    pub(super) fn dispatch_press_end(
+        &mut self,
+        target: Target,
+        kind: NativeEvent,
+        value: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let Some(args) = parse_core_gesture_commit(kind, value, [0.; 2], self.pointer_names())
+        else {
+            return Verdict::AppRefused;
+        };
+        let Some(id) = self.navigable(target, kind) else {
+            return Verdict::Dropped;
+        };
+        let session = self.session.as_ref().expect("mounted target");
+        let hears = |event: &EventKind| session.handler(id, *event).is_some();
+        let cancelled =
+            kind == NativeEvent::PointerCancel || self.live_native_slot(target, true).is_none();
+        let ends = [EventKind::Pointercancel, EventKind::Pointerup];
+        let Some(event) = ends.into_iter().skip(usize::from(!cancelled)).find(hears) else {
+            return Verdict::Dropped;
+        };
+        self.deliver_action_args(id, event, &args, writes)
     }
 
     /// A scroller came to rest on other elements. `value` holds the node and the generation of the
@@ -346,7 +386,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Whether the plan's pointer events have `isPrimary` and `characterRange`.
     pub(super) fn pointer_names(&self) -> [bool; 2] {
-        let sends = cfg!(any(exact_host_appkit, exact_context_events)) && self.plan.names_primary();
+        let sends = cfg!(any(
+            exact_host_appkit,
+            exact_context_events,
+            exact_pointer_events
+        )) && self.plan.names_primary();
         let measures = cfg!(any(exact_mac_characters, exact_context_events));
         [sends, measures && self.plan.names_character()]
     }
@@ -385,13 +429,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             reader.extended(id).and_then(|ext| ext.interactive) != Some(false)
                 && self.navigable(target, kind) == Some(id)
         });
-        #[cfg(not(exact_core_product))]
+        #[cfg(exact_layout_pan)]
         let off = matches!(kind, NativeEvent::Pan | NativeEvent::PanRelease)
             && slot.is_some_and(|id| {
                 let reader = session.reader();
                 reader.get(id).is_some_and(|row| pan_off(&row.properties))
             });
-        #[cfg(exact_core_product)]
+        #[cfg(not(exact_layout_pan))]
         let off = false;
         if off && kind == NativeEvent::Pan {
             return Verdict::Dropped;

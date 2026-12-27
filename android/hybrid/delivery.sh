@@ -34,7 +34,7 @@ plan_answers() {
 delivery_assets() {
     [ "$has_delivery" = 1 ] || return 0
     {
-        printf 'cleartext=%s\nopen-url=%s\nworld=%s\n' "$allow_cleartext" "$has_open_url" "$world_game"
+        printf 'cleartext=%s\nopen-url=%s\ndrawn=%s\n' "$allow_cleartext" "$has_open_url" "$drawn"
         # The code has these two compiled in, so an update cannot turn them off either.
         [ "$back_to_first_tab" = 1 ] && choice=on || choice=off
         echo "back-to-first-tab=$choice"
@@ -53,6 +53,7 @@ delivery_assets() {
         done 3< "$stage/plan-queries"
         # The build can add these to what the plan asked for.
         printf 'fonts=%s\ntier2-text=%s\n' "$has_fonts" "$has_tier2"
+        [ -z "${EXACT_EVENT_STREAMS-}" ] || printf 'event-streams=%s\n' "$(printf '%s' "$EXACT_EVENT_STREAMS" | tr '\n' ';')"
         # The least API and the module count follow from the module sources. The general engine
         # encodes the outlines of all plans.
         grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' -e '^bound_outlines=' \

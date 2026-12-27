@@ -95,6 +95,8 @@ pub(crate) struct Sources {
     pub(crate) linked_locals: std::collections::BTreeSet<String>,
     /// The listed packages that only the files of other targets use.
     pub(crate) used_elsewhere: std::collections::BTreeSet<String>,
+    /// The target that a `use … by platform` line chose a file for.
+    pub(crate) platform: Option<String>,
     pub(crate) absent_package_designs: HashSet<PathBuf>,
     pub(crate) endorsed: HashMap<usize, Vec<crate::declaration::Endorsed>>,
     pub(crate) admission_importer: PathBuf,
@@ -392,7 +394,9 @@ impl Loader<'_, '_> {
                 file.package_designs = package_designs;
                 // A test without a target answers `exactPage().platform` as the web.
                 let tested = self.cx.authored_test.then_some("web");
-                let selected = self
+                let manifest = self.sources.manifest.as_ref();
+                let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
+                let mut selected = self
                     .cx
                     .page_target
                     .as_deref()
@@ -402,10 +406,19 @@ impl Loader<'_, '_> {
                             &file,
                             target,
                             &exact_plan::page::PLATFORMS,
+                            &started,
                         )
                     });
                 let dial_words = crate::dials::named(&self.sources.texts);
-                let manifest = self.sources.manifest.as_ref().map(|m| &m.json);
+                // The children of a map become lists, in which an arm can no longer be left out.
+                if let Some(map) = self.sources.map_view() {
+                    let lists = |file: &mut File| crate::package_views::map_children(map, file);
+                    lists(&mut file).map_err(|e| resolve(&self.sources, vec![e]))?;
+                    selected = selected.and_then(|mut file| lists(&mut file).ok().map(|()| file));
+                }
+                let manifest = manifest.map(|m| &m.json);
+                let target = self.cx.page_target.as_deref();
+                let provider = !self.cx.authored_test && target == Some("android");
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -415,16 +428,21 @@ impl Loader<'_, '_> {
                         }
                         crate::dials::expand(file, &scopes, dial_words)?;
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
-                        crate::modules::desugar(file, &scopes)?;
-                        crate::modules::service_types(file, manifest)
+                        crate::placed::name_kinds(file)?;
+                        crate::modules::desugar(file, &scopes, provider)?;
+                        crate::modules::service_types(file, manifest)?;
+                        crate::modules::programs(file, manifest, target)
                     };
                 let normalized = contract_syntax::normalize_merged(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
-                self.sources.selected = selected.and_then(|mut file| {
+                let selected = selected.and_then(|mut file| {
                     let normalized = contract_syntax::normalize_selected(&mut file);
                     finish(&mut file, normalized).ok()?;
                     Some(Box::new(file))
                 });
+                self.sources
+                    .select_map_layers(selected.as_deref().unwrap_or(&file));
+                self.sources.selected = selected;
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
             }
@@ -729,6 +747,9 @@ struct Loader<'a, 'b> {
     edge_errors: Vec<CompileError>,
     declaration_diagnostics: Vec<crate::PreflightDiagnostic>,
     declaration_files: crate::declaration::DeclarationFiles,
+    /// Whether another target can make other package calls: a condition on the platform left out
+    /// one of them, or a file is chosen for the platform.
+    leaves_out_calls: bool,
     package_metadata:
         std::collections::BTreeMap<usize, Option<crate::preflight::PackageRequirements>>,
     imports: Option<uses::ImportScopes>,
@@ -771,6 +792,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 package_admission: Vec::new(),
                 linked_locals: Default::default(),
                 used_elsewhere: Default::default(),
+                platform: None,
                 absent_package_designs: HashSet::new(),
                 endorsed: HashMap::new(),
                 admission_importer: PathBuf::new(),
@@ -802,6 +824,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             edge_errors: Vec::new(),
             declaration_diagnostics: Vec::new(),
             declaration_files: Default::default(),
+            leaves_out_calls: false,
             package_metadata: Default::default(),
             imports: None,
             package_paths: HashMap::new(),
@@ -1242,31 +1265,41 @@ impl Loader<'_, '_> {
             return Err(vec![name_error("contract-source-root", why, s.span)]);
         }
         let mut shared = HashSet::new();
+        // Leave records for optional map layers out of plans that never name them.
+        let map = self.sources.map_view();
+        let used = |child: &str, prop: &str, types: &[&str]| {
+            let uses_layer = |node: &contract_syntax::Node| {
+                matches!(node, contract_syntax::Node::Element { tag, attrs, .. } if tag == child
+                    || map.is_some_and(|m| m.tag == *tag) && attrs.iter().any(|a| a.name == prop))
+            };
+            (self.units.iter().zip(&self.sources.origins))
+                .zip(&self.sources.texts)
+                .filter(|((_, origin), _)| !matches!(origin, Origin::Pinned(_)))
+                .any(|((unit, _), text)| {
+                    let mut components = unit.file.components.iter();
+                    types.iter().any(|name| text.contains(name))
+                        || components.any(|c| contract_syntax::Node::walk(&c.view).any(uses_layer))
+                })
+        };
+        let imports_maps = self.sources.origins.iter().any(
+            |origin| matches!(origin, Origin::Pinned(id) if id == exact_module_schema::local::MAPS),
+        );
+        let points = imports_maps && used("map-points", "points", &["MapPoints", "MapFilter"]);
+        let user = imports_maps && used("map-user", "users", &["MapUser"]);
         for (unit, origin) in self.units.iter_mut().zip(&self.sources.origins) {
+            if matches!(origin, Origin::Pinned(id) if id == exact_module_schema::local::MAPS) {
+                unit.file.shapes.retain(|s| match s.name.as_str() {
+                    "MapPoints" | "MapFilter" => points,
+                    "MapUser" => user,
+                    _ => true,
+                });
+            }
             if matches!(origin, Origin::Pinned(id) if id.starts_with("local/")) {
                 unit.file.shapes.retain(|s| shared.insert(s.name.clone()));
             }
         }
         self.splice_members();
-        let mut file = self.merge();
-        if let Some(map) = self
-            .sources
-            .views
-            .values_mut()
-            .find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
-        {
-            if crate::package_views::map_layers(&file, &map.tag) {
-                use exact_module_schema::local::maps;
-                map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
-            }
-            let defaults = file.vnext().map(|v| v.field_defaults.clone());
-            let defaults = defaults.unwrap_or_default();
-            for component in &mut file.components {
-                crate::package_views::map_children(map, &defaults, &mut component.view)
-                    .map_err(|e| vec![e])?;
-            }
-        }
-        Ok((file, scopes))
+        Ok((self.merge(), scopes))
     }
 
     fn merge(&mut self) -> File {

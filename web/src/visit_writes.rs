@@ -256,6 +256,17 @@ impl Graph {
                 self.edge(value, self.derives + id);
             }
         }
+        for row in plan.route_results.iter().filter(|row| row.args.len > 0) {
+            let receivers = crate::route_results::receivers(plan, row.action);
+            let action = row.action.0 as usize;
+            for code in row.args.iter().map(|id| plan.arg(id).expr) {
+                let params = self.actions[action].params;
+                let value = self.code(plan, code, params, self.clean, Some(action))?;
+                for &receiver in &receivers {
+                    self.argument(plan, (receiver, 0), Site::Result(receiver.0), value);
+                }
+            }
+        }
         for (id, resource) in plan.resources.iter().enumerate() {
             self.resource_address(plan, id, resource)?;
         }

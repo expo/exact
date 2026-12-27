@@ -12,6 +12,9 @@ pub(crate) enum Mail {
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
+    /// What this connection of a declared stream reports.
+    #[cfg(feature = "event-streams")]
+    Streamed(u64, crate::event_streams::Heard),
     /// The stream that this call opened has values.
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
@@ -21,6 +24,10 @@ pub(crate) enum Mail {
 
 impl Mail {
     fn streamed(&self) -> bool {
+        #[cfg(feature = "event-streams")]
+        if let Self::Streamed(..) = self {
+            return true;
+        }
         #[cfg(any(test, feature = "services"))]
         if let Self::Sent(..) = self {
             return true;
@@ -159,6 +166,12 @@ impl Answer {
         }
     }
 
+    #[cfg(feature = "script-worker")]
+    pub(crate) fn issued_for(mut self, target: String, kind: exact_engine_api::Kind) -> Self {
+        self.target = Some((target, kind));
+        self
+    }
+
     /// The function's value, or why it has none.
     pub fn give(self, value: Result<Value, String>) {
         let encoded = value.map(|value| {
@@ -170,7 +183,12 @@ impl Answer {
     }
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
-        self.complete(value.map_err(|message| CallFailure::new(kind, message)));
+        self.complete(value.map_err(|message| {
+            // The word that the other hosts give for it (LLP 1172.008.003 D4).
+            let denied = message.starts_with("PermissionDenied: ");
+            let code = denied.then(|| "PermissionDenied".to_owned());
+            CallFailure::with_source_code(kind, message, code)
+        }));
     }
 
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {

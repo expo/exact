@@ -95,6 +95,32 @@ pub struct AtomPiece {
     pub aria_label: String,
 }
 
+/// How many runs at the start of `runs` are the label of one link, 0 where none starts. `links`
+/// are the document's ([`crate::Styled`]). They tell a formatted label from two neighbouring
+/// links with one target.
+pub fn link_runs(links: &[crate::LinkSyntax], runs: &[Piece]) -> usize {
+    let linked = |p: &Piece| p.role == Role::Link && !p.href.is_empty();
+    // Openers are sorted. The last link enclosing a run is its innermost label.
+    let label = |range: crate::Range| {
+        let opened = links.partition_point(|l| l.open.end <= range.start);
+        links[..opened]
+            .iter()
+            .rev()
+            .find(|l| range.end <= l.close.start)
+    };
+    let joined = |a: &Piece, b: &Piece| {
+        linked(b)
+            && a.href == b.href
+            && a.source.zip(b.source).is_some_and(|(a, b)| {
+                a.end == b.start || label(a).is_some_and(|link| label(b) == Some(link))
+            })
+    };
+    if !runs.first().is_some_and(linked) {
+        return 0;
+    }
+    1 + (runs.windows(2).take_while(|w| joined(&w[0], &w[1]))).count()
+}
+
 /// One list level's indent, CSS px: the browser's `padding-inline-start` on
 /// `<ul>` and `<ol>`.
 pub const LIST_INDENT: f32 = 40.0;

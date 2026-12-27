@@ -31,8 +31,11 @@ fn a_run_time_dial_is_refused_by_name_where_no_host_shows_it() {
         ("app.forma", DESIGN),
         ("app.json", MANIFEST),
     ];
-    let (out, _scratch) = run("exact check web", files);
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["web", "linux", "android", "windows"] {
+        let command = &format!("exact check {host}");
+        let (out, _scratch) = run(command, files);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
     let refusal = |shown: &str| {
         format!("`hue` changes while the app runs, which {shown} does not show yet. Target the web, or remove `runtime` and `setDial`")
     };
@@ -40,19 +43,11 @@ fn a_run_time_dial_is_refused_by_name_where_no_host_shows_it() {
         ("check --strict", "the preview"),
         ("check ios", "iOS"),
         ("check macos", "macOS"),
-        ("check android", "Android"),
-        ("check linux", "Linux"),
-        ("check windows", "Windows"),
         ("build ios --unsigned", "iOS"),
         ("build macos --unsigned", "macOS"),
-        ("build android", "Android"),
-        ("build linux", "Linux"),
-        ("build windows", "Windows"),
     ] {
-        // These two ask for their own system before they read the app.
-        if command.starts_with("build macos") && !cfg!(target_os = "macos")
-            || command == "build linux" && !cfg!(target_os = "linux")
-        {
+        // This one asks for its own system before it reads the app.
+        if command.starts_with("build macos") && !cfg!(target_os = "macos") {
             continue;
         }
         let (out, _scratch) = run(&format!("exact {command}"), files);
@@ -69,4 +64,27 @@ fn a_run_time_dial_is_refused_by_name_where_no_host_shows_it() {
             None => assert!(error.message.contains("app.forma:4:"), "{error:?}"),
         }
     }
+}
+
+#[test]
+fn android_refuses_a_dial_on_an_atom_by_token_name() {
+    let app = br#"atom chip link="chip:" color="text.page"
+component App:
+  view:
+    text "[A](chip:a)" markup="markdown" atoms="chip" atomFaces=[]
+"#;
+    let files: Files = &[
+        ("app.contract", app),
+        ("app.forma", DESIGN),
+        ("app.json", MANIFEST),
+    ];
+    let (out, _scratch) = run("exact check android", files);
+    assert_ne!(out.exit_code, 0);
+    assert!(
+        out.findings
+            .iter()
+            .any(|d| d.message.contains("`text.page` follows a dial")),
+        "{:?}",
+        out.findings
+    );
 }

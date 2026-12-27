@@ -371,13 +371,7 @@ fn natural_box(
     if s.gap[1].reads_basis(calc) {
         return false;
     }
-    if !is_root
-        && if wide {
-            own_reads_block_basis(s, parent_col_flex, calc)
-        } else {
-            !row_basis_independent(&s.dependencies(calc))
-        }
-    {
+    if !is_root && own_reads_block_basis(s, parent_col_flex, calc) {
         return false;
     }
     if children.is_empty() && !is_root && !row_basis_independent(tree.deps(node)) {
@@ -626,10 +620,11 @@ pub fn breaks_at_content_height(
     tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, 7, find)
 }
 
-/// Whether the height of `node`, once definite, can widen a box with a ratio in it, or give a grid
-/// more rows and so fewer columns. Rows, grids and columns pass their height on, a column only to
-/// its rows and grids. A block passes on none. With `laid_out`, in the layout of `node`, where a
-/// grid's width can be given. `arena` keeps the answers.
+/// Whether the height of `node`, once definite, can widen a box with a ratio in it, give the
+/// percentage heights in one another base, or give a grid more rows and so fewer columns. A row and
+/// a grid pass their height on to an item that they stretch, a column to its rows and grids, and
+/// all three to an item whose own height reads it. A block passes on none. With `laid_out`, in the
+/// layout of `node`, where a grid's width can be given. `arena` keeps the answers.
 pub fn stretches_a_ratio(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -673,17 +668,41 @@ pub fn stretches_a_ratio(
                 && (!cs.flex_basis.is_auto()
                     || cs.flex_shrink != 0. && cs.automatic_content_minimum(0)))
     };
+    // Percentages in the content take the height from the ratio, until the item is stretched to a
+    // height that is given.
+    let refills = |child: NodeKey, cs: &BoxStyle| {
+        cs.aspect_ratio.is_some() && tree.deps(child).reads_basis(1, false)
+    };
     let widens = |&child: &NodeKey| {
         let cs = tree.style(child);
         let ratio = || cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced();
+        let reads = || own_reads_block_basis(cs, column, tree.calc_table());
+        let gets = if column || s.writing.mode.is_vertical() {
+            cs.size[1].is_auto()
+        } else {
+            cs.cross_alignment(s, 1).1
+        };
         in_flow(cs)
             && cs.display != Display::None
-            && (cs.size[1].is_auto() || own_reads_block_basis(cs, column, tree.calc_table()))
-            && (!column && ratio() && !keeps_width(cs)
+            && (gets || reads())
+            && (ratio() && !keeps_width(cs) && (!column || reads())
+                || !column && refills(child, cs)
                 || stretches_a_ratio(tree, arena, child, false))
     };
     let find = || info.children.iter().any(widens);
     arena.known(tree, node, 8, find)
+}
+
+/// [`stretches_a_ratio`] in the layout of `node`. With `given_width`, the column around `node` has
+/// given it its width, and the rows of a grid of a given width are the same at either height.
+pub fn widens_at_height(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+    given_width: bool,
+) -> bool {
+    !(given_width && tree.style(node).display == Display::Grid)
+        && stretches_a_ratio(tree, arena, node, true)
 }
 
 /// Whether a box of these styles is of a kind whose layout is known to stay at a height that is
@@ -736,9 +755,10 @@ pub fn stands_at_content_height(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
     node: NodeKey,
+    given_width: bool,
 ) -> bool {
     tree.hints(node).intrinsic_depends_on_block == 0
-        || !stretches_a_ratio(tree, arena, node, true)
+        || !widens_at_height(tree, arena, node, given_width)
             && !breaks_at_content_height(tree, arena, node)
 }
 
@@ -753,6 +773,32 @@ pub(crate) fn keeps_content_width(
             && !stretches_a_ratio(tree, arena, node, false)
             && !holds_wrapping_column(tree, arena, node)
             && !may_change_at_content_height(tree, arena, node)
+        || passes_on_no_height(tree, arena, node)
+}
+
+/// Whether no item of the column `node` is given a height, or a basis for one, by the column's
+/// own while its content width is found: that width is the widest item's, each at the height it
+/// has by itself (CSS Flexbox 1 §9.9.2), before the column grows or shrinks any.
+fn passes_on_no_height(tree: &dyn LayoutTree, arena: &FragmentArena, node: NodeKey) -> bool {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let plain = |s: &BoxStyle| s.writing == Writing::default() && s.block.is_none();
+    let reads_none = |&item: &NodeKey| {
+        let style = tree.style(item);
+        let kind = matches!(
+            style.display,
+            Display::Block | Display::Flex | Display::Grid
+        );
+        !in_flow(style)
+            || style.display == Display::None
+            || kind && plain(style) && !own_reads_block_basis(style, true, tree.calc_table())
+    };
+    s.display == Display::Flex
+        && s.flex_direction.is_column()
+        && s.flex_wrap == FlexWrap::Nowrap
+        && s.aspect_ratio.is_none()
+        && plain(s)
+        && arena.known(tree, node, 10, || info.children.iter().all(reads_none))
 }
 
 /// Whether an item can be shorter in its layout than while its content width is found, which

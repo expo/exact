@@ -268,7 +268,7 @@ impl Runtime {
                 }
             } else if !matches!(
                 kind,
-                "service interface" | "service provider" | "module service"
+                "service interface" | "service provider" | "module class"
             ) {
                 errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
             }
@@ -287,9 +287,9 @@ impl Runtime {
                         "activity-alias" | "permission" | "uses-library"
                     ) =>
                 {
-                    // The class of a module's own service is compiled later, with the release class.
-                    let own = approvals::module_service(c);
-                    retain(if own { "module service" } else { &c.element }, &c.name);
+                    // The class of a module's own component is compiled later, with the release class.
+                    let own = approvals::module_type(c).is_some();
+                    retain(if own { "module class" } else { &c.element }, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
                             if value == "androidx.startup" {
@@ -324,23 +324,27 @@ impl Runtime {
     }
 }
 
-/// The release class. It creates each service of a module, so the compiler checks their classes.
+/// The release class. It creates each component of a module, so the compiler checks their classes.
 pub(super) fn release_source(marker: &str, selected: &[BundleContribution]) -> String {
-    let services: Vec<_> = selected
-        .iter()
-        .filter_map(|item| match item {
-            BundleContribution::AndroidComponent(c) if approvals::module_service(c) => {
-                Some(format!("`{}`()", c.name.replace(['.', '$'], "`.`")))
+    let mut types = BTreeMap::<_, Vec<_>>::new();
+    for item in selected {
+        if let BundleContribution::AndroidComponent(c) = item {
+            if let Some(kind) = approvals::module_type(c) {
+                let create = format!("`{}`()", c.name.replace(['.', '$'], "`.`"));
+                types.entry((&c.element, kind)).or_default().push(create);
             }
-            _ => None,
-        })
-        .collect();
+        }
+    }
     let mut source = format!("package exact.android.app\n\ninternal class {marker}");
-    if !services.is_empty() {
-        let services = services.join(", ");
-        source.push_str(&format!(
-            " {{\n    fun services() = listOf<android.app.Service>({services})\n}}"
-        ));
+    if !types.is_empty() {
+        source.push_str(" {\n");
+        for ((element, kind), created) in types {
+            let created = created.join(", ");
+            source.push_str(&format!(
+                "    fun {element}s() = listOf<{kind}>({created})\n"
+            ));
+        }
+        source.push('}');
     }
     source.push('\n');
     source
@@ -514,11 +518,18 @@ impl Libraries {
         Ok(libs)
     }
 
+    /// Adds a component whose class is in the Kotlin of a standard package.
+    pub(super) fn declare(&mut self, component: exact_module_schema::android::Component) {
+        let component = BundleContribution::AndroidComponent(component);
+        self.approvals.selected.insert(component);
+    }
+
     pub(super) fn publish(
         &mut self,
         dir: &Path,
         permissions: BTreeSet<String>,
         playback: bool,
+        rtl: bool,
     ) -> Result<(Vec<BundleContribution>, Option<String>)> {
         self.approvals.selected.extend(
             permissions
@@ -530,6 +541,12 @@ impl Libraries {
             self.approvals
                 .selected
                 .retain(|item| !approvals::playback_permission(item));
+        }
+        // The host declares this one itself for an app with a right-to-left language.
+        if rtl {
+            self.approvals.selected.retain(|item| {
+                !matches!(item, BundleContribution::AndroidApplication { attribute, .. } if attribute == "supportsRtl")
+            });
         }
         let package = self
             .approvals
@@ -580,6 +597,9 @@ impl Libraries {
         let id = schema.package_id.clone();
         let inputs = local::inputs(app, &id)?;
         let requests = self.link(&id, &module.join("android"), &inputs, out, min_sdk)?;
+        if local::records_location(app, schema)? {
+            self.approvals.recorder = Some(id);
+        }
         local::android_permissions(app, schema, &requests)
     }
 
@@ -1033,6 +1053,22 @@ def consumer(source, data):
         refuse(origin, 'unpaired -if', 'Follow it with a keep rule')
     return result, omitted
 
+def read_text(z, entry):
+    """The bytes of an entry that this script parses.
+
+    A small archive can hold a very large entry and declare a false size for it. A refusal ends the
+    reading of the archive, as damaged data does.
+    """
+    limit = 1 << 20
+    if entry.file_size > limit:
+        raise ValueError(f'{entry.filename} is {entry.file_size} bytes, more than the limit of 1 MiB')
+    # Some versions of zipfile unpack data of other methods whole, whatever the limit of the read.
+    if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise ValueError(f'{entry.filename} has the compression method {entry.compress_type}, which Java cannot read')
+    with z.open(entry) as f:
+        # Without a limit, zipfile unpacks all the data before it compares the size.
+        return f.read(limit)
+
 rule_dirs = ('META-INF/proguard/', 'META-INF/com.android.tools/')
 service_dir = 'META-INF/services/'
 binary = re.compile(r'[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*')
@@ -1092,7 +1128,7 @@ def metadata(z, source, jars):
                 refuse(member, 'invalid service name', 'Use a Java binary name')
                 continue
             try:
-                lines = z.read(e).decode().splitlines()
+                lines = read_text(z, e).decode().splitlines()
             except UnicodeError:
                 refuse(member, 'invalid service descriptor', 'Supply UTF-8 text')
                 continue
@@ -1107,7 +1143,7 @@ def metadata(z, source, jars):
                     origins[interface] = member
                     origins[name] = member
     for entry in targeted or legacy:
-        add_rules(source + '!/' + entry.filename, z.read(entry), jars)
+        add_rules(source + '!/' + entry.filename, read_text(z, entry), jars)
 
 def notice(source, text):
     digest = hashlib.sha256(text).hexdigest()
@@ -1117,6 +1153,12 @@ def notice(source, text):
         with entry.open('xb') as f:
             f.writelines((source.encode(), b'\n', text, b'\n'))
 
+# javac compiles this library's R class in its package (JLS 3.9).
+reserved = '''abstract assert boolean break byte case catch char class const continue default do double else enum
+extends final finally float for goto if implements import instanceof int interface long native new package private
+protected public return short static strictfp super switch synchronized this throw throws transient try void volatile
+while true false null _'''.split()
+
 def resources(z, source, digest, xml, jars):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
     if not entries:
@@ -1125,8 +1167,11 @@ def resources(z, source, digest, xml, jars):
         namespace = ET.fromstring(xml).get('package', '')
     except (ET.ParseError, ValueError, LookupError):
         return
-    if not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*(?:[.][a-zA-Z_][a-zA-Z0-9_]*)+',namespace):
-        refuse(source + '!/AndroidManifest.xml', 'expected an Android library package', 'Set a qualified package name')
+    if (not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*(?:[.][a-zA-Z_][a-zA-Z0-9_]*)+',namespace)
+            or not set(reserved).isdisjoint(namespace.split('.'))):
+        found = f'package {namespace!r}' if namespace else 'no package'
+        refuse(source + '!/AndroidManifest.xml', 'expected an Android library package, found ' + found,
+               'Set a qualified package name without Java keywords')
     pins.append(dict(key=namespace, digest=digest, via=source))
     # AAPT2 generates this library's R classes after staging.
     jars['res'] = digest
@@ -1216,7 +1261,7 @@ def extract(z, source, data, jars, digest, product, member):
     if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:
         refuse(source, 'expected unique Android library entries and manifest', 'Supply a valid AAR with AndroidManifest.xml')
     else:
-        xml = z.read('AndroidManifest.xml')
+        xml = read_text(z, z.getinfo('AndroidManifest.xml'))
         manifests.append((source + '!/AndroidManifest.xml', list(xml), digest))
         resources(z, source, digest, xml, jars)
     declared = {}
@@ -1243,13 +1288,13 @@ def extract(z, source, data, jars, digest, product, member):
             continue
         member = source + '!/' + n
         if n == 'proguard.txt':
-            add_rules(member, z.read(entry), jars)
+            add_rules(member, read_text(z, entry), jars)
         elif re.fullmatch(r'third_party_licenses\.txt|(?:LICENSE|NOTICE)(?:\.txt)?', n):
             if out:
                 notice(source, z.read(entry))
         elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
             stage(member, z.read(entry), jars, product=product, member=n)
-        elif n.startswith('aidl/') and (names := parcelables(z.read(entry))):
+        elif n.startswith('aidl/') and (names := parcelables(read_text(z, entry))):
             declared[member] = names
         elif n.startswith('jni/'):
             native(source, n, z.read(entry))

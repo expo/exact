@@ -68,6 +68,9 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
 pub struct Standard {
     #[cfg(feature = "standard")]
     pub artwork: Option<std::sync::Arc<exact_windows::Artwork>>,
+    /// The font files that the plan declares.
+    #[cfg(feature = "standard")]
+    pub fonts: Option<std::sync::Arc<exact_windows::Fonts>>,
     #[cfg(feature = "standard")]
     app: Option<App>,
     /// The part of app.json that the window library reads.
@@ -151,6 +154,11 @@ impl Calls for Standard {
         ().call(source, args, answer);
     }
 
+    #[cfg(feature = "streams")]
+    fn event_streams(&self) -> Option<exact_windows::Streams> {
+        Some(exact_windows::streams(&self.app.as_ref()?.streams))
+    }
+
     #[cfg(feature = "standard")]
     fn settings(&self) -> Option<std::sync::Arc<dyn exact_core_plan::RootSettings>> {
         Some(self.kept.as_ref()?.settings.clone())
@@ -192,6 +200,11 @@ impl Sources for Standard {
     #[cfg(feature = "standard")]
     fn artwork(&self) -> Option<&std::sync::Arc<exact_windows::Artwork>> {
         self.artwork.as_ref()
+    }
+
+    #[cfg(feature = "standard")]
+    fn fonts(&self) -> Option<&std::sync::Arc<exact_windows::Fonts>> {
+        self.fonts.as_ref()
     }
 
     #[cfg(feature = "web")]
@@ -253,6 +266,11 @@ pub fn check_linked(
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),
+            false => None,
+        },
+        #[cfg(feature = "standard")]
+        fonts: match exact_windows::Fonts::needed(&plan) {
+            true => Some(exact_windows::Fonts::read(&plan, _art.fonts)?.into()),
             false => None,
         },
         #[cfg(feature = "standard")]

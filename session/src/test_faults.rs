@@ -87,7 +87,9 @@ pub enum Release<'a> {
 
 struct Armed {
     word: String,
-    unmet: Option<Span>,
+    /// The line that arms it.
+    at: Span,
+    unmet: bool,
     reply: Result<Reply, Failure>,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
@@ -109,13 +111,12 @@ impl Armed {
 
     fn accept(&mut self) {
         self.left = self.left.map(|n| n - 1);
-        self.unmet = None;
+        self.unmet = false;
     }
 
     fn unmet(&self) -> Option<(Span, String)> {
-        let span = self.unmet?;
-        let why = format!("line {}: `{}` matched no release", span.line, self.word);
-        Some((span, why))
+        let why = || format!("line {}: `{}` matched no release", self.at.line, self.word);
+        self.unmet.then(|| (self.at, why()))
     }
 }
 
@@ -593,6 +594,8 @@ pub(crate) struct Table {
     /// The target and error of the last failed app call, until that target succeeds.
     pub failed_call: Option<(String, String)>,
     pub hits: Vec<Hit>,
+    /// The line that answers each request or call of this launch, also while a deferral holds it.
+    pub answers: BTreeMap<Ticket, Span>,
     pub active_step: Span,
     pub unpresented_command: Option<String>,
     pub watch_failures: bool,
@@ -649,14 +652,22 @@ impl Table {
 
     /// Only the enclosing TypeScript call has an engine ticket to record in `hits`.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, CallFailure> {
+    pub(super) fn local_reply(
+        &mut self,
+        source: &str,
+        provider: bool,
+    ) -> Option<Result<Vec<u8>, CallFailure>> {
+        // A depleted fixture still owns its operation.
+        if provider && !self.calls.contains_key(source) {
+            return None;
+        }
         let Some((armed, name)) = self.lookup(Release::Call(source)) else {
-            return Err(self.missing_module(source));
+            return Some(Err(self.missing_module(source)));
         };
         let Reply::Called(result) = armed.take(name) else {
             unreachable!("a call fixture always returns a call reply")
         };
-        result
+        Some(result)
     }
 
     /// Reply to a request from `app.ts`. The function waits for the reply, so a request with
@@ -777,6 +788,7 @@ impl Table {
         self.secret_headers.clear();
         self.unsigned.clear();
         self.settled.clear();
+        self.answers.clear();
         let mut sources = plan.sources.iter();
         if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
             if self.secrets.signed_in()? {
@@ -803,7 +815,7 @@ impl Table {
     }
 
     pub fn arm(&mut self, step: &Step) -> bool {
-        if crate::test_driver::activities_answer(step).is_some() {
+        if crate::test_driver::host_answer(step).is_some() {
             return false;
         }
         if let Step::Prefer { name, value, span } = step {
@@ -821,7 +833,8 @@ impl Table {
         }
         let armed = |word, reply, left: Option<u32>| Armed {
             word,
-            unmet: left.map(|_| step.span()),
+            at: step.span(),
+            unmet: left.is_some(),
             reply,
             left,
         };
@@ -990,6 +1003,7 @@ impl Table {
     pub fn deliver(
         &mut self,
         release: Release<'_>,
+        ticket: Ticket,
         door: impl FnOnce(Reply, bool) -> Result<Option<Work<CapabilityInfo>>, String>,
     ) -> bool {
         #[cfg(test)]
@@ -1026,6 +1040,8 @@ impl Table {
             Ok(work) => {
                 // Reserve a counted fault once, even if delivery waits for the last input.
                 armed.accept();
+                let at = armed.at;
+                self.answers.insert(ticket, at);
                 if let Some(work) = work {
                     self.hits.push(Hit { work, reply });
                 }

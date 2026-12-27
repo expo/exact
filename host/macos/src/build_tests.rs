@@ -36,35 +36,6 @@ fn seeded_non_utf8_work_path_reports_the_fix() {
 }
 
 #[test]
-fn seeded_shared_development_host_links_no_playback_controls() {
-    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    assert!(shared.video && !shared.video_controls);
-    assert!(!shared.capabilities().contains("video_controls"));
-    let work = std::path::Path::new("/work");
-    let shared_sources = super::host_sources(&shared, work, false);
-    assert!(shared_sources
-        .iter()
-        .any(|p| p.ends_with("VideoView.swift")));
-    assert!(!shared_sources
-        .iter()
-        .any(|p| p.ends_with("VideoControls.swift")));
-    let shared_frameworks = super::frameworks(&shared);
-    assert!(shared_frameworks.iter().any(|f| f == "AVFoundation"));
-    assert!(!shared_frameworks.iter().any(|f| f == "AVKit"));
-    let (_, links) = super::emit_links(&shared);
-    assert!(
-        links.contains("func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}")
-    );
-    assert!(!links.contains("presentPlaybackControls"));
-}
-
-#[test]
-fn the_shared_development_host_has_the_services_menu() {
-    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    assert!(super::emit_links(&shared).1.contains("NSApp.servicesMenu"));
-}
-
-#[test]
 fn only_an_app_with_an_image_or_a_video_gets_the_reader_of_app_files() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -137,6 +108,8 @@ fn video_controls_require_a_dedicated_development_host() {
 
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
+    let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
+    let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
@@ -157,6 +130,8 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&words.replace(reading, ""), &config, true, false),
         (&no_action, &config, false, true),
         (words, &config, true, true),
+        (backdrop, &hello, false, false),
+        (modal, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
     ] {
@@ -178,6 +153,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
         for (flag, enabled) in [
+            ("exact_apple_backdrop", source == backdrop),
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel || source == named),
         ] {
@@ -185,8 +161,22 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
+        for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
+            assert_eq!(read("Links.swift").contains(code), source == backdrop);
+        }
+        let links = read("Links.swift");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_popovers")),
+            source == modal
+        );
+        for symbol in [
+            "exact_snapshot_dialog_can_open",
+            "exact_snapshot_set_modal_panel",
+        ] {
+            assert_eq!(links.contains(symbol), source == modal, "{symbol}");
+        }
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
-        let linked = read("Links.swift").contains("private func macBox(");
+        let linked = links.contains("private func macBox(");
         assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
@@ -197,6 +187,25 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         } else {
             assert!(!type_select && !scene.contains("type_select_offset"));
         }
+    }
+}
+
+#[test]
+fn only_a_fixed_label_without_worlds_or_updates_uses_the_text_session() {
+    let plan = contract::compile(include_str!("../../../apps/hello/app.contract")).unwrap();
+    let config = super::MacosAppConfig::defaults_for("Hello");
+    let hello = super::select_for_plan(&plan, &config, true);
+    assert!(!hello.archive_plan.any_expression);
+    for (worlds, updates) in [(false, false), (false, true), (true, false)] {
+        let mut selected = hello.clone();
+        super::finish_session(&mut selected, worlds, updates);
+        let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(flags.contains(&"exact_apple_world"), worlds);
+        assert_eq!(
+            flags.contains(&"exact_text_root"),
+            !worlds && !updates,
+            "worlds={worlds}, updates={updates}"
+        );
     }
 }
 
@@ -251,7 +260,7 @@ component App:
   action receive(e: DragEvent):
     draft = e.files.map(f => f.name).join(",")
   view:
-    column dropAccept="x-exact/file" drop=receive:
+    column dropAccept="text/csv,.csv" drop=receive:
       audio "assets/song.mp3" controls=true
       video "assets/clip.mp4" controls=false
       video "assets/clip.mp4" controls=shown
@@ -437,6 +446,37 @@ fn image_events_links_typecheck_with_host_sources() {
 #[test]
 fn router_without_native_header_typechecks_with_minimal_scene() {
     let (config, selected) = routed_release();
+    typecheck_host(&config, selected);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_plain_route_sheet_typechecks_with_its_scene_header() {
+    let config = super::MacosAppConfig::defaults_for("Picker");
+    let source = r#"routes nav:
+  edit "/" Editor:
+    pick "/pick" modal Picker
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Editor:
+  state deck = "Inbox"
+  action choose(value: string):
+    deck = value
+  action show:
+    nav = push(nav, path("pick"), result=choose)
+  view:
+    button deck press=show
+component Picker:
+  action select:
+    nav = back(nav, result="Travel")
+  view:
+    button "Travel" press=select
+"#;
+    let plan = contract::compile(source).unwrap();
+    let selected = super::select_for_plan(&plan, &config, true);
+    assert!(selected.route_sheets);
     typecheck_host(&config, selected);
 }
 
@@ -932,6 +972,7 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
     for (file, text, binding) in [
         ("delivery.json", "", "delivery"),
         ("app.json", actor, "data_actor"),
+        ("app.ts", "import { read } from \"exact:secrets\";\nexport const grants = \"secret.keep totp.entries\";\nexport const probe = () => read(\"totp.entries\");\n", "secrets"),
     ] {
         fs::write(dir.join(file), text).unwrap();
         let (_, report) = requirements(&app, &config, dir, false);
@@ -1413,4 +1454,33 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
         assert_eq!(caches.exists(), shares_caches);
     }
     assert!(out.path().join("work/.mac-build.lock").exists());
+}
+
+#[test]
+fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() {
+    let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
+    let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
+    for (source, canonical) in [(text, false), (text, true), (&picture, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut config = super::MacosAppConfig::defaults_for("Drawn");
+        config.canonical = canonical;
+        let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
+        let (header, links) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(header.contains("#include \"Canonical.h\""), canonical);
+        let line = links.lines().find(|line| line.contains("macosIsCanonical"));
+        assert!(line.unwrap().ends_with(&canonical.to_string()), "{line:?}");
+        assert_eq!(links.contains("MacCanonical.of(host)?.show()"), canonical);
+        let args = args.join(" ");
+        for flag in [
+            "canonical-text",
+            "exact_tier2_text",
+            "exact_typography",
+            "exact_vectors",
+        ] {
+            assert_eq!(args.contains(flag), canonical, "{flag}: {args}");
+        }
+        // Only an app that shows pictures has their rows, with either renderer.
+        assert_eq!(args.contains("exact_canvas_images"), source == picture);
+        assert!(!(canonical && selected.worker_engine));
+    }
 }

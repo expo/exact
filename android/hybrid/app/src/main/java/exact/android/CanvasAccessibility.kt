@@ -381,7 +381,7 @@ internal class CanvasAccessibility(
                 } else {
                     AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
                 }
-                if (TOGGLES && Build.VERSION.SDK_INT >= 30 && scene.nodes[id]?.isToggle == true) {
+                if (STATE_WORDS && Build.VERSION.SDK_INT >= 30 && scene.nodes[id]?.isTwoState == true) {
                     types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
                 }
             }
@@ -710,7 +710,8 @@ internal class CanvasAccessibility(
             nativeViewsEnabled = EXACT_NATIVE_VIEWS_ENABLED && (view.nativeViewAncestorCheck != null || scene.trackNativeViews),
             includeSentinels = includeSentinels,
         )
-        return if (SPINBUTTONS) scene.spinbuttonAround(hit) else hit
+        val stop = if (SPINBUTTONS) scene.spinbuttonAround(hit) else hit
+        return if (TOGGLES) labelledToggle(stop, xPx / density, yPx / density) else stop
     }
 
     fun exposedVirtualIds(): Set<Int> {
@@ -843,7 +844,7 @@ internal class CanvasAccessibility(
         if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
         info.isScrollable = node.canScrollX || node.canScrollY
         applyAccessibilityNodeRoleAndRange(info, node)
-        if (TOGGLES && node.isToggle && Build.VERSION.SDK_INT >= 30) info.stateDescription = node.stateWords(view.context)
+        if (STATE_WORDS && node.isTwoState && Build.VERSION.SDK_INT >= 30) info.stateDescription = node.stateWords(view.context)
         if (SLIDERS && node.kind == KIND_RANGE) scene.describeSlider(info, node)
         applyLinkRole(info, node, view)
         val focused = axFocusedId == virtualViewId && axFocusedGeneration == node.generation
@@ -861,33 +862,43 @@ internal class CanvasAccessibility(
         val virtualChildren = childIds[virtualViewId]
         val isLiveOrContainer = node.isAxLive || isContainerRole(node.role)
         if (node.kind == KIND_TEXT) {
-            info.text = if (INLINE_PARAGRAPHS) scene.paragraphText(node) else node.text
+            info.text = when {
+                TEXT_LANGUAGE -> scene.spokenText(node)
+                INLINE_PARAGRAPHS -> scene.paragraphText(node, accessible = true)
+                else -> node.text
+            }
         } else if (node.isPressable ||
             (isSemanticRole(node.role) && !isLiveOrContainer) ||
             ACCESS_SETS && node.isNamedByText ||
             ((node.isAxLive || isLiveContainerRole(node.role)) && virtualChildren.isNullOrEmpty())
         ) {
-            val sb = StringBuilder()
-            scene.descendantText(
-                node,
-                sb,
-                skipNestedLive = node.isAxLive || isLiveContainerRole(node.role),
-                name = true,
-                transformFor = gestures::transformFor,
-            )
-            if (sb.isNotEmpty()) {
+            val skipNestedLive = node.isAxLive || isLiveContainerRole(node.role)
+            val name = if (TEXT_LANGUAGE) {
+                scene.spokenName(node, skipNestedLive, gestures::transformFor)
+            } else {
+                val sb = StringBuilder()
+                scene.descendantText(node, sb, skipNestedLive, name = true, transformFor = gestures::transformFor)
+                sb.toString()
+            }
+            if (name.isNotEmpty()) {
                 // TalkBack reads a text and then the texts in the element, but a description in place of both.
-                if (virtualChildren.isNullOrEmpty()) info.text = sb.toString() else info.contentDescription = sb.toString()
+                if (virtualChildren.isNullOrEmpty()) info.text = name else info.contentDescription = name
             }
             // One stop, also for a disabled control inside another one.
-            info.isScreenReaderFocusable = node.isPressable || sb.isNotEmpty()
+            info.isScreenReaderFocusable = node.isPressable || name.isNotEmpty()
         }
         if (SPINBUTTONS) node.describeSpinbutton(info)
+        if (BUTTON_VALUES) node.describeButtonValue(info)
         if (node.label.isNotEmpty()) {
-            info.contentDescription = node.label
+            info.contentDescription = if (TEXT_LANGUAGE) node.spoken(node.label) else node.label
         }
+        if (DESCRIPTIONS) node.describe(info)
         if (ACCESS_SETS) scene.describeAccessSet(info, node)
-        if (INLINE_ATOMS && !node.isDisabled && !node.isPointerNone) node.describeAtoms(info)
+        if (INLINE_ATOMS) {
+            if (node.kind == KIND_TEXT && node.label.isEmpty()) scene.spokenPills(node)?.let { info.contentDescription = it }
+            if (!node.isDisabled && !node.isPointerNone) scene.describeAtoms(info, node)
+        }
+        if (TEXT_SELECTION && scene.selectable(node)) scene.describeSelection(info, node)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
             when (expandCollapseActionOf(node)) {
@@ -907,6 +918,7 @@ internal class CanvasAccessibility(
             }
         }
         if (PULL_REFRESH) scene.offerRefresh(info, node)
+        if (SCROLL_ZOOM) scene.offerZoom(info, node)
         if (ELEMENT_ACTIONS) scene.offerElementActions(info, node, view)
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
@@ -927,8 +939,13 @@ internal class CanvasAccessibility(
         val raw = gestures.reorderAvailableActions(node.id)
         if (raw == null || raw.isEmpty()) return
         val bits = raw[0].toIntOrNull() ?: 0
-        if ((bits and 1) != 0) info.addAction(AccessibilityAction(AX_REORDER_UP, "Move up"))
-        if ((bits and 2) != 0) info.addAction(AccessibilityAction(AX_REORDER_DOWN, "Move down"))
+        val tile = TILE_REORDER && scene.isTile(node)
+        if ((bits and 1) != 0) {
+            info.addAction(AccessibilityAction(AX_REORDER_UP, if (tile) "Move earlier" else "Move up"))
+        }
+        if ((bits and 2) != 0) {
+            info.addAction(AccessibilityAction(AX_REORDER_DOWN, if (tile) "Move later" else "Move down"))
+        }
         val targets = ArrayList<Pair<Long, String>>()
         var idx = 1
         while (idx + 1 < raw.size) {
@@ -978,6 +995,12 @@ internal class CanvasAccessibility(
         return parent.requestSendAccessibilityEvent(view, event)
     }
 
+    /** Press [node], which can be out of sight when it has the keyboard's focus. */
+    internal fun press(node: SceneNode) {
+        onPress(scene.revision, node.id, node.generation)
+        sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
+    }
+
     override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
         when (action) {
             AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
@@ -1025,6 +1048,8 @@ internal class CanvasAccessibility(
             }
         }
         if (PULL_REFRESH && scene.refreshByAction(view, node, action)) return true
+        if (TEXT_SELECTION && scene.selectable(node) && scene.selectByAction(view, node, action, arguments)) return true
+        if (SCROLL_ZOOM && scene.zoomByAction(view, node, action)) return true
         if (ELEMENT_ACTIONS) {
             val button = scene.elementActionButton(node, action, view)
             if (button != null) {
@@ -1041,22 +1066,21 @@ internal class CanvasAccessibility(
             if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) return false
             if (KEY_SURFACES && view.focusKeys(node.id) && !node.isPressable) return true
             if (!node.isPressable) return false
-            onPress(scene.revision, node.id, node.generation)
-            sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
+            press(node)
             return true
         }
-        val atom = if (INLINE_ATOMS) node.atomNamed(action) else null
-        if (INLINE_ATOMS && atom != null) {
-            view.pressAtom(node.id, atom, 0)
+        if (INLINE_ATOMS) scene.atomNamed(node, action)?.let { (text, atom) ->
+            view.pressAtom(text.id, atom, 0)
             return true
         }
         if (!node.isReorderHandle || node.reorderHandleDisabled) return false
+        val tile = TILE_REORDER && scene.isTile(node)
         if (action == AX_REORDER_UP && gestures.performReorderAction(virtualViewId, 0, 0L)) {
-            view.announceForAccessibility("Moved up")
+            view.announceForAccessibility(if (tile) "Moved earlier" else "Moved up")
             return true
         }
         if (action == AX_REORDER_DOWN && gestures.performReorderAction(virtualViewId, 1, 0L)) {
-            view.announceForAccessibility("Moved down")
+            view.announceForAccessibility(if (tile) "Moved later" else "Moved down")
             return true
         }
         if (action >= AX_REORDER_LIST_BASE) {

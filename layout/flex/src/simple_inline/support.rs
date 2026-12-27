@@ -2,7 +2,7 @@
 //! CSS §9.7 distribution, read-only intrinsic probing, and simple `position: absolute`
 //! child placement.
 use super::abs::abs_child_is_simple;
-use super::images::{image_child_is_simple, measure_item_image};
+use super::images::image_child_is_simple;
 use crate::alignment::cross_offset;
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
@@ -336,7 +336,7 @@ pub(super) fn measure_item_leaf(
     memos: &mut Pages<LeafMemo>,
 ) -> Option<(U, U, U, Option<U>)> {
     measure_leaf_cached(tree, node, src, env, known, memos)
-        .or_else(|| measure_item_image(tree.style(node), src, known))
+        .or_else(|| measure_open_image(tree.style(node), src, known))
 }
 
 /// The content-based minimum of an item whose min-content border box is `border`, without
@@ -657,7 +657,7 @@ impl SimpleBox {
                 |value, basis| resolve_border_axis(value, basis, s.box_sizing, edges, calc);
             self.size[a] = match resolve(s.size[a], basis[a]) {
                 Some(size) => size,
-                None if a == 0 && s.fits_content() => None,
+                None if s.size[a].is_intrinsic_keyword() && (a == 1 || s.fits_content()) => None,
                 None => return None,
             };
             if !ignore_bounds[a] {
@@ -788,50 +788,60 @@ impl SimpleItem {
 /// Whether a container laid out at its content size on `axis` is laid out the same once
 /// that size is given. The cold solvers' own layouts are, unless one holds a grid at its
 /// maximum height, whose rows then share that height, or it [`stretches_a_ratio`]. One that
-/// holds an answer of the general solver needs that solver's natural-size proof, or to be a
-/// wrapping column in a column of indefinite height: its own is then indefinite too, and it
-/// keeps its single line.
+/// holds an answer of the general solver needs that solver's natural-size proof, for a height
+/// [`any_answer_stands`] in its place, or to be a wrapping column in a column of indefinite
+/// height: its own is then indefinite too, and it keeps its single line. `id` is its layout.
 #[inline(always)]
 pub(super) fn stands_at_its_size(
     it: &SimpleItem,
+    id: Option<FragmentId>,
     axis: usize,
     m: &ContainerMetrics,
     ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
+    cold: &mut ColdContext<'_>,
 ) -> bool {
     if axis == 1 {
         if it.prebuilt_proof == HeightProof::Unproved {
             return false;
         }
+        debug_assert!(
+            m.a == 0 || it.cross_known.is_some() || it.child_display != Display::Grid,
+            "a column lays out a grid at the width it gives it"
+        );
         if !cold.answers_generally() {
-            return stands_in_an_edit(it, ctx, cold);
+            return any_answer_stands(it, m.a, ctx, cold);
         }
-        if m.reads_height && stretches_a_ratio(ctx.tree, ctx.arena, it.node, true) {
+        if m.reads_height && widens_at_height(ctx.tree, ctx.arena, it.node, m.a == 1) {
             return false;
         }
     }
-    !it.holds_taken_answer() || read_stands(it, axis, m, ctx, cold)
+    !it.holds_taken_answer() || read_stands(it, id, axis, m, ctx, cold)
 }
 
-/// [`stands_at_its_size`] for a height in an edit, which does not tell a general answer it finds
-/// again from the cold solvers' own. Out of line, as a first layout does not ask.
+/// [`stands_at_its_size`] for a height, whichever solver answered: an edit does not tell a general
+/// answer it finds again from the cold solvers' own. Out of line, as a first layout seldom asks.
 #[cold]
 #[inline(never)]
-fn stands_in_an_edit(it: &SimpleItem, ctx: &StepContext<'_>, cold: &ColdContext<'_>) -> bool {
-    let s = ctx.tree.style(it.node);
-    stands_at_content_height(ctx.tree, ctx.arena, it.node)
-        && !cold.may_change(ctx.tree, it.node)
+fn any_answer_stands(
+    it: &SimpleItem,
+    a: usize,
+    cx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
+) -> bool {
+    stands_at_content_height(cx.tree, cx.arena, it.node, a == 1)
+        && !cold.may_change(cx.tree, it.node)
         && !(it.child_display.child_solver() == Solver::Grid
-            && own_reads_block_basis(s, false, ctx.tree.calc_table()))
+            && own_reads_block_basis(cx.tree.style(it.node), false, cx.tree.calc_table()))
 }
 
 #[inline(never)]
 fn read_stands(
     it: &SimpleItem,
+    id: Option<FragmentId>,
     axis: usize,
     m: &ContainerMetrics,
     ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
+    cold: &mut ColdContext<'_>,
 ) -> bool {
     let node = it.node;
     let s = ctx.tree.style(node);
@@ -841,8 +851,20 @@ fn read_stands(
         !cold.answers_generally() && ctx.tree.hints(node).intrinsic_depends_on_block == 0
             || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
-        (m.a == 1 && !m.c_definite[1] && wraps_as_column(s))
+        // This proof looks at 64 boxes at most, and keeps what it finds for the larger items around
+        // this one. It is asked first, or a later resize has to do without it there.
+        if m.a == 1 && !m.c_definite[1] && wraps_as_column(s)
             || natural_height_item(ctx.tree, ctx.arena, node, s)
+        {
+            return true;
+        }
+        // Unlike it, this takes a minimum height inside and any number of boxes.
+        let stands = any_answer_stands(it, m.a, ctx, cold);
+        if let Some(id) = id.filter(|_| stands) {
+            // Boxes above that are laid out again ask for this layout again.
+            cold.keep_layout(node, it.child_display.child_solver(), id);
+        }
+        stands
     }
 }
 
@@ -980,6 +1002,7 @@ fn child_is_simple(
         || !(cinfo.is_plain_item() || allowed & ALLOW_ORDER != 0 && cs.is_plain_once_ordered())
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
+        || a == 0 && cs.size[0].is_intrinsic_keyword() && cs.display != Display::Flex
         || match cs.alignment_in(parent) {
             AlignItems::Baseline => a == 1,
             alignment => alignment == AlignItems::LastBaseline,
@@ -1320,7 +1343,7 @@ pub(super) fn child_layout_space(
     if let Some(cb) = stretched_cross.or_else(|| it.cross_known.get()) {
         child_space.fixed[b] = Some((cb, Definite(true)));
         child_space.available[b] = Available::Definite(cb);
-    } else if let Some(v) = m.c_inner[b] {
+    } else if let Some(v) = m.c_inner[b].filter(|_| b == 0 || m.c_definite[1]) {
         child_space.ignore_own_size[b] = b == 0;
         child_space.available[b] = Available::Definite(unit(i64::from(v.raw()) - it.margin_sum(b)));
     } else if b == 0 {
@@ -1335,8 +1358,7 @@ const READER_LEVELS: u8 = 16;
 /// Whether making `node`'s cross axis `axis` definite can be observed by its own gap or by any
 /// unshielded descendant percentage/calc length on `axis`. With `same_height`, `node` was laid
 /// out at its automatic height, no maximum held it below its content, and it keeps that height.
-/// Resizes ask the same of a height one after another, so they keep the answer. Elsewhere
-/// keeping it costs more than most searches.
+/// Only resizes keep the answer, as they ask again: elsewhere that costs more than most searches.
 pub(super) fn reads_incoming_percent(
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
@@ -1349,10 +1371,7 @@ pub(super) fn reads_incoming_percent(
     if !info_may_read_basis(&info, axis) {
         return false;
     }
-    let search = || {
-        info.style.gap[axis].reads_basis(tree.calc_table())
-            || reads_percent_inside(tree, &info, axis, same_height, READER_LEVELS)
-    };
+    let search = || reads_percent_inside(tree, &info, axis, same_height, READER_LEVELS);
     if axis == 0 || !cold.resizes() {
         return search();
     }
@@ -1374,6 +1393,10 @@ fn reads_percent_inside(
     let calc = tree.calc_table();
     if node_s.gap[axis].reads_basis(calc) {
         return true;
+    }
+    // A percentage in a grid refers to a row, and the grid fitted its rows to the height it has.
+    if axis == 1 && node_s.display == Display::Grid {
+        return false;
     }
     let col_flex = axis == 1
         && matches!(node_s.display, Display::Flex | Display::InlineFlex)

@@ -11,7 +11,9 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
         device_type: "iPhone".into(),
     };
     let mut output = None;
-    let outcome = stamp_ios_once(app.path(), &sim, true, |dir| {
+    let args = ["dev", "ios", "--once"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
+    let outcome = stamp_ios_once(&request, &sim, true, |dir| {
         output = Some(dir.to_owned());
         fs::create_dir(dir.join("Hello.app"))?;
         assert_eq!(interactive::read_remembered(app.path()), None);
@@ -30,9 +32,10 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
             "simulator": {"name": "iPhone", "runtime": "SimRuntime.iOS-18-0", "udid": "probe"}
         })
     );
-    assert!(outcome
-        .text
-        .contains("iOS build passed for iPhone (iOS 18.0, probe). It keeps no app: one under .exact/dev-ios is from an earlier run."));
+    assert!(outcome.text.contains(
+        "iOS build passed for iPhone (iOS 18.0, probe). It installed no app: one on the Simulator"
+    ));
+    assert_eq!(outcome.next[0].argv, ["exact", "dev", "ios"]);
     let id = "org.exact.skeleton.com.exact.example.development.dev-interactive";
     assert_eq!(
         running_ios(id, &sim, Some(7)),
@@ -187,6 +190,15 @@ fn interactive_ios_admits_a_sound_and_a_session_does_not() {
     assert!(ios_error(dir).contains("Omit the sounds"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_reminder_that_opens_a_page_runs_in_a_whole_build() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/route");
+    let preview = Resident::preflight_interactive(DEV_SESSION, &app).unwrap();
+    assert!(matches!(preview.host, InteractiveHost::Standalone(_)));
+}
+
 #[test]
 fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
     let app = tempfile::tempdir().unwrap();
@@ -206,7 +218,7 @@ fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
         .iter()
         .take(1 + usize::from(cfg!(target_os = "macos")))
     {
-        let refused = run_once(dir, Some(host), None).findings;
+        let refused = crate::run(&["dev".into(), host.to_string(), "--once".into()], dir).findings;
         let checked = crate::run(&["check".into(), host.to_string()], dir).findings;
         let [refusal] = &refused[..] else {
             panic!("{host}: {refused:?}");
@@ -544,6 +556,7 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
             [
                 linked("no earlier link to keep"),
                 kept.clone(),
+                kept.clone(),
                 kept,
                 linked("modules/meter/ios/Meter.swift changed"),
                 linked("modules/meter/ios/Meter.swift changed"),
@@ -600,6 +613,11 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
     runner.reload().unwrap();
     assert!(holds("app.ibc", "second"));
     assert_eq!(uuid(), first);
+    // The app is not built from every file in its folder.
+    let shown = runner.launched_pid.unwrap();
+    fs::write(dir.join("bench.swift"), "// not part of the app").unwrap();
+    runner.reload().unwrap();
+    assert!(runner.launched_pid == Some(shown) && pid_alive(shown));
 
     let swift = "modules/meter/ios/Meter.swift";
     edit(swift, "\"ready\"", "nothing");
@@ -623,4 +641,32 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
     edit("app.contract", "      button", image);
     runner.reload().unwrap();
     assert!(bundle.join("assets/icon.png").is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens an app in the shared macOS development host"]
+fn a_mac_app_keeps_running_until_an_edit_changes_it() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    let view = |text: &str| format!("component App:\n  view:\n    text \"{text}\"\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.kept","name":"Kept"}}"#,
+    );
+    write("app.contract", &view("First"));
+    let mut inputs = InputWatch::new(app.path());
+    let mut runner = MacosRunner::new(app.path().to_owned());
+    runner.launch(&mut inputs).unwrap();
+    let pid = |runner: &MacosRunner| runner.child.as_ref().unwrap().id();
+    let first = pid(&runner);
+    write("bench.swift", "// not part of the app");
+    runner.reload(&mut inputs).unwrap();
+    assert_eq!(pid(&runner), first);
+    let bundles = || fs::read_dir(&runner.cache_dir).unwrap().flatten();
+    let kept = bundles().filter(|entry| entry.file_name().to_string_lossy().contains(".gen-"));
+    assert_eq!(kept.count(), 1);
+    write("app.contract", &view("Second"));
+    runner.reload(&mut inputs).unwrap();
+    assert_ne!(pid(&runner), first);
 }

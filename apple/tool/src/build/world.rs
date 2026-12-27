@@ -1,18 +1,19 @@
 #[path = "world_audit.rs"]
 pub(super) mod world_audit;
-use super::surface::crate_name;
 use super::*;
 use exact_diag::{ids, Diagnostic, Range};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
+use surface::{crate_name, dependency, package_name, patches};
 use world_audit::WorldRendererPolicy;
 
 pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world.h")
 }
 
-fn contact_range(app_dir: &Path, index: usize) -> Option<Range> {
+/// The value at a JSON pointer in the manifest that the build reads.
+pub(crate) fn manifest_range(app_dir: &Path, pointer: &str) -> Option<Range> {
     use serde_json::value::RawValue;
     let file = if app_dir.join(".shells/app.json").is_file()
         && !contract::Manifest::generated_stale(app_dir)
@@ -22,16 +23,23 @@ fn contact_range(app_dir: &Path, index: usize) -> Option<Range> {
         "app.json"
     };
     let text = std::fs::read_to_string(app_dir.join(file)).ok()?;
-    let root: BTreeMap<String, &RawValue> = serde_json::from_str(&text).ok()?;
-    let apple: BTreeMap<String, &RawValue> = serde_json::from_str(root.get("apple")?.get()).ok()?;
-    let names: Vec<&RawValue> = serde_json::from_str(apple.get("twoFingerWorlds")?.get()).ok()?;
-    let span = text.substr_range(names.get(index)?.get())?;
+    let mut value = text.as_str();
+    for key in pointer.split('/').skip(1) {
+        value = if value.starts_with('[') {
+            let items: Vec<&RawValue> = serde_json::from_str(value).ok()?;
+            items.get(key.parse::<usize>().ok()?)?.get()
+        } else {
+            let members: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
+            members.get(key)?.get()
+        };
+    }
+    let span = text.substr_range(value)?;
     Some(Range::in_text(file, &text, span.start, span.end))
 }
 
 fn contact_finding(app_dir: &Path, (index, message): (usize, String)) -> Diagnostic {
     let mut finding = Diagnostic::new(ids::CHECK_FINDING, message).actual("apple.twoFingerWorlds");
-    finding.range = contact_range(app_dir, index);
+    finding.range = manifest_range(app_dir, &format!("/apple/twoFingerWorlds/{index}"));
     finding
 }
 
@@ -104,7 +112,7 @@ pub(super) fn attach(
         if !captured {
             *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n";
         }
-        for name in ["SurfaceView", "TouchInput"] {
+        for name in ["SurfaceView", "TouchInput", "TouchReader"] {
             sources.push(root.join(format!("apple/surface/swift/{name}.swift")));
         }
     }
@@ -113,19 +121,26 @@ pub(super) fn attach(
     }
 }
 
-pub(super) fn link_if_selected(
-    root: &Path,
-    app_dir: &Path,
+/// Build and audit the object before deciding whether the executable still fits.
+pub(super) fn prepare(
+    app: &Path,
     worlds: (&BTreeMap<String, String>, &surface::Given),
-    simulator: bool,
     out: &Path,
-    args: &mut Vec<String>,
-) -> Result<()> {
-    return_if!(worlds.0.is_empty() => Ok(()));
-    let rust_target = catalogue::target(simulator);
-    let world_archive =
-        build_archive_with_options(root, app_dir, worlds, rust_target, out, false, false)?;
-    args.push(world_archive.display().to_string());
+    target: Option<&str>,
+    keep: bool,
+) -> Result<Option<PathBuf>> {
+    let Some(target) = target.filter(|_| !worlds.0.is_empty()) else {
+        return Ok(None);
+    };
+    let options = ArchiveOptions {
+        keep,
+        ..Default::default()
+    };
+    build_archive_with_options(&root(), app, worlds, target, out, options).map(Some)
+}
+
+pub(super) fn link(archive: &Path, args: &mut Vec<String>) {
+    args.push(archive.display().to_string());
     args.extend(swift_args(
         "-framework",
         [
@@ -138,7 +153,6 @@ pub(super) fn link_if_selected(
             "CoreFoundation",
         ],
     ));
-    Ok(())
 }
 
 /// Scene nodes can be repeated or renumbered. Each keeps its canvas declaration's site.
@@ -424,21 +438,6 @@ fn bake_and_verify_world_shaders(
     Ok((baked, baked_assets, bundles))
 }
 
-/// A path dependency's directory, read from a Cargo manifest's table, with a
-/// relative path taken from `base`.
-fn path_of(entry: &toml::Value, base: &Path) -> Option<PathBuf> {
-    let path = Path::new(entry.get("path")?.as_str()?);
-    Some(base.join(path))
-}
-
-pub(super) fn dependency(table: &toml::Value, base: &Path, name: &str) -> Option<PathBuf> {
-    path_of(table.get("dependencies")?.get(name)?, base)
-}
-
-pub(super) fn package_name(manifest: &toml::Value) -> Option<&str> {
-    manifest.get("package")?.get("name")?.as_str()
-}
-
 /// Writes the crate an app's world archive is built from under `out`: the
 /// world table, linking `exact-apple-world` and the packages the app's
 /// `worlds` names and nothing else (A8). Each package is found among the
@@ -547,23 +546,6 @@ pub(super) fn linked(
         dependencies.insert(package.clone(), toml::Value::Table(dep));
     }
     let engine = engine.unwrap_or_else(|| root.into());
-    let mut patches = toml::map::Map::new();
-    for (registry, table) in app
-        .get("patch")
-        .and_then(|p| p.as_table())
-        .into_iter()
-        .flatten()
-    {
-        let mut rebased = toml::map::Map::new();
-        for (name, patch) in table.as_table().into_iter().flatten() {
-            let mut patch = patch.clone();
-            if let (Some(dir), Some(fields)) = (path_of(&patch, app_dir), patch.as_table_mut()) {
-                fields.insert("path".into(), dir.display().to_string().into());
-            }
-            rebased.insert(name.clone(), patch);
-        }
-        patches.insert(registry.clone(), toml::Value::Table(rebased));
-    }
     let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
         .into_iter()
         .find(|p| p.is_file());
@@ -571,7 +553,7 @@ pub(super) fn linked(
         dirs: world_dirs,
         dependencies,
         engine,
-        patches,
+        patches: patches(&app, app_dir),
         lock,
     })
 }
@@ -638,9 +620,7 @@ fn table_crate_with_dirs(
     fs::write(dir.join("Cargo.toml"), written)?;
     fs::write(dir.join("lib.rs"), table_source(worlds)?)?;
     if let Some(lock) = lock {
-        if !dir.join("Cargo.lock").exists() {
-            fs::copy(&lock, dir.join("Cargo.lock"))?;
-        }
+        surface::refresh_lock(&lock, &dir)?;
     }
     Ok((dir.join("Cargo.toml"), world_dirs))
 }
@@ -799,20 +779,74 @@ fn world_release_cargo_configs(target: &str, debug_info: bool) -> &'static [&'st
     }
 }
 
+/// Baking writes the table, fonts and shader bundles on every save. Keep
+/// unchanged inputs at their old write times so Cargo can skip the final LTO.
+fn stable_table(
+    generated: &Path,
+    dir: &Path,
+    worlds: &BTreeMap<String, String>,
+    bundles: impl Iterator<Item = String>,
+) -> Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let lock = generated.join(surface::APP_LOCK);
+    if lock.is_file() {
+        surface::refresh_lock(&lock, dir)?;
+    }
+    let mut sources = BTreeSet::from(["Cargo.toml".to_owned(), "lib.rs".to_owned()]);
+    if surface::has_drawer(worlds) {
+        sources.insert(surface::FONTS.to_owned());
+        for (index, row) in worlds.values().enumerate() {
+            if surface::drawer(row).is_some() {
+                sources.insert(surface::shader_file(index));
+            }
+        }
+    }
+    sources.extend(bundles);
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let bundle = (name.starts_with("world-") || name.starts_with("surface-"))
+            && (name.ends_with(".shaders") || name.ends_with(".assets"));
+        if (name == surface::FONTS || bundle) && !sources.contains(name.as_ref()) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    for name in sources {
+        let path = dir.join(&name);
+        let bytes = fs::read(generated.join(name))?;
+        if !fs::read(&path).is_ok_and(|old| old == bytes) {
+            fs::write(path, bytes)?;
+        }
+    }
+    Ok(dir.join("Cargo.toml"))
+}
+
+#[derive(Default)]
+pub(super) struct ArchiveOptions {
+    pub debug_info: bool,
+    pub snapshot_capture: bool,
+    pub keep: bool,
+}
+
 pub(super) fn build_archive_with_options(
     root: &Path,
     app_dir: &Path,
     (worlds, given): (&BTreeMap<String, String>, &surface::Given),
     target: &str,
     out_dir: &Path,
-    debug_info: bool,
-    snapshot_capture: bool,
+    options: ArchiveOptions,
 ) -> Result<PathBuf> {
+    let ArchiveOptions {
+        debug_info,
+        snapshot_capture,
+        keep,
+    } = options;
     let (manifest, world_dirs) = table_crate_with_dirs(root, app_dir, worlds, out_dir)?;
     let crate_dir = manifest.parent().unwrap();
     let (baked, baked_assets, mut verified_bundles) =
         bake_and_verify_world_shaders(root, worlds, &world_dirs, target, crate_dir)?;
-    let lock = crate_dir.join("Cargo.lock");
+    let lock = crate_dir.join(surface::APP_LOCK);
     let lock = lock.is_file().then_some(lock.as_path());
     let surfaces = surface::bake(
         root,
@@ -853,6 +887,12 @@ pub(super) fn build_archive_with_options(
         std::env::var("RUSTFLAGS").ok().as_deref(),
         &extra_flags,
     );
+    let manifest = if keep {
+        let bundles = baked.into_values().chain(baked_assets.into_values());
+        stable_table(crate_dir, &out_dir.join("world-link"), worlds, bundles)?
+    } else {
+        manifest
+    };
     let manifest_str = manifest.display().to_string();
     let mut cargo_args = strings(&[
         "build",
@@ -919,10 +959,32 @@ pub fn link_swift_product(
     worlds: bool,
 ) -> Result<()> {
     return_if!(cfg!(target_os = "macos") || !worlds => run_swift(args, out).map(drop));
-    args.extend(world_link_flags());
+    set_world_exports(args);
     run_swift(args, out)?;
     let globals = xcrun(&["llvm-nm", "-gU", "-j"], &[executable])?;
     verify_world_link(&globals)
+}
+
+fn set_world_exports(args: &mut Vec<String>) {
+    // ld64.lld refuses a mix of export and hide lists. A release with a
+    // provider can already have an export list, even an empty one.
+    if let Some(i) = args
+        .windows(2)
+        .position(|pair| pair == ["-Xlinker", "-no_exported_symbols"])
+    {
+        args.splice(
+            i..i + 2,
+            swift_args("-Xlinker", ["-exported_symbol", "_main"]),
+        );
+    }
+    if args.iter().any(|arg| arg == "-exported_symbol") {
+        args.extend(swift_args(
+            "-Xlinker",
+            ["-exported_symbol", "_exact_world_mount"],
+        ));
+    } else {
+        args.extend(world_link_flags());
+    }
 }
 
 fn world_link_flags() -> Vec<String> {

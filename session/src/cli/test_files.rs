@@ -186,14 +186,18 @@ impl Builds {
     }
 }
 
+/// The path as seen from `cwd`.
+fn shown<'a>(cwd: &Path, file: &'a Path) -> &'a Path {
+    let within = |cwd: &Path| file.strip_prefix(cwd).ok();
+    within(cwd)
+        .or_else(|| within(&cwd.canonicalize().ok()?))
+        .unwrap_or(file)
+}
+
 fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Diagnostic {
     let entry = crate::test_driver::entry(app);
     let file = error.file.as_deref().unwrap_or(&entry);
-    let relative = file
-        .strip_prefix(cwd)
-        .ok()
-        .or_else(|| file.strip_prefix(cwd.canonicalize().ok()?).ok())
-        .unwrap_or(file);
+    let relative = shown(cwd, file);
     let fix = Fix::command("Check the app", Applicability::None, ["exact", "check"]);
     let message = format!("[{}] {}", error.id, error.message);
     let mut finding = record(ids::SESSION_REFUSED, message, fix);
@@ -230,7 +234,12 @@ impl Count {
 type Ran = (TestResult, Vec<String>);
 
 /// Runs the files of each app on one published page.
-fn browsed(publish: &web_test::Publish, files: &[&TestFile]) -> Vec<Vec<Ran>> {
+fn browsed(
+    publish: &web_test::Publish,
+    cwd: &Path,
+    files: &[&TestFile],
+    findings: &mut Vec<Diagnostic>,
+) -> Vec<Vec<Ran>> {
     let mut ran: Vec<_> = files.iter().map(|_| Vec::new()).collect();
     for (first, file) in files.iter().enumerate() {
         if files[..first].iter().any(|before| before.app == file.app) {
@@ -245,10 +254,13 @@ fn browsed(publish: &web_test::Publish, files: &[&TestFile]) -> Vec<Vec<Ran>> {
                 test,
             })
         });
-        let mut results = web_test::run(publish, &file.app, &cases.collect::<Vec<_>>());
+        let mut results = web_test::run(publish, &file.app, &cases.collect::<Vec<_>>(), findings);
         for at in members {
             ran[at] = results.by_ref().take(files[at].tests.len()).collect();
         }
+    }
+    for range in findings.iter_mut().filter_map(|f| f.range.as_mut()) {
+        range.file = shown(cwd, Path::new(&range.file)).display().to_string();
     }
     ran
 }
@@ -341,7 +353,9 @@ fn run_on(
     };
     let files: Vec<_> = named(request).into_iter().map(read).collect();
     let read: Vec<_> = files.iter().filter_map(|(_, f)| f.as_ref().ok()).collect();
-    let mut browser = web.map(|publish| browsed(publish, &read).into_iter());
+    let mut findings = Vec::new();
+    let mut browser =
+        web.map(|publish| browsed(publish, &request.cwd, &read, &mut findings).into_iter());
     let mut tests = read.iter().flat_map(|file| &file.tests);
     let mut builds = Builds {
         builder: build,
@@ -350,7 +364,6 @@ fn run_on(
         apps: BTreeMap::new(),
     };
     let mut rows = Vec::new();
-    let mut findings = Vec::new();
     let mut all = Count::default();
     let mut told = BTreeSet::new();
     let mut lines = Vec::new();
@@ -414,6 +427,16 @@ fn summary(lines: &[(PathBuf, Option<Count>)], all: &Count) -> String {
     text
 }
 
+/// The inputs in order. A `clock` step can fire one timer thousands of times in a row.
+fn trace(inputs: &[String]) -> String {
+    let runs = inputs.chunk_by(|a, b| a == b);
+    let said = runs.map(|run| match run.len() {
+        1 => run[0].clone(),
+        times => format!("{} ({times} times)", run[0]),
+    });
+    said.collect::<Vec<_>>().join("; ")
+}
+
 fn report(
     file: &TestFile,
     platform: Option<&'static str>,
@@ -460,11 +483,11 @@ fn report(
                 }
             }
         }
-        let mut asides = said.clone();
+        let mut asides: Vec<_> = said.iter().map(|said| (None, said.clone())).collect();
         // No step fails when the app cannot use a reply, so say it beside the test.
-        for cause in result.watch.unusable {
-            if unusable.insert(cause.clone()) {
-                asides.push(format!("the app could not use a reply: {cause}"));
+        for (at, cause) in result.watch.unusable {
+            if unusable.insert((at.map(|at| (at.line, at.col)), cause.clone())) {
+                asides.push((at, format!("the app could not use a reply: {cause}")));
             }
         }
         inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
@@ -476,14 +499,15 @@ fn report(
         result.failures.append(&mut result.assertions);
         // What the session's end said that fails nothing: beside the test's row, and a
         // warning.
-        for sentence in &asides {
+        for (at, sentence) in &asides {
             let mut finding = explain(ids::SESSION_REFUSED, sentence);
             finding.severity = exact_diag::Severity::Warning;
+            finding.range = at.and_then(&mut range);
             findings.push(finding);
         }
         // A launch preference can fail at the initial checkpoint, before any input.
         let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
-        let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
+        let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", trace(&inputs));
         for (index, (span, why)) in result.failures.iter().enumerate() {
             let mut finding = explain(ids::VERIFY_FALSE, repeated.as_ref().unwrap_or(why));
             finding.range = range(*span);

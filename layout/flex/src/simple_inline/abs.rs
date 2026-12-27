@@ -1,8 +1,6 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
-use super::support::{
-    content_width_over, scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID,
-};
+use super::support::{scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF};
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -37,15 +35,18 @@ pub(super) fn abs_child_is_simple(
             || cinfo.has_leaf
             || !cs.has_no_gutter()
             || is_grid && !non_scrolling_overflow(cs)
-            || (cs.size[0].is_auto()
-                && (cs.inset[3].is_auto() || cs.inset[1].is_auto())
-                && !shrinks_to_max_content(cs))
         {
             return false;
         }
         true
     } else {
         simple_childless_box(tree, ch, cinfo, allowed)
+            || cinfo.has_leaf
+                && allowed & ALLOW_LEAF != 0
+                && cs.has_no_gutter()
+                && tree.text_style(ch).properties.is_none()
+                && (tree.leaf_source(ch).flatten())
+                    .is_some_and(|source| is_absolute_image_of_given_size(cs, source.as_ref()))
     }
 }
 
@@ -106,24 +107,15 @@ pub(super) fn place_simple_abs_children(
             cold.solve_childless_absolute(ctx, (ch, &cinfo), abs)?
         } else {
             if abs.shrinks {
-                // The shrink-to-fit width is the max-content width when that fits
-                // (CSS Positioned Layout 3 §5.1); otherwise it reads min-content too.
-                if !shrinks_to_max_content(cs) || holds_wrapping_column(tree, ctx.arena, ch) {
-                    return None;
-                }
-                let (room, given) = (abs.room[0], (env, abs.space.percent_basis[0]));
-                let mut w = content_width_over(ch, given, U::MAX, ctx, cold, budget, depth)?;
-                if w > room {
-                    w = content_width_over(ch, given, room, ctx, cold, budget, depth)?.max(room);
-                }
-                abs.space.available[0] = Available::Definite(w);
+                let used = cold.depth() - depth;
+                cold.shrink_absolute(ctx, (ch, &cinfo), abs, used, budget)?;
             }
             let slot = prev.map(|pf| (pf, placed.len()));
             let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &abs.space);
             let (id, child_run) = match reused {
                 Ok((id, _)) => (id, 0),
                 Err(earlier) => {
-                    let id = solve_child_container(
+                    let solved = solve_child_container(
                         (ch, &cinfo),
                         cs.display,
                         &abs.space,
@@ -132,8 +124,15 @@ pub(super) fn place_simple_abs_children(
                         earlier,
                         budget,
                         depth,
-                    )?;
-                    (id, cold.last_serial())
+                    );
+                    // The width offered is final, though not fixed.
+                    let solved = solved.map(|id| (id, cold.last_serial()));
+                    let used = cold.depth() - depth;
+                    // Its container can stand at a width that is not given. Its own is known.
+                    let held = core::mem::replace(&mut cold.general_held, false);
+                    let solved = cold.or_general((ch, &cinfo), &abs.space, solved, used, budget);
+                    cold.general_held = held;
+                    solved?
                 }
             };
             (id, child_run, ctx.arena.read_child(id, cs)?)
@@ -238,17 +237,6 @@ fn height_proof(definite: bool) -> HeightProof {
     } else {
         HeightProof::Measured
     }
-}
-
-/// Whether a positioned box's automatic width is its max-content width whenever that
-/// fits: a block or flex container with no maximum width, a zero or automatic minimum (a bound
-/// changes the fit), no stretch keyword and no aspect ratio.
-fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
-    matches!(cs.display, Display::Block | Display::Flex)
-        && (cs.min_size[0].is_auto() || cs.min_size[0].is_zero_px())
-        && cs.max_size[0].is_auto()
-        && !cs.uses_stretch(0)
-        && cs.aspect_ratio.is_none()
 }
 
 /// Whether only its self-alignment keeps a box from simple absolute sizing, and nothing

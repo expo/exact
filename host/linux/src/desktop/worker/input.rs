@@ -184,21 +184,24 @@ pub(in crate::desktop) enum Action {
     Contact(Target, Box<exact_engine_api::Contact>),
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
-    /// Press a status item or a row of its menu: its node and generation.
+    /// Press a status item or a row of its menu: the era of its item, its node and generation.
     #[cfg(feature = "tray")]
-    Status(u32, u32),
+    Status(u64, u32, u32),
     /// The window hid behind its status item, or came back for this many times.
     #[cfg(feature = "tray")]
     Kept(bool, u16),
     Submit(Target, u64),
-    Hover(Target, bool),
+    Hover(Target, Option<[f32; 4]>),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
+    /// A key by name, and the lock keys that are on.
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
-    FieldKey(Target, String),
+    FieldKey(Target, String, u8),
     #[cfg(feature = "origin")]
     Change(Target, String),
-    Editor(Target, u64, bool),
+    /// A field gains or loses the focus. The last value is the node and generation of the
+    /// element that had the focus before or gets it now.
+    Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
     End,

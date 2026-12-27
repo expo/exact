@@ -15,6 +15,16 @@ pub fn stateless_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Prod
     product(req, env, Publication::Stateless, None, None)
 }
 
+/// As [`stateless_product`], for a host with a secret store: the bytecode carries the
+/// `secret.keep` lines that no name in `reserved` takes.
+pub fn stateless_product_keeping_secrets(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+    reserved: &exact_js_admit::secrets::Reservations,
+) -> Result<Product, BuildError> {
+    product(req, env, Publication::Stateless, None, Some(reserved))
+}
+
 type Product = (Option<String>, String, Vec<u8>);
 
 pub fn native_product(
@@ -22,26 +32,25 @@ pub fn native_product(
     env: &PublicEnv,
     actor: bool,
 ) -> Result<Product, BuildError> {
-    product(
-        req,
-        env,
-        if actor {
-            Publication::Actor
-        } else {
-            Publication::Shared
-        },
-        None,
-        None,
-    )
+    product(req, env, raw_publication(actor), None, None)
+}
+
+fn raw_publication(actor: bool) -> Publication {
+    if actor {
+        Publication::Actor
+    } else {
+        Publication::Shared
+    }
 }
 
 /// retain the private map for the exact output of this invocation.
 pub fn native_product_with_map(
     req: &BuildRequest<'_>,
     env: &PublicEnv,
+    actor: bool,
 ) -> Result<(Product, String), BuildError> {
     let mut map = String::new();
-    let product = product(req, env, Publication::Shared, Some(&mut map), None)?;
+    let product = product(req, env, raw_publication(actor), Some(&mut map), None)?;
     Ok((product, map))
 }
 

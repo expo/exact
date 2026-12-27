@@ -73,15 +73,18 @@ pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
-    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, COMPUTED_SIZE,
-    EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
+    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, BOUND_DIALOG_VALUE,
+    COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
 };
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     parse_source_partial_raw, same_launch, Partial, SyntaxError,
 };
-pub use platform_arms::{platform_view, select_platform};
+pub use platform_arms::{
+    compares_platform, platform_closes, platform_view, select_platform, select_platform_files,
+    undecided_platform, UndecidedPlatform,
+};
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
@@ -186,6 +189,7 @@ impl std::fmt::Display for Span {
 /// `syntax-call-ambiguous`).
 pub const HOST_COMMANDS: &[&str] = &[
     "blur",
+    "copyImage",
     "copyText",
     "deliveryActivate",
     "deliveryCheck",
@@ -232,10 +236,12 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `clearStorageData(id)`: the cookies and storage of that frame's partition.
+    "clearStorageData",
     // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
     "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:
-    // a picture of the frame's guest into an `app:/` file, answered by `capture=`.
+    // a picture of a canvas or a frame's guest into an `app:/` file, answered by `capture=`.
     "captureScreenshot",
     // @ref LLP 1020.002 D11 — `<webview>.openDevTools()`: the platform's inspector for the
     // frame's guest, in a window of its own.
@@ -265,7 +271,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // @ref LLP 1121 D5 — `setMode("dark-style", "dim")`: the window's app
     // modes, as `setScheme` is its scheme. The runner's own.
     "setMode",
-    // @ref LLP 1069.002 D2 — `HTMLInputElement.showPicker()` on a file input.
+    // @ref LLP 1069.002 D4
     "showPicker",
     // `startTrace_EXPERIMENTAL()` records the display link's callbacks until
     // `stopTrace_EXPERIMENTAL()`, which puts the trace on the clipboard as JSON

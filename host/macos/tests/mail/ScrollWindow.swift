@@ -580,14 +580,6 @@ extension ExactMacAppDelegate {
       fatalError("expected blue parent, got \(cleared)")
     }
     func press(_ name: String) {
-      // A reveal can be lost if core has yet to hear where the last one took the list.
-      let reports = host.scrollReports
-      let settled = Date().addingTimeInterval(1)
-      while !(reports.pending.isEmpty && reports.answers.isEmpty && reports.due.isEmpty),
-        Date() < settled
-      {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-      }
       guard let id = find(name), host.performAccessiblePress(id) else {
         fatalError("missing \(name)")
       }
@@ -605,8 +597,14 @@ extension ExactMacAppDelegate {
     press("end")
     waitForOffset("rows", 2468)
     expect("item-65", "Row 65")
+    // Keep the previous reveal's report in this turn until after the next request.
+    inbox.revealPosition(NSPoint(x: 0, y: 2428))
+    precondition(host.scrollReports.pending[inbox.nodeId]?.offset == 2428)
     press("center")
+    host.flushMacScrollReports()
     waitForOffset("rows", 1248)
+    expect("item-33", "Row 33")
+    expect("reading", "row:0:1248:r31:8")
     press("visible")
     press("missing")
     press("reveal")
@@ -641,9 +639,15 @@ extension ExactMacAppDelegate {
             isARepeat: true, keyCode: key == "j" ? 38 : 40)!)
       }
     }
+    // Put row 50 at the lower padding edge. Each key must advance a full row.
+    inbox.revealPosition(NSPoint(x: 0, y: 1868))
+    precondition(host.scrollReports.pending[inbox.nodeId]?.offset == 1868)
     repeatKey("j", 10)
+    host.flushMacScrollReports()
     expect("selection", "60")
     waitForOffset("rows", 2268)
+    expect("item-60", "Row 60")
+    expect("reading", "row:0:2268:r56:28")
     repeatKey("k", 7)
     expect("selection", "53")
     waitForOffset("rows", 2108)
@@ -824,8 +828,11 @@ extension ExactMacAppDelegate {
     checkEdge(1)
     snap("chapters", 150, 125)
     snap("chapters", 125 + pixel, 125)
+    // The last card cannot align until there is more content after it.
+    snap("last-card", 340, 350)
     press("advance")
     expect("stage", "1")
+    waitForOffset("last-card", 400)
     // The pager keeps its page as its pages widen.
     waitForOffset("pager", 520)
     // The app hears of the new offset. The reader has not scrolled, so nothing ends.
@@ -852,12 +859,19 @@ extension ExactMacAppDelegate {
     snap("other-pages", 220, 205)
     press("advance")
     expect("stage", "3")
+    // A half-point shift before the page must not lose it on the next resize.
+    waitForOffset("pager", 560)
     snap("chapters", 132, 132)
     snap("chapters", 131, 123)
     snap("pages", 420, 420)
     snap("pages", 550, 600)
     snap("other-pages", 230, 230)
     snap("other-pages", 490, 370)
+    press("advance")
+    expect("stage", "4")
+    waitForOffset("pager", 520)
+    // The app writes scrollLeft as the last card moves.
+    waitForOffset("last-card", 100)
     precondition(mask.path === path, "scrolling rebuilt the strip mask")
     strip.automaticallyAdjustsContentInsets = false
     strip.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 84)

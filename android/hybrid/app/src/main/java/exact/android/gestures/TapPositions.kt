@@ -7,7 +7,7 @@ internal fun GestureController.pressSample(canvas: ExactCanvasView, event: Motio
     val local = event.getX(index) / density to event.getY(index) / density
     val point = scene.tapPositions(longArrayOf(id.toLong()), canvasRoot, local.first, local.second, ::transformFor)
     val (x, y) = canvas.pagePoint(local.first, local.second)
-    val release = "$x,$y,${event.heldKeys},$detail"
+    val release = "$x,$y,${event.heldKeys or event.pressFacts(index)},$detail"
     if (point.isEmpty()) return release
     return "$release,${Double.fromBits(point[1])},${Double.fromBits(point[2])}"
 }
@@ -18,6 +18,22 @@ internal fun ExactCanvasView.pagePoint(x: Float, y: Float): Pair<Float, Float> {
     val origin = IntArray(2).also(::getLocationOnScreen)
     val base = IntArray(2).also(viewport::getLocationOnScreen)
     return x + (origin[0] - base[0]) / density to y + (origin[1] - base[1]) / density
+}
+
+/** A point of this canvas, in pixels, as a pointer record has it: in the box of a node, and in the page. */
+internal fun ExactCanvasView.pointerPlace(id: Int, x: Float, y: Float): String {
+    val (left, top) = x / density to y / density
+    val local = scene.tapPositions(longArrayOf(id.toLong()), renderRootOverride, left, top, gestures::transformFor)
+    val (pageX, pageY) = pagePoint(left, top)
+    val box = if (local.isEmpty()) "$pageX,$pageY" else "${Double.fromBits(local[1])},${Double.fromBits(local[2])}"
+    return "$box,$pageX,$pageY"
+}
+
+/** 0 for a mouse, 16 for a finger and 32 for a pen, beside [heldKeys]. */
+internal fun MotionEvent.pointerType(index: Int) = when (getToolType(index)) {
+    MotionEvent.TOOL_TYPE_MOUSE -> 0
+    MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> 32
+    else -> 16
 }
 
 /** Shift, Control, Alt and Meta as bits 1, 2, 4 and 8. */

@@ -239,29 +239,102 @@ pub(crate) fn check_link_interactions(
 
 const NEUTRAL_VALUE: &str = "-exact-neutral-value";
 
-pub(crate) fn check_neutral_value(
+pub(crate) fn check_slider_values(
     control: Option<&str>,
     attrs: &[contract_syntax::Attr],
 ) -> Result<(), LowerError> {
-    let Some(a) = attrs.iter().find(|a| a.name == NEUTRAL_VALUE) else {
-        return Ok(());
-    };
-    if control != Some("range") {
-        return err(
-            "lower-attr-tag",
-            "use `-exact-neutral-value` on an `input type=\"range\"`, whose fill starts there",
-            a.span,
-        );
-    }
-    let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
-    if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
-        return err(
-            "lower-attr-value",
-            "`-exact-neutral-value` takes a number between `min` and `max`",
-            a.span,
-        );
+    for a in attrs.iter().filter(|a| {
+        matches!(
+            a.name.as_str(),
+            NEUTRAL_VALUE | "-exact-enabled-min" | "-exact-enabled-max"
+        )
+    }) {
+        if control != Some("range") {
+            return err(
+                "lower-attr-tag",
+                format!("use `{}` on an `input type=\"range\"`", a.name),
+                a.span,
+            );
+        }
+        let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
+        if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
+            return err(
+                "lower-attr-value",
+                format!("`{}` takes a number", a.name),
+                a.span,
+            );
+        }
     }
     Ok(())
+}
+
+/// A `select` that asks for the pushed list, without the request where no host pushes one.
+pub(crate) fn pushed_select(
+    tag: &str,
+    attrs: &[contract_syntax::Attr],
+    ios_target: bool,
+) -> Result<Option<Vec<contract_syntax::Attr>>, LowerError> {
+    const REQUEST: &str = "navigationPresentation";
+    let Some(a) = attrs.iter().find(|a| tag == "select" && a.name == REQUEST) else {
+        return Ok(None);
+    };
+    if !matches!(&a.value, Expr::Str(word, _) if word == "push") {
+        return err(
+            "lower-attr-value",
+            "`navigationPresentation` on a `select` is `\"push\"`, which opens its options as a page of the navigation stack on iOS; leave it out for the pop-up menu",
+            a.span,
+        );
+    }
+    if let Some(bar) = attrs.iter().find(|a| a.name == "toolbarPlacement") {
+        return err(
+            "lower-attr-value",
+            "a `select` in the search bar shows its options as segments; remove `navigationPresentation` or `toolbarPlacement`",
+            bar.span,
+        );
+    }
+    Ok((!ios_target).then(|| {
+        attrs
+            .iter()
+            .filter(|a| a.name != REQUEST)
+            .cloned()
+            .collect()
+    }))
+}
+
+/// HTML's `list` does not apply to a password, a hidden input or a checkbox
+/// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-list>).
+pub(crate) fn check_suggestions(
+    tag: &str,
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<(), LowerError> {
+    // `control` has no name for these: the compiler reads each as a text field.
+    fn without(value: &Expr) -> Option<&str> {
+        match value {
+            Expr::Str(kind, _) => ["password", "hidden"]
+                .iter()
+                .any(|k| kind.eq_ignore_ascii_case(k))
+                .then_some(kind),
+            Expr::Ternary(_, yes, no, _) => without(yes).or_else(|| without(no)),
+            Expr::Let { body, .. } => without(body),
+            _ => None,
+        }
+    }
+    let Some(a) = attrs.iter().find(|a| a.name == "list") else {
+        return Ok(());
+    };
+    let kind = attrs.iter().find(|a| a.name == "type");
+    let why = match control.or_else(|| without(&kind?.value)) {
+        _ if crate::native::is_module_tag(tag) => return Ok(()),
+        _ if tag != "input" => {
+            format!("`list` names the `datalist` of an `input`, not of `{tag}`")
+        }
+        Some("range" | "date" | "time" | "datetime-local") => return Ok(()),
+        Some("stepper") => "a stepper has no track to mark. Remove `list`, or remove `appearance=\"-exact-stepper\"` to show a slider".into(),
+        Some(kind) => format!("`list` works on a text, range, date, time or colour field, not on `type=\"{kind}\"`"),
+        None => return Ok(()),
+    };
+    err("lower-attr-tag", why, a.span)
 }
 
 /// @ref LLP 1141.002 D1 — a search tab keeps its tab role. Links and forms
@@ -476,9 +549,9 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
 /// A filter for this input only (LLP 1069.002 D1).
 pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
 
-const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On the web, use a comma-separated list of extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*`, `files` for any file, `text/plain` and `text/uri-list`.";
+const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On macOS and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
 
-fn drop_token(token: &str) -> bool {
+pub(crate) fn drop_token(token: &str) -> bool {
     let token = token.to_ascii_lowercase();
     match token.strip_prefix("x-exact/") {
         Some(name) => {
@@ -680,7 +753,15 @@ pub(crate) fn range_attrs(
     // negative or positive. Its `value` stays its text: the field edits text,
     // and `1.` is on the way to `1.5`.
     let names: &[&str] = match control {
-        Some("range") => &["value", "min", "max", "step", NEUTRAL_VALUE],
+        Some("range") => &[
+            "value",
+            "min",
+            "max",
+            "step",
+            NEUTRAL_VALUE,
+            "-exact-enabled-min",
+            "-exact-enabled-max",
+        ],
         None if tag == "input" => &["min", "max", "step"],
         None if tag == "progress" => &["value", "max"],
         _ => &[],
@@ -962,7 +1043,8 @@ impl Lowerer<'_> {
                 }
                 "border-radius"
                     if literals(&a.value).is_some_and(|vs| {
-                        vs.iter().any(|v| v.trim().split_whitespace().nth(1).is_some() || v.contains('/'))
+                        use exact_kernel_style::style::sides::{elliptical, values};
+                        vs.iter().any(|v| values(v).len() > 1 || elliptical(v))
                     }) =>
                 {
                     return refuse(
@@ -1040,6 +1122,7 @@ impl Lowerer<'_> {
                             | "blur"
                             | "focusin"
                             | "focusout"
+                            | "accessibilityfocuschange"
                             | "keycapture"
                             | "key"
                             | "keyup"
@@ -1048,7 +1131,7 @@ impl Lowerer<'_> {
                 {
                     return refuse(
                         "lower-button-context",
-                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `keydown`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
+                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `accessibilityfocuschange`, `keydown`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
                     );
                 }
                 _ => {}

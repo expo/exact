@@ -9,6 +9,8 @@ mod constants;
 pub(crate) use constants::{evaluate, initial, keeps, settled, ConstantScope};
 #[path = "binding-members.rs"]
 mod members;
+#[path = "binding-missing.rs"]
+pub(crate) mod missing;
 #[path = "binding-stops.rs"]
 pub(crate) mod stops;
 #[path = "binding-styles.rs"]
@@ -556,7 +558,7 @@ fn version_inputs(
                 Opcode::LoadSlot => {
                     let index = crate::resource::slots(plan)
                         .binary_search(&id)
-                        .map_err(|_| "binding dependency slot")?;
+                        .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
                         format!("bindingVersions[{index}]")
                     } else {
@@ -762,7 +764,9 @@ pub(crate) fn keep(
 ) -> String {
     let deps = crate::shapes::inputs(plan, scope, deps);
     if scope.flat {
-        let compute = census.view_functions.callback(plan, scope, body);
+        let compute = census
+            .view_functions
+            .callback(plan, scope, &census.css_sheet, body);
         format!("kept({id},k,{deps},{compute})")
     } else {
         format!("kept({id},k,{deps},()=>{body})")

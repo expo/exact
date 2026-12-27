@@ -6,6 +6,7 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let [x, y] = [23.5, -0.25].map(f32::to_bits);
     let commands = [
         HostCommand::Focus(9),
+        HostCommand::ShowPicker(23),
         HostCommand::Share(Some(Box::new(exact_core_engine::ShareRequest {
             origin: None,
             title: String::new(),
@@ -30,6 +31,7 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let wire: Vec<_> = commands.into_iter().flat_map(host_command_wire).collect();
     let expected = [
         (2, 9),
+        (104, 23),
         (53, 0),
         (12, b'X' as u32),
         (83, 0xe9),
@@ -106,8 +108,9 @@ fn kinds_in_source() -> Vec<u32> {
     ] {
         for arm in source.split(arm).skip(1) {
             let kinds = kinds(arm);
-            // Two arms pass on the words of others.
+            // Two arms pass on the words of others. No Apple build admits `then=` of `motion`.
             let passes = arm.contains("share::encode") || arm.starts_with("Host(");
+            let passes = passes || arm.starts_with("AwaitMotion(");
             assert_ne!(passes, !kinds.is_empty(), "no kind was read in {arm}");
             found.extend(kinds);
         }

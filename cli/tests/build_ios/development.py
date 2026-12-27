@@ -360,6 +360,29 @@ component App:
                 with self.assertRaisesRegex(dev.Refusal, dev.APP_GROUPS) as refused:
                     dev.grants(profile, required, None, self.now)
                 self.assertIn(shared[1], refused.exception.fix)
+        for suffix, capability in (("extended-virtual-addressing", "Extended Virtual Addressing"),
+                                   ("increased-memory-limit", "Increased Memory Limit")):
+            key = "com.apple.developer.kernel." + suffix
+            required = {**REQUIRED, key: True}
+            for allowed in (True, False, None, 1):
+                profile = dict(self.profile, Entitlements={**self.profile["Entitlements"], key: allowed})
+                if allowed is True:
+                    self.assertIs(dev.grants(profile, required, None, self.now)[key], True)
+                else:
+                    with self.assertRaisesRegex(dev.Refusal, key) as refused:
+                        dev.grants(profile, required, None, self.now)
+                    self.assertIn(capability, refused.exception.fix)
+        required = {**REQUIRED, dev.MAIL_CLIENT: True}
+        for allowed in (True, False, None, "true"):
+            entitlements = {**self.profile["Entitlements"], dev.MAIL_CLIENT: allowed}
+            profile = dict(self.profile, Entitlements=entitlements)
+            with self.subTest(allowed=allowed):
+                if allowed is True:
+                    self.assertIs(dev.grants(profile, required, None, self.now)[dev.MAIL_CLIENT], True)
+                    continue
+                with self.assertRaisesRegex(dev.Refusal, dev.MAIL_CLIENT) as refused:
+                    dev.grants(profile, required, None, self.now)
+                self.assertIn("Apple grants this entitlement on request", refused.exception.fix)
         push = "aps-environment"
         required = {**REQUIRED, push: "development"}
         self.assertEqual(dev.grants(self.profile, required, None, self.now)[push], "development")
@@ -427,11 +450,16 @@ component App:
 
         with patch.object(dev, "run", local):
             background = HEALTH + ".background-delivery"
-            required = {**REQUIRED, HEALTH: True, background: True}
+            capabilities = {HEALTH: True, background: True,
+                            "com.apple.developer.kernel.extended-virtual-addressing": True,
+                            "com.apple.developer.kernel.increased-memory-limit": True,
+                            dev.SERVICES: ["CloudKit"], dev.CONTAINERS: ["iCloud." + ID],
+                            dev.ENVIRONMENT: "Development"}
+            required = {**REQUIRED, **capabilities}
             for refused, allowed in ((HEALTH, None), (HEALTH, False), (HEALTH, 1), (background, None),
                                      (background, 1), (None, True)):
                 profile = self.root / "health.mobileprovision"
-                permits = {HEALTH: True, background: True}
+                permits = capabilities.copy()
                 if refused:
                     permits[refused] = allowed
                 permits = {key: value for key, value in permits.items() if value is not None}
