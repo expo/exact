@@ -152,6 +152,50 @@ fn a_terminal_key_supplies_the_keyboard_event_an_action_declares() {
     assert_eq!(engine.dispatch_terminal_key(None, None, "Tab"), Ok(false));
 }
 
+#[test]
+fn a_terminal_key_says_where_the_focus_is_what_came_before_and_which_locks_are_on() {
+    use exact_engine_api::{Answered, Question};
+    let source = r#"component App:
+  state log = ""
+  action first(k: string, e: KeyboardEvent):
+    if k == "ArrowDown":
+      preventDefault()
+  action last(k: string, e: KeyboardEvent):
+    log = `${log}${k} ${e.target}${e.defaultPrevented ? " prevented" : ""}${e.getModifierState("CapsLock") ? " caps" : ""}${e.getModifierState("NumLock") ? " num" : ""};`
+  view:
+    column keydown=last:
+      column keydown=first:
+        input id="title" testId="title" aria-label="Title"
+        input testId="unnamed" aria-label="Unnamed"
+      text log testId="log"
+"#;
+    let mut engine = open_terminal(source);
+    let mut node = |id: &str| {
+        let find = Question::Find { test_id: id.into() };
+        let Ok(Answered::Node(node)) = engine.sync(find) else {
+            panic!("{id} must be mounted");
+        };
+        node
+    };
+    let [title, unnamed, log] = ["title", "unnamed", "log"].map(&mut node);
+    for (focus, key, locks) in [
+        (title, "a", exact_core_plan::CAPS_LOCK),
+        (title, "ArrowDown", 0),
+        (unnamed, "b", exact_core_plan::NUM_LOCK),
+        (None, "c", 0),
+    ] {
+        engine
+            .dispatch_display_key(focus, None, key, None, locks)
+            .unwrap();
+    }
+    assert_eq!(
+        engine.sync(Question::Text { node: log.unwrap() }),
+        Ok(Answered::Texts(vec![
+            "a title caps;ArrowDown title prevented;b  num;c ;".into()
+        ]))
+    );
+}
+
 /// The rule of `bubbling_keys`: an action that reads the event lets the key go on, and one that
 /// takes only its name keeps it.
 #[test]

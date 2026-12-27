@@ -1033,6 +1033,13 @@ pub fn key_surfaces<'a>(
         })
 }
 
+/// The fields that a person types in, and not the other controls that `input` writes.
+pub fn text_fields(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    p.nodes.iter().filter(|node| {
+        node.node_type == NodeType::TextInput as u8 && form_control(p, node).is_none()
+    })
+}
+
 /// Whether a canvas that takes keys can open the software keyboard.
 pub fn canvas_keyboard(p: &Plan, events: &[EventKind]) -> bool {
     key_surfaces(p, events).any(|node| {

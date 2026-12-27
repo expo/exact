@@ -220,6 +220,8 @@ fn publish(
 ) -> Envelope {
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {
+            #[cfg(test)]
+            crate::unbound_tests::check(&prepared.files);
             match output::publish_recorded(
                 &options.out,
                 prepared.files,

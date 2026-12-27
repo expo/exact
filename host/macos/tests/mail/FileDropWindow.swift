@@ -55,10 +55,11 @@ extension ExactMacAppDelegate {
       precondition($0.hasPrefix("app:/tmp/picked/"))
       return temporary.appendingPathComponent(String($0.dropFirst("app:/tmp/".count)))
     }
-    let contents = copies.map { try? String(contentsOf: $0, encoding: .utf8) }
-    guard contents == ["b.txt", "a b.txt", "c.txt"] else { fatalError("copied \(contents)") }
-    // The app's module reads the first file in the drop action.
+    // The reader releases the first pick while its private copy is open.
     until("read") { text("contents") == "b.txt" }
+    precondition(!manager.fileExists(atPath: copies[0].path))
+    let contents = copies.dropFirst().map { try? String(contentsOf: $0, encoding: .utf8) }
+    guard contents == ["a b.txt", "c.txt"] else { fatalError("copied \(contents)") }
 
     host.teardownForTermination()
     until("removal") {

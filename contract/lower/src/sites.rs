@@ -194,8 +194,8 @@ pub struct Sites {
     pub access_details: Option<Span>,
     /// First `list` on a range, whose suggestions a host marks along the track.
     pub slider_marks: Option<Span>,
-    /// First `list` on a text field.
-    pub text_suggestions: Option<Span>,
+    /// First `list` on another field.
+    pub field_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,
     /// First button with other spoken names.
@@ -204,6 +204,8 @@ pub struct Sites {
     pub button_value: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
+    /// First range that can hide its thumb.
+    pub slider_thumbless: Option<Span>,
     /// First slider with a limit on selectable values.
     pub slider_limits: Option<Span>,
     /// First range drawn as a stepper.
@@ -442,13 +444,15 @@ impl Sites {
             ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
             ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
             ("MouseEvent", "detail") => "MouseEvent.detail",
-            ("PointerEvent", "characterRange") => "PointerEvent.characterRange",
             ("FocusEvent", "within") => {
                 self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
                     if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
                 "FocusEvent.within"
             }
-            _ => return,
+            _ => match contract_types::optional_field(shape, field) {
+                Some(i) => contract_types::OPTIONAL_EVENT_FIELDS[i],
+                None => return,
+            },
         };
         let read = self.event_fields.entry(name).or_insert_with(|| EventField {
             first: span,

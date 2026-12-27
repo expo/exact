@@ -5,17 +5,22 @@ chooses it; the platform's own drawing is the default (LLP 1172.023.007).
 
 `lower` turns the list into a page of quads and glyphs in device pixels. `Renderer` keeps the page
 and draws it at any scroll position, and keeps each glyph it has drawn in an atlas. The host owns
-the device and submits the frames. The renderer draws boxes, solid borders, rectangular clips and
-upright text, and refuses a page with anything else.
+the device and submits the frames. The renderer draws boxes, solid borders, rectangular clips,
+upright text and pictures, and refuses a page with anything else.
+
+The host says in `Pictures` which pictures it has and how large they are, and keeps the pictures
+itself. `Renderer::wanted` names those near the screen, and the host gives the pixels of each, made
+by `RasterKey::resample` on any thread.
 
 `text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
 shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it
-is built with `--cfg exact_tier2_text`, so every build that uses this renderer sets it.
+is built with `--cfg exact_tier2_text`, and pictures with `--cfg exact_typography --cfg
+exact_canvas_images`, so every build that uses this renderer sets all three.
 
 ## Checks
 
 `cargo test -p exact-canonical --lib` and `cargo test -p exact-canonical-text` need no GPU. The pixel
-tests draw on one, and need `export RUSTFLAGS='--cfg exact_tier2_text'`.
+tests draw on one, and need `export RUSTFLAGS='--cfg exact_tier2_text --cfg exact_typography --cfg exact_canvas_images'`.
 
 On a Mac with Xcode:
 
@@ -37,6 +42,9 @@ After a change to `canonical.wgsl`, the Linux tests name the new digest for
 `checks/tests/vulkan.sha256`. If the picture was meant to change, draw the stored ones again with the
 software driver: run `EXACT_CANONICAL_WRITE=1` with the filter `every_device`, and look at the
 difference before you commit it.
+
+`checks/scroll/` holds two programs that scroll one list in a Mac window, drawn by this renderer and
+by AppKit, to compare what each costs.
 
 `text/tests/widths.tsv` holds a browser's widths. To measure them again, open `text/tests/widths.html`
 in Chrome with `--allow-file-access-from-files --font-render-hinting=none

@@ -500,7 +500,7 @@ component Recipients:
 
 Here the first edit draws `@ada` as “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. Copying that selection writes `@ada` as plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
 
-For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. The web field draws text labels only.
+For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message). The web field draws text labels only.
 
 To run an action when a person presses a pill, add `atompress=pressed` to the field, with `action pressed(e: AtomEvent)`. The press leaves the focus and the selection as they are. A pill with `role="none"` still selects its source. [Press a pill](../docs/site/pages/contract-grammar.md#press-a-pill) lists the fields of the event.
 

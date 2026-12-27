@@ -25,13 +25,20 @@ const SOURCE: &str = r#"component App
         button "Inside a swipe" press=act appearance="none" width=240 height=60
       column width=240 height=60 gesture="photo-transform; tap(taps=2); simultaneous(0, 1)" transformrelease=place dblclick=act
         button "Inside a photo" press=act appearance="none" width=240 height=60
+      column width=240 height=60 gesture="swipe(both, knee=40, commit=110, cancel-press=knee)" swipeleft=act swiperight=act
+        button "Until the knee" press=act appearance="none" width=240 height=60
+      button press=act appearance="none" padding=0 width=240 height=60
+        column width=240 height=60 gesture="swipe(both, knee=40, commit=110, cancel-press=knee)" swipeleft=act swiperight=act
+          text "Around"
+      column width=240 height=60 gesture="swipe(both, knee=40, commit=110, cancel-press=knee)" swipeleft=act swiperight=act
+        button "x" press=act appearance="none" padding=0 margin-left=85 width=30 height=60
 "#;
 
 #[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_a_gesture_inside_a_button_takes_its_press() {
     let host: Host =
-        Host::boot(contract::compile(SOURCE).unwrap(), "/", (), (), (240, 300)).unwrap();
+        Host::boot(contract::compile(SOURCE).unwrap(), "/", (), (), (240, 480)).unwrap();
     let mut frames = replies_with::<true>(host, [Action::End], Options::default());
     let frame = frames.swap_remove(0);
     let receipt = Rc::new(Cell::new(frame.receipt));
@@ -65,6 +72,7 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
     let bounds = fixed.compute_bounds(&window).unwrap();
     let (dx, dy) = window.surface_transform();
     let origin = (dx as i32 + bounds.x() as i32, dy as i32 + bounds.y() as i32);
+    let held = Cell::new(false);
     // Each step moves the pointer along the row and then waits.
     let act = |row: i32, steps: &[(i32, &str)]| {
         let mut run = std::process::Command::new("xdotool");
@@ -78,14 +86,19 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
             }
             run.args(["sleep", wait]);
         }
-        let mut child = run.args(["mouseup", "1"]).spawn().unwrap();
-        while child.try_wait().unwrap().is_none() {
-            composition::wait_for_editor_frame(&window);
-        }
-        for _ in 0..5 {
-            composition::wait_for_editor_frame(&window);
-        }
+        let finish = |run: &mut std::process::Command| {
+            let mut child = run.spawn().unwrap();
+            while child.try_wait().unwrap().is_none() {
+                composition::wait_for_editor_frame(&window);
+            }
+            for _ in 0..5 {
+                composition::wait_for_editor_frame(&window);
+            }
+        };
         let pressed = |n: &Native| n.widget.state_flags().contains(gtk4::StateFlags::ACTIVE);
+        finish(&mut run);
+        held.set(mounted.values().any(pressed));
+        finish(std::process::Command::new("xdotool").args(["mouseup", "1"]));
         assert!(!mounted.values().any(pressed), "row {row} stays pressed");
         rx.try_iter()
             .map(|action| match action {
@@ -129,13 +142,36 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
     for (row, steps, expected) in cases {
         assert_eq!(act(row, steps), expected, "row {row}: {steps:?}");
     }
+    // With `cancel-press=knee` the button inside or around the swipe keeps its press, and looks
+    // pressed, until the drag first reaches the knee. A drag counts from where it began.
+    let (short, back) = ([0, 12, 30], [0, 12, 30, 70, 30]);
+    let cases: [(&[i32], bool, &[&str]); 4] = [
+        (&short, true, &["press"]),
+        (&back, false, &[]),
+        (&back[..4], false, &["SwipeRight"]),
+        (&short, true, &["press"]),
+    ];
+    for row in [5, 6] {
+        for (xs, looks, expected) in cases {
+            let steps: Vec<_> = xs.iter().map(|&x| (x, "0.05")).collect();
+            assert_eq!(act(row, &steps), expected, "row {row}: {xs:?}");
+            assert_eq!(held.get(), looks, "row {row} looks pressed: {xs:?}");
+        }
+    }
+    // The button is narrower than the drag, which carries it along, and is back for the next press.
+    for _ in 0..2 {
+        assert_eq!(
+            act(7, &[(0, "0.05"), (12, "0.05"), (38, "0.05")]),
+            ["press"]
+        );
+    }
     // Place the scaled photo’s top edge at the pointer. In local coordinates
     // GTK can round the starting point just above the photo.
     let photo = frame
         .controls
         .iter()
-        .rev()
-        .find(|c| c.meta.has_gesture)
+        .filter(|c| c.meta.has_gesture)
+        .nth(4)
         .unwrap();
     let widget = &mounted[&photo.target].widget;
     let parent = widget.parent().and_downcast::<Fixed>().unwrap();

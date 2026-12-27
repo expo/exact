@@ -352,16 +352,13 @@ pub(super) fn read_values(
     styles: &mut String,
     theme: &mut String,
 ) {
-    let links = match (host, images) {
-        (AdmissionHost::UIKit, false) => "dynamic(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::UIKit, true) => "dynamic_images(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::AppKit, false) => "appkit_development(false)",
-        (AdmissionHost::AppKit, true) => "appkit_development(true)",
-        _ => return,
-    };
+    let mac = host == AdmissionHost::AppKit;
+    if !mac && host != AdmissionHost::UIKit {
+        return;
+    }
     for (link, field) in [(styles, "styles"), (theme, "theme")] {
         if link != "None" {
-            *link = format!("exact_core_link::{links}.{field}");
+            *link = format!("exact_core_link::apple_development({mac}, {images}).{field}");
         }
     }
 }
@@ -1070,7 +1067,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
-        return check_android_commands(p, true, true).map_err(String::from);
+        return check_android_commands(p, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
     } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {

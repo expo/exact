@@ -55,6 +55,7 @@ fn an_apk_supports_right_to_left_layouts_exactly_with_the_language() {
             manifest: None,
             package: "dev.exact.rtl".into(),
             world: None,
+            surfaces: false,
             min_sdk: 29,
             allow_cleartext: false,
         };

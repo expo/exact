@@ -1204,3 +1204,51 @@ component Badge(label: string):
         assert!(gestures.values().all(|(gesture, _)| gesture.tx == 9.));
     }
 }
+
+#[test]
+fn a_press_waits_for_the_knee_and_ends_there_for_good() {
+    const WAITS: u32 = PRESS_WAITS;
+    const KNEE: &str = "swipe(both, knee=40, cancel-press=knee)";
+    // Each drag counts from its first sample past the slop, here at 10. The last sample lifts.
+    let run = |dsl: &str, xs: &[f64]| {
+        let mut s = HybridGestureSession::new(8.);
+        assert_ne!(s.register_dsl(1, dsl), 0);
+        s.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
+        let step = |(i, x): (usize, &f64)| {
+            let phase = if i == xs.len() - 1 { 2 } else { 1 };
+            s.step_pointer(1, phase, *x, 0., i as f64 + 1., 100., 100., &[1])
+        };
+        let states: Vec<_> = xs.iter().enumerate().map(step).collect();
+        (states, s.take_commits().len())
+    };
+    let (began, moved, ended) = (STATE_BEGAN, STATE_CHANGED, STATE_ENDED);
+    assert_eq!(
+        run(KNEE, &[4., 10., 49., 49.]),
+        (vec![0, began | WAITS, moved | WAITS, ended | WAITS], 0)
+    );
+    assert_eq!(
+        run(KNEE, &[-10., -50., -20., -20.]),
+        (vec![began | WAITS, moved, moved, ended], 0)
+    );
+    assert_eq!(
+        run(KNEE, &[10., 60., 60.]),
+        (vec![began | WAITS, moved, ended], 1)
+    );
+    for dsl in ["swipe(both, knee=40)", "pan"] {
+        let (states, _) = run(dsl, &[10., 20., 20.]);
+        assert_eq!(states, [began, moved, ended], "{dsl}");
+    }
+    // The canvas ends the press at the same distance from the start unless the swipe has begun.
+    let mut s = HybridGestureSession::new(8.);
+    s.register_dsl(1, KNEE);
+    s.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
+    let slanted = s.step_pointer(1, 1, 6., 5.5, 1., 100., 100., &[1]);
+    assert_eq!(slanted, began | WAITS);
+    // A hold during the drag takes the press at its deadline, without a sample.
+    let mut s = HybridGestureSession::new(8.);
+    s.register_dsl(1, &format!("{KNEE}; long-press; simultaneous(0, 1)"));
+    s.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
+    s.step_pointer(1, 1, 9., 0., 0.01, 100., 100., &[1]);
+    assert_eq!(s.advance(0.1) & WAITS, WAITS);
+    assert_eq!(s.advance(1.) & WAITS, 0);
+}

@@ -105,12 +105,16 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
             let sends = match plan.handler(id).event {
-                EventKind::Key | EventKind::Keycapture if heard.contains(&id) => continue,
+                EventKind::Key | EventKind::Keycapture | EventKind::Keyup
+                    if heard.contains(&id) =>
+                {
+                    continue
+                }
                 // TalkBack sends it the arrow keys.
                 EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
-                EventKind::Key => "sends `keydown` only to a `canvas` or `view` with `tabindex`, and to what is around it",
-                EventKind::Keycapture => "sends `keycapture` only around a `canvas` or `view` with `tabindex` and `keydown`",
-                EventKind::Keyup => "does not send `keyup`",
+                EventKind::Key => "sends `keydown` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
+                EventKind::Keycapture => "sends `keycapture` only around a text field, or a `canvas` or `view` with `tabindex` and `keydown` or `keyup`",
+                EventKind::Keyup => "sends `keyup` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
                 _ => continue,
             };
             let site = AdmissionSite::Handler(NodesId(index as u32), id);
@@ -151,26 +155,34 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     uses
 }
 
-/// The `keydown` and `keycapture` handlers on the way of a key to a canvas or box that takes it.
+/// The key handlers on the way to and from each field, canvas or box that takes keys.
 fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
+    use EventKind::{Key, Keycapture, Keyup};
     let mut index = exact_core_plan::ComponentCache::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     let bubbling = exact_core_plan::bubbling_keys(plan);
     let mut heard = BTreeSet::new();
-    for surface in exact_core_plan::key_surfaces(plan, &[EventKind::Key]) {
-        let around = mounts.ancestors(&surface);
-        let mut bubbles = true;
-        for node in [surface]
+    let surfaces = exact_core_plan::key_surfaces(plan, &[Key, Keyup]);
+    for target in surfaces.chain(exact_core_plan::text_fields(plan)) {
+        let around = mounts.ancestors(&target);
+        let handlers: Vec<_> = (target.handlers.iter())
+            .chain(around.iter().flat_map(|&id| plan.node(id).handlers.iter()))
+            .map(|id| (id, plan.handler(id)))
+            .collect();
+        let captures = handlers.iter().filter(|(_, h)| h.event == Keycapture);
+        let captures: Vec<_> = captures.map(|(id, _)| *id).collect();
+        let own = [Key, Keyup]
             .into_iter()
-            .chain(around.iter().map(|&id| plan.node(id)))
-        {
-            for id in node.handlers.iter() {
-                let handler = plan.handler(id);
-                if handler.event == EventKind::Keycapture {
-                    heard.insert(id);
-                } else if handler.event == EventKind::Key && bubbles {
-                    heard.insert(id);
-                    bubbles = bubbling.contains(&handler.action);
+            .any(|event| exact_core_plan::handles(plan, &target, event));
+        if !own && captures.is_empty() {
+            continue;
+        }
+        heard.extend(captures);
+        for event in [Key, Keyup] {
+            for (id, handler) in handlers.iter().filter(|(_, h)| h.event == event) {
+                heard.insert(*id);
+                if !bubbling.contains(&handler.action) {
+                    break;
                 }
             }
         }
@@ -207,6 +219,8 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "event_facts.rs"]
+mod event_facts;
 #[path = "press_detail.rs"]
 mod press_detail;
 
@@ -833,7 +847,7 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        for (site, range) in [(sites.slider_marks, true), (sites.text_suggestions, false)] {
+        for (site, range) in [(sites.slider_marks, true), (sites.field_suggestions, false)] {
             errors.extend(
                 site.and_then(|span| {
                     crate::module_targets::suggestions_refusal(target, range, span)
@@ -1089,6 +1103,11 @@ impl SourceMap {
                     format!("`{target}` cannot locate a press within its element. Omit `{field}` or use a web or native window target."),
                 ));
             }
+        }
+        if !sites.event_fields.is_empty() {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            let refused = event_facts::refusals(&sites.event_fields, plan, sites, target);
+            errors.extend(refused.into_iter().map(CompileError::from));
         }
         let character = sites.event_fields.get("PointerEvent.characterRange");
         if let Some(read) = character.filter(|_| !matches!(target, "macos" | "ios")) {

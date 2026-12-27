@@ -2155,6 +2155,15 @@ order and retain the original input for replay. Link the UIKit touch
 reader in `apple/press` only when a press reads the record or the host
 accepts a replacement plan.
 
+A plan can also ask what a key or a press was meant for and what sent it:
+`target`, `defaultPrevented`, `MouseEvent.pointerType` and the lock keys.
+Android and Linux answer. The engine finds the `target` of a press in the
+shown scene and that of a key from the focus. The modifier byte of a press
+adds the pointer in bits 4 and 5 (0 mouse, 1 touch, 2 pen) and Caps Lock
+and Num Lock in bits 6 and 7. A key carries its lock keys before the chord.
+A product whose plan reads none of these fields links none of this code
+(`exact_event_facts`), and an older presenter refuses such a plan.
+
 The host applies a displayed dialog or popover invocation. If its button
 has no press handler, accept the activation with or without a count.
 Dispatching a second press could refuse the popover or change the modal

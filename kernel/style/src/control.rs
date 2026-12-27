@@ -4,6 +4,7 @@
 
 use crate::generated::{NodeType, PropId};
 use crate::props::PropList;
+pub use exact_schema::control::text_maxlength as maxlength_for_type;
 pub use exact_schema::ControlKind;
 
 /// Classify a node as a [`ControlKind`], or `None` when it is not a control.
@@ -173,7 +174,7 @@ pub fn text_maxlength(props: &PropList) -> Option<usize> {
     } else {
         props.str(PropId::Type).unwrap_or("text")
     };
-    exact_schema::control::text_maxlength(ty, value)
+    maxlength_for_type(ty, value)
 }
 
 /// A user-entered replacement truncated on a scalar boundary to the HTML UTF-16 limit.

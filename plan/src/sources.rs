@@ -1,6 +1,9 @@
 //! Which resource sources the runner, the host and the account subsystem answer.
 use crate::TypeKind;
 
+/// The choices of the widgets of one `kind` on the Home Screen, `placedWidgets(kind="…")`.
+pub const PLACED_WIDGETS: &str = "placedWidgets";
+
 /// Sources answered by the runner, with a result shape selected by each reader.
 pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "exactDelivery",
@@ -17,6 +20,7 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "startActivity",
     "updateActivity",
     "endActivity",
+    PLACED_WIDGETS,
     crate::COMMIT_TEXT_RANGE,
     crate::SHARE_SEND,
 ];
