@@ -42,6 +42,8 @@ struct Fragment {
     @location(6) @interpolate(flat) clip: vec4f,
     @location(7) @interpolate(flat) colour: vec4f,
     @location(8) @interpolate(flat) mask: u32,
+    // A pixel inside this box is all inside the quad and its clip, and beside no corner.
+    @location(9) @interpolate(flat) inner: vec4f,
 }
 
 @vertex
@@ -64,6 +66,12 @@ fn vs_main(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
     out.clip = clip;
     out.colour = quad.colour;
     out.mask = quad.mask;
+    let top = max(quad.outer_y.x, quad.outer_y.y);
+    let bottom = max(quad.outer_y.z, quad.outer_y.w);
+    let inner = outer + vec4f(0.0, top, 0.0, -bottom);
+    out.inner = vec4f(max(inner.xy, clip.xy), min(inner.zw, clip.zw));
+    // A border has no inside.
+    if any(quad.hole.zw > quad.hole.xy) { out.inner = vec4f(0.0, 0.0, -1.0, -1.0); }
     return out;
 }
 
@@ -121,21 +129,26 @@ fn coverage(centre: vec2f, box: vec4f, rx: vec4f, ry: vec4f) -> f32 {
 fn fs_main(in: Fragment) -> @location(0) vec4f {
     let centre = in.position.xy;
     let first = vec2<u32>(centre - floor(in.outer.xy));
+    let inside = all(centre - 0.5 >= in.inner.xy) && all(centre + 0.5 <= in.inner.zw);
+    // Most pixels of most screens. What follows gives them the same.
+    if inside && in.mask == PICTURE { return textureLoad(texels, first, 0); }
     // Premultiplied, in steps of 1/255.
     var ink = vec4<u32>(vec3<u32>(in.colour.rgb * 255.0 + 0.5), 255u);
     var part: f32;
     if in.mask == PICTURE {
         ink = vec4<u32>(textureLoad(texels, first, 0) * 255.0 + 0.5);
         part = coverage(centre, in.outer, in.outer_x, in.outer_y);
-    } else if in.mask == NO_MASK {
-        let hole = coverage(centre, in.hole, in.hole_x, in.hole_y);
-        part = in.colour.a * max(coverage(centre, in.outer, in.outer_x, in.outer_y) - hole, 0.0);
-    } else {
+    } else if in.mask != NO_MASK {
         let texel = first + vec2<u32>(in.mask & 0xffffu, in.mask >> 16u);
         let covered = u32(textureLoad(texels, texel, 0).r * 255.0 + 0.5);
         part = f32((covered * u32(in.colour.a * 255.0 + 0.5) + 127u) / 255u) / 255.0;
+    } else if inside {
+        part = in.colour.a;
+    } else {
+        let hole = coverage(centre, in.hole, in.hole_x, in.hole_y);
+        part = in.colour.a * max(coverage(centre, in.outer, in.outer_x, in.outer_y) - hole, 0.0);
     }
-    part *= box_coverage(centre, in.clip);
+    if !inside { part *= box_coverage(centre, in.clip); }
     // Whole steps of 1/255, multiplied in integers. A blend of whole steps is a multiple of
     // 1/255 of a step, and 255 is odd, so no device has a tie to round its own way. The bias
     // keeps the common coverages, such as a half, off a tie here.
