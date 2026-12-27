@@ -1004,15 +1004,20 @@ component App:
       button "Second" press=openSecond testId="tab-second"
 
 component First:
+  state presses = 0
+  action add:
+    presses = presses + 1
   view:
     column height="100%":
       Page(name="first")
       text "Only here" testId="only"
+    button "Another root" press=add testId="root"
 
 component Second:
   view:
     column height="100%":
       Page(name="second")
+      button "Silent" testId="silent"
 
 component Page(name: string):
   state presses = 0
@@ -1036,13 +1041,16 @@ component Page(name: string):
     let cache = workspace_root().join("target/macos-probe-tabs");
     let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
     let adds: String = (0..6).map(|n| format!("press:add-{n};")).collect();
-    let steps = format!("press:tab-second;{adds}type:who:Ada;scroll:main:300;scroll-settle:main");
+    let steps = format!(
+        "press:tab-second;press:silent;{adds}type:who:Ada;scroll:main:300;scroll-settle:main"
+    );
     let hidden = [
         "press:only",
         "hover:only",
         "drag:only:9,9",
         "press:gone",
         "wait-for:only:25",
+        "press:root",
     ];
     let report = run_with_probe_and_script(
         &host.executable,

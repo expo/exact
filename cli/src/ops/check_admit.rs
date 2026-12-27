@@ -196,6 +196,40 @@ const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `
 
 const GRID_REPAIR: &str = r#"Write one literal track list, which can fit its columns to the width: `repeat(auto-fill, minmax(160px, 1fr))`. For other tracks in a wide window, put a grid for each width under an `if` that reads `exactViewport()`, not in `@media`. A `state` of type `bool` can choose between two literals, as in `(open ? "1fr 1fr" : "1fr")`, in an app that sets no `grid-column` or `grid-row`."#;
 
+/// The values that keep a computed overflow from choosing between showing and clipping.
+fn overflow_repair(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<String> {
+    use exact_core_plan::BindingKey;
+    let mut scrolls = BTreeSet::new();
+    let in_scroll = |id| {
+        plan.nodes.iter().any(|node| {
+            exact_schema::NodeType::from_wire(node.node_type)
+                .is_some_and(exact_schema::NodeType::scrolls_by_default)
+                && node.bindings.iter().any(|bound| bound == id)
+        })
+    };
+    for site in sites {
+        let (AdmissionSite::Binding(id) | AdmissionSite::NodeBinding(_, id)) = *site else {
+            return None;
+        };
+        let binding = plan.binding(id);
+        let overflow = matches!(binding.style_id()?, StyleId::OverflowX | StyleId::OverflowY);
+        if !overflow || in_scroll(id) {
+            return None;
+        }
+        exact_core_plan::binding_closed_values(plan, &binding, |value| {
+            let word = value
+                .as_str()
+                .filter(|word| matches!(*word, "auto" | "scroll"));
+            scrolls.extend(word.map(|word| format!("`{word}`")));
+            Some(())
+        });
+    }
+    let scrolls = Vec::from_iter(scrolls).join(" and ");
+    (!scrolls.is_empty()).then(|| {
+        format!("Take {scrolls} out of the choice and put content that scrolls in a `scroll`. A box or a text can choose between `visible`, `hidden` and `clip`.")
+    })
+}
+
 /// The style attributes that a refusal is about. Its key names an inner feature.
 fn authored_styles(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<BTreeSet<String>> {
     use exact_core_plan::BindingKey;
@@ -536,6 +570,11 @@ pub(super) fn push_admission_missing(
             let names = Vec::from_iter(styles.into_iter().flatten()).join(", ");
             let hint = if computed && names.contains("grid-template") {
                 Some(GRID_REPAIR.into())
+            } else if let Some(repair) = sites
+                .filter(|_| computed)
+                .and_then(|ids| overflow_repair(ctx.plan, ids))
+            {
+                Some(repair)
             } else {
                 guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from))
             };

@@ -607,10 +607,10 @@ class ExactCanvasView(
                     scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null, themeState.surfaceArgb(isDarkMode)) { drawPage(it) }
                 }
                 drawPage(canvas)
-                if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
                     drawOldPage(canvas, pb)
                 }
+                if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
             }
             gestures.drawReorderOverlay(canvas) { rec, row ->
                 drawNodeBody(rec, row, row.width * density, row.height * density, childrenCanCache = false, childCacheDepth = 1)

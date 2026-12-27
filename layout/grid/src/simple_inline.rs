@@ -1,6 +1,6 @@
 //! Synchronous cold inline fast path for horizontal sparse-row CSS Grids with
 //! definite inline size and fixed/flexible columns (no auto-repeat, no
-//! `fr` rows, no baselines, no out-of-flow children).
+//! `fr` rows that share space, no baselines, no out-of-flow children).
 mod patch;
 mod patch_env;
 pub(crate) mod support;
@@ -9,7 +9,7 @@ use crate::geometry::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::sizing::finalize_simple_tracks;
-use crate::tracks::{unit, Breadth, SmallBuf, Track};
+use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
@@ -53,8 +53,8 @@ impl BoxGeometry {
     }
 
     fn simple_row(&self, style: &BoxStyle, row: usize, calc: &CalcTable) -> Option<Track> {
-        use Breadth::{Auto, Fixed};
-        let (track, cyclic) = Track::new(
+        use Breadth::{Auto, Fixed, Flex, MaxContent, MinContent};
+        let (mut track, cyclic) = Track::new(
             row as i64,
             (style.grid.rows.len(), style.grid.rows.get(row)),
             &style.grid_container.auto_tracks[1],
@@ -62,6 +62,20 @@ impl BoxGeometry {
             calc,
         )
         .ok()?;
+        // Rows stretch and share space only in a grid with a height or a limit of it (CSS Grid 2
+        // §12.7.1, §12.8). Elsewhere every row that is as high as its content is an `auto` row.
+        if self.basis[1].is_none() && self.limits[1] == [LayoutUnit::ZERO, LayoutUnit::MAX] {
+            if matches!(track.min, MinContent | MaxContent) {
+                track.min = Auto;
+            }
+            if match track.max {
+                MinContent | MaxContent => true,
+                Flex(factor) => i128::from(factor) >= ONE_FR && only_flexible_row(style, row),
+                _ => false,
+            } {
+                track.max = Auto;
+            }
+        }
         // A fixed maximum can cap a content-based automatic minimum.
         match (track.min, track.max) {
             (Auto, Auto) | (Fixed(_), Fixed(_) | Auto) if !cyclic => Some(track),
@@ -76,6 +90,17 @@ impl BoxGeometry {
             || item.automatic_content_minimum(1)
             || matches!(resolve_length(item.size[1], None, calc), Ok(Some(_)))
     }
+}
+
+/// Whether no other row of the grid is flexible. A size for implicit rows can give several.
+fn only_flexible_row(style: &BoxStyle, row: usize) -> bool {
+    let flexible = |track: &&GridTrackSize| match track {
+        GridTrackSize::MinMax(pair) => matches!(pair.1, GridTrackSize::Fr(_)),
+        track => matches!(track, GridTrackSize::Fr(_)),
+    };
+    let rows = &style.grid.rows;
+    let sizes = rows.iter().chain(&style.grid_container.auto_tracks[1]);
+    row < rows.len() && sizes.filter(flexible).count() == 1
 }
 
 /// Whether an item in flow has none of the features that need the general solver.
