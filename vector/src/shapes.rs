@@ -4,13 +4,7 @@ use crate::{
     lower::{dashes, dashes::to_user_units, Lowered},
     record::*,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
-
-mod copies;
-use copies::Template;
+use std::sync::Arc;
 
 /// What state gives one shape. The numbers are bits, so that equal rows compare equal.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -23,30 +17,11 @@ pub struct ShapeValues {
     pub dashes: Option<Arc<str>>,
 }
 
-/// The `svg` or an element in it, as the scene has it now.
-#[derive(Debug, Clone, Copy)]
-pub struct Element<'a> {
-    pub node: u32,
-    pub parent: Option<u32>,
-    pub site: u32,
-    pub shape: &'a ShapeValues,
-}
-
-/// What a drawing shows now.
-#[derive(Debug)]
-pub struct Now {
-    pub record: Arc<Record>,
-    /// The place in the elements of the one that gives each row of the record its value.
-    pub from: Vec<Option<usize>>,
-}
-
 /// A record and the `pathLength` of its shapes whose dashes or outlines come from state.
 #[derive(Debug, Clone)]
 pub struct Drawing {
     record: Arc<Record>,
-    path_lengths: BTreeMap<u16, f32>,
-    /// What each element inside a loop draws, by site.
-    templates: BTreeMap<u32, Template>,
+    path_lengths: Vec<(u16, f32)>,
 }
 
 impl Lowered {
@@ -54,16 +29,14 @@ impl Lowered {
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         let mut bytes = try_encode(&self.record)?;
         append_path_lengths(&mut bytes, &self.path_lengths)?;
-        append_parts(&mut bytes, &self.parts)?;
         Ok(bytes)
     }
 }
 
 impl Drawing {
     pub fn read(bytes: &[u8]) -> Result<Self, &'static str> {
-        let Baked { record, path_lengths, parts } = decode_drawing(bytes)?;
-        let templates = copies::templates(&record, &parts);
-        Ok(Self { record: Arc::new(record), path_lengths, templates })
+        let (record, path_lengths) = decode_drawing(bytes)?;
+        Ok(Self { record: Arc::new(record), path_lengths })
     }
 
     /// The values that follow state, colours among them.
@@ -71,34 +44,14 @@ impl Drawing {
         &self.record.rows
     }
 
-    /// Whether the elements of the scene decide which shapes the record has.
-    pub fn has_loops(&self) -> bool {
-        !self.templates.is_empty()
-    }
-
-    /// The record with the values that each shape has now. `elements` are in document order.
-    pub fn now(&self, elements: &[Element<'_>]) -> Now {
-        if self.has_loops() {
-            let copies = copies::of(self, elements);
-            return Self::fill(&Arc::new(copies.record), &copies.path_lengths, copies.from, elements);
-        }
-        let from = |row: &Row| elements.iter().position(|e| e.site == row.site);
-        let from = self.record.rows.iter().map(from).collect();
-        Self::fill(&self.record, &self.path_lengths, from, elements)
-    }
-
-    fn fill(
-        record: &Arc<Record>,
-        path_lengths: &BTreeMap<u16, f32>,
-        from: Vec<Option<usize>>,
-        elements: &[Element<'_>],
-    ) -> Now {
-        let mut now = record.clone();
-        let mut bound = BTreeSet::new();
-        for (row, from) in record.rows.iter().zip(&from) {
+    /// The record with the values that each shape has now. `values` finds them by the site of a row.
+    pub fn now<'a>(&self, values: impl Fn(u32) -> Option<&'a ShapeValues>) -> Arc<Record> {
+        let mut now = self.record.clone();
+        let mut bound = std::collections::BTreeSet::new();
+        for row in &self.record.rows {
             let Some(n) = row.what.shape() else { continue };
             let shape = Arc::make_mut(&mut now).nodes[usize::from(n)].shape.as_mut().expect("a row names a shape");
-            let values = from.map(|i| elements[i].shape);
+            let values = values(row.site);
             let metric =
                 |i: usize| values.map(|v| f32::from_bits(v.metrics[i])).filter(|n| n.is_finite()).unwrap_or(0.0);
             bound.insert(n);
@@ -135,7 +88,7 @@ impl Drawing {
             if shape.dashes.is_empty() {
                 continue;
             }
-            let units = path_lengths.get(&n).copied();
+            let units = self.path_lengths.iter().find(|(node, _)| *node == n).map(|&(_, units)| units);
             let length = units.unwrap_or_else(|| estimate_path_length(&shape.geometry));
             if check_dash_count(length, &shape.dashes).is_err() {
                 shape.width = 0.0;
@@ -146,6 +99,6 @@ impl Drawing {
                 to_user_units(shape, &outline, units, 1.0 / 256.0);
             }
         }
-        Now { record: now, from }
+        now
     }
 }

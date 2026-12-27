@@ -580,14 +580,6 @@ extension ExactMacAppDelegate {
       fatalError("expected blue parent, got \(cleared)")
     }
     func press(_ name: String) {
-      // A reveal can be lost if core has yet to hear where the last one took the list.
-      let reports = host.scrollReports
-      let settled = Date().addingTimeInterval(1)
-      while !(reports.pending.isEmpty && reports.answers.isEmpty && reports.due.isEmpty),
-        Date() < settled
-      {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-      }
       guard let id = find(name), host.performAccessiblePress(id) else {
         fatalError("missing \(name)")
       }
@@ -605,8 +597,14 @@ extension ExactMacAppDelegate {
     press("end")
     waitForOffset("rows", 2468)
     expect("item-65", "Row 65")
+    // Keep the previous reveal's report in this turn until after the next request.
+    inbox.revealPosition(NSPoint(x: 0, y: 2428))
+    precondition(host.scrollReports.pending[inbox.nodeId]?.offset == 2428)
     press("center")
+    host.flushMacScrollReports()
     waitForOffset("rows", 1248)
+    expect("item-33", "Row 33")
+    expect("reading", "row:0:1248:r31:8")
     press("visible")
     press("missing")
     press("reveal")
@@ -641,9 +639,15 @@ extension ExactMacAppDelegate {
             isARepeat: true, keyCode: key == "j" ? 38 : 40)!)
       }
     }
+    // Put row 50 at the lower padding edge. Each key must advance a full row.
+    inbox.revealPosition(NSPoint(x: 0, y: 1868))
+    precondition(host.scrollReports.pending[inbox.nodeId]?.offset == 1868)
     repeatKey("j", 10)
+    host.flushMacScrollReports()
     expect("selection", "60")
     waitForOffset("rows", 2268)
+    expect("item-60", "Row 60")
+    expect("reading", "row:0:2268:r56:28")
     repeatKey("k", 7)
     expect("selection", "53")
     waitForOffset("rows", 2108)

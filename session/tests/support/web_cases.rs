@@ -78,6 +78,7 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         .join("../tools/browser/launch.mjs")
         .canonicalize()
         .unwrap();
+    let mut requests = include_str!("../../../session/web/requests.mjs").to_owned();
     let mut helper = include_str!("../../../session/web/helper.mjs")
         .replace(
             "'../../tools/browser/launch.mjs'",
@@ -278,12 +279,18 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         _=>panic!("Unknown mutation {seed}"),
     };
     if !anchor.is_empty() {
-        assert!(helper.contains(anchor));
-        helper = helper.replacen(anchor, mutation, 1);
+        let file = if helper.contains(anchor) {
+            &mut helper
+        } else {
+            &mut requests
+        };
+        assert!(file.contains(anchor));
+        *file = file.replacen(anchor, mutation, 1);
     }
     fs::write(tools.join("session/web/helper.mjs"), helper).unwrap();
     let gestures = include_str!("../../../session/web/gestures.mjs");
     fs::write(tools.join("session/web/gestures.mjs"), gestures).unwrap();
+    fs::write(tools.join("session/web/requests.mjs"), requests).unwrap();
     for (name, source) in files {
         fs::write(root.join(name), source).unwrap();
     }

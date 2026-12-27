@@ -8,6 +8,8 @@ mod gestures;
 mod pages;
 #[path = "web_tests/replies.rs"]
 mod replies;
+#[path = "web_tests/streams.rs"]
+mod streams;
 #[path = "web_tests/web_only.rs"]
 mod web_only;
 
@@ -419,6 +421,18 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
 /// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
 /// warning about a reply that the app cannot use names no line.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
+    wrong_lines_fail(BOTH, manifest, app, module, suite)
+}
+
+const BOTH: &[&str] = &["exact test", "exact test web"];
+
+fn wrong_lines_fail(
+    commands: &[&str],
+    manifest: &str,
+    app: &str,
+    module: &str,
+    suite: &str,
+) -> Vec<String> {
     let mut files = vec![
         ("app.json", manifest.as_bytes()),
         ("app.contract", app.as_bytes()),
@@ -439,7 +453,7 @@ fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &st
     }
     let wrong = wrong_lines(suite);
     let mut messages = Vec::new();
-    for command in ["exact test", "exact test web"] {
+    for command in commands {
         let (out, _) = run(command, &files);
         let lines: Vec<_> = (out.findings.iter())
             .filter(|f| f.severity == exact_diag::Severity::Error)
@@ -1098,7 +1112,6 @@ prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
 fail secret "auth.token" as unavailable
-answer events "message" with [at 99 {}]
 emit "id" done with 1
 release emit first
 request POST "/a" {}
@@ -1144,6 +1157,7 @@ tap "id" mediasession "play"
         "Locale",
         "Stored",
         "BeforeData",
+        "AnswerEvents",
         "AnswerFetch",
         "FailFetch",
         "PassFetch",

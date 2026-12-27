@@ -62,7 +62,7 @@ typealias MacRevealMeasure = (UInt32, CGPoint) -> Void
     measure != nil || !snapshot.inert(id)
   else { return }
   let intraRow = kind >= Float.leastNormalMagnitude.bitPattern
-  let smooth = !intraRow && kind >= 32 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  let smooth = !intraRow && kind >= 32
   var rect = node.frame
   if let margin = edges[id] {
     rect.origin.x -= margin.left
@@ -112,12 +112,20 @@ typealias MacRevealMeasure = (UInt32, CGPoint) -> Void
       next.x = min(range.width, max(0, next.x))
       next.y = min(range.height, max(0, next.y))
       measure?(key, next)
+      // A smooth request to follow the growing end yields to the gesture, even when
+      // the distance or Reduce Motion would turn it into a jump. Leave the parent still.
+      if smooth, kind & 3 == 2, scroll.isLiveScrolling, next.x == current.x,
+        next.y > current.y, !scroll.leavesMeasuredEnd(at: next.y)
+      {
+        return
+      }
       if measure == nil {
         scroll.discardDeferredPlacement(leavingEnd: scroll.leavesMeasuredEnd(at: next.y))
       }
       if measure == nil, next != current {
         // A distant virtual window has no intermediate rows to animate through.
-        if smooth, abs(current.y - next.y) < port.height, abs(current.x - next.x) < port.width,
+        if smooth, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+          abs(current.y - next.y) < port.height, abs(current.x - next.x) < port.width,
           let clip = clip as? RangeClipView
         {
           let origin = CGPoint(x: range.minX + next.x, y: range.minY + next.y)
