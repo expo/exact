@@ -328,3 +328,48 @@ fn glass_group_survives_recycled_ancestors() -> Result<()> {
         },
     )
 }
+
+#[test]
+#[ignore = "reads two mounted sessions on the iOS simulator"]
+fn tree_samples_live_traits_per_session() -> Result<()> {
+    let source = contract_source("session-traits", include_str!("session-traits.contract"))?;
+    check_products(
+        "session-traits",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (overridden, cleared) = launch(
+                device,
+                product,
+                "session-traits",
+                &["--two", "--session-traits"],
+                Some("cleared"),
+            )?;
+            let cleared = cleared.unwrap();
+            let inherited = json!({
+                "userInterfaceStyle": "light",
+                "preferredContentSizeCategory": "UICTContentSizeCategoryL",
+                "accessibilityContrast": "normal",
+                "layoutDirection": "leftToRight",
+            });
+            let local = json!({
+                "userInterfaceStyle": "dark",
+                "preferredContentSizeCategory": "UICTContentSizeCategoryAccessibilityM",
+                "accessibilityContrast": "high",
+                "layoutDirection": "rightToLeft",
+            });
+            for (tree, first) in [(&overridden, &local), (&cleared, &inherited)] {
+                for (i, expected) in [first, &inherited].into_iter().enumerate() {
+                    let session = &tree["sessions"][i];
+                    assert!(session["nodes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|n| n["text"] == "Grouped row"));
+                    assert_eq!(&session["traits"], expected, "session {i}");
+                }
+            }
+            Ok(())
+        },
+    )
+}

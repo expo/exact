@@ -377,6 +377,10 @@ has_local_calls=0
 if [ -f "$nv_stage/src/calls.kt" ]; then
     has_local_calls=1
 fi
+has_launch=0
+if [ -f "$nv_stage/src/launch.kt" ]; then
+    has_launch=1
+fi
 has_clipboard_html=0
 if [ -f "$nv_stage/src/Sanitizer.kt" ]; then
     has_clipboard_html=1
@@ -431,15 +435,17 @@ fi
 has_app_http=0
 has_app_upload=0
 has_app_download=0
+has_app_secrets=0
 if [ "$app_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
         exit 1
     fi
-    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" >> "$stage/providers.meta"
+    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" >> "$stage/providers.meta"
     has_app_http=$(provider_flag app_http)
     has_app_upload=$(provider_flag app_upload)
     has_app_download=$(provider_flag app_download)
+    has_app_secrets=$(provider_flag app_secrets)
 else
     rm -f "$stage/assets/app.ibc"
 fi
@@ -646,21 +652,16 @@ for option in \
     "$has_shared_settings:shared_settings" \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
-    "$has_wakelock:wakelock"
+    "$has_wakelock:wakelock" \
+    "$has_transforms:transforms" \
+    "$has_gradients:gradients" \
+    "$has_background_layers:background_layers" \
+    "$has_backdrop_blur:backdrop_blur"
 do
     if [ "${option%%:*}" = 1 ]; then
         rustflags="--cfg exact_${option#*:} $rustflags"
     fi
 done
-if [ "$has_transforms" = "1" ]; then
-    rustflags="--cfg exact_transforms $rustflags"
-fi
-if [ "$has_gradients" = "1" ]; then
-    rustflags="--cfg exact_gradients $rustflags"
-fi
-if [ "$has_backdrop_blur" = "1" ]; then
-    rustflags="--cfg exact_backdrop_blur $rustflags"
-fi
 if [ "$has_hrefs" = "1" ]; then
     rustflags="--cfg exact_hrefs $rustflags"
 fi
@@ -688,6 +689,9 @@ if [ "$has_app_upload" = 1 ]; then
 fi
 if [ "$has_app_download" = 1 ]; then
     rustflags="--cfg exact_app_download $rustflags"
+fi
+if [ "$has_app_secrets" = 1 ]; then
+    rustflags="--cfg exact_app_secrets $rustflags"
 fi
 if [ "$profile" = host-dev ]; then
     rustflags="--cfg exact_android_diagnostics $rustflags"
@@ -744,7 +748,7 @@ jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
-    "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_play;" \
+    "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
@@ -753,6 +757,7 @@ for option in \
     "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
+    "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
@@ -1218,6 +1223,7 @@ for f in "$host_dir"/*.kt; do
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
+        "$has_launch:launch/LaunchingApplication.kt" \
         "$has_native_views:ExactNativeViewHostStub.kt" \
         "$has_delivery:DeliveryStub.kt"
     do
@@ -1228,6 +1234,10 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+case "$has_gradients$has_background_layers" in
+    10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
+    11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
+esac
 if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi
@@ -1278,6 +1288,11 @@ if [ "$has_video$has_audio" != "00" ]; then
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+    if [ "$has_app_secrets" = 1 ]; then
+        set -- "$@" "$host_dir/ibex/KeptSecrets.kt"
+    else
+        set -- "$@" "$host_dir/ibex/KeptSecretsStub.kt"
+    fi
 fi
 if [ "$has_app_upload" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppUpload.kt"

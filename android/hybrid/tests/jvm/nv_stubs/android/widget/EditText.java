@@ -16,7 +16,6 @@ public class EditText extends TextView {
     public void setTypeface(android.graphics.Typeface face) {}
     public void setTextColor(int color) {}
     public void setHintTextColor(int color) {}
-    public void setBackground(android.graphics.drawable.Drawable background) {}
     public void setPadding(int left, int top, int right, int bottom) {}
     public android.text.InputFilter[] getFilters() { return new android.text.InputFilter[0]; }
     public int getPaddingLeft() { return 0; }
