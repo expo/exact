@@ -34,9 +34,8 @@ impl Level {
         matches!(self, Self::User | Self::PointsAndUser)
     }
 
-    /// The position layer is a web module. Only the Android provider has a native points file.
     pub fn native_source_count(self, target: Target) -> usize {
-        let points = target == Target::Android && self.has_points();
+        let points = (target == Target::Android || target.is_apple()) && self.has_points();
         1 + usize::from(self != Self::Camera) + usize::from(points)
     }
 
@@ -80,6 +79,7 @@ pub fn has_layers(plan: &exact_plan::Plan) -> bool {
 
 pub const PROVIDER: &str = "mapkit";
 pub const EVENT: &str = "onregionchange";
+pub(super) const SWIFT_POINTS: &[u8] = include_bytes!("../swift/MapPoints.swift");
 pub(super) const LAYERS: &[u8] = include_bytes!("../swift/MapLayers.swift");
 pub(super) const SWIFT: &[u8] = include_bytes!("../swift/MapProvider.swift");
 
@@ -409,7 +409,7 @@ fn points(schema: &mut ModuleSchema) {
                     "The points to show. The default is all of them.",
                 ),
             ],
-            doc: "The points of a GeoJSON file, on Android and the web.".into(),
+            doc: "The points of a GeoJSON file.".into(),
         },
     ]);
     let view = &mut schema.views[0];
@@ -418,7 +418,7 @@ fn points(schema: &mut ModuleSchema) {
         TypeRef::Option {
             inner: Box::new(list(named("MapPoints"))),
         },
-        "Files of points, on Android and the web.",
+        "Files of points.",
     ));
     view.events.push(ViewEventDecl {
         name: "pointpress".into(),

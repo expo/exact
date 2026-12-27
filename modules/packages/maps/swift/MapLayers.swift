@@ -1,15 +1,24 @@
 import MapKit
 
 #if os(macOS)
-  private typealias Paint = NSColor
-  private typealias Picture = NSImage
+  typealias Paint = NSColor
+  typealias Picture = NSImage
 #else
-  private typealias Paint = UIColor
-  private typealias Picture = UIImage
+  typealias Paint = UIColor
+  typealias Picture = UIImage
 #endif
 
 extension MapCenter {
   fileprivate var point: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
+}
+
+func mapColor(_ hex: String) -> Paint? {
+  guard hex.first == "#", [7, 9].contains(hex.utf8.count),
+    hex.dropFirst().allSatisfy(\.isHexDigit),
+    let rgba = UInt32(hex.dropFirst() + (hex.count == 7 ? "ff" : ""), radix: 16)
+  else { return nil }
+  func byte(_ shift: Int) -> CGFloat { CGFloat((rgba >> shift) & 255) / 255 }
+  return Paint(red: byte(24), green: byte(16), blue: byte(8), alpha: byte(0))
 }
 
 private struct Path: Equatable {
@@ -21,23 +30,15 @@ private struct Path: Equatable {
   let width: Double
 
   func renderer() -> MKOverlayPathRenderer? {
-    func color(_ hex: String) -> Paint? {
-      guard hex.first == "#", [7, 9].contains(hex.utf8.count),
-        hex.dropFirst().allSatisfy(\.isHexDigit),
-        let rgba = UInt32(hex.dropFirst() + (hex.count == 7 ? "ff" : ""), radix: 16)
-      else { return nil }
-      func byte(_ shift: Int) -> CGFloat { CGFloat((rgba >> shift) & 255) / 255 }
-      return Paint(red: byte(24), green: byte(16), blue: byte(8), alpha: byte(0))
-    }
     let points = coordinates.map(\.point)
-    guard let stroke = color(stroke), width > 0, width.isFinite,
+    guard let stroke = mapColor(stroke), width > 0, width.isFinite,
       points.allSatisfy(CLLocationCoordinate2DIsValid),
       let first = coordinates.first, let second = coordinates.first(where: { $0 != first }),
       fill == nil || coordinates.contains(where: { $0 != first && $0 != second })
     else { return nil }
     let result: MKOverlayPathRenderer
     if let fill {
-      guard let paint = color(fill) else { return nil }
+      guard let paint = mapColor(fill) else { return nil }
       result = MKPolygonRenderer(polygon: MKPolygon(coordinates: points, count: points.count))
       result.fillColor = paint
     } else {
@@ -96,12 +97,14 @@ private final class Pin: MKPointAnnotation {
   }
 }
 
-final class MapSurface: MapCamera {
+class MapLayers: MapCamera {
   private var paths: [String: (Path, MKOverlayPathRenderer)] = [:]
   private var pins: [String: Pin] = [:]
   private var pictures: [String: Picture] = [:]
   /// The offset at which the point of a system pin is on its place.
   private var pinOffset = CGPoint.zero
+
+  func applyPoints(_ props: MapInstance.Props) throws -> Bool { true }
 
   override func apply(_ props: MapInstance.Props) throws {
     let areas = (props.polygons ?? []).map {
@@ -158,6 +161,7 @@ final class MapSurface: MapCamera {
       markers[item.id] = pins[item.id] ?? Pin(item)
     }
 
+    guard try applyPoints(props) else { return }
     try super.apply(props)
     let old = map.overlays
     let overlays = ordered.map { next[$0.key]!.1.overlay }

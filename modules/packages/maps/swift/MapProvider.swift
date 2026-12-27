@@ -36,6 +36,7 @@ final class MapInstance: ExactMaps_Map {
   }
 
   override func destroy() {
+    surface.stop()
     surface.owner = nil
     surface.map.delegate = nil
     #if os(macOS)
@@ -55,6 +56,9 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
   private var mapType: MapType?
   private var viewport = CGRect.zero
   private var appliedPadding: CGFloat = 0
+
+  func stop() {}
+  func regionChanged() {}
 
   func reject(_ field: String, _ detail: String) throws {
     guard requested != nil else {
@@ -195,6 +199,7 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
         echoes.append((region, now))
       }
       last = region
+      regionChanged()
     } catch {
       NSLog("Cannot encode map region: %@", String(describing: error))
     }

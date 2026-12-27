@@ -22,7 +22,7 @@ import enum ExactModules.ModuleCallError
     try map.update(
       .init(
         center: center, zoom: zoom, cameraPaddingBottom: nil, mapType: mapType, polylines: nil,
-        polygons: nil, markers: markers))
+        polygons: nil, markers: markers, points: nil))
   }
   func shop(_ image: String, _ x: Double? = nil, _ priority: Double? = nil) -> MapMarker {
     MapMarker(
@@ -101,13 +101,13 @@ import enum ExactModules.ModuleCallError
       .init(
         center: phone.center, zoom: 4, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
         polygons: nil,
-        markers: [badPin]))
+        markers: [badPin], points: nil))
     precondition(initial == nil && events.isEmpty)
     try map.update(
       .init(
         center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil, mapType: nil,
         polylines: nil,
-        polygons: nil, markers: nil))
+        polygons: nil, markers: nil, points: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
     let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
     precondition(close.zoom == 22)
@@ -116,7 +116,7 @@ import enum ExactModules.ModuleCallError
         .init(
           center: phone.center, zoom: zoom, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
           polygons: nil,
-          markers: nil))
+          markers: nil, points: nil))
     }
 
     // Two moves in a row: the app's answer to the first arrives after the second.
@@ -142,7 +142,7 @@ import enum ExactModules.ModuleCallError
         .init(
           center: center, zoom: zoom, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
           polygons: nil,
-          markers: nil))
+          markers: nil, points: nil))
     }
     try request(first.center, first.zoom)
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
@@ -210,11 +210,12 @@ import enum ExactModules.ModuleCallError
     try map.update(
       .init(
         center: MapCenter(latitude: 10, longitude: 75), zoom: 12,
-        cameraPaddingBottom: nil, mapType: nil, polylines: nil, polygons: nil, markers: nil))
+        cameraPaddingBottom: nil, mapType: nil, polylines: nil, polygons: nil, markers: nil,
+        points: nil))
     try map.update(
       .init(
         center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88, mapType: nil, polylines: nil,
-        polygons: nil, markers: nil))
+        polygons: nil, markers: nil, points: nil))
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
     precondition(abs(regions.last!.zoom - 12) < 0.001 && camera.safeAreaInsets.bottom == 88)
@@ -225,13 +226,13 @@ import enum ExactModules.ModuleCallError
     let moveEast = MapInstance.Props(
       center: MapCenter(latitude: 10, longitude: 90), zoom: 13, cameraPaddingBottom: 88,
       mapType: nil,
-      polylines: nil, polygons: nil, markers: nil)
+      polylines: nil, polygons: nil, markers: nil, points: nil)
     try map.update(moveEast)
     try map.update(
       .init(
         center: current.center, zoom: current.zoom, cameraPaddingBottom: 88, mapType: nil,
         polylines: nil,
-        polygons: nil, markers: nil))
+        polygons: nil, markers: nil, points: nil))
     setBottomInset(0)
     precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
     precondition(abs(regions.last!.zoom - 12) < 0.001)
@@ -271,7 +272,7 @@ import enum ExactModules.ModuleCallError
         .init(
           center: center, zoom: second.zoom, cameraPaddingBottom: nil, mapType: nil,
           polylines: points.isEmpty ? [] : [line],
-          polygons: [area], markers: [pin]))
+          polygons: [area], markers: [pin], points: nil))
     }
     func wait(_ line: UInt = #line, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
@@ -288,7 +289,7 @@ import enum ExactModules.ModuleCallError
     let polygon = camera.overlays[0]
     let line = camera.overlays[1]
     let price = camera.annotations.first { $0.title == "$249" }!
-    wait { camera.view(for: price) != nil && camera.renderer(for: line) != nil }
+    wait { camera.view(for: price)?.isHidden == false && camera.renderer(for: line) != nil }
     let badge = camera.view(for: price)!
     precondition((camera.renderer(for: line) as? MKPolylineRenderer)?.lineWidth == 6)
     precondition((camera.renderer(for: polygon) as? MKPolygonRenderer)?.fillColor != nil)
@@ -302,7 +303,7 @@ import enum ExactModules.ModuleCallError
       .init(
         center: outside, zoom: 0, cameraPaddingBottom: nil, mapType: nil, polylines: nil,
         polygons: nil,
-        markers: nil))
+        markers: nil, points: nil))
     precondition(events.count == count + 1 && events.last!.contains("unavailable"))
     precondition(
       camera.centerCoordinate.longitude == panned.center.longitude && camera.overlays[0] === line)
@@ -318,35 +319,106 @@ import enum ExactModules.ModuleCallError
     precondition(camera.view(for: price) === badge)
     try edit([center, east], z: 1)
     precondition(camera.view(for: price) === badge && !badge.bounds.isEmpty)
-    let point = camera.convert(price.coordinate, toPointTo: nil)
-    func badgeCenter() -> CGPoint {
-      badge.convert(NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: nil)
+    func press(_ badge: MKAnnotationView, line: UInt = #line) {
+      let point = camera.convert(badge.annotation!.coordinate, toPointTo: nil)
+      func badgeCenter() -> CGPoint {
+        badge.convert(NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: nil)
+      }
+      // MapKit can finish drawing the marker before it accepts clicks at the new position.
+      wait(line) {
+        window.displayIfNeeded()
+        CATransaction.flush()
+        guard abs(badgeCenter().x - point.x) < 1,
+          map.view.hitTest(badgeCenter())?.isDescendant(of: badge) == true,
+          let layer = badge.layer, let drawn = layer.presentation(),
+          let root = camera.layer, let surface = root.presentation()
+        else { return false }
+        let target = layer.convert(layer.bounds, to: root)
+        let frame = drawn.convert(drawn.bounds, to: surface)
+        return drawn.opacity > 0 && abs(frame.midX - target.midX) < 1
+          && abs(frame.midY - target.midY) < 1
+      }
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let click = NSEvent.mouseEvent(
+          with: type, location: badgeCenter(), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+          pressure: type == .leftMouseDown ? 1 : 0)!
+        NSApp.postEvent(click, atStart: false)
+      }
     }
-    // MapKit can finish drawing the marker before it accepts clicks at the new position.
-    wait {
-      window.displayIfNeeded()
-      CATransaction.flush()
-      guard abs(badgeCenter().x - point.x) < 1,
-        map.view.hitTest(badgeCenter())?.isDescendant(of: badge) == true,
-        let layer = badge.layer, let drawn = layer.presentation(),
-        let root = camera.layer, let surface = root.presentation()
-      else { return false }
-      let target = layer.convert(layer.bounds, to: root)
-      let frame = drawn.convert(drawn.bounds, to: surface)
-      return drawn.opacity > 0 && abs(frame.midX - target.midX) < 1
-        && abs(frame.midY - target.midY) < 1
-    }
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-      let click = NSEvent.mouseEvent(
-        with: type, location: badgeCenter(), modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-        pressure: type == .leftMouseDown ? 1 : 0)!
-      NSApp.postEvent(click, atStart: false)
-    }
+    press(badge)
     wait { events.contains { $0.contains("markerpress") && $0.contains("flat") } }
 
     try pictures(map, camera, center, second.zoom, wait)
+
+    let tests = URL(fileURLWithPath: CommandLine.arguments[1])
+    struct Example: Decodable {
+      let text: String
+      let ids: [String]?
+      let says: String?
+    }
+    let cases = try Data(contentsOf: tests.appendingPathComponent("points.json"))
+    for example in try JSONDecoder().decode([Example].self, from: cases) {
+      do {
+        let ids = try Place.read(Data(example.text.utf8)).map(\.id)
+        precondition(ids == example.ids)
+      } catch {
+        precondition(error.localizedDescription.contains(example.says!))
+      }
+    }
+    let file = try Data(contentsOf: tests.appendingPathComponent("places/assets/places.geojson"))
+    try file.write(to: Bundle.main.resourceURL!.appendingPathComponent("assets/places.geojson"))
+    let places = try Place.read(file)
+    func groups(_ cluster: Bool, _ property: String? = nil, _ values: Set<String> = []) -> [Int] {
+      Group.visible(
+        places, rect: .world, scale: 128, cluster: cluster, property: property, values: values
+      ).map(\.count).sorted()
+    }
+    precondition(groups(true) == [1, 1, 2])
+    precondition(groups(false) == [1, 1, 1, 1])
+    precondition(groups(true, "kind", ["cafe"]) == [1, 1])
+    precondition(groups(true, "kind").isEmpty)
+
+    func show(_ filter: MapFilter?) throws {
+      let source = MapPoints(
+        src: "assets/places.geojson", cluster: true, color: "light-dark(#a92d21, #ff9b90)",
+        filter: filter)
+      try map.update(
+        .init(
+          center: MapCenter(latitude: 37.795, longitude: -122.394), zoom: 12,
+          cameraPaddingBottom: nil, mapType: nil, polylines: nil, polygons: nil, markers: nil,
+          points: [source]))
+    }
+    func placeView(_ name: String) -> MKAnnotationView? {
+      camera.annotations.compactMap { camera.view(for: $0) }.first {
+        $0.accessibilityLabel() == name
+      }
+    }
+    window.appearance = NSAppearance(named: .aqua)
+    try show(nil)
+    wait { placeView("2 places") != nil }
+    func red() -> CGFloat {
+      let image = placeView("2 places")!.image!
+      let pixels = NSBitmapImageRep(data: image.tiffRepresentation!)!
+      return pixels.colorAt(x: pixels.pixelsWide / 4, y: pixels.pixelsHigh / 2)!
+        .usingColorSpace(.sRGB)!.redComponent
+    }
+    wait { (0.60...0.75).contains(red()) }
+    window.appearance = NSAppearance(named: .darkAqua)
+    wait { red() > 0.9 }
+    let clusterWidth = camera.visibleMapRect.size.width
+    press(placeView("2 places")!)
+    wait {
+      camera.visibleMapRect.size.width < clusterWidth / 2 && placeView("ferry") != nil
+        && placeView("pier") != nil
+    }
+    press(placeView("ferry")!)
+    wait { events.contains { $0.contains("pointpress") && $0.contains("ferry") } }
+    let zoomed = camera.visibleMapRect
+    try show(MapFilter(property: "kind", values: ["cafe"]))
+    wait { placeView("pier") == nil && placeView("ferry") != nil }
+    precondition(MKMapRectEqualToRect(camera.visibleMapRect, zoomed))
 
     window.contentView = nil
     map.destroy()
