@@ -439,7 +439,7 @@ const _: () = {
         132
     } else {
         120
-    } + if cfg!(exact_text_fit) { 4 } else { 0 };
+    };
     assert!(core::mem::size_of::<Extended>() <= extended);
 };
 /// A box before its first style: what a mount is given.
@@ -619,7 +619,7 @@ impl LayoutSeam {
         let style = row.style.get();
         Some((
             self.row_output(row, &style),
-            row.extended_with_style(&style, borders, self.body),
+            row.extended_with_style(&style, borders, self),
         ))
     }
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
@@ -633,7 +633,7 @@ impl LayoutSeam {
         id: SlotId,
         borders: Option<BorderReader>,
     ) -> Option<Extended> {
-        self.rows.get(id)?.extended(borders, self.body)
+        self.rows.get(id)?.extended(borders, self)
     }
     pub fn style(&self, id: SlotId) -> Option<Ref<'_, ComputedStyle>> {
         self.rows.get(id).map(|r| r.style.get())

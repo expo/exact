@@ -152,7 +152,7 @@ component App:
 
 The title takes the largest size that fits, down to 75% of its font size. It returns to full size when the button widens. The button’s height and the size of a symbol beside the title stay the same.
 
-You can put `text-fit` on the button or its first `text`. Two texts in a row share one title, so put `text-fit` on the button to shrink both words together. A symbol above or below the title also works when an `if` or `match` chooses the title. On iOS and macOS, `exact check` refuses a shrinking title with a subtitle. On Android, Linux and Windows, put a `text` with `text-fit` in a `button appearance="none"`.
+Two texts in a row share one title. You can set `white-space="nowrap"` and `text-fit` on the button or on the first `text`. If the first text can be blank, set both on the button so the remaining text can shrink too. A symbol above or below the title also works when an `if` or `match` chooses the title. On iOS and macOS, `exact check` refuses a shrinking title with a subtitle. On Android, Linux and Windows, put a `text` with `text-fit` in a `button appearance="none"`.
 
 In a browser that supports `text-fit`, a title without a symbol shrinks too. Past the limit it runs over the edge of the button, and the button loses a little height as the title shrinks. A title beside a symbol keeps its size.
 

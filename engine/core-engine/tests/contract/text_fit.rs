@@ -501,9 +501,10 @@ fn a_native_button_tells_its_host_how_far_its_title_shrinks() {
   view:
     column:
       button "Own" testId="own" press=flip buttonStyle="bordered" white-space="nowrap" text-fit=(on ? "shrink 75%" : "none")
-      button testId="text" buttonStyle="bordered" white-space="nowrap":
+      button testId="text" buttonStyle="bordered":
         image "symbol:search"
-        text "Text" text-fit=(on ? "shrink 50%" : "none")
+        text "Text" white-space="nowrap" text-fit=(on ? "shrink 50%" : "none")
+        text "joined" white-space="normal"
       button testId="none" buttonStyle="bordered" white-space="nowrap" text-fit="shrink 75%":
         text "None" text-fit="none"
       button testId="plain" buttonStyle="bordered" white-space="nowrap":
@@ -576,6 +577,23 @@ fn ios_shrinks_a_native_title_only_on_one_line_of_its_own() {
         (title(fit, line), true),
         (title("", &format!("{line} {fit}")), true),
         (two.clone(), true),
+        (
+            format!("{}\n      text \"B\"", title("", &format!("{line} {fit}"))),
+            true,
+        ),
+        (
+            format!(
+                "{}\n      text \"B\" white-space=\"normal\"",
+                title(line, fit)
+            ),
+            true,
+        ),
+        (format!("{}\n      text \"B\"", title(fit, line)), true),
+        (
+            format!("{}\n      text \"B\"", title(fit, line))
+                .replace("\"A\"", r#"(on ? "A" : "")"#),
+            false,
+        ),
         (format!("{}\n      text \"B\"", title(line, fit)), true),
         (
             format!("{}\n      text \"B\" {fit}", title(line, "")),
@@ -593,7 +611,7 @@ fn ios_shrinks_a_native_title_only_on_one_line_of_its_own() {
             false,
         ),
     ] {
-        let source = format!("component App:\n  view:\n    {view}\n");
+        let source = format!("component App:\n  state on = true\n  view:\n    {view}\n");
         match open_ios(&source) {
             Ok(_) => assert!(admitted, "{view}"),
             Err(error) => {

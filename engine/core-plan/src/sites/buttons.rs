@@ -209,12 +209,21 @@ pub(crate) fn shrinks_title(p: &Plan, id: NodesId) -> bool {
         if at != owner.0 as usize || child.node_type != NodeType::Text as u8 {
             return false;
         }
-        // In a row the first caption sets the style of the joined title.
-        if (stacks || *child == target) && titles.iter().any(|&a| !alternatives(a, child.arm)) {
+        // Only the first nonblank caption styles a joined title. A limit on that
+        // caption stops applying when it goes blank. A button's own limit passes
+        // to the next caption, so check every caption that could come first.
+        let target_caption = id != owner && *child == target;
+        if (stacks || target_caption)
+            && titles.iter().any(|&(arm, _)| !alternatives(arm, child.arm))
+        {
             return true;
         }
-        titles.push(child.arm);
-        one_line(child).or(own) != Some(true)
+        let first = !titles.iter().any(|&(arm, nonblank)| {
+            nonblank && (arm.is_none() || arms(child.arm).any(|a| Some(a) == arm))
+        });
+        let nonblank = literal_text(p, child, PropId::Text).is_some_and(|s| !s.trim().is_empty());
+        titles.push((child.arm, nonblank));
+        (target_caption || id == owner && first) && one_line(child).or(own) != Some(true)
     });
     !titles.is_empty() && !refused
 }

@@ -63,10 +63,6 @@ pub struct Extended {
     /// Native decoration propagated through ancestors, kept beside the authored wire row.
     #[cfg(exact_typography)]
     pub decoration: u8,
-    /// How far the title of a native button may shrink, in binary32 bits. The host shrinks it, so
-    /// no box shows the change.
-    #[cfg(exact_text_fit)]
-    pub(super) fit: u32,
     /// Snap type in bits 0–2, stop in bit 3 and alignment in bits 4–7.
     pub snap: u8,
     /// Keep scroll presence and indicator policy in their wire bits. This leaves
@@ -95,11 +91,8 @@ impl Extended {
         if self.decoration != 0 {
             return true;
         }
-        #[cfg(exact_text_fit)]
-        if self.fit != 0 {
-            return true;
-        }
         self.snap != 0
+            || cfg!(all(exact_native, exact_text_fit)) && self.bounds.width != 0
             || self.edge_flags & EXTRA_EDGES != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
@@ -311,15 +304,15 @@ impl LayoutRow {
     pub(super) fn extended(
         &self,
         borders: Option<BorderReader>,
-        body: BodyFont,
+        seam: &LayoutSeam,
     ) -> Option<Extended> {
-        self.extended_with_style(&self.style.get(), borders, body)
+        self.extended_with_style(&self.style.get(), borders, seam)
     }
     pub(super) fn extended_with_style(
         &self,
         style: &ComputedStyle,
         borders: Option<BorderReader>,
-        body: BodyFont,
+        seam: &LayoutSeam,
     ) -> Option<Extended> {
         let (waivers, _, route) = if cfg!(exact_native) {
             style.safe_area_policy()
@@ -328,7 +321,7 @@ impl LayoutRow {
         };
         let e = Extended {
             paint_body: if self.reads_body {
-                body.points().to_bits()
+                seam.body.points().to_bits()
             } else {
                 0
             },
@@ -356,6 +349,18 @@ impl LayoutRow {
                     if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
                         [bounds.top, _, bounds.overflow_bottom, _] = style.scroll_margins();
                     }
+                    // A native title has no scroll port. Keep its limit in the unused
+                    // width so a change reaches the host even at identical bounds.
+                    #[cfg(all(exact_native, exact_text_fit))]
+                    if let Some(limit) = style.text_fit() {
+                        let parent = || self.parent.and_then(|id| seam.rows.get(id));
+                        if self.kind == LayoutKind::Button
+                            || self.kind == LayoutKind::Text
+                                && parent().is_some_and(|p| p.kind == LayoutKind::Button)
+                        {
+                            bounds.width = limit.to_bits() as i32;
+                        }
+                    }
                     bounds
                 }
             },
@@ -363,8 +368,6 @@ impl LayoutRow {
             interactive: style.interactive(),
             #[cfg(exact_typography)]
             decoration: style.effective_decoration(),
-            #[cfg(exact_text_fit)]
-            fit: style.text_fit().map_or(0, f32::to_bits),
             snap: style.snap(),
             edge_flags: self.edge_flags(style) | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM,
         };
