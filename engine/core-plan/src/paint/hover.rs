@@ -111,7 +111,8 @@ impl StateLooks {
     }
 }
 
-/// The looks of a plan for one state, and which nodes stop an inherited text colour with one of their own.
+/// The looks of a plan for one state, and which nodes stop an inherited text colour with one of
+/// their own.
 pub struct Looks {
     by_node: BTreeMap<u32, Held>,
     inks: bool,

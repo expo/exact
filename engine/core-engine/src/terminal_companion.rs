@@ -305,8 +305,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
             {
                 let (sites, core) = (&self.view.sites, session.core());
-                let held = sites.held_looks(core, row, site, node_num, paint.as_ref(), next);
-                if held.as_ref() != previous.held(node_num) {
+                let held = sites.held_looks(core, row, site, paint.as_ref(), next);
+                if held.as_ref() != prev.held.as_deref() {
                     return true;
                 }
             }
@@ -1102,12 +1102,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 meta.opacity = opacity;
             }
             #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
-            if let Some(held) = site_info.and_then(|(_, site)| {
+            {
                 let (core, paint) = (session.core(), paint.as_ref());
-                sites.held_looks(core, row, site, node_num, paint, meta.opacity)
-            }) {
-                let all = companion.held.get_or_insert_default();
-                all.insert(node_num, held);
+                let looks = |(_, site)| sites.held_looks(core, row, site, paint, meta.opacity);
+                meta.held = site_info.and_then(looks).map(Box::new);
             }
             if let Some(ext) = reader.reader_extended(slot_id) {
                 if let Some(scroll) = ext.scroll() {

@@ -52,16 +52,16 @@ pub(in crate::desktop) fn owners(
     scene: &Snapshot,
     companion: &TerminalCompanion,
 ) -> std::collections::HashSet<u32> {
-    let hovers = scene.rows::<HoverFeedback>().values().map(|(row, _)| *row);
-    let held = companion.held.iter().flat_map(|held| held.values());
-    let rows = hovers.chain(held.flat_map(|held| [held.focus, held.press]));
-    rows.flat_map(|row| {
+    let hovers = scene.rows::<HoverFeedback>().values();
+    let hovers = hovers.map(|(row, _)| (row.node, *row));
+    let held = companion.nodes.iter();
+    let held = held.filter_map(|(&node, m)| Some((node, m.held.as_deref()?)));
+    let held = held.flat_map(|(node, held)| [(node, held.focus), (node, held.press)]);
+    let rows = hovers.chain(held);
+    rows.flat_map(|(node, row)| {
         let paint = (row.flags & !flag::HAS_INK != 0).then_some(row.up);
         let ink = (row.flags & flag::HAS_INK != 0).then_some(row.ink_up);
-        [paint, ink]
-            .into_iter()
-            .flatten()
-            .map(move |up| (row.node, up))
+        [paint, ink].into_iter().flatten().map(move |up| (node, up))
     })
     .filter(|&(_, up)| up != 0)
     .filter_map(|(node, up)| above(scene, node, up))

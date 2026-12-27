@@ -178,7 +178,8 @@ pub(super) fn project<const MOTION: bool>(
     let mut unsupported = None;
     let mut unread = None;
     let mut movers = std::collections::HashSet::new();
-    let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty() || companion.held.is_some();
+    let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty()
+        || companion.nodes.values().any(|m| m.held.is_some());
     let owners = native::hover::owners(scene, companion);
     #[cfg(feature = "world-trial")]
     {

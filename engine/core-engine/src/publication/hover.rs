@@ -36,7 +36,8 @@ fn bare(node: u32) -> HoverFeedback {
 }
 
 /// What a control shows with the keyboard's focus and while it is pressed, for a host without the
-/// scene's table of presses. A row without flags changes nothing.
+/// scene's table of presses. A row without flags changes nothing, and none names its node, so nodes
+/// can share equal facts.
 #[cfg(not(exact_core_no_std))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HeldLooks {
@@ -52,13 +53,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         core: &exact_core::CoreSession,
         row: &TextNode,
         site: Site,
-        node: u32,
         paint: Option<&PaintInputs<'_>>,
         opacity: f32,
     ) -> Option<HeldLooks> {
         let looks = self.hovers.as_ref().and_then(|looks| looks.focus.as_ref());
-        let focus = looks.and_then(|looks| self.look_row(looks, core, row, site, node, paint));
-        let press = paint.and_then(|paint| self.press_row(core, row, node, paint, opacity));
+        let focus = looks.and_then(|looks| self.look_row(looks, core, row, site, 0, paint));
+        let press = paint.and_then(|paint| self.press_row(core, row, paint, opacity));
         (focus.is_some() || press.is_some()).then(|| HeldLooks {
             focus: focus.unwrap_or_default(),
             press: press.unwrap_or_default(),
@@ -70,11 +70,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         &self,
         core: &exact_core::CoreSession,
         row: &TextNode,
-        node: u32,
         paint: &PaintInputs<'_>,
         opacity: f32,
     ) -> Option<HoverFeedback> {
-        let mut out = bare(node);
+        let mut out = bare(0);
         let share = paint.press_opacity.map(|share| share * opacity);
         if let Some(to) = paint.press_opacity_to.or(share).filter(|v| v.is_finite()) {
             out.flags |= flag::HAS_OPACITY;

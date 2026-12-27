@@ -288,6 +288,9 @@ pub struct TerminalNodeMeta {
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
     pub motion: Option<Box<crate::MotionStyle>>,
+    /// The looks with the keyboard's focus and while pressed. Their rows name no node.
+    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+    pub held: Option<Box<HeldLooks>>,
     /// The place of this element in an app's own list, tree or grid.
     pub widget: Option<Box<carried::WidgetFacts>>,
 }
@@ -381,9 +384,6 @@ pub struct TerminalCompanion {
     pub audio_rate: BTreeMap<u32, f64>,
     pub insets: BTreeMap<u32, [f32; 4]>,
     pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
-    /// The nodes that change with the keyboard's focus or a press, if the app has any.
-    #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
-    pub held: Option<Box<BTreeMap<u32, HeldLooks>>>,
 }
 
 impl TerminalCompanion {
@@ -393,7 +393,7 @@ impl TerminalCompanion {
 
     #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
     pub fn held(&self, node: u32) -> Option<&HeldLooks> {
-        self.held.as_ref()?.get(&node)
+        self.nodes.get(&node)?.held.as_deref()
     }
 
     /// Resolve neutral scene roles identically for a host and its drawing requests.
