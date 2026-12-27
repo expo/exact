@@ -99,6 +99,14 @@ fn a_canvas_app_reads_languages_when_it_declares_one_and_the_shared_host_always(
     assert!(shared.contains("exact_text_language"));
 }
 
+/// The Swift of the shared host always calls the reader of these limits, whatever the first app has.
+#[test]
+fn the_shared_library_exports_the_slider_limits() {
+    let flags = |kind| prebuilt::Recipe::new(kind).rust_flags(true, None);
+    assert!(flags(ResidentKind::Core).contains("exact_slider_limits"));
+    assert!(!flags(ResidentKind::Canvas).contains("exact_slider_limits"));
+}
+
 #[test]
 fn canvas_links_the_systems_distances_for_its_gap_or_an_edit() {
     for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {

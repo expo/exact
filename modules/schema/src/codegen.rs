@@ -1088,7 +1088,10 @@ fn split_streams(schema: &ModuleSchema) -> (ModuleSchema, Vec<StreamDecl>) {
 /// The build puts it beside the provider and the `module` that runs it.
 pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<String, String> {
     let (id, system) = (&schema.package_id, target.as_str());
-    let sends = matches!(target, Target::Android | Target::Linux | Target::Windows);
+    let sends = matches!(
+        target,
+        Target::Ios | Target::Macos | Target::Android | Target::Linux | Target::Windows
+    );
     if let Some(value) = schema.published_values.first() {
         let remedy = match sends {
             true => ". Declare it as a `latest-value` stream",
@@ -1102,7 +1105,7 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     let (schema, streams) = &split_streams(schema);
     if let Some(stream) = streams.first().filter(|_| !sends) {
         return Err(format!(
-            "A provider in Rust sends streams on Android, Linux and Windows alone, so {system} refuses `stream {}` of {id}",
+            "A provider in Rust sends streams on iOS, macOS, Android, Linux and Windows alone, so {system} refuses `stream {}` of {id}",
             stream.name
         ));
     }
