@@ -293,7 +293,7 @@ fn a_late_edit_matches_a_whole_layout_for_less_work() {
         // The edited row grows and the one after it moves.
         assert!(
             bounded(edit.solver_questions, edit.solver_work, 2),
-            "{edit:?}"
+            "late edit {edit:?}"
         );
         assert!(!bounded(0, all.solver_work, 2), "{all:?}");
         assert!(!bounded(all.solver_questions, 0, 2), "{all:?}");

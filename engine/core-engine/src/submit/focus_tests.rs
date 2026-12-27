@@ -36,7 +36,7 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
 "#,
     )
     .unwrap();
-    // `Host::new` names no host whose admission hands out a `HoverEvent`, except in an AppKit build.
+    // Only an iOS or AppKit build of `Host::new` names a host that admits `HoverEvent`.
     let mut host = if cfg!(exact_host_appkit) {
         Host::new(&plan)
     } else {
