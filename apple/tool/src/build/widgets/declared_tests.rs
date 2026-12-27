@@ -43,7 +43,7 @@ fn the_names_of_the_choices_come_from_the_kind_and_the_parameter_alone() {
         let widgets = manifest.widgets().unwrap();
         widgets
             .iter()
-            .map(|widget| choices::swift(widget, widget.configuration.as_ref().unwrap()))
+            .map(|widget| choices::swift(widget, widget.configuration.as_ref().unwrap(), &[]))
             .collect::<Vec<_>>()
     };
     let swift = read([row("plan-card"), row("plan_card")]);
@@ -75,6 +75,51 @@ struct Choices_plan_2dcard: WidgetConfigurationIntent, WidgetChoices {
         "{}",
         swift[1]
     );
+}
+
+/// The rows of a kind with a parent follow the row that the person chose for that parent.
+#[test]
+fn a_kind_of_rows_is_listed_within_the_chosen_one_in_each_widget() {
+    let row = |kind: &str, rows: &[(&str, &str)]| {
+        let rows = rows.iter().map(|(name, entity)| {
+            json!({"name": name, "type": "entity", "title": "Row", "entity": entity})
+        });
+        json!({"kind": kind, "component": "Card", "props": "Props", "refresh": "card",
+            "families": ["systemSmall"], "preview": {},
+            "configuration": {"title": "Card", "parameters": rows.collect::<Vec<_>>()}})
+    };
+    let manifest = contract::Manifest {
+        json: json!({
+            "intents": {"entities": {
+                "country": {"title": "Country", "rows": "countries"},
+                "city": {"title": "City", "rows": "cities", "within": "country"}}},
+            "widgets": [
+                row("now", &[("land", "country"), ("city", "city")]),
+                row("later", &[("place", "city")]),
+                row("week", &[("country", "country"), ("city", "city")])]
+        }),
+        ..Default::default()
+    };
+    let widgets = manifest.widgets().unwrap();
+    let kinds = manifest.entity_kinds(&widgets).unwrap();
+    let swift = bundle(&widgets.iter().collect::<Vec<_>>(), &kinds, "");
+    for part in [
+        "\
+struct Rows_city: EntityStringQuery {
+  @IntentParameterDependency<Choices_now>(\\.$choice_land) var parent0
+  @IntentParameterDependency<Choices_week>(\\.$choice_country) var parent1
+  private var parent: String? { parent0?.choice_land.id ?? parent1?.choice_country.id }
+",
+        "\
+struct Rows_country: EntityStringQuery {
+  private var parent: String? { nil }
+",
+        "  @Parameter(title: \"Row\") var choice_city: Row_city?\n",
+        "    (\"city\", Row_city.kept(choice_city?.id, within: choice_land?.id)),\n",
+        "    (\"place\", choice_place?.id),\n",
+    ] {
+        assert!(swift.contains(part), "{part}\n{swift}");
+    }
 }
 
 /// Each view that the check admits, with what the extension draws of it.
@@ -160,23 +205,32 @@ fn a_widget_has_another_digest_when_an_update_would_leave_it_behind() {
         let contract = r#"type Props = { title: string }
 type Entry = { date: number, props: Props }
 type Time = { epochAtZero: number }
+type Pot = { id: string, title: string }
+type Choice = { pot: string? }
 component App
   resource clock = exactTime() as shape Time
   resource other = exactTime() as shape Time
   derive card = [Entry(date=clock.epochAtZero, props=Props(title="Tea"))]
+  derive pots = clock.epochAtZero > 0 ? [Pot(id="1", title="Red pot")] : []
   view
     text `Kettle ${other.epochAtZero}`
 component Card
+  inject
+    snapshot_configuration: Choice
   props
     title: string
   view
     text title font-size=20
+    text (snapshot_configuration.pot ?? "Any pot")
 "#;
         let manifest = json!({
             "app": {"id": "example.card", "name": "Card"},
             "widgets": [{"kind": "card", "title": "Tea", "families": ["systemSmall"],
                 "component": "Card", "props": "Props", "refresh": "card",
-                "preview": {"title": "Tea"}}]
+                "preview": {"title": "Tea"}, "configuration": {"title": "Card", "parameters": [
+                    {"name": "pot", "type": "entity", "title": "Pot", "entity": "pot"}]}}],
+            "intents": {"entities": {"pot": {"title": "Pot", "rows": "pots"},
+                "cup": {"title": "Cup"}}}
         });
         for (name, text) in [
             ("app.contract", contract.to_owned()),
@@ -199,6 +253,9 @@ component Card
         // What only the app shows, and a value that the app computes.
         ("`Kettle ", "`The kettle is on "),
         ("props=Props(title=\"Tea\")", "props=Props(title=\"Milk\")"),
+        ("Red pot", "Blue pot"),
+        // A kind that the widget does not offer.
+        (r#"{"title":"Cup"}"#, r#"{"title":"Mug"}"#),
     ] {
         assert_eq!(digest(edit), installed, "{edit:?}");
     }
@@ -207,6 +264,11 @@ component Card
         ("text title", "text `${title}!`"),
         (r#""title":"Tea""#, r#""title":"Milk""#),
         ("date=clock.", "date=other."),
+        ("pots = clock.", "pots = other."),
+        (
+            r#""rows":"pots","title":"Pot""#,
+            r#""rows":"pots","title":"Kettle""#,
+        ),
     ] {
         assert_ne!(digest(edit), installed, "{edit:?}");
     }
@@ -230,7 +292,7 @@ fn the_extension_knows_the_shape_and_the_public_placements_of_an_activity() {
     assert!(table.contains(&shape), "{table}");
     let shown = "shown: [true, false, false, false, false, false, false, true]";
     assert!(table.contains(shown), "{table}");
-    assert!(bundle(&[], &table).contains("some Widget {\n    ActivityWidget()\n  }"));
+    assert!(bundle(&[], &[], &table).contains("some Widget {\n    ActivityWidget()\n  }"));
 }
 
 #[cfg(target_os = "macos")]
@@ -289,7 +351,7 @@ fn the_extension_lays_out_what_the_check_admits() {
     )
     .unwrap();
     let triple = "arm64-apple-ios17.0-simulator";
-    let mut args = module(&work, &entries, "iphonesimulator", sdk.trim(), triple).unwrap();
+    let mut args = module(&work, &entries, &[], "iphonesimulator", sdk.trim(), triple).unwrap();
     // The probe starts instead of the extension.
     let declared = work.join("Declared.swift");
     let swift = fs::read_to_string(&declared).unwrap();

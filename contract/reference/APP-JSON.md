@@ -214,6 +214,79 @@ component NextTrain:
 
 Until the person chooses, and in the gallery, each field has its `default`, or the first value without one. The choices change what the component draws, and `refresh` does not receive them: every placed widget of the `kind` gets the same `props`, so give it what each choice needs. iOS keeps the choices when the app is updated, as long as `kind`, `name` and `value` stay the same. A choice whose value is gone shows the default.
 
+#### Rows of the app in Edit Widget
+
+A parameter with the type `entity` offers rows that the app computes, such as the cities of a weather app. Describe each kind of row in `intents.entities`:
+
+```json
+{
+  "intents": {
+    "entities": {
+      "country": { "title": "Country", "rows": "countryRows" },
+      "city": { "title": "City", "rows": "cityRows", "within": "country" }
+    }
+  },
+  "widgets": [
+    {
+      "kind": "forecast",
+      "families": ["systemSmall"],
+      "component": "Forecast",
+      "props": "ForecastProps",
+      "refresh": "forecasts",
+      "preview": { "cities": [] },
+      "configuration": {
+        "title": "Forecast",
+        "parameters": [
+          { "name": "country", "type": "entity", "title": "Country", "entity": "country" },
+          { "name": "city", "type": "entity", "title": "City", "entity": "city" }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- `title` names one row.
+- `rows` names a `derive`, `state` or `resource` of the root component with the type `{ id: string, title: string, description: string?, within: string? }[]`. `description` and `within` may be left out. The sheet lists the rows in this order, and its search looks in `title` and `description`.
+- `within` names another kind. A widget that offers both lists only the rows whose `within` is the `id` of the chosen row of that kind. A row without a `within` is always listed, and so are all rows until the person chooses. Put the parameter of the other kind first.
+
+The component reads the `id` of the chosen row as `string?`, which is `none` until the person chooses:
+
+```text
+type Row = { id: string, title: string, within: string? }
+type City = { id: string, country: string, name: string, degrees: number }
+type ForecastProps = { cities: City[] }
+type ForecastEntry = { date: number, props: ForecastProps }
+type Choices = { country: string?, city: string? }
+
+component App:
+  state cities = [City(id="oslo", country="no", name="Oslo", degrees=4), City(id="rome", country="it", name="Rome", degrees=14)]
+  derive countryRows = [Row(id="it", title="Italy", within=none), Row(id="no", title="Norway", within=none)]
+  derive cityRows = cities.map(c => Row(id=c.id, title=c.name, within=some(c.country)))
+  derive forecasts = [ForecastEntry(date=0, props=ForecastProps(cities=cities))]
+  view:
+    text `${cities.length} cities`
+
+component Forecast:
+  inject:
+    snapshot_configuration: Choices
+  props:
+    cities: City[]
+  derive chosen = cities.find(c => some(c.id) == snapshot_configuration.city)
+  view:
+    column gap=4:
+      match chosen:
+        some(city):
+          text city.name font-weight=600 line-clamp=1
+          text `${city.degrees}°` font-size=28
+        none:
+          text (snapshot_configuration.city == none ? "Choose a city in Edit Widget" : "Open the app to load this city")
+```
+
+The app saves the rows as it saves the value of `refresh`, with the same limits. The sheet is empty until the app has left the front once. It leaves out a row without an `id`, or with the `id` of an earlier row. Rows do not appear in Spotlight.
+
+iOS keeps the choice. A chosen row that the list no longer has keeps its `id`, so that signing out or a failed request does not undo the choice, and the sheet then shows the `title` of its kind. A chosen row whose `within` no longer matches the other choice reads as `none`.
+
 ### Your own WidgetKit extension
 
 To keep widgets that you wrote in SwiftUI, put the extension's Swift files and resources in a folder beside `app.json` and name it:

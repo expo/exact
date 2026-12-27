@@ -1200,8 +1200,7 @@
                   "required": [
                     "name",
                     "title",
-                    "type",
-                    "values"
+                    "type"
                   ],
                   "properties": {
                     "name": {
@@ -1216,9 +1215,14 @@
                     "type": {
                       "type": "string",
                       "enum": [
-                        "enum"
+                        "enum",
+                        "entity"
                       ],
-                      "description": "A fixed list of choices; data-backed options are not supported."
+                      "description": "`enum` offers the fixed list in values. `entity` offers the rows of a kind of intents.entities, and the component reads the chosen row's id as `string?`."
+                    },
+                    "entity": {
+                      "type": "string",
+                      "description": "For the type `entity`: a kind of intents.entities that has `rows`."
                     },
                     "values": {
                       "type": "array",
@@ -1503,6 +1507,14 @@
               "title": {
                 "type": "string",
                 "minLength": 1
+              },
+              "rows": {
+                "type": "string",
+                "description": "The derive, state or resource of the root component with the rows that an iPhone widget offers, `{ id: string, title: string, description: string?, within: string? }[]`."
+              },
+              "within": {
+                "type": "string",
+                "description": "Another kind. In a widget that offers both, only the rows whose `within` is the chosen row of that kind are listed."
               }
             }
           }

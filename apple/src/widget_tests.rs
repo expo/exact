@@ -98,6 +98,32 @@ component App:
     }
 }
 
+#[test]
+fn a_chosen_row_of_the_app_is_its_id_and_none_before() {
+    let source = r#"type Choices = { city: string? }
+component App:
+  state snapshot_configuration = Choices(city=none)
+  view:
+    text (snapshot_configuration.city ?? "none")
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&plan, 908, 390., 700., 17., Box::new(Measured)).unwrap();
+    assert!(session.open("/"), "{}", session.error);
+    let raw = std::ptr::from_mut(&mut session).cast();
+    let oslo = Value::some(Value::str("oslo"));
+    for (choices, city) in [
+        ("city\0oslo", oslo),
+        ("land\0no", Value::NONE),
+        ("", Value::NONE),
+    ] {
+        assert!(unsafe { exact_widget_choose(raw, choices.as_ptr(), choices.len()) });
+        let engine = &session.engine().unwrap().engine;
+        let value = engine.slot_by_name("snapshot_configuration").unwrap();
+        assert_eq!(value, &Value::record(vec![city]), "{choices}");
+    }
+}
+
 /// ActivityKit keeps the fields of a state by name, in any order.
 #[test]
 fn the_state_of_an_activity_is_its_json() {

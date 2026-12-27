@@ -12060,6 +12060,12 @@ a snapshot image cannot fetch; the refresh must download it into the app group, 
 `…`: use document order to set the paint order
 ```
 
+### `snapshot-rows`
+
+```text
+intents.entities.…: `rows` names `…`; give the root component a `derive`, `state` or `resource` of that name with the type `{ id: string, title: string, description: string?, within: string? }[]`. `description` and `within` may be left out
+```
+
 ### `snapshot-tag`
 
 ```text

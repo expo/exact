@@ -15,7 +15,7 @@ pub use web_routes::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal,
     WEB_OUTPUT_DIRECTORIES,
 };
-pub use widgets::{Configuration, Parameter, Widget};
+pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
 mod channels;
 pub use activities::Activity;
