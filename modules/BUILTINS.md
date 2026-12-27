@@ -699,13 +699,13 @@ component App:
 ```
 
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
-`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch`,
-`playbackVisibilityThreshold`, `startTime` and `endTime` on `video`.
-`exact check` refuses them for iOS, macOS and Android, except that all three
-accept `disablepictureinpicture`.
+`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
+`playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
+accept only `disablepictureinpicture`.
 
-`startTime` and `endTime` play one part of a file on the web. A character
-can keep all its moves in one file and go from one to the next:
+`startTime` and `endTime` play one part of a file on the web and in a
+standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
+A character can keep all its moves in one file and go from one to the next.
 
 ```contract
 component App:
@@ -734,6 +734,11 @@ picture that the file shows at `startTime` and ends with the last one
 before `endTime`. Without `startTime` the part starts with the file, and
 without `endTime` it ends with it. Do not add `controls`, because they
 show the whole file.
+
+Use finite times with `0 <= startTime < endTime`. The web reports
+`invalid-value` for a negative start or an end at or before the start.
+iOS and macOS keep the last valid selection (initially the whole file)
+without sending an error. They treat a nonfinite time as an omitted bound.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.

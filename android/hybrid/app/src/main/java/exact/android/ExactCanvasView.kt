@@ -69,7 +69,8 @@ class ExactCanvasView(
         place()
         if (looks) endLooks()
     }
-    internal fun hasActiveGestureTransforms(): Boolean = gestures.hasActiveTransforms()
+    internal fun hasActiveGestureTransforms(): Boolean =
+        gestures.hasActiveTransforms() || SCROLL_ZOOM && scene.anyZoomed()
     internal fun hiddenReorderRowId(): Int = gestures.hiddenReorderRowId
     private var nativeTransformListener: (() -> Unit)? = null
     private var videoTransformListener: (() -> Unit)? = null
@@ -167,7 +168,8 @@ class ExactCanvasView(
     internal var onMotion: (() -> Unit)? = null
     internal val inMotion: Boolean
         get() = flinging || gestures.isAnimating() || scene.layoutMotion.running ||
-            (ExactPredictiveBack.ENABLED && predictiveBack?.isActive == true) || EXIT_MOTION && scene.exits.running
+            (ExactPredictiveBack.ENABLED && predictiveBack?.isActive == true) || EXIT_MOTION && scene.exits.running ||
+            BOUND_DASHES && vectors.moves
     private var lastGesturesVersion: Int = -1
     internal inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
     internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling()
@@ -242,6 +244,7 @@ class ExactCanvasView(
 
     fun onSceneUpdated() {
         if (TEXT_SELECTION) scene.keepSelection(this)
+        if (SCROLL_ZOOM) scene.placeZooms(this)
         syncGesturesFromScene()
         // A removed destination can leave a live owner with a final offset to report.
         if (flinging && LIST_REVEALS && downHit?.landing?.let { it() == null } == true) stopFling()
@@ -304,6 +307,7 @@ class ExactCanvasView(
         if (SCROLL_DRAGS) drags?.ended()
         if (SLIDERS) scene.cancelSlide(this)
         if (PULL_REFRESH) scene.cancelPull(this)
+        if (SCROLL_ZOOM) scene.cancelZoomTouch(this)
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
         cancelActivePress()
         releaseVelocityTracker()
@@ -469,6 +473,22 @@ class ExactCanvasView(
         if (report) reports.offer(node, force = false)
     }
 
+    /** Moves a zoomed scroller on both axes. [restPan] ends the movement. */
+    internal fun panTo(node: SceneNode, x: Float, y: Float) {
+        val report = node.moveScroll(x.coerceIn(0f, node.maxScrollX), y.coerceIn(0f, node.maxScrollY))
+        scrolledLocally(node)
+        if (report) {
+            reports.moved(node)
+            reports.offer(node, force = false)
+        }
+        invalidate()
+    }
+
+    internal fun restPan() {
+        reports.flush(renderRootOverride)
+        reports.end()
+    }
+
     internal fun scrollRows(node: SceneNode, y: Float) {
         moveAlong(node, false, y.coerceAtMost(scene.scrollLimit(node, false)))
         reports.flush(renderRootOverride, captured = capturedScroll)
@@ -560,6 +580,10 @@ class ExactCanvasView(
     }
 
     override fun onDraw(canvas: Canvas) {
+        // Before `onMotion`, which reads whether a dash still moves: no frame follows the last one.
+        if (BOUND_DASHES && vectors.step(scene, SystemClock.uptimeMillis(), android.animation.ValueAnimator.areAnimatorsEnabled())) {
+            postInvalidateOnAnimation()
+        }
         onMotion?.invoke()
         if (gestures.isAnimating()) ax.markGeometryStale()
         val onlyRoot = renderRootOverride
@@ -905,7 +929,7 @@ class ExactCanvasView(
                 val requestW = scene.keyboardMotion.imageWidth(node)?.times(density) ?: if (node.animatingLayout) node.width * density else wPx
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
                 val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
-                val ready = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), fit)
+                val ready = scene.pictureFor(node, requestW, requestH) { w, h -> images.getOrFetch(node.imageUrl, w, h, fit) }
                 val sharp = if (SHARED_ELEMENTS) scene.shared.picture(node, ready) else ready
                 val bmp = if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp
                 if (bmp != null) {
@@ -960,7 +984,7 @@ class ExactCanvasView(
                 val visTop = scrollY - margin
                 val visBottom = scrollY + hPx / density + margin
                 drawChildren(
-                    target, node.children, canCache = !(EXIT_MOTION && scene.exits.recording), cacheDepth = 0,
+                    target, node.children, canCache = !node.zooms && !(EXIT_MOTION && scene.exits.recording), cacheDepth = 0,
                     clipLeftDp = visLeft, clipRightDp = visRight,
                     clipTopDp = visTop, clipBottomDp = visBottom,
                     suppressVideoPunch = suppressVideoPunch, skipCovered = true,
@@ -1099,6 +1123,7 @@ class ExactCanvasView(
             }
         }
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
+        if (SCROLL_ZOOM && action != MotionEvent.ACTION_DOWN && scene.touchZoom(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
         if (CONTEXT_MENUS && action != MotionEvent.ACTION_DOWN && scene.touchContext(this, event)) return true
         if (PULL_REFRESH && action == MotionEvent.ACTION_POINTER_DOWN) scene.cancelPull(this)
@@ -1186,6 +1211,7 @@ class ExactCanvasView(
                     gestures.onTouchEvent(event, hits.gestureChain(), hits.scrollId)
                 }
                 if (SLIDERS) scene.holdSlider(this, hits, event)
+                if (SCROLL_ZOOM) scene.holdZoom(this, hits, event)
                 if (TEXT_SELECTION) scene.holdText(this, hits, event)
                 val pressed = scene.nodes[downTargetId]
                 if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f &&
@@ -1396,6 +1422,9 @@ class ExactCanvasView(
     }
 
     internal fun onKeyframesShown() = ax.onKeyframesShown()
+
+    /** Images under a box that a fade no longer shows need no load. */
+    internal fun onFadeEnded() = onLocalScroll()
 
     fun enableImmediateLiveAnnouncements() = ax.enableImmediateLiveAnnouncements()
 

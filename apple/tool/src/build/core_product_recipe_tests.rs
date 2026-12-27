@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn open_find_admission_matches_the_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    for frame in [
+        "",
+        r#"      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300"#,
+    ] {
+        let source = format!(
+            r#"component App:
+  state target = "chapter"
+  action search:
+    openFind(target)
+  view:
+    column:
+      button "Find" press=search
+{frame}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let admitted = crate::admit_ios_plan(&plan, dir.path(), false).is_ok();
+        let archive =
+            selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        let linked = args
+            .iter()
+            .any(|arg| arg.contains("exact_document_commands"));
+        assert_eq!(linked, !frame.is_empty());
+        assert_eq!(admitted, linked);
+    }
+}
+
+#[test]
 fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
     let app = root().join("apps/hello");
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();

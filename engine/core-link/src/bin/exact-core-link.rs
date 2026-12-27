@@ -130,6 +130,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-scroll-clip", features::scroll_clip_margin),
     ("--has-scroll-drags", features::scroll_drags),
     ("--has-scroll-snap", native_tables::uses_scroll_snap),
+    ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),
     ("--has-set-scheme", link::plan_uses_set_scheme),
     ("--has-share", features::share_required),
@@ -170,10 +171,7 @@ const FLAGS: &[(&str, Predicate)] = &[
             .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
     }),
     ("--has-wakelock", features::wakelock_required),
-    (
-        "--has-wall-clock",
-        exact_origin_state::time::reads_wall_clock,
-    ),
+    ("--has-wall-clock", link::plan_uses_android_wall_clock),
     ("--tier2-text", |plan| {
         let promotions = link::plan_tier2_text_promotions(plan);
         if !promotions.is_empty() {

@@ -178,9 +178,18 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     ))
 }
 
-/// The remedy for a clipboard call on a host that does not answer it yet.
-pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
+/// The remedy for a call on a host that answers other calls of its package or slice.
+pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
     use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
+    if (package, operation, target)
+        == (
+            local::media::PACKAGE_ID,
+            local::media::MUTE_VIDEO,
+            "android",
+        )
+    {
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
+    }
     if package != CLIPBOARD {
         return None;
     }
@@ -216,23 +225,25 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
     ))
 }
 
-/// The options of the clipboard's writes that `target` cannot honor, with the name of the source
-/// whose call passes each.
-pub(crate) fn clipboard_option_refusals<'a>(
+/// The options that `target` cannot honor, with the name of the source whose call passes each.
+pub(crate) fn option_refusals<'a>(
     plan: &'a Plan,
     target: &'a str,
 ) -> impl Iterator<Item = (&'a str, String)> {
-    use local::clipboard::{EXPIRES_IN, PACKAGE_ID, SENSITIVE};
-    let writes = plan
-        .modules
-        .iter()
-        .filter(|row| local::provider_interface(plan.str(row.package)) == PACKAGE_ID);
-    writes.flat_map(move |row| {
+    use local::clipboard::{EXPIRES_IN, SENSITIVE};
+    plan.modules.iter().flat_map(move |row| {
         let call = plan.str(row.declared);
-        let options = local::CLIPBOARD_OPTIONS.into_iter();
-        let passed = options.filter(|option| local::passes(plan.str(row.substitute), option));
+        let options = match local::provider_interface(plan.str(row.package)) {
+            CLIPBOARD => &local::CLIPBOARD_OPTIONS[..],
+            local::media::PACKAGE_ID => local::media::VIDEO_OPTIONS,
+            _ => &[],
+        };
+        let passed = options.iter().copied().filter(|option| local::passes(plan.str(row.substitute), option));
         passed.filter_map(move |option| {
             let why = match (option, target) {
+                // The other targets refuse the call itself.
+                (option, "ios") if local::media::VIDEO_OPTIONS.contains(&option) => "it works on Android. iOS records with the front camera at 640 × 480 until `stopVideoRecording`".into(),
+                (option, _) if local::media::VIDEO_OPTIONS.contains(&option) => return None,
                 (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
                 (EXPIRES_IN, "ios") => "Exact cannot set an expiry on iOS yet".into(),
                 (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),
@@ -334,6 +345,19 @@ pub(crate) fn map_user_refusal(
         Some(sources) => sources.resolve(error),
         None => error,
     })
+}
+
+pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {
+    let instead = match target {
+        "web" | "android" => return None,
+        "ios" => "`gesture=\"photo-transform(...)\"` on the photo pinches and moves it here",
+        _ => "To show more of a photo here, give it a larger `width` and `height` from a button and let the `scroll` scroll",
+    };
+    Some(contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` does not zoom a `scroll` yet. Remove `-exact-max-zoom` from this entry. {instead}. The web and Android zoom it."),
+    }.into())
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {

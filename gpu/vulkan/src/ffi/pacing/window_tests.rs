@@ -69,7 +69,7 @@ fn check(attachment: Attachment) {
     assert!(skipped(&show(&mut d, 1, view)), "the sizes differ");
     d.resize_window(ID, buffers).unwrap();
     assert!(!skipped(&show(&mut d, 2, buffers)), "the sizes agree");
-    if super::device_api_level() == 29 {
+    if android_get_device_api_level() == 29 {
         assert!(
             !d.profile().display_timing,
             "retiring a timed chain on Android 10"
