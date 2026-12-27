@@ -244,7 +244,7 @@ extension ExactMacAppDelegate {
     let player = host.views[playerId] as! SceneImageView
     func glyph(_ parent: NSView) -> NSImageView {
       let images = parent.subviews.compactMap { $0 as? NSImageView }
-      precondition(images.count == 1 && !images[0].frame.isEmpty)
+      precondition(images.count == 1 && images[0].frame.intersects(parent.bounds))
       precondition(!images[0].isAccessibilityElement() && images[0].hitTest(.zero) == nil)
       return images[0]
     }
@@ -405,9 +405,13 @@ extension ExactMacAppDelegate {
     precondition(!macImagesPending(host) && host.snapshot!.header.revision == revision)
     capture("dark.png")
     let bezels = host.buttonBezels
+    precondition(window.makeFirstResponder(badge))
+    let hit = badge.convert(
+      NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: badge.superview)
     for open in [true, false] {
       checkReplacement(true)
       checkReplacement(false)
+      precondition(window.firstResponder === badge && badge.hitTest(hit) === badge)
       precondition(
         badge === control("badge") && trail === control("trail") && park === control("park"))
       precondition(badge.accessibilityLabel() == (open ? "Close" : "Badges"))
