@@ -701,7 +701,8 @@ impl CoreEngine {
                 // The authored menu driver owns popovers, even without a UIKit presenter.
                 engine.view.sites.dialogs = false;
             }
-            if plan.handlers.iter().any(|h| h.event == EventKind::Resize) {
+            let measured = [EventKind::Resize, EventKind::Truncationchange];
+            if plan.handlers.iter().any(|h| measured.contains(&h.event)) {
                 dev.sizes = Some(Box::default());
             }
         }

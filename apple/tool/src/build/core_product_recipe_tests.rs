@@ -154,16 +154,18 @@ fn seeded_intersection_follows_the_uikit_plan() {
       last = i
   action sized(width: number, height: number):
     last = width
+  action clipped(truncated: bool):
+    last = truncated ? 1 : 0
   view:
     scroll height=200:
       for i in range(40) key=i:
-        column height=44 intersect=seen(i):
-          text `Row ${i}`
+        text `Row ${i}` height=44 intersect=seen(i)
 "#;
     let dir = tempfile::tempdir().unwrap();
     for (binding, listens) in [
         (" intersect=seen(i)", true),
         (" resize=sized", true),
+        (" truncationchange=clipped", true),
         ("", false),
     ] {
         let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();

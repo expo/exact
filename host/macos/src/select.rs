@@ -250,7 +250,7 @@ selection_flags! {
         mac_export_check: false derived(base.archive_plan.mac_text_export
             || exact_core_plan::declares_text_export(plan)),
         markdown_runs: true [standard_library] from selection::markdown_labels(plan),
-        geometry_observers: true [input] from handles(plan, &[Resize, Intersect]),
+        geometry_observers: true [input] from handles(plan, &[Resize, Intersect, Truncationchange]),
         host_requires_std: true,
         paint_order: true,
         ibex_carrier: true from (!config.store || !config.store_sources.is_empty())
@@ -270,6 +270,7 @@ selection_flags! {
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         copy_image: true from exact_core_plan::copy_image_required(plan),
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
+        clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),

@@ -1025,7 +1025,12 @@ fn refine_element_handlers(
                     "playing" | "ratechange" if ct.actions[ai].len() > args.len() => {
                         vec![Ty::Number]
                     }
-                    "hover" | "fullscreenchange" | "accessibilityfocuschange" => vec![Ty::Bool],
+                    "hover"
+                    | "fullscreenchange"
+                    | "accessibilityfocuschange"
+                    | "truncationchange" => {
+                        vec![Ty::Bool]
+                    }
                     "select" if field => vec![Ty::Record("InputEvent".into())],
                     "select" => vec![Ty::Record("MarkdownSelection".into())],
                     "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease"
