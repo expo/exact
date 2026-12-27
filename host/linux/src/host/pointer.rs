@@ -495,12 +495,16 @@ impl<
             };
             let border = self
                 .presented()
-                .into_iter()
-                .flat_map(|f| &f.controls)
-                .find(|c| {
-                    c.node == node
-                        && (!cfg!(feature = "text-links")
-                            || c.covers(x.floor() as i32, y.floor() as i32))
+                .and_then(|frame| {
+                    let mut parts = frame.controls.iter().filter(|c| c.node == node);
+                    let first = parts.next()?;
+                    let covers =
+                        |c: &crate::paint::Control| c.covers(x.floor() as i32, y.floor() as i32);
+                    if cfg!(feature = "text-links") && !covers(first) {
+                        // A tap can drift just outside the link without becoming a pan.
+                        return parts.find(|c| covers(c)).or(Some(first));
+                    }
+                    Some(first)
                 })
                 .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
             let release = held.release([x, y], border, clicks.count.max(1));

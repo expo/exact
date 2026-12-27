@@ -171,6 +171,17 @@ fn seeded_standalone_text_and_boxes_take_focus_and_clicks() {
         send(&mut d, Input::Expose);
         send(&mut d, Input::Stroke("Tab", Held::default(), false));
         assert_eq!(d.host.focus(), d.host.find("a"), "{item}");
+        use exact_linux::host::pointing::Cursor;
+        send(&mut d, Input::Move(5, 8));
+        assert_eq!(
+            d.host.cursor(),
+            if item.contains("press") {
+                Cursor::Arrow
+            } else {
+                Cursor::Link
+            },
+            "{item}"
+        );
         let expected = if item.contains("press") {
             "https://go.example/"
         } else {

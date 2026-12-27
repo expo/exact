@@ -265,11 +265,20 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     // The kept rows carry their controls, but not how many lie under each of these.
     #[cfg(feature = "pointer-events")]
     let eligible = eligible && painted.pointers.is_empty();
-    #[cfg(feature = "text-links")]
-    let eligible = eligible && painted.hovers.is_empty() && !view.places;
     #[cfg(feature = "desktop-video")]
     let eligible = eligible && painted.video.is_none();
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
+        // Kept rows move controls but cannot reconstruct inline hover and accessibility fragments.
+        #[cfg(feature = "text-links")]
+        if painted.controls.iter().any(|c| {
+            let parent = view
+                .snapshot
+                .parent(c.node)
+                .and_then(|p| view.snapshot.item(p));
+            parent.is_some_and(|p| Kind::of(p.node.kind) == Some(Kind::Text))
+        }) {
+            return painted;
+        }
         let port = painted.scrollers[0].node;
         let bounds = |n: &exact_scene::Node, _| extent::bounds(view, n);
         painted.rows = ScrollRows::read(view.snapshot, port, bounds).map(|rows| {
@@ -1052,7 +1061,9 @@ fn node<'scene, const HARDWARE: bool>(
             view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
-        let shapes = native.shapes() || cfg!(feature = "text-links");
+        let shapes = native.shapes();
+        #[cfg(feature = "text-links")]
+        let shapes = shapes || inline::has_action(view, &item.children);
         let flat = if shapes {
             inline::own_text(view, id, &item.children)
         } else {

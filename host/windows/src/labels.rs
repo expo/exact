@@ -328,7 +328,9 @@ impl Labels {
     ) -> Result<Option<Ink>> {
         let clip = self.grid.clip(label.clip).within(frame.bounds());
         let blank = label.text.is_empty() || (label.runs.is_empty() && label.ink & 255 == 0);
-        if clip.rect.is_empty() || blank {
+        // Tab needs the line positions even when a scrollport hides the paragraph.
+        let hidden = clip.rect.is_empty();
+        if blank || hidden && !label.runs.iter().any(|run| run.tracks_hits()) {
             return Ok(None);
         }
         let snapshot = view.snapshot;
@@ -503,6 +505,9 @@ impl Labels {
                         hit.height,
                     ));
                 }
+                if hidden {
+                    return;
+                }
                 let area = Rect::snap(
                     rect.x as f32 + (hit.left + shift) * sx,
                     rect.y as f32 + hit.top * sy,
@@ -516,7 +521,7 @@ impl Labels {
         }
         // The brush of a run holds its own opacity.
         let mixed = !inks.is_empty();
-        if !mixed && label.ink & 255 == 0 {
+        if hidden || !mixed && label.ink & 255 == 0 {
             return Ok(None);
         }
         unsafe {

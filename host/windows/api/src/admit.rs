@@ -517,7 +517,8 @@ impl Report<'_> {
         kind == NodeType::Text && around.any(|n| n == NodeType::Text as u8)
     }
 
-    /// Whether a key can come to an element: it, or one inside it, can have the focus.
+    /// Text admits key handlers on its own press action or href binding.
+    /// The value of a bound href may change at runtime.
     fn hears_keys(&self, kind: NodeType, node: &NodesRow) -> bool {
         match kind {
             NodeType::Text => {

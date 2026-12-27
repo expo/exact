@@ -462,15 +462,20 @@ fn seeded_paragraph_links_share_the_painted_lines() {
 
 #[test]
 fn seeded_tab_reveals_a_link_below_the_visible_lines() {
-    let mut display = open(
-        r#"component App:
+    const PAGE: &str = r#"component App:
   view:
     scroll width=120 height=40:
-      text width=110 height=300:
+      text "Above" height=100
+      text width=110 height=300 overflow="hidden":
         text "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
         text "next" testId="next" href="/next"
-"#,
-    );
+"#;
+    reveal(open(PAGE));
+    #[cfg(windows)]
+    reveal(painted(PAGE, 96));
+}
+
+fn reveal(mut display: Display<Standard>) {
     let id = display.host.find("next").unwrap();
     let visible = |d: &Display<Standard>| {
         d.host
@@ -480,6 +485,13 @@ fn seeded_tab_reveals_a_link_below_the_visible_lines() {
             .iter()
             .any(|c| c.node == id && !c.rect.intersect(c.clip).is_empty())
     };
+    assert!(display
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .any(|c| c.node == id && c.rect.y >= 100 && c.clip.is_empty()));
     assert!(!visible(&display));
     send(
         &mut display,
@@ -487,4 +499,116 @@ fn seeded_tab_reveals_a_link_below_the_visible_lines() {
     );
     assert_eq!(display.host.focus(), Some(id));
     assert!(visible(&display));
+}
+
+#[test]
+fn seeded_dialog_focus_starts_at_the_first_text_action() {
+    for first in [
+        r#"text "Go" href="/go""#,
+        r#"box press=go role="button" aria-label="Go""#,
+        "text:\n          text \"Go\" href=\"/go\"",
+    ] {
+        let mut display = open(&format!(
+            r#"component App:
+  state n = 0
+  action go:
+    n = n + 1
+  view:
+    column:
+      button "Open" command="show-modal" commandfor="ask" testId="open"
+      dialog id="ask" aria-label="Ask":
+        {first} testId="first"
+        button "Later" press=go
+        text `${{n}}`
+"#
+        ));
+        click(&mut display, "open");
+        assert_eq!(
+            display.host.focus(),
+            Some(display.host.find("first").unwrap()),
+            "{first}"
+        );
+    }
+}
+
+#[test]
+fn seeded_styled_links_have_one_ring_per_owner_on_a_line() {
+    let d = open(
+        r##"component App:
+  view:
+    text:
+      text href="/outer" testId="outer":
+        text href="/inner" testId="inner":
+          text "A"
+          text "B" color="#333333"
+"##,
+    );
+    for name in ["outer", "inner"] {
+        let node = d.host.find(name).unwrap();
+        assert_eq!(
+            d.host
+                .presented()
+                .unwrap()
+                .controls
+                .iter()
+                .filter(|c| c.node == node)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn seeded_touch_drift_keeps_the_link_origin() {
+    let mut d = open(
+        r#"component App:
+  state x = 0
+  action tap(e: MouseEvent):
+    x = e.offsetX
+  view:
+    column:
+      text:
+        text "before "
+        text "tap" press=tap role="button" testId="tap"
+      text `${x}` testId="log"
+"#,
+    );
+    let id = d.host.find("tap").unwrap();
+    let r = d
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|c| c.node == id)
+        .unwrap()
+        .rect;
+    let (x, y) = (r.x as f32, r.y as f32 + 2.);
+    d.host.touch_down(1, x + 1., y);
+    d.host.touch_move(1, x - 2., y).unwrap();
+    d.host.touch_up(1).unwrap();
+    assert_eq!(d.host.text("log").unwrap(), "-2");
+}
+
+#[test]
+fn seeded_scrolling_plain_text_reuses_rows_with_places() {
+    let mut d = open(
+        r#"component App:
+  view:
+    scroll width=200 height=200:
+      for i in range(100) key=i:
+        text `Row ${i}` height=20
+"#,
+    );
+    d.host.keep_places(true);
+    let mut d = d.host;
+    d.present(d.stage()).unwrap();
+    let initial = d.stage_static_layers::<true>(Vec::new(), None);
+    let before = initial.visited;
+    d.present(initial).unwrap();
+    d.scroll_root(40).unwrap();
+    let scrolled = d.stage_static_layers::<true>(Vec::new(), None);
+    assert_eq!(scrolled.scrollers[0].offset, 40.);
+    let after = scrolled.visited;
+    assert!(after < before, "{after} of {before}");
 }

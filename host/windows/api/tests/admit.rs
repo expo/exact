@@ -635,6 +635,7 @@ fn seeded_keydown_needs_the_standard_program() {
     };
     for element in [
         "text \"A\" keydown=hear",
+        "text keydown=hear:\n        text \"Link\" href=\"/link\"",
         "image \"https://example.com/a.png\" alt=\"A\" keydown=hear",
     ] {
         let message = on(element);
@@ -642,6 +643,7 @@ fn seeded_keydown_needs_the_standard_program() {
     }
     for element in [
         "input aria-label=\"A\" keydown=hear",
+        "text \"A\" href=\"\" keydown=hear",
         "text \"A\" href=\"https://example.com\" keydown=hear",
         "button \"A\" keydown=hear",
     ] {
