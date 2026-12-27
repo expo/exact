@@ -416,7 +416,7 @@ impl Requests {
                 false => Release::Fetch(&work),
             };
             let mut given = None;
-            let found = table.deliver(release, |reply, _| {
+            let found = table.deliver(release, work.capability.ticket, |reply, _| {
                 given = Some(reply);
                 Ok(None)
             });
@@ -590,6 +590,7 @@ impl Requests {
         let mut table = self.faults.lock();
         table.failed_call = None;
         table.before_data = false;
+        table.answers.clear();
         self.watch.reload(table.hits.len());
         self.held.clear();
         self.streams.held.clear();

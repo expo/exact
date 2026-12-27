@@ -552,7 +552,7 @@ test "held failure":
 
 #[test]
 #[ignore = "compares a browser publication with the hostless driver"]
-fn seeded_web_answers_of_another_shape_are_named() {
+fn seeded_web_answers_of_another_shape_are_named_at_their_lines() {
     let types = r#"type Row = { id: string, size: number }
 source load(id: string) -> Row:
   url "https://api.example.com/rows/{id}"
@@ -630,18 +630,20 @@ test "before a reload":
             ("tests/fits.test.contract", fits.as_bytes()),
             ("tests/misfits.test.contract", suite.as_bytes()),
         ];
-        let misfit = |line: &&str| line.ends_with("// misfit");
-        let misfits = suite.lines().filter(misfit).count();
+        let misfits: Vec<_> = (1..)
+            .zip(suite.lines())
+            .filter(|(_, line)| line.ends_with("// misfit"))
+            .map(|(line, _)| ("tests/misfits.test.contract".to_owned(), line))
+            .collect();
         let warned = BOTH.iter().map(|command| {
             let (out, _) = run(&format!("{command} tests"), files);
             let warning = |f: &exact_diag::Diagnostic| f.severity == Severity::Warning;
             assert!(out.findings.iter().all(warning), "{:#?}", out.findings);
-            assert_eq!(
-                out.findings.len(),
-                misfits,
-                "{command}: {:#?}",
-                out.findings
-            );
+            let places: Vec<_> = (out.findings.iter())
+                .map(|f| f.range.as_ref().map(|at| (at.file.clone(), at.line)))
+                .collect();
+            let wanted: Vec<_> = misfits.iter().cloned().map(Some).collect();
+            assert_eq!(places, wanted, "{command}: {:#?}", out.findings);
             let messages = out.findings.into_iter().map(|f| f.message);
             messages.collect::<Vec<_>>()
         });
