@@ -1216,7 +1216,7 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
   };
   const long = 'Notes about the garden and all that grows in it';
   const published = {
-    names: [`${long} 128`, 'Tasks', 'Drafts 0', 'Own', 'Guide'],
+    names: [`${long} 128`, 'Tasks', 'Drafts 0', 'Own', 'Guide', 'Mail 3'],
     rows: [[true, 1, ['128', true]], [false, 1, null]],
   };
   const size = (tab, width) => tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -1231,7 +1231,7 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
       await page.evaluate("document.querySelector('button').click()");
       await fixtureReady(page, name, `document.querySelector('[data-testid="tasks"]').textContent==='Tasks1'`);
       expect(await read(page)).toEqual({
-        names: [long, 'Tasks 1', 'Drafts 0', 'Own', 'Guide'],
+        names: [long, 'Tasks 1', 'Drafts 0', 'Own', 'Guide', 'Mail 3'],
         rows: [[true, 1, null], [false, 1, ['1', true]]],
       });
     });
@@ -1307,18 +1307,19 @@ test('the line starts at the title after artwork and one zero border hides one l
 
 test('a row that is a link underlines nothing, shows its focus and takes a press on its badge', async () => {
   await routed('counts', async () => {
-    expect(await page.evaluate(`Object.fromEntries([...document.querySelectorAll('a')].map(a=>
-      [a.dataset.testid,getComputedStyle(a).textDecorationLine]))`)).toEqual({
-      notes: 'none', tasks: 'none', badge: 'none', own: 'underline', guide: 'underline',
-    });
-    // The card cuts off what is outside it.
-    const ring = await page.evaluate(`(()=>{
-      const row=document.querySelector('[data-testid=notes]');
-      row.focus({focusVisible:true});
-      const {outlineStyle,outlineWidth,outlineOffset}=getComputedStyle(row);
-      return [outlineStyle!=='none',parseFloat(outlineWidth)+parseFloat(outlineOffset)<=0];
-    })()`);
-    expect(ring).toEqual([true, true]);
+    // The card clips the part of a focus ring outside the row.
+    const links = await page.evaluate(`[...document.querySelectorAll('a')].map(link=>{
+      const style=getComputedStyle(link), before=style.textDecorationLine;
+      link.focus({focusVisible:true});
+      const inside=parseFloat(style.outlineWidth)+parseFloat(style.outlineOffset)<=0;
+      return [link.dataset.testid,before,style.textDecorationLine,style.outlineStyle!=='none',inside];
+    })`);
+    expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped']);
+    for (const [id, before, focused, ring, inside] of links) {
+      const line = id === 'own' || id === 'guide' ? 'underline' : 'none';
+      expect([before, focused, ring], id).toEqual([line, line, true]);
+      if (id !== 'guide') expect(inside, id).toBe(true);
+    }
     const [x, y, name] = await page.evaluate(`(()=>{
       const {left,right,top,bottom}=document.querySelector('[data-testid=badge]').lastElementChild.getBoundingClientRect();
       addEventListener('click',e=>{e.preventDefault();window.pressed=e.target.closest('a')?.dataset.testid},{capture:true,once:true});

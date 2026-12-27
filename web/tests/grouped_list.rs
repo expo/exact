@@ -431,6 +431,11 @@ component App:
           row:
             text "See" flex=1
             link "Guide" href="/notes" testId="guide"
+          scroll swipeContent="mail" swipeTrailing=SwipeActions(ids=["read"]):
+            link href="/notes" id="mail" width="100%" flex-shrink=0 testId="swiped":
+              text "Mail"
+              Count(value=3)
+            button "Read" id="read" width=80 flex-shrink=0 press=change
 "#
             .into(),
         );
