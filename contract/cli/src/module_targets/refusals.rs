@@ -221,8 +221,9 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "android" | "linux") && local::routed_reminders(plan) {
-        format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
+    let message = if !matches!(target, "ios" | "android" | "linux") && local::routed_reminders(plan)
+    {
+        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, Android and Linux open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
         let shows_at_once = matches!(target, "linux" | "web");
