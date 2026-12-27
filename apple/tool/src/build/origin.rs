@@ -28,6 +28,15 @@ pub(super) struct Origin {
     pub(super) account_gestures: bool,
     pub(super) account_clipboard: bool,
     pub(super) account_files: bool,
+    /// The app can open a second window, so its scenes share one origin (LLP 1172.009.001).
+    pub(super) account_windows: bool,
+}
+
+impl Origin {
+    /// The sign-in record of an account product, and whether it shows several windows.
+    pub(super) fn signs_in(&self) -> Option<(&str, bool)> {
+        Some((self.account.as_deref()?, self.account_windows))
+    }
 }
 
 /// Only the standard storage interface can use the account worker's file codec.
@@ -171,6 +180,7 @@ pub(super) fn select_collection(
         Origin::select(source, target, compiled, collection_declaration_range)?;
     if let Some(account) = account {
         origin.account = Some(account.record);
+        origin.account_windows = super::publication::supports_multiple_scenes(&plan.0);
         if super::native_views::local::has_calls(&plan.0) {
             check_files(&plan.0, plan.1.compiled_app_root())
                 .map_err(|why| refusal(source, origin.range.clone(), why))?;
@@ -264,6 +274,7 @@ impl Origin {
                             account_images: false,
                             account_sources: false,
                             account_files: false,
+                            account_windows: false,
                             account_gestures: false,
                             account_clipboard: false,
                         },
@@ -288,11 +299,49 @@ impl Origin {
     }
 }
 
-/// The product's own entries for native interactions, under the names that the host calls.
-pub(super) fn native_entries(prefix: &str, header: &mut String, registry: &mut String) {
-    header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
-    registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));
+/// What the host calls that the view of an app with a collection answers through entries of its
+/// own.
+pub(super) struct HostCalls {
+    /// Native interactions. The simulator's walk through the routes posts them in every app.
+    pub(super) native: bool,
+    /// What the host measured.
+    pub(super) measures: bool,
+    /// Why each node was drawn, for the log of a development build.
+    pub(super) explains: bool,
 }
+
+impl HostCalls {
+    pub(super) fn of(inputs: bool, native_hints: bool, explains: bool) -> Self {
+        Self {
+            native: inputs || native_hints,
+            measures: native_hints,
+            explains,
+        }
+    }
+
+    /// Bind each entry of `prefix` to the name that the host calls.
+    pub(super) fn bind(&self, prefix: &str, header: &mut String, registry: &mut String) {
+        if self.native {
+            header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));
+            registry.push_str(&format!("let exact_session_native = {prefix}native\nlet exact_session_native_decision = {prefix}native_decision\n"));
+        }
+        if self.measures {
+            super::measured::bind(header, registry, |_, _| Some(prefix));
+        }
+        if self.explains {
+            registry.push_str(UNEXPLAINED);
+        }
+    }
+}
+
+/// Only the core session keeps why a node was drawn.
+const UNEXPLAINED: &str = r#"func exact_session_drive(
+  _: UnsafeMutableRawPointer, _: UnsafePointer<UInt8>?, _: Int, _ size: UnsafeMutablePointer<Int>
+) -> UnsafePointer<UInt8>? {
+  size.pointee = 0
+  return nil
+}
+"#;
 
 /// The range of the collection declaration in the source bytes used for this build.
 pub fn collection_declaration_range(map: &SourceMap) -> Option<Range> {

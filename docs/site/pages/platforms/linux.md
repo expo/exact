@@ -16,7 +16,7 @@ For example, a sound produces this message.
 Linux alpha supports static controls without tools, embedded surfaces or sounds
 ```
 
-Linux also refuses `looks` declarations and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
+Linux also refuses [`:active` looks](../styles.md#states) and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
 
 ## Install the tools
 
@@ -41,6 +41,14 @@ An app with [translations](../contract.md#translated-text), `exactTime()` or a c
 ```sh
 cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
 ```
+
+An app that [follows a declared stream](../../../../web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,event-streams,wayland-desktop --bins
+```
+
+The feature enlarges every app you build. Leave it out if none of your apps declares a stream.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 

@@ -1,4 +1,6 @@
 //! Windows presentation trial (LLP 1197 D1 and D4). One engine per window.
+#[cfg(feature = "pointers")]
+pub use display::host::Button;
 use display::host::ExactApp;
 #[cfg(feature = "tray")]
 pub use display::host::{bar, status};
@@ -135,6 +137,33 @@ mod web_pictures;
 #[path = "win32/wheel.rs"]
 mod wheel;
 use display::paint::Effects;
+
+/// The declared streams that a window reads.
+#[cfg(feature = "event-streams")]
+pub type Streams = display::event_streams::Declared;
+
+/// `rows` as `CoreEngine::declare_event_streams` reads them.
+#[cfg(feature = "event-streams")]
+pub fn streams(rows: &str) -> Streams {
+    Streams {
+        rows: rows.into(),
+        interrupt,
+    }
+}
+
+/// End the call in which a thread waits for a server. Socket shutdown can leave a synchronous
+/// receive waiting for the peer.
+#[cfg(any(feature = "event-streams", feature = "local-stream"))]
+fn interrupt(_thread: &std::thread::JoinHandle<()>) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: the handle is open for as long as the borrow.
+        unsafe {
+            windows_sys::Win32::System::IO::CancelSynchronousIo(_thread.as_raw_handle());
+        }
+    }
+}
 
 type Sample<C> = dyn FnMut(&Host<C>, Duration, &mut HashMap<u32, Effect>) -> Result<Option<Duration>, String>
     + Send
@@ -661,6 +690,15 @@ pub enum Input {
     #[cfg(feature = "shell")]
     Pan(i32, i32, f32),
     Up(i32, i32),
+    /// Primary press with the modifiers from the window message.
+    #[cfg(feature = "pointers")]
+    MouseDown(i32, i32, Held),
+    /// A move with the modifiers and the primary button.
+    #[cfg(feature = "pointers")]
+    MouseMove(i32, i32, Held, Button),
+    /// A primary release over a page that moved since the message, which presses nothing.
+    #[cfg(feature = "pointers")]
+    Lift(i32, i32, Held),
     /// Primary release with the modifiers from the window message.
     MouseUp(i32, i32, Held),
     /// Secondary press at a client point, or on the focused control.
@@ -926,19 +964,7 @@ impl<C: Sources> Display<C> {
                 }
                 #[cfg(feature = "local-stream")]
                 if let Some(stream) = &program.stream {
-                    host.stream_with(stream.clone(), |_thread| {
-                        // Socket shutdown can leave a synchronous receive waiting for the peer.
-                        #[cfg(windows)]
-                        {
-                            use std::os::windows::io::AsRawHandle;
-                            // SAFETY: the dedicated reader owns this thread until its handle drops.
-                            unsafe {
-                                windows_sys::Win32::System::IO::CancelSynchronousIo(
-                                    _thread.as_raw_handle(),
-                                );
-                            }
-                        }
-                    })?;
+                    host.stream_with(stream.clone(), interrupt)?;
                 }
             }
             host.wake_with(Box::new(move || {

@@ -205,6 +205,8 @@ extension SessionView {
       #if ROUTED_PAINT
         let fillChanges =
           revision.paints.compactMap { p -> UInt32? in
+            // A page also gains or loses its fill with its corners.
+            if entryByNode[p.node] != nil { return p.node }
             let old: ExactScenePaint? = snapshot.row(p.node, .paint)
             return old?.background_light == p.background_light
               && old?.background_dark == p.background_dark ? nil : p.node
@@ -220,6 +222,7 @@ extension SessionView {
     if rootsChanged { containers.insert(-1) }
     #if SCROLL || NOTES
       var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
+      var rests = SnapRests(self, snapshot, revision)
       func scrollPort(_ view: UIView?) -> UIScrollView? {
         guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
         return scroll
@@ -315,7 +318,7 @@ extension SessionView {
     updateShortcutMenu(revision, whole, generations, rootsChanged, reordered)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
-    var touched = Set(revision.presented)
+    var touched = Set(withLanguages(revision.presented, revision))
     #if APPEARANCE
       for id in revision.raising + movedChildren {
         let view = views[id]
@@ -402,6 +405,7 @@ extension SessionView {
       let renewed = resetRenewedViews(touched)
       #if SCROLL || NOTES
         leftward.restart(renewed)
+        rests.restart(renewed)
       #endif
     #endif
     #if COLOUR_SCOPES
@@ -656,10 +660,12 @@ extension SessionView {
       syncScrollExtents(&scrolls, removals: removals, snapshot: snapshot) {
         resizeScroll($0, $1, listSizeHook(self, $0, $1, $2))
       }
-      leftward.restore(self, snapshot) { id, scroll in
-        #if VIEWPORT && SCROLL
-          positions[id] = positions[id].map { .init(horizontal: .init(scroll), vertical: $0) }
-        #endif
+      joining(joins) {
+        leftward.restore(self, snapshot) { id, scroll in
+          #if VIEWPORT && SCROLL
+            positions[id] = positions[id].map { .init(horizontal: .init(scroll), vertical: $0) }
+          #endif
+        }
       }
       syncListSelection(self, touched, ancestors)
     #endif
@@ -865,6 +871,9 @@ extension SessionView {
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
     settleLinkedHosts(self, revision, snapshot, touched.union(gates))
+    #if SCROLL || NOTES
+      joining(joins) { rests.restore(self, snapshot) }
+    #endif
     writes.apply(to: self)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
@@ -1483,3 +1492,5 @@ private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func fixedTextRoot(_: some UIView) -> Bool { false }
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
+/// An app with `lang` links the concrete overload.
+private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }

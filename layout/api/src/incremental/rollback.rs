@@ -103,6 +103,7 @@ impl LayoutJob {
                 state.caches_peak = state.caches_peak.max(state.caches.len());
                 self.cancel();
                 self.state.txn.retired.clear();
+                self.state.memos_from = Epoch(u64::MAX);
                 self.state.deferred.drop_turn(&self.state.arena);
                 if let Some(work) = &mut self.state.spare_work {
                     work.memos_of = Default::default();
@@ -295,6 +296,7 @@ impl LayoutJob {
                     }
                 }
             }
+            TxnUndo::Recorded(resize) => self.state.deferred.waiting.push(*resize),
             TxnUndo::Fields { key, snapshot } => {
                 let parent_epoch = snapshot.parent_epoch;
                 self.state.leaf_memos.remove(&key);
@@ -353,7 +355,7 @@ impl LayoutJob {
                 }
                 self.state.txn.pending_obs.remove(&key);
             }
-            TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old),
+            TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old.map(|old| *old)),
             TxnUndo::PatchedFragment(key, old) => {
                 let live = self.state.patched_live.get_mut(&key);
                 let now = core::mem::replace(&mut live.expect("a held boundary").0, old);

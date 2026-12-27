@@ -399,6 +399,8 @@ release window and a virtualized list on the worker.
    - If a context action leaves a menu without a choice, wait for the first one in a later scene. A loading text or a separator is not a choice. Cancel the wait on another click, a key, loss of key status or replacement of the request or its owner. A button that opens or toggles another menu supplies a submenu, also when that menu is authored inside this one. A row that toggles its own menu stays a choice. Before dispatch, check the leaf and each invoker against the current scene. The deferred menu exercises cover both session owners, including a disabled invoker and a lost key window.
    - A loaded module can present a context menu or selection popup (LLP 1172.008.003 D5). Preserve AppKit tracking on refusal. Match an option by its original item so equal titles can carry different values.
    - A scripted `contextmenu` step counts when the host accepts the request. A listener on the target or an ancestor can handle the event without opening a menu. Record a refused request in `script.missed` and continue. The packaged mailbox checks both cases and a menu on a parent row.
+   - A scripted `drag:<testId>:<dx>,<dy>` presses the middle of an element, moves in twelve steps at 60 Hz and releases. Send the events to the window while it is the key window. AppKit gives the views of any other window no press, so there pass them to the page's pointer input, to the tracking methods of a slider's cell, or to the view. Never move the pointer of the person at the Mac. Record the step in `script.missed` if the revision of the scene is the same afterwards, except over a game canvas, which draws outside the scene. `seeded_probe_drags_an_element_and_reports_a_drag_without_effect` checks a pan, pointer events, a slider, a reordered list and each refusal.
+   - A scripted or requested `resize` stops at the window's minimum, which `setContentSize` ignores. The script records the step as missed. `seeded_workspace_table_headers` checks that a saved workspace frame below the minimum reopens at the minimum.
    - A scripted `focus` step counts when the host accepts the focus request, including for a field that already owns its editor. Record a refused request in `script.missed` and continue, so a later success cannot hide it. `seeded_probe_waits_only_for_the_named_mount` focuses an enabled field twice, then a disabled field and a text label.
    - A scripted `blur` counts only when the named control holds focus and AppKit accepts the change. Use the input window and deliver the same event as the app’s `blur()`. On refusal, record the step in `script.missed`, preserve the edit and continue. Use the same focus owner for `focused_test_id`. A native module owns its editor and a segmented control represents the selected item. A box, scroll view or game canvas owns focus only as first responder. `seeded_probe_waits_only_for_the_named_mount` checks an uncommitted draft, a module that can refuse to end editing and a tab row. `seeded_worker_probe_misses_text_a_person_cannot_type` checks refused, accepted and repeated blurs on the worker. The Plant Life probe checks focus on the canvas and on a button inside it.
    - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. Refuse a field with no `input` or `change` handler, since nothing would receive the text. UIKit writes scripted text into the editor and accepts it there. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert, display-only and unbound fields and a label, then a successful edit in a release app.
@@ -2692,6 +2694,22 @@ leave the empty toolbar in place.
 `menus::hidden_title_survives_reopening_and_toolbar_changes` checks two
 reopenings with and without cover, then removes the last toolbar item and
 checks all three window buttons in both toolbar styles.
+
+CSS's `app-region` on a box says whether its empty space moves the window.
+`drag` and `no-drag` are states of the box's `Authored` row, and either gives
+the box a view that takes hits. AppKit offers a press to each view from the
+one under the pointer to the window, so a control, selectable text and a
+scroll bar take theirs first. `ExactWindow` starts
+`NSWindow.performDrag(with:)` for a press that reaches it if the nearest
+region says `drag`. A focusable box or one with a pointer, swipe or
+double-click handler between the press and the region keeps the press. The
+handlers of the region itself and of the boxes around it do not, as in a
+browser. A press in the region starts the drag also when it activates the
+window, and in the title bar the same rule answers `mouseDownCanMoveWindow`.
+`isMovableByWindowBackground` would open the whole window to a drag.
+`mail::empty_space_in_a_region_moves_the_window` presses each kind of
+element on both engine paths. The web prints the CSS property and keeps
+controls out of the region. iOS has no use for it and accepts it.
 
 Set `host.macos.window.background` to a pair of `light` and `dark` colors in
 `#rrggbb` form to match the page before the first scene. The default is the

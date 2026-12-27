@@ -12,6 +12,10 @@ mod scroll_sources;
 #[path = "links/dashes.rs"]
 mod dashes;
 
+#[cfg(target_os = "macos")]
+#[path = "links/loops.rs"]
+mod loops;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");
@@ -140,6 +144,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
         "struct MacGlyphMark { var range: Range<Int>? { nil } }",
+        "func macMovesWindow(_ hit: NSView?) -> Bool? { nil }",
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
     ]

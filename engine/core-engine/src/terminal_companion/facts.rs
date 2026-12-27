@@ -266,6 +266,8 @@ pub struct TerminalNodeMeta {
     pub has_press: bool,
     pub mouse_press: bool,
     pub has_hover: bool,
+    #[cfg(feature = "pointer-events")]
+    pub pointer: PointerHandlers,
     pub sticky: bool,
     pub has_key: bool,
     pub has_submit: bool,
@@ -286,6 +288,30 @@ pub struct TerminalNodeMeta {
     pub motion: Option<Box<crate::MotionStyle>>,
     /// The place of this element in an app's own list, tree or grid.
     pub widget: Option<Box<carried::WidgetFacts>>,
+}
+
+/// The pointer events that an element handles.
+#[cfg(feature = "pointer-events")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerHandlers {
+    pub down: bool,
+    pub moves: bool,
+    pub up: bool,
+    pub cancel: bool,
+}
+
+/// A mouse over an element, in layout pixels.
+#[cfg(feature = "pointer-events")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerSample {
+    /// From the corner of the element's border box.
+    pub border: [f32; 2],
+    /// From the corner of the window's content.
+    pub client: [f32; 2],
+    /// Whether the primary button is down.
+    pub pressed: bool,
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    pub modifiers: u8,
 }
 
 /// A scene command and the chords this owner wins on one desktop.
@@ -355,27 +381,6 @@ pub struct TerminalCompanion {
     pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
 }
 
-// Choose the higher-contrast ink after compositing translucent accents on the canvas.
-#[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
-fn contrast_ink(accent: u32, dark: bool) -> u32 {
-    let [r, g, b, a] = accent.to_be_bytes();
-    let alpha = f32::from(a) / 255.;
-    let linear = |v: u8| {
-        let c = f32::from(v) / 255. * alpha + if dark { 0. } else { 1. - alpha };
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let y = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-    if (y + 0.05) / 0.05 >= 1.05 / (y + 0.05) {
-        0x0000_00ff
-    } else {
-        0xffff_ffff
-    }
-}
-
 impl TerminalCompanion {
     pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
         self.nodes.get(&id).map(Arc::as_ref)
@@ -402,7 +407,7 @@ impl TerminalCompanion {
                 Highlight => {
                     return Some((accent & !255) | ((accent & 255) * (neutral & 255) + 127) / 255)
                 }
-                AccentColorText => return Some(contrast_ink(accent, dark)),
+                AccentColorText => return Some(crate::border::contrast_ink(accent, dark)),
                 _ => {}
             }
         }

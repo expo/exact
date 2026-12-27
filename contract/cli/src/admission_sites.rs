@@ -35,7 +35,11 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
             if let Some(id) = node.bindings.iter().find(shared) {
                 let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                uses.push((site, "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".into()));
+                let mut message = "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".to_string();
+                if node.node_type == NodeType::Text as u8 {
+                    message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
+                }
+                uses.push((site, message));
             }
         }
     }
@@ -114,9 +118,9 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let owner = NodesId(index as u32);
             let message = if !plays && known.is_some() {
                 continue;
-            } else if exit {
-                "Android does not play `-exact-exit-animation`. The view disappears at once."
-            } else if presentation::may_have_gesture(plan, &node) || photos.contains(&owner) {
+            } else if !exit
+                && (presentation::may_have_gesture(plan, &node) || photos.contains(&owner))
+            {
                 "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
             } else if paints {
                 "Android does not play `background-color` keyframes. The view keeps its resting background."
@@ -318,6 +322,24 @@ fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> 
         }));
     }
     errors
+}
+
+/// The iOS and web tools name these with their own keys.
+fn drag_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    if target != "android" {
+        return Vec::new();
+    }
+    let refusals = crate::drags::refusals(plan).into_iter();
+    refusals
+        .map(|r| {
+            let site = map.and_then(|m| m.sites.nodes.get(r.node.0 as usize));
+            CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-value",
+                span: site.map_or(Span::default(), |site| site.span),
+                message: format!("{}. {}", r.message, r.hint),
+            })
+        })
+        .collect()
 }
 
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
@@ -528,6 +550,7 @@ pub(crate) fn check_saved_host_support(
     target_result: Result<(), Vec<CompileError>>,
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
+    errors.extend(crate::dials::refusals(plan, target, None));
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(column_refusals(plan, target, None));
     errors.extend(pressed_child_refusal(plan, target, None));
@@ -538,6 +561,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(value_refusals(plan, target, None));
     errors.extend(group_drop_refusals(plan, target, None));
     errors.extend(status_place_refusals(plan, target, None));
+    errors.extend(drag_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -582,7 +606,7 @@ fn route_result_refusal(
     sites: Option<&contract_lower::Sites>,
 ) -> Option<CompileError> {
     let row = plan.route_results.first()?;
-    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows" | "web")).then(|| contract_lower::LowerError {
         id: "route-result-target",
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
@@ -693,7 +717,7 @@ impl SourceMap {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
-        errors.extend(map.dial_refusals(full, target));
+        errors.extend(crate::dials::refusals(full, target, Some(map)));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(column_refusals(full, target, Some(map)));
@@ -705,6 +729,7 @@ impl SourceMap {
         errors.extend(value_refusals(full, target, Some(map)));
         errors.extend(group_drop_refusals(full, target, Some(map)));
         errors.extend(status_place_refusals(full, target, Some(map)));
+        errors.extend(drag_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -746,7 +771,10 @@ impl SourceMap {
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
-        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+        if let Some(span) = sites
+            .dialog_bind
+            .filter(|_| !crate::module_targets::can_bind_dialog(target))
+        {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
@@ -761,7 +789,17 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+        if let Some(error) = sites
+            .scroll_clip_margin
+            .and_then(|span| crate::module_targets::scroll_clip_margin_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        // A browser moves its own keyboard, so a shared editor needs no change there.
+        if let Some(span) = sites
+            .textarea_dismissal
+            .filter(|_| !matches!(target, "ios" | "web"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
@@ -832,6 +870,15 @@ impl SourceMap {
                 "lower-attr-tag",
                 span,
                 format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`{instead}, or target web."),
+            ));
+        }
+        // The other hosts refuse every `pan`.
+        let switches = matches!(target, "ios" | "macos" | "android");
+        if let Some(span) = sites.pan_switch.filter(|_| switches) {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!("`{target}` cannot turn a `pan` off with a condition. Name one action in `pan=`, and draw the content in a box without `pan` while the pan is off, or target web."),
             ));
         }
         let apple_atoms = sites.apple_atoms.filter(|_| target == "android");
@@ -1193,6 +1240,7 @@ impl SourceMap {
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),
                     "setSelectionRange.then" => called.starts_with(exact_plan::SELECTION_THEN),
+                    "motion.then" => called.starts_with(exact_plan::MOTION_THEN),
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

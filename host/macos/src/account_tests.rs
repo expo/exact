@@ -107,7 +107,9 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
             let begins = |name: &str| swift.contains(&format!("{name}.begin(in: host)"));
             let found = [
                 selected.archive_plan.account_windows,
-                sources.iter().any(|p| p.ends_with("AccountWindows.swift")),
+                ["AccountWindows.swift", "MacAccountWindows.swift"]
+                    .iter()
+                    .all(|name| sources.iter().any(|p| p.ends_with(name))),
                 header.contains("exact_account_origin_open_window"),
                 begins("MacAccountWindows"),
                 swift.contains("MacAccountWindows.open(askedBy: host)"),
@@ -116,6 +118,38 @@ fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
                 !swift.contains("func drainAppWindowIntents(_ host: SessionView) {}"),
             ];
             assert_eq!(found, [several; 8], "{line}, release={release}");
+        }
+    }
+}
+
+/// An app with a collection reports the insets of its scroll views to its own view.
+#[test]
+fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
+    use super::{compile_presented_app, emit_links, MacosAppConfig};
+    let asks = "draftText = (match scrollMetrics(\"list\") { case some(m) => `${m.scrollTop}`, case none => \"\" })";
+    for (line, reads) in [(asks, true), ("draftText = \"\"", false)] {
+        let app = tempfile::tempdir().unwrap();
+        let path = editor_with(app.path(), line);
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        crate::admit::admit_collection(&compiled).unwrap();
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        let mut config = MacosAppConfig::load(app.path()).unwrap();
+        let mut selected = presented.select(&mut config, true);
+        for owner in ["account", "origin"] {
+            if owner == "origin" {
+                selected.account = None;
+            }
+            let (header, swift) = emit_links(&selected);
+            for entry in ["next_scroll_sample", "update_scroll_geometry"] {
+                let own = format!("exact_{owner}_view_{entry}");
+                let bound = format!("let exact_session_{entry} = {own}\n");
+                let found = [
+                    swift.contains(&bound),
+                    header.contains(&format!("int32_t {own}(")),
+                    swift.contains("final class MacScrollGeometry"),
+                ];
+                assert_eq!(found, [reads; 3], "{owner} {entry}");
+            }
         }
     }
 }
@@ -436,24 +470,18 @@ fn seeded_macos_account_retires_the_view_before_another_login() {
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_macos_account_windows_leave_together() {
-    let source = "../../apple/account-origin/swift/AccountWindows.swift";
-    let source = fs::read_to_string(source).unwrap();
+    let sources = ["AccountWindows.swift", "MacAccountWindows.swift"].map(|name| {
+        let path = std::path::Path::new("../../apple/account-origin/swift").join(name);
+        (name, fs::read_to_string(path).unwrap())
+    });
     let gone = "    exact_account_origin_views_gone(origin)\n";
     let place = "      windows[id]?.url = \"/\"\n";
     for (from, to, code) in [
         ("", "", Some(0)),
-        (
-            "    logins += 1\n",
-            &*format!("    logins += 1\n{gone}"),
-            Some(2),
-        ),
+        ("    left()\n", &*format!("    left()\n{gone}"), Some(2)),
         (place, "", Some(3)),
         ("    if windows.isEmpty { finish() }\n", "", Some(4)),
-        (
-            "      window.sheets.forEach(window.endSheet)\n",
-            "",
-            Some(2),
-        ),
+        ("    sheets.forEach(endSheet)\n", "", Some(2)),
         ("    Self.registry()?.forgetRequests()\n", "", Some(2)),
         (
             "    while let session = host.session, !host.retired {\n",
@@ -462,10 +490,15 @@ fn seeded_macos_account_windows_leave_together() {
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        assert!(from.is_empty() || source.matches(from).count() == 1);
-        let windows = dir.path().join("AccountWindows.swift");
-        fs::write(&windows, source.replacen(from, to, 1)).unwrap();
-        let probe = account_check(dir.path(), &[STARTUP.into(), windows], "Windows");
+        let mut startup = vec![STARTUP.into()];
+        let mut found = 0;
+        for (name, source) in &sources {
+            found += source.matches(from).count();
+            startup.push(dir.path().join(name));
+            fs::write(startup.last().unwrap(), source.replacen(from, to, 1)).unwrap();
+        }
+        assert!(from.is_empty() || found == 1, "{found} of {from:?}");
+        let probe = account_check(dir.path(), &startup, "Windows");
         assert_eq!(exits(&probe, "swap"), code, "without {from:?}");
     }
 }

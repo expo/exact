@@ -70,13 +70,17 @@ pub(crate) fn emit_optional_host_links(
     header: &mut String,
     swift: &mut String,
 ) {
-    let geometry = selected.scroll && selected.scroll_geometry && !selected.origin;
+    let geometry = selected.scroll && selected.scroll_geometry;
     let worker = geometry && selected.worker_engine;
     bindings! { header, swift, "exact_worker_";
         worker, "int32_t", "next_scroll_geometry",
             "void *, size_t *, ExactContentOwnerId *, uint8_t *, ExactScrollMeasurement *" => "let nextMacScrollGeometry";
         worker, "int32_t", "update_scroll_geometry",
             "void *, uint64_t, ExactContentOwnerId, const ExactScrollMeasurement *" => "let exact_session_update_scroll_geometry";
+    }
+    if geometry && selected.origin {
+        let prefix = selected.view_prefix();
+        exact_apple_tool::build::measured::bind_scroll(prefix, header, swift);
     }
     swift_sources!(swift; geometry => [
         optional(!worker, "let nextMacScrollGeometry = exact_session_next_scroll_sample\n"),
@@ -360,6 +364,10 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     }
     if hints {
         swift.push_str(include_str!("../swift/Hints.swift"));
+        swift_sources!(swift; selected.archive_plan.access_options => [include_str!("../swift/AccessOptions.swift")] else
+            "@inline(__always) func macAdvice(_ snapshot: Snapshot, _ id: UInt32) -> String { snapshot.sideText(id, .advisorytitle) }
+@MainActor @inline(__always) func applyMacInputLabels(_ control: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
+");
     } else {
         hooks! { swift, selected.tooltips;
             "macAdvisoryTitle(_ snapshot: Snapshot, _ id: UInt32) -> String?" => [r#"{

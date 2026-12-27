@@ -10,6 +10,9 @@ use std::{
     process::Command,
 };
 
+#[path = "drag_timelines.rs"]
+pub(crate) mod drags;
+
 /// The start of the attribute that names an element's layout timing. Quotes in text are escaped,
 /// so only the attribute can contain it.
 pub(crate) const LAYOUT_MARK: &str = "data-exact-move=\"";
@@ -184,6 +187,8 @@ pub(crate) struct Motion {
     photo_release: bool,
     percent_knee: bool,
     cancel_press: bool,
+    /// The names of the drag timelines.
+    pub(crate) drags: BTreeSet<String>,
     swipe_haptic: bool,
 }
 
@@ -319,9 +324,12 @@ impl Motion {
         if self.layouts.sites.is_empty() {
             return None;
         }
+        let commands = crate::commands::selected(plan);
         let mut script = include_str!("layout-motion.js").to_owned();
         for (choice, selected) in [
             ("windows", crate::list_window::enabled(plan)),
+            ("still", commands.still || commands.motion_end),
+            ("ends", commands.motion_end),
             ("embed", embed),
             ("page", root == crate::embed_build::script_root(None)),
         ] {
@@ -390,6 +398,7 @@ impl Motion {
             || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
+            ("ends", crate::commands::selected(plan).motion_end),
             ("fields", self.exit_fields),
             ("windows", crate::list_window::enabled(plan)),
             ("groups", crate::viewport_list::enabled(plan)),
@@ -464,6 +473,12 @@ impl Motion {
                 }
             }
         }
+        motion.drags = contract::drags::dragged(plan);
+        for r in contract::drags::refusals(plan) {
+            let site = format!("node:{}", r.node.0);
+            let refusal = diagnostic::refusal(diagnostic::STATIC, r.message, r.hint);
+            census.record_refusal(site.clone(), refusal.actual(site));
+        }
         motion.surface |= motion.photo_geometry || motion.photo_release;
         motion.percent_knee = motion.surface && percent_knees(plan);
         motion.cancel_press = motion.surface && plan.strings.iter().any(cancels_presses);
@@ -491,6 +506,8 @@ impl Motion {
                 !plan.disabled_fieldsets().is_empty(),
             );
             for (choice, selected) in [
+                // Inside a choice of `surface`.
+                ("drag", !motion.drags.is_empty()),
                 // Inside choices of `rules`.
                 ("knee", motion.cancel_press),
                 ("haptic", motion.swipe_haptic),
@@ -803,6 +820,12 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             .part_rules
             .borrow_mut()
             .insert(":where([data-transformdragfor]){touch-action:none}".into());
+    }
+    if !plan.facts.motion.drags.is_empty() {
+        plan.facts
+            .part_rules
+            .borrow_mut()
+            .insert(drags::RESET.into());
     }
     format!("let $motion,$motionClosed=false;function retireMotion(){{$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}}function motionHide(e){{if(!e.persisted)retireMotion();}}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\

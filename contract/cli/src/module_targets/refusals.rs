@@ -2,60 +2,84 @@
 
 use super::*;
 
+/// The targets that have a feature, and their names in a message.
+type Hosts = (&'static [&'static str], &'static str);
+const IOS: Hosts = (&["ios"], "an iOS");
+const APPLE: Hosts = (&["ios", "macos"], "an iOS or macOS");
+const APPLE_AND_WEB: Hosts = (&["ios", "macos", "web"], "an iOS, macOS or web");
+
 /// What the UIKit and AppKit hosts do, some of it also in a browser.
 pub(crate) struct AppleOnly {
-    web: bool,
+    hosts: Hosts,
     pub(super) used: fn(&Plan) -> bool,
     pub(crate) site: fn(&contract_lower::Sites) -> Option<Span>,
     /// What another target does, and the remedy.
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 8] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 11] = [
     AppleOnly {
-        web: false,
+        hosts: APPLE,
         used: exact_core_plan::button_role,
         site: |sites| sites.button_role,
         message: "has no system toolbar buttons. Name the words to show there, such as `-exact-fallback-title=\"Done\"`",
     },
     AppleOnly {
-        web: false,
+        hosts: APPLE,
         used: exact_core_plan::button_spinner,
         site: |sites| sites.button_spinner,
         message: "cannot show a `progress` in a native button. Put it beside the button",
     },
     AppleOnly {
-        web: false,
+        hosts: APPLE,
         used: exact_core_plan::default_focus,
         site: |sites| sites.default_focus,
         message: "cannot suggest where a screen reader starts. Remove `-exact-accessibility-default-focus`",
     },
     AppleOnly {
-        web: false,
+        hosts: APPLE,
+        used: exact_core_plan::input_labels,
+        site: |sites| sites.input_labels,
+        message: "takes no other spoken names for a button. Remove `-exact-input-labels` and keep one concise `aria-label`",
+    },
+    AppleOnly {
+        hosts: APPLE,
         used: exact_core_plan::slider_neutral,
         site: |sites| sites.neutral_value,
         message: "fills a slider from `min`. Remove `-exact-neutral-value`",
     },
     AppleOnly {
-        web: false,
+        hosts: APPLE,
         used: exact_core_plan::needs_stepper,
         site: |sites| sites.stepper,
         message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
     },
     AppleOnly {
-        web: false,
+        hosts: IOS,
+        used: exact_core_plan::activation_point,
+        site: |sites| sites.activation_point,
+        message: "has no touch of VoiceOver to place. Remove `-exact-accessibility-activation-point`",
+    },
+    AppleOnly {
+        hosts: APPLE,
         used: exact_core_plan::critical_alert,
         site: |sites| sites.severity,
         message: "has no caution symbol for an alert. Remove `-exact-severity`",
     },
     AppleOnly {
-        web: true,
+        hosts: APPLE_AND_WEB,
         used: exact_core_plan::speak_as,
         site: |sites| sites.speak_as,
         message: "cannot say how a screen reader reads a text. Remove `speak-as`",
     },
     AppleOnly {
-        web: true,
+        hosts: APPLE_AND_WEB,
+        used: exact_core_plan::app_region,
+        site: |sites| sites.app_region,
+        message: "moves a window by its title bar alone. Remove `app-region`",
+    },
+    AppleOnly {
+        hosts: APPLE_AND_WEB,
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
         message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
@@ -64,13 +88,8 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 8] = [
 
 impl AppleOnly {
     pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
-        let supported = matches!(target, "ios" | "macos") || self.web && target == "web";
-        (!supported).then(|| {
-            let entries = if self.web {
-                "an iOS, macOS or web"
-            } else {
-                "an iOS or macOS"
-            };
+        let (targets, entries) = self.hosts;
+        (!targets.contains(&target)).then(|| {
             let message = format!("`{target}` {}, or use it in {entries} entry.", self.message);
             contract_lower::LowerError {
                 id: "lower-attr-tag",
@@ -91,10 +110,11 @@ pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<Compile
 }
 
 pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "linux" | "android")).then(|| contract_lower::LowerError {
+    let follows = matches!(target, "web" | "ios" | "macos" | "linux" | "android");
+    (!follows).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` cannot choose glyphs and line breaks by `lang`. Remove `lang` to use the system's language. The web, Linux and Android typeset a text in the language of the nearest `lang`."),
+        message: format!("`{target}` cannot choose glyphs and line breaks by `lang`. Remove `lang` to use the system's language. The web, iOS, macOS, Linux and Android typeset a text in the language of the nearest `lang`."),
     }.into())
 }
 
@@ -117,14 +137,16 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a clipboard call on a host that does not answer it yet.
 pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, READ_TEXT, WRITE_HTML, WRITE_URL};
+    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
     if package != CLIPBOARD {
         return None;
     }
     let paste = match target {
-        "ios" | "macos" => "handle `paste` on a text `input` or `textarea`, whose event has the text that a person pastes",
         "windows" => "let a person paste into a text field",
-        "android" | "web" => "always show the button that pastes, and call `readText` from it",
+        "ios" | "macos" | "android" | "web" => {
+            "always show the button that pastes, and call `readText` from it"
+        }
+        "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
         _ => return None,
     };
     let copy = match target {
@@ -132,19 +154,30 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (READ_TEXT | WRITE_HTML | WRITE_URL, "web") | (READ_TEXT, "android") => return None,
-        (READ_TEXT, _) => ("Android, Linux and the web", paste),
+        (WRITE_HTML | WRITE_URL, "web" | "linux") | (CHANGES, "linux") => return None,
+        (HAS_WEB_URL, "ios" | "macos") => return None,
+        (HAS_WEB_URL, _) => ("iOS and macOS", paste),
+        (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
         (WRITE_HTML | WRITE_URL, _) => ("Linux and the web", copy),
         (CHANGES, _) => ("Linux", paste),
         _ => return None,
     };
     let yet = match target {
         "web" => ", because a page can learn what the clipboard holds only by asking to read it",
+        _ if operation == HAS_WEB_URL => "",
         _ => " yet",
     };
     Some(format!(
         "`{operation}` from `@exact/clipboard` is not available on `{target}`{yet}. It works on {hosts}. On `{target}`, {instead}."
     ))
+}
+
+pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "web" | "android")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` cuts the content of a `scroll` at its edges. Remove `-exact-scroll-clip-margin` and leave room for a shadow inside the `scroll`, such as `padding-top=8 padding-bottom=8`, which makes it 16 taller. The web and Android draw past the edges."),
+    }.into())
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
@@ -188,17 +221,13 @@ pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Optio
     })
 }
 
-/// Whether the plan holds a dialog bound to an item.
-pub fn binds_dialog(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
-}
+pub use exact_core_plan::{binds_dialog, closes_bound_dialog};
 
-/// Whether the handler clears the item of a bound dialog.
-pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
-    handler.event == exact_plan::EventKind::Close
-        && plan
-            .str(plan.action(handler.action).name)
-            .contains(contract_syntax::BOUND_DIALOG_CLOSE)
+pub(crate) fn can_bind_dialog(target: &str) -> bool {
+    matches!(
+        target,
+        "web" | "ios" | "macos" | "android" | "linux" | "windows"
+    )
 }
 
 pub(crate) fn dialog_bind_refusal(target: &str, span: Span) -> CompileError {

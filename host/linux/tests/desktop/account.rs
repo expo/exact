@@ -9,6 +9,7 @@ fn login(root: &Path) -> package::AuthConfig {
         .unwrap()
         .unwrap();
     package::AuthConfig {
+        grant: Default::default(),
         issuer: auth.issuer,
         authorization_endpoint: auth.authorization_endpoint,
         token_endpoint: auth.token_endpoint,
@@ -63,8 +64,27 @@ fn seeded_account_packages_bind_the_declared_login() {
     rejected(|a| a.auth.token_endpoint.push_str("/other"));
     rejected(|a| a.auth.access_secret = "wrong.key".into());
     rejected(|a| a.auth.callback_uri = "com.exact.other:/oauth".into());
+    rejected(|a| a.auth.grant = package::Grant::Password);
     rejected(|a| a.project = Some("a".repeat(64)));
     rejected(|a| a.envelope.clear());
+
+    // A password sign-in has its own storage and package, with no browser settings.
+    let mut password = saved.clone();
+    let Some(Payload::Account(record)) = &mut password.payload else {
+        unreachable!()
+    };
+    record.auth = package::AuthConfig {
+        grant: package::Grant::Password,
+        authorization_endpoint: String::new(),
+        callback_uri: String::new(),
+        scopes: Vec::new(),
+        ..record.auth.clone()
+    };
+    let read = package::decode(&encode(&password, &p).unwrap()).unwrap();
+    let record = package::get(&read).unwrap();
+    assert_eq!(record.auth.grant, package::Grant::Password);
+    assert_ne!(portable, scope(record, false, "/a"));
+
     let mut wrong = saved;
     wrong.id = "com.exact.other".into();
     assert!(package::decode(&encode(&wrong, &p).unwrap()).is_err());

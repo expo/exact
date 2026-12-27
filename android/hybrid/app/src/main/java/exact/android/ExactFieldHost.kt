@@ -6,12 +6,14 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.method.KeyListener
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -27,7 +29,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import kotlin.math.roundToInt
 
-private val KeyEvent.isEnter get() = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+internal val KeyEvent.isEnter get() = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
 
 internal fun interface FieldSettlement {
     operator fun invoke(generation: Int, accepted: Boolean, engineQueued: Boolean)
@@ -89,7 +91,7 @@ internal class ExactFieldHost(
     private val axManager = context.getSystemService(AccessibilityManager::class.java)
 
     init {
-        if (FIELD_MOTION) canvasView?.fieldHost = this
+        if (FIELD_MOTION || EXIT_MOTION) canvasView?.fieldHost = this
     }
 
     internal open class ExactEditText(context: Context) : InputEditText(context) {
@@ -172,7 +174,8 @@ internal class ExactFieldHost(
         // A keyboard can hold the press back while it edits, and let the release through.
         override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
             if (event.isEnter && event.repeatCount == 0) enterDown = true
-            val handled = super.onKeyDown(keyCode, event)
+            val sent = returnKey(event)
+            val handled = super.onKeyDown(sent.keyCode, sent)
             if (enterDown && event.downTime == earlyRelease) onKeyUp(keyCode, KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
             return handled
         }
@@ -183,7 +186,9 @@ internal class ExactFieldHost(
             if (!enterDown) earlyRelease = event.downTime
             val moves = enterDown && binding?.acceptsSubmit != true
             enterDown = false
-            return !moves || super.onKeyUp(keyCode, event)
+            if (!moves) return true
+            val sent = returnKey(event)
+            return super.onKeyUp(sent.keyCode, sent)
         }
 
         internal val inImeBatchEdit: Boolean get() = (connection?.depth ?: 0) > 0
@@ -252,6 +257,7 @@ internal class ExactFieldHost(
 
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
             val next = super.onCreateInputConnection(outAttrs)?.let { FieldConnection(it) }
+            offerAction(outAttrs)
             val wasBatching = inImeBatchEdit
             connection = next
             if (wasBatching) changed()
@@ -303,8 +309,22 @@ internal class ExactFieldHost(
             }
 
             override fun finishComposingText() = super.finishComposingText().also { changed() }
-            override fun commitText(text: CharSequence?, newCursorPosition: Int) =
-                super.commitText(text, newCursorPosition).also { changed() }
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                // Gboard takes Enter on a number pad and sends a line break. In an `input` it is still Enter.
+                if (text?.toString() == "\n" && binding?.run { !isMultiline || isVertical } == true) return pressEnter()
+                return super.commitText(text, newCursorPosition).also { changed() }
+            }
+
+            private fun pressEnter(): Boolean {
+                val now = SystemClock.uptimeMillis()
+                return intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).all { action ->
+                    sendKeyEvent(KeyEvent(
+                        now, now, action, KeyEvent.KEYCODE_ENTER, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                        KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
+                    ))
+                }
+            }
+
             override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 composes()
                 return super.setComposingText(text, newCursorPosition).also { changed() }
@@ -490,8 +510,10 @@ internal class ExactFieldHost(
                 binding.pendingTextPosts = 0
                 binding.engineEditQueued = false
                 binding.changeStart = null
-                recordEngineText(binding, node.text)
-                setEditTextSafely(binding, node.text, preserveCursor = false)
+                // The filter of the previous element would drop the lines of this value.
+                binding.view.syncVertical(node.isVerticalInput)
+                recordEngineText(binding, node.fieldText)
+                setEditTextSafely(binding, node.fieldText, preserveCursor = false)
             }
 
             if (promptOnly) {
@@ -502,14 +524,16 @@ internal class ExactFieldHost(
             } else {
                 syncGeometry(binding, node, density)
             }
-            syncVisualStyle(binding, node, axHidden, darkMode, density)
+            if (HOVER_LOOK && canvasView != null) {
+                canvasView.withLooks { syncVisualStyle(binding, node, axHidden, darkMode, density) }
+            } else syncVisualStyle(binding, node, axHidden, darkMode, density)
             syncTraitsAndPolicy(binding, node, forceApply = isNewBinding)
             if (EXACT_FIELD_SIZING_ENABLED) syncGrowingField(node, binding.view, density)
             if (SINGLE_LINE_INPUTS || binding.isMultiline) {
                 val above = if (FONT_LINES) syncFontLines(node, binding.view, density) else 0
                 syncFieldInsets(binding, node.fieldHints, density, above)
             }
-            reconcileEngineText(binding, node.text)
+            reconcileEngineText(binding, node.fieldText)
 
             if (FIELD_DECORATIONS) syncDecorations(binding)
 
@@ -681,6 +705,7 @@ internal class ExactFieldHost(
                         return
                     }
                     current?.view?.clipAccessibilityBounds(info)
+                    current?.view?.describeInput(info)
                     val testId = current?.testId.orEmpty()
                     if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
                     if (current?.isReadonly == true) {
@@ -749,9 +774,9 @@ internal class ExactFieldHost(
         binding.isAxHidden = axHidden
         binding.expandedState = CanvasAccessibility.expandedStateOf(node)
         binding.generation = node.generation
-        recordEngineText(binding, node.text)
+        recordEngineText(binding, node.fieldText)
         bindings[id] = binding
-        setEditTextSafely(binding, node.text, preserveCursor = false)
+        setEditTextSafely(binding, node.fieldText, preserveCursor = false)
         rootLayout.addView(edit)
         if (NODE_VIEWS) canvasView?.nodeViews?.set(id, edit)
         if (NATIVE_CONTROLS) edit.standFor(id)
@@ -856,7 +881,7 @@ internal class ExactFieldHost(
             if (target.isDisabled || target.isReadonlyField) return@setOnEditorActionListener false
             val submits = prompt != null || binding.acceptsSubmit
             // Return adds a line here.
-            if (!submits && binding.isMultiline) return@setOnEditorActionListener false
+            if (!submits && binding.isMultiline && !edit.isVertical) return@setOnEditorActionListener false
             if (event != null) {
                 if (!event.isEnter) return@setOnEditorActionListener false
                 // TextView.doKeyDown() returns early without tracking ACTION_UP once
@@ -1101,8 +1126,9 @@ internal class ExactFieldHost(
         val edit = binding.view
         val disabled = node.isDisabled
         val readonly = node.isReadonlyField
-        val multiline = node.isFieldMultiline
-        val acceptsSubmit = node.acceptsSubmit && !multiline
+        val vertical = node.isVerticalInput
+        val multiline = node.isFieldMultiline || vertical
+        val acceptsSubmit = node.acceptsSubmit && !node.isFieldMultiline
         val policy = (node.flags and FLAG_FIELD_POLICY) != 0
         val hasInput = (node.flags and FLAG_FIELD_INPUT) != 0
         val hasChange = (node.flags and FLAG_FIELD_CHANGE) != 0
@@ -1117,7 +1143,7 @@ internal class ExactFieldHost(
             3 -> Gravity.LEFT
             else -> Gravity.START
         }
-        val gravity = (if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or horizontal
+        val gravity = (if (node.isFieldMultiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or horizontal
         if (edit.gravity != gravity) edit.gravity = gravity
 
         val multilineChanged = binding.isMultiline != multiline
@@ -1132,6 +1158,7 @@ internal class ExactFieldHost(
             }
         }
         if (FIELD_LENGTH) binding.syncLength(node.fieldHints)
+        edit.syncVertical(vertical)
         if (forceApply || binding.isDisabled != disabled) {
             binding.isDisabled = disabled
             edit.isEnabled = !disabled

@@ -139,6 +139,8 @@ fn exercise_scroll_actions(worker: bool) {
   state moves = 0
   state position = "-"
   state page = "-"
+  state pagerAt = 0
+  state pagerEnds = 0
   state selected = 50
   state stage = 0
   action advance
@@ -180,6 +182,10 @@ fn exercise_scroll_actions(worker: bool) {
     scrollBy("strip", 200, 0)
     scrollBy("inbox", 0, -16)
     scrollBy("strip", -48, 0)
+  action pagerMoved(x: number, y: number, e: ScrollEvent)
+    pagerAt = x
+  action pagerEnded
+    pagerEnds = pagerEnds + 1
   action paged(x: number, y: number, e: ScrollEvent)
     page = `${x}:${y}:${e.scrollLeft}:${e.scrollWidth}:${e.clientWidth}`
   view
@@ -231,6 +237,12 @@ fn exercise_scroll_actions(worker: bool) {
           else
             column width=200 height=40
           column width=200 height=40 scroll-snap-align="start"
+      column width=300 height=0 flex-shrink=0
+        scroll width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=pagerMoved scrollend=pagerEnded testId="pager"
+          row height=40
+            for page in range(4) key=page
+              column width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 scroll-snap-align="start"
+        text `${pagerAt}:${pagerEnds}` flex-shrink=0 testId="pager-reports"
       scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll-padding-left=(stage == 0 ? 0 : 5) scroll-padding-right=8 testId="other-pages"
         row width=800 height=40 flex-shrink=0
           column width=(stage == 0 ? 180 : 190) height=40
@@ -311,6 +323,17 @@ fn an_action_closes_its_window() {
             include_str!("closing.contract"),
             include_str!("ClosingWindow.swift"),
         );
+    }
+}
+
+#[test]
+#[ignore = "presses the empty space and the controls of an AppKit window, with direct and worker sessions"]
+fn empty_space_in_a_region_moves_the_window() {
+    let page = include_str!("region.contract");
+    let labels = page.replace(r#" text-wrap="balance""#, "");
+    // One balanced text makes every text of the page glyphs, which select words by themselves.
+    for (worker, page) in [(false, labels.as_str()), (true, page)] {
+        exercise_list_fixture(worker, "Region", page, include_str!("RegionWindow.swift"));
     }
 }
 
@@ -816,6 +839,19 @@ fn cards_swipe_to_delete_on_appkit() {
     );
 }
 
+#[test]
+#[ignore = "opens and closes swipe actions in every way in an offscreen AppKit window"]
+fn swipe_actions_say_when_they_open_and_close_on_appkit() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SwipeState",
+            include_str!("../../../../apple/tool/tests/gestures/swipe-state/app.contract"),
+            include_str!("SwipeStateWindow.swift"),
+        );
+    }
+}
+
 fn exercise_headers(worker: bool) {
     exercise_list_fixture(
         worker,
@@ -936,7 +972,9 @@ pub(super) fn exercise_list_fixture(
     }
     if case.starts_with("Video") {
         fs::create_dir(dir.join("assets")).unwrap();
-        fs::write(dir.join("assets/clip.mp4"), include_bytes!("clip.mp4")).unwrap();
+        for name in ["clip.mp4", "clip.mov"] {
+            fs::write(dir.join("assets").join(name), include_bytes!("clip.mp4")).unwrap();
+        }
         fs::write(dir.join("assets/broken.mp4"), "no film").unwrap();
     }
     let mut manifest = serde_json::json!({

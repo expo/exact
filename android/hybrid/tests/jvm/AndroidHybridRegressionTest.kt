@@ -154,6 +154,7 @@ object AndroidHybridRegressionTest {
         testScrollReportAxis()
         testLeftwardScroll()
         testScrollSnap()
+        testSnapStays()
         testWheelScroll()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
@@ -772,7 +773,7 @@ object AndroidHybridRegressionTest {
         scene.nodes[6] = SceneNode(6).apply { kind = KIND_TEXT; text = "hidden"; flags = FLAG_COVERED }
         val painted = buildString { scene.textRuns(paragraph, accessible = false) { run, _ -> append(run.text) } }
         requireHybridEquals("Joined 📚", painted, "paint nested runs in order")
-        requireHybridEquals("Joined", scene.paragraphText(paragraph), "no synthetic spaces or hidden text")
+        requireHybridEquals("Joined", scene.paragraphText(paragraph, accessible = true), "no synthetic spaces or hidden text")
 
         val blue = 0xff0000ff.toInt()
         val run = scene.nodes.getValue(4)
@@ -1043,8 +1044,9 @@ object AndroidHybridRegressionTest {
         check(plain.traits == 7 && plain.top == 0f && plain.bottom == 0f && plain.left == 0f && plain.right == 0f)
         scene.applyTextMetadata(1, growing)
         check(area.growsWithContent)
+        check(!area.isVerticalInput)
         area.flags = 0
-        check(!area.growsWithContent)
+        check(area.isVerticalInput)
 
         // At 450 dpi the 47 px row leaves no room for TextView's 11 px scroll margin.
         for (top in listOf(94, 0, 47)) {

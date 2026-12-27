@@ -443,22 +443,14 @@ fn apple_collection_preflight_selects_the_standalone_product() {
     assert!(supported.findings.is_empty(), "{supported:?}");
 
     let notes = std::str::from_utf8(source).unwrap();
-    // The app has one scene: requests for a window get one warning, at the collection.
+    // The app can open several windows.
     let asks = "column:\n      link href=\"/\" target=\"_blank\":\n        text \"One\"\n      link href=\"/\" target=\"_blank\":\n        text \"Two\"";
     let windows = notes.replace("column gap=8:", asks);
     assert_ne!(windows, notes);
     let files = [("app.contract", windows.as_bytes()), account[1]];
     let (out, _) = super::run("exact check ios", &files);
     assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
-    let [warning] = out.findings.as_slice() else {
-        panic!("{:?}", out.findings);
-    };
-    assert!(
-        warning.message.contains("this app has one window"),
-        "{warning:?}"
-    );
-    let start = warning.range.as_ref().unwrap().start;
-    assert!(windows[start..].starts_with("collection notes"));
+    assert!(out.findings.is_empty(), "{:?}", out.findings);
 
     let ungranted = notes.replace("secret:auth.access_token", "secret:other.token");
     let files = [("app.contract", ungranted.as_bytes()), account[1]];
@@ -1284,6 +1276,42 @@ component App:
                 );
                 assert!(!dir.0.join("stage").exists() && !dir.0.join("origin").exists());
             }
+        }
+    }
+}
+
+/// An update cannot bring a widget, so `exact push` names the one that needs a new binary.
+#[test]
+fn an_ios_update_with_another_widget_is_refused_by_its_name() {
+    for (listed, refused) in [("1", false), ("2", true)] {
+        let (mut f, bootstrap) = ios_fixture();
+        let name = |digest: &str| format!("{}card#{digest}", exact_delivery::IOS_WIDGET);
+        let mut boot: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
+        let mut installed = f.envelope.linked_capabilities.clone();
+        installed.insert(name("1"));
+        boot["linked_capabilities"] = serde_json::json!(installed);
+        f.envelope.linked_capabilities.insert(name(listed));
+        let state = [("evolution.json", STATE)];
+        let now = f.root.issued_at + 15;
+        let pair = Pair::signed(
+            &f,
+            now,
+            boot.to_string().into_bytes(),
+            [(1, &state), (2, &state)],
+        );
+        let (out, _) = super::run(CHECK, &pair.inputs());
+        assert_eq!(
+            out.verdict == Verdict::Findings,
+            refused,
+            "{:?}",
+            out.findings
+        );
+        if refused {
+            let why = &out.findings[0].message;
+            assert!(
+                why.contains("widget card, which only a new binary can change"),
+                "{why}"
+            );
         }
     }
 }

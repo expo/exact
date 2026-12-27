@@ -156,6 +156,8 @@ row_hooks! {
     hold: String = String::new(),
     attrs: String = String::new(),
     artwork: &'static str = "",
+    /// The page has an element that the browser fills, which its empty row must not empty.
+    filled: bool = false,
     record: String = String::new(),
     binding: String = String::new(),
     rebind: Option<String> = None,
@@ -182,6 +184,8 @@ row_hooks! {
     layout_pan: bool = false,
     /// A layout pan starts only near one side of its box.
     pan_start: bool = false,
+    /// A condition turns a layout pan on and off.
+    pan_switch: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
     /// A `select multiple` has a `change`.
@@ -279,6 +283,10 @@ impl RowHooks {
                 ("hold", &self.hold),
                 ("attrs", &self.attrs),
                 ("artwork", self.artwork),
+                (
+                    "filled",
+                    pick(self.filled, "else if(row.tag==='selectedcontent'){}"),
+                ),
                 ("record", &self.record),
                 (
                     "native-view",

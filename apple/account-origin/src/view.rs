@@ -14,7 +14,7 @@ use exact_auth_door::{AccountEngine as ViewEngine, Many};
 #[cfg(exact_native)]
 use exact_engine_api::ShownInputs;
 use exact_engine_api::{Engine, Event, Verdict, Viewport};
-use exact_scene::{Acknowledgement, Revision, Target};
+use exact_scene::{Acknowledgement, Target};
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
 use std::{
@@ -26,9 +26,6 @@ use std::{
 /// What a view reaches of its origin.
 pub(crate) trait Shown {
     fn engine_for(&mut self, mount: u64) -> Result<&mut ViewEngine, String>;
-    /// Open in `mount` what the app asked another window for: whether there was any. An app
-    /// with several windows opens one for it.
-    fn open_here(&mut self, mount: u64) -> bool;
     /// Ask the host to pump.
     fn woke(&self);
 }
@@ -38,11 +35,6 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Shown
 {
     fn engine_for(&mut self, mount: u64) -> Result<&mut ViewEngine, String> {
         AccountOrigin::engine_for(self, mount)
-    }
-
-    fn open_here(&mut self, mount: u64) -> bool {
-        W::OPENS_HERE
-            && (AccountOrigin::engine_for(self, mount)).is_ok_and(|e| e.open_windows_here())
     }
 
     fn woke(&self) {
@@ -105,10 +97,14 @@ impl View {
         unsafe { self.origin.as_mut() }
     }
 
+    fn shown(&mut self) -> Result<&mut ViewEngine, String> {
+        let mount = self.mount;
+        self.origin().engine_for(mount)
+    }
+
     /// Run `f` on the view's engine, keeping its refusal for `exact_account_view_error`.
     fn call<T>(&mut self, f: impl FnOnce(&mut ViewEngine) -> Result<T, String>) -> Option<T> {
-        let mount = self.mount;
-        let result = self.origin().engine_for(mount).and_then(f);
+        let result = self.shown().and_then(f);
         self.remember(result)
     }
 
@@ -117,20 +113,13 @@ impl View {
     fn run(&mut self) -> bool {
         let ran = self.run_engine();
         if ran {
-            self.origin().woke();
+            self.post_released();
         }
         ran
     }
 
-    /// The next revision. A location that the app asked another window for opens first, in an
-    /// app that has no other.
-    fn take_revision(&mut self) -> Option<Revision> {
-        let mount = self.mount;
-        if self.origin().open_here(mount) {
-            self.prune();
-            self.origin().woke();
-        }
-        self.call(Engine::take_revision).flatten()
+    fn post_released(&mut self) {
+        self.origin().woke();
     }
 
     /// Forget every turn the engine recorded: the host reads none back.
@@ -185,6 +174,8 @@ macro_rules! entry {
 
 include!("../../src/origin_view.rs");
 
+measured_entries!("exact_account_view_");
+
 #[cfg(exact_canvas_images)]
 entry!(exact_account_view_image_sizes(v, records: *const exact_scene::NaturalImageSize, n: usize, arena: *const u8, len: usize) -> bool {
     let result = exact_apple_session::decode_image_sizes(records, n, arena, len);
@@ -206,13 +197,15 @@ entry!(exact_account_view_development_sites(v, bytes: *const u8, len: usize) -> 
 });
 
 entry!(exact_account_view_open(v, url: *const u8, len: usize) -> bool {
-    v.call(|engine| {
+    let opened = v.call(|engine| {
         let url = location(url, len)?;
         engine
             .open(&url)
             .map_err(|e| format!("unknown location {url}: {e:?}; open exact3:///"))
-    })
-    .is_some()
+    });
+    // A route may ask for something as it opens.
+    v.origin().woke();
+    opened.is_some()
 });
 
 entry!(exact_account_view_live_clock(v, now: extern "C" fn() -> f64) -> bool {
@@ -372,8 +365,8 @@ entry!(exact_account_view_url(v, len: *mut usize) -> *const u8 {
     v.output.as_ptr()
 });
 
-/// What the app asked of its windows next: 1 opens one, 2 closes this one, and 0 is nothing. What
-/// it lends lasts until the next call.
+// What the app asked of its windows next: 1 opens one, 2 closes this one, and 0 is nothing. What
+// it lends lasts until the next call.
 #[cfg(feature = "windows")]
 entry!(exact_account_view_take_window_intent(v, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
     let intent = v.call(|engine| Ok(engine.pop_window_intent())).flatten();
