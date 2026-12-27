@@ -10,7 +10,9 @@ mod local;
 mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
-pub use native::{native_product, native_product_with_map, stateless_product};
+pub use native::{
+    native_product, native_product_with_map, stateless_product, stateless_product_keeping_secrets,
+};
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};

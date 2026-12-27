@@ -401,6 +401,22 @@ fn seeded_button_hosts_link_the_configuration_and_read_overrides_with_native_hin
 }
 
 #[test]
+fn seeded_button_hosts_link_only_titles_that_can_shrink() {
+    let fit = crate::root().join("apple/glass/ButtonFit.swift");
+    for (value, linked) in [
+        ("shrink 75%", true),
+        ("shrink 100%", false),
+        ("none", false),
+    ] {
+        let plan = plan(&format!(
+            r#"button "Save" buttonStyle="bordered" white-space="nowrap" text-fit="{value}""#
+        ));
+        let sources = host_without("").emit(&plan).unwrap().required_sources;
+        assert_eq!(sources.contains(&fit), linked, "{value}");
+    }
+}
+
+#[test]
 fn seeded_button_hosts_link_the_ink_of_prominent_glass_only_for_that_style() {
     let ink = crate::root().join("apple/glass/ButtonInk.swift");
     for (style, linked) in [("glass", false), ("prominent-glass", true)] {

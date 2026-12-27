@@ -6,10 +6,13 @@ struct FieldSuggestion: Equatable {
   let label: String
   let subtitle: String
   let value: String
+  let disabled: Bool
 }
 
 extension Snapshot {
-  func choices(for field: UInt32, draft: String) -> [FieldSuggestion] {
+  func choices(for field: UInt32, draft: String, includingDisabled: Bool = false)
+    -> [FieldSuggestion]
+  {
     let name = suggestion(self, field)
     guard !name.isEmpty else { return [] }
     // A repeated component can have several copies of the same literal id.
@@ -20,8 +23,9 @@ extension Snapshot {
         node($0)?.kind == SceneKind.box.rawValue && suggestion(self, $0) == name
       }) {
         return children(list).compactMap { id in
-          guard let row = node(id), row.flags & (SceneFlag.disabled | SceneFlag.authoredInert) == 0
-          else { return nil }
+          guard let row = node(id) else { return nil }
+          let disabled = row.flags & (SceneFlag.disabled | SceneFlag.authoredInert) != 0
+          guard includingDisabled || !disabled else { return nil }
           let value = option(id).value
           let label = text(id)
           let subtitle = suggestion(self, id)
@@ -33,7 +37,7 @@ extension Snapshot {
           else { return nil }
           return FieldSuggestion(
             node: id, generation: row.generation, label: label.isEmpty ? value : label,
-            subtitle: subtitle, value: value)
+            subtitle: subtitle, value: value, disabled: disabled)
         }
       }
       branch = parent

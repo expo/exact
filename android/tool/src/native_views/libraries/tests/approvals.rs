@@ -126,7 +126,7 @@ fn seeded_a_refusal_prints_one_service_for_the_parts_of_its_libraries() {
     assert!(fewer.contains("CommonRegistrar") && !fewer.contains("MessagesRegistrar"));
     assert!(!fewer.contains("sdk.MESSAGE"), "{fewer}");
     let jobs = approved(&approval, &inputs[2..]).unwrap();
-    assert!(!jobs.contains("directBootAware"), "{jobs}");
+    assert!(!jobs.contains("Registrar"), "{jobs}");
 
     for (value, changed) in [
         ("sdk.CommonRegistrar", "sdk.OtherRegistrar"),
@@ -473,11 +473,21 @@ fn seeded_the_app_approves_why_a_service_has_a_special_use() {
 
     let other = service("location|specialUse", &subtype("Another use"));
     let silent = service("location|specialUse", "");
-    // The text enters the app only with a library that declares it.
-    let parts = [("jobs", silent.as_str()), ("sdk", &library)];
-    assert!(approved(&library, &parts).unwrap().contains(&library));
-    assert!(approved(&library, &parts[..1]).unwrap().contains(&silent));
+    // The app can add the type and the text to a service that its library declares without them.
+    let plain = r#"<service android:name="sdk.Track" android:exported="false"/>"#;
+    for libraries in [
+        &[("jobs", plain)][..],
+        &[("jobs", silent.as_str())],
+        &[("jobs", plain), ("sdk", &library), ("copy", &library)],
+    ] {
+        let merged = approved(&library, libraries).unwrap();
+        assert_eq!(merged.matches(&library).count(), 1, "{merged}");
+        assert_eq!(merged.matches("sdk.Track").count(), 1, "{merged}");
+    }
+    // A type that the library declares cannot get another one beside it.
+    let location = service("location", "");
     for (app, second) in [
+        (&library, &location),
         (&other, &library),
         (&silent, &library),
         // Two libraries that disagree cannot share one approval.
@@ -528,5 +538,52 @@ fn seeded_the_app_approves_why_a_service_has_a_special_use() {
         let tag = &child[1..child.find(' ').unwrap()];
         let problem = format!("Its child {tag} sdk.other is not supported.");
         assert!(error.contains(&problem), "{error}");
+    }
+}
+
+#[test]
+fn seeded_a_library_can_write_the_merge_that_is_the_default() {
+    let window = |rest: &str| format!(r#"<uses-library android:name="sdk.window" {rest}/>"#);
+    let optional = window(r#"android:required="false""#);
+    let merged = |app: &str, second: &str| {
+        let first = window(r#"android:required="false" tools:node="merge" tools:ignore="All""#);
+        approved(app, &[("one", &first), ("two", second)])
+    };
+    let xml = merged(&optional, &optional).unwrap();
+    assert_eq!(xml.matches("sdk.window").count(), 1, "{xml}");
+    assert!(xml.contains(r#"android:name="sdk.window" android:required="false""#));
+    assert!(!xml.contains("tools:"), "{xml}");
+    // The app cannot require what its libraries leave optional.
+    let error = merged(&window(""), &optional).unwrap_err();
+    assert!(error.contains("Approve application/uses-library sdk.window from one, two"));
+    for directive in [
+        r#"node="remove""#,
+        r#"node="replace""#,
+        r#"replace="android:required""#,
+        r#"later="1""#,
+    ] {
+        let second = window(&format!(r#"android:required="false" tools:{directive}"#));
+        let error = merged(&optional, &second).unwrap_err();
+        let entry = format!("two: unsupported Android contribution application/uses-library sdk.window. Its tools:{directive} is not supported.");
+        assert!(error.contains(&entry), "{error}");
+    }
+    let mode = r#"<meta-data android:name="sdk.mode" android:value="1" tools:node="merge"/>"#;
+    approved(mode, &[("sdk", mode)]).unwrap();
+
+    // The same directives on the parts of a component change nothing either.
+    let viewer = |note: &str| {
+        format!(
+            r#"<service android:name="sdk.Track" android:exported="false" android:foregroundServiceType="specialUse"><property {note} android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Tracks"/></service>
+            <activity android:name="sdk.View" android:exported="true"><intent-filter {note}><action {note} android:name="android.intent.action.VIEW"/><category {note} android:name="android.intent.category.DEFAULT"/><data {note} android:scheme="sdk" android:host="open"/></intent-filter></activity>"#
+        )
+    };
+    let noted = viewer(r#"tools:node="merge" tools:ignore="All" tools:targetApi="34""#);
+    let xml = approved(&viewer(""), &[("sdk", &noted)]).unwrap();
+    assert!(xml.contains(r#"android:scheme="sdk" android:host="open""#));
+    assert!(!xml.contains("tools:"), "{xml}");
+    let replaced = viewer(r#"tools:node="replace""#);
+    let error = approved(&viewer(""), &[("sdk", &replaced)]).unwrap_err();
+    for child in ["property android.app.PROPERTY", "intent-filter"] {
+        assert!(error.contains(child), "{error}");
     }
 }

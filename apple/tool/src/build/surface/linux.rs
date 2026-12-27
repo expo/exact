@@ -57,8 +57,8 @@ pub fn library(
     let written = toml::to_string(&manifest).map_err(|e| e.to_string())?;
     fs::write(out.join("Cargo.toml"), written)?;
     fs::write(out.join("lib.rs"), table)?;
-    if let Some(lock) = lock.as_ref().filter(|_| !out.join("Cargo.lock").exists()) {
-        fs::copy(lock, out.join("Cargo.lock"))?;
+    if let Some(lock) = &lock {
+        refresh_lock(lock, out)?;
     }
     exact_surface_build::bake(
         root,
