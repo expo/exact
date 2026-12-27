@@ -336,10 +336,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if request != 0 || value.len() > 64 {
             return Verdict::AppRefused;
         }
-        let Some((width, height)) = value
-            .split_once(',')
-            .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
-        else {
+        let mut numbers = value.split(',').map(|part| part.parse::<f32>().ok());
+        let (Some(Some(width)), Some(Some(height)), baseline @ (None | Some(Some(_))), None) = (
+            numbers.next(),
+            numbers.next(),
+            numbers.next(),
+            numbers.next(),
+        ) else {
             return Verdict::AppRefused;
         };
         let size = if width == 0. && height == 0. {
@@ -349,7 +352,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             return Verdict::AppRefused;
         };
-        self.apply_native_size(target, size, None)
+        self.apply_native_size(target, size, baseline.flatten())
     }
 
     #[cfg(exact_native)]

@@ -879,9 +879,9 @@ case "$3" in
     image-events) has_images=1; has_image_events=1 ;;
 esac
 case "$3" in
-    chart) bound="bound_shapes=1 bound_outlines=1" ;;
-    gauge) bound="bound_shapes=1 bound_outlines=0" ;;
-    *) bound="bound_shapes=0 bound_outlines=0" ;;
+    chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1" ;;
+    gauge) bound="bound_shapes=1 bound_dashes=1 bound_outlines=0" ;;
+    *) bound="bound_shapes=0 bound_dashes=0 bound_outlines=0" ;;
 esac
 has_fonts=0
 has_font_typography=0
@@ -1043,18 +1043,23 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
-    for (assets, shapes, outlines) in [
-        ("chart", true, true),
-        ("gauge", true, false),
-        ("", false, false),
+    for (assets, shapes, dashes, outlines) in [
+        ("chart", true, false, true),
+        ("gauge", true, true, false),
+        ("", false, false, false),
     ] {
         let out = select("release", "text_root=0", "gestures=0", assets, plain);
         assert!(out.status.success(), "{out:?}");
         let flags = String::from_utf8(out.stdout).unwrap();
         let linked = |flag: &str| flags.contains(&format!("--cfg {flag} "));
         assert_eq!(
-            (linked("exact_bound_shapes"), linked("exact_bound_path")),
-            (shapes, outlines),
+            [
+                "exact_bound_shapes",
+                "exact_bound_dashes",
+                "exact_bound_path"
+            ]
+            .map(linked),
+            [shapes, dashes, outlines],
             "{assets}"
         );
     }
