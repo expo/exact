@@ -352,6 +352,23 @@ component App:
     }
 }
 
+#[test]
+fn a_plan_names_the_signing_that_an_account_app_refuses() {
+    let app = super::root().join("apps/notes/release");
+    for identity in [None, Some("test".to_owned())] {
+        let options = super::MacosBuildOptions {
+            release: true,
+            signing_identity: identity.clone(),
+            ..Default::default()
+        };
+        let mut blockers = Vec::new();
+        super::record_signing_plan(&mut serde_json::json!({}), &app, &options, &mut blockers)
+            .unwrap();
+        assert_eq!(blockers.len(), usize::from(identity.is_some()));
+        assert!(blockers.iter().all(|why| why.contains("--unsigned")));
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_macos_account_refuses_identity_only_signing_before_staging() {
