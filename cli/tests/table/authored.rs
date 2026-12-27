@@ -748,6 +748,9 @@ fn live_rust_queries_require_a_linked_provider() {
     for host in ["ios", "macos", "android"] {
         let (pack, _) = run(&format!("exact check {host} --host-pack pack"), &files);
         assert_ne!(pack.exit_code, 0);
+        if host == "android" {
+            assert_eq!(pack.findings.len(), 1, "{:?}", pack.findings);
+        }
         assert!(
             pack.findings
                 .iter()
