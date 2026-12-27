@@ -26,7 +26,42 @@ pub fn render_info_plist_with_fonts(
     config: &MacosAppConfig,
     has_bundled_fonts: bool,
 ) -> Result<String, String> {
-    render(config, has_bundled_fonts, "", &[])
+    let mut titles = String::new();
+    menu_titles(&mut titles, "ExactMenuTitles", &config.lang);
+    render(config, has_bundled_fonts, &titles, &[])
+}
+
+/// The standard menu titles in `lang`, unless they are the English ones.
+fn menu_titles(xml: &mut String, key: &str, lang: &str) {
+    let titles = crate::menu_titles::for_language(lang);
+    if !titles.is_empty() {
+        writeln!(xml, "  <key>{}</key>\n  <dict>", xml_escape(key)).unwrap();
+        for (name, title) in titles {
+            string_entry(xml, name, title);
+        }
+        xml.push_str("  </dict>\n");
+    }
+}
+
+/// Preserve full table names for the session's locale match, including Unicode extensions.
+fn localized_menu_titles(xml: &mut String, plan: &exact_plan::Plan, tables: &[&str]) {
+    let translated = |table: &&str| !crate::menu_titles::for_language(table).is_empty();
+    if !tables.iter().any(translated) {
+        return;
+    }
+    xml.push_str("  <key>ExactMenuTables</key>\n  <array>\n");
+    for table in tables {
+        writeln!(xml, "    <string>{}</string>", xml_escape(table)).unwrap();
+    }
+    xml.push_str("  </array>\n");
+    xml.push_str("  <key>ExactMenuTitles</key>\n  <dict>\n");
+    for table in tables {
+        menu_titles(xml, table, table);
+    }
+    xml.push_str("  </dict>\n");
+    if plan.chooses_locale() {
+        string_entry(xml, "ExactLanguageChoice", &plan.app_id);
+    }
 }
 
 /// Root menu attributes are literals. Stamp each bundle, including clones of
@@ -76,6 +111,10 @@ pub(crate) fn render_plan_plist(
             string_entry(&mut menus, key, value);
         }
     }
+    match crate::menu_titles::languages(plan, &config.lang).as_slice() {
+        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang),
+        tables => localized_menu_titles(&mut menus, plan, tables),
+    }
     let mut config = config.clone();
     packages.list_service_types(&mut config.info_keys);
     render(&config, has_bundled_fonts, &menus, languages)
@@ -120,14 +159,6 @@ fn render(
     flag(&mut xml, otp, config.explicit_otp_autofill, "  ");
     if has_bundled_fonts {
         string_entry(&mut xml, "ATSApplicationFontsPath", "assets/fonts");
-    }
-    let titles = crate::menu_titles::for_language(&config.lang);
-    if !titles.is_empty() {
-        xml.push_str("  <key>ExactMenuTitles</key>\n  <dict>\n");
-        for (name, title) in titles {
-            string_entry(&mut xml, name, title);
-        }
-        xml.push_str("  </dict>\n");
     }
     if let Some(workspace) = &config.workspace {
         let json = serde_json::to_string(workspace).map_err(|e| e.to_string())?;
@@ -206,4 +237,16 @@ pub(crate) fn module_entitlements(packages: &Packages) -> String {
     }
     xml.push_str("</dict></plist>");
     xml
+}
+
+#[test]
+fn menu_titles_keep_the_whole_table_name_for_language_matching() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let mut xml = String::new();
+    localized_menu_titles(&mut xml, &plan, &["en", "fr"]);
+    assert!(xml.is_empty());
+    localized_menu_titles(&mut xml, &plan, &["en", "ja-u-hc-h23"]);
+    assert!(!xml.contains("CFBundleLocalizations"));
+    assert!(xml.contains("<string>ja-u-hc-h23</string>"));
+    assert!(xml.contains("<key>ja-u-hc-h23</key>"));
 }

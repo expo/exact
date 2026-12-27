@@ -501,7 +501,7 @@ impl Lowerer<'_> {
         crate::var_tokens::carried(&mut self.cx, a)?;
         let placed;
         let a = if a.name == "-exact-menu" {
-            placed = crate::menus::menu_placement(tag, a)?;
+            placed = crate::menus::menu_placement(tag, a, self.cx.shortcut_platform)?;
             &placed
         } else {
             a
