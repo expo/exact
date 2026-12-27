@@ -455,10 +455,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .numbers
             .resolve(&reader, node)
             .ok_or(Verdict::AppRefused)?;
-        if !matches!(
+        let scrolls = matches!(
             self.view.sites.site(session.core(), id),
             Some((Kind::Scroll, _))
-        ) {
+        );
+        #[cfg(exact_engine_development)]
+        let scrolls = scrolls || self.test_scrolls(node);
+        if !scrolls {
             return Err(Verdict::AppRefused);
         }
         if self.covers(id, node) {
@@ -686,7 +689,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             offset: shown,
             maximum,
         };
-        Ok(Some(outcome(position, previous != offset, prior_action)))
+        // A drag along the other axis alone leaves the last report unset.
+        let crossed = cfg!(not(exact_core_product)) && last_reported.is_nan();
+        let moved = previous != offset || crossed;
+        Ok(Some(outcome(position, moved, prior_action)))
     }
 
     /// Where the children of a scroller end, from the start of its port.
@@ -730,12 +736,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Ok(false);
         };
         let horizontal = !matches!(axis, Along::Column);
-        let (left, top) = match axis {
+        #[allow(unused_mut)]
+        let (mut left, mut top) = match axis {
             // CSSOM View counts down from 0 where the content continues to the left.
             Along::Row { left: true } => (0. - position.offset, 0.),
             Along::Row { left: false } => (position.offset, 0.),
             Along::Column => (0., position.offset),
         };
+        #[cfg(not(exact_core_product))]
+        match horizontal {
+            true => top += self.view.numbers.crossed(id),
+            false => left += self.view.numbers.crossed(id),
+        }
         let (x, y) = (Value::Number(left), Value::Number(top));
         // Contract accepts the two offsets and an optional trailing ScrollEvent.
         let params = self.plan.action(handler.action).params.len;

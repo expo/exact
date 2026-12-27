@@ -63,7 +63,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `fold 130` | Splits the long axis into adjacent halves by default. Use `fold 0` or `fold 180` for one pane. Set the display size separately with `size` or `resize`. Run `contract vocab exactViewport` for a complete layout test. |
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. |
 | `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step, and so does one with `aria-disabled` or inside an element that has it, although [a person can press it](accessibility.md#aria-disabled-does-not-stop-a-press). |
-| `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll` or `list` along its axis. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
+| `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
 | `type "id" "text"` | Sets a field's text or gives a control a value. Add `expect refusal` to check that the app rejects the edit. |
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
@@ -799,8 +799,9 @@ The app can use anything that only a host shows or performs, such as an SVG filt
 - `toggle` runs when a step or a command opens or closes a popover, and when a step opens or closes a `details`. Tapping, typing in or calling `close` on the search field of a route's `header` does not run it. `beforeinput`, `playing`, `waiting` and `drop` never run.
 - `stopPropagation()` keeps a key, a touch or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
 
+- A virtualized list inside a row of another scrolls on its own. A test finds only the rows within one height of its viewport, but every row is mounted, so the resources of all its rows load at once.
 
-A few apps still cannot start, such as one with a virtualized list inside a row of another. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
+A few apps still cannot start, such as one where that inner list has `reachend`, `reachstart`, `scroll-start` or `scrollFollowEnd`. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
 
 An `app.ts` that only a browser can run, for example one that uses `navigator` or exports `shareFiles`, stops the test too. The error lists every reason with its place. If the web build accepts the app, the last line sends you to `exact test web`.
 

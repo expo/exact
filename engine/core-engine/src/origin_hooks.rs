@@ -345,6 +345,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         numbers: &exact_core::scene_names::NodeNumbers,
         id: exact_core::SlotId,
     ) -> [f64; 2] {
+        #[allow(unused_mut)]
+        let mut travelled = Self::travel_along(session, numbers, id);
+        #[cfg(not(exact_core_product))]
+        if let Some(style) = session.core().computed_style(id) {
+            travelled[usize::from(style.horizontal_scroll())] += numbers.crossed(id);
+        }
+        travelled
+    }
+
+    fn travel_along(
+        session: &Session<DATA, SELECT>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        id: exact_core::SlotId,
+    ) -> [f64; 2] {
         if let Some((top, _)) = session.observed_window_position(id) {
             return [0., top];
         }

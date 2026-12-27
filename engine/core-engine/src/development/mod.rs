@@ -920,7 +920,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
-            Event::Reveal { node } => (*node, EventKind::Scroll),
+            Event::Reveal { node } | Event::Pan { node, .. } => (*node, EventKind::Scroll),
             Event::Touch(touch) => (touch.node, touch::pointer_kind(touch.phase)),
             Event::View(sent) => (sent.node, EventKind::Message),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),

@@ -222,24 +222,83 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The axis along which a plain drag scrolls this box, or `None` if a finger does not scroll it.
     pub fn test_scroll_horizontal(&self, node: u32) -> Option<bool> {
         let (session, id) = self.mounted_node(node).filter(|_| self.authored_test())?;
-        let (Kind::Scroll, _) = self.view.sites.site(session.core(), id)? else {
-            return None;
-        };
         let style = session.core().computed_style(id)?;
+        // Any other box scrolls by its `overflow`, once its content is larger.
+        if !session.core().is_scroller(id) {
+            let port = session.core().scroll_port(id)?;
+            if port.horizontal_maximum.max(port.maximum) <= 0. {
+                return None;
+            }
+        }
         // Windowed lists take vertical input even when their rows scroll horizontally.
         let windowed = SELECT & exact_core_plan::WINDOWS != 0
             && session.observed_window_position(id).is_some();
         let horizontal = !windowed && style.horizontal_scroll();
-        // Unless written, `overflow-y` of a scroll box is auto (3).
-        let [x, mut y] = style.overflow;
-        if !style.written(StylePropId::OVERFLOW_Y) {
-            y = 3;
-        }
+        let [x, y] = Self::overflow(session, id, &style);
         let (along, across) = if horizontal { (x, y) } else { (y, x) };
-        // A finger scrolls auto and scroll (2). Visible (0) computes to auto unless the other
-        // axis is visible or clip (4).
-        let open = matches!(along, 2 | 3) || along == 0 && matches!(across, 1..=3);
-        open.then_some(horizontal)
+        Self::finger_scrolls(along, across).then_some(horizontal)
+    }
+
+    /// Unless written, `overflow-y` of a scroll box is auto (3).
+    fn overflow(
+        session: &Session<DATA, SELECT>,
+        id: SlotId,
+        style: &exact_core::style_ir::ComputedStyle,
+    ) -> [u16; 2] {
+        let [x, y] = style.overflow;
+        let auto = session.core().is_scroller(id) && !style.written(StylePropId::OVERFLOW_Y);
+        [x, if auto { 3 } else { y }]
+    }
+
+    /// Whether a test's drag scrolls this node: a `scroll`, a `list` or a box whose `overflow`
+    /// scrolls.
+    pub(crate) fn test_scrolls(&self, node: u32) -> bool {
+        self.test_scroll_horizontal(node).is_some()
+    }
+
+    /// A finger scrolls auto and scroll (2). Visible (0) computes to auto unless the other
+    /// axis is visible or clip (4).
+    fn finger_scrolls(along: u16, across: u16) -> bool {
+        matches!(along, 2 | 3) || along == 0 && matches!(across, 1..=3)
+    }
+
+    /// How far a finger that moves this far drags the content, or `None` if it leaves it in place
+    /// or only a host can tell.
+    pub fn test_scroll_by(&self, node: u32, by: [f64; 2]) -> Option<[f64; 2]> {
+        let main = usize::from(!self.test_scroll_horizontal(node)?);
+        let mut by = by.map(|by| if by.is_finite() { by } else { 0. });
+        let cross = self.test_scrolls_across(node, main == 0);
+        if by[1 - main] != 0. {
+            let (session, id) = self.mounted_node(node)?;
+            if cross && session.core().computed_style(id)?.scrolls_left() {
+                return None;
+            }
+            if !cross {
+                by[1 - main] = 0.;
+            }
+        }
+        (by != [0.; 2]).then_some(by)
+    }
+
+    /// Whether a scroller has content to scroll to beside the axis `horizontal` along which it
+    /// scrolls.
+    fn test_scrolls_across(&self, node: u32, horizontal: bool) -> bool {
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let core = session.core();
+        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
+            return false;
+        };
+        if session.observed_window_position(id).is_some() {
+            return false;
+        }
+        let [x, y] = Self::overflow(session, id, &style);
+        let (along, across, range) = match horizontal {
+            true => (x, y, port.maximum),
+            false => (y, x, port.horizontal_maximum),
+        };
+        Self::finger_scrolls(across, along) && range > 0.
     }
 
     /// Whether a finger on this node touches it, and not what lies behind.
@@ -258,9 +317,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         !passes && self.visible_mount(id).is_some() && !self.slot_inert(&reader, id)
     }
 
-    /// Whether this node answers a drag that crosses it. `depth` orders it against the box to
-    /// scroll: a node outside the box only hears events.
-    pub fn test_answers_drag(&self, node: u32, horizontal: bool, depth: Ordering) -> bool {
+    /// Whether this node answers a drag `by` this far that crosses it. `depth` orders it against
+    /// the box to scroll: a node outside the box only hears events.
+    pub fn test_answers_drag(&self, node: u32, by: [f64; 2], depth: Ordering) -> bool {
+        let axis = |horizontal| self.answers_drag_along(node, horizontal, depth);
+        by[0] != 0. && axis(true) || by[1] != 0. && axis(false)
+    }
+
+    fn answers_drag_along(&self, node: u32, horizontal: bool, depth: Ordering) -> bool {
         use exact_core_plan::vocab::{NodeType, StyleId};
         let Some((session, id)) = self.mounted_node(node) else {
             return true;
@@ -318,8 +382,76 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             x || y
         } else {
             self.test_scroll_horizontal(node) == Some(horizontal)
+                || self.test_scrolls_across(node, !horizontal)
         };
         bound || takes_all || moves || may_drag_along(&self.plan, &site, horizontal)
+    }
+
+    /// Scroll a box along both axes. Its scroll actions run once, for the two together.
+    pub(crate) fn authored_pan(
+        &mut self,
+        node: u32,
+        by: [f64; 2],
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let horizontal = self.test_scroll_horizontal(node);
+        let Some((horizontal, by)) = horizontal.zip(self.test_scroll_by(node, by)) else {
+            return Verdict::AppRefused;
+        };
+        let (session, id) = self.mounted_node(node).expect("a scroller");
+        if self.covers(id, node) {
+            return Verdict::Dropped;
+        }
+        let port = session.core().scroll_port(id).expect("a scroller");
+        let ([along, across], range) = match horizontal {
+            true => (by, port.maximum),
+            false => ([by[1], by[0]], port.horizontal_maximum),
+        };
+        let numbers = &mut self.view.numbers;
+        let from = numbers.crossed(id);
+        let to = (from - across).clamp(0., range);
+        if to != from {
+            numbers.cross(id, to);
+            numbers.remember_offsets(id, numbers.scroll_offset(id), f64::NAN);
+            self.view.forget_frames();
+        }
+        self.scroll_event(node, ScrollMotion::By(-along), writes)
+            .map_or_else(|v| v, |_| Verdict::Accepted)
+    }
+
+    /// Whether this node is in a row that a virtualized list inside another has scrolled away.
+    /// Such a list mounts every row here, but a browser mounts only those around its viewport.
+    pub(crate) fn beyond_inner_list(&self, id: SlotId) -> bool {
+        let Some(session) = self.session.as_ref().filter(|s| s.hostless_lists()) else {
+            return false;
+        };
+        let core = session.core();
+        let (mut child, mut beyond) = (id, false);
+        let around = session.reader().ancestor(id, |slot| {
+            let row = std::mem::replace(&mut child, slot);
+            let site = session.node_site(slot);
+            let list = site.is_some_and(|site| {
+                (site.0 as usize) < self.plan.nodes.len()
+                    && exact_core_plan::lists::enabled(&self.plan, site)
+            });
+            if slot == id || !list {
+                return false;
+            }
+            if beyond {
+                return true;
+            }
+            let row = core.layout_output(row);
+            if let Some((row, port)) = row.zip(core.scroll_port(slot)) {
+                let [y, height] = [row.rect.y, row.rect.height].map(|v| f64::from(v) / 64.);
+                let page = f64::from(port.height);
+                let top =
+                    y - f64::from(port.top) - Self::travel(session, &self.view.numbers, slot)[1];
+                let window = session.observed_window_position(slot);
+                beyond = window.is_none() && (top + height <= -page || top >= 2. * page);
+            }
+            false
+        });
+        around.is_some()
     }
 
     pub(crate) fn authored_reveal(&mut self, node: u32, writes: &mut Vec<Write>) -> Verdict {

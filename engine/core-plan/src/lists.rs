@@ -700,6 +700,12 @@ pub(super) fn window_arms(
     windows
 }
 
+fn handles_edge(p: &Plan, list: &exact_plan::NodesRow) -> bool {
+    use EventKind::{Reachend, Reachstart};
+    let mut handlers = list.handlers.iter();
+    handlers.any(|h| matches!(p.handler(h).event, Reachstart | Reachend))
+}
+
 pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     id: NodesId,
@@ -744,11 +750,7 @@ pub(super) fn inspect<const SELECT: u32>(
         {
             count("list.section-reorder".into(), AdmissionSite::Node(id));
         }
-        use EventKind::{Reachend, Reachstart};
-        if n.handlers
-            .iter()
-            .any(|h| matches!(p.handler(h).event, Reachstart | Reachend))
-        {
+        if handles_edge(p, &n) {
             count("list.edge-without-window".into(), AdmissionSite::Node(id));
         }
     }
@@ -780,7 +782,16 @@ pub(super) fn inspect<const SELECT: u32>(
     if let Some(r) = row_err {
         count(r.into(), AdmissionSite::Node(id));
     }
-    if ancestors(p, id).any(|n| enabled(p, n)) {
+    // A hostless test mounts every row of an inner list, so such a list reaches no edge and keeps
+    // no place.
+    let whole = links.regions.is_some_and(|r| r.hostless_lists())
+        && !handles_edge(p, &n)
+        && !bindings(p, id).any(|b| {
+            [PropId::ScrollFollowEnd, PropId::ScrollStart]
+                .iter()
+                .any(|&prop| b.is_prop(prop))
+        });
+    if !whole && ancestors(p, id).any(|n| enabled(p, n)) {
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {

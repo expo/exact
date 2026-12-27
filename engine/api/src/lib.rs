@@ -236,6 +236,12 @@ pub enum Event {
     Reveal {
         node: Node,
     },
+    /// Move a scroller's content along both axes, as a finger in an authored test does.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Pan {
+        node: Node,
+        by: [f64; 2],
+    },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
     /// An event that an authored test sends as a native view.

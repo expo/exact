@@ -133,10 +133,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // explicit refusal when the active surface has no copy.
             let mut named = Vec::new();
             session.for_each_test_identifier(|id, key| {
-                if key == name {
+                if key == name && !self.beyond_inner_list(id) {
                     named.push(id);
                 }
             });
+            if !named.contains(&first) {
+                return named.first().copied();
+            }
             if named.len() > 1 && self.visible_mount(first).is_none() {
                 let active = named
                     .into_iter()
@@ -524,15 +527,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::Reveal { node } => self.authored_reveal(*node, writes),
             #[cfg(exact_engine_development)]
+            Event::Pan { node, by } => self.authored_pan(*node, *by, writes),
+            #[cfg(exact_engine_development)]
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
-            Event::Key { .. } | Event::Reveal { .. } | Event::Touch(_) | Event::View(_) => {
-                Verdict::AppRefused
-            }
+            Event::Key { .. }
+            | Event::Reveal { .. }
+            | Event::Pan { .. }
+            | Event::Touch(_)
+            | Event::View(_) => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;

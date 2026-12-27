@@ -244,12 +244,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Vec::new();
         };
         let reader = session.reader();
-        let scrolled = |node: u32| {
-            let id = self.view.numbers.resolve(&reader, node)?;
-            let travelled = Self::travel(session, &self.view.numbers, id);
-            (travelled != [0.; 2]).then_some((node, travelled))
-        };
-        self.scrollable().into_iter().filter_map(scrolled).collect()
+        let numbers = &self.view.numbers;
+        let lists = self.scrollable().into_iter();
+        let lists = lists.filter_map(|node| Some((node, numbers.resolve(&reader, node)?)));
+        // A drag also scrolls a box by its `overflow`.
+        let boxes = numbers.scrolled().into_iter();
+        let boxes = boxes.filter(|&id| !session.core().is_scroller(id));
+        let boxes = boxes.filter_map(|id| Some((reader.number(id)?, id)));
+        lists
+            .chain(boxes)
+            .map(|(node, id)| (node, Self::travel(session, numbers, id)))
+            .filter(|(_, travelled)| *travelled != [0.; 2])
+            .collect()
     }
 }
 

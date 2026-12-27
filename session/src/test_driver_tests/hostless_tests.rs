@@ -566,11 +566,14 @@ fn a_drag_on_a_box_that_an_ignored_style_can_move_is_unknown() {
 fn a_refusal_gives_both_models_reasons_and_every_line() {
     let source = r#"component App:
   derive ids = ["a"]
+  state pages = 1
+  action more:
+    pages = pages + 1
   view:
     column:
       list virtualized=true height=200 estimated-item-height=20:
         for id in ids key=id:
-          list virtualized=true height=100 estimated-item-height=20:
+          list virtualized=true height=100 estimated-item-height=20 reachend=more:
             for other in ids key=other:
               text other
 "#;
@@ -580,7 +583,7 @@ fn a_refusal_gives_both_models_reasons_and_every_line() {
         assert!(rows.contains(said), "{said}: {rows}");
     }
     let named =
-        "A test cannot run `list` (app.contract:7). Use an eager list inside a windowed row.";
+        "A test cannot run `list` (app.contract:10). Use an eager list inside a windowed row.";
     assert_eq!(rows.matches(named).count(), 2, "{rows}");
 }
 
@@ -633,6 +636,80 @@ fn plain_drags_scroll_the_named_port_and_deliver_its_actions() {
     );
 }
 
+#[test]
+fn a_drag_moves_each_axis_that_scrolls_and_stops_at_its_end() {
+    let source = r#"component App:
+  state said = ""
+  action moved(x: number, y: number):
+    said = `${said} ${x},${y}`
+  action stop:
+    said = `${said} end`
+  view:
+    column:
+      scroll overflow="auto" width=100 height=100 scroll=moved scrollend=stop testId="port":
+        column width=140 height=300 flex-shrink=0 testId="sheet"
+      box overflow="auto" width=100 height=100 testId="box":
+        column width=140 height=300 testId="page"
+      box overflow-x="hidden" overflow-y="auto" width=100 height=100 testId="down":
+        column width=140 height=300 testId="roll"
+      scroll overflow-x="auto" overflow-y="auto" direction="rtl" width=100 height=100 testId="left":
+        column width=140 height=300 flex-shrink=0
+"#;
+    passes(
+        source,
+        r#"test "each axis":
+  tap "port" drag -30 -60
+  expect layout "sheet" left == layout "port" left - 30
+  expect layout "sheet" top == layout "port" top - 60
+  tap "port" drag -60 20
+  tap "port" drag 5 0
+  tap "port" drag 90 900
+  tap "port" drag 10 10
+  expect state said == " 30,60 end 40,40 end 35,40 end 0,0 end"
+test "a box":
+  tap "box" drag -30 -60
+  tap "box" drag 10 -900
+  expect layout "page" left == layout "box" left - 20
+  expect layout "page" top == layout "box" top - 200
+test "one axis":
+  tap "down" drag -30 -60
+  expect layout "roll" left == layout "down" left
+  expect layout "roll" top == layout "down" top - 60
+"#,
+    );
+    let across = "test \"across\":\n  tap \"left\" drag 30 -30\n";
+    assert!(unknown(source, across).contains("needs a host"));
+}
+
+#[test]
+fn a_list_in_a_row_scrolls_alone_and_shows_the_rows_around_its_viewport() {
+    let source = r#"component App:
+  derive lanes = ["a", "b", "c", "d", "e", "f"]
+  view:
+    column:
+      list virtualized=true estimated-item-height=120 width=300 height=200 testId="lanes":
+        for lane in lanes key=lane:
+          column height=120 testId=`lane-${lane}`:
+            list virtualized=true estimated-item-height=30 width=300 height=90 testId=`cards-${lane}`:
+              for card in range(40) key=card:
+                text `Card ${card}` height=30 testId=`${lane}-${card}`
+"#;
+    passes(
+        source,
+        r#"test "inner":
+  expect tree has "a-2"
+  expect tree missing "a-6"
+  tap "cards-a" drag 0 -300
+  expect layout "a-10" top == layout "cards-a" top
+  expect tree has "a-12"
+  expect tree missing "a-0"
+  expect tree missing "a-39"
+  expect layout "lane-a" top == layout "lanes" top
+  expect layout "b-0" top == layout "cards-b" top
+"#,
+    );
+}
+
 const TILE: &str = "  column width=200 height=300 flex-shrink=0";
 
 fn dragged(view: &str, by: &str) -> serde_json::Value {
@@ -675,6 +752,11 @@ fn a_drag_that_does_more_or_less_than_scroll_needs_a_host() {
     ] {
         needs_host(&format!("{}\n{TILE}", port(attributes)), "0 -60");
     }
+    let swiped = port("overflow=\"auto\" gesture=\"swipe(left)\" swipeleft=flip");
+    needs_host(
+        &format!("{swiped}\n  column width=400 height=300 flex-shrink=0"),
+        "-60 -60",
+    );
     let across = port("overflow-x=\"auto\" gesture=\"swipe(left)\" swipeleft=flip");
     needs_host(
         &format!("{across}\n  column width=400 height=50 flex-shrink=0"),

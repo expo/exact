@@ -551,7 +551,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.test_matches(&path, &comparison)),
                 ));
             }
-            Op::TestBurst | Op::TestPointerMount(_) | Op::TestDismissBrowser
+            Op::TestBurst | Op::TestPointerMount { .. } | Op::TestDismissBrowser
                 if self.require_test().is_err() =>
             {
                 return Ok(Answer::Verdict(Verdict::AppRefused));
@@ -563,10 +563,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TestSend { .. } | Op::TestDefer(_) | Op::TestRelease { .. } => {
                 return self.hold_replies(op);
             }
-            Op::TestPointerMount(node) => {
+            Op::TestPointerMount { node, by } => {
                 return Ok(match self.engine.read_engine().pointer_mount(node) {
                     Ok(None) => self
-                        .scroll_drag(node)
+                        .scroll_drag(node, by)
                         .unwrap_or(Answer::TestPointerMount(None)),
                     Ok(mount) => Answer::TestPointerMount(mount),
                     Err(verdict) => Answer::Verdict(verdict),

@@ -140,3 +140,59 @@ test "a drag of the inner box":
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn a_list_in_a_row_scrolls_without_the_list_around_it() {
+    let app = r#"component App:
+  derive lanes = ["a", "b", "c", "d", "e", "f"]
+  view:
+    column:
+      list virtualized=true estimated-item-height=120 width=300 height=200 testId="lanes":
+        for lane in lanes key=lane:
+          column height=120 testId=`lane-${lane}`:
+            list virtualized=true estimated-item-height=30 width=300 height=90 testId=`cards-${lane}`:
+              for card in range(40) key=card:
+                text `Card ${card}` height=30 testId=`${lane}-${card}`
+"#;
+    let suite = r#"test "inner":
+  expect layout "a-0" top == layout "cards-a" top
+  expect tree missing "a-39"
+  tap "cards-a" drag 0 -80
+  expect layout "a-3" top <= layout "cards-a" top + 60
+  expect layout "lane-a" top == layout "lanes" top
+  expect layout "b-0" top == layout "cards-b" top
+  expect tree has "a-3"
+  expect tree missing "a-39"
+  expect tree has "a-39" // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn a_diagonal_drag_moves_each_axis_that_scrolls() {
+    // A browser keeps the first points of a touch, lets the content glide on and can add the
+    // width of a scrollbar to the range. The hostless tests of the session have the exact offsets.
+    let app = r#"component App:
+  view:
+    column:
+      box overflow="auto" width=100 height=100 testId="both":
+        column width=140 height=300 testId="sheet"
+      box overflow-x="hidden" overflow-y="auto" width=100 height=100 testId="down":
+        column width=300 height=300 testId="page"
+"#;
+    let suite = r#"test "both":
+  tap "both" drag -90 -90
+  expect layout "sheet" left <= layout "both" left - 40
+  expect layout "sheet" left >= layout "both" left - 60
+  expect layout "sheet" top <= layout "both" top - 20
+  expect layout "sheet" top >= layout "both" top - 220
+test "down":
+  tap "down" drag -90 -90
+  expect layout "page" left == layout "down" left
+  expect layout "page" top <= layout "down" top - 20
+  expect layout "page" top == layout "down" top // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}

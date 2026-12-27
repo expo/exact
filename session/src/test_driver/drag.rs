@@ -72,10 +72,9 @@ pub(super) fn scroll(
     step: &Step,
     node: u32,
     horizontal: bool,
+    by: [f64; 2],
 ) -> Result<Answer, String> {
     let Step::Drag {
-        dx,
-        dy,
         from: None,
         press: None,
         over: None,
@@ -85,16 +84,15 @@ pub(super) fn scroll(
     else {
         return Ok(Answer::TestPointerMount(None));
     };
-    let (along, across) = if horizontal { (*dx, *dy) } else { (*dy, *dx) };
-    if across != 0. || along == 0. || !along.is_finite() {
-        return Ok(Answer::TestPointerMount(None));
-    }
-    call(
-        client,
-        Op::Input(Event::Scroll {
+    let [along, across] = if horizontal { by } else { [by[1], by[0]] };
+    let event = if across == 0. {
+        Event::Scroll {
             node,
             motion: exact_engine_api::ScrollMotion::By(-along),
             position: None,
-        }),
-    )
+        }
+    } else {
+        Event::Pan { node, by }
+    };
+    call(client, Op::Input(event))
 }
