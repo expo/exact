@@ -36,11 +36,13 @@ function visibleRows(id,threshold){
   });
   const forget=row=>{seen.unobserve(row);sizes.unobserve(row);rows.delete(row);shown.delete(row);flat.delete(row);};
   const read=changes=>{
-    const node=r.querySelector('#'+CSS.escape(id)),box=typeof windowLists==='undefined'?node:windowLists.get(node)?.rail??node;
+    const node=r.querySelector('#'+CSS.escape(id)),rail=node?.firstElementChild,box=rail?.dataset.k==='window-rail'?rail:node;
     if(node===list&&changes&&!changes.some(c=>c.target===box||c.target.parentNode===box))return;
     if(node!==list){[...rows.keys()].forEach(forget);if(list)seen.unobserve(list);list=node;}
     if(!list)return answer(null);
     order=[...box.children].filter(row=>row.dataset.k);
+    // Published rows get their keys with the first turn that is accepted.
+    if(!order.length&&!rows.size&&box.children.length)return;
     const left=new Set(rows.keys());
     for(const row of order){
       const key=row.dataset.k.replace(/^w:/,'');

@@ -1329,9 +1329,22 @@ impl Session {
         if self.seed_drop_quiet_interval {
             return None;
         }
-        self.engine()
-            .scroll_quiet_interval(node)
-            .map(|(lo, hi)| (lo as f32, hi as f32))
+        self.engine().scroll_quiet_interval(node).map(|(lo, hi)| {
+            // Far down a list, the nearest 32-bit offset can lie outside the interval.
+            let (from, to) = (lo as f32, hi as f32);
+            (
+                if f64::from(from) < lo {
+                    from.next_up()
+                } else {
+                    from
+                },
+                if f64::from(to) > hi {
+                    to.next_down()
+                } else {
+                    to
+                },
+            )
+        })
     }
 
     /// The same for a canvas that asks between two scenes. The next scene then carries the

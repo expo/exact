@@ -325,3 +325,49 @@ fn a_list_that_starts_without_rows_shows_none_of_them() {
     assert_eq!(app.shown(), "", "laid out without rows");
     assert_eq!(app.press("clear"), "w0,w1", "the first rows");
 }
+
+/// The canvas holds an offset in 32 bits, which are 1/32 of a point apart from 262,144 on.
+#[test]
+fn a_far_list_reports_the_edge_of_a_row() {
+    let source = WORDS.replace("range(60)", "range(20000)");
+    for (argument, least) in [("", 0.03), (", threshold=0.5", 20.)] {
+        let source = source.replace(", threshold=0.5", argument);
+        let mut app = App::source(&source.replace("OUTER", "column:"));
+        let list = app.id("words");
+        for start in [262_130., 524_410., 700_010.] {
+            app.scroll("words", start);
+            for at in (0..=60).chain((0..60).rev()).map(|n| start + f64::from(n)) {
+                let quiet = app.session.hand_quiet_interval(list);
+                if !quiet.is_some_and(|(lo, hi)| (lo..=hi).contains(&(at as f32))) {
+                    app.scroll("words", at);
+                }
+                let first = (at / 40.) as i32;
+                let rows: Vec<_> = (first..first + 5)
+                    .filter(|row| {
+                        let top = f64::from(*row) * 40. - at;
+                        (top + 40.).min(120.) - top.max(0.) >= least
+                    })
+                    .map(|row| format!("w{row}"))
+                    .collect();
+                assert_eq!(
+                    app.shown(),
+                    rows.join(","),
+                    "{argument} at {at} in {quiet:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_border_of_a_clipping_box_covers_rows() {
+    for overflow in ["hidden", "clip"] {
+        let outer =
+            format!("column height=80 overflow=\"{overflow}\" border=\"20px solid black\":");
+        assert_eq!(
+            App::open(&outer).shown(),
+            "w0,w1",
+            "80 points inside the border"
+        );
+    }
+}

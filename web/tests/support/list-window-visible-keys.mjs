@@ -60,6 +60,14 @@ ${status}  view
           column height=40
             text item.title
 `;
+/** The first turn divides by zero in a window of 420 px, so the page keeps its published rows. */
+const refused = words('').replace(' as shape Seen\n', ` as shape Seen
+  resource view = exactViewport() as shape View
+  derive ratio = 1 / (view.width - 420)
+`).replace('      text shown', `      if view.width > 500
+        text "wide"
+      text \`\${ratio}\`
+      text shown`).replace('type Seen', 'type View = { width: number, height: number }\ntype Seen');
 
 /** Every answer is waited for: the browser reports what shows a frame after the layout. */
 async function drive(browser, html, act) {
@@ -92,10 +100,11 @@ async function drive(browser, html, act) {
     };
     await act({
       shows, agrees,
+      resize: width => page.setViewportSize({ width, height: 900 }),
       press: name => page.getByTestId(name).click(),
       scroll: top => page.getByTestId('words').evaluate((list, top) => { list.scrollTop = top; }, top),
     });
-    expect(errors).toEqual([]);
+    expect(errors, 'page errors').toEqual([]);
   } finally { await page.close(); }
 }
 
@@ -150,6 +159,13 @@ const empty = async ({ shows, press }) => {
   await press('fill');
   await shows('a,b', 'the first rows');
 };
+const later = async ({ shows, resize, scroll }) => {
+  await shows('none', 'no turn was accepted');
+  await resize(430);
+  await shows('w0,w1,w2', 'the first accepted turn');
+  await scroll(40);
+  await shows('w1,w2,w3', 'a scroll after it');
+};
 const reuse = async ({ shows, scroll }) => {
   await shows('0,1,2', 'number keys');
   await scroll(400);
@@ -171,7 +187,7 @@ export function registerVisibleKeys({ cli, engine }) {
         expect(result.exitCode, String(result.stdout) + String(result.stderr)).toBe(0);
         return await Bun.file(join(out, 'index.html')).text();
       };
-      let page, any, reused;
+      let page, any, reused, held;
       for (const mode of ['release', 'development']) {
         page = await build(words(', threshold=0.5'), mode);
         const plain = await build(words(', threshold=0.5', ''), mode);
@@ -182,11 +198,15 @@ export function registerVisibleKeys({ cli, engine }) {
         await drive(browser, any, touching);
         await drive(browser, await build(words('', undefined, '[]'), mode), empty);
         await drive(browser, reused, reuse);
+        held = await build(refused, mode);
+        expect(held).toContain('restoringWindow');
+        await drive(browser, held, later);
       }
       const seeds = [
         [page, '{threshold:least}', '{threshold:0}', half, '20 of 40 pixels'],
         [reused, 'if(rows.get(row)===key)continue;', 'if(rows.has(row))continue;', reuse, 'elements that other rows used'],
         [any, 'if(empty===flat.has(target))continue;', 'continue;', touching, 'a row without height'],
+        [held, "rail?.dataset.k==='window-rail'?rail:node", 'node', later, 'the first accepted turn'],
         [page, 'order.filter(row=>shown.has(row))', '[...shown]', order, 'the order of the list'],
       ];
       await Promise.all(seeds.map(async ([html, text, replacement, act, refusal]) =>
