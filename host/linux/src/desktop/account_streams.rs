@@ -72,7 +72,17 @@ impl Streams {
                 waiting: VecDeque::new(),
             }
         });
-        live.waiting.extend(asked);
+        // A stop must reach a queued start before the store can release its credential.
+        for command in asked {
+            if let StreamCommand::Stop(id) = command {
+                live.waiting.retain(|queued| {
+                    !matches!(queued, StreamCommand::Start { id: waiting, .. } if *waiting == id)
+                });
+                live.connections.run(command, &live.mailbox);
+            } else {
+                live.waiting.push_back(command);
+            }
+        }
         while let Some(command) = live.waiting.pop_front() {
             let StreamCommand::Start {
                 id,
@@ -111,4 +121,42 @@ impl Streams {
             }
         }
     }
+}
+
+#[test]
+fn a_stop_cancels_a_start_waiting_for_the_store() {
+    use crate::desktop::screen::tests::facts;
+    let source = facts::with_viewport(fixture::NOTES, "Notes").replace(
+        "whoAmI() when account.state == \"signed-in\"",
+        "whoAmI() when !seen.fullscreen",
+    );
+    let fixture = fixture::notebook(&source).unwrap();
+    let store = SharedStore::new(exact_secrets::OAuthMemoryStore::new());
+    let rows = "profile home - - 60000 0 0";
+    let font = facts::font();
+    let window = WindowState {
+        size: (540, 480),
+        facts: WindowFacts::default(),
+    };
+    let opener = opener(font, Rc::new(Cell::new(window)), rows.into());
+    let mut door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
+    let mut streams = Streams::new(rows.into()).unwrap();
+    let (input, _events) = mpsc::channel();
+    // The store becomes busy between taking the work and filling the header.
+    assert!(door.take_outbound().requests.is_empty());
+    let held = store.lease().unwrap();
+    streams.run(&mut door, &input);
+    assert!(matches!(
+        streams.live.as_ref().unwrap().waiting.front(),
+        Some(StreamCommand::Start { .. })
+    ));
+    WindowFacts {
+        full: true,
+        ..Default::default()
+    }
+    .tell(door.engine().unwrap());
+    assert!(door.take_outbound().requests.is_empty());
+    streams.run(&mut door, &input);
+    assert!(streams.live.as_ref().unwrap().waiting.is_empty());
+    drop(held);
 }

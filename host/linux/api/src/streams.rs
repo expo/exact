@@ -58,7 +58,13 @@ pub(super) fn admit(app: &App, presenter: Provider) -> Result<(), String> {
 
 /// Whether one of `streams` opens a WebSocket.
 pub fn sockets(streams: &str) -> bool {
-    streams.lines().any(|row| row.ends_with(" socket"))
+    socket_names(streams).next().is_some()
+}
+
+pub(super) fn socket_names(streams: &str) -> impl Iterator<Item = &str> {
+    streams
+        .lines()
+        .filter_map(|row| row.strip_suffix(" socket")?.split(' ').next())
 }
 
 /// Whether a resource of `streams` reads `source` from a WebSocket.
@@ -66,8 +72,7 @@ fn opens(streams: &str, plan: &Plan, source: &str) -> bool {
     let mut readers = plan.resources.iter();
     readers.any(|r| {
         let name = plan.str(r.name);
-        let mut rows = streams.lines().filter(|row| row.ends_with(" socket"));
-        plan.str(r.source) == source && rows.any(|row| row.split(' ').next() == Some(name))
+        plan.str(r.source) == source && socket_names(streams).any(|socket| socket == name)
     })
 }
 

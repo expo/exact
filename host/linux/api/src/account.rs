@@ -138,6 +138,11 @@ impl Account {
         {
             return Err("Set auth.authorizationEndpoint to /oauth/authorize at the issuer and declare scopes.".into());
         }
+        if let Some(name) = super::streams::socket_names(streams).next() {
+            return Err(format!(
+                "Linux account apps cannot open WebSocket stream `{name}`. Use an HTTP stream with server-sent events or NDJSON."
+            ));
+        }
         let profile = format!("{issuer}/api/me");
         let bearer = format!("Bearer {{secret:{}}}", auth.access_secret);
         for request in &plan.fetches {

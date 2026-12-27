@@ -8,6 +8,7 @@ mod pickers;
 mod captions;
 #[path = "composition.rs"]
 mod composition;
+#[cfg(feature = "commands")]
 #[path = "dials.rs"]
 mod dials;
 #[path = "faces.rs"]

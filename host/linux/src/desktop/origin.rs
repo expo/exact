@@ -186,21 +186,33 @@ pub(super) fn clock(engine: &mut Collecting, start: Instant) -> Result<bool, Str
     Ok(exact_origin_state::time::reads_wall_clock(plan) || api::origin::has_datetime(plan))
 }
 
+/// No controls are mounted yet. The desktop can report preferences before the first size.
+pub(super) fn first_size(
+    events: &Receiver<Action>,
+    seen: &mut appearance::Seen,
+) -> Result<Option<(u32, u32)>, String> {
+    loop {
+        match events.recv() {
+            Ok(Action::Size(w, h)) => return worker::dimensions(w, h).map(Some),
+            Ok(Action::End) | Err(_) => return Ok(None),
+            Ok(action) => seen.hear(&action),
+        }
+    }
+}
+
 pub(super) fn run(
     directory: std::path::PathBuf,
     app: api::App,
     envelope: exact_plan::collection::CollectionPlan,
     catalogue: vector::Catalogue,
     font: text::Font,
-    channels: worker::Channels,
+    mut channels: worker::Channels,
     dev: bool,
     #[cfg(feature = "notifications")] services: Option<crate::providers::Services>,
 ) -> Result<(), String> {
-    let mut channels = channels;
-    let Ok(Action::Size(w, h)) = channels.events.recv() else {
+    let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
         return Ok(());
     };
-    let size = worker::dimensions(w, h)?;
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);
@@ -222,19 +234,11 @@ pub(super) fn run(
         )?),
         _ => None,
     };
-    let (size, seen) = (startup.size, startup.seen);
-    channels.seen = seen;
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
-    let engine = &mut session.engine.0;
-    let launch = wall.posix_launch(engine.engine().plan().locale.is_some(), |key| {
-        std::env::var(key).ok()
-    });
-    launching_with(launch, || engine.open(channels.entry.url()))
-        .map_err(|e| format!("could not open the collection: {e:?}"))?;
-    let timed = clock(engine, zero)?;
-    engine.resize(viewport(size));
-    seen.facts().tell(engine);
+    let timed = startup.open(&mut session.engine.0, &wall)?;
+    let size = startup.size;
+    channels.seen = startup.seen;
     let mut host = Device {
         wall: timed.then_some(wall),
         #[cfg(any(feature = "script", feature = "notifications"))]

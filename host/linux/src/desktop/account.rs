@@ -91,15 +91,20 @@ type Calls = script::AccountCalls<DoorCapability>;
 /// Runs the person's step off the worker. The cancellable ends when the attempt does.
 type Authorize = Arc<dyn Fn(&SignInStep, &Cancellable) -> Result<Proof, AuthError> + Send + Sync>;
 
+/// The door can open a new engine on any change of login.
+#[derive(Clone, Copy)]
+struct WindowState {
+    size: (u32, u32),
+    facts: WindowFacts,
+}
+
 struct Session<'a, B: LeasedBackend + 'static> {
     #[cfg(feature = "script")]
     calls: Option<Calls>,
     door: AccountDoor<'a, B>,
     born: Option<(u64, Arc<()>)>,
     view: origin::Display,
-    size: (u32, u32),
-    /// Told to each engine that the door opens.
-    facts: WindowFacts,
+    window: Rc<Cell<WindowState>>,
     wall: WallPoll,
     timed: bool,
     answers: Receiver<Answer>,
@@ -263,8 +268,9 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             if self.born.is_none() {
                 self.born = Some((generation, Arc::new(())));
                 self.timed = origin::clock(engine, self.wall.origin)?;
-                engine.resize(viewport(self.size));
-                self.facts.tell(engine);
+                let window = self.window.get();
+                engine.resize(viewport(window.size));
+                window.facts.tell(engine);
             }
             self.view.update(engine)?;
         }
@@ -305,7 +311,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     fn surface(&self) -> Surface<'_> {
         self.view.surface(
             self.door.engine_ref().expect("active account view"),
-            self.size,
+            self.window.get().size,
         )
     }
 
@@ -337,7 +343,10 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
-        self.facts = facts;
+        self.window.set(WindowState {
+            facts,
+            ..self.window.get()
+        });
         let shown = self.door.engine().filter(|_| self.born.is_some());
         if shown.is_some_and(|engine| facts.tell(engine)) {
             self.settle()?;
@@ -399,11 +408,13 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
             }
             return Ok(());
         }
+        let mut window = self.window.get();
         if let Some(engine) = self.door.engine() {
-            self.view.input(engine, &mut self.size, action)?;
+            self.view.input(engine, &mut window.size, action)?;
         } else if let Action::Size(w, h) = action {
-            self.size = worker::dimensions(w, h)?;
+            window.size = worker::dimensions(w, h)?;
         }
+        self.window.set(window);
         self.settle()
     }
 
@@ -465,8 +476,9 @@ fn present(
             collection: Some(opening::Collection::Account(target)),
             ..options
         },
-        move |font, channels| {
-            let Some((store, size)) = open_at_size(&channels.events, open)? else {
+        move |font, mut channels| {
+            let Some((store, size)) = open_at_size(&channels.events, &mut channels.seen, open)?
+            else {
                 return Ok(());
             };
             let input = channels.input.clone();
@@ -497,18 +509,14 @@ fn present(
     result
 }
 
-// No controls are mounted yet. A wake can precede the first viewport, and
-// opening the provider can outlast a resize or a request to close.
+// Opening the provider can outlast a resize, a settings change or a request to close.
 fn open_at_size<T>(
     events: &Receiver<Action>,
+    seen: &mut appearance::Seen,
     open: impl FnOnce() -> Result<T, String>,
 ) -> Result<Option<(T, (u32, u32))>, String> {
-    let mut size = loop {
-        match events.recv() {
-            Ok(Action::Size(w, h)) => break worker::dimensions(w, h)?,
-            Ok(Action::End) | Err(_) => return Ok(None),
-            _ => {}
-        }
+    let Some(mut size) = origin::first_size(events, seen)? else {
+        return Ok(None);
     };
     let store = open()?;
     loop {
@@ -516,9 +524,33 @@ fn open_at_size<T>(
             Ok(Action::Size(w, h)) => size = worker::dimensions(w, h)?,
             Ok(Action::End) | Err(mpsc::TryRecvError::Disconnected) => return Ok(None),
             Err(mpsc::TryRecvError::Empty) => return Ok(Some((store, size))),
-            _ => {}
+            Ok(action) => seen.hear(&action),
         }
     }
+}
+
+fn opener(
+    font: text::Font,
+    window: Rc<Cell<WindowState>>,
+    #[cfg(feature = "event-streams")] rows: String,
+) -> exact_auth_door::Opener {
+    Rc::new(move |selection, launch| {
+        let links = api::account::links(selection.plan().plan());
+        let window = window.get();
+        let mut engine = origin::open_collecting(
+            selection,
+            &font,
+            window.size,
+            links,
+            launch,
+            #[cfg(test)]
+            |_| {},
+        )?;
+        #[cfg(feature = "event-streams")]
+        engine.declare_event_streams(&rows);
+        window.facts.tell(&mut engine);
+        Ok(engine)
+    })
 }
 
 fn run<B: LeasedBackend + 'static>(
@@ -542,22 +574,16 @@ fn run<B: LeasedBackend + 'static>(
     let rows = streams
         .as_ref()
         .map_or_else(String::new, |s| s.rows.clone());
-    let opener: exact_auth_door::Opener = Rc::new(move |selection, launch| {
-        let links = api::account::links(selection.plan().plan());
-        #[allow(unused_mut)]
-        let mut engine = origin::open_collecting(
-            selection,
-            &font,
-            size,
-            links,
-            launch,
-            #[cfg(test)]
-            |_| {},
-        )?;
+    let window = Rc::new(Cell::new(WindowState {
+        size,
+        facts: channels.seen.facts(),
+    }));
+    let opener = opener(
+        font,
+        window.clone(),
         #[cfg(feature = "event-streams")]
-        engine.declare_event_streams(&rows);
-        Ok(engine)
-    });
+        rows,
+    );
     let tx = channels.input.clone();
     let wake = Arc::new(move || {
         let _ = tx.send(Action::Wake);
@@ -572,8 +598,7 @@ fn run<B: LeasedBackend + 'static>(
         door,
         born: None,
         view: Default::default(),
-        size,
-        facts: channels.seen.facts(),
+        window,
         wall,
         timed: false,
         answers,

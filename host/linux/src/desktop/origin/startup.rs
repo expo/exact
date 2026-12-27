@@ -141,6 +141,17 @@ impl<'a> Startup<'a> {
         }
     }
 
+    pub fn open(&self, engine: &mut Collecting, wall: &WallPoll) -> Result<bool, String> {
+        let launch = wall.posix_launch(engine.engine().plan().locale.is_some(), |key| {
+            std::env::var(key).ok()
+        });
+        engine.resize(viewport(self.size));
+        self.seen.facts().tell(engine);
+        launching_with(launch, || engine.open(self.channels.entry.url()))
+            .map_err(|e| format!("could not open the collection: {e:?}"))?;
+        clock(engine, wall.origin)
+    }
+
     fn receive(&mut self, deadline: Option<Instant>) -> Result<Option<Action>, String> {
         let events = &self.channels.events;
         let action = match deadline {

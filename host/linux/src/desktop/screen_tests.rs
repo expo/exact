@@ -21,7 +21,7 @@ component App:
         text "Really?"
 "#;
 
-/// Reads every fact that a window reports, into one line of text.
+/// Read the window through the same declaration in each app.
 #[cfg(feature = "origin")]
 pub(in crate::desktop) mod facts {
     use super::super::*;
@@ -30,6 +30,47 @@ pub(in crate::desktop) mod facts {
     pub const RECORD: &str = "type View = { width: number, height: number, fullscreen: bool, displayMode: string, prefersColorScheme: string, prefersReducedMotion: bool }\n";
     pub const READ: &str = "  resource seen = exactViewport() as shape View\n";
     pub const SHOW: &str = "text `${seen.width}x${seen.height} ${seen.displayMode}:${seen.fullscreen} ${seen.prefersColorScheme} ${seen.prefersReducedMotion}`";
+
+    pub fn font() -> text::Font {
+        text::Font {
+            row: 20.,
+            slider: 0.,
+            round: true,
+            theme: None,
+        }
+    }
+
+    pub fn with_viewport(notes: &str, component: &str) -> String {
+        let root = format!("component {component}:\n");
+        notes.replacen(&root, &format!("{RECORD}{root}{READ}"), 1)
+    }
+
+    #[cfg(feature = "script")]
+    pub fn script_source(notes: &str, component: &str) -> String {
+        let source = r#"  resource answer = theme(seen.prefersColorScheme, seen.prefersReducedMotion, seen.fullscreen) as shape string else empty()
+  resource wall"#;
+        with_viewport(notes, component)
+            .replace("  resource wall", source)
+            .replace("    column gap=8:", "    column gap=8:\n      text answer")
+    }
+
+    /// The last reply can look right even if the script first ran with defaults.
+    #[cfg(feature = "script")]
+    pub fn check_first_call<C>(calls: Vec<exact_engine_api::Call<C>>) {
+        use exact_plan::Value;
+        let args: Vec<_> = calls
+            .into_iter()
+            .map(|call| Value::from_bytes(&call.args).unwrap())
+            .collect();
+        assert_eq!(
+            args,
+            [Value::list(vec![
+                Value::str("dark"),
+                Value::Bool(true),
+                Value::Bool(true)
+            ])]
+        );
+    }
 
     fn shows(input: &Sender<Action>, pages: &mut Pages, facts: &str) {
         let frame = wait_for(input, pages, |f| target(f, facts).is_some());
@@ -95,12 +136,7 @@ mod worker_tests {
         let input = channels.input.clone();
         let work =
             worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
-        let font = text::Font {
-            row: 20.,
-            round: true,
-            theme: None,
-        };
-        let worker = std::thread::spawn(move || work(font, channels));
+        let worker = std::thread::spawn(move || work(facts::font(), channels));
         input.send(Action::Size(540, 480)).unwrap();
         facts::follow(&input, &mut pages, "540x480 browser:false light false");
         input.send(Action::End).unwrap();
@@ -146,12 +182,7 @@ component App:
         let work = worker::work::<false, _, _>(plan, false, Default::default(), |_| {
             Ok((Default::default(), (), Asked(asked)))
         });
-        let font = text::Font {
-            row: 20.,
-            round: true,
-            theme: None,
-        };
-        let worker = std::thread::spawn(move || work(font, channels));
+        let worker = std::thread::spawn(move || work(facts::font(), channels));
         input.send(Action::Size(540, 480)).unwrap();
         wait_for(&input, &mut pages, |f| target(f, "Moon").is_some());
         input.send(Action::End).unwrap();
@@ -173,13 +204,7 @@ component App:
         let (input, pages) = (channels.input.clone(), &mut pages);
         let work =
             worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
-        let font = text::Font {
-            row: 20.,
-            slider: 0.,
-            round: true,
-            theme: None,
-        };
-        let worker = std::thread::spawn(move || work(font, channels));
+        let worker = std::thread::spawn(move || work(facts::font(), channels));
         input.send(Action::Size(540, 480)).unwrap();
         for (button, full, before, mode) in [
             ("Fill", true, "Window", "browser"),

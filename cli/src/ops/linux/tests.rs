@@ -429,6 +429,16 @@ fn an_account_app_streams_with_its_own_credential() {
         let refused = build(url, secret).err().unwrap();
         assert!(refused.contains("auth.secret"), "{refused}");
     }
+
+    manifest["grants"] = serde_json::json!(["net.websocket wss://notes.example"]);
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let refused = build("wss://notes.example/edits", "auth.access_token")
+        .err()
+        .unwrap();
+    assert!(
+        refused.contains("`event`") && refused.contains("WebSocket") && refused.contains("HTTP"),
+        "{refused}"
+    );
 }
 
 #[test]

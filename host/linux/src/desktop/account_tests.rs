@@ -37,29 +37,40 @@ fn seeded_https_account_rejects_another_profile_without_swallowing_a_refresh() {
 #[test]
 fn seeded_account_open_observes_close_and_latest_size() {
     let (send, events) = mpsc::channel();
+    let mut seen = appearance::Seen::default();
     send.send(Action::End).unwrap();
-    assert!(open_at_size::<()>(&events, || panic!("opened after close"))
-        .unwrap()
-        .is_none());
+    assert!(
+        open_at_size::<()>(&events, &mut seen, || panic!("opened after close"))
+            .unwrap()
+            .is_none()
+    );
 
     send.send(Action::Size(540, 480)).unwrap();
-    let result = open_at_size(&events, || {
+    let result = open_at_size(&events, &mut seen, || {
         send.send(Action::End).unwrap();
         Ok(())
     });
     assert!(result.unwrap().is_none());
 
     send.send(Action::Wake).unwrap();
+    send.send(Action::Screen(true)).unwrap();
     send.send(Action::Size(540, 480)).unwrap();
-    let result = open_at_size(&events, || {
+    let result = open_at_size(&events, &mut seen, || {
+        send.send(Action::Appearance(appearance::System {
+            dark: true,
+            reduced: true,
+            ..Default::default()
+        }))
+        .unwrap();
         send.send(Action::Size(620, 440)).unwrap();
         Ok(())
     });
     assert_eq!(result.unwrap(), Some(((), (620, 440))));
+    assert!(seen.full && seen.system.dark && seen.system.reduced);
 
     send.send(Action::Size(540, 480)).unwrap();
     assert_eq!(
-        open_at_size::<()>(&events, || Err("unavailable".into())),
+        open_at_size::<()>(&events, &mut seen, || Err("unavailable".into())),
         Err("unavailable".into())
     );
 }
@@ -195,17 +206,25 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
 #[cfg(feature = "event-streams")]
 #[test]
 fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
+    use crate::desktop::screen::tests::facts;
     use std::io::{BufRead, BufReader, Read, Write};
     let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let declared = format!(
-        "source edits() -> Profile:\n  url \"http://{}/edits\"\n  header \"Authorization\" \"Bearer {{secret:auth.access_token}}\"\n\ncollection notes",
+        r#"source edits(scheme: string, motion: string) -> Profile:
+  url "http://{}/edits/{{scheme}}/{{motion}}"
+  header "Authorization" "Bearer {{secret:auth.access_token}}"
+
+collection notes"#,
         server.local_addr().unwrap()
     );
-    let source = fixture::NOTES
+    let source = facts::with_viewport(fixture::NOTES, "Notes")
         .replacen("collection notes", &declared, 1)
         .replacen(
             "  resource wall",
-            "  state log = \"\"\n  state paused = false\n  resource event = edits() when account.state == \"signed-in\" && !paused as shape Profile else empty(subject=\"\")\n  resource wall",
+            r#"  state log = ""
+  state paused = false
+  resource event = edits(seen.prefersColorScheme, seen.prefersReducedMotion ? "less" : "all") when account.state == "signed-in" && !paused as shape Profile else empty(subject="")
+  resource wall"#,
             1,
         )
         .replacen(
@@ -231,13 +250,14 @@ fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
     let (input, mut pages, ended) = window_of(&fixture, &store, authorize, false, streams);
     let agent = reads::agent();
     // The provider says whose token the connection carries.
-    let connect = |account: &str| {
+    let connect = |account: &str, path: &str| {
         let (mut stream, _) = server.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(8)))
             .unwrap();
         let lines = BufReader::new(&stream).lines().map(Result::unwrap);
         let lines: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+        assert_eq!(lines[0], format!("GET /edits/{path} HTTP/1.1"));
         let bearer = lines.iter().find_map(|line| {
             let (name, value) = line.split_once(": ")?;
             name.eq_ignore_ascii_case("authorization").then_some(value)
@@ -260,8 +280,13 @@ fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
         }
         wait_for(&input, &mut pages, |f| target(f, next).is_some())
     };
+    send(Action::Appearance(appearance::System {
+        dark: true,
+        reduced: true,
+        ..Default::default()
+    }));
     shown = until(&shown, Some("Sign in"), "Profile north");
-    let mut first = connect("north");
+    let mut first = connect("north", "dark/less");
     for text in ["one", "two"] {
         first.write_all(event(text).as_bytes()).unwrap();
     }
@@ -275,12 +300,12 @@ fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
     shown = until(&shown, Some("Paused false"), "Paused true");
     closed(first);
     shown = until(&shown, Some("Paused true"), "Paused false");
-    let mut first = connect("north");
+    let mut first = connect("north", "dark/less");
     shown = until(&shown, Some("Sign out"), "Sign in");
     let _ = first.write_all(event("late").as_bytes());
     closed(first);
     shown = until(&shown, Some("Sign in"), "Profile south");
-    let mut second = connect("south");
+    let mut second = connect("south", "dark/less");
     second.write_all(event("three").as_bytes()).unwrap();
     until(&shown, None, "Heard three|");
 
@@ -291,7 +316,7 @@ fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
     send(Action::End);
     ended().unwrap();
     other.send(Action::Retry(refusal.id)).unwrap();
-    let mut third = connect("south");
+    let mut third = connect("south", "light/all");
     third.write_all(event("four").as_bytes()).unwrap();
     wait_for(&other, &mut pages, |f| target(f, "Heard four|").is_some());
     other.send(Action::End).unwrap();
@@ -497,7 +522,9 @@ fn session(
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
-        let (store, size) = open_at_size(&channels.events, || Ok(worker_store))?.unwrap();
+        let mut channels = channels;
+        let (store, size) =
+            open_at_size(&channels.events, &mut channels.seen, || Ok(worker_store))?.unwrap();
         #[cfg(feature = "script")]
         let calls = program
             .map(|(plan, module)| Calls::open(plan, module))
@@ -826,17 +853,11 @@ fn seeded_an_account_app_asks_for_the_full_screen_and_closes_its_window() {
 #[test]
 fn each_page_of_an_account_reads_what_the_window_reports() {
     use crate::desktop::screen::tests::facts;
-    let source = fixture::NOTES
-        .replacen(
-            "component Notes:\n",
-            &format!("{}component Notes:\n{}", facts::RECORD, facts::READ),
-            1,
-        )
-        .replacen(
-            "column gap=8:",
-            &format!("column gap=8:\n      {}", facts::SHOW),
-            1,
-        );
+    let source = facts::with_viewport(fixture::NOTES, "Notes").replacen(
+        "column gap=8:",
+        &format!("column gap=8:\n      {}", facts::SHOW),
+        1,
+    );
     signed_in(&source, |input, pages, _, _, store| {
         let send = |action| input.send(action).unwrap();
         send(Action::Size(540, 480));
@@ -1164,6 +1185,31 @@ fn seeded_text_commands_ignore_a_retired_account() {
         assert_eq!(*node, field.node);
         assert_eq!(edit.text, "Oak");
     });
+}
+
+#[cfg(feature = "script")]
+#[test]
+fn the_script_before_sign_in_knows_the_window_on_its_first_call() {
+    use crate::desktop::screen::tests::facts;
+    let fixture = fixture::notebook(&facts::script_source(fixture::NOTES, "Notes")).unwrap();
+    let store = SharedStore::new(OAuthMemoryStore::new());
+    let font = facts::font();
+    let window = WindowState {
+        size: (540, 480),
+        facts: WindowFacts {
+            dark: true,
+            reduced: true,
+            full: true,
+        },
+    };
+    let open = opener(
+        font,
+        Rc::new(Cell::new(window)),
+        #[cfg(feature = "event-streams")]
+        String::new(),
+    );
+    let mut door = AccountDoor::open(fixture.config, &store, open, Arc::new(|| {})).unwrap();
+    facts::check_first_call(door.take_outbound().calls);
 }
 
 #[cfg(feature = "script")]
