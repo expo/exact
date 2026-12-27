@@ -1,11 +1,9 @@
 //! The Delete of a row with `delete=` on Android: its colours, its place and the action that
 //! TalkBack offers (LLP 1263.004).
 use super::swipe_toggle::{app, App, CARDS, GROUPED, PLAIN};
-#[cfg(exact_native)]
 use exact_android::FLAG_SWIPE_ROW;
 
 /// The WCAG contrast of two opaque ARGB colours.
-#[cfg(exact_dynamic_colours)]
 fn contrast(a: u32, b: u32) -> f64 {
     let luminance = |argb: u32| {
         let part = |shift: u32| {
@@ -23,7 +21,6 @@ fn contrast(a: u32, b: u32) -> f64 {
 }
 
 /// The error colours are Material's own, which a palette without a wallpaper has.
-#[cfg(exact_dynamic_colours)]
 #[test]
 fn delete_is_readable_in_both_schemes() {
     for list in [GROUPED, PLAIN, CARDS] {
@@ -76,7 +73,6 @@ fn delete_stands_inside_the_travel_of_its_row_in_both_directions() {
     }
 }
 
-#[cfg(exact_native)]
 #[test]
 fn a_closed_row_offers_its_own_delete() {
     for list in [GROUPED, PLAIN, CARDS] {

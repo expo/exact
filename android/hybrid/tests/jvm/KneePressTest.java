@@ -1,6 +1,5 @@
 package exact.android;
 
-import java.util.List;
 import static android.view.MotionEvent.*;
 
 /** When the canvas ends the press under a swipe. The recognizer's answers are scripted. */
@@ -10,17 +9,15 @@ final class KneePressTest {
 
     /** Presses the button inside a swipe, moves by each `{dx, dy, answer}`, lifts, and counts the presses. */
     private static void check(String why, int presses, String spec, int[]... moves) {
-        var touch = new CanvasHandoffTest(false);
-        var node = touch.scene.getNodes().get(1);
-        node.setGestureSpec(spec);
-        touch.registerSheet(true);
-        Native.steps.clear();
-        Native.steps.add(0);
-        for (var move : moves) Native.steps.add(move[2]);
-        touch.sendAt(ACTION_DOWN, 7, 80, 300, -1, 0, 0, 0);
+        int[] answers = new int[moves.length];
+        for (int i = 0; i < moves.length; i++) answers[i] = moves[i][2];
+        var touch = begin(spec, answers);
+        touch.expect(looksPressed(touch), why + ": no pressed look");
         for (int i = 0; i < moves.length; i++) {
-            int action = i == moves.length - 1 ? ACTION_UP : ACTION_MOVE;
-            touch.sendAt(action, 7, 80 + moves[i][0], 300 + moves[i][1], -1, 0, 0, 0);
+            boolean lifts = i == moves.length - 1;
+            touch.sendAt(lifts ? ACTION_UP : ACTION_MOVE, 7, 80 + moves[i][0], 300 + moves[i][1], -1, 0, 0, 0);
+            boolean waits = (moves[i][2] & WAITS) != 0;
+            if (!lifts) touch.expect(looksPressed(touch) == waits, why + ": the pressed look after move " + i);
         }
         touch.expect(touch.presses.size() == presses, why + ": " + touch.presses.size() + " presses");
         // The next contact starts afresh.
@@ -39,28 +36,50 @@ final class KneePressTest {
                 new int[]{30, 0, CHANGED}, new int[]{30, 0, ENDED});
         check("past the knee with the release", 0, KNEE,
                 new int[]{20, 0, BEGAN | WAITS}, new int[]{70, 0, ENDED});
-        // The canvas measures its slop around the finger, and the swipe only along its axis.
-        check("a slanted start", 1, KNEE,
-                new int[]{15, 7, 0}, new int[]{20, 9, BEGAN | WAITS}, new int[]{20, 9, ENDED | WAITS});
-        check("a slanted finger without a swipe", 0, KNEE, new int[]{15, 7, 0}, new int[]{15, 7, 0});
-        check("a finger that turns down the page", 0, KNEE,
-                new int[]{15, 7, 0}, new int[]{15, -40, 0}, new int[]{0, 0, 0});
+        // Such as a swipe that waits for a long press.
+        check("away and back without a swipe", 0, KNEE, new int[]{100, 0, 0}, new int[]{0, 0, 0});
         check("off the button", 0, KNEE,
                 new int[]{20, 0, BEGAN | WAITS}, new int[]{20, 500, ENDED | WAITS});
         check("a swipe without the option", 0, "swipe(both, knee=40)",
                 new int[]{20, 0, BEGAN}, new int[]{20, 0, ENDED});
 
-        var touch = new CanvasHandoffTest(false);
-        touch.scene.getNodes().get(1).setGestureSpec(KNEE);
-        touch.registerSheet(true);
-        Native.steps.clear();
-        Native.steps.addAll(List.of(0, BEGAN | WAITS, CHANGED | WAITS, CHANGED | WAITS, ENDED | WAITS));
-        touch.sendAt(ACTION_DOWN, 7, 80, 300, -1, 0, 0, 0);
+        secondFinger("short of the knee", BEGAN | WAITS, 0);
+        // The recognizer counts each new finger as a new press.
+        secondFinger("past the knee", CHANGED, CHANGED | WAITS);
+    }
+
+    /** A second finger comes and goes during the drag. The first then moves back and lifts. */
+    private static void secondFinger(String why, int before, int after) {
+        var touch = begin(KNEE, before, 0, 0, after, ENDED | WAITS);
         touch.sendAt(ACTION_MOVE, 7, 100, 300, -1, 0, 0, 0);
         touch.sendAt(ACTION_POINTER_DOWN | (1 << 8), 7, 100, 300, 9, 200, 300, 0);
         touch.sendAt(ACTION_POINTER_UP | (1 << 8), 7, 100, 300, 9, 200, 300, 0);
-        touch.sendAt(ACTION_UP, 7, 100, 300, -1, 0, 0, 0);
-        touch.expect(touch.presses.isEmpty(), "a second finger ends the press");
+        touch.sendAt(ACTION_MOVE, 7, 90, 300, -1, 0, 0, 0);
+        touch.sendAt(ACTION_UP, 7, 90, 300, -1, 0, 0, 0);
+        touch.expect(touch.presses.isEmpty(), "a second finger " + why + " ends the press");
         Native.steps.clear();
+    }
+
+    /** Presses the button inside a swipe, whose recognizer gives these answers to the next samples. */
+    private static CanvasHandoffTest begin(String spec, int... answers) {
+        var touch = new CanvasHandoffTest(false);
+        touch.scene.getNodes().get(1).setGestureSpec(spec);
+        touch.registerSheet(true);
+        Native.steps.clear();
+        Native.steps.add(0);
+        for (int answer : answers) Native.steps.add(answer);
+        touch.sendAt(ACTION_DOWN, 7, 80, 300, -1, 0, 0, 0);
+        return touch;
+    }
+
+    /** Whether the button shows the wave of a press. */
+    private static boolean looksPressed(CanvasHandoffTest touch) {
+        try {
+            var ripple = ExactCanvasView.class.getDeclaredField("ripple");
+            ripple.setAccessible(true);
+            return ((PressRipple) ripple.get(touch.canvas)).getTargetId() != 0;
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 }

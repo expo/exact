@@ -24,7 +24,6 @@ class GestureController(
     internal var pressWaits: Boolean
         get() = false
         set(_) {}
-    internal fun defersPress() = false
 
     internal var onTransformUpdated: (() -> Unit)? = null
     val hiddenReorderRowId get() = 0

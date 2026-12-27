@@ -66,7 +66,6 @@ impl App {
         }
     }
 
-    #[cfg(exact_dynamic_colours)]
     pub(super) fn set_error(&mut self, light: u32, dark: u32) {
         let words: [i32; 24] = std::array::from_fn(|i| match i {
             11 => light as i32,

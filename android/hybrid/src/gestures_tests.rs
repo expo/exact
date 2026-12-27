@@ -1238,4 +1238,10 @@ fn a_press_waits_for_the_knee_and_ends_there_for_good() {
         let (states, _) = run(dsl, &[10., 20., 20.]);
         assert_eq!(states, [began, moved, ended], "{dsl}");
     }
+    // The canvas ends the press at the same distance from the start unless the swipe has begun.
+    let mut s = HybridGestureSession::new(8.);
+    s.register_dsl(1, KNEE);
+    s.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
+    let slanted = s.step_pointer(1, 1, 6., 5.5, 1., 100., 100., &[1]);
+    assert_eq!(slanted, began | WAITS);
 }

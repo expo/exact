@@ -1211,7 +1211,7 @@ class ExactCanvasView(
                     if (downTargetId == 0 && !(CONTEXT_MENUS && downHit?.contextId != 0)) break
                     val dx = event.getHistoricalX(i) - event.x + x - downX
                     val dy = event.getHistoricalY(i) - event.y + y - downY
-                    if (exceededTouchSlop(dx, dy, touchSlop.toFloat()) && !gestures.defersPress()) cancelActivePress()
+                    if (exceededTouchSlop(dx, dy, touchSlop.toFloat())) cancelActivePress()
                 }
                 val starting = !dragging
                 val totalDx = abs(x - downX)
@@ -1226,10 +1226,6 @@ class ExactCanvasView(
                         cancelActivePress()
                         return true
                     }
-                    // A page that only scrolls down would otherwise take the start of a slanted swipe.
-                    if (downTargetId != 0 && lock.axis != SCROLL_AXIS_X && horizontalDrag(x - downX, y - downY) &&
-                        gestures.defersPress()
-                    ) return true
                     if (PULL_REFRESH) lock = scene.beginPull(downHit, lock, x - downX, y - downY, event.pointerCount)
                     if (lock.nodeId != 0) {
                         activeScrollId = lock.nodeId

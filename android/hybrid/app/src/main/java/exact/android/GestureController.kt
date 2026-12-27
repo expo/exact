@@ -234,10 +234,6 @@ class GestureController(
     /** Whether the press under the last sample goes on until its swipe reaches the knee. */
     internal var pressWaits = false
 
-    /** Whether this contact can still begin a swipe that leaves the press to its knee. */
-    internal fun defersPress(): Boolean = activePointerIds.size == 1 &&
-        activeHitChain.any { registrations[it.toInt()]?.spec?.contains("cancel-press") == true }
-
     private fun cancelPointers(x: Float, y: Float, now: Double) {
         for (pid in activePointerIds) stepPointer(pid, PHASE_CANCEL, x, y, now, EMPTY_LONGS)
         resetTouchState()
