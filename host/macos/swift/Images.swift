@@ -906,8 +906,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let pixels = CGSize(
       width: ceil(max(64, size.width > 0 ? size.width : 256) * displayScale),
       height: ceil(max(64, size.height > 0 ? size.height : 256) * displayScale))
-    // The canonical renderer resamples every picture from its own pixels, which `fit: none` keeps.
-    let target = RasterTarget(pixels: pixels, fit: macosIsCanonical ? 4 : fit)
+    // The canonical renderer resamples the whole picture, whatever its fit is.
+    let target =
+      macosIsCanonical
+      ? RasterTarget(pixels: ImagePixels.whole, fit: 4) : RasterTarget(pixels: pixels, fit: fit)
     guard target != rasterTarget else { return }
     rasterTarget = target
     loadRaster()

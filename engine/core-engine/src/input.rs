@@ -648,7 +648,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let value = if carried::control_is(Some(props), control, "range") {
                         match text.trim().parse::<f64>() {
                             Ok(n) if n.is_finite() => Value::Number(n),
-                            _ => return Verdict::CommitRefused,
+                            _ => {
+                                #[cfg(not(exact_core_product))]
+                                {
+                                    let reason = refusal::Reason::Named(controls::RANGE_TAKES);
+                                    self.log.refused.push((self.recorded(), reason));
+                                }
+                                return Verdict::CommitRefused;
+                            }
                         }
                     } else {
                         Value::str(text)
@@ -1089,7 +1096,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.deliver_action(
                     id,
                     event_kind,
-                    Some(Value::str(crate::forms::COPY_FAILED)),
+                    Some(Value::str(controls::COPY_FAILED)),
                     writes,
                 )
             }
