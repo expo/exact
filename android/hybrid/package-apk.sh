@@ -6,14 +6,14 @@ if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
     manifest="$nv_stage/src/AndroidManifest.xml"
 fi
 
-python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$world_game" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" <<'PYEOF'
+python3 - "$manifest" "$stage/AndroidManifest.xml" "$pkg" "$app_name" "$drawn" "$allow_cleartext" "$api_level" "${EXACT_ANDROID_ICON:-}" "$has_background_playback" <<'PYEOF'
 from pathlib import Path
 import sys
 from xml.sax.saxutils import quoteattr
-source, output, package, label, game, cleartext, minimum, icon, playback = sys.argv[1:]
+source, output, package, label, drawn, cleartext, minimum, icon, playback = sys.argv[1:]
 xml = Path(source).read_text().replace('"EXACT_PACKAGE"', quoteattr(package))
 xml = xml.replace('android:minSdkVersion="29"', f'android:minSdkVersion="{minimum}"')
-if game:
+if drawn:
     xml = xml.replace('<application', '<uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />\n    <application', 1)
 if playback == '1':
     permissions = ''.join(f'<uses-permission android:name="android.permission.{name}" />\n    '
@@ -186,7 +186,7 @@ set -- \
 if [ -n "$pkg_override" ]; then
     set -- "$@" --package "$pkg_override"
 fi
-if [ -n "$world_game" ]; then
+if [ -n "$drawn" ]; then
     set -- "$@" --unstripped-surface "$stage/unstripped/libexact_surface.so"
 fi
 if [ "$has_native_views" = "1" ]; then

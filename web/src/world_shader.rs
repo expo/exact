@@ -99,6 +99,7 @@ pub(super) fn init(
                 publish("embed.mjs", runtime.collect(), assets)
             },
             messages: BTreeMap::new(),
+            worker: false,
         });
     }
     plan.facts.worlds = worlds;

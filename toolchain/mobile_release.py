@@ -149,6 +149,20 @@ def android_world(app):
     return stem
 
 
+def android_surfaces(app):
+    config = json.loads((app / "app.json").read_bytes())
+    surfaces = config.get("surfaces", {})
+    check(isinstance(surfaces, dict), "Set surfaces in app.json to an object of canvas names and Rust types.")
+    check(not (surfaces and config.get("worlds")),
+          "Android draws worlds or surfaces. Keep one of them in app.json.")
+    return bool(surfaces)
+
+
+def draws(meta):
+    """Whether the app has the library that draws a world or its own surfaces."""
+    return bool(meta.get("world") or meta.get("surfaces"))
+
+
 def version_check(version, build):
     check(re.fullmatch(r"[0-9]+(\.[0-9]+){0,2}", version) and
           re.fullmatch(r"[1-9][0-9]{0,9}", build) and int(build) <= 2100000000,
@@ -277,9 +291,9 @@ def check_debug_metadata(source, metadata):
           and functions(original) == functions(extracted), "native debug metadata mismatch")
 
 
-def android_libraries(world, updates, names=()):
+def android_libraries(drawn, updates, names=()):
     """Each module in Rust has a library of its own, which `names` can hold."""
-    optional = [("surface", SURFACE, world), ("updates", UPDATES, updates)]
+    optional = [("surface", SURFACE, drawn), ("updates", UPDATES, updates)]
     modules = [re.fullmatch(MODULE, name) for name in sorted(names)]
     return ({"native": LIB} | {key: lib for key, lib, used in optional if used}
             | {module[1]: module[0] for module in modules if module})
@@ -287,7 +301,7 @@ def android_libraries(world, updates, names=()):
 
 def product_libraries(meta):
     names = [f"lib/arm64-v8a/{key}.so" for key in meta]
-    return android_libraries(meta.get("world"), "updates" in meta, names)
+    return android_libraries(draws(meta), "updates" in meta, names)
 
 
 def symbol_path(lib):
@@ -323,10 +337,10 @@ def archive_libraries(base, names):
             for name, sha in dict(*receipt[3:]).items()}
 
 
-def android_input(root, world):
+def android_input(root, world, drawn):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(world, "assets/delivery.json" in names, names)
+    libraries = android_libraries(drawn, "assets/delivery.json" in names, names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -409,8 +423,8 @@ def android_minimum(value, world):
 def android_manifest(xml, meta):
     manifest = XML.fromstring(xml)
     app = manifest.find("application")
-    world = meta.get("world")
-    minimum = android_minimum(meta.get("minSdkVersion", 33 if world else 29), world)
+    drawn = draws(meta)
+    minimum = android_minimum(meta.get("minSdkVersion", 33 if drawn else 29), drawn)
     sdks = manifest.findall("uses-sdk")
     check(len(sdks) == 1 and sdks[0].get(ANDROID + "minSdkVersion") == str(minimum)
           and sdks[0].get(ANDROID + "targetSdkVersion") == "36",
@@ -423,13 +437,13 @@ def android_manifest(xml, meta):
               for k in ("debuggable", "testOnly", "usesCleartextTraffic")) and
           (meta["rehearsal"] or app.get(ANDROID + "icon")),
           "unexpected release manifest")
-    if meta.get("world"):
+    if drawn:
         check(any(
             feature.get(ANDROID + "name") == "android.hardware.vulkan.version"
             and feature.get(ANDROID + "required") == "true"
             and int(feature.get(ANDROID + "version", "0"), 0) == 0x401000
             for feature in manifest.findall("uses-feature")),
-            "Require Vulkan 1.1 for the world renderer.")
+            "Require Vulkan 1.1 for the renderer.")
     if "updates" in meta:
         check(app.get(ANDROID + "name") == "exact.android.ExactDeliveryApplication",
               "Rebuild the Play base module. Its manifest does not start the update client.")
@@ -443,7 +457,7 @@ def android_product(root, meta):
     debug = android_debug_files(root, libraries, files)
     reject_extra_files(files - required - set(debug.values()) - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
-    measured = android_input(root, meta.get("world"))
+    measured = android_input(root, meta.get("world"), draws(meta))
     claimed = {key: meta[key] for key in {"plan", "surface", "updates", *libraries} if key in meta}
     check(claimed == measured, "worker plan or native mismatch")
     if "updates" in meta:
@@ -1017,8 +1031,9 @@ def approve(app, root, approval, platform, version, build):
     if platform == "android":
         world = android_world(app)
         check(world == meta.get("world"), "worker world differs from app.json")
-        if world:
-            fields.update({"world", "surface"})
+        check(android_surfaces(app) == bool(meta.get("surfaces")), "worker surfaces differ from app.json")
+        if draws(meta):
+            fields.update({"world" if world else "surfaces", "surface"})
         if takes_updates(app):
             fields.add("updates")
         # The app itself says whether it has the other libraries.
@@ -1032,7 +1047,7 @@ def approve(app, root, approval, platform, version, build):
             meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
         if "minSdkVersion" in android:
-            meta["minSdkVersion"] = android_minimum(android["minSdkVersion"], world)
+            meta["minSdkVersion"] = android_minimum(android["minSdkVersion"], draws(meta))
     if platform == "ios":
         extra = {name for name in meta["files"] if not name.startswith("App.xcarchive/")}
         if meta["product"] == "ios":

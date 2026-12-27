@@ -3,9 +3,10 @@
 Draws the scene's display list with `gpu/device`, giving the same pixels on every device. An app
 chooses it; the platform's own drawing is the default (LLP 1172.023.007).
 
-`lower` turns the list into quads and glyphs in device pixels. `Renderer` turns those into frames,
-and keeps each glyph it has drawn in an atlas. The host owns the device and submits the frames. It
-draws boxes, solid borders, rectangular clips and upright text, and refuses a page with anything else.
+`lower` turns the list into a page of quads and glyphs in device pixels. `Renderer` keeps the page
+and draws it at any scroll position, and keeps each glyph it has drawn in an atlas. The host owns
+the device and submits the frames. The renderer draws boxes, solid borders, rectangular clips and
+upright text, and refuses a page with anything else.
 
 `text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
 shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it

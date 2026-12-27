@@ -107,8 +107,22 @@ pub(crate) fn compile_mapped(
         None => Default::default(),
     };
     let manifest = contract::Manifest::read(dir)?;
-    let bytes = calls::compile_app(dir, &types, &sources, release, &env, &manifest.data_actor())
-        .map_err(|error| app_refusal(dir, error))?;
+    // The fallback bundle identifier comes from the folder name, which two apps can share.
+    let app = &manifest.json;
+    let id = app["app"].get("id").unwrap_or(&app["id"]);
+    reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
+        "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
+    let actor = manifest.data_actor();
+    // The account door keeps its own secrets. `exact:secrets` keeps the other names.
+    let reserved = calls::Reservations {
+        auth: manifest.auth()?.map(|auth| auth.secret),
+        headers: exact_core_plan::secret_header_names(plan),
+    };
+    let bytes =
+        calls::compile_app_keeping_secrets(dir, &types, &sources, release, &env, &actor, &reserved)
+            .map_err(|error| app_refusal(dir, error))?;
+    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
+        .map_err(|why| format!("app.ts: {why}"))?;
     Ok((!sources.is_empty()).then_some(bytes))
 }
 

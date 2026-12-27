@@ -59,6 +59,7 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
         manifest: None,
         package: "example.meter".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

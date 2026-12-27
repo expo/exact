@@ -1,6 +1,6 @@
 //! Items drawn on the CPU by the exact area each covers of a pixel, in f64: what the
 //! shader approximates. Nothing here is shared with the shader or the atlas.
-use exact_canonical::{Item, Shape};
+use exact_canonical::{Item, Page, Shape};
 use exact_canonical_text::rasterize;
 
 /// Rows a pixel is cut into. Across a row the area is exact.
@@ -20,8 +20,9 @@ fn inset(y: f64, [top, bottom]: [f64; 2], above: [f32; 2], below: [f32; 2]) -> f
     curve(top + f64::from(above[1]) - y, above).max(curve(y - bottom + f64::from(below[1]), below))
 }
 
-pub fn covered(shape: &Shape, x: u32, y: u32) -> f64 {
-    let [left, top, right, bottom] = shape.edges.map(f64::from);
+fn covered(shape: &Shape, moved: [f64; 2], x: u32, y: u32) -> f64 {
+    let [left, top, right, bottom] =
+        std::array::from_fn(|i| f64::from(shape.edges[i]) + moved[i % 2]);
     let (rx, ry) = (shape.corners.x, shape.corners.y);
     let corner = |i: usize| [rx[i], ry[i]];
     let (start, end) = (f64::from(y).max(top), f64::from(y + 1).min(bottom));
@@ -44,65 +45,109 @@ pub fn covered(shape: &Shape, x: u32, y: u32) -> f64 {
     (0..ROWS).map(row).sum::<f64>() / f64::from(ROWS) * (end - start)
 }
 
-/// What an item covers of each pixel it reaches, inside its clip.
-fn covers(item: &Item, width: u32, height: u32) -> Vec<((u32, u32), f64)> {
-    let part =
-        |clip: [f32; 4], [left, top, right, bottom]: [f64; 4], ink: &dyn Fn(u32, u32) -> f64| {
-            let clip = Shape {
-                edges: clip,
-                ..Shape::default()
-            };
+/// How far, in device pixels, each scroller's content has moved right and down.
+pub type Scrolled<'a> = &'a dyn Fn(u32) -> [i32; 2];
+
+/// A page at a scroll position.
+pub struct Seen<'a> {
+    pub page: &'a Page,
+    pub scrolled: Scrolled<'a>,
+}
+
+impl Seen<'_> {
+    /// How far a group has moved, and every clip it is inside, where each is on the screen.
+    fn placed(&self, group: u32) -> ([f64; 2], Vec<[f64; 4]>) {
+        let group = self.page.groups[group as usize];
+        if group.node == 0 {
+            return ([0.; 2], vec![]);
+        }
+        let ([x, y], mut clips) = self.placed(group.within as u32);
+        let clip = group.clip.map(f64::from);
+        clips.push([clip[0] + x, clip[1] + y, clip[2] + x, clip[3] + y]);
+        let [right, down] = (self.scrolled)(group.node).map(f64::from);
+        ([x + right, y + down], clips)
+    }
+
+    /// What an item covers of each pixel it reaches, inside its clips.
+    fn covers(&self, item: &Item, [width, height]: [u32; 2]) -> Vec<((u32, u32), f64)> {
+        let part = |group: u32, edges: [f64; 4], ink: &dyn Fn([f64; 2], u32, u32) -> f64| {
+            let (moved, clips) = self.placed(group);
+            let [left, top, right, bottom] = std::array::from_fn(|i| edges[i] + moved[i % 2]);
             let across = left.max(0.) as u32..(right.ceil().max(0.) as u32).min(width);
             let down = top.max(0.) as u32..(bottom.ceil().max(0.) as u32).min(height);
             down.flat_map(|y| across.clone().map(move |x| (x, y)))
-                .map(|(x, y)| ((x, y), ink(x, y) * covered(&clip, x, y)))
+                .map(|(x, y)| ((x, y), ink(moved, x, y) * inside(&clips, x, y)))
                 .collect()
         };
-    match item {
-        Item::Quad(quad) => part(quad.clip, quad.outer.edges.map(f64::from), &|x, y| {
-            covered(&quad.outer, x, y) - covered(&quad.hole, x, y)
-        }),
-        Item::Glyph(glyph) => {
-            let mask = rasterize(&glyph.key).unwrap_or_default();
-            let [left, top] = [glyph.origin[0] + mask.left, glyph.origin[1] + mask.top];
-            let (right, bottom) = (left + mask.width as i32, top + mask.height as i32);
-            part(
-                glyph.clip,
-                [left, top, right, bottom].map(f64::from),
-                &|x, y| {
-                    let (x, y) = ((x as i32 - left) as u32, (y as i32 - top) as u32);
-                    f64::from(mask.coverage[(y * mask.width + x) as usize]) / 255.
-                },
-            )
-        }
-    }
-}
-
-/// The page, blended an item at a time into 8-bit channels, as a GPU's target holds it.
-pub fn draw(width: u32, height: u32, page: [u8; 3], items: &[Item]) -> Vec<u8> {
-    let mut out = [page[0], page[1], page[2], 255].repeat((width * height) as usize);
-    for item in items {
-        let colour = match item {
-            Item::Quad(quad) => quad.colour,
-            Item::Glyph(glyph) => glyph.colour,
-        };
-        for ((x, y), part) in covers(item, width, height) {
-            let alpha = f64::from(colour[3]) / 255. * part;
-            let pixel = &mut out[((y * width + x) * 4) as usize..][..4];
-            for (channel, colour) in pixel.iter_mut().zip([colour[0], colour[1], colour[2], 255]) {
-                let mixed = f64::from(*channel) * (1. - alpha) + f64::from(colour) * alpha;
-                *channel = mixed.round() as u8;
+        match item {
+            Item::Quad(quad) => part(
+                quad.group,
+                quad.outer.edges.map(f64::from),
+                &|moved, x, y| covered(&quad.outer, moved, x, y) - covered(&quad.hole, moved, x, y),
+            ),
+            Item::Glyph(glyph) => {
+                let mask = rasterize(&glyph.key).unwrap_or_default();
+                let [left, top] = [glyph.origin[0] + mask.left, glyph.origin[1] + mask.top];
+                let edges = [
+                    left,
+                    top,
+                    left + mask.width as i32,
+                    top + mask.height as i32,
+                ];
+                part(glyph.group, edges.map(f64::from), &|[right, down], x, y| {
+                    let x = (f64::from(x) - right) as i32 - left;
+                    let y = (f64::from(y) - down) as i32 - top;
+                    f64::from(mask.coverage[(y as u32 * mask.width + x as u32) as usize]) / 255.
+                })
             }
         }
     }
-    out
+
+    /// The page, blended an item at a time into 8-bit channels, as a GPU's target holds it.
+    pub fn draw(&self, size: [u32; 2], background: [u8; 3]) -> Vec<u8> {
+        let [red, green, blue] = background;
+        let mut out = [red, green, blue, 255].repeat((size[0] * size[1]) as usize);
+        for item in &self.page.items {
+            let colour = match item {
+                Item::Quad(quad) => quad.colour,
+                Item::Glyph(glyph) => glyph.colour,
+            };
+            for ((x, y), part) in self.covers(item, size) {
+                let alpha = f64::from(colour[3]) / 255. * part;
+                let pixel = &mut out[((y * size[0] + x) * 4) as usize..][..4];
+                for (channel, colour) in
+                    pixel.iter_mut().zip([colour[0], colour[1], colour[2], 255])
+                {
+                    let mixed = f64::from(*channel) * (1. - alpha) + f64::from(colour) * alpha;
+                    *channel = mixed.round() as u8;
+                }
+            }
+        }
+        out
+    }
+
+    /// The pixels, row by row, through which an edge of an item or of its clip passes.
+    pub fn edges(&self, size: [u32; 2]) -> Vec<bool> {
+        let mut out = vec![false; (size[0] * size[1]) as usize];
+        let items = self.page.items.iter();
+        for ((x, y), part) in items.flat_map(|item| self.covers(item, size)) {
+            out[(y * size[0] + x) as usize] |= (1e-6..1. - 1e-6).contains(&part);
+        }
+        out
+    }
 }
 
-/// The pixels, row by row, through which an edge of an item or of its clip passes.
-pub fn edges(width: u32, height: u32, items: &[Item]) -> Vec<bool> {
-    let mut out = vec![false; (width * height) as usize];
-    for ((x, y), part) in items.iter().flat_map(|item| covers(item, width, height)) {
-        out[(y * width + x) as usize] |= (1e-6..1. - 1e-6).contains(&part);
-    }
-    out
+/// The part of a pixel inside all of these boxes.
+fn inside(clips: &[[f64; 4]], x: u32, y: u32) -> f64 {
+    let (x, y) = (f64::from(x), f64::from(y));
+    let [left, top, right, bottom] = clips.iter().fold([x, y, x + 1., y + 1.], |all, clip| {
+        std::array::from_fn(|i| {
+            if i < 2 {
+                all[i].max(clip[i])
+            } else {
+                all[i].min(clip[i])
+            }
+        })
+    });
+    (right - left).max(0.) * (bottom - top).max(0.)
 }

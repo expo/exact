@@ -963,6 +963,7 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
     for (file, text, binding) in [
         ("delivery.json", "", "delivery"),
         ("app.json", actor, "data_actor"),
+        ("app.ts", "import { read } from \"exact:secrets\";\nexport const grants = \"secret.keep totp.entries\";\nexport const probe = () => read(\"totp.entries\");\n", "secrets"),
     ] {
         fs::write(dir.join(file), text).unwrap();
         let (_, report) = requirements(&app, &config, dir, false);
