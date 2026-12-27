@@ -169,6 +169,7 @@ extension SessionView: UITextFieldDelegate {
   }
   func installField(_ field: UITextField, inPrompt: Bool = false) {
     field.delegate = self
+    watchSuggestions(self, field)
     if !inPrompt {
       field.addTarget(self, action: #selector(finishPlainField(_:)), for: .editingDidEndOnExit)
     }
@@ -565,3 +566,5 @@ extension SessionView: UITextFieldDelegate {
     }
   #endif
 }
+
+@inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}

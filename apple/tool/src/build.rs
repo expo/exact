@@ -457,6 +457,7 @@ fn build_at(
         own.config.slider_neutral = hooks.slider_neutral;
         own.config.uikit.slider_thumbless = hooks.slider_thumbless;
         own.config.slider_limits = hooks.slider_limits;
+        own.config.suggestions = hooks.suggestions;
         own.config.bound_path = plan
             .nodes
             .iter()
@@ -921,6 +922,13 @@ fn build_at(
         }
         if hooks.slider {
             emit_slider_limits(hooks.slider_limits, companion, &mut header, &mut registry);
+        }
+        if hooks.suggestions {
+            let prefix = if companion { "exact_images_" } else { "exact_" };
+            header += &format!(
+                "const uint8_t *{prefix}snapshot_suggestion(const void *, uint32_t, size_t *);\n"
+            );
+            registry += &format!("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {prefix}snapshot_suggestion(scene.raw, id, $0) }} }}\n");
         }
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);

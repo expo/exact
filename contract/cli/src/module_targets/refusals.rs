@@ -1,6 +1,7 @@
 //! What a target does not do, and what to write instead.
 
 use super::*;
+use exact_core_plan::SuggestionKind;
 
 /// The targets that have a feature, and their names in a message.
 type Hosts = (&'static [&'static str], &'static str);
@@ -145,13 +146,23 @@ pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileE
 }
 
 /// What a target does with the `list` of a range, or of another field.
-pub(crate) fn suggestions_refusal(target: &str, range: bool, span: Span) -> Option<CompileError> {
-    let (hosts, remedy) = if range {
+pub(crate) fn suggestions_refusal(
+    target: &str,
+    kind: SuggestionKind,
+    span: Span,
+) -> Option<CompileError> {
+    let (hosts, remedy) = if kind == SuggestionKind::Range {
         ("The web and Linux mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
+    } else if kind == SuggestionKind::Text {
+        ("The web and iOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
     } else {
-        ("The web offers", "`{target}` offers no suggestions for a field. Remove `list` and show a `button` for each suggestion below the field")
+        ("The web offers", "`{target}` offers no suggestions for a picker. Remove `list` and show a `button` for each suggestion below the field")
     };
-    let shown = target == "web" || range && target == "linux";
+    let shown = target == "web"
+        || matches!(
+            (target, kind),
+            ("linux", SuggestionKind::Range) | ("ios", SuggestionKind::Text)
+        );
     (!shown).then(|| {
         contract_lower::LowerError {
             id: "lower-attr-tag",
@@ -167,10 +178,14 @@ pub(crate) fn suggestions_refusal(target: &str, range: bool, span: Span) -> Opti
 
 /// The first refused `list` of a saved plan, which has no source.
 pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    [true, false]
-        .into_iter()
-        .filter(|&range| exact_core_plan::suggests(plan, range))
-        .find_map(|range| suggestions_refusal(target, range, Span::default()))
+    [
+        SuggestionKind::Range,
+        SuggestionKind::Text,
+        SuggestionKind::Picker,
+    ]
+    .into_iter()
+    .filter(|&kind| exact_core_plan::suggests(plan, kind))
+    .find_map(|kind| suggestions_refusal(target, kind, Span::default()))
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {

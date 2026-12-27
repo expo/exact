@@ -776,3 +776,32 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
+
+#[test]
+#[ignore = "uses a dedicated iOS simulator"]
+fn search_suggestions_keep_the_draft_until_one_completion() {
+    use exact_apple_tool::{root, sdk_tool, strings};
+    let sdk = sdk_tool(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let probe = dir.path().join("choices");
+    let compiled = Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library", "-sdk", &sdk, "-target"])
+        .arg(sim_target())
+        .arg(root().join("apple/search/FieldSuggestions.swift"))
+        .arg(root().join("apple/scene/Suggestions.swift"))
+        .arg(root().join("apple/tool/tests/keyboard/Choices.swift"))
+        .arg("-o")
+        .arg(&probe)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let mut device = Simulator::fresh_named("b-datalist").unwrap();
+    let result = device.run_probe(&probe);
+    device.delete().unwrap();
+    let output = result.unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "passed");
+}

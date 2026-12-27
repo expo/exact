@@ -213,6 +213,7 @@ impl Recipe {
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
             (!canvas, "exact_live_options"),
+            (!canvas, "exact_suggestions"),
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),

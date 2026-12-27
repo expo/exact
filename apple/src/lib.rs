@@ -67,6 +67,8 @@ pub use settings::store as root_settings;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;
+#[cfg(all(exact_native, exact_suggestions))]
+mod suggestions;
 #[cfg(all(
     target_vendor = "apple",
     not(exact_core_product),

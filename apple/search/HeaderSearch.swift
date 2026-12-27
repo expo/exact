@@ -85,6 +85,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     nativeTraits = (next.keyboardType, next.autocorrectionType)
     host.views[id] = next
     next.tag = Int(id)
+    watchSuggestions(host, next)
     next.accessibilityIdentifier = host.testIdentifier(id)
     next.accessibilityLabel = scene.name(id)
     objc_setAssociatedObject(next, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -586,3 +587,5 @@ func restoreSearchEditorAfterHatchEnd(
   #endif
   host.fieldFace(id)
 }
+
+@inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
