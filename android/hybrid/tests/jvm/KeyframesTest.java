@@ -107,6 +107,46 @@ final class KeyframesTest {
         check(canvas.gestureTransform$main(2) == null && !pressable(), "a stopped animation still shows");
     }
 
+    private List<Integer> fills() {
+        var draw = new Canvas() {
+            @Override public boolean isHardwareAccelerated() { return false; }
+        };
+        canvas.draw(draw);
+        return draw.ops.stream().map(op -> op.color).filter(color -> color >>> 24 == 0xFF).toList();
+    }
+
+    private void paintsTheFillOverTheRestingOne() {
+        var under = new SceneNode(4);
+        under.setParentId(1);
+        under.setFlags(FLAG_PRESSABLE);
+        under.setX(50);
+        under.setWidth(200);
+        under.setHeight(80);
+        under.setBgColor(0xFF00FF00);
+        scene.getNodes().put(4, under);
+        page.setChildren(new int[]{4, 2});
+        box.setOpacity(1);
+        row("flash");
+        for (int fill : new int[]{0xFFFF0000, 0xFF800080, 0xFF0000FF}) {
+            KeyframesNative.fill = fill;
+            Choreographer.tick();
+            check(fills().containsAll(List.of(0xFF00FF00, fill)) && !fills().contains(0xFF808080), "painted " + fills());
+            check(box.getBgColor() == 0xFF808080, "drawing changed the resting fill");
+            check(pressable(), "the box underneath took the press");
+        }
+        // The scheme changes the resting fill under keyframes that have ended.
+        Native.active = false;
+        Choreographer.tick();
+        KeyframesNative.fill = null;
+        box.setBgColor(0xFF202020);
+        update();
+        check(fills().contains(0xFF202020), "an ended animation keeps the old fill");
+        KeyframesNative.fill = 0xFFFF0000;
+        row("");
+        check(fills().contains(0xFF202020) && !fills().contains(0xFFFF0000), "a stopped animation still paints");
+        KeyframesNative.fill = null;
+    }
+
     private void asksForFramesOnlyWhileShown() {
         page.setFlags(FLAG_COVERED);
         row("spin");
@@ -392,6 +432,7 @@ final class KeyframesTest {
     static void run() {
         new KeyframesTest().drawsTheSampleOverTheRestingStyles();
         new KeyframesTest().asksForFramesOnlyWhileShown();
+        new KeyframesTest().paintsTheFillOverTheRestingOne();
         new KeyframesTest().startsAgainWhenAnimatorsReturn();
         SdkLevel.at(33, () -> new KeyframesTest().startsAgainInView());
         new KeyframesTest().followsADrag();
@@ -417,5 +458,12 @@ final class KeyframesNative {
     static int play(long handle, long node, String wire, double now, boolean still) {
         if (!wire.isEmpty()) played.add(node + " " + wire + " " + still);
         return wire.startsWith("drag") ? 2 : 1;
+    }
+
+    /** The colour of the frame, or null without one. */
+    static Integer fill;
+
+    static int fill(long handle, long node, int resting) {
+        return fill == null ? resting : fill;
     }
 }

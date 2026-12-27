@@ -85,6 +85,8 @@ pub struct Node {
     pub radii: [f32; 4],
     /// The vertical radii, where a corner is not a circle.
     pub radii_y: Option<[f32; 4]>,
+    /// The keyframes that the box plays.
+    pub keyframes: Option<String>,
     pub border_widths: [f32; 4],
     pub border_colors: [u32; 4],
     pub text_color: u32,
@@ -609,7 +611,8 @@ impl Mirror {
             r.take(4);
             let count = r.u32() as usize;
             for _ in 0..count {
-                r.take(32);
+                let id = r.u32();
+                r.take(28);
                 let timing = r.u32();
                 for _ in 0..(1 + (timing & 14).count_ones()) {
                     let curve = r.u32();
@@ -625,8 +628,9 @@ impl Mirror {
                 if timing & (64 | 256) != 0 {
                     r.take(4);
                 }
-                if timing & 128 != 0 {
-                    let _ = r.string();
+                let keyframes = (timing & 128 != 0).then(|| r.string());
+                if let Some(node) = self.nodes.get_mut(&id) {
+                    node.keyframes = keyframes;
                 }
             }
         }

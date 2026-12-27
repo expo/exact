@@ -295,7 +295,7 @@ impl Features {
             map.push_str(" Java_exact_android_images_ImageNative_report;");
         }
         if self.keyframes {
-            map.push_str(" Java_exact_android_KeyframesNative_play;");
+            map.push_str(" Java_exact_android_KeyframesNative_*;");
         }
         if self.exits {
             map.push_str(" Java_exact_android_ExitNative_*;");

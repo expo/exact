@@ -5,6 +5,9 @@ use exact_scene::flag;
 #[path = "../compile/child_order.rs"]
 mod child_order;
 
+#[cfg(all(exact_native, exact_android_keyframes))]
+#[path = "session/keyframes.rs"]
+mod keyframes;
 #[path = "session/route_results.rs"]
 mod route_results;
 #[cfg(all(exact_native, exact_geometry_observers))]
