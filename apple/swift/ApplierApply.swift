@@ -10,6 +10,7 @@ extension SessionView {
     #endif
     applyingRevision = true
     defer { applyingRevision = false }
+    defer { refreshSuggestions(self) }
     #if NAVIGATION
       defer { finishPendingPops() }
     #endif
@@ -962,3 +963,5 @@ private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 /// An app with `lang` links the concrete overload.
 private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
+
+@inline(__always) private func refreshSuggestions<T>(_: T) {}

@@ -3,6 +3,9 @@ use crate::control_emission::{
     choose, disabled_guard, optional, pick, select, select_template, RowHooks,
 };
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
+#[path = "events/selection.rs"]
+mod selection;
+pub(crate) use selection::{selects_formats, selects_source, selects_tables, source_selection};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     /// Fixed arguments need no specialization for controls, windows or data flow.
@@ -121,7 +124,6 @@ pub(crate) const WITHIN: &str = "FocusEvent.within";
 /// What saves a canvas picture on the web, where an app writes no file by path.
 pub(crate) const CANVAS_FILE: &str =
     "Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives";
-const CAPTURE: &str = "the web sends no capture event. Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives";
 const FOCUS_IDS: &str = "[e.target.id??'',e.relatedTarget?.id||null]";
 
 #[rustfmt::skip]
@@ -212,7 +214,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Atompress => Disposition::Lowered(Lowered { dom: "atompress", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Newwindow => Disposition::Refused("newwindow needs its own web delivery mechanism"),
         E::Download => Disposition::Refused("download needs its own web delivery mechanism"),
-        E::Capture => Disposition::Refused(CAPTURE),
+        E::Capture => Disposition::Refused("the web sends no capture event. Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives"),
         E::Userpromptopened => Disposition::Refused("userpromptopened needs its own web delivery mechanism"),
         E::Enterpictureinpicture => Disposition::Lowered(Lowered { dom: "enterpictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Leavepictureinpicture => Disposition::Lowered(Lowered { dom: "leavepictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
@@ -639,35 +641,6 @@ pub(crate) fn presses_field(plan: &Plan) -> bool {
         && (plan.nodes.iter()).any(|node| node.node_type == input && handles(plan, &node, press))
 }
 
-pub(crate) fn source_selection(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_kernel_style::NodeType;
-    node.node_type != NodeType::Text as u8
-        && node.node_type != NodeType::TextInput as u8
-        && handles(plan, node, EventKind::Selectionchange)
-        && node
-            .bindings
-            .iter()
-            .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-source"))
-}
-
-pub(crate) fn selects_source(plan: &Plan) -> bool {
-    plan.handlers
-        .iter()
-        .any(|h| h.event == EventKind::Selectionchange)
-        && plan.nodes.iter().any(|node| source_selection(plan, &node))
-}
-
-/// Whether a text that reports its selection can draw tables.
-pub(crate) fn selects_tables(plan: &Plan) -> bool {
-    let selection = EventKind::Selectionchange;
-    plan.handlers.iter().any(|h| h.event == selection)
-        && plan.nodes.iter().any(|node| {
-            handles(plan, &node, selection)
-                && (node.bindings.iter())
-                    .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-tables"))
-        })
-}
-
 /// Whether the plan has a `select multiple`. One on another route counts: a page can open that
 /// route in place, with the event runtime it has.
 pub(crate) fn chooses_several(plan: &Plan) -> bool {
@@ -867,6 +840,7 @@ pub(crate) fn runtime_for_plan(
             pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
+            formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
             tables: selects_tables(plan),
@@ -1221,7 +1195,8 @@ fn runtime_for(
             "source",
             hooks.source_selection,
         );
-        removal.push_str(&select_template(&selection, "range", hooks.ranges));
+        let selection = select_template(&selection, "range", hooks.ranges);
+        removal.push_str(&select_template(&selection, "formats", hooks.formats));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
     if selects || hooks.character {

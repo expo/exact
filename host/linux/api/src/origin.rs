@@ -180,10 +180,19 @@ pub fn decode(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
     ))
 }
 
+/// The plan of a collection whose app.ts has been checked.
 #[cfg(feature = "script")]
-fn script_plan(bytes: &[u8], module: &[u8]) -> Result<CollectionPlan, String> {
-    let envelope = validated(bytes, true, false)?;
-    script::verify(envelope.plan(), module, &[])?;
+pub fn scripted_plan(bytes: &[u8]) -> Result<CollectionPlan, String> {
+    validated(bytes, true, false)
+}
+
+#[cfg(feature = "script")]
+type Check = fn(&Plan, &[u8], &[String]) -> Result<(), String>;
+
+#[cfg(feature = "script")]
+fn script_plan(bytes: &[u8], module: &[u8], check: Check) -> Result<CollectionPlan, String> {
+    let envelope = scripted_plan(bytes)?;
+    check(envelope.plan(), module, &[])?;
     Ok(envelope)
 }
 
@@ -194,16 +203,31 @@ pub fn describe_script(
     dev: bool,
     module: Vec<u8>,
 ) -> Result<(App, Plan), String> {
-    let p = script_plan(&bytes, &module)?.into_plan();
+    let check = match script::sends(&module) {
+        true => script::IbexAppCarrier::verify_sending,
+        false => script::verify,
+    };
+    let p = script_plan(&bytes, &module, check)?.into_plan();
     let payload = Payload::DeviceScript(bytes, module);
     Ok((describe_inner(root, &p, dev, Some(payload))?, p))
 }
 
 #[cfg(feature = "script")]
 pub fn decode_script(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_checked(bytes, script::verify)
+}
+
+/// As [`decode_script`], in the presenter with a client.
+#[cfg(feature = "script")]
+pub fn decode_sending(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_checked(bytes, script::IbexAppCarrier::verify_sending)
+}
+
+#[cfg(feature = "script")]
+fn decode_checked(bytes: &[u8], check: Check) -> Result<(App, CollectionPlan), String> {
     let (mut header, payload) = unpack(bytes)?;
     let (bytes, module) = script::split_module(payload)?;
-    let envelope = script_plan(bytes, module)?;
+    let envelope = script_plan(bytes, module, check)?;
     header.app.payload = Some(Payload::DeviceScript(bytes.to_vec(), module.to_vec()));
     Ok((
         validate_header::<false, false>(header, envelope.plan())?,

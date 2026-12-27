@@ -233,8 +233,10 @@ pub struct Sites {
     pub access_details: Option<Span>,
     /// First `list` on a range, whose suggestions a host marks along the track.
     pub slider_marks: Option<Span>,
-    /// First `list` on another field.
+    /// First `list` on a text field.
     pub field_suggestions: Option<Span>,
+    /// First `list` on a date, time or colour picker.
+    pub picker_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,
     /// First button with other spoken names.
