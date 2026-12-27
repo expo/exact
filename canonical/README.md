@@ -5,13 +5,15 @@ chooses it; the platform's own drawing is the default (LLP 1172.023.007).
 
 `lower` turns the list into a page of quads, glyphs and vector parts in device pixels. `Renderer` keeps the page
 and draws it at any scroll position, and keeps each glyph and vector part it has drawn in an atlas. The host owns
-the device and submits the frames. The renderer draws boxes, solid borders, clips,
-upright text, pictures and vectors, and refuses a page with anything else.
+the device and submits the frames. The renderer draws boxes, solid borders, clips, text, pictures
+and vectors, and refuses a page with anything else.
 
 The host says in `Pictures` which pictures it has and how large they are, and keeps the pictures
 itself. `Renderer::wanted` names those near the screen, and the host gives the pixels of each, made
 by `RasterKey::resample` on any thread. It says in `Vectors` what the build drew of each `svg`
-element (`exact_vector::lower::lower_catalogue` for `Catalogue::Desktop`).
+element (`exact_vector::lower::lower_catalogue` for `Catalogue::Desktop`). A host whose platform has a
+shaper gives it to layout with `InterShaper::with_platform`, for what the bundled font does not have,
+and says with `Pictures::letter` what each glyph in the platform's fonts draws.
 
 `Tiles` keeps a page as textures that the window system moves, and plans for each refresh which to
 draw, which to show and which are free. A host calls `plan` for a refresh, submits its frame, shows

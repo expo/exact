@@ -18,6 +18,12 @@ bool exact_canonical_apply(void *view, const void *header, const void *revision,
 // Gives the app's vector drawings, as the build encodes them for this host.
 void exact_canonical_drawings(void *view, const uint8_t *catalogue, size_t count);
 
+// Says how to get a font of the platform that the engine shaped text in: `font` returns a CTFont, or
+// null, for a face index and the bits of a size in the engine's lines of glyphs. The view calls it
+// with `context` during exact_canonical_apply, and keeps what it draws of the font.
+void exact_canonical_fonts(void *view, void *context,
+                           const void *(*font)(void *, uint32_t, uint32_t));
+
 // Gives the picture that the scene names by `source`, a CGImage, which the view retains. Threads of the
 // view decode it for each size that it is shown in. Replaces the last one.
 void exact_canonical_picture(void *view, const uint8_t *source, size_t count, void *image);

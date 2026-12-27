@@ -368,7 +368,7 @@ fn unknown_type(name: &str, in_scope: &[&str]) -> String {
         DragEvent Failure FocusEvent FrameCapture FrameDownload FrameMessage FrameNavigation FrameNewWindow
         FrameUserPrompt Geometry Grapheme HistorySwipeEvent InputEvent IntersectionObserverEntry
         KeyboardEvent KeyboardGeometryEvent ListActionEvent MIDIMessageEvent MarkdownSelection MediaMetadata
-        MediaSessionActionDetails MouseEvent Picked PointerEvent RangeResult ReorderEvent ScrollDragEvent
+        MediaSessionActionDetails MouseEvent Picked PointerEvent PointerSample RangeResult ReorderEvent ScrollDragEvent
         ScrollEvent ScrollMetrics Selection SnapEvent SnapTarget TextDecorationSpan TextDecorations TextRange ToggleEvent WheelEvent";
     let mut names: Vec<_> = builtins.split_whitespace().collect();
     names.extend_from_slice(in_scope);

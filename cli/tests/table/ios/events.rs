@@ -383,3 +383,32 @@ fn keyboard_accessory_needs_an_ios_textarea() {
         }
     }
 }
+
+#[test]
+fn pointer_samples_are_available_on_an_ios_or_web_pad() {
+    let app = include_bytes!("../../../../apple/tool/tests/gestures/strokes/app.contract");
+    for host in ["ios", "web", "macos", "android", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        let supported = matches!(host, "ios" | "web");
+        assert_eq!(report.exit_code, i32::from(!supported), "{host} {report:?}");
+        if !supported {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("PointerEvent.samples")
+                        && d.message.contains("offsetX")),
+                "{host} {report:?}"
+            );
+        }
+    }
+}

@@ -80,6 +80,8 @@ struct Interface {
 pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/pencil/src/schema.rs"]
+pub mod pencil;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
 #[path = "../../packages/shader/src/schema.rs"]
@@ -91,6 +93,7 @@ pub use maps::PACKAGE_ID as MAPS;
 pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+const PENCIL_PROVIDER: &str = "local/@exact/pencil";
 pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
 pub const MEDIA_PROVIDER: &str = "local/@exact/media";
 
@@ -103,7 +106,13 @@ pub struct StandardView {
     pub name: &'static str,
 }
 
-const STANDARD_VIEWS: [StandardView; 3] = [
+const STANDARD_VIEWS: [StandardView; 4] = [
+    StandardView {
+        package: pencil::PACKAGE_ID,
+        provider: PENCIL_PROVIDER,
+        slice: "core",
+        name: "pencil-interaction",
+    },
     StandardView {
         package: webview::PACKAGE_ID,
         provider: BROWSER_PROVIDER,
@@ -193,7 +202,7 @@ pub fn refuses_local_push(target: &str) -> bool {
 pub fn view_tag(id: &str, declared: &str) -> String {
     if matches!(
         id,
-        MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER | MEDIA_PROVIDER
+        MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER | PENCIL_PROVIDER | MEDIA_PROVIDER
     ) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
@@ -849,6 +858,7 @@ pub fn provider_interface(id: &str) -> &str {
             | location::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
+            | pencil::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,

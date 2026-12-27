@@ -161,6 +161,11 @@ mod reorder;
 mod reveal_results;
 #[cfg(all(
     not(exact_core_no_std),
+    any(not(exact_core_product), exact_shared_settings, exact_watch_state)
+))]
+mod root_state;
+#[cfg(all(
+    not(exact_core_no_std),
     any(not(exact_core_product), exact_shared_settings)
 ))]
 mod shared_settings;
@@ -229,7 +234,7 @@ pub use terminal_companion::{
     TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
-pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};
+pub use terminal_companion::{AudioEvent, AudioTrack};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
 #[cfg(not(exact_core_no_std))]

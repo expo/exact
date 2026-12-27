@@ -44,8 +44,7 @@ pub(super) fn attach(
         move |_, _| {
             let mut state = mailbox.lock().unwrap();
             let paused = state.arrived(load);
-            if state.joined || state.target != Target::Hidden && (paused || state.wants_frame(load))
-            {
+            if state.target != Target::Hidden && (paused || state.wants_frame(load)) {
                 drop(state);
                 if let Some(tx) = signal.upgrade() {
                     let _ = tx.try_send(());
@@ -73,30 +72,6 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    pub(super) fn hold(&mut self, load: u64, shared: &Mutex<State>, wake: &dyn Fn()) -> Result<()> {
-        let mut state = shared.lock().unwrap();
-        if state.load != load {
-            return Ok(());
-        }
-        state.begin_still(load);
-        let target = state.target;
-        let epoch = state.epoch();
-        drop(state);
-        if let Some(surface) = &mut self.surface {
-            if let Target::Visual(area, grid) = target {
-                return surface.show(area, grid, false);
-            }
-            // The decoder may already be blank. Keep the displayed buffer
-            // for the painter when the visual is hidden or covered.
-            let picture = surface.picture(1);
-            self.surface = None;
-            if picture.is_ok_and(|p| shared.lock().unwrap().still(load, epoch, p)) {
-                wake();
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn show(
         &mut self,
         player: &MediaPlayer,
@@ -281,8 +256,8 @@ fn copy(
     // The device stays when only the size changes, and goes with a copy that failed.
     let last = match slot.take() {
         Some(last) if (last.width, last.height) == size => last,
-        Some(last) => Readback::open(last.context, size, None)?,
-        None => Readback::open(context()?, size, None)?,
+        Some(last) => Readback::open(last.context, size)?,
+        None => Readback::open(context()?, size)?,
     };
     let picture = last.read(player)?;
     *slot = Some(last);
@@ -304,11 +279,7 @@ struct Readback {
 }
 
 impl Readback {
-    fn open(
-        context: ID3D11DeviceContext,
-        (width, height): (u32, u32),
-        buffer: Option<ID3D11Texture2D>,
-    ) -> Result<Self> {
+    fn open(context: ID3D11DeviceContext, (width, height): (u32, u32)) -> Result<Self> {
         // SAFETY: the context belongs to a live device.
         let device = unsafe { context.GetDevice()? };
         let texture = |desc: D3D11_TEXTURE2D_DESC| {
@@ -333,10 +304,7 @@ impl Readback {
             BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
             ..Default::default()
         };
-        let target = match buffer {
-            Some(buffer) => buffer,
-            None => texture(desc)?,
-        };
+        let target = texture(desc)?;
         let staging = texture(D3D11_TEXTURE2D_DESC {
             Usage: D3D11_USAGE_STAGING,
             BindFlags: 0,

@@ -87,7 +87,7 @@ fn one(drawing: Drawing, scheme: Scheme) -> Quad {
 }
 
 /// `text` on one line with its baseline 30 below the box's top, as the engine publishes it.
-fn written(text: &str, style: &FontStyle) -> Drawing {
+pub(crate) fn written(text: &str, style: &FontStyle) -> Drawing {
     let mut shaper = InterShaper::default();
     let font = shaper.fallback(text, style, Lang(0))[0].1;
     let run = shaper.shape(&ShapeRequest {
@@ -134,7 +134,7 @@ fn written(text: &str, style: &FontStyle) -> Drawing {
     }
 }
 
-fn run(drawing: &mut Drawing) -> &mut ExglRun {
+pub(crate) fn run(drawing: &mut Drawing) -> &mut ExglRun {
     &mut drawing.glyphs.as_mut().unwrap().lines[0].runs[0]
 }
 

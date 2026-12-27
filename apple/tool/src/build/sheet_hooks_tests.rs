@@ -85,7 +85,8 @@ routes nav:
     plain "/plain" modal
 component App:
   view:
-    text "Home"
+    column navigationKey="5" navigationPresentation="modal" navigationDetent="fit-content large":
+      text "Home"
 "#,
     )
     .unwrap();
@@ -146,6 +147,13 @@ component App:
             (4, 0, "pt".into(), 300.),
             (5, 0, "fit".into(), 0.),
         ]
+    );
+    stops.clear();
+    exact_apple_session::page_stops(&plan, std::ptr::from_mut(&mut stops).cast(), add);
+    let page = stops[0].0;
+    assert_eq!(
+        stops,
+        [(page, 0, "fit".into(), 0.), (page, 1, "large".into(), 0.)]
     );
 }
 
@@ -595,4 +603,38 @@ component App:
             .id,
         "lower-attr-value"
     );
+}
+
+#[test]
+fn a_page_supplies_stops_only_when_the_route_leaves_them_open() {
+    let plan = contract::compile(r#"routes nav:
+  home "/":
+    edit "/edit"
+    share "/share" modal detents="large 300"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="fit-content large" navigationSelectedDetent="large" navigationGrabber="visible" position="absolute" inset=0:
+          text e.name
+"#).unwrap();
+    let mut hooks = super::super::super::SwiftHooks::default();
+    hooks.configure_window_hosts(&plan, true, false, false, false, false);
+    assert_eq!(hooks.route_detents.len(), 1);
+    assert!(hooks.route_grabber && hooks.selected_stop);
+    let [(page, words)] = hooks.page_detents.as_slice() else {
+        panic!("missing page stops")
+    };
+    assert_eq!(words, &["fit-content", "large"]);
+    let mut out = String::new();
+    hooks.emit(&mut out);
+    assert!(out.contains("switch page.site"));
+    assert!(out.contains(&format!(
+        "case {page}: return [fittedRouteDetent(self, visit,"
+    )));
+    assert!(out.contains(&format!(
+        r#"case {page}: ids = [.init("exact.page.{page}.fit.0"), .large]"#
+    )));
+    assert!(out.contains(r#"case 3: ids = [.large, .init("exact.route.3.pt.1")]"#));
+    assert!(owner_policy(&plan).reports_owners());
 }

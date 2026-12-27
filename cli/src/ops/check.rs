@@ -1186,12 +1186,11 @@ fn check_report(
                 );
             }
         }
-        if host == "linux" {
+        if matches!(host, "linux" | "windows") {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
-                let hint = format!(
-                    "Remove `{name}` or use a video on the web, iOS, macOS, Android or Windows."
-                );
+                let hint =
+                    format!("Remove `{name}` or use a video on the web, iOS, macOS or Android.");
                 refuse(
                     format!("The `{host}` host cannot play part of a video. {hint}"),
                     Some(key.into()),
@@ -1222,6 +1221,7 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            let queries = admit::android_queries(&ctx, request, pack, is_origin);
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
             if let Err(refusal) = streams {
@@ -1238,7 +1238,7 @@ fn check_report(
                         Default::default(),
                     );
                 };
-                if exact_core_plan::has_app_sources(&plan) {
+                if queries.is_ok() && exact_core_plan::has_app_sources(&plan) {
                     unsupported("app sources");
                 }
                 if exact_core_link::plan_uses_native_views(&plan) {
@@ -1252,6 +1252,14 @@ fn check_report(
                         unsupported(&format!("{name} from {package}"));
                     }
                 }
+            }
+            if let Err(message) = queries {
+                refuse(
+                    message,
+                    Some("rust.module.package".into()),
+                    None,
+                    Default::default(),
+                );
             }
             if plan.account_call().is_some() {
                 if let Err(reason) = exact_android_tool::account_provider(app_dir) {
