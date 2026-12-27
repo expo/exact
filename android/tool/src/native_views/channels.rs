@@ -10,14 +10,14 @@ use std::process::Command;
 pub(super) const SOUNDS: &str = "sounds.zip";
 /// The start of a sound's resource name.
 pub(crate) const SOUND: &str = "exact_sound_";
-/// The icon's resource name, which `ReminderProvider.kt` looks up.
+/// The icon's resource name, which the generated `ReminderIcon.kt` looks up.
 pub(crate) const ICON: &str = "exact_notification_icon";
 
 /// The folder that [`pack`] compiles into the archive.
 pub(super) const RESOURCES: &str = ".sounds";
 
 /// Return the declared channels as the provider's argument. Put their sounds, the icon and the
-/// string resources in `strings` into [`RESOURCES`].
+/// string resources in `strings` into [`RESOURCES`], and write the icon's Kotlin source.
 pub(super) fn stage(root: &Path, dir: &Path, strings: Option<String>) -> Result<String> {
     let manifest = crate::hybrid_verify::app_manifest(root)?;
     let mut channels = Vec::new();
@@ -43,7 +43,11 @@ pub(super) fn stage(root: &Path, dir: &Path, strings: Option<String>) -> Result<
             row.join(", ")
         ));
     }
+    let mut icon = "android.R.drawable.ic_popup_reminder".to_string();
     if let Some((extension, bytes)) = manifest.notification_icon(root)? {
+        icon = format!(
+            "context.resources.getIdentifier(\"{ICON}\", \"drawable\", context.packageName)"
+        );
         // Android scales a picture down from the largest density. A vector has no density.
         let folder = res.join(if extension == "xml" {
             "drawable"
@@ -53,6 +57,14 @@ pub(super) fn stage(root: &Path, dir: &Path, strings: Option<String>) -> Result<
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         write(&folder, &format!("{ICON}.{extension}"), bytes)?;
     }
+    write(
+        dir,
+        "ReminderIcon.kt",
+        format!(
+            "package {}\n\ninternal fun icon(context: android.content.Context) = {icon}\n",
+            exact_pkg_notifications::KOTLIN_PACKAGE
+        ),
+    )?;
     if let Some(xml) = strings {
         let values = res.join("values");
         std::fs::create_dir_all(&values).map_err(|e| e.to_string())?;

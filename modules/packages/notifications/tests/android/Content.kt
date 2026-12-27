@@ -28,8 +28,10 @@ class IntentFilter(val action: String)
 class Resources {
     /** The app's own drawables. */
     val drawables = mutableMapOf<String, Int>()
-    fun getIdentifier(name: String, type: String, packageName: String) =
-        drawables[name].takeIf { type == "drawable" && packageName == "dev.exact.ring" } ?: 0
+    fun getIdentifier(name: String, type: String, packageName: String): Int {
+        check(drawables.isNotEmpty()) { "an app without an icon looks for one" }
+        return drawables[name].takeIf { type == "drawable" && packageName == "dev.exact.ring" } ?: 0
+    }
 }
 
 /** One preference file, which holds strings. */

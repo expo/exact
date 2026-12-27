@@ -21,7 +21,7 @@ private fun local(text: String) = LocalDateTime.parse(text).atZone(ZoneId.system
 
 /** A phone with one app. Each alarm finds a new process, which knows only what the app stored. */
 private class Phone(start: String) {
-    val android = Activity()
+    val android = Activity().also { it.resources.drawables["exact_notification_icon"] = 77 }
     var now = local(start)
     private val alarms get() = android.alarms
     private val manager get() = android.notifications
@@ -34,17 +34,21 @@ private class Phone(start: String) {
         return checkNotNull(result)
     }
 
-    fun send(id: String, title: String = id, at: Double? = null, daily: String? = null, path: String? = null) = call {
-        open.scheduleLocal(ExactModuleContext(androidContext = android), id, title, null, path, null, null, null, null, at, daily)
+    fun send(id: String, title: String = id, at: Double? = null, daily: String? = null, path: String? = null, group: String? = null) = call {
+        val summary = if (id == group) true else null
+        open.scheduleLocal(ExactModuleContext(androidContext = android), id, title, null, path, null, group, summary, null, at, daily)
     }
 
     fun remove(id: String) = call { open.cancelLocal(ExactModuleContext(androidContext = android), id) }.getOrThrow()
 
-    fun leave() {
+    /** Opens a second window and gives the first. */
+    fun window() = open.also { open = provider() }
+
+    fun leave(window: ReminderProvider = open) {
         android.isFinishing = true
-        open.close()
+        window.close()
         android.isFinishing = false
-        open = provider()
+        if (window === open) open = provider()
     }
 
     /** What starts the receiver: an alarm, a restart, or a change of the clock. */
@@ -113,6 +117,7 @@ fun main() {
     // A time that has passed.
     phone.send("late", at = -1.0).getOrThrow()
     same(phone.shown(), listOf("late"))
+    check(phone.android.notifications.shown.values.single().icon == 77) { "the app's own icon is not shown" }
     check(!phone.waits)
     phone.leave()
     same(phone.shown(), listOf("late"))
@@ -134,6 +139,19 @@ fun main() {
     phone.wake()
     same(phone.until("2026-03-13T12:00"), listOf("walk 2026-03-13T10:00"))
 
+    // A timed reminder replaces one of another window, which then closes. Its group stays with it.
+    phone.send("tea", group = "trip").getOrThrow()
+    phone.send("trip", group = "trip").getOrThrow()
+    val first = phone.window()
+    phone.send("tea", "timed", at = local("2026-03-13T13:00").toDouble(), group = "trip").getOrThrow()
+    phone.now = local("2026-03-13T13:00")
+    phone.wake()
+    phone.leave(first)
+    same(phone.shown(), listOf("timed", "trip"))
+    phone.remove("tea")
+    same(phone.shown(), listOf("trip"))
+    phone.clear()
+
     for (daily in listOf("8:30", "24:00", "08:60", "08:30:00", "")) check(phone.send("a", daily = daily).isFailure) { daily }
     check(phone.send("a", at = 8.64e15 + 2).isFailure && phone.send("a", at = Double.NaN).isFailure)
     check(phone.send("a", at = 1.0, daily = "08:30").isFailure)
@@ -143,7 +161,7 @@ fun main() {
     check(phone.android.alarms.exact == true) { "a late alarm where the app can have an exact one" }
 
     // The generated call and the receiver of the manifest read the clock of the device.
-    val android = Activity()
+    val android = Activity().also { it.resources.drawables["exact_notification_icon"] = 77 }
     val context = ExactModuleContext(androidContext = android)
     val arguments = Answer().apply {
         list(listOf(Unit), 1) {

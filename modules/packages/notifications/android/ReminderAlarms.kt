@@ -1,6 +1,7 @@
 package exact.modules.exact_notifications
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -12,6 +13,9 @@ import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.ceil
 import org.json.JSONObject
+
+/** The notification id of a reminder that had a time. A session that closes removes only posts with id 0. */
+private const val TIMED = 1
 
 /**
  * Keeps the reminders that have a time in the app's preferences, and one alarm for the first that is due. Android
@@ -30,6 +34,7 @@ internal class ReminderAlarms(private val now: () -> Long = System::currentTimeM
     }
 
     override fun keep(context: Context, reminder: Reminder, due: Long, daily: String?) = change(context) {
+        hide(context, reminder.tag)
         val row = JSONObject()
             .put("title", reminder.title).put("body", reminder.body).put("path", reminder.path)
             .put("channel", reminder.channel).put("group", reminder.group).put("summary", reminder.summary)
@@ -37,7 +42,13 @@ internal class ReminderAlarms(private val now: () -> Long = System::currentTimeM
         put(reminder.tag, row)
     }
 
-    override fun drop(context: Context, tag: String) = change(context) { remove(tag) }
+    override fun drop(context: Context, tag: String) = change(context) {
+        hide(context, tag)
+        remove(tag)
+    }
+
+    private fun hide(context: Context, tag: String) =
+        context.getSystemService(NotificationManager::class.java).cancel(tag, TIMED)
 
     /** Posts what is due and waits for the next. The time zone or the clock can have changed since the last time. */
     fun wake(context: Context) = change(context) {}
@@ -50,7 +61,7 @@ internal class ReminderAlarms(private val now: () -> Long = System::currentTimeM
             for ((tag, row) in rows.toMap()) {
                 val daily = row.opt("daily") as String?
                 val due = row.getLong("due") <= now
-                if (due) row.reminder(tag).post(context)
+                if (due) row.reminder(tag).post(context, TIMED)
                 if (daily != null) row.put("due", next(daily, now)) else if (due) rows.remove(tag)
             }
             val save = kept.edit().clear()

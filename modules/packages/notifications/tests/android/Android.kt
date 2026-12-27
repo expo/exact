@@ -17,7 +17,7 @@ class NotificationChannel(val id: String, var name: CharSequence, var importance
     fun setSound(sound: Uri?, use: Any?) { this.sound = sound }
 }
 
-class StatusBarNotification(val tag: String, val notification: Notification)
+class StatusBarNotification(val tag: String, val id: Int, val notification: Notification)
 
 /**
  * Like the platform, `notify` drops a post without an error, a channel that exists takes only a new name, and a
@@ -31,19 +31,23 @@ class NotificationManager {
 
     var enabled = true
     val channels = mutableMapOf<String, NotificationChannel>()
+    /** By tag, and by tag and id for an id that is not zero. */
     val shown = mutableMapOf<String, Notification>()
+    private fun key(tag: String, id: Int) = if (id == 0) tag else "$tag $id"
     fun areNotificationsEnabled() = enabled
     fun createNotificationChannel(made: NotificationChannel) { channels.getOrPut(made.id) { made }.name = made.name }
     fun createNotificationChannels(made: List<NotificationChannel>) = made.forEach(::createNotificationChannel)
     fun getNotificationChannel(id: String) = channels.getValue(id)
     fun notify(tag: String, id: Int, post: Notification) {
-        if (enabled && getNotificationChannel(post.channel).importance != IMPORTANCE_NONE) shown[tag] = post
+        if (enabled && getNotificationChannel(post.channel).importance != IMPORTANCE_NONE) shown[key(tag, id)] = post
     }
     fun cancel(tag: String, id: Int) {
-        val gone = shown.remove(tag) ?: return
+        val gone = shown.remove(key(tag, id)) ?: return
         if (gone.isSummary) shown.values.removeAll { it.group == gone.group }
     }
-    val activeNotifications get() = shown.map { StatusBarNotification(it.key, it.value) }.toTypedArray()
+    val activeNotifications get() = shown.map { (key, post) ->
+        StatusBarNotification(key.substringBefore(' '), key.substringAfter(' ', "0").toInt(), post)
+    }.toTypedArray()
 }
 
 class Notification {

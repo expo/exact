@@ -84,8 +84,16 @@ internal class PushProvider(private val reminders: ReminderProvider) {
         val own = "${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         val flags = if (Build.VERSION.SDK_INT >= 33) Context.RECEIVER_NOT_EXPORTED else 0
         app.registerReceiver(arrivals, IntentFilter(ARRIVED), own, null, flags)
+        var registered = true
+        fun unregister() {
+            if (synchronized(unread) { registered.also { registered = false } }) app.unregisterReceiver(arrivals)
+        }
         try {
-            context.onStop { change { open = false } }
+            context.onStop {
+                // Nothing resumes an emit that waits when the activity goes, so the call may never end.
+                unregister()
+                change { open = false }
+            }
             while (true) {
                 suspendCoroutine { call ->
                     val waits = synchronized(unread) { (open && !lost && unread.isEmpty()).also { if (it) reader = call } }
@@ -99,7 +107,7 @@ internal class PushProvider(private val reminders: ReminderProvider) {
                 emit(next)
             }
         } finally {
-            app.unregisterReceiver(arrivals)
+            unregister()
         }
     }
 

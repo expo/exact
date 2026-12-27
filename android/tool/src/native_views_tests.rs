@@ -1078,12 +1078,14 @@ fn timed_reminders_through_generated_calls() {
     let out = dir.path().join("staged");
     stage_package(&app, &out);
     let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
-    for part in [
-        "exact.modules.exact_notifications.ReminderReceiver",
-        "android.intent.action.BOOT_COMPLETED",
-        "android.permission.RECEIVE_BOOT_COMPLETED",
-    ] {
-        assert!(manifest.contains(part), "{part} is not in {manifest}");
+    assert!(manifest.contains("android.permission.RECEIVE_BOOT_COMPLETED"));
+    let (_, receiver) = manifest
+        .split_once("exact.modules.exact_notifications.ReminderReceiver")
+        .expect(&manifest);
+    let (receiver, _) = receiver.split_once("</receiver>").unwrap();
+    for action in ["BOOT_COMPLETED", "TIMEZONE_CHANGED", "TIME_SET"] {
+        let row = format!("\"android.intent.action.{action}\"");
+        assert!(receiver.contains(&row), "{row} is not in {receiver}");
     }
 }
 

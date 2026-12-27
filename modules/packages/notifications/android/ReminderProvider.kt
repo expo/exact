@@ -38,11 +38,6 @@ private fun ReminderChannel.build(context: Context) = NotificationChannel(id, na
     }
 }
 
-/** The app's `host.android.notificationIcon`, or else a bell. */
-private fun icon(context: Context) =
-    context.resources.getIdentifier("exact_notification_icon", "drawable", context.packageName)
-        .takeIf { it != 0 } ?: android.R.drawable.ic_popup_reminder
-
 /** A post that its tap removes. */
 internal fun note(context: Context, channel: String, tag: String, title: CharSequence, body: String?, path: String?) =
     Notification.Builder(context, channel)
@@ -69,13 +64,13 @@ internal class Reminder(
     val tag: String, val title: String, val body: String?, val path: String?,
     val channel: String, val group: String?, val summary: Boolean,
 ) {
-    fun post(context: Context) {
+    fun post(context: Context, id: Int = 0) {
         val post = note(context, channel, tag, title, body, path)
             .setGroup(group)
             .setGroupSummary(summary)
             // An app posts the summary beside a new reminder. Only the reminder makes a sound.
             .setGroupAlertBehavior(if (summary) Notification.GROUP_ALERT_CHILDREN else Notification.GROUP_ALERT_ALL)
-        context.getSystemService(NotificationManager::class.java).notify(tag, 0, post.build())
+        context.getSystemService(NotificationManager::class.java).notify(tag, id, post.build())
     }
 }
 
@@ -85,6 +80,7 @@ internal interface ReminderClock {
     fun due(at: Double?, daily: String?): Long
     /** Posts the reminder when it is due, which can be now. Replaces the one with its tag. */
     fun keep(context: Context, reminder: Reminder, due: Long, daily: String?)
+    /** Removes the reminder that waits or shows. */
     fun drop(context: Context, tag: String)
 }
 
@@ -199,8 +195,8 @@ internal class ReminderProvider(
             val manager = activity.getSystemService(NotificationManager::class.java)
             val shown = manager.activeNotifications
             for ((tag, group) in undirected) {
-                // Android removes the whole group with its summary, also a reminder that has a destination.
-                val stays = group != null && shown.any { it.notification.group == group && it.tag !in undirected }
+                // Android removes the whole group with its summary, also a reminder that has a destination or a time.
+                val stays = group != null && shown.any { it.notification.group == group && (it.id != 0 || it.tag !in undirected) }
                 if (!stays) manager.cancel(tag, 0)
             }
         }

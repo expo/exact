@@ -95,6 +95,12 @@ private fun messagesReachTheOpenPage() {
     second.context.close()
     check(android.broadcasts.registered.isEmpty()) { "a receiver outlives its page" }
 
+    // The activity can go while the page still reads. Then nothing resumes the call.
+    val gone = Page(android) { suspendCoroutine<Unit> {} }
+    arrive(RemoteMessage("g", mapOf("title" to "Gone")))
+    gone.context.close()
+    check(gone.ended == null && android.broadcasts.registered.isEmpty()) { "a receiver outlives its activity" }
+
     var held: Continuation<Unit>? = null
     val slow = Page(android) { suspendCoroutine { held = it } }
     repeat(3) { arrive(RemoteMessage("s$it", mapOf("title" to "$it"))) }
