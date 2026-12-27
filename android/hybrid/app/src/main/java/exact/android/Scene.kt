@@ -934,7 +934,7 @@ class SceneState : MotionOwner() {
             if (oldParent != node.parentId) parentsChanged = true
             val scrolled = node.isScrollable && node.applyScrollBounds(
                 savedScrolls?.get(id), request, LIST_PLACEMENT && placements.owns(node),
-            )
+            ) { oweScrollReport(node) }
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
                 if (scrolled) {

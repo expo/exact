@@ -381,6 +381,17 @@ component App:
         text "No connection. Try again."
       text note
 ---
+== lower-lowest-param
+routes nav:
+  home "/"
+    topic "/topic/:id"
+    phrase "/phrase/:id"
+component App:
+  derive id = params(nav, "id").at(0) ?? ""
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text id
+---
 == lower-signed-out-answer
 type Orders = { title: string }
 source getOrders(token: string) -> Orders:
@@ -607,11 +618,24 @@ component App:
   view:
     image "symbol:star-fill" -exact-symbol-variant="fill"
 ---
+== lower-visible-ellipsis
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+---
 == lower-text-px-width
 component App:
   view:
     column width=120 padding=8:
       text "Hello"
+---
+== lower-row-motion
+component App:
+  state order = ["b", "a"]
+  view:
+    list virtualized=true height=300 estimated-item-height=40:
+      for name in order key=name:
+        text name height=40 -exact-layout-transition="300ms ease"
 ---
 == lower-saved-size
 type Entry = {

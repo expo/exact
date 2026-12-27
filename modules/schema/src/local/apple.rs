@@ -117,7 +117,7 @@ pub(super) fn check_provider_requirements(
         if !requires(capability) {
             continue;
         }
-        let on_android = capability == RECORDING;
+        let on_android = capability != CALLS;
         if target != Target::Ios && !(on_android && target == Target::Android) {
             let hosts = if on_android {
                 "requires iOS or Android"
@@ -792,6 +792,7 @@ pub fn apple_provider(
         if target == Target::Ios {
             allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
         }
+        allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
         let schema = linked_slice(
             plan,
             id,
@@ -809,6 +810,9 @@ pub fn apple_provider(
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if calls(NOTIFICATION_SETTINGS) {
+            sources.push(folder.join("SettingsProvider.swift"));
+        }
         if calls(CANCEL) {
             sources.push(folder.join("CancelProvider.swift"));
         }
@@ -835,10 +839,9 @@ pub fn apple_provider(
             let prefix = level.prefix();
             let expected = format!("{prefix}{digest:x}");
             let mut views = plan.views.iter().filter(|v| plan.str(v.package) == id);
-            if level.has_points()
-                || views
-                    .next()
-                    .is_none_or(|v| plan.str(v.extension) != expected)
+            if views
+                .next()
+                .is_none_or(|v| plan.str(v.extension) != expected)
                 || views.next().is_some()
             {
                 return Err(format!("Recompile {MAPS} with the installed camera schema").into());
@@ -850,7 +853,7 @@ pub fn apple_provider(
                     "{MAPS} needs the matching MapProvider.swift. Reinstall the Apple toolchain with the MapKit provider."
                 ).into());
             }
-            if maps::has_layers(plan)
+            if level != maps::Level::Camera
                 && fs::read(folder.join("swift/MapLayers.swift"))
                     .as_deref()
                     .ok()
@@ -862,6 +865,14 @@ pub fn apple_provider(
                 && fs::read(folder.join("swift/MapUser.swift")).as_deref().ok() != Some(maps::USER)
             {
                 return Err(format!("Reinstall {MAPS} with the matching MapUser.swift.").into());
+            }
+            if level.has_points()
+                && fs::read(folder.join("swift/MapPoints.swift"))
+                    .as_deref()
+                    .ok()
+                    != Some(maps::SWIFT_POINTS)
+            {
+                return Err(format!("Reinstall {MAPS} with the matching MapPoints.swift.").into());
             }
             (maps::projected(level), folder)
         } else {

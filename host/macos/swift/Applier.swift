@@ -276,6 +276,8 @@ extension SessionView {
     captureAppListRows(self, revision)
     let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     accessibilityRoots += try snapshot.apply(revision)
+    applyMacCanonical(self, revision, snapshot)
+    defer { showMacCanonical(self) }
     // A view that changed under another page took its inert state.
     inertRoots += covered.filter { snapshot.node($0) != nil && !snapshot.inert($0) }
     // A delta can leave rows from any earlier revision in the snapshot.
@@ -476,6 +478,7 @@ extension SessionView {
         (view as? SceneTextView)?.backgroundTransition.active == false
           || (type(of: view) == SceneBoxView.self
             && (view as? SceneBoxView)?.backgroundTransition.active == false),
+        !macPanChanged(view, snapshot, id),
         !view.isHidden, !macScaleCollapsed(snapshot, id)
       {
         continue
@@ -1179,6 +1182,7 @@ extension SessionView {
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
           stack?.show(face, snapshot, &fonts)
           if stack == nil { showLanguage(face, snapshot, owner) }
+          shrinkMacTitle(face, snapshot, id)
           tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
@@ -1188,6 +1192,16 @@ extension SessionView {
       if dimBox { view.alphaValue = 0.45 }
     }
     return z
+  }
+
+  func refreshDialogGates(_ root: UInt32, _ snapshot: Snapshot) {
+    var fonts = MacUpdateFonts()
+    do {
+      for id in snapshot.subtree([root]) {
+        guard let view = views[id], let node = snapshot.node(id) else { continue }
+        try configureView(view, id: id, node: node, snapshot: snapshot, fonts: &fonts)
+      }
+    } catch { presentRefusal(String(describing: error)) }
   }
 
   func refreshAllAppearances() {
@@ -1248,7 +1262,7 @@ private let axRoles: [SceneRole: MacAXRole] = [
   .complementary: axGroup("AXLandmarkComplementary"), .search: axGroup("AXLandmarkSearch"),
   .article: axGroup("AXDocumentArticle"), .note: axGroup("AXDocumentNote"),
   .tooltip: axGroup("AXUserInterfaceTooltip"), .application: axGroup("AXWebApplication"),
-  .code: axGroup("AXCodeStyleGroup"),
+  .code: axGroup("AXCodeStyleGroup"), .log: axGroup("AXApplicationLog"),
 ]
 
 // A whole revision resets the system faces. The window resolves custom faces separately.

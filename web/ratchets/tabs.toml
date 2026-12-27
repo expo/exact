@@ -8,9 +8,10 @@
 # An element of a routed page is adopted only by the view line that wrote it (LLP 1172.007.000).
 # Back finds the focused element of a page that was left before its router loaded (LLP 1172.007.000).
 # A page whose view cannot be fetched opens its document or goes back (LLP 1172.007.000).
+# The shared script sends the reads of a view while the script of that view loads (LLP 1172.007.001).
 [tabs]
 document = { raw = 3648, brotli = 852 }
 loader = { raw = 690, brotli = 328 }
-runtime = { raw = 31586, brotli = 9065 }
-home = { raw = 14237, brotli = 4843 }
-deferred = { raw = 13541, brotli = 4468 }
+runtime = { raw = 32523, brotli = 9366 }
+home = { raw = 14261, brotli = 4843 }
+deferred = { raw = 13655, brotli = 4492 }

@@ -2,6 +2,10 @@ include!("../applier_scope.rs");
 
 use std::{fs, path::Path};
 
+#[path = "source_contract/carrier.rs"]
+#[cfg(target_os = "macos")]
+mod carrier;
+
 #[path = "source_contract/images.rs"]
 mod images;
 
@@ -27,6 +31,8 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 /// distinct flags; its limit on `#if` directives counts `swift` alone.
 const OPTIONAL_HOSTS: &[&str] = &[
     "accessibility",
+    "backdrop",
+    "calendar",
     "confirmation",
     "excerpt",
     "fold",
@@ -36,6 +42,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "press",
     "reader",
     "reveal",
+    "scroll",
     "search",
     "title",
 ];

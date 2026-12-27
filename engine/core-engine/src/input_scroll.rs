@@ -440,6 +440,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(Some(outcome.position))
     }
 
+    #[cfg(all(exact_host_appkit, exact_native, not(exact_core_no_std)))]
+    fn pending_row_reveal(&self, list: SlotId) -> bool {
+        use crate::host_commands::RevealTarget;
+        Self::HOST_REVEALS
+            && self.window.pending_host_commands.iter().any(|command| {
+                let HostCommand::Reveal(RevealTarget::Row(row), _) = command else {
+                    return false;
+                };
+                let session = self.session.as_ref().unwrap();
+                // A section can stand between the row and its list.
+                let parent = |id| session.core().layout_output(id)?.parent;
+                core::iter::successors(parent(*row), |&id| parent(id))
+                    .find(|&id| session.list_total_count(id).is_some())
+                    == Some(list)
+            })
+    }
+
     fn scroll(
         &mut self,
         node: u32,
@@ -455,10 +472,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .numbers
             .resolve(&reader, node)
             .ok_or(Verdict::AppRefused)?;
-        if !matches!(
+        let scrolls = matches!(
             self.view.sites.site(session.core(), id),
             Some((Kind::Scroll, _))
-        ) {
+        );
+        #[cfg(exact_engine_development)]
+        let scrolls = scrolls || self.test_scrolls(node);
+        if !scrolls {
             return Err(Verdict::AppRefused);
         }
         if self.covers(id, node) {
@@ -528,6 +548,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         offset: at.clamp(0., maximum),
                         maximum,
                     });
+                // A report of the previous clip can reach the worker after a keyed
+                // reveal mounted its row. The listener still sees the movement, but
+                // refilling here would unmount the target before AppKit receives it.
+                #[cfg(all(exact_host_appkit, exact_native, not(exact_core_no_std)))]
+                if native_maximum.is_some() && self.pending_row_reveal(id) {
+                    let Some(shown) = native else { return Ok(None) };
+                    self.session
+                        .as_mut()
+                        .unwrap()
+                        .observe_native_offset(id, shown.offset);
+                    self.view.forget_frames();
+                    let dispatched =
+                        self.scroll_action(id, offset, shown, 0., Along::Column, writes)?;
+                    return Ok(Some(outcome(shown, shown.offset != offset, dispatched)));
+                }
                 if let Some(position) = native {
                     at = position.offset;
                 }
@@ -686,7 +721,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             offset: shown,
             maximum,
         };
-        Ok(Some(outcome(position, previous != offset, prior_action)))
+        // A drag along the other axis alone leaves the last report unset.
+        let crossed = cfg!(not(exact_core_product)) && last_reported.is_nan();
+        let moved = previous != offset || crossed;
+        Ok(Some(outcome(position, moved, prior_action)))
     }
 
     /// Where the children of a scroller end, from the start of its port.
@@ -730,12 +768,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Ok(false);
         };
         let horizontal = !matches!(axis, Along::Column);
-        let (left, top) = match axis {
+        #[allow(unused_mut)]
+        let (mut left, mut top) = match axis {
             // CSSOM View counts down from 0 where the content continues to the left.
             Along::Row { left: true } => (0. - position.offset, 0.),
             Along::Row { left: false } => (position.offset, 0.),
             Along::Column => (0., position.offset),
         };
+        #[cfg(not(exact_core_product))]
+        match horizontal {
+            true => top += self.view.numbers.crossed(id),
+            false => left += self.view.numbers.crossed(id),
+        }
         let (x, y) = (Value::Number(left), Value::Number(top));
         // Contract accepts the two offsets and an optional trailing ScrollEvent.
         let params = self.plan.action(handler.action).params.len;

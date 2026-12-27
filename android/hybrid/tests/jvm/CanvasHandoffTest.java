@@ -1046,6 +1046,48 @@ final class CanvasHandoffTest extends CanvasDragTest {
     }
 
     // Run this against an app that plays layout transitions and links no gestures.
+    /** A box that the page turns as a whole, in an app that has no gesture controller. */
+    static final class TurnedBox {
+        public static void main(String[] args) {
+            var test = new CanvasHandoffTest(false);
+            var scene = test.scene;
+            test.list.setHeight(100);
+            test.list.setChildren(new int[]{4});
+            // The box stands upright around (200, 50), too long for a recording of its own. Turned, it lies across the list.
+            var box = new SceneNode(4);
+            box.setParentId(3);
+            box.setX(180);
+            box.setY(-2950);
+            box.setWidth(40);
+            box.setHeight(6000);
+            box.setChildren(new int[]{5});
+            var mark = new SceneNode(5);
+            mark.setParentId(4);
+            mark.setX(10);
+            mark.setY(3140);
+            mark.setWidth(20);
+            mark.setHeight(20);
+            mark.setBgColor(0xff00ff00);
+            scene.getNodes().put(4, box);
+            scene.getNodes().put(5, mark);
+            var turn = ByteBuffer.allocate(41).putInt(0x45585446).put((byte) 2).putInt(0).putInt(1).putInt(4);
+            for (float value : new float[]{0, 0, 0, 0, 0, 90}) turn.putFloat(value);
+            scene.getTransforms$main().applyTail(turn.flip(), scene);
+            var draw = new android.graphics.Canvas();
+            test.canvas.draw(draw);
+            test.expect(shows(draw, 0xff00ff00), "the list leaves out a mark that the turn brings into it");
+            var place = new FieldPlacement(true, false);
+            test.expect(place.resolve(scene, mark, 0, 1f, test.canvas::gestureTransform$main), "no place");
+            var at = place.around(0, 0, 20, 20);
+            test.expect(Math.round(at.left) == 40 && Math.round(at.top) == 40, "the mark's own place is " + at.left + "," + at.top);
+        }
+
+        private static boolean shows(android.graphics.Canvas canvas, int color) {
+            return canvas.ops.stream().anyMatch(op -> op.color == color)
+                    || canvas.drawn.keySet().stream().anyMatch(node -> shows(node.recorded, color));
+        }
+    }
+
     static final class PanelField {
         public static void main(String[] args) {
             var test = new CanvasHandoffTest(false);
@@ -1209,11 +1251,13 @@ final class CanvasHandoffTest extends CanvasDragTest {
         var board = new android.content.ClipboardManager();
         context.services.put(android.content.ClipboardManager.class, board);
         var presses = new ArrayList<Integer>();
+        var reports = new ArrayList<String>();
         var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
                 (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
                 (r, i, g, kind, value) -> {
-                    presses.add(i);
+                    if (kind == 44) reports.add(i + " " + value);
+                    else presses.add(i);
                     return Unit.INSTANCE;
                 }, () -> Unit.INSTANCE);
         view.setSizeForTest(400, 700);
@@ -1224,7 +1268,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
                 return events.add(event);
             }
         }.addView(view);
-        return new SelectionDesk(view, () -> board.copied, presses, events);
+        return new SelectionDesk(view, () -> board.copied, presses, events, reports);
     }
 
     private static void selections() {
@@ -1243,6 +1287,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
         new FrameFitTest(new CanvasHandoffTest(false)).run();
         FrameTabsTest.mount(new CanvasHandoffTest(false).canvas);
+        MediaEdgesTest.run();
         new CanvasHandoffTest().sheetPress();
         var focused = new CanvasHandoffTest(false);
         focused.expect(!focused.canvas.getDefaultFocusHighlightEnabled(), "a focused canvas darkens the page");

@@ -1424,6 +1424,7 @@ mod local_owner_tests;
 mod refresh_tests;
 #[path = "sibling_tests/root_list_tests.rs"]
 mod root_lists;
+mod waiting_panel_tests;
 
 #[test]
 fn a_guard_that_stays_on_the_same_arm_keeps_its_rows() {

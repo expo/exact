@@ -451,6 +451,7 @@ import UIKit
         strip.rememberStripReader(.init(strip, destination: destination))
       }
       if axes & 2 != 0 {
+        cancelWidthReader(scroll)
         if scrollInsets.inspectorReader?.id == id { scrollInsets.inspectorReader = nil }
         // A new bottom request can coincide with UIKit’s clamp before the keyboard arrives.
         scrollInsets.floatingSearch[id] = nil
@@ -1192,6 +1193,9 @@ extension SessionView {
 
   func scheduleViewportUpdate() {
     #if SCROLL
+      if safeAreaInsets != viewportInsets || contentRect.width != viewport.width {
+        rememberWidthReaders(self)
+      }
       // UIKit can move any port with native adjustment before the window
       // sample settles. Keep the first position of each padded document.
       if usesScrollPadding(self), !scrollInsets.applied.isEmpty,

@@ -66,16 +66,16 @@ pub(super) fn sources(
             "MapLayers.kt" | "MapPoints.kt" if level.has_user() => Some("MapContent"),
             _ => None,
         };
-        let source = match base {
-            Some(base) => text
-                .replacen(
-                    "internal class MapSurface(",
-                    &format!("internal open class {base}("),
-                    1,
-                )
-                .into(),
-            None => text.into(),
-        };
+        let mut source = Cow::Borrowed(text);
+        if let Some(base) = base {
+            let open = format!("internal open class {base}(");
+            source = text.replacen("internal class MapSurface(", &open, 1).into();
+        }
+        if level.has_user() && name == "MapPoints.kt" {
+            // The position lies above the points, so its layers do not put the points out of order.
+            let below = "style.layers.filter { it.id !in POSITION }.takeLast(";
+            source = source.replacen("style.layers.takeLast(", below, 1).into();
+        }
         files.push((name, source));
     }
     Ok(files)

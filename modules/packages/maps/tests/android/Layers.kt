@@ -16,5 +16,6 @@ class FillLayer(id: String, source: String) : Layer(id, source)
 class CircleLayer(id: String, source: String) : Layer(id, source)
 
 class SymbolLayer(id: String, source: String) : Layer(id, source) {
-    fun setFilter(filter: Expression) = Unit
+    var filter: Expression? = null
+    fun setFilter(filter: Expression) { this.filter = filter }
 }

@@ -179,7 +179,8 @@ class ExactCanvasView(
             BOUND_DASHES && vectors.moves || SWIPE_ROWS && swipes?.rowCloses == true
     private var lastGesturesVersion: Int = -1
     internal inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
-    internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling()
+    internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling() ||
+        TEXT_SELECTION && scene.selectionScrolls
 
     // Give the ripple its own display list so its frames can reuse the recorded scene.
     private val rippleLayer = object : View(context) {
@@ -472,13 +473,6 @@ class ExactCanvasView(
         reports.flush(renderRootOverride, !isScrolling, capturedScroll)
     }
 
-    private fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
-        val report = if (across) node.moveScroll(offset, node.scrollY) else node.moveScroll(node.scrollX, offset)
-        scrolledLocally(node)
-        if (report) reports.moved(node)
-        if (report) reports.offer(node, force = false)
-    }
-
     internal fun scrollRows(node: SceneNode, y: Float) {
         moveAlong(node, false, y.coerceAtMost(scene.scrollLimit(node, false)))
         reports.flush(renderRootOverride, captured = capturedScroll)
@@ -582,7 +576,7 @@ class ExactCanvasView(
             scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
         ) postInvalidateOnAnimation()
         if (TOGGLES && scene.turnToggles(SystemClock.uptimeMillis(), android.animation.ValueAnimator.areAnimatorsEnabled())) postInvalidateOnAnimation()
-        if (EXIT_MOTION && scene.exits.step(scene)) postInvalidateOnAnimation()
+        if (EXIT_MOTION && scene.exits.step(scene, this)) postInvalidateOnAnimation()
         if (SLIDERS) scene.keepThumbs(this)
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
@@ -613,11 +607,12 @@ class ExactCanvasView(
                     scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null, themeState.surfaceArgb(isDarkMode)) { drawPage(it) }
                 }
                 drawPage(canvas)
-                if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
                     drawOldPage(canvas, pb)
                 }
+                if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
             }
+            if (EXIT_MOTION && canvas.isHardwareAccelerated) scene.exits.paint(this)
             gestures.drawReorderOverlay(canvas) { rec, row ->
                 drawNodeBody(rec, row, row.width * density, row.height * density, childrenCanCache = false, childCacheDepth = 1)
             }
@@ -737,6 +732,12 @@ class ExactCanvasView(
                 if (effHeightDp == node.shownHeight) hPx = pixelsAcross(gridY, hPx)
             }
             if (colClipWPx > 0f) colClipWPx = pixelsAcross(gridX, colClipWPx)
+        }
+        if (EXACT_HOLES_ENABLED && isOverlayLeaf) mediaPlace(node)?.let {
+            xPx += it.dx
+            yPx += it.dy
+            wPx = it.boxWidth.toFloat()
+            hPx = it.boxHeight.toFloat()
         }
         if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
@@ -955,9 +956,11 @@ class ExactCanvasView(
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink(), this)
                     node.text.isNotEmpty() -> {
-                        if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node, shaped = false)
                         if (INLINE_ATOMS) layAtoms(node, textWidth)
-                        primitives.drawTextFast(canvas, node, textWidth, ink())
+                        if (!TEXT_SELECTION || !INLINE_ATOMS || !drawSelectedPills(canvas, node)) {
+                            if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node, shaped = false)
+                            primitives.drawTextFast(canvas, node, textWidth, ink())
+                        }
                     }
                 }
             }
@@ -1050,7 +1053,7 @@ class ExactCanvasView(
                 ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
                     (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))
             ) continue
-            val invCull = NODE_TRANSFORMS && cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
+            val invCull = cgt != null && (cgt.rotateDeg != 0f || cgt.scaled)
             drawNode(
                 canvas, child, canCache = canCache, cacheDepth = cacheDepth,
                 clipLeftDp = if (cullX && !invCull) clipLeftDp - (child.shownX + cdx) else Float.NEGATIVE_INFINITY,
@@ -1068,7 +1071,7 @@ class ExactCanvasView(
         if (!EXACT_HOLES_ENABLED || punch == null) return
         punch(
             canvas, node, wPx, hPx, density, height.toFloat(), gestures.hiddenReorderRowId, ::gestureTransform,
-            edges.holes(scene, activeScrollId, ::punchVideoShape),
+            edges.holes(scene, activeScrollId, ::punchAhead),
         )
     }
 

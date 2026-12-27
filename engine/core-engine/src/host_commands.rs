@@ -43,6 +43,9 @@ pub enum FrameCommand {
     Traverse(i32),
     #[cfg(exact_android_frames)]
     Stop,
+    /// Empties the partition of the page and loads the page again.
+    #[cfg(exact_android_frames)]
+    Clear,
     /// The answer to a message, by the number that the page host gave it.
     #[cfg(exact_android_frames)]
     Reply(i32, Box<str>),
@@ -226,6 +229,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         }
         #[cfg(all(exact_native, exact_android_frames))]
         ("stopLoading", []) => Some(Frame(id, FrameCommand::Stop)),
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("clearStorageData", []) => Some(Frame(id, FrameCommand::Clear)),
         #[cfg(all(exact_native, exact_android_frames))]
         ("replyMessage", [text]) => {
             // The page host makes the id of a message from its `iframe` and a number.
@@ -487,7 +492,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
-                    Focus(_) | Blur | BlurField(_) => true,
+                    Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
                     _ => false,
                 }));
             }
@@ -524,13 +529,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(all(exact_native, exact_document_commands))]
             name if exact_core_plan::document_command(name, n) => !authored,
             "setScheme" | "blur" => true,
-            // The test viewport handles field focus but cannot present a window or a selection.
+            // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
             "share" => NATIVE_SHARE,
             #[cfg(exact_mac_text_export)]
             "saveFile" => n == 4,
-            "selectText" | "setRangeText" | "format" => apple && !authored,
-            "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
+            "selectText" => apple || authored || cfg!(exact_field_commands),
+            "setRangeText" | "format" => apple && !authored,
+            "setSelectionRange" => {
+                !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
+            }
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,

@@ -432,6 +432,10 @@ impl Session {
                     add_mask(id, MASK_META_STR);
                 }
                 for &id in &inv.scheme {
+                    #[cfg(exact_dialogs)]
+                    if self.dialogs.has_own_window(id) {
+                        self.dialogs.projection_dirty = true;
+                    }
                     add_mask(id, MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR);
                 }
                 #[cfg(exact_dynamic_colours)]
@@ -1400,7 +1404,7 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_gradients))]
         self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
-        #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+        #[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
         {
             let changes = crate::schemed_rows::Changes {
                 whole,
@@ -1409,7 +1413,7 @@ impl Session {
                 dark: self.dark,
                 ignore_colour_scope,
             };
-            #[cfg(exact_inline_atoms)]
+            #[cfg(exact_markdown_labels)]
             self.encode_atom_tail(&mut buf, &changes);
             #[cfg(exact_field_decorations)]
             self.encode_decoration_tail(&mut buf, &changes);
@@ -1436,6 +1440,7 @@ impl Session {
         self.encode_placements(&mut buf);
         #[cfg(all(exact_native, exact_native_views))]
         {
+            let at = buf.len();
             let live_set_changed = crate::native_views::encode_native_views_tail(
                 &mut buf,
                 whole,
@@ -1443,6 +1448,18 @@ impl Session {
                 &self.snapshot,
                 node_entries,
                 &mut self.live_native_views,
+            );
+            if whole {
+                self.native_view_colours.clear();
+            }
+            crate::native_views::encode_native_colours(
+                &mut buf,
+                at,
+                &self.snapshot,
+                host_dark,
+                ignore_colour_scope,
+                &self.live_native_views,
+                &mut self.native_view_colours,
             );
             if self.live_native_views.is_empty() {
                 self.live_native_view_flags.clear();

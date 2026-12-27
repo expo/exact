@@ -622,13 +622,13 @@ fn change_only_switch_press_does_not_toggle_back_under_exact_native() {
         ),
         Verdict::Queued
     );
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(turn).unwrap().handler, None);
 
     let direct_turn = engine.next_turn_index();
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(direct_turn).unwrap().handler, None);
 }
@@ -904,5 +904,53 @@ component Boats(catches: Catch[]):
     assert!(
         logged[0].contains("twins") && logged[0].contains("65,536 list steps"),
         "{logged:?}"
+    );
+}
+
+#[test]
+fn a_live_session_finds_the_element_of_the_open_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"routes nav:
+  tab first "/" First
+  tab second "/second" Second
+  notfound render=build
+
+component App:
+  action openSecond:
+    nav = select(nav, "second")
+  view:
+    column:
+      outlet
+      button "Second" press=openSecond testId="open"
+
+component First:
+  view:
+    column:
+      text "First" testId="page"
+      text "Only here" testId="only"
+
+component Second:
+  view:
+    text "Second" testId="page"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::from_app(&entry, 1).unwrap();
+    engine.open("/").unwrap();
+    let first = find(&mut engine, "page");
+    let only = find(&mut engine, "only");
+    let node = find(&mut engine, "open");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let second = find(&mut engine, "page");
+    assert_ne!(second, first);
+    assert_eq!(engine.texts(second).unwrap(), ["Second"]);
+    assert_eq!(
+        find(&mut engine, "only"),
+        only,
+        "a hidden element is still found"
     );
 }

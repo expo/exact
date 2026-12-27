@@ -30,6 +30,8 @@ pub(super) struct Configuration {
     pub(super) access_options: bool,
     pub(super) access_focus: bool,
     pub(super) press_detail: bool,
+    pub(super) apple_backdrop: bool,
+    pub(super) modal_panels: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
     pub(super) background_layers: bool,
@@ -110,6 +112,8 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
+            apple_backdrop: scene_headers::holds_backdrops(plan, resident),
+            modal_panels: resident || crate::selection::modal_panels(plan),
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             background_layers: resident || crate::selection::background_layers(plan),
@@ -142,7 +146,7 @@ impl Configuration {
         }
     }
 
-    fn for_host(plan: &exact_plan::Plan, host: Host) -> Self {
+    pub(super) fn for_host(plan: &exact_plan::Plan, host: Host) -> Self {
         let mut config = Self::for_plan(plan, matches!(host, Host::Resident(_)));
         config.activities &= matches!(
             host,
@@ -154,7 +158,7 @@ impl Configuration {
         config
     }
 
-    fn rust_flags(mut self, host: Host, development: bool) -> String {
+    pub(super) fn rust_flags(mut self, host: Host, development: bool) -> String {
         if let Host::Standalone {
             app_http,
             app_upload,
@@ -457,8 +461,16 @@ pub fn typecheck_caltrain_canvas_inputs(compiler: &Path) -> Result<()> {
 }
 
 fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
-    let (plan, map) = contract::compile_path_mapped(&app.join("app.contract"))
-        .map_err(|error| Failure::Internal(format!("Caltrain fixture: {error}")))?;
+    let compiled = contract::compile_path_ported_for_target(&app.join("app.contract"), "ios")
+        .map_err(|errors| {
+            let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
+            Failure::Internal(format!("Caltrain fixture: {}", errors.join("\n")))
+        })?;
+    let contract::PortCompiled::Ordinary(plan, map) = compiled else {
+        return Err(Failure::Internal(
+            "Caltrain fixture: expected one ordinary plan".into(),
+        ));
+    };
     let (canvas, _) = resident::admit(&plan, &map, app, app, Some(compiler), false)?;
     let kind = ResidentKind::for_plan(&plan.encode(), !canvas.drawers.is_empty())?;
     let configuration = Configuration::for_plan(&plan, true);

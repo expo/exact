@@ -47,7 +47,8 @@ ends it, when the page that was in front when it started is left, and
 with the session. A page is left when another page covers or replaces
 it, or another tab is selected. A route with a modal presentation, and
 what it pushes, does not leave the page that it opened over, at any
-width. A sound without `loop=` plays to its end on the next page.
+width. The `navigationPresentation` of a mounted page replaces what its
+route declares. A sound without `loop=` plays to its end on the next page.
 
 A loop never runs out, so it keeps its place among the 32 voices. No
 other sound takes that place: an excess hit is dropped, and so is a loop
@@ -142,9 +143,8 @@ reach it through a ring of fixed size, and its voices have fixed slots.
 Pan follows the equal-power law of Web Audio, so a hit is as loud as on
 the web.
 
-The session's clock stands still while the app is paused. The host
-therefore turns each `at` into a time of `CLOCK_MONOTONIC` when it takes
-the operation, so a pause moves no later hit. The stream's
+The session's clock counts from the launch. The host turns each `at`
+into a time of `CLOCK_MONOTONIC` when it takes the operation. The stream's
 [timestamps](https://developer.android.com/ndk/reference/group/audio#aaudiostream_gettimestamp)
 read the same clock. The mixer places `at` on the frame that
 the speaker plays then. A stamp moves that placement only when it

@@ -1,5 +1,7 @@
 //! Static publications in the same mount order as the session.
 use crate::vocab::{NodeType, PropId, StyleId};
+#[cfg(any(exact_dials, not(exact_core_no_std)))]
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{
@@ -399,7 +401,7 @@ pub struct Site {
     /// The literal control type, as the plan's string.
     pub control: Option<StrId>,
     pub root: bool,
-    pub clips: bool,
+    pub clips: Clips,
     pub hidden: bool,
     pub placeholder_colour: Option<[u32; 2]>,
     pub press: bool,
@@ -475,7 +477,7 @@ impl Site {
             declaration: id.0,
             node_type: node.node_type,
             hidden: false,
-            clips: axes(clips, p, &node) == [true, true],
+            clips: scroll::clips(clips, p, &node),
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
             #[cfg(exact_native)]
@@ -576,7 +578,7 @@ pub fn vertical_input(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(PropId::TextAxis))
 }
 
-pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
+pub fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
     let textarea = crate::native_tables::editor(plan, node, false);
     if !textarea && !vertical_input(plan, node) {
         return false;
@@ -730,6 +732,70 @@ pub fn button_box(p: &Plan, n: &NodesRow) -> bool {
 pub(super) fn dialog_block(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::View as u8 && literal_text(p, n, PropId::SemanticTag) == Some("dialog")
 }
+/// The declarations directly inside each one, in any mount of them. A component's outermost box
+/// is inside each element that uses it, and what fills a slot is inside the element around the slot.
+#[cfg(any(exact_dials, not(exact_core_no_std)))]
+pub(crate) fn inside(p: &Plan) -> BTreeMap<NodesId, Vec<NodesId>> {
+    let mut outer = BTreeMap::<ArmsId, Vec<(Option<NodesId>, Option<ArmsId>)>>::new();
+    for site in &p.component_uses {
+        let body = p.component_def(site.def).arm;
+        outer.entry(body).or_default().push((site.parent, site.arm));
+    }
+    for frame in &p.component_use_frames {
+        let Some(fill) = frame.slot_arm else { continue };
+        let def = p.component_use(frame.use_id).def;
+        let slots = p.component_slots.iter().filter(|slot| slot.def == def);
+        let slots = slots.map(|slot| (slot.parent, slot.arm));
+        outer.entry(fill).or_default().extend(slots);
+    }
+    let mut inside = BTreeMap::<NodesId, Vec<NodesId>>::new();
+    for id in (0..p.nodes.len() as u32).map(NodesId) {
+        let node = p.node(id);
+        let mut seen = BTreeSet::new();
+        let mut pending = Vec::from([(node.parent, node.arm)]);
+        while let Some((parent, arm)) = pending.pop() {
+            if let Some(parent) = parent {
+                inside.entry(parent).or_default().push(id);
+            } else if let Some(arm) = arm.filter(|arm| seen.insert(*arm)) {
+                match outer.get(&arm) {
+                    Some(places) => pending.extend(places),
+                    None => {
+                        let region = p.region(p.arm(arm).region);
+                        pending.push((region.parent, region.arm));
+                    }
+                }
+            }
+        }
+    }
+    inside
+}
+
+/// Whether the Android canvas can turn `n` with all that is inside it, in any mount. A text field
+/// is a view that takes no angle, and a scroller follows the finger along the axes of the screen.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn turns_whole(p: &Plan, inside: &BTreeMap<NodesId, Vec<NodesId>>, n: NodesId) -> bool {
+    let mut seen = BTreeSet::from([n]);
+    let mut pending = Vec::from([n]);
+    while let Some(id) = pending.pop() {
+        let node = p.node(id);
+        let fixed = match NodeType::from_wire(node.node_type) {
+            Some(NodeType::TextInput | NodeType::ScrollView | NodeType::List) => true,
+            // The canvas draws these two.
+            Some(NodeType::Control) => !matches!(
+                literal_text(p, &node, PropId::Type),
+                Some("button" | "progress")
+            ),
+            _ => false,
+        };
+        if fixed || own_window(p, &node) || authored_scroller(p, &node) {
+            return false;
+        }
+        let inner = inside.get(&id).into_iter().flatten();
+        pending.extend(inner.filter(|id| seen.insert(**id)));
+    }
+    true
+}
+
 /// Whether the host shows `n` in a window of its own.
 #[cfg(not(exact_core_no_std))]
 pub(super) fn own_window(p: &Plan, n: &NodesRow) -> bool {
@@ -741,7 +807,7 @@ pub(super) fn authored_scroller(p: &Plan, n: &NodesRow) -> bool {
     node_bindings(p, n).any(|b| {
         (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
             && !matches!(b.direct_text(p), Some("visible" | "hidden" | "clip"))
-    })
+    }) && !clip_choice(p, n)
 }
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     if n.node_type != NodeType::View as u8 {
@@ -890,6 +956,20 @@ pub fn unkept_date_step(p: &Plan, node: &NodesRow) -> Option<BindingsId> {
     (closed.is_none() || !daily).then_some(id)
 }
 
+/// Lowering has checked each token. Finder takes file filters alone, without
+/// the web's text transfers or a local link type (LLP 1263.003).
+pub fn file_drop_filter(list: &str) -> bool {
+    list.split(',').map(str::trim).all(|token| {
+        !token.is_empty()
+            && !token.eq_ignore_ascii_case("text/plain")
+            && !token.eq_ignore_ascii_case("text/uri-list")
+            && (!token
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("x-exact/"))
+                || token.eq_ignore_ascii_case("x-exact/file"))
+    })
+}
+
 /// File inputs need a document picker on the target host.
 pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)
@@ -911,6 +991,14 @@ pub fn needs_slider(p: &Plan) -> bool {
 
 pub fn needs_stepper(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Stepper).next().is_some()
+}
+
+/// Whether a `select` opens its options as a page of the navigation stack.
+pub fn pushes_select(p: &Plan) -> bool {
+    p.router.is_some()
+        && controls_of_kind(p, LayoutKind::Select).any(|id| {
+            node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::NavigationPresentation))
+        })
 }
 
 pub fn needs_color_well(p: &Plan) -> bool {
@@ -989,6 +1077,13 @@ pub fn scroll_drags(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
+}
+
+/// Whether an element hears its selection change.
+pub fn selection_events(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Selectionchange)
 }
 
 /// Whether an element hears a pointer go down, move, lift or be taken away.

@@ -700,6 +700,12 @@ pub(super) fn window_arms(
     windows
 }
 
+fn handles_edge(p: &Plan, list: &exact_plan::NodesRow) -> bool {
+    use EventKind::{Reachend, Reachstart};
+    let mut handlers = list.handlers.iter();
+    handlers.any(|h| matches!(p.handler(h).event, Reachstart | Reachend))
+}
+
 pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     id: NodesId,
@@ -744,11 +750,7 @@ pub(super) fn inspect<const SELECT: u32>(
         {
             count("list.section-reorder".into(), AdmissionSite::Node(id));
         }
-        use EventKind::{Reachend, Reachstart};
-        if n.handlers
-            .iter()
-            .any(|h| matches!(p.handler(h).event, Reachstart | Reachend))
-        {
+        if handles_edge(p, &n) {
             count("list.edge-without-window".into(), AdmissionSite::Node(id));
         }
     }
@@ -780,7 +782,16 @@ pub(super) fn inspect<const SELECT: u32>(
     if let Some(r) = row_err {
         count(r.into(), AdmissionSite::Node(id));
     }
-    if ancestors(p, id).any(|n| enabled(p, n)) {
+    // A hostless test mounts every row of an inner list, so such a list reaches no edge and keeps
+    // no place.
+    let whole = links.regions.is_some_and(|r| r.hostless_lists())
+        && !handles_edge(p, &n)
+        && !bindings(p, id).any(|b| {
+            [PropId::ScrollFollowEnd, PropId::ScrollStart]
+                .iter()
+                .any(|&prop| b.is_prop(prop))
+        });
+    if !whole && ancestors(p, id).any(|n| enabled(p, n)) {
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
@@ -827,7 +838,9 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS and macOS read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
-        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Only Linux reports a failed import to the app so far. iOS and macOS tell the person that the files could not be copied"),
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Linux and macOS report a failed import to the app."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
         #[cfg(not(exact_core_product))]
         ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         #[cfg(not(exact_core_product))]
@@ -836,6 +849,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("handlers.event.pointercancel", "The web, Android and Windows report `pointercancel`, and Linux on an `input` with `type=\"range\"`. On macOS a cancelled press ends with `pointerup`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux reports `pointerdown`, `pointerup` and `pointercancel` only on an `input` with `type=\"range\"`. For a tap on another element use `press`, and for a hold use `longpress`"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input` or `textarea`. On Android it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own"),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-source", "Android sends no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]

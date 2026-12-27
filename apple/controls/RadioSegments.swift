@@ -165,6 +165,7 @@ final class RadioSegments: RepeatTapSegments {
 
   func update() {
     guard let first = buttons.first, let last = buttons.last else { return }
+    isUserInteractionEnabled = buttons.contains { $0.isUserInteractionEnabled }
     let row = first.frame.union(last.frame)
     semanticContentAttribute =
       first.frame.minX > last.frame.minX ? .forceRightToLeft : .forceLeftToRight
@@ -178,7 +179,7 @@ final class RadioSegments: RepeatTapSegments {
       if widthForSegment(at: i) != button.frame.width {
         setWidth(button.frame.width, forSegmentAt: i)
       }
-      let enabled = button.isEnabled && button.isUserInteractionEnabled
+      let enabled = button.isEnabled
       if isEnabledForSegment(at: i) != enabled { setEnabled(enabled, forSegmentAt: i) }
     }
     restoreSelection()

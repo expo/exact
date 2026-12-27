@@ -36,7 +36,7 @@ impl Level {
 
     /// The base sources in the pinned declaration. Each native tool adds the position adapter separately.
     pub fn native_source_count(self, target: Target) -> usize {
-        let points = target == Target::Android && self.has_points();
+        let points = (target == Target::Android || target.is_apple()) && self.has_points();
         1 + usize::from(self != Self::Camera) + usize::from(points)
     }
 
@@ -80,18 +80,24 @@ pub fn has_layers(plan: &exact_plan::Plan) -> bool {
 
 pub const PROVIDER: &str = "mapkit";
 pub const EVENT: &str = "onregionchange";
+pub(super) const SWIFT_POINTS: &[u8] = include_bytes!("../swift/MapPoints.swift");
 pub(super) const LAYERS: &[u8] = include_bytes!("../swift/MapLayers.swift");
 pub(super) const USER: &[u8] = include_bytes!("../swift/MapUser.swift");
 
-/// The position view extends the marker view. Keep its accuracy overlays out of the path diff.
-pub fn markers_for_user() -> String {
-    include_str!("../swift/MapLayers.swift")
-        .replacen("final class MapSurface:", "class MapMarkers:", 1)
-        .replacen(
+/// A Swift source as an app with a position compiles it. The position view is the last and final
+/// one, so the points open their view to it. Path updates leave its accuracy circles in place.
+pub fn under_user(file: &str) -> Option<String> {
+    Some(match file {
+        "MapLayers.swift" => include_str!("../swift/MapLayers.swift").replacen(
             "let old = map.overlays",
             "let old = map.overlays.filter { !($0 is MKCircle) }",
             1,
-        )
+        ),
+        "MapPoints.swift" => include_str!("../swift/MapPoints.swift")
+            .replace("MapSurface", "MapContent")
+            .replacen("final class MapContent:", "class MapContent:", 1),
+        _ => return None,
+    })
 }
 
 pub(super) const SWIFT: &[u8] = include_bytes!("../swift/MapProvider.swift");
@@ -322,7 +328,11 @@ pub fn projected(level: Level) -> ModuleSchema {
         overlay
             .props
             .into_iter()
-            .filter(|p| p.optional && p.name != "cameraPaddingBottom"),
+            .filter(|p| matches!(p.ty, TypeRef::Option { .. }) && p.name != "cameraPaddingBottom")
+            .map(|p| FieldDecl {
+                optional: true,
+                ..p
+            }),
     );
     schema.shapes.extend(
         interface
@@ -418,7 +428,7 @@ fn points(schema: &mut ModuleSchema) {
                     "The points to show. The default is all of them.",
                 ),
             ],
-            doc: "The points of a GeoJSON file, on Android and the web.".into(),
+            doc: "The points of a GeoJSON file.".into(),
         },
     ]);
     let view = &mut schema.views[0];
@@ -427,7 +437,7 @@ fn points(schema: &mut ModuleSchema) {
         TypeRef::Option {
             inner: Box::new(list(named("MapPoints"))),
         },
-        "Files of points, on Android and the web.",
+        "Files of points.",
     ));
     view.events.push(ViewEventDecl {
         name: "pointpress".into(),

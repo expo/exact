@@ -125,6 +125,8 @@ pub(crate) struct Scope {
     // Recursive probes share a counter. Ordinary script emission has none.
     budget: Option<std::rc::Rc<std::cell::Cell<usize>>>,
     pub(crate) command_site: Option<crate::commands::HandlerSite>,
+    /// The action whose body this is.
+    pub(crate) action: Option<exact_plan::ActionsId>,
     /// The body runs in a component's callback, whose last parameter is the event `e`.
     pub(crate) callback_event: bool,
     command_args: Option<exact_plan::ArgsRange>,
@@ -163,6 +165,8 @@ struct Entry {
     failure: bool,
     needs_resource_projection: bool,
     value: Option<Value>,
+    // A literal `#id` in this list.
+    picture: Option<String>,
     fragments: Option<std::rc::Rc<Vec<String>>>,
     credential: alternatives::Evidence,
     id_text: Option<Box<IdText>>,

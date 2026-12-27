@@ -155,7 +155,7 @@ pub(super) fn linux_findings(
             |key, _, _| {
                 let remove = || format!("Remove `{key}` from the Linux entry.");
                 if key == "value.style.fit" {
-                    return Some(exact_apple_tool::admit::TEXT_FIT_HINT.into());
+                    return Some(LINUX_TEXT_FIT_REPAIR.into());
                 }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
@@ -189,10 +189,46 @@ fn picture_in_picture(key: &str) -> bool {
     )
 }
 
-/// iOS, macOS and Linux also shrink a text that wraps, and have a repair of their own.
-const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
+const LINUX_TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. To shrink a button title, put that `text` in a `button appearance="none"`. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
+
+/// The web, iOS, macOS and Linux also shrink a text that wraps. A native host of these has its own hint.
+const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no children. To shrink a button title, put that `text` in a `button appearance="none"`. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 const GRID_REPAIR: &str = r#"Write one literal track list, which can fit its columns to the width: `repeat(auto-fill, minmax(160px, 1fr))`. For other tracks in a wide window, put a grid for each width under an `if` that reads `exactViewport()`, not in `@media`. A `state` of type `bool` can choose between two literals, as in `(open ? "1fr 1fr" : "1fr")`, in an app that sets no `grid-column` or `grid-row`."#;
+
+/// The values that keep a computed overflow from choosing between showing and clipping.
+fn overflow_repair(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<String> {
+    use exact_core_plan::BindingKey;
+    let mut scrolls = BTreeSet::new();
+    let in_scroll = |id| {
+        plan.nodes.iter().any(|node| {
+            exact_schema::NodeType::from_wire(node.node_type)
+                .is_some_and(exact_schema::NodeType::scrolls_by_default)
+                && node.bindings.iter().any(|bound| bound == id)
+        })
+    };
+    for site in sites {
+        let (AdmissionSite::Binding(id) | AdmissionSite::NodeBinding(_, id)) = *site else {
+            return None;
+        };
+        let binding = plan.binding(id);
+        let overflow = matches!(binding.style_id()?, StyleId::OverflowX | StyleId::OverflowY);
+        if !overflow || in_scroll(id) {
+            return None;
+        }
+        exact_core_plan::binding_closed_values(plan, &binding, |value| {
+            let word = value
+                .as_str()
+                .filter(|word| matches!(*word, "auto" | "scroll"));
+            scrolls.extend(word.map(|word| format!("`{word}`")));
+            Some(())
+        });
+    }
+    let scrolls = Vec::from_iter(scrolls).join(" and ");
+    (!scrolls.is_empty()).then(|| {
+        format!("Take {scrolls} out of the choice and put content that scrolls in a `scroll`. A box or a text can choose between `visible`, `hidden` and `clip`.")
+    })
+}
 
 /// The style attributes that a refusal is about. Its key names an inner feature.
 fn authored_styles(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<BTreeSet<String>> {
@@ -200,6 +236,27 @@ fn authored_styles(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<BTree
     let name = |id: StyleId| format!("`{}`", id.name().replace('_', "-"));
     let styles = sites.iter().map(|site| site.binding(plan)?.style_id());
     styles.map(|id| id.map(name)).collect()
+}
+
+/// Names the attributes for which Android refuses an audio.
+fn audio_repair(plan: &Plan) -> Option<String> {
+    use exact_core_plan::native_tables::{audio_takes, is_audio};
+    use exact_core_plan::BindingKey;
+    use exact_schema::PropId;
+    let audios = plan.nodes.iter().filter(|node| is_audio(plan, node));
+    let bindings = audios.flat_map(|node| node.bindings.iter());
+    let names = bindings.map(|id| plan.binding(id)).filter_map(|b| {
+        let timed = [PropId::CurrentTime, PropId::StartTime, PropId::EndTime];
+        let refused = timed.iter().any(|&id| b.is_prop(id)) || !audio_takes(plan, &b);
+        let name = PropId::from_wire(b.id).filter(|_| refused)?.name();
+        Some(format!("`{name}`"))
+    });
+    let names = Vec::from_iter(names.collect::<BTreeSet<_>>()).join(", ");
+    (!names.is_empty()).then(|| format!("Remove {names} from the audio. Android has no such player setting. To move the sound, use `fastSeek`."))
+}
+
+fn omit_call(host: &str) -> String {
+    format!("To keep the call on the other hosts, put it under `if page.platform != \"{host}\":`, with `resource page = exactPage() as shape Page` in the component and `type Page = {{ platform: string }}` in the file.")
 }
 
 /// A target may supply a more specific repair for the same binding.
@@ -240,10 +297,12 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host. The web and Android paint them in a `textarea` and an `input`, and a standalone iOS app in a `textarea`.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS, macOS or the web.",
-        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit `currentTime`.",
+        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit the event handlers that this check refuses.",
         "timers.wait.1" => "No host runs `wait=frame` yet. Remove it, and the timer runs at its deadline. To act on the next frame, use `every(frame, action)` in a task with `when`, and let the action end that condition.",
         "timers.wait.2" => "Only macOS runs `wait=update`. Remove it, and the timer runs at its deadline.",
         "timers.wait.3" | "timers.wait.4" => "No host runs `wait=scrollend` or `wait=idle` yet. Remove `wait=` and `max=`, and the timer runs at its deadline.",
+        "handlers.ratechange-target" => "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`.",
+        "handlers.event.ratechange" => "Remove `ratechange` here. The player on this host has no speed menu, so the speed is the `playbackRate` that the app binds.",
         "handlers.audio-target" | "handlers.event.waiting" | "handlers.event.playing" => exact_apple_tool::admit::AUDIO_BUFFER_HINT,
         "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
@@ -530,8 +589,20 @@ pub(super) fn push_admission_missing(
             let names = Vec::from_iter(styles.into_iter().flatten()).join(", ");
             let hint = if computed && names.contains("grid-template") {
                 Some(GRID_REPAIR.into())
+            } else if let Some(repair) = sites
+                .filter(|_| computed)
+                .and_then(|ids| overflow_repair(ctx.plan, ids))
+            {
+                Some(repair)
             } else {
-                guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from))
+                let audio = (host, key.as_str()) == ("android", "node.Audio");
+                let audio = audio.then(|| audio_repair(ctx.plan)).flatten();
+                (audio.or_else(|| guidance_for(key, count, sites)))
+                    .or_else(|| binding_repair(key).map(String::from))
+            };
+            let hint = match key.starts_with("command.") && host != "preview" {
+                true => Some([hint, Some(omit_call(host))].into_iter().flatten().collect::<Vec<_>>().join(" ")),
+                false => hint,
             };
             let what = match names.as_str() {
                 "" => format!("`{key}` ({uses})"),

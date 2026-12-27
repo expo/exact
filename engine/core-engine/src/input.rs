@@ -128,20 +128,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref()?;
         let first = session.target(name)?;
         #[cfg(exact_engine_development)]
-        if self.authored_test() && self.visible_mount(first).is_none() {
-            // Visits can repeat an ID. Keep a covered match for inspection and
+        {
+            // Visits and tabs can repeat an ID. Keep a covered match for inspection and
             // explicit refusal when the active surface has no copy.
-            let mut active = None;
+            let mut named = Vec::new();
             session.for_each_test_identifier(|id, key| {
-                if active.is_none()
-                    && key == name
-                    && id != first
-                    && self.visible_mount(id).is_some()
-                {
-                    active = Some(id);
+                if key == name && !self.beyond_inner_list(id) {
+                    named.push(id);
                 }
             });
-            return active.or(Some(first));
+            if !named.contains(&first) {
+                return named.first().copied();
+            }
+            if named.len() > 1 && self.visible_mount(first).is_none() {
+                let active = named
+                    .into_iter()
+                    .find(|id| self.visible_mount(*id).is_some());
+                return active.or(Some(first));
+            }
         }
         Some(first)
     }
@@ -247,7 +251,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | E::Ended
             | E::MediaError
             | E::TimeUpdate
-            | E::DurationChange => native_kind(kind),
+            | E::DurationChange
+            | E::RateChange => native_kind(kind),
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
             // A disabled search still owes the end even though its native header covers it.
@@ -318,7 +323,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
             let chrome = kind == E::Activate
-                // A native tab opens the menu and takes the drop of the button that it covers.
+                // A native tab opens the menu of the button that it covers. It takes its drop and
+                // hears that the dropped files could not be copied.
                 || matches!(
                     kind,
                     E::Contextmenu
@@ -326,6 +332,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         | E::LocalOver
                         | E::LocalDrop
                         | E::LocalDropPreviewed
+                        | E::FileError
                 )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
@@ -473,7 +480,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .find(|&kind| session.handler(id, kind).is_some())
     }
 
-    #[cfg(any(not(exact_native), not(exact_core_product)))]
     pub(super) fn hostless_input(&self) -> bool {
         !cfg!(exact_native) || self.authored_test()
     }
@@ -521,15 +527,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::Reveal { node } => self.authored_reveal(*node, writes),
             #[cfg(exact_engine_development)]
+            Event::Pan { node, by } => self.authored_pan(*node, *by, writes),
+            #[cfg(exact_engine_development)]
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
-            Event::Key { .. } | Event::Reveal { .. } | Event::Touch(_) | Event::View(_) => {
-                Verdict::AppRefused
-            }
+            Event::Key { .. }
+            | Event::Reveal { .. }
+            | Event::Pan { .. }
+            | Event::Touch(_)
+            | Event::View(_) => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -555,6 +565,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::CommitRefused;
                 };
                 if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+                    return Verdict::Dropped;
+                }
+                // A key goes to the focused element, which can have `aria-disabled`.
+                #[cfg(exact_engine_development)]
+                if !matches!(event, Event::Enter { .. }) && self.aria_disabled(&reader, id) {
                     return Verdict::Dropped;
                 }
                 let paste = matches!(event, Event::Paste { .. });
@@ -661,12 +676,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
-                        // Hosts report a refused turn as an error and ignore a dropped press.
-                        let doubles = cfg!(exact_host_appkit)
-                            && self.session.as_ref().is_some_and(|session| {
-                                session.handler(id, EventKind::Dblclick).is_some()
-                            });
-                        if empty_link || doubles {
+                        if empty_link {
                             return Verdict::Dropped;
                         }
                     }
@@ -931,7 +941,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::TimeUpdate
             | NativeEvent::Waiting
             | NativeEvent::Playing
-            | NativeEvent::DurationChange => {
+            | NativeEvent::DurationChange
+            | NativeEvent::RateChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }
             #[cfg(any(not(exact_core_product), exact_video_picture))]
@@ -1023,6 +1034,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .unwrap()
                         .dispatch_marked(id, Value::str(value), sample);
                 self.finish_input(id, event_kind, None, result, writes)
+            }
+            #[cfg(all(
+                exact_host_appkit,
+                any(not(exact_core_product), exact_file_input, exact_mac_file_drops)
+            ))]
+            NativeEvent::FileError => {
+                if request != 0 || !value.is_empty() {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let file = matches!(
+                    self.view.sites.site(session.core(), id),
+                    Some((Kind::File, _))
+                );
+                let finder = cfg!(exact_mac_file_drops)
+                    && session.reader().get(id).is_some_and(|row| {
+                        crate::transfer::with_drop_policy(&row.properties, |policy, _| {
+                            exact_core_plan::file_drop_filter(policy)
+                        }) == Some(true)
+                    });
+                if !file && !finder {
+                    return Verdict::Dropped;
+                }
+                self.deliver_action(
+                    id,
+                    event_kind,
+                    Some(Value::str(crate::forms::COPY_FAILED)),
+                    writes,
+                )
             }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {
@@ -1339,7 +1381,7 @@ pub(crate) mod input_scroll;
 #[cfg(exact_native)]
 #[path = "gesture_commit.rs"]
 mod gesture_commit;
-#[cfg(all(exact_native, not(exact_core_product)))]
+#[cfg(all(exact_native, exact_layout_pan))]
 pub(super) use gesture_commit::pan_off;
 
 #[cfg(any(

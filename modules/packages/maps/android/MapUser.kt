@@ -1,6 +1,5 @@
 package exact.modules.exact_maps
 
-import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -9,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Build
+import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import exact.android.ExactNativeEvents
@@ -28,6 +28,8 @@ import org.maplibre.geojson.Polygon
 
 private const val PEOPLE = "exact-people"
 private const val CONE = "exact-heading"
+/** The layers of the position, which stay above those of the points. */
+internal val POSITION = listOf("$PEOPLE-area", CONE, PEOPLE)
 
 private data class Position(val at: Place, val radius: Double, val heading: Double?) {
     init {
@@ -86,13 +88,21 @@ private class People(val source: GeoJsonSource) {
     val layers = listOf(area, cone, dot)
 }
 
-internal class MapSurface(context: Context, events: ExactNativeEvents) : MapContent(context, events), ComponentCallbacks {
+internal class MapSurface(context: Context, events: ExactNativeEvents) : MapContent(context, events) {
     private var positions = emptyList<Position>()
     private var drawn: List<Position>? = null
     private var people: People? = null
     private val labels = mutableListOf<View>()
 
-    init { context.registerComponentCallbacks(this) }
+    private var dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private var accent: Int? = null
+
+    override fun setColors(dark: Boolean, accent: Int?) {
+        super.setColors(dark, accent)
+        this.dark = dark
+        this.accent = accent
+        map?.style?.let(::paint)
+    }
 
     override fun layers(props: Map<String, String>): () -> Unit {
         val users = props["users"]?.let(::JSONArray)
@@ -124,7 +134,7 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCont
                 val source = GeoJsonSource(PEOPLE, data, GeoJsonOptions())
                 style.addSource(source)
                 people = People(source).also { it.layers.forEach(style::addLayer) }
-                paint(style, context.resources.configuration)
+                paint(style)
             } else {
                 live.source.setGeoJson(data)
             }
@@ -139,7 +149,7 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCont
         while (labels.size < positions.size) {
             val size = (40 * density).toInt()
             val label = View(context).apply { contentDescription = "My location" }
-            view.addView(label, 1, FrameLayout.LayoutParams(size, size))
+            view.addView(label, 1, FrameLayout.LayoutParams(size, size, Gravity.LEFT or Gravity.TOP))
             labels += label
         }
         placeLabels()
@@ -160,14 +170,9 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCont
         placeLabels()
     }
 
-    override fun onConfigurationChanged(configuration: Configuration) {
-        map?.style?.let { paint(it, configuration) }
-    }
-
-    private fun paint(style: Style, configuration: Configuration) {
+    private fun paint(style: Style) {
         val live = people ?: return
-        val dark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        val accent = when {
+        val accent = accent ?: when {
             Build.VERSION.SDK_INT >= 34 -> context.getColor(
                 if (dark) android.R.color.system_primary_dark else android.R.color.system_primary_light)
             Build.VERSION.SDK_INT >= 31 -> context.getColor(
@@ -184,11 +189,7 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCont
         style.addImage(CONE, bitmap)
     }
 
-    @Deprecated("The interface still asks for it.")
-    override fun onLowMemory() = Unit
-
     override fun destroy() {
-        context.unregisterComponentCallbacks(this)
         labels.clear()
         people = null
         super.destroy()

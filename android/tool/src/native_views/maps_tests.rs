@@ -629,9 +629,9 @@ const POINT_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "MapPoints.kt",
-        "context.registerComponentCallbacks(scheme)",
-        "",
-        "List is empty",
+        "?: accent ?: systemAccent()",
+        "?: systemAccent()",
+        "the accent of the page is",
     ),
     (
         "MapPoints.kt",
@@ -721,8 +721,13 @@ fn the_view_follows_the_app_and_frees_its_surface() {
         assert!(!manifest.contains(absent), "{absent}\n{manifest}");
     }
     assert!(places.join("jni/libmaplibre.so").is_file());
-    let record = fs::read_to_string(places.join("ExactModules.json")).unwrap();
-    assert!(record.contains("@exact/maps"), "{record}");
+    let app = dir.path().join("app.contract.app/app");
+    let record = crate::inspect(&app, &android_plan(&app)).unwrap();
+    assert!(record.implementations.contains_key("@exact/maps"));
+    assert_eq!(
+        fs::read(places.join("ExactModules.json")).unwrap(),
+        serde_json::to_vec_pretty(&record).unwrap()
+    );
     run_seeds(
         dir.path(),
         &places,
@@ -791,6 +796,66 @@ fn map_user_moves_independently() {
                 "point.x - 20",
                 "400f - 20",
                 "position did not move independently",
+            ),
+            (
+                "MapUser.kt",
+                ", Gravity.LEFT or Gravity.TOP",
+                "",
+                "a right-to-left window mirrors the position",
+            ),
+            (
+                "MapUser.kt",
+                "iconRotate(Expression.get(\"heading\")), ",
+                "",
+                "the cone does not turn",
+            ),
+            (
+                "MapUser.kt",
+                "iconImage(CONE), ",
+                "",
+                "the position has no cone",
+            ),
+            (
+                "MapUser.kt",
+                "setFilter(Expression.has(\"heading\"))",
+                "",
+                "a position without a heading has a cone",
+            ),
+            (
+                "MapUser.kt",
+                "240f, 60f",
+                "330f, 60f",
+                "the cone does not point north",
+            ),
+            (
+                "MapUser.kt",
+                "private var accent: Int? = null",
+                "private var accent: Int? = null\n    init { context.registerComponentCallbacks(object : android.content.ComponentCallbacks {\n        override fun onConfigurationChanged(next: Configuration) = Unit\n        override fun onLowMemory() = Unit\n    }) }",
+                "a refused position left a callback",
+            ),
+            (
+                "MapUser.kt",
+                "this.accent = accent",
+                "",
+                "the dot ignores the accent of the page",
+            ),
+            (
+                "MapUser.kt",
+                "this.dark = dark",
+                "",
+                "the dot ignores the dark scheme",
+            ),
+            (
+                "MapPoints.kt",
+                ".filter { it.id !in POSITION }",
+                "",
+                "an update of the same order moved layers",
+            ),
+            (
+                "MapUser.kt",
+                "if (style.layers.takeLast(layers.size).map { it.id } != layers.map { it.id }) for",
+                "for",
+                "an update of the same order moved layers",
             ),
         ],
         &[&user],

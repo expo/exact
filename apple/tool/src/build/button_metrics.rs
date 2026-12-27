@@ -10,10 +10,12 @@ use std::{
 
 pub(crate) use exact_core_plan::needs_button_metrics as sized;
 
-/// The files for what a button shows beside its title.
+/// Swift files for the button title and its accompanying content.
 pub(super) fn link_faces(plan: &Plan, reloadable: bool, sources: &mut Vec<PathBuf>) {
     let subtitle = reloadable || exact_core_plan::button_subtitles(plan);
     sources.swift(subtitle, "glass/ButtonSubtitle");
+    let fit = reloadable || exact_core_plan::shrinking_titles(plan);
+    sources.swift(fit, "glass/ButtonFit");
     let ink = reloadable || exact_core_link::plan_uses_prominent_glass(plan);
     sources.swift(ink, "glass/ButtonInk");
     let spinner = reloadable || exact_core_plan::button_spinner(plan);
@@ -53,6 +55,7 @@ fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32
 #[derive(Default)]
 pub(super) struct Content {
     symbols: BTreeSet<(String, String)>,
+    limits: BTreeSet<u8>,
     pub(super) titles: BTreeMap<(u32, u32), BTreeSet<String>>,
 }
 
@@ -146,47 +149,63 @@ pub(crate) fn target_error(
     None
 }
 
-pub(super) fn emit(
-    plan: &Plan,
-    worker: bool,
-    sources: &mut Vec<PathBuf>,
-    header: &mut String,
-    registry: &mut String,
-) {
-    sources.push(root().join("apple/glass/ButtonMetrics.swift"));
-    sources.push(root().join("apple/glass/ButtonEnvironment.swift"));
-    let prefix = if worker {
-        "exact_worker"
+/// A product without a text size limit keeps the single snapshot and its callbacks.
+pub fn emit_snapshots(limits: &BTreeSet<u8>, sources: &mut Vec<PathBuf>, registry: &mut String) {
+    if limits.is_empty() {
+        *registry += "typealias SessionButtonSnapshot = ButtonSnapshot\n";
     } else {
-        "exact_session"
-    };
-    *header += &format!(
-        "typedef void (*ExactButtonMeasure)(void *, uint32_t, uint32_t, const uint8_t *, size_t, int32_t, int32_t, int32_t, ExactSceneMetrics *);\n\
-         typedef void (*ExactButtonSymbol)(void *, const uint8_t *, size_t, ExactSceneMetrics *);\n\
-         bool {prefix}_button_metrics(void *, uint64_t, void *, ExactButtonMeasure, ExactButtonSymbol, void (*)(void *));\n"
-    );
-    let content = content(plan);
-    let faces = content
-        .titles
-        .into_iter()
-        .map(|((style, size), titles)| {
-            let titles: Vec<_> = titles.into_iter().collect();
-            format!("ButtonFace(style: {style}, size: {size}): {titles:?}")
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let symbols = content
-        .symbols
-        .into_iter()
-        .map(|(role, key)| format!("({role:?}, {key:?})"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    *registry += &format!(
-        "let publishButtonMetrics = {prefix}_button_metrics\n\
-         let admittedButtonSymbols: [(String, String)] = [{symbols}]\n\
-         let admittedButtons: [ButtonFace: [String]] = [{faces}]\n\
-         @MainActor func buttonOpening(_ view: SessionView, _ open: Bool) -> Bool {{ false }}\n\
-         @MainActor func prepareButtonMetrics(_ view: SessionView, _ raw: UnsafeMutableRawPointer, _ open: Bool) throws {{ try ButtonEnvironment.install(view, raw, open) }}\n\
-         @MainActor func refreshButtonMetrics(_ view: SessionView) {{ ButtonEnvironment.refresh(view) }}\n"
-    );
+        sources.swift(true, "glass/ButtonTextSizes");
+        let limits: Vec<_> = limits.iter().copied().collect();
+        *registry += &format!(
+            "typealias SessionButtonSnapshot = ButtonTextSizes\n\
+             let admittedButtonLimits: [UInt32] = {limits:?}\n"
+        );
+    }
+}
+
+impl Content {
+    pub(super) fn emit(
+        self,
+        worker: bool,
+        sources: &mut Vec<PathBuf>,
+        header: &mut String,
+        registry: &mut String,
+    ) {
+        sources.push(root().join("apple/glass/ButtonMetrics.swift"));
+        sources.push(root().join("apple/glass/ButtonEnvironment.swift"));
+        let prefix = if worker {
+            "exact_worker"
+        } else {
+            "exact_session"
+        };
+        *header += &format!(
+            "typedef void (*ExactButtonMeasure)(void *, uint32_t, uint32_t, const uint8_t *, size_t, int32_t, int32_t, int32_t, ExactSceneMetrics *);\n\
+             typedef void (*ExactButtonSymbol)(void *, const uint8_t *, size_t, ExactSceneMetrics *);\n\
+             bool {prefix}_button_metrics(void *, uint64_t, void *, ExactButtonMeasure, ExactButtonSymbol, void (*)(void *));\n"
+        );
+        emit_snapshots(&self.limits, sources, registry);
+        let faces = self
+            .titles
+            .into_iter()
+            .map(|((style, size), titles)| {
+                let titles: Vec<_> = titles.into_iter().collect();
+                format!("ButtonFace(style: {style}, size: {size}): {titles:?}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let symbols = self
+            .symbols
+            .into_iter()
+            .map(|(role, key)| format!("({role:?}, {key:?})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        *registry += &format!(
+            "let publishButtonMetrics = {prefix}_button_metrics\n\
+             let admittedButtonSymbols: [(String, String)] = [{symbols}]\n\
+             let admittedButtons: [ButtonFace: [String]] = [{faces}]\n\
+             @MainActor func buttonOpening(_ view: SessionView, _ open: Bool) -> Bool {{ false }}\n\
+             @MainActor func prepareButtonMetrics(_ view: SessionView, _ raw: UnsafeMutableRawPointer, _ open: Bool) throws {{ try ButtonEnvironment.install(view, raw, open) }}\n\
+             @MainActor func refreshButtonMetrics(_ view: SessionView) {{ ButtonEnvironment.refresh(view) }}\n"
+        );
+    }
 }

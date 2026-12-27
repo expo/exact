@@ -8,7 +8,15 @@ mod walk;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+/// The command line of this checkout, which the first test to ask for it builds.
 fn binary() -> PathBuf {
+    static BUILD: std::sync::Once = std::sync::Once::new();
+    BUILD.call_once(|| {
+        let build = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
+            .status();
+        assert!(build.unwrap().success());
+    });
     let exe = std::env::current_exe().unwrap();
     let dir = exe.parent().unwrap();
     let profile =
@@ -150,11 +158,6 @@ fn an_old_bun_is_named_before_the_app_is_published() {
 
 #[test]
 fn notes_cli_web() {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("exwc-")
         .tempdir_in("/tmp")
@@ -313,11 +316,6 @@ fn notes_four_rows_web() {
 }
 
 fn four_rows(name: &str) {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("ex-four-")
         .tempdir_in("/tmp")
@@ -340,13 +338,64 @@ fn four_rows(name: &str) {
     walk::close_only(&app, &dir, &["web"]).unwrap();
 }
 
+/// A link leads to a server that does not answer, so the browser shows its own error page.
+#[test]
+fn back_returns_from_a_page_without_the_app() {
+    let gone = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap();
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let app = scratch.path();
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+      text "Here" testId="here"
+      link "Leave" href="http://{gone}/" testId="leave"
+"#
+    );
+    let manifest = r#"{"name":"Away","app":{"id":"org.example.away","name":"Away"}}"#;
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
+    assert_eq!(
+        exact(app, &["open", "web", "/"]).unwrap()["verdict"],
+        "pass"
+    );
+    exact(app, &["press", "web", "leave"]).unwrap();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while exact(app, &["show", "web"]).unwrap()["verdict"] == "pass" {
+        assert!(std::time::Instant::now() < limit, "the page stayed");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let style = [
+        "set-style",
+        "web",
+        "here",
+        "--property",
+        "opacity",
+        "--value",
+        "0.5",
+    ];
+    for words in [&["requests", "web"][..], &["select", "web", "here"], &style] {
+        let refusal = exact(app, words).unwrap();
+        let finding = &refusal["findings"][0];
+        assert_eq!(finding["id"], "session.refused", "{refusal}");
+        assert!(
+            finding["message"]
+                .as_str()
+                .unwrap()
+                .contains("exact back web"),
+            "{refusal}"
+        );
+    }
+    assert_eq!(exact(app, &["back", "web"]).unwrap()["verdict"], "pass");
+    let shown = exact(app, &["select", "web", "here"]).unwrap();
+    assert_eq!(shown["verdict"], "pass", "{shown}");
+}
+
 #[test]
 fn hello_screen_and_presented_rows() {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("ex-hello-")
         .tempdir_in("/tmp")

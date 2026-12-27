@@ -167,6 +167,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             else TIER2_TEXT_C_HEADER);
     }
     swift_sources!(header; selected.transport => ["#include \"Carrier.h\"\n"]);
+    swift_sources!(header; selected.canonical => ["#include \"Canonical.h\"\n"]);
 
     crate::calls::emit(selected, &mut header, &mut swift);
     emit_session_and_input_links(selected, &mut header, &mut swift);
@@ -213,6 +214,14 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
     }
     if selected.field {
+        if selected.archive_plan.suggestions {
+            header.push_str(
+                "const uint8_t *exact_snapshot_suggestion(const void *, uint32_t, size_t *);\n",
+            );
+            swift.push_str("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { stringBytes { exact_snapshot_suggestion(scene.raw, id, $0) } }\n");
+            swift.push_str(include_str!("../../../apple/scene/Suggestions.swift"));
+            swift.push_str(include_str!("../swift/MacSuggestions.swift"));
+        }
         swift_sources!(swift; selected.archive_plan.writing_suggestions => [include_str!("../swift/WritingSuggestions.swift")]
             else include_str!("../swift/WritingSuggestionsStub.swift"));
         swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
@@ -322,6 +331,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
+    emit_canonical_links(selected, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
     emit_font_links(selected, &mut swift);
@@ -442,7 +452,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         }
         if selected.worker_engine && selected.dialogs {
             header.push_str(
-                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t);\n",
+                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n",
             );
             swift.push_str(include_str!("../swift/WorkerDialogs.swift"));
         } else if commands {
@@ -1107,11 +1117,35 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     paint: snapshot.row(id, .paint), inks: inks)
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
+  glyphView.paragraphId = id
   glyphView.syncMacIdentifier(testId ?? "")
   return true
 }"#], "false";
         "resetRecycledMacGlyphText(_ view: NSView, _ snapshot: Snapshot?, _ id: UInt32)" =>
             "(view as? MacGlyphTextView)?.resetForRecycle(keeping: snapshot?.sideText(id, .glyphlines))";
+    }
+}
+
+fn emit_canonical_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.canonical;
+        @MainActor "applyMacCanonical(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
+            "MacCanonical.of(host)?.apply(revision, snapshot)";
+        @MainActor "showMacCanonical(_ host: SessionView)" => "MacCanonical.of(host)?.show()";
+        @MainActor "scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ to: CGPoint)" =>
+            "MacCanonical.of(host)?.scroll(node, to)";
+        @MainActor "closeMacCanonical(_ host: SessionView)" => "MacCanonical.close(host)";
+        @MainActor "stillMacCanonical(_ host: SessionView) -> [(CALayer, Any?)]" =>
+            ["{ MacCanonical.still(host) }"], "[]";
+    }
+    hooks! { swift, selected.canonical;
+        @MainActor "giveMacCanonical(_ host: SessionView, _ source: String, _ image: CGImage)" =>
+            "MacCanonical.of(host)?.give(source, image)";
+    }
+    hooks! { swift, selected.canonical && selected.archive_plan.images;
+        @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
+    }
+    hooks! { swift, selected.canonical && selected.vectors;
+        "macCanonicalDrawings() -> Data" => ["{ macVectorData() }"], "Data()";
     }
 }
 

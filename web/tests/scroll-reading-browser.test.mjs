@@ -1,7 +1,8 @@
-import {expect} from 'bun:test';
-import {publishedPages} from './support/published-pages.mjs';
+import {expect, test} from 'bun:test';
+import {join} from 'node:path';
+import {press, publishedPages, text} from './support/published-pages.mjs';
 
-const {published} = publishedPages();
+const {newPage, publish, published} = publishedPages();
 
 published('an action reads and moves what scrolls', 'scroll-reading', `component App:
   state heard = ""
@@ -297,3 +298,125 @@ component App:
     await press('Photo 2');
     expect(await settled('/photo/2')).toBe(300);
   });
+
+// `windowLists` is also a name in the script of a page that windows a list.
+const named = virtual => `component App:
+  state read = ""
+  state shown = false
+  action look:
+    read = (match scrollMetrics("feed") { case some(m) => \`\${m.scrollTop} \${m.scrollHeight}\`, case none => "none" })
+  action reveal:
+    scrollIntoView("feed", 30, block="start", behavior="instant")
+  action seen(e: IntersectionObserverEntry):
+    shown = shown || e.isIntersecting
+  view:
+    column:
+      text shown.toString() testId="shown"
+      button "Reveal" press=reveal
+      button "Look" press=look
+      text read testId="read"
+      text "Named" id="windowLists"
+      list id="feed" virtualized=true height=120 estimated-item-height=40 ${virtual}:
+        for i in range(60) key=i:
+          row height=40:
+            text \`Row \${i}\` intersect=seen
+`;
+for (const [name, virtual] of [['every-row', 'scroll-snap-type="y mandatory"'], ['window', '']])
+  published(`an element of the app named windowLists hides no list (${name})`, `named-${name}`, named(virtual), '/',
+    async (page, mode) => {
+      expect(await page.locator('[data-k=window-rail]').count()).toBe(name === 'window' ? 1 : 0);
+      await page.waitForFunction(() => document.querySelector('[data-testid=shown]').textContent === 'true');
+      await press(page, 'Reveal');
+      await press(page, 'Look');
+      await page.waitForFunction(() => document.querySelector('[data-testid=read]').textContent === '1200 2400');
+      if (mode === 'development') expect(await page.evaluate(() => {
+        const host = document.body.sessionHost;
+        return host.revealRow(document.querySelector('#feed'), '30');
+      })).toEqual(name === 'window' ? true : expect.stringContaining('no virtualized list'));
+    });
+
+test('a command in a mount without a shadow root finds the elements of that mount', async () => {
+  const source = `type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  state read = ""
+  resource seen = exactGeometry("feed", threshold=0.5) as shape Seen
+  action by:
+    scrollBy("feed", 0, 200)
+  action look:
+    read = (match scrollMetrics("feed") { case some(m) => m.scrollTop.toString(), case none => "none" })
+  action row:
+    scrollIntoView("feed", 30, block="start", behavior="instant")
+  action tail:
+    scrollIntoView("tail", block="start")
+  action enter:
+    focus("tail")
+  action ask:
+    showModal("confirm")
+  action dismiss:
+    close("confirm")
+  view:
+    column:
+      button "By" press=by
+      button "Look" press=look
+      button "Row" press=row
+      button "Tail" press=tail
+      button "Enter" press=enter
+      text read testId="read"
+      text (match seen.scroll { case some(p) => p.visibleKeys.join(","), case none => "none" }) testId="seen"
+      list id="feed" testId="feed" virtualized=true height=120 estimated-item-height=40:
+        for i in range(60) key=i:
+          row height=40:
+            text i.toString()
+      scroll height=60 testId="box":
+        column:
+          view height=300
+          button "End" id="tail"
+      button "Ask" press=ask
+      dialog id="confirm" testId="confirm" aria-label="Confirm":
+        button "Dismiss" press=dismiss
+`;
+  for (const flags of [['--embed'], ['--embed', '--dev']]) {
+    const {site} = publish('mounts', source, ...flags);
+    const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
+      new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
+        : new Response(`<!doctype html><div id="ex1-feed"></div><div id="a"></div><div id="b"></div><script type="module">
+          import {mount} from '/index.js';
+          for (const id of ['a', 'b']) mount(document.getElementById(id), {shadow: false});
+        </script>`, {headers: {'content-type': 'text/html'}})});
+    const page = await newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(server.url.href);
+      const second = page.locator('#b');
+      const shows = async (keys, top) => {
+        await second.getByTestId('seen').getByText(keys, {exact: true}).waitFor();
+        expect(await second.getByTestId('feed').evaluate(node => node.scrollTop)).toBe(top);
+      };
+      await shows('0,1,2', 0);
+      await press(second, 'By');
+      await shows('5,6,7', 200);
+      await press(second, 'Look');
+      expect(await text(second, 'read')).toBe('200');
+      await press(second, 'Row');
+      await shows('30,31,32', 1200);
+      await press(second, 'Tail');
+      expect(await second.getByTestId('box').evaluate(node => node.scrollTop)).toBeGreaterThan(200);
+      await press(second, 'Enter');
+      expect(await page.evaluate(() => document.querySelector('#b').contains(document.activeElement)
+        && document.activeElement.textContent)).toBe('End');
+      const open = () => page.getByTestId('confirm').evaluateAll(all => all.map(dialog => dialog.open));
+      await press(second, 'Ask');
+      expect(await open()).toEqual([false, true]);
+      await press(second, 'Dismiss');
+      expect(await open()).toEqual([false, false]);
+      const first = page.locator('#a');
+      expect(await text(first, 'seen')).toBe('0,1,2');
+      for (const id of ['feed', 'box']) expect(await first.getByTestId(id).evaluate(node => node.scrollTop), id).toBe(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await page.context().close();
+      server.stop(true);
+    }
+  }
+}, 120000);

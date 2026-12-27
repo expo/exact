@@ -206,8 +206,37 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         "followAppNamedBoxes(_ host: SessionView, _ snapshot: Snapshot)" =>
             "(host.dialogHostStorage as? MacDialogHost)?.stack.forEach { $0.movePopover?(snapshot) }";
     }
+    if selected.archive_plan.apple_backdrop {
+        // Dialogs sync before the applier updates the views' colour scopes.
+        hooks! { swift, selected.scene_admission;
+            "macDialogAppearance(_ snapshot: Snapshot, _ id: UInt32) -> NSAppearance?" => [r#"{
+  var current: UInt32? = id
+  while let node = current {
+    if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope),
+      let appearance = macSchemeAppearance(scope.scheme & 3) { return appearance }
+    current = UInt32(exactly: snapshot.parent(node))
+  }
+  return nil
+}"#], "nil";
+        }
+    }
+    hooks! { swift, selected.dialogs && selected.archive_plan.modal_panels;
+        "macDialogCanOpen(_ snapshot: Snapshot, _ id: UInt32, _ modal: Bool) -> Bool" =>
+            "exact_snapshot_dialog_can_open(snapshot.raw, id, modal)", "!snapshot.inert(id)";
+        "updateModalPanel(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ modal: Bool)" =>
+            [r#"{
+  if exact_snapshot_set_modal_panel(snapshot.raw, id, modal) {
+    host.refreshDialogGates(id, snapshot)
+  }
+}"#];
+    }
     let custom_sheet = selected.focus_events || orders_items(selected);
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
+        if selected.archive_plan.apple_backdrop {
+            include_str!("../swift/DialogBackdrop.swift")
+        } else {
+            "@inline(__always) func updateMacDialogBackdrop(_: NSView, _: Snapshot, _: UInt32, _: MacDialogHost) {}\n"
+        },
         if selected.archive_plan.popover_side {
             include_str!("../swift/PopoverSide.swift")
         } else {

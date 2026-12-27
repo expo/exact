@@ -361,7 +361,7 @@ impl Session {
         if !_rev.gradients.is_empty() {
             return false;
         }
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         if !_rev.markdown_runs.is_empty() {
             return false;
         }

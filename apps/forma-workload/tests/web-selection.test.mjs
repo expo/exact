@@ -38,7 +38,8 @@ browserTest('select-starter answers at the presented revision by test id and poi
   const [x, y, presented] = await page(id => {
     const host = document.body.sessionHost;
     const box = host.node(id).getBoundingClientRect();
-    return [box.x + box.width / 2, box.y + box.height / 2, host.frame().at.presented];
+    // The caption fills the button inside its padding.
+    return [box.x + 2, box.y + box.height / 2, host.frame().at.presented];
   }, target);
   const sample = await measuredSelection(app, env, carrier);
   const { selection: answer } = passed(sample);

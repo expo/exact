@@ -14,7 +14,7 @@ private final class Dot: MKAnnotationView {
     if disk.superlayer == nil {
       frame.size = CGSize(width: 20, height: 20)
       displayPriority = .required
-      zPriority = .min
+      zPriority = .init(rawValue: 1)
       isEnabled = false
       #if os(macOS)
         wantsLayer = true
@@ -85,7 +85,7 @@ private final class Dot: MKAnnotationView {
   #endif
 }
 
-final class MapSurface: MapMarkers {
+final class MapSurface: MapContent {
   private var rejected = false
 
   override func reject(_ field: String, _ detail: String) throws {
@@ -177,7 +177,10 @@ final class MapSurface: MapMarkers {
   override func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView?
   {
     guard let pin = annotation as? Position else {
-      return super.mapView(mapView, viewFor: annotation)
+      let view = super.mapView(mapView, viewFor: annotation)
+      // The points of a file lie below the position, and markers above it.
+      if view?.reuseIdentifier == "dot" { view?.zPriority = .min }
+      return view
     }
     let view = Dot(annotation: pin, reuseIdentifier: nil)
     view.show(pin)

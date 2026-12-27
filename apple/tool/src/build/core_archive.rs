@@ -68,7 +68,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     let catalogue = &plan.catalogue;
     let piece = plan.piece.as_str();
     let mut args = core_archive_args(directory, target, piece);
-    let text = if plan.tier2_stress_lab {
+    let text = if plan.canonical {
+        "canonical-text"
+    } else if plan.tier2_stress_lab {
         "tier2-stress-lab"
     } else {
         "tier2-text"
@@ -199,6 +201,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
             (plan.slider_neutral, "exact_slider_neutral"),
+            (plan.select_push, "exact_select_push"),
             (plan.uikit.slider_thumbless, "exact_slider_thumbless"),
             (plan.bound_path, "exact_bound_path"),
             (plan.uikit.vector_clips, "exact_vector_clips"),
@@ -217,7 +220,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             ),
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.picture, "exact_video_picture"),
-            (plan.playback.part, "exact_video_part"),
+            (
+                plan.playback.part || plan.playback.audio_part,
+                "exact_video_part",
+            ),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.sounds, "exact_sounds"),
@@ -269,8 +275,10 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
+        (true, "exact_apple_backdrop"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
+        (true, "exact_popovers"),
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_pane_choice"),
@@ -302,6 +310,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
+        (true, "exact_select_push"),
         (true, "exact_slider_thumbless"),
         (true, "exact_slider_limits"),
         (true, "exact_suggestions"),
@@ -424,6 +433,8 @@ pub struct CoreArchivePlan {
     pub images: bool,
     pub worlds: bool,
     pub tier2: bool,
+    /// Whether the canonical renderer draws the page. The engine then lays text out in its font.
+    pub canonical: bool,
     /// Enable the `gestures` Cargo feature alongside `--cfg exact_apple_world` or
     /// `--cfg exact_tier2_text` when a world or Tier-2 product declares a gesture.
     pub gestures: bool,
@@ -459,8 +470,10 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub field_graphemes: bool,
+    pub apple_backdrop: bool,
     pub popover_side: bool,
     pub text_popover: bool,
+    pub modal_panels: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
@@ -508,11 +521,13 @@ pub struct CoreArchivePlan {
     pub header_default: bool,
     pub title_segments: bool,
     pub invokers: bool,
+    pub layout_pan: bool,
     pub interest: bool,
     pub file_picker: bool,
     pub file_cancel: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub select_push: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
     pub bound_path: bool,
@@ -607,6 +622,7 @@ impl CoreArchivePlan {
             reach,
             gaps,
         )?;
+        self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
@@ -680,8 +696,10 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.interest, "exact_interest"),
+        (plan.apple_backdrop, "exact_apple_backdrop"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
+        (plan.modal_panels, "exact_popovers"),
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
         (plan.geometry_observers, "exact_geometry_observers"),
@@ -697,6 +715,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.layout_pan, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.slider_limits, "exact_slider_limits"),

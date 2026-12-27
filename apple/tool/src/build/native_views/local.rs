@@ -396,8 +396,18 @@ fn resolve_packages(
             library.swift(&module)
         } else {
             let mut bindings = String::new();
-            if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
-                bindings.push_str("typealias MapSurface = MapCamera\n");
+            if id == local::MAPS_PROVIDER {
+                let level = local::maps::Level::of(plan);
+                if level == local::maps::Level::Camera {
+                    bindings.push_str("typealias MapSurface = MapCamera\n");
+                } else if !level.has_points() {
+                    let name = if level.has_user() {
+                        "MapContent"
+                    } else {
+                        "MapSurface"
+                    };
+                    writeln!(bindings, "typealias {name} = MapLayers").unwrap();
+                }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
             for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
@@ -685,6 +695,25 @@ enum Composition<'a> {
 }
 
 impl Packages {
+    pub(crate) fn check_widget_product(&self, manifest: &contract::Manifest) -> Result<(), String> {
+        if let Some(name) = crate::build::widgets::own::product(manifest) {
+            self.graph.widget(name)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::build) fn attach_widget_product(
+        &self,
+        name: &str,
+        ctx: &Build<'_>,
+        args: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let mut graph = self.graph.widget(name)?;
+        let search = graph.build(ctx, &self.lock, args)?;
+        args.extend(search);
+        graph.copy_bundles(ctx.resources)
+    }
+
     pub(in crate::build) fn ios_entitlements(
         &self,
         manifest: &contract::Manifest,
@@ -951,8 +980,13 @@ impl Packages {
         &mut self,
         plan: &Plan,
         manifest: &serde_json::Value,
+        origin: bool,
     ) -> Result<(), String> {
         self.share_claim = manifest["share_target"]["claim"] == "acknowledged";
+        // The view holds the claim, and a change of login replaces the view.
+        if self.share_claim && origin {
+            return Err("An app with an account collection cannot use share_target.claim. Remove claim to take a share out of the inbox when its route opens.".into());
+        }
         if self.share_claim
             && !calls(plan).any(|row| {
                 let id = plan.str(row.package);
@@ -1171,12 +1205,13 @@ impl Packages {
             let mut files = provider.sources.clone();
             if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
             {
-                let layers = files
-                    .iter_mut()
-                    .find(|p| p.ends_with("MapLayers.swift"))
-                    .ok_or("Missing map layers")?;
-                *layers = ctx.out.join("MapMarkers.swift");
-                fs::write(layers, local::maps::markers_for_user()).map_err(|e| e.to_string())?;
+                for file in &mut files {
+                    let name = file.file_name().unwrap().to_string_lossy();
+                    if let Some(source) = local::maps::under_user(&name) {
+                        *file = ctx.out.join(&*name);
+                        fs::write(file, source).map_err(|e| e.to_string())?;
+                    }
+                }
             }
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)

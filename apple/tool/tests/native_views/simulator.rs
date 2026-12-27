@@ -184,6 +184,17 @@ fn map_position_moves_without_the_camera() -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "presses a cluster and a point on an owned iOS simulator"]
+fn map_points_open_a_cluster_and_send_the_place_id() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "d-maps-points-apple",
+        "../../../modules/packages/maps/tests/places/points.contract",
+        "testMapPoints",
+        include_str!("../../../../modules/packages/maps/tests/places/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "drags a MapKit view on an owned iOS simulator"]
 fn map_reports_a_pan_and_a_camera_change_across_the_date_line() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -294,13 +305,13 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
 #[test]
 #[ignore = "compiles the MapKit projection against the generated Swift types"]
 fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
-    map_window("app.contract", "Viewport.swift")
+    map_window("points.contract", "Viewport.swift")
 }
 
 #[test]
 #[ignore = "moves the position annotation in a MapKit window"]
 fn map_user_window() -> exact_apple_tool::Result<()> {
-    map_window("user.contract", "Position.swift")
+    map_window("position.contract", "Position.swift")
 }
 
 fn map_window(contract: &str, test: &str) -> exact_apple_tool::Result<()> {
@@ -320,18 +331,6 @@ fn map_window(contract: &str, test: &str) -> exact_apple_tool::Result<()> {
         triple: "arm64-apple-macos14",
         has_exact_modules: false,
     };
-    let user = exact_module_schema::local::maps::Level::of(&plan).has_user();
-    if !user {
-        let camera = tempfile::tempdir()?;
-        let bare = contract::compile_path(&app.join("camera.contract")).unwrap();
-        let bare_ctx = local::Build {
-            out: camera.path(),
-            ..ctx
-        };
-        local::macos(&bare, &app)?.attach(&bare_ctx, &mut vec![])?;
-        let bindings = std::fs::read_to_string(camera.path().join("ExactMapsBindings.swift"))?;
-        assert!(!bindings.contains("MapPolyline"));
-    }
     local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
     let bin = out.join("viewport");
     let mut args = strings(&[
@@ -346,14 +345,17 @@ fn map_window(contract: &str, test: &str) -> exact_apple_tool::Result<()> {
         "-lExactAppModules",
         "-lExactModules",
         out.join("ExactMapsBindings.swift").to_str().unwrap(),
-        package.join("swift/MapProvider.swift").to_str().unwrap(),
     ]);
-    if user {
-        args.push(out.join("MapMarkers.swift").display().to_string());
-        args.push(package.join("swift/MapUser.swift").display().to_string());
-    } else {
-        assert!(!fs::read_to_string(out.join("ExactMapsBindings.swift"))?.contains("MapUser"));
-        args.push(package.join("swift/MapLayers.swift").display().to_string());
+    let user = exact_module_schema::local::maps::Level::of(&plan).has_user();
+    for file in ["MapProvider", "MapLayers", "MapPoints", "MapUser"] {
+        let name = format!("{file}.swift");
+        // The build writes the sources that it changes for a position beside the bindings.
+        let staged = out.join(&name);
+        if staged.exists() {
+            args.push(staged.display().to_string());
+        } else if user || file != "MapUser" {
+            args.push(package.join("swift").join(name).display().to_string());
+        }
     }
     args.extend(strings(&[
         package.join("tests").join(test).to_str().unwrap(),
@@ -361,7 +363,62 @@ fn map_window(contract: &str, test: &str) -> exact_apple_tool::Result<()> {
         bin.to_str().unwrap(),
     ]));
     run_swift(&args, out)?;
-    run(bin.to_str().unwrap(), &[])?;
+    run(
+        bin.to_str().unwrap(),
+        &[package.join("tests").to_string_lossy().into_owned()],
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "compiles the MapKit provider for every kind of map"]
+fn a_map_links_only_what_it_places() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build::native_views::local, run, strings};
+    let app = repo_root().join("modules/packages/maps/tests/places");
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let link = |contract: &str| -> exact_apple_tool::Result<(String, String)> {
+        let temp = tempfile::tempdir()?;
+        let out = temp.path();
+        let ctx = local::Build {
+            out,
+            cache: out,
+            resources: out,
+            sdk: &sdk,
+            sdk_name: "macosx",
+            triple: "arm64-apple-macos14",
+            has_exact_modules: false,
+        };
+        let plan = contract::compile_path(&app.join(contract)).unwrap();
+        local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
+        let library = out.join("libExactMaps.a").display().to_string();
+        Ok((
+            fs::read_to_string(out.join("ExactMapsBindings.swift"))?,
+            run("nm", &[library])?,
+        ))
+    };
+    let camera = link("camera.contract")?;
+    assert!(!camera.0.contains("MapPolyline"));
+    let layers = link("app.contract")?;
+    assert!(layers.0.contains("typealias MapSurface = MapLayers"));
+    let user = link("user.contract")?;
+    let points = link("points.contract")?;
+    let both = link("position.contract")?;
+    let points_only = ["MapPoints", "MapFilter", "PointFile", "DotView"];
+    let user_only = ["MapUser", "8Position"];
+    for (names, with, without) in [
+        (
+            &points_only[..],
+            [&points, &both],
+            [&camera, &layers, &user],
+        ),
+        (&user_only[..], [&user, &both], [&camera, &layers, &points]),
+    ] {
+        for name in names {
+            assert!(with.iter().all(|map| map.1.contains(name)), "{name}");
+            let absent = |map: &&(String, String)| !map.0.contains(name) && !map.1.contains(name);
+            assert!(without.iter().all(absent), "{name}");
+        }
+    }
     Ok(())
 }
 

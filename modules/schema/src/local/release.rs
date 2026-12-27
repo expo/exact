@@ -367,6 +367,12 @@ fn selected_release(
                 );
                 crate::digest::sha256_hex(maps::web(level).as_bytes())
             } else {
+                if level.has_points() {
+                    implementations.insert(
+                        format!("{MAPS}/points"),
+                        crate::digest::sha256_hex(maps::SWIFT_POINTS),
+                    );
+                }
                 if layers {
                     implementations.insert(
                         format!("{MAPS}/layers"),
@@ -421,6 +427,7 @@ fn selected_release(
         }
         if target == Target::Android {
             records_location(&app, &unit.schema)?;
+            launches(&app, &unit.schema)?;
         }
         if matches!(target, Target::Linux | Target::Windows) {
             for grant in grants {

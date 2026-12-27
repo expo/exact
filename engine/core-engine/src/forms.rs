@@ -2,6 +2,16 @@
 use super::*;
 use exact_core::SmallSort;
 
+/// The only import failure a handler receives. Keep provider URLs and system errors private.
+#[cfg(any(
+    feature = "form-controls",
+    all(
+        exact_host_appkit,
+        any(not(exact_core_product), exact_file_input, exact_mac_file_drops)
+    )
+))]
+pub(crate) const COPY_FAILED: &str = "copy-failed";
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -23,10 +33,6 @@ mod desktop {
     use super::*;
     use exact_plan::EventKind;
     use exact_scene::Snapshot;
-
-    /// What a file input's `error` action gets when the chosen files could not be copied.
-    /// It names no path and no error of the system.
-    pub(crate) const COPY_FAILED: &str = "copy-failed";
 
     /// The options for the next file dialog. As in a browser, a change leaves an open one alone.
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -408,8 +414,6 @@ mod desktop {
         }
     }
 }
-#[cfg(all(feature = "form-controls", exact_dynamic_host, not(exact_native)))]
-pub(crate) use desktop::COPY_FAILED;
 #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
 pub use desktop::{options, Choice, Choices, FileInput, Picker};
 #[cfg(all(

@@ -60,8 +60,9 @@ internal fun syncSceneImageDemands(
             val n = scene.nodes[id] ?: continue
             if (n.isCovered || (n.isDialogRoot && !isDialogOpen(id))) continue
             val measure = IMAGE_SIZES && n.flags and FLAG_IMAGE_SIZE != 0 && n.kind == KIND_IMAGE
-            if (!IMAGE_EVENTS && !measure && (n.width <= 0f || n.height <= 0f)) continue
+            // A run of a paragraph has no box of its own.
             val icon = if (INLINE_ATOMS) n.atomPicture(url, density) else 0
+            if (!IMAGE_EVENTS && !measure && icon == 0 && (n.width <= 0f || n.height <= 0f)) continue
             var absX = if (n.isDialogRoot) 0f else n.x + (scene.columnOf(id)?.colX ?: 0f)
             var absY = if (n.isDialogRoot) 0f else n.y
             var hidden = false

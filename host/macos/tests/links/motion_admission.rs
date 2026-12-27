@@ -100,6 +100,8 @@ component App:
         assert_eq!(swift.contains("enum MotionWire"), expected);
         assert!(swift.contains("let macScaleKeyframes: Bool = false"));
         assert_eq!(swift.contains("CAKeyframeAnimation"), expected);
+        assert_eq!(swift.contains("var factors: CGPoint {"), expected);
+        assert!(!swift.contains("var planarAngle: CGFloat"));
     }
     let bad = contract::compile(
         &source.replace("from opacity=0", "from opacity=0 background-color=\"blue\""),
@@ -160,6 +162,11 @@ component App:
         let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
         assert!(
             swift.contains(&format!("let macScalePairs: Bool = {pairs}")),
+            "{scale}"
+        );
+        assert_eq!(
+            swift.matches("var factors: CGPoint {").count(),
+            1,
             "{scale}"
         );
     }

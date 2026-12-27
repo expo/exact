@@ -48,8 +48,8 @@ fn a_host_without_suggestions_refuses_the_list_by_name() {
             &["web", "linux", "windows"][..],
             "the slider moves by `step`",
         ),
-        (FRUIT, &["web", "ios"][..], button),
-        (&day, &["web"][..], button),
+        (FRUIT, &["web", "ios", "macos"][..], button),
+        (&day, &["web", "ios"][..], button),
         (&time, &["web"][..], button),
         (&moment, &["web"][..], button),
         (&ink, &["web"][..], button),
@@ -152,9 +152,74 @@ fn a_list_names_one_datalist_of_its_component() {
 }
 
 #[test]
+fn two_datalists_with_one_id_never_stand_together() {
+    let list = |indent: &str, name: &str| {
+        format!("{indent}datalist id=\"fruits\":\n{indent}  option \"{name}\"\n")
+    };
+    let source = |lists: &str| {
+        let (field, _) = FRUIT.split_once("      datalist").unwrap();
+        format!("{field}{lists}")
+    };
+    let [inner, plum] = [list("        ", "Pear"), list("        ", "Plum")];
+    let fruit = "      if fruit == \"\":\n";
+    for lists in [
+        list("      ", "Pear") + &list("      ", "Plum"),
+        format!("{fruit}{inner}") + &list("      ", "Plum"),
+        format!("{fruit}{inner}      if fruit != \"\":\n{plum}"),
+    ] {
+        let error = contract::compile(&source(&lists)).unwrap_err();
+        assert_eq!(error.span.line, 5, "{lists}");
+        let says = "two datalists can have that id at once. Give each its own id.";
+        assert!(error.to_string().contains(says), "{lists}: {error}");
+    }
+    contract::compile(&source(&format!("{fruit}{inner}      else:\n{plum}"))).unwrap();
+}
+
+#[test]
 fn a_suggestion_needs_only_a_value() {
     let written = r#"option "5" value="5""#;
     contract::compile(&GOAL.replace(written, r#"option value="5""#)).unwrap();
     let error = contract::compile(&GOAL.replace(written, "option")).unwrap_err();
     assert!(error.to_string().contains("`value`"), "{error}");
+}
+
+#[test]
+fn only_ios_can_limit_dates_to_the_list() {
+    let source = r#"component App:
+  state day = "2026-03-08"
+  state history: string[] = ["2026-03-08", "2026-03-12"]
+  view:
+    column:
+      input type="date" list="days" -exact-list-only=true bind=day aria-label="Day"
+      datalist id="days":
+        for d in history key=d:
+          option value=d
+"#;
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    assert!(contract::unheeded_uses(&plan, "ios").is_empty());
+    for host in contract::MODULE_TARGETS {
+        for sites in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, sites, path);
+            if *host == "ios" {
+                result.unwrap();
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .iter()
+                        .any(|e| e.message.contains("Remove `-exact-list-only`")),
+                    "{host}"
+                );
+            }
+        }
+    }
+    for invalid in [
+        source.replace(r#"list="days""#, ""),
+        source.replace(r#"type="date""#, r#"type="time""#),
+        source.replace("only=true", r#"only="true""#),
+    ] {
+        let error = contract::compile(&invalid).unwrap_err();
+        assert!(error.to_string().contains("-exact-list-only"), "{error}");
+    }
 }
