@@ -244,6 +244,7 @@ On the web, iOS, Android, macOS and Linux, replace the `answer` dispatcher with 
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | Durable rows | macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
+| `pinch` and `pinchrelease` on a container | Keep both handlers and add `gesture="pinch(min-delta=0.05)"` to the element. The actions get the scale and the midpoint, as before. They run on the web and Android. See [Pinch a grid or a map](motion.md#pinch-a-grid-or-a-map). |
 
 For an app that scans labels, [port the image source](../../@main/modules/AUTHORING.md#port-a-label-scanner) with `exact module install scanner` on iOS and macOS.
 

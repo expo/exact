@@ -894,6 +894,7 @@ internal class CanvasAccessibility(
         }
         if (APP_SURFACES) view.describeSurface(node, info)
         if (DESCRIPTIONS) node.describe(info)
+        if (INTEREST) scene.describeHint(info, node)
         if (ACCESS_SETS) scene.describeAccessSet(info, node)
         if (INLINE_ATOMS) {
             if (node.kind == KIND_TEXT && node.label.isEmpty()) scene.spokenPills(node)?.let { info.contentDescription = it }

@@ -331,24 +331,18 @@ pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
 }
 
 /// Expand for publication without the arms that constant conditions exclude, and keep the calls
-/// that the `checked` expansion left unexpanded. In a file with such calls, only the arms that
-/// [`Expanded::folded_arms`] stands for are left out.
+/// that the `checked` expansion left unexpanded.
 pub fn expand_pruned(
     file: &File,
     capture_callers: bool,
     checked: &Expanded,
 ) -> (Expanded, Vec<SyntaxError>) {
     let kept = &checked.unexpanded;
-    let (mode, compiled) = match kept.is_empty() {
-        true => (Expansion::Pruned { owning: false }, None),
-        false => (Expansion::Folded, Some(kept)),
-    };
-    let (mut expanded, errors) = expand_with_sites(file, (capture_callers, mode), compiled);
+    let compiled = (!kept.is_empty()).then_some(kept);
+    let flags = (capture_callers, Expansion::Pruned { owning: false });
+    let (mut expanded, errors) = expand_with_sites(file, flags, compiled);
     hygiene(&mut expanded, file);
-    if !kept.is_empty() {
-        expanded.unexpanded = kept.clone();
-        expanded.decided_arms |= checked.decided_arms;
-    }
+    expanded.unexpanded = kept.clone();
     (expanded, errors)
 }
 
@@ -374,8 +368,7 @@ pub fn expand_selective_sites(
     }
     let mode = match (checked.decided_arms, checked.owning_arms) {
         (true, true) => Expansion::Full,
-        (true, false) => Expansion::Folded,
-        (false, owning) => Expansion::Pruned { owning },
+        (_, owning) => Expansion::Pruned { owning },
     };
     let flags = (capture_callers, mode);
     // Inlining a prepared body would substitute caller actions into nested defaults.

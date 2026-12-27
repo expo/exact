@@ -674,6 +674,9 @@ final class SessionView: UIView {
     flushHatchAppearanceRefresh(self)
     moveIntersections(self, nil)
     _ = resize(frame)
+    #if CANONICAL
+      CanonicalPages.of(self)?.show()
+    #endif
   }
   func resize(_ frame: CGRect) -> Bool {
     let changed = frame != self.frame
@@ -813,6 +816,9 @@ final class SessionView: UIView {
   func dispose() {
     guard beginHatchDispose(self) else { return }
     disposeSuggestions(self)
+    #if CANONICAL
+      CanonicalPages.close(self)
+    #endif
     closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()

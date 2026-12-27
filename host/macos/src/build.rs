@@ -493,6 +493,7 @@ impl PresentedApp {
         manifest.omit_assets(app, "macos", &dir, &self.plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
+        exact_apple_tool::build::stage_drag_reads(&dir, &self.plan, &self.map)?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;
@@ -537,7 +538,8 @@ fn compile_presented_app(
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
             .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
     }
-    let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
+    let (refusals, _) =
+        crate::admit::plan_refusals(&plan, app_dir, envelope.is_some(), account.is_some());
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
     let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
     used.map_err(BuildError::Admission)?;
@@ -599,11 +601,13 @@ fn admit_manifest(
     app_dir: &Path,
     plan: &Plan,
     standalone: bool,
+    account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
     let manifest = contract::Manifest::read(app_dir)?;
     manifest.admit_data_actor(standalone, !release)?;
-    let streams = manifest.native_streams(plan, standalone, !release)?;
+    let streams =
+        exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
 }
 
@@ -663,7 +667,13 @@ fn build_compiled(
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let standalone = !use_pack && origin.is_none();
-    let (manifest, streams) = admit_manifest(app_dir, plan, standalone, options.release)?;
+    let (manifest, streams) = admit_manifest(
+        app_dir,
+        plan,
+        standalone,
+        !use_pack && compiled.account.is_some(),
+        options.release,
+    )?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
         plan,
         app_dir,
@@ -1010,6 +1020,7 @@ fn build_compiled(
     let delivery_json = crate::links::updates::record_host(
         delivery_json,
         &selected,
+        &resources_dir,
         (plan, &compiled.plan_bytes),
         &vectors,
     )?;
@@ -1115,6 +1126,8 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
     for source in [
         "swift/Clock.c",
         "swift/FittingWidth.swift",
+        "swift/LinkOffer.swift",
+        "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
         "scene/Suggestions.swift",
         "include/Clock.h",
