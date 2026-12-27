@@ -1,5 +1,6 @@
 //! Replies to requests and calls, in the browser and without one.
-use super::{only_the_wrong_lines_fail, MANIFEST};
+use super::{only_the_wrong_lines_fail, run, BOTH, MANIFEST};
+use exact_diag::Severity;
 
 #[test]
 #[ignore = "compares a browser publication with the hostless driver"]
@@ -203,6 +204,7 @@ component App:
     column:
       button "Source" press=read testId="source"
       text (failed(reader) ? "failed" : pending(reader) ? "open" : match reader { case some(r) => "closed", case none => "" }) testId="status"
+      text (failure(reader)?.code ?? "") testId="code"
 "#;
     let reading = r#"test "module answer":
   answer call "openBrowser" with {"dismissed":true}
@@ -217,6 +219,14 @@ test "module failure":
   tap "source"
   expect text "status" == "failed"
   expect text "status" == "closed" // wrong
+test "module failures with codes":
+  fail call "openBrowser" as error "popup_blocked" times 1
+  tap "source"
+  expect text "code" == "popup_blocked"
+  fail call "openBrowser" as error "busy" times 1
+  tap "source"
+  expect text "code" == "busy"
+  expect text "code" == "popup_blocked" // wrong
 "#;
     let links = r#"use openBrowser, BrowserResult from "@exact/in-app-browser"
 routes nav:
@@ -446,6 +456,10 @@ export async function keepNote(term: string): Promise<{ title: string }> {
 test "sends of a package":
   answer call "openBrowser" with {"dismissed":true}
   expect sent openBrowser times == 0
+  expect sent note times == 0
+  expect sent shout times == 0
+  expect sent shout times == 1 // wrong
+  expect sent shout.0 == "a" // wrong
   tap "source"
   expect sent openBrowser times == 1
   expect sent openBrowser.0.url == "https://example.org/"
@@ -531,7 +545,110 @@ test "held failure":
   expect state count == 1 // wrong
 "#;
     let manifest = MANIFEST.replacen('{', r#"{"packages":["@exact/in-app-browser"],"#, 1);
-    only_the_wrong_lines_fail(&manifest, app, functions, suite);
+    let messages = only_the_wrong_lines_fail(&manifest, app, functions, suite);
+    let (hostless, web) = messages.split_at(messages.len() / 2);
+    assert_eq!(hostless, web);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_answers_of_another_shape_are_named() {
+    let types = r#"type Row = { id: string, size: number }
+source load(id: string) -> Row:
+  url "https://api.example.com/rows/{id}"
+"#;
+    // The first page shows no failure and sends nothing, so its script has the fewest messages.
+    let reads = r#"component App:
+  state id = "1"
+  resource shown = load(id) as shape Row
+  action next:
+    id = "2"
+  view:
+    column:
+      text (pending(shown) ? "waiting" : failed(shown) ? "failed" : shown.id) testId="shown"
+      button "Next" testId="next" press=next
+"#;
+    let sends = r#"source save(id: string) -> Row:
+  method "PUT"
+  url "https://api.example.com/saved/{id}"
+component App:
+  resource shown = load("1") as shape Row
+  mutation saved as shape Row
+  action keep:
+    send saved = save("1")
+  view:
+    column:
+      text (pending(shown) ? "waiting" : failed(shown) ? "failed" : shown.id) testId="shown"
+      text (failed(saved) ? "not saved" : pending(saved) ? "saving" : saved?.id ?? "") testId="saved"
+      button "Keep" testId="keep" press=keep
+"#;
+    let fits = r#"answer fetch "https://api.example.com/" with 200 {"id":"a","size":1}
+test "fits":
+  expect text "shown" == "a"
+"#;
+    let reading = r#"answer fetch "https://api.example.com/rows/1" with 200 {"id":"a","size":"private"} // misfit
+test "read":
+  expect text "shown" == "failed"
+test "the same line again":
+  expect text "shown" == "failed"
+test "held":
+  answer fetch "https://api.example.com/rows/1" with 200 {"id":7,"size":1} // misfit
+  before data
+  defer fetch "https://api.example.com/rows/1"
+  answer fetch "https://api.example.com/rows/2" with 200 {"id":"b","size":1}
+  expect text "shown" == "waiting"
+  clock data
+  answer fetch "https://api.example.com/rows/1" with 200 {"id":"a","size":1}
+  release fetch "https://api.example.com/rows/1"
+  expect text "shown" == "failed"
+  tap "next"
+  expect text "shown" == "b"
+test "a refusal by the server":
+  answer fetch "https://api.example.com/rows/1" with 500 "broken"
+  expect text "shown" == "failed"
+"#;
+    let sending = r#"answer fetch "https://api.example.com/rows/" with 200 {"id":"a","size":1}
+test "sends":
+  answer fetch "https://api.example.com/saved/" with 200 {"id":"b","size":1}
+  tap "keep"
+  expect text "saved" == "b"
+  answer fetch "https://api.example.com/saved/" with 200 {"id":"b"} // misfit
+  tap "keep"
+  expect text "saved" == "not saved"
+test "before a reload":
+  answer fetch "https://api.example.com/saved/" with 200 [] // misfit
+  tap "keep"
+  reload
+  expect text "shown" == "a"
+"#;
+    let manifest = MANIFEST.as_bytes();
+    for (app, suite) in [(reads, reading), (sends, sending)] {
+        let app = format!("{types}{app}");
+        let files: super::super::Files = &[
+            ("app.json", manifest),
+            ("app.contract", app.as_bytes()),
+            ("tests/fits.test.contract", fits.as_bytes()),
+            ("tests/misfits.test.contract", suite.as_bytes()),
+        ];
+        let misfit = |line: &&str| line.ends_with("// misfit");
+        let misfits = suite.lines().filter(misfit).count();
+        let warned = BOTH.iter().map(|command| {
+            let (out, _) = run(&format!("{command} tests"), files);
+            let warning = |f: &exact_diag::Diagnostic| f.severity == Severity::Warning;
+            assert!(out.findings.iter().all(warning), "{:#?}", out.findings);
+            assert_eq!(
+                out.findings.len(),
+                misfits,
+                "{command}: {:#?}",
+                out.findings
+            );
+            let messages = out.findings.into_iter().map(|f| f.message);
+            messages.collect::<Vec<_>>()
+        });
+        let [hostless, web] = warned.collect::<Vec<_>>().try_into().unwrap();
+        assert_eq!(hostless, web);
+        assert!(!web.concat().contains("private"), "{web:?}");
+    }
 }
 
 #[test]

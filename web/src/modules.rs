@@ -918,10 +918,7 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         _ => (mounted.into(), "$modHost?.destroy();"),
     };
     let call = crate::test_hooks::operation_call(plan, "ext", "args", call, "entry");
-    let refused = match command_answers(plan) {
-        true => "e?.cause==='targetGone'?e.cause:'Refused'",
-        false => "'Refused'",
-    };
+    let gone = pick(command_answers(plan), "e?.cause==='targetGone'?e.cause:");
     if host {
         init.push_str(&module_host(plan, census));
     }
@@ -945,9 +942,11 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         [""; 2]
     };
     format!(
-        "{init}function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
+        "{init}const moduleCode=e=>{gone}typeof e?.code==='string'&&/^[!-~]{{1,64}}$/.test(e.code)?e.code:'refused';\
+        function moduleRefuse(entry,e){{complete(entry.capability,{{kind:'Refused',code:moduleCode(e),message:String(e?.message??e)}});}}\
+        function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;{share}\
-        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:{refused},message:String(e?.message??e)}});}});}}\
+        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)moduleRefuse(entry,e);}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
     )
 }
@@ -1040,14 +1039,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     // `playbackLevel` goes on after a failure, which comes as an error in place of a value.
     let sample = select_template(
         "const /*fails{*/fault=v instanceof Error,value=fault?row.value:/*}else{*/value=/*}fails*/row.decode(v);\
-        if(turn(()=>{row.value=value;row.pending=false;row.failed=/*fails{*/fault/*}else{*/false/*}fails*/;row.failure=/*fails{*/fault?['refused',v.message,'']:/*}else{*//*}fails*/null;})!=='Accepted')throw Error('module sample refused');/*fails{*/LOG/*}else{*//*}fails*/}",
+        if(turn(()=>{row.value=value;row.pending=false;row.failed=/*fails{*/fault/*}else{*/false/*}fails*/;row.failure=/*fails{*/fault?[moduleCode(v),v.message,'']:/*}else{*//*}fails*/null;})!=='Accepted')throw Error('module sample refused');/*fails{*/LOG/*}else{*//*}fails*/}",
         "fails",
         crate::media::reads_level(plan),
     );
     // This failure does not pass the log of `wire_unhandled_failure_log`.
     let log = optional(plan.facts.development, || {
         let read = crate::resource::comma(&crate::resource::sources::failures(plan).head);
-        format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure [refused] '+v.message);")
+        format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure ['+moduleCode(v)+'] '+v.message);")
     });
     let sample = sample.replace("LOG", &log);
     // V8 reads the whole function around an `import()` again for its position, so this one has a

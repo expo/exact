@@ -138,11 +138,8 @@ fn committed(browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
         Some((name, row))
     });
     if let Some((name, row)) = source {
-        let (count, args) = sent.ok_or_else(|| {
-            Incomplete(format!(
-                "the browser counts only the sends of a mutation, and none sends to `{name}`"
-            ))
-        })?;
+        // The page keeps no count for a source that no action sends to.
+        let (count, args) = sent.unwrap_or_default();
         let args = (row.params.iter().zip(&args))
             .map(|(id, text)| decode(plan, plan.source_params[id.0 as usize].ty, text))
             .collect::<Option<_>>();

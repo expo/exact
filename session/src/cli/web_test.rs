@@ -609,13 +609,14 @@ impl Requests {
     }
 
     /// Put what the replies themselves found before the step that failed.
-    fn report(&self, finished: bool, result: &mut TestResult) {
+    fn report(self, finished: bool, result: &mut TestResult) {
         let mut table = self.faults.lock();
         let mut found = if finished { table.unmet() } else { Vec::new() };
         found.append(&mut table.errors);
         found.append(&mut result.failures);
         result.failures = found;
         result.hits = std::mem::take(&mut table.hits);
+        result.watch = self.watch;
     }
 }
 
@@ -994,6 +995,10 @@ pub(super) fn run(
                 }
             }
         }
+        if result.unknown.is_none() {
+            // Only `expect no failures` needs a page whose failures can be read.
+            let _ = checks::observe(&mut **browser, &mut requests);
+        }
         requests.report(finished, result);
         if result.unknown.is_none() {
             result.checkpoint = Some(journal.checkpoint());
@@ -1130,8 +1135,9 @@ impl<'a> Action<'a> {
                 requests.serve(browser, journal, true)?;
             }
             Self::Reload(url) => {
+                let observed = checks::observe(browser, requests);
                 if requests.faults.lock().watch_failures {
-                    checks::observe(browser, requests)?;
+                    observed?;
                 }
                 browser
                     .ask(&json!({"reload":true}))
