@@ -479,6 +479,10 @@ impl<'a> ColdContext<'a> {
     /// `node` [`may_change_at_content_height`].
     #[inline]
     pub fn may_change(&self, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        // A first layout asks only of the few boxes that hold such a layout.
+        if self.answers_generally() {
+            return may_change_at_content_height(tree, &self.state.arena, node);
+        }
         let may = self.may_change.get() != Some(false);
         debug_assert!(
             may || !self.resizes()
