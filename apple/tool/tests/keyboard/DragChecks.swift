@@ -189,6 +189,9 @@ extension KeyboardResizeMain {
     card.view.frame = Sheet.rest.offsetBy(dx: 0, dy: 100)
     root.addSubview(card.view)
     card.view.addSubview(list)
+    let initial = page.publications
+    hold(shown.minY)
+    check(page.publications == initial + 1, "a sliding sheet missed a stationary keyboard")
     hold(700)
     check(ends(shown.minY), "the page moved in a sheet that slides as a whole")
     card.view.frame.size.height -= 100

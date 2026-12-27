@@ -294,14 +294,20 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "a scroll moved the page to an undocking keyboard",
         ),
         (
+            "drag_stationary_keyboard",
+            "if let sliding {",
+            "if let sliding, false {",
+            "a sliding sheet missed a stationary keyboard",
+        ),
+        (
             "drag_slid_sheet",
-            ", !slidesSheet(of: scroll)",
+            ", sliding == nil",
             "",
             "the page moved in a sheet that slides as a whole",
         ),
         (
             "drag_sized_sheet",
-            " && page.frame.height >= rest.height - 1",
+            ", page.frame.height >= rest.height - 1",
             "",
             "the page stayed behind the finger in a sheet that changes its height",
         ),
