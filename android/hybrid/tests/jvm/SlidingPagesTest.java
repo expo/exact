@@ -32,6 +32,8 @@ final class SlidingPagesTest {
 
     private final int width;
     private final int direction;
+    /** How far the pages stand from the edge of their outlet. */
+    private int inset;
 
     private SlidingPagesTest() {
         this(0, 400, 0);
@@ -74,6 +76,7 @@ final class SlidingPagesTest {
 
     private void page(int id, int color) {
         node(id, 1).setChildren(new int[]{id * 10});
+        scene.getNodes().get(id).setX(inset);
         var card = node(id * 10, id);
         card.setHeight(100);
         card.setBgColor(color);
@@ -169,20 +172,24 @@ final class SlidingPagesTest {
     /** From where to where a picture shows across the window. */
     private static List<Float> across(Canvas canvas, RenderNode picture) {
         var saved = new ArrayList<float[]>();
-        float[] now = {0, 0, 400};
+        // The origin, the clip and the scale.
+        float[] now = {0, 0, 400, 1};
         for (var op : canvas.ops.subList(0, canvas.drawn.get(picture))) {
             if (op.op.startsWith("save")) saved.add(now.clone());
             else if (op.op.equals("restore")) {
                 now = saved.get(op.alpha - 1);
                 saved.subList(op.alpha - 1, saved.size()).clear();
-            } else if (op.op.equals("translate")) now[0] += op.l;
-            else if (op.op.equals("clipRect")) {
-                now[1] = Math.max(now[1], now[0] + op.l);
-                now[2] = Math.min(now[2], now[0] + op.r);
+            } else if (op.op.equals("translate")) now[0] += op.l * now[3];
+            else if (op.op.equals("scale")) {
+                now[0] += op.r * (1 - op.l) * now[3];
+                now[3] *= op.l;
+            } else if (op.op.startsWith("clip")) {
+                now[1] = Math.max(now[1], now[0] + op.l * now[3]);
+                now[2] = Math.min(now[2], now[0] + op.r * now[3]);
             }
         }
-        float left = now[0] + picture.x;
-        return List.of(Math.max(now[1], left), Math.min(now[2], left + picture.getWidth()));
+        float left = now[0] + picture.x * now[3];
+        return List.of(Math.max(now[1], left), Math.min(now[2], left + picture.getWidth() * now[3]));
     }
 
     private static void same(Object expected, Object actual, String why) {
@@ -333,6 +340,56 @@ final class SlidingPagesTest {
         var seen = across(canvas, pictures(canvas, label).get(0));
         boolean moves = seen.get(1) - seen.get(0) < 240;
         same(List.of(true, true, true), List.of(moves, seen.get(0) >= 80, seen.get(1) <= 320), why + " from and to " + seen);
+    }
+
+    /** A page beside a rail, in an outlet of its own or in one that also holds the rail. The page above has no colour. */
+    private static SlidingPagesTest besideARail(boolean shared) {
+        var trial = new SlidingPagesTest(shared ? 0 : 80, 240, 0);
+        trial.scene.getNodes().get(1).setBgColor(BLUE);
+        if (shared) {
+            trial.scene.getNodes().get(1).setWidth(400);
+            trial.inset = 80;
+            trial.scene.getNodes().get(2).setX(80);
+        }
+        return trial;
+    }
+
+    /** A swipe moves a page beside a rail only inside its own box, and one that is cancelled or refused leaves it in place. */
+    private static void swipesBesideARail() {
+        for (boolean shared : new boolean[]{false, true}) for (int edge : new int[]{0, 1}) {
+            for (String end : List.of("cancelled", "refused", "closed")) {
+                var why = end + (shared ? " in one outlet with the rail" : "") + " from edge " + edge;
+                var trial = besideARail(shared);
+                trial.open();
+                trial.rests(GREEN, "open");
+                onPredictiveBackStarted(trial.canvas, edge, 0, false);
+                onPredictiveBackProgressed(trial.canvas, 0.5f, edge, 0);
+                var draw = trial.after(0);
+                trial.keepsWithin(draw, "pb-exit", "swipes, " + why);
+                same(List.of(true, true), List.of(shows(draw, GREEN), shows(draw, RED)), "both pages show, " + why);
+                if (end.equals("cancelled")) onPredictiveBackCancelled(trial.canvas);
+                else {
+                    long token = onPredictiveBackInvoked(trial.canvas);
+                    if (end.equals("closed")) trial.close();
+                    onPredictiveBackCommitSettled(trial.canvas, token, false);
+                }
+                trial.keepsWithin(trial.after(40), "pb-exit", "goes on, " + why);
+                trial.rests(end.equals("closed") ? RED : GREEN, why);
+            }
+        }
+    }
+
+    /** The picture of a page goes over the next one without covering a rail in the same outlet. */
+    private static void goesOverBesideARail() {
+        var trial = besideARail(true);
+        trial.page(3, GREEN);
+        trial.view(3, KIND_FIELD);
+        trial.change(new int[0], 2, 3);
+        trial.keepsWithin(trial.after(60), "page-leaving", "opens");
+        trial.rests(GREEN, "open");
+        trial.change(new int[]{3, 30, 32}, 2);
+        trial.keepsWithin(trial.after(60), "page-leaving", "closes");
+        trial.rests(RED, "closed");
     }
 
     /** Both pages fade over what they stand on. Neither shows behind the other. */
@@ -737,6 +794,8 @@ final class SlidingPagesTest {
         goesAtOnce();
         goesAtOnceWhenAsked();
         staysInItsOutlet();
+        swipesBesideARail();
+        goesOverBesideARail();
         fadesOverTheOutlet();
         goesAtOnceWhenItIsNotInPlace();
         forgetsAPageWhoseChangeFailed();
