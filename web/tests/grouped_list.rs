@@ -294,6 +294,10 @@ fn grouped_list_browser_products() {
                     r#"component App:
   state selected = 0
   state days = 60
+  state added = 0
+  action add:
+    added = 3
+    selected = -1
   action choose(day: number):
     selected = day
   action jump(day: number):
@@ -305,11 +309,15 @@ fn grouped_list_browser_products() {
       button "Jump" press=jump(45) testId="jump"
       button "Fewer" press=count(20) testId="fewer"
       button "More" press=count(70) testId="more"
+      button "Add" press=add testId="add"
       list id="list" listStyle="inset-grouped"{window} height=500 testId="list":
         for day in range(days) key=day:
           section testId=`day-${{day}}`:
 {head}            row:
               button `Day ${{day + 1}}` press=choose(day) testId=`choose-${{day}}`
+            for i in range(day == 3 ? added : 0) key=i:
+              row:
+                text `Entry ${{i}}`
 {label}            footer:
               if selected == day:
                 text "Includes new cards"

@@ -2,7 +2,11 @@ import AppKit
 
 typealias PasteBoard = NSPasteboard
 
-func pastedHTML(_ board: NSPasteboard) -> Data? { board.data(forType: .html) }
+func pastedHTML(_ board: NSPasteboard) -> Data? {
+  // AppKit joins plain strings but returns HTML from only the first matching item.
+  guard board.pasteboardItems?.count == 1 else { return nil }
+  return board.data(forType: .html)
+}
 
 /// A single-line field that hears `paste` brings its own editor. The others share the window's.
 final class MacPasteCell: SceneTextFieldCell {

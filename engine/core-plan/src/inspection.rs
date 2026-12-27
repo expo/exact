@@ -147,7 +147,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let ignores_looks = !DOCUMENT && !p.looks.is_empty();
     let mut looks = p.looks.iter().flat_map(|l| l.bindings.iter()).peekable();
     let plays = ignores_looks && host.plays_press();
-    let pressed: BTreeMap<_, _> = crate::pressed_rows(p).filter(|_| plays).collect();
+    let pressed = exact_core::small_map(crate::pressed_rows(p).filter(|_| plays));
     let count = if ignores_looks {
         p.bindings.len()
     } else {
@@ -815,6 +815,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     if host == AdmissionHost::Gtk && !sites::range_input(p, &n) =>
                 {
                     Some("handlers.pointer-target")
+                }
+                #[cfg(not(exact_core_no_std))]
+                E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
+                    if host == AndroidCanvas
+                        && (matches!(name, Some("TextInput" | "NativeView" | "WebView"))
+                            || name == Some("Text") && runs::in_text(&opt_outs.mounts, &n)) =>
+                {
+                    Some("handlers.pointer-source")
                 }
                 E::Drop => match node_bindings(p, &n).find(|b| b.is_prop(PropId::DropAccept)) {
                     None => Some("handlers.drop-target"),

@@ -1,5 +1,6 @@
 //! Prepare the graph, work and mounted scene in the same core turn.
 use super::*;
+use exact_core::SmallSort;
 use exact_core_data::cell;
 use exact_core_eval::ResourcePart;
 
@@ -799,7 +800,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let mut region_reads = None;
             if let Some(region) = &state.region {
                 use exact_core_regions::template::Sole;
-                let mut changed: BTreeSet<usize> = candidate.changes.keys().copied().collect();
+                let mut changed = exact_core::small_set(candidate.changes.keys().copied());
                 if clock_changed {
                     changed.insert(clock);
                 }
@@ -1346,6 +1347,6 @@ pub(super) fn region_refusal(plan: &Plan, e: Trap) -> ActionError {
 pub(super) fn last_writes(writes: &mut Vec<(SlotsId, Value)>) {
     // Stable sorting keeps the final write first within each slot.
     writes.reverse();
-    writes.sort_by_key(|&(id, _)| id);
+    writes.small_sort_by_key(|&(id, _)| id);
     writes.dedup_by_key(|(id, _)| *id);
 }

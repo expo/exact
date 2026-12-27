@@ -4,6 +4,8 @@ use super::{examples, run, Scratch};
 mod function_requests;
 #[path = "web_tests/gestures.rs"]
 mod gestures;
+#[path = "web_tests/pages.rs"]
+mod pages;
 #[path = "web_tests/replies.rs"]
 mod replies;
 #[path = "web_tests/web_only.rs"]
@@ -193,8 +195,10 @@ fn burst_needs_the_hostless_reply_schedule() {
             .iter()
             .find(|f| f.message.contains("`burst`"))
             .unwrap_or_else(|| panic!("{command}: {out:?}"));
-        assert!(refusal.message.contains("exact test"), "{refusal:?}");
-        assert!(refusal.message.contains("macOS or Linux"), "{refusal:?}");
+        assert!(
+            refusal.message.contains("run `exact test` without a host."),
+            "{refusal:?}"
+        );
         assert_eq!(refusal.range.as_ref().unwrap().line, 2);
     }
 }

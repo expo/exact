@@ -299,6 +299,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
+        (true, "exact_slider_limits"),
         (true, "exact_composition"),
         (true, "exact_paste"),
         (true, "exact_paste_html"),
@@ -339,6 +340,7 @@ pub(super) fn dynamic_archive(
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
     let mut args = ios_dynamic_recipe(archive_path(&dir)?, target, (catalogue, piece), host);
+    push_quick(&mut args, host.quick);
     let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     run_archive(cargo, &args, library)
 }
@@ -407,6 +409,8 @@ pub struct CoreArchivePlan {
     pub target: String,
     pub deployment_target: Option<String>,
     pub development: bool,
+    /// The build stays on this machine ([`push_quick`]).
+    pub quick: bool,
     pub catalogue: String,
     pub piece: String,
     pub images: bool,
@@ -500,6 +504,7 @@ pub struct CoreArchivePlan {
     pub file_cancel: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub slider_limits: bool,
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
@@ -684,6 +689,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
+        (plan.slider_limits, "exact_slider_limits"),
     ])
 }
 
@@ -809,6 +815,7 @@ pub(super) fn archive_command(
         eprintln!("{first}");
     }
     let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
+    push_quick(&mut args, plan.quick);
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(store) = &plan.mac_store {
         if let Some(package) = &plan.mac_store_package {

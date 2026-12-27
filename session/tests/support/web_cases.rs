@@ -524,8 +524,8 @@ test "failed sign-in":
 fn seeded_web_inputs_need_the_intended_control_and_value() {
     let enter = r#"  type "free" key "Enter""#;
     for (seed, steps, reason) in [
-        ("", r#"  expect tree has "absent""#, "is missing"),
-        ("", r#"  expect tree missing "now""#, "still mounted"),
+        ("", r#"  expect tree has "absent""#, "tree to have"),
+        ("", r#"  expect tree missing "now""#, "tree to omit"),
         ("", r#"  type "q" key "Enter""#, "does not have the focus"),
         ("cancel-enter", enter, "did not submit"),
         (
@@ -600,7 +600,7 @@ fn seeded_web_observes_the_presented_document() {
         (
             "disappear",
             "  tap \"go\"\n  expect text \"now\" == \"\"",
-            "missing",
+            "no node has testId",
         ),
         ("back", "  tap \"go\"\n  back", "history"),
         ("", "  expect text \"now\" == \"wrong\"", "exists"),
@@ -611,7 +611,7 @@ fn seeded_web_observes_the_presented_document() {
             r#"  type "free" "X"
   expect text "echo" == "X"
   expect text "free" == """#,
-            r#"got "X""#,
+            r#"got Some("X")"#,
         ),
     ] {
         let out = run(steps, seed);
@@ -786,7 +786,7 @@ test "third":
         "{why}"
     );
     let third = tests[2]["failures"][0].as_str().unwrap();
-    assert!(third.contains("got \"Hello\""), "{out}");
+    assert!(third.contains("got Some(\"Hello\")"), "{out}");
 }
 
 fn check_timeout(seed: &str, stage: &str) {

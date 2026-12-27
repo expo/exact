@@ -1432,7 +1432,7 @@ Target: <path>, optional. Contract file or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
-  --host-pack <string>  optional. Host pack for dataActor.
+  --host-pack <string>  optional. Host pack that has to hold the app.
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
   --release             Check dataActor release eligibility.

@@ -450,6 +450,7 @@ pub(crate) struct OwnerPolicy {
     pub vertical_bar: bool,
     pub sidebar: bool,
     pub bar_width: bool,
+    pub bar_guide: bool,
     pub view_geometry: bool,
     pub document_regions: bool,
     pub inspector: bool,
@@ -543,6 +544,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         insets,
         reloadable: false,
         bar_width,
+        bar_guide: exact_core_plan::geometry_bar_guide(plan),
         vertical_bar,
         sidebar,
         view_geometry: exact_core_plan::geometry_view(plan)
@@ -839,7 +841,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let drag = hooks.hrefs && hooks.drag_links;
     swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
-        hooks.hrefs && (hooks.drag_links || hooks.menu_interactions) => [include_str!("../../../swift/LinkPreview.swift")];
+        hooks.menu_interactions || (hooks.hrefs && hooks.drag_links) => [include_str!("../../../swift/LinkPreview.swift")];
         drag => [
             include_str!("../../../motion/LocalTransfer.swift"),
             include_str!("../../../swift/LinkOffer.swift"),
@@ -1137,6 +1139,10 @@ impl super::SwiftHooks {
         sources.swift(self.swipe_actions, "swift/SwipeActions");
         let rests = dynamic || exact_core_plan::presentation::has_swipe_toggles(plan);
         sources.swift(self.snap && self.row_recycle && rests, "swift/SwipeRest");
+        sources.swift(
+            self.snap && self.row_recycle && self.appearance,
+            "list-placement/PageReuse",
+        );
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             sources.swift(true, "list-placement/GroupedTitle");

@@ -8,6 +8,7 @@ use exact_core::keyed::{
     schedule::{Group, Place, Site, Topology},
     tree::{Declarations, Node, Paged, Sparse, REFRESHES},
 };
+use exact_core::SmallSort;
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{ReadSite, Scope, Step, Trap};
 use exact_plan::{ArmsId, BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
@@ -683,7 +684,7 @@ impl Template {
             .filter_map(|(i, s)| Some((s.owner?.0, SlotsId(i as u32))))
             .collect();
         // Slots of different owners can be interleaved. Each arm reads in slot order.
-        initializers.sort_unstable_by_key(|&(arm, slot)| (arm, slot));
+        initializers.small_sort_by_key(|&(arm, slot)| (arm, slot));
         let arms = arm_flags(p, &self.tree, &self.scopes, &initializers);
         let forest = Forest {
             tree: self.tree,
@@ -757,10 +758,10 @@ fn arm_flags(
     for &(arm, _) in initializers {
         arms.mark(arm as usize, ArmFlags::SCOPED);
     }
-    // A whole render asks this at each loop and condition, so settle it from the plan once.
-    for arm in 0..p.arms.len() {
-        if forwards_children(tree, p, ArmsId(arm as u32)) {
-            arms.mark(arm, ArmFlags::FORWARDS);
+    // A whole render asks this at each loop, so settle it from the plan once.
+    for region in p.regions.iter().filter(|r| r.kind == RegionKind::Each) {
+        if splits_row(tree, region.arms.start) {
+            arms.mark(region.arms.start as usize, ArmFlags::FORWARDS);
         }
     }
     for (id, region) in p.regions.iter().enumerate() {
@@ -803,29 +804,22 @@ fn plain_leaves(tree: &Topology, p: &Plan, id: u32) -> bool {
     }
 }
 
-/// An arm with a single root can pass its span through a condition or
-/// component to the container that owns the next collection.
-fn forwards_children(tree: &Topology, p: &Plan, arm: ArmsId) -> bool {
-    let kind = p.region(p.arm(arm).region).kind;
-    if kind == RegionKind::Match {
-        return false;
-    }
-    match only_site(tree, Group::Arm(arm.0)) {
-        Some(Site::Branch(i)) => p.regions[i as usize].kind == RegionKind::When,
-        Some(Site::Use(_)) => true,
-        Some(Site::Node(id)) => {
-            // A keyed row of plain leaves needs only the row's own subscriptions.
-            kind != RegionKind::Each
-                || tree
-                    .children(Group::Node(id))
-                    .iter()
-                    .any(|child| match child.unpack() {
-                        Site::Node(n) => !tree.children(Group::Node(n)).is_empty(),
-                        _ => true,
-                    })
-        }
-        _ => false,
-    }
+/// A row of plain leaves, or of containers that hold only plain leaves, needs
+/// just its own subscriptions. Any other row keeps them for each child.
+fn splits_row(tree: &Topology, arm: u32) -> bool {
+    let holds = |group, test: &dyn Fn(u32) -> bool| {
+        tree.children(group)
+            .iter()
+            .any(|child| match child.unpack() {
+                Site::Node(id) => test(id),
+                _ => true,
+            })
+    };
+    holds(Group::Arm(arm), &|root| {
+        holds(Group::Node(root), &|id| {
+            !tree.children(Group::Node(id)).is_empty()
+        })
+    })
 }
 
 fn only_site(tree: &Topology, group: Group) -> Option<Site> {

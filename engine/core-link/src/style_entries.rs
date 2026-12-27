@@ -271,6 +271,11 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
                         (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
                         (F::Corner(i), V::Concentric(n)) => format!("concentric({i}, {n})"),
+                        (F::Corner(i), V::Display(radius)) => {
+                            // The session keeps the display's corner in the layout environment.
+                            insets = true;
+                            format!("display({i}, exact_core_plan::paint::{radius:?})")
+                        }
                         (F::Translate, V::Pair(p)) => format!("translate({p:?})"),
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
@@ -308,7 +313,12 @@ pub(super) fn style_entries<const EMIT: bool>(
                             format!("press_opacity_to({bits})")
                         }
                         (F::PressScale, V::Points(n)) => format!("press_scale({n})"),
-                        (F::PressBackgroundColor, V::Pair(p)) => {
+                        (F::PressBackgroundColor, V::RolePair(role, p))
+                            if host == AdmissionHost::Gtk =>
+                        {
+                            format!("press_background_role({role}, {p:?})")
+                        }
+                        (F::PressBackgroundColor, V::Pair(p) | V::RolePair(_, p)) => {
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),

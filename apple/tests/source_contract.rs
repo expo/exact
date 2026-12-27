@@ -1007,4 +1007,45 @@ fn activity_observation_follows_the_session() {
     let cancel = part(bridge, "func dispose() {", "\n  }");
     assert!(cancel.contains("for task in following { task.cancel() }"));
     assert!(cancel.contains("for tasks in followed.values { for task in tasks { task.cancel() } }"));
+    let start = part(bridge, "private func start(", "\n  }");
+    assert!(start.contains("pushed.contains(entry.kind) ? .token : nil"));
+    assert!(start.contains("pushType: pushType"));
+    let follow = part(bridge, "private func follow(", "\n  }");
+    let pushed = part(
+        follow,
+        "if pushed.contains(activity.attributes.kind)",
+        "\n    }",
+    );
+    assert!(pushed.contains("followed[activity.id]?.append("));
+    assert!(pushed.contains("activity.pushTokenUpdates"));
+    let row = part(bridge, "private func row(", "\n  }");
+    assert!(row.contains("!status.finished"));
+    assert!(row.contains("tokens[activity.id] ?? activity.pushToken"));
+}
+
+#[test]
+fn swift_reads_sparse_tables_only_through_accessors() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../scene/tables/scene.json")).unwrap();
+    let names: Vec<_> = schema["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["sparse_extension"] == true)
+        .map(|row| format!(".{}", row["name"].as_str().unwrap().to_lowercase()))
+        .collect();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut paths = Vec::new();
+    sources(root, &mut paths);
+    sources(&root.join("../host/macos"), &mut paths);
+    for path in paths.iter().filter(|p| p.extension().unwrap() == "swift") {
+        let source = fs::read_to_string(path).unwrap();
+        for name in &names {
+            assert!(
+                !source.contains(name),
+                "{} reads {name} by number",
+                path.display()
+            );
+        }
+    }
 }

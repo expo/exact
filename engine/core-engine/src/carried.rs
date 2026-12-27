@@ -127,6 +127,19 @@ impl WidgetFacts {
     }
 }
 
+/// The role that HTML gives a part of a `table`.
+#[cfg(exact_access_sets)]
+pub(super) fn table_role(tag: &str) -> Option<exact_scene::Role> {
+    use exact_scene::Role;
+    Some(match tag {
+        "table" => Role::Table,
+        "tr" => Role::Row,
+        "th" => Role::Columnheader,
+        "td" => Role::Cell,
+        _ => return None,
+    })
+}
+
 pub(super) fn owned_text(props: &Properties, key: PropId) -> Option<String> {
     column_text(props.carried()?.as_ref(), key)?
         .try_string()
@@ -371,8 +384,8 @@ mod payloads;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 pub(super) use payloads::*;
 
-#[cfg(exact_native)]
-fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
+#[cfg(any(exact_native, not(exact_core_no_std)))]
+pub(super) fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
     set.and_then(|s| column_text(s, key))
         .and_then(|text| text.with_str(|name| names.iter().position(|&s| s == name)))
         .map_or(0, |index| (index + 1) as u32)
@@ -523,7 +536,11 @@ pub(super) fn button_face_row(
             face.image_padding = val;
             face.flags |= 1 << 4;
         }
-        face.corner_style = s.control_corner_style();
+        // Face 6 carries an explicit radius, so the sixth named style uses 7.
+        face.corner_style = match s.control_corner_style() {
+            6 => 7,
+            other => other,
+        };
     }
     let styles = || computed_style.into_iter().chain(caption_style);
     if let Some(s) = styles().find(|s| s.written(P::TEXT_ALIGN)) {
@@ -889,13 +906,14 @@ pub(super) fn keyframe_anim_row(
     Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
 }
 
-#[cfg(all(exact_native, exact_host_appkit))]
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
 pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
     [
         "style.cursor",
         "handlers.event.pointerdown",
         "handlers.event.pointermove",
         "handlers.event.pointerup",
+        "handlers.event.pointercancel",
         "handlers.event.dblclick",
         "handlers.event.wheel",
         "handlers.event.historyswipe",
@@ -950,7 +968,7 @@ pub(super) fn keyboard_hints(
     Ok(())
 }
 
-#[cfg(all(exact_native, exact_host_appkit))]
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
 pub(super) fn pointer_target(
     plan: &exact_plan::Plan,
     site: exact_core_plan::Site,
@@ -969,9 +987,9 @@ pub(super) fn pointer_target(
         match plan.handler(id).event {
             EventKind::Pointerdown => flags[0] = 1,
             EventKind::Pointermove => flags[1] = 1,
-            EventKind::Pointerup => flags[2] |= 1,
+            EventKind::Pointerup | EventKind::Pointercancel => flags[2] |= 1,
             // A pressed element hears its double-click after the press.
-            EventKind::Dblclick if !pressable => flags[2] |= 2,
+            EventKind::Dblclick if cfg!(exact_host_appkit) && !pressable => flags[2] |= 2,
             EventKind::Wheel => {
                 let veto = exact_core_plan::wheel_consumption(plan, plan.handler(id).action)
                     .expect("conditional wheel veto refused at admission");
@@ -1157,7 +1175,7 @@ pub(crate) fn image_edges(
     };
     let dir = if row
         .layout
-        .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl)
+        .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl)
     {
         exact_schema::Direction::Rtl
     } else {
@@ -1248,7 +1266,7 @@ pub(super) fn advisory(
     Ok(title)
 }
 
-/// The description of an element. UIKit shows no title.
+/// The description of an element. UIKit and Android show no title.
 #[cfg(all(exact_advisory, not(exact_host_appkit)))]
 pub(super) fn advisory(
     kind: exact_scene::Kind,
@@ -1262,6 +1280,7 @@ pub(super) fn advisory(
     match kind {
         Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
         Kind::NativeView => return Ok(None),
+        _ if cfg!(exact_android_canvas) => {}
         _ if role == Role::Link as u32 || role == Role::Image as u32 => {}
         _ => return Ok(None),
     }

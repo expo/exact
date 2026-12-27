@@ -384,6 +384,30 @@ component App:
             .to_string()
             .contains("share_target")
     );
+    let mut claimed = manifest.clone();
+    claimed["share_target"]["claim"] = "acknowledged".into();
+    fs::write(dir.join("app.json"), claimed.to_string()).unwrap();
+    for host in ["android", "macos", "windows", "linux", "web"] {
+        refuses(&format!("check {host}"), "share_target.claim");
+    }
+    for command in ["check", "check ios", cmd] {
+        refuses(command, "shareId");
+    }
+    fs::write(
+        &source,
+        format!("{original}      text searchParam(top(nav), \"shareId\")\n"),
+    )
+    .unwrap();
+    refuses("check ios", "Swift");
+    claimed["share_target"]["params"]["text"] = "shareId".into();
+    fs::write(dir.join("app.json"), claimed.to_string()).unwrap();
+    refuses("check ios", "reserved");
+    claimed["share_target"]["params"]["text"] = "score".into();
+    claimed["share_target"]["handle"] = "submitShared".into();
+    fs::write(dir.join("app.json"), claimed.to_string()).unwrap();
+    refuses(cmd, "share_target.handle");
+    fs::write(&source, original).unwrap();
+
     let mut handled = manifest.clone();
     handled["share_target"]["handle"] = "submitShared".into();
     fs::write(dir.join("app.json"), handled.to_string()).unwrap();
@@ -430,6 +454,43 @@ component App:
         serde_json::json!({"action": "/box/missing", "params": {"text": "score"}});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
+}
+
+#[test]
+fn a_macos_app_that_keeps_secrets_needs_an_identity() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n",
+    )
+    .unwrap();
+    let module = r#"import { read } from "exact:secrets"
+export const grants = "secret.keep totp.entries"
+export async function load(): Promise<string> { return (await read("totp.entries")) ?? "" }
+"#;
+    fs::write(dir.join("app.ts"), module).unwrap();
+    // macOS makes up an identifier from the folder name, which another app can share.
+    for command in ["check macos", "build macos --plan"] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("because macOS keeps each secret"),
+            "{command}: {message}"
+        );
+    }
+    let manifest = r#"{"app": {"id": "org.example.vault", "name": "Vault"}}"#;
+    fs::write(dir.join("app.json"), manifest).unwrap();
+    // The check goes on to compile `app.ts`, which this test gives no tools for.
+    let checked = mobile(dir, "check macos", false);
+    let findings = checked["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .all(|f| !f["message"].as_str().unwrap().contains("app identity")),
+        "{checked}"
+    );
 }
 
 #[test]
@@ -571,5 +632,45 @@ fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
                 ),
             }
         }
+    }
+}
+
+#[test]
+fn a_host_pack_that_cannot_hold_an_app_names_the_whole_build() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    make_app(dir);
+    make_host_pack(&dir.join("pack"), SdkTarget::Device);
+    make_host_pack(&dir.join("sim"), SdkTarget::Simulator);
+    let held = mobile(dir, "check ios --host-pack pack", false);
+    assert_eq!(held["findings"], serde_json::json!([]), "{held}");
+
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::write(dir.join("assets/a.m4a"), "sound").unwrap();
+    let source = "component App:\n  view:\n    column:\n      text \"Tape\"\n      audio \"assets/a.m4a\" paused=true\n";
+    fs::write(dir.join("app.contract"), source).unwrap();
+    // An app that uses no host pack is not told of one.
+    let alone = mobile(dir, "check ios", false);
+    assert_eq!(alone["findings"], serde_json::json!([]), "{alone}");
+    let missing = mobile(dir, "check ios --host-pack missing", false);
+    assert_eq!(missing["findings"][0]["id"], "check.finding", "{missing}");
+    let device = ["python3", "-B", "toolchain/mobile_worker.py", "ios-payload"];
+    let simulator = ["cargo", "run", "--locked", "-p"];
+    for (command, whole) in [
+        ("check ios --host-pack pack", device),
+        ("check ios --host-pack sim --sdk simulator", simulator),
+        #[cfg(not(windows))]
+        (
+            "build ios --profile app-drop --unsigned --host-pack pack",
+            device,
+        ),
+    ] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let finding = &refused["findings"][0];
+        let message = finding["message"].as_str().unwrap();
+        assert!(message.contains("audio"), "{command}: {message}");
+        let argv = finding["fixes"][0]["action"]["argv"].as_array().unwrap();
+        assert_eq!(argv[..4], whole, "{command}");
     }
 }

@@ -27,6 +27,8 @@ mod grid_placement;
 mod image_widths;
 #[path = "cold_and_general/implicit_column.rs"]
 mod implicit_column;
+#[path = "cold_and_general/kept_heights.rs"]
+mod kept_heights;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
 #[path = "cold_and_general/keyword_widths.rs"]

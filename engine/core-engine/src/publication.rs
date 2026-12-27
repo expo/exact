@@ -79,7 +79,7 @@ pub(super) struct Sites<const SELECT: u32> {
         exact_hover_look,
         not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
     ))]
-    hovers: Option<Box<exact_core_plan::paint::hover::Looks>>,
+    hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
     #[cfg(exact_native)]
@@ -110,7 +110,7 @@ pub(super) struct Sites<const SELECT: u32> {
     pub key_release: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
-    #[cfg(all(exact_native, exact_host_appkit))]
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
     pointer: bool,
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
@@ -638,7 +638,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let padding = computed_style
                 .as_deref()
                 .map(|style| crate::carried::padding(style, core.layout_driver(), row.id));
-            if let Some(face) = crate::carried::button_face_row(
+            if let Some(mut face) = crate::carried::button_face_row(
                 node,
                 carried_ref,
                 computed_style.as_deref(),
@@ -647,6 +647,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 paint.as_ref(),
                 symbol_after_text.unwrap_or(false),
             ) {
+                // A runtime corner style can reach a host or caption that cannot use a circle.
+                if face.corner_style == 7
+                    && (seen_text
+                        || symbol_after_text.is_none()
+                        || !(self.uikit || cfg!(exact_host_appkit)))
+                {
+                    face.corner_style = 5;
+                }
                 side(sides, face);
             }
         }
@@ -689,7 +697,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             && row.layout.is_some_and(|l| {
                 // `with style` gives a button a direction that does not count as written.
                 (kind == Kind::Button || l.text.directed())
-                    && l.direction == exact_core_plan::Direction::Rtl
+                    && l.direction() == exact_core_plan::Direction::Rtl
             });
         #[cfg(all(exact_native, exact_list_selection))]
         let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
@@ -706,7 +714,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             || (leading_edge
                 && row
                     .layout
-                    .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
+                    .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl));
         // A scroller whose content continues to the left starts at its right end.
         let rtl = rtl
             || kind == Kind::Scroll
@@ -888,6 +896,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
                     fc.flags |= (u32::from(cancel) << 6) | (u32::from(switch_press) << 7);
+                    #[cfg(exact_slider_limits)]
+                    if kind == Kind::Range {
+                        if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
+                            side(
+                                sides,
+                                exact_scene::SliderLimits::new(node, low as f32, high as f32),
+                            );
+                        }
+                    }
                     side(sides, fc);
                 }
             }
@@ -929,8 +946,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_hover_look,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
-        if let Some(looks) = &self.hovers {
-            if let Some(hover) = self.hover_row(looks, core, row, site, node, paint.as_ref()) {
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.hover.as_ref()) {
+            if let Some(hover) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
                 side(sides, hover);
             }
         }
@@ -1095,6 +1112,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             fields.role = fields.role.or(implicit_role);
+            #[cfg(exact_access_sets)]
+            if fields.role.is_none() {
+                let tag = row.properties.string(StringProperty::SemanticTag);
+                fields.role = tag
+                    .and_then(|tag| tag.with_str(carried::table_role))
+                    .map(|role| role as u32);
+            }
             #[cfg(any(exact_host_appkit, exact_android_canvas))]
             if fields.text.is_none() && crate::submit::selects_runs(self, site) {
                 fields.text = Some(String::new());
@@ -1131,9 +1155,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 exact_scene::Authored::new(node, role, state.0, state.1),
             );
         }
-        #[cfg(all(exact_native, exact_host_appkit))]
+        #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
         if self.pointer {
-            let cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
+            // Only macOS shows an authored cursor.
+            let cursor = paint.as_ref().filter(|_| cfg!(exact_host_appkit));
+            let cursor = cursor.map(|p| p.cursor).unwrap_or_default();
             let pressable = flags & exact_scene::flag::PRESSABLE != 0;
             crate::carried::pointer_target(&self.plan, site, node, cursor, pressable, sides);
         }
@@ -1295,8 +1321,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         ))]
         {
             let typeset = fields.typography.is_some() && kind != Kind::Field;
-            // VoiceOver also reads the name of an element that shows no text of its own.
-            let named = cfg!(any(target_os = "ios", exact_host_appkit)) && labelled;
+            // A screen reader also reads the name, and on Android the description, of an element
+            // that shows no text of its own.
+            let named = cfg!(any(
+                target_os = "ios",
+                exact_host_appkit,
+                exact_android_canvas
+            )) && labelled
+                || cfg!(exact_android_canvas)
+                    && carried_ref.is_some_and(|set| {
+                        carried::column_text(set, PropId::AccessibilityHint).is_some()
+                    });
             if let Some(row) = extended.filter(|_| typeset || named) {
                 let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
                 if !language.tag().is_empty() {
@@ -1374,6 +1409,13 @@ pub(crate) mod helpers;
 mod hover;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
+#[cfg(not(any(
+    exact_core_no_std,
+    target_os = "android",
+    target_os = "ios",
+    exact_no_scene_colours
+)))]
+pub use hover::HeldLooks;
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]

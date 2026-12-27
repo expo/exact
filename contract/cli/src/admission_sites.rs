@@ -270,15 +270,20 @@ fn middle_ellipsis_refusals(
 
 /// The values that a target has no way to draw. The engine gives a corner that follows the box
 /// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
-/// the lines of a font is the paragraph's own setting on Apple's platforms.
+/// the lines of a font is the paragraph's own setting on Apple's platforms. A host that has not
+/// learned to report the display's corners is refused instead of showing a fallback for a value
+/// that its platform has.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings};
+    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings, reads_display_corner};
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
             if corners && follows_box_around(plan, &b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
+            }
+            if target == "ios" && reads_display_corner(plan, &b) {
+                return Some((b, crate::terminal::no_display_corner(target)));
             }
             (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
@@ -421,7 +426,7 @@ fn pressed_child_refusal(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Option<CompileError> {
-    let some = matches!(target, "ios" | "android" | "macos");
+    let some = matches!(target, "ios" | "android" | "macos" | "linux");
     let kept = |name: &str| {
         target == "web" || some && matches!(name, "background-color" | "opacity" | "scale")
     };
@@ -436,7 +441,7 @@ fn pressed_child_refusal(
     let message = if some {
         format!("`{target}` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.")
     } else {
-        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS and Android do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
+        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS, Android and Linux do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
     };
     let mut rows = map.iter().flat_map(|m| &m.sites.pressed_children);
     let refusal = contract_lower::LowerError {
@@ -449,7 +454,7 @@ fn pressed_child_refusal(
     Some(refusal.into())
 }
 
-/// iOS and Android show one press on an element, and give a child one factor for both axes.
+/// iOS, Android and Linux show one press on an element, and give a child one factor for both axes.
 fn second_press_refusal(
     plan: &Plan,
     target: &str,
@@ -457,7 +462,7 @@ fn second_press_refusal(
 ) -> Option<CompileError> {
     use exact_core_plan::{literal_value, node_bindings, BindingKey as _};
     use StyleId::{PressBackgroundColor, PressOpacity, PressOpacityTo, PressScale};
-    if !matches!(target, "ios" | "android") {
+    if !matches!(target, "ios" | "android" | "linux") {
         return None;
     }
     let of_press = |b: exact_plan::BindingsRow| {

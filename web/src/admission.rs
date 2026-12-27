@@ -363,12 +363,26 @@ pub(crate) fn admit(
     if !live && (snapshot || !turn_candidate) {
         admit_static(plan, map, app, census)?;
     }
-    let unsupported_surface = plan.view_nodes().find_map(|(id, n)| {
-        (n.surface.is_some()
-            && ((snapshot || census.fragment.is_some())
-                || (!plan.facts.drawings.admits(plan, &n) && !plan.facts.worlds.admits(plan, &n))))
-        .then_some(id)
-    });
+    for (site, node) in plan.view_nodes() {
+        let Some(surface) = node.surface else {
+            continue;
+        };
+        let why = match crate::projection::nodes::undrawn(plan, &node) {
+            Some(why) => why,
+            None if snapshot || census.fragment.is_some() => {
+                let name = plan.str(plan.surface(surface).name);
+                format!("surface {name:?} needs a live standalone document")
+            }
+            None => continue,
+        };
+        let mut diagnostic = refusal(
+            STATIC,
+            why,
+            "Give the surface a drawer or remove its canvas",
+        );
+        diagnostic.range = provenance::range(map, site, app).ok();
+        census.record_refusal(format!("node:{site}"), diagnostic);
+    }
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
     if !standalone && crate::commands::selected(plan).locale {
         return Err(refusal(
@@ -378,7 +392,6 @@ pub(crate) fn admit(
         )
         .into());
     }
-    let mut missing_resource = None;
     let mut delivery = None;
     if live {
         for row in &plan.resources {
@@ -394,55 +407,45 @@ pub(crate) fn admit(
                 delivery.get_or_insert(name);
                 continue;
             }
-            missing_resource.get_or_insert(name);
+            let mut diagnostic = refusal(
+                STATIC,
+                format!("`{name}` reads `{source}`, which the web does not provide"),
+                format!("Remove the resource `{name}`"),
+            );
+            diagnostic.range = provenance::declared(map, name, app).ok().flatten();
+            census.record_refusal("plan:resource", diagnostic);
         }
     }
     let requirements = [
         (
             !standalone && crate::commands::selected(plan).root_font,
             "setRootFontSize on a live standalone document",
-            None,
         ),
         (
             !standalone && crate::commands::selected(plan).scheme,
             "setScheme on a live standalone document",
-            None,
-        ),
-        (
-            missing_resource.is_some(),
-            "a resource answer or refresh",
-            missing_resource.map(Source::Declaration),
         ),
         (
             clock::requirement(plan, snapshot).is_some(),
             clock::requirement(plan, snapshot).unwrap_or("a timer"),
-            None,
         ),
-        (!plan.sequences.is_empty(), "a sequence clock", None),
+        (!plan.sequences.is_empty(), "a sequence clock"),
         (
             !plan.module_events.is_empty() && !plan.facts.modules.enabled(),
             "a module event",
-            None,
-        ),
-        (
-            unsupported_surface.is_some(),
-            "a drawing surface",
-            unsupported_surface.map(Source::Node),
         ),
         (
             !plan.faces.is_empty() && (census.fragment.is_some() || census.embed.is_some()),
             "an external font in an embedded document",
-            None,
         ),
         (
             !plan.keyframes.is_empty() && census.fragment.is_some(),
             "standalone document scope for CSS keyframes",
-            None,
         ),
     ];
-    for (needed, requirement, source) in requirements {
+    for (needed, requirement) in requirements {
         if needed {
-            let d = reject(requirement, source, map, app);
+            let d = reject(requirement, None, map, app);
             census.record_refusal("plan:requirement", d);
         }
     }

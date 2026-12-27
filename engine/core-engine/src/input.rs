@@ -364,7 +364,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         reached: bool,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // A drag, hover, scroll or composition ends on its original mount even under a modal.
+        // A drag, press, hover, scroll or composition ends on its original mount even under a modal.
         let finish = match kind {
             E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
                 native_kind(kind)
@@ -380,12 +380,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             E::CompositionEnd if self.ends_composition(target, kind) => native_kind(kind),
             _ => None,
         };
+        // Which of its two handlers hears the end of a press is known at delivery.
+        #[cfg(exact_pointer_events)]
+        let ends_press = matches!(kind, E::PointerUp | E::PointerCancel);
+        #[cfg(not(exact_pointer_events))]
+        let ends_press = false;
         let id = self.displayed(target, |scene, t| {
             let Some(item) = Self::mounted_item(scene, t) else {
                 return false;
             };
             let node = &item.node;
-            if finish.is_some() {
+            if finish.is_some() || ends_press {
                 return true;
             }
             // A page loads on behind other content.
@@ -436,6 +441,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
             let chrome = kind == E::Activate
+                // A native tab opens the menu and takes the drop of the button that it covers.
+                || matches!(
+                    kind,
+                    E::Contextmenu
+                        | E::LocalEnter
+                        | E::LocalOver
+                        | E::LocalDrop
+                        | E::LocalDropPreviewed
+                )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
             // A view reports on its own, so another page over it does not stop the report.
@@ -1097,6 +1111,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::ScrollSnapChange => {
                 self.dispatch_snap_change(target, request, value, writes)
             }
+            #[cfg(exact_pointer_events)]
+            NativeEvent::PointerUp | NativeEvent::PointerCancel => {
+                self.dispatch_press_end(target, kind, value, writes)
+            }
             #[cfg(any(not(exact_core_product), exact_composition))]
             NativeEvent::MarkedInput
             | NativeEvent::CompositionStart
@@ -1181,8 +1199,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(not(any(exact_host_appkit, exact_context_events)))]
                     return self.deliver_action(id, event_kind, None, writes);
                 }
-                let Some((payload, input_record)) = self.control_value(id, value) else {
-                    return Verdict::CommitRefused;
+                let (payload, input_record) = match self.control_value(id, value) {
+                    Ok(args) => args,
+                    Err(verdict) => return verdict,
                 };
                 self.deliver_action_args(id, event_kind, &[payload, input_record], writes)
             }
@@ -1450,7 +1469,10 @@ mod contact;
     exact_engine_development,
     feature = "pointer-events",
     feature = "contact-input",
-    all(exact_native, any(exact_host_appkit, exact_context_events))
+    all(
+        exact_native,
+        any(exact_host_appkit, exact_context_events, exact_pointer_events)
+    )
 ))]
 pub(super) fn pointer_record(
     pointer: &str,

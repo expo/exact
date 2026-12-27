@@ -16,6 +16,8 @@ mod cx;
 mod session;
 pub use session::CompileSession;
 mod build_advice;
+#[cfg(feature = "ts-imports")]
+pub mod build_command;
 mod collection;
 pub use build_advice::{
     compile_path_advised, compile_path_for_build, resource_clock_warnings, surface_findings,
@@ -156,7 +158,7 @@ pub use exact_data_seam::DataSource;
 pub use image_sources::uses_image_data;
 pub use manifest::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    AuthManifest, CapturedManifest, Configuration, EntityKind, EventStream, Manifest, Parameter,
     ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };

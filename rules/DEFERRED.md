@@ -88,6 +88,9 @@ than the beta still needs that reason answered.
   `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`). Last commit holding the
   retired copied `data/` (`exact-data`) composer crate and unused `secrets/broker` feature:
   `72d12feec` (live `data/crypto/`, `data/actor-api/`, `data/seam/`, and `data/storage.d.ts` remain).
+  The owner's standing waiver of 2026-12-23 for requested features admits `canonical/`, a renderer
+  that an app may choose for the same picture on every platform (LLP 1172.023.007). No app links it
+  until step 3 of that document, where `apps/shop` does. The platform's drawing stays the default.
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm
   of the power-cut rig. No app links it (D4). Exact's own store at SQLite-comparable binary size
   (~800–880 KB) is accepted without a separate beta size-cut track. Last commit holding the retired
@@ -443,7 +446,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
-  The same waiver covers declared WebSocket streams on iOS and macOS.
+  The same waiver covers declared WebSocket streams on iOS, macOS, Linux and Windows.
   Keep ordinary app output unchanged. Streaming source results, CRDTs and
   rich-text editing keep their prior milestones.
 

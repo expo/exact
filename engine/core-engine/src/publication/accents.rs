@@ -4,6 +4,7 @@ use super::*;
 use core::cell::Cell;
 use exact_core::layout_seam::LayoutOutput;
 use exact_core::style_ir::{BorderPaint, ComputedStyle};
+use exact_core::SmallSort;
 use exact_core_plan::paint::{
     AccentPairs, AccentUse, PaintInputs, Reader, ScopeColor, Tint, VectorColor,
 };
@@ -218,7 +219,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             true
         });
         accents.shown.set(shown);
-        changed.sort_unstable_by_key(|row| row.id);
+        changed.small_sort_by_key(|row| row.id);
     }
 }
 

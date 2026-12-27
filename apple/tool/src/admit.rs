@@ -849,6 +849,7 @@ pub fn check_ios_plan(
     } else if !requests.hatches.is_empty()
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
+        || manifest.json["share_target"]["claim"] == "acknowledged"
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)
@@ -856,7 +857,10 @@ pub fn check_ios_plan(
     {
         match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
         {
-            Ok(packages) => {
+            Ok(mut packages) => {
+                if let Err(message) = packages.select_share_claim(plan, &manifest.json) {
+                    refusals.push(app_error(Some("share_target.claim".into()), message, None));
+                }
                 omitted.retain(|key| !packages.purposes.contains_key(key));
                 if packages.has_hatches() && !standalone {
                     refusals.push(app_error(
@@ -943,6 +947,24 @@ pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, Stri
         (site, text)
     };
     refused(false).into_iter().map(describe).collect()
+}
+
+/// The tabs with a menu, a `contextmenu` action or a drop that do nothing on the oldest iOS of the
+/// app. UIKit says where its bar draws a tab from iOS 17.
+pub fn unplaced_tabs(
+    plan: &Plan,
+    manifest: Option<&contract::Manifest>,
+) -> Vec<(AdmissionSite, String)> {
+    let oldest = manifest
+        .and_then(|m| exact_apple_stamp::plist::minimum_os(m, Some("16.0")).ok())
+        .unwrap_or("16.0".into());
+    if oldest.split('.').next() != Some("16") {
+        return Vec::new();
+    }
+    let text = "On iOS 16 the native tab bar cannot locate this tab for `contextPopover`, `contextmenu` or drag and drop. UIKit reports tab positions from iOS 17. Set `host.ios.minimumOS` to \"17.0\" in app.json to leave iOS 16 out, or offer the action in the page too.";
+    selection::tab_targets(plan)
+        .map(|node| (AdmissionSite::Node(node), text.to_owned()))
+        .collect()
 }
 
 struct SceneAdmission {

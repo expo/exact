@@ -2,6 +2,7 @@
 //! before and after a turn that is rolled back (LLP 1190 C5).
 use super::*;
 use core::fmt::Write;
+use exact_core::SmallSort;
 
 impl CoreLayoutDriver {
     /// The solver box for a mounted slot, for comparing its accepted layout with a fresh job.
@@ -79,7 +80,7 @@ impl CoreLayoutDriver {
             .iter()
             .map(|(bits, value)| (slot(bits), value))
             .collect();
-        nodes.sort_by_key(|(slot, _)| *slot);
+        nodes.small_sort_by_key(|(slot, _)| *slot);
         for (slot, n) in nodes {
             // The leaf's own cell holds its last measurement, kept or not: the box's
             // record holds the one a flush read.
@@ -122,12 +123,12 @@ impl CoreLayoutDriver {
                 )
             })
             .collect();
-        slots.sort();
+        slots.small_sort();
         let mut rules = Vec::new();
         if let Some(map) = buttons {
             rules.extend(map.borrow().iter().map(|(key, rule)| (*key, *rule)));
         }
-        rules.sort_by_key(|(key, _)| *key);
+        rules.small_sort_by_key(|(key, _)| *key);
         let _ = writeln!(
             out,
             "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?} covered {covered:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
@@ -251,6 +252,22 @@ impl super::NodeMeta {
         let travel = bounds.overflow_width.saturating_sub(bounds.width);
         let scrolls = self.kind == LayoutKind::Scroll && self.style.scrolls_left();
         (travel > 0 && scrolls).then_some(travel)
+    }
+    /// Where a scroll view that moves its content sideways shows it: the distance from the
+    /// view's left side and the width, in 1/64 px.
+    pub(crate) fn sideways(&self) -> Option<(i64, i64)> {
+        let Some(LayoutInterior::Scroll(port)) = self.interior.as_deref() else {
+            return None;
+        };
+        let across = port.overflow_width > port.width;
+        let down = port.overflow_height > port.height;
+        let sideways = if across == down {
+            self.style.horizontal_scroll()
+        } else {
+            across
+        };
+        (self.kind == LayoutKind::Scroll && sideways)
+            .then_some((port.left.into(), port.width.into()))
     }
     pub(crate) fn root(
         space: Option<Constraints>,
