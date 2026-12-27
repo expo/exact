@@ -178,6 +178,13 @@ fn seeded_sources(
         "only a changed smart typing setting must refresh editor 1",
     );
     seed(
+        "kept-spaces",
+        "Links.swift",
+        "|| input.smartInsertDeleteType != spacing",
+        "|| !$active && input.smartInsertDeleteType != spacing",
+        "only a changed smart typing setting must refresh editor 1",
+    );
+    seed(
         "kept-predictions",
         "Links.swift",
         "(input.inlinePredictionType == .no) != off",
@@ -187,8 +194,8 @@ fn seeded_sources(
     seed(
         "secure-quotes",
         "Links.swift",
-        "r.secure != 0 ? 3 : r.substitutions_off",
-        "r.secure != 0 && !$active ? 3 : r.substitutions_off",
+        "r.secure != 0 ? 19 : r.substitutions_off",
+        "r.secure != 0 && !$active ? 19 : r.substitutions_off",
         "reapplying identical secure input traits must not reload the keyboard",
     );
     seed(

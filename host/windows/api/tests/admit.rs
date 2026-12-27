@@ -128,6 +128,18 @@ fn a_list_of_each_style_is_accepted() {
     }
 }
 
+#[test]
+fn only_a_slider_takes_suggestions() {
+    let input = |attributes: &str| {
+        view(&format!(
+            "input {attributes} list=\"goals\" aria-label=\"Goal\"\n      datalist id=\"goals\":\n        option \"20\""
+        ))
+    };
+    assert_eq!(refused(&input("type=\"range\"")), "");
+    let field = "Windows does not support the property List yet.";
+    assert_eq!(refused(&input("")), field);
+}
+
 /// Each construct used to be accepted without being performed.
 /// A page that names the element it grows out of opens as usual here.
 #[test]
@@ -178,6 +190,10 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ),
         ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
+        (
+            "input aria-label=\"Word\" -exact-smart-insert-delete=false",
+            "Omit `-exact-smart-insert-delete`",
+        ),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
         ("input type=\"radio\" aria-label=\"Yes\"", "`radio`"),
         ("column transition=\"opacity 1s\"", "`transition"),

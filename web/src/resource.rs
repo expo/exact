@@ -869,6 +869,14 @@ impl<'a> NodeContext<'a> {
                 capture = props::idref::field::read_authored(authored.clone(), &early);
                 body = props::idref::field::read_authored(authored, &prefix) + &body;
             }
+            if h.event == EventKind::Press {
+                let label = crate::press_keys::label(plan, &node);
+                if shape.is_some() {
+                    body.insert_str(0, label);
+                } else {
+                    capture.insert_str(0, label);
+                }
+            }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
                 mounted_action = Some(shapes.action(&h, &body, mode_arg));

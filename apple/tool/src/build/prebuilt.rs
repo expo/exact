@@ -213,6 +213,7 @@ impl Recipe {
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
             (!canvas, "exact_live_options"),
+            (!canvas, "exact_slider_limits"),
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_slider_limits"),
             (!canvas, "exact_grouped_rows"),

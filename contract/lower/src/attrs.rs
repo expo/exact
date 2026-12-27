@@ -1181,6 +1181,7 @@ impl Lowerer<'_> {
                     PropId::SmartQuotes
                         | PropId::SmartDashes
                         | PropId::TextReplacement
+                        | PropId::SmartInsertDelete
                         | PropId::WritingSuggestions
                 ) && control != Some("field")
                     && tag != "textarea"

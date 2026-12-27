@@ -91,7 +91,17 @@ pub(super) fn yield_clicks(control: &Widget, kind: Kind) {
     use Kind::*;
     let clickable = matches!(
         kind,
-        Button | Pressable | Field | Checkbox | Switch | Range | Select | Date | Time | File
+        Button
+            | Pressable
+            | Field
+            | Checkbox
+            | Switch
+            | Range
+            | Select
+            | Date
+            | Time
+            | File
+            | Color
     );
     if !clickable {
         return;

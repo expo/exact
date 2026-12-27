@@ -10,6 +10,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.OverScroller
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -58,12 +59,46 @@ internal class Zoom(val generation: Int) {
     var y = ZoomAxis(0f, 0f)
     val sample = GestureController.TransformState()
 
+    // Layout can replace the nodes and clamp their offsets before placeZooms runs.
+    var portW = 0f
+    var portH = 0f
+    var width = 0f
+    var height = 0f
+    var offsetX = 0f
+    var offsetY = 0f
+    var aspect = 0f
+    var picture: WeakReference<Bitmap>? = null
+
+    fun remember(node: SceneNode) {
+        offsetX = node.scrollX
+        offsetY = node.scrollY
+    }
+
+    /** Distance from the middle of the picture scales with the fitted pixels, excluding the margins. */
+    fun resize(node: SceneNode): ZoomPoint? {
+        val child = child ?: return null
+        if (scale <= 1f || width <= 0f || height <= 0f || child.width <= 0f || child.height <= 0f ||
+            (portW == node.width && portH == node.height && width == child.width && height == child.height)
+        ) return null
+        fun fitted(w: Float, h: Float) = if (child.objectFit == FIT_CONTAIN) minOf(w, h * aspect) else maxOf(w, h * aspect)
+        val ratio = if (aspect > 0f && (child.objectFit == FIT_CONTAIN || child.objectFit == FIT_COVER))
+            fitted(child.width, child.height) / fitted(width, height) else null
+        val dx = offsetX + portW / 2f - x.start - width * scale / 2f
+        val dy = offsetY + portH / 2f - y.start - height * scale / 2f
+        val change = minOf(scale, most) / scale
+        return ZoomPoint(dx * change * (ratio ?: (child.width / width)), dy * change * (ratio ?: (child.height / height)))
+    }
+
     /** How much larger the pictures inside are decoded, until the zoom is back at 1. */
     var detail = 1f
     var motion: Runnable? = null
 
     fun place(node: SceneNode, to: Float) {
         val child = child ?: return
+        portW = node.width
+        portH = node.height
+        width = child.width
+        height = child.height
         scale = to.coerceIn(1f, most)
         x = zoomAxis(node.width, child.x, child.width, node.contentWidth, scale)
         y = zoomAxis(node.height, child.y, child.height, node.contentHeight, scale)
@@ -73,7 +108,10 @@ internal class Zoom(val generation: Int) {
         sample.scale = scale
         sample.scaleY = scale
         node.travelX = node.maxScrollX
-        if (scale == 1f) detail = 1f else while (detail < minOf(scale, 4f)) detail *= 2f
+        if (scale == 1f) {
+            detail = 1f
+            picture = null
+        } else while (detail < minOf(scale, 4f)) detail *= 2f
     }
 }
 
@@ -110,6 +148,7 @@ open class ScrollZoomHost : PullRefreshHost() {
     }
 }
 
+internal fun SceneNode.rememberZoomOffset() { zoom?.remember(this) }
 internal fun SceneNode.forgetZoom() {
     zoom = null
 }
@@ -140,14 +179,23 @@ internal fun SceneState.placeZooms(canvas: ExactCanvasView) {
         if (!same) {
             canvas.stop(zoom)
             zoom.scale = 1f
+            zoom.aspect = 0f
             zoom.childId = child?.id ?: 0
             zoom.childGeneration = child?.generation ?: 0
             zoom.source = child?.imageUrl ?: ""
         }
         zoom.child = child ?: continue
         zoomedChildren[child.id] = zoom
+        val centre = zoom.resize(node)
         zoom.place(node, zoom.scale)
-        if (node.scrollX > node.maxScrollX || node.scrollY > node.maxScrollY) canvas.panTo(node, node.scrollX, node.scrollY)
+        if (centre != null) {
+            canvas.stop(zoom)
+            canvas.panTo(node,
+                zoom.x.start + (child.width * zoom.scale - node.width) / 2f + centre.x,
+                zoom.y.start + (child.height * zoom.scale - node.height) / 2f + centre.y)
+        } else if (node.scrollX > node.maxScrollX || node.scrollY > node.maxScrollY) {
+            canvas.panTo(node, node.scrollX, node.scrollY)
+        } else zoom.remember(node)
     }
 }
 
@@ -433,7 +481,14 @@ private fun ExactCanvasView.restPan() {
 internal inline fun SceneState.pictureFor(node: SceneNode, w: Float, h: Float, fetch: (Int, Int) -> Bitmap?): Bitmap? {
     val by = detailOf(node, w, h)
     val sharp = if (by > 1.1f) fetch(ceil(w * by).toInt(), ceil(h * by).toInt()) else null
-    return sharp ?: fetch(ceil(w).toInt(), ceil(h).toInt())
+    val bitmap = sharp ?: fetch(ceil(w).toInt(), ceil(h).toInt())
+    if (zoomedChildren.isEmpty()) return bitmap
+    val zoom = zoomedChildren[node.id] ?: return bitmap
+    // Keep drawing the old size during a turn without keeping evicted pixels alive.
+    if (bitmap == null) return zoom.picture?.get()
+    zoom.aspect = bitmap.width.toFloat() / bitmap.height
+    if (zoom.scale > 1f && zoom.picture?.get() !== bitmap) zoom.picture = WeakReference(bitmap)
+    return bitmap
 }
 
 internal fun SceneState.detailOf(node: SceneNode, w: Float, h: Float): Float {
@@ -441,7 +496,19 @@ internal fun SceneState.detailOf(node: SceneNode, w: Float, h: Float): Float {
     if (zoomedChildren.isEmpty() || node.objectFit !in intArrayOf(FIT_FILL, FIT_CONTAIN, FIT_COVER)) return 1f
     var at: SceneNode? = node
     while (at != null) {
-        zoomedChildren[at.id]?.let { return minOf(it.detail, SHARP_SIDE / maxOf(w, h), sqrt(sharpPixels / (w * h))) }
+        zoomedChildren[at.id]?.let { zoom ->
+            var width = w
+            var height = h
+            var detail = zoom.detail
+            // The decoder fills the request on both axes. A contained image may already
+            // have enough pixels at the ordinary size when the port is wide.
+            if (at === node && zoom.aspect > 0f && node.objectFit == FIT_CONTAIN) {
+                width = maxOf(w, h * zoom.aspect)
+                height = width / zoom.aspect
+                detail *= minOf(w, h * zoom.aspect) / width
+            }
+            return minOf(detail, SHARP_SIDE / maxOf(width, height), sqrt(sharpPixels / (width * height))).coerceAtLeast(1f)
+        }
         at = nodes[at.parentId]
     }
     return 1f
