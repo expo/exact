@@ -89,6 +89,7 @@ mod catalogue;
 mod core_archive;
 mod core_product;
 pub mod mac_store;
+pub mod queries;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
     build_dev_device, build_observed_pair, build_path, build_simulator_app,
@@ -800,6 +801,7 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            rust_queries: own.config.queries.is_some(),
             app_http,
             app_upload,
             app_download,
@@ -1244,8 +1246,13 @@ fn build_at(
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
         let sandbox = simulator || development;
-        own.packages
-            .link_notifications(sandbox, &mut registry, &mut sources);
+        own.packages.link_notifications(
+            sandbox,
+            &plan,
+            manifest.json["quiet_push_when_shown"] == true,
+            &mut registry,
+            &mut sources,
+        );
         sources.applier_sources(&hooks, app == "notes");
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;

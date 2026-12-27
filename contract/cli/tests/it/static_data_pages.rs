@@ -1135,10 +1135,33 @@ component App:
         assert_eq!(check(&format!("{captures}\n  {row}")), None);
     }
     assert_eq!(check(&format!("{page_and_items}\n  {typed_path}")), None);
-    let error = check(&format!("{captures}\n  {typed_path}")).unwrap();
+    assert_eq!(check(&format!("{captures}\n  {typed_path}")), None);
+    let error = check("studio \"/studio/:id: uint\"\n  any \"/:ws/:id\"").unwrap();
     assert_eq!((error.id.as_str(), error.span.line), ("route-pattern", 4));
-    let why = "studio and search both match /studio/search. Two routes with parameters can share a URL only in a table without typed path parameters.";
+    let why = "studio and any both match /studio/0. Two routes with parameters can share a URL only if all of these parameters are text, and studio takes :id as uint.";
     assert!(error.message.contains(why), "{error:?}");
+
+    // The types of these pairs admit no common URL. A route is chosen before they are read.
+    let number = r#"number "/:id: uint/x""#;
+    let fresh = r#"fresh "/new/:tab""#;
+    assert_eq!(check(&format!("{fresh}\n  {number}")), None);
+    let why = check(&format!("{number}\n  {fresh}")).unwrap().message;
+    let shape = "/new/x is an address of fresh, but number comes first and has the same shape.";
+    assert!(why.starts_with(shape), "{why}");
+    assert!(why.ends_with("Declare fresh first."), "{why}");
+    // `01` is no `uint`, so neither shape takes an address of the other.
+    let zero = "zero \"/:id: uint/01\"\n  fresh \"/new/:n: uint\"";
+    assert_eq!(check(zero), None);
+
+    // Neither order works, so the advice is the same for both.
+    let search = r#"search "/:ws/42""#;
+    let studio = r#"studio "/studio/:id: uint""#;
+    for rows in [[search, studio], [studio, search]] {
+        let why = check(&rows.join("\n  ")).unwrap().message;
+        assert!(why.contains(" both match /studio/42. "), "{why}");
+        let typed = "all of these parameters are text, and studio takes :id as uint. Choose disjoint patterns.";
+        assert!(why.ends_with(typed), "{why}");
+    }
 }
 
 #[test]
