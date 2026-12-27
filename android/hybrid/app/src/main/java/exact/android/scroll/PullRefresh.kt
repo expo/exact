@@ -242,25 +242,30 @@ private fun SceneState.indicate(node: SceneNode) =
     indicatorOf(node) ?: RefreshIndicator(node.generation).also { indicators[node.id] = it }
 
 /**
- * Begins a pull if the drag goes down with one finger and every scroller under it, up to one that hears
- * `refresh`, is at its top. Returns the scroller that takes the drag.
+ * The scroller that a drag pulls: the drag goes down, and every scroller under it, up to one that hears
+ * `refresh`, is at its top.
  */
+internal fun SceneState.pullTarget(hit: CanvasHitResult, dx: Float, dy: Float): SceneNode? {
+    if (dy <= 0f || horizontalDrag(dx, dy)) return null
+    for (index in hit.scrollables.indices) {
+        val node = hit.scrollerAt(index, this, ExactCanvasView.SCROLL_AXIS_Y) ?: continue
+        if (node.scrollY > scrollStart(node, false)) return null
+        if (node.flags and FLAG_REFRESH != 0) return node.takeIf(::canPull)
+    }
+    return null
+}
+
+/** Begins a pull if the drag has one finger and a target. Returns the scroller that takes the drag. */
 internal fun SceneState.beginPull(
     hit: CanvasHitResult?, lock: ExactCanvasView.ScrollAxisLock, dx: Float, dy: Float, fingers: Int,
 ): ExactCanvasView.ScrollAxisLock {
     pullEnded = false
-    if (hit == null || fingers != 1 || dy <= 0f || horizontalDrag(dx, dy)) return lock
-    for (index in hit.scrollables.indices) {
-        val node = hit.scrollerAt(index, this, ExactCanvasView.SCROLL_AXIS_Y) ?: continue
-        if (node.scrollY > scrollStart(node, false)) return lock
-        if (node.flags and FLAG_REFRESH == 0) continue
-        if (!canPull(node)) return lock
-        indicate(node).begin()
-        // A sideways scroller can have taken a drag that no other scroller wants.
-        return if (lock.axis == ExactCanvasView.SCROLL_AXIS_Y) lock
-            else ExactCanvasView.ScrollAxisLock(node.id, ExactCanvasView.SCROLL_AXIS_Y)
-    }
-    return lock
+    if (hit == null || fingers != 1) return lock
+    val node = pullTarget(hit, dx, dy) ?: return lock
+    indicate(node).begin()
+    // A sideways scroller can have taken a drag that no other scroller wants.
+    return if (lock.axis == ExactCanvasView.SCROLL_AXIS_Y) lock
+        else ExactCanvasView.ScrollAxisLock(node.id, ExactCanvasView.SCROLL_AXIS_Y)
 }
 
 /** The finger moved down [by]. Returns what is left of that for the scroll offset of [node]. */
