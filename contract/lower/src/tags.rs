@@ -522,6 +522,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "blur" => Handler("blur"),
         "focusin" => Handler("focusin"),
         "accessibilityfocuschange" => Handler("accessibilityfocuschange"),
+        "truncationchange" => Handler("truncationchange"),
         "focusout" => Handler("focusout"),
         "keydown" => Handler("key"),
         "keycapture" => Handler("keycapture"),
@@ -573,6 +574,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "pan" => Handler("pan"),
         "pancancel" => Handler("pancancel"),
         "panrelease" => Handler("panrelease"),
+        "pinch" => Handler("pinch"),
+        "pinchrelease" => Handler("pinchrelease"),
         "navigate" => Handler("navigate"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Handler("historyswipe"),

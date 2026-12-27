@@ -332,6 +332,19 @@ fn a_snap_change_is_refused_with_what_windows_has() {
 }
 
 #[test]
+fn a_pinch_is_refused_with_what_windows_has() {
+    for event in ["pinch", "pinchrelease"] {
+        let why = refused(&plan(&format!(
+            "component App:\n  state size = 1\n  action zoom(scale: number, x: number, y: number):\n    size = scale\n  view:\n    column gesture=\"pinch\" {event}=zoom:\n      text `${{size}}`\n",
+        )));
+        assert!(
+            why.contains(&format!("`{event}`")) && why.contains("buttons"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn the_rows_that_show_are_refused_with_what_windows_has() {
     let why = refused(&plan(
         "type Port = { visibleKeys: string[] }\ntype Seen = { scroll: Port? }\ncomponent App:\n  state words = [\"A\", \"B\"]\n  resource seen = exactGeometry(\"words\") as shape Seen\n  view:\n    list id=\"words\" virtualized=true height=80 estimated-item-height=40:\n      for word in words key=word:\n        text word\n",
