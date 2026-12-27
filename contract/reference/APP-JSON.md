@@ -708,7 +708,7 @@ Set `host.ios.mailClient` to `true` to let a person choose the app as their defa
 }
 ```
 
-The route receives the whole address, such as `mailto:ada@example.org?subject=Hello`. `exact check` refuses `mailClient` in an app that does not register `mailto`.
+The route receives the whole address, such as `mailto:ada@example.org?subject=Hello`. `exact check` requires a `mailto` registration in every build. Leave `distribution_only` off the handler. If the app handles incoming URLs itself, it can list `"mailto"` in `host.ios.urlSchemes` instead.
 
 The app requests `com.apple.developer.mail-client`. [Apple grants this entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.mail-client) to an account that [asks for it](https://developer.apple.com/contact/request/default-mail-client). A signed build stops when the profile lacks it. On the Simulator, `mailClient` needs the same kind of build as [`appGroups`](#share-files-between-ios-apps).
 
@@ -727,7 +727,7 @@ If the app's text comes from somewhere else, such as a server, list the language
 }
 ```
 
-A new language needs a new build. An update cannot bring it to an installed app.
+Run `exact check ios` or `exact check macos` to check the language tags. Rebuild the app for the system to offer a new language. Adding a string table in an over-the-air update leaves the installed bundle’s `Info.plist` unchanged.
 
 ### Share Keychain items on iOS
 

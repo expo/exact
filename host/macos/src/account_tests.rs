@@ -472,6 +472,54 @@ fn seeded_macos_account_windows_leave_together() {
 }
 
 #[test]
+fn staged_bundle_declares_the_apps_languages() {
+    use super::{compile_presented_app, MacosAppConfig};
+    use serde_json::json;
+
+    let work = tempfile::tempdir().unwrap();
+    let app = work.path();
+    let contents = app.join("Contents");
+    fs::create_dir_all(contents.join("Resources")).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Shop\"\n",
+    )
+    .unwrap();
+    let stage = |keys, expected: &[&str]| {
+        let doc = json!({
+            "app": {"id": "com.example.shop", "name": "Shop"}, "lang": "de",
+            "host": {"macos": {"infoPlist": keys}}
+        });
+        fs::write(app.join("app.json"), doc.to_string()).unwrap();
+        let config = MacosAppConfig::load(app).unwrap();
+        let presented = compile_presented_app(app, None, false).unwrap();
+        presented.stage(app, &contents, &config).unwrap();
+        let xml = fs::read_to_string(contents.join("Info.plist")).unwrap();
+        let strings: String = expected
+            .iter()
+            .map(|tag| format!("<string>{tag}</string>"))
+            .collect();
+        let languages = format!("<key>CFBundleLocalizations</key><array>{strings}</array>");
+        let region = format!(
+            "<key>CFBundleDevelopmentRegion</key><string>{}</string>",
+            expected[0]
+        );
+        assert_eq!(xml.matches("<key>CFBundleLocalizations</key>").count(), 1);
+        assert!(xml.contains(&languages) && xml.contains(&region), "{xml}");
+    };
+    stage(json!({}), &["de"]);
+    fs::create_dir(app.join("strings")).unwrap();
+    for tag in ["en", "ja"] {
+        fs::write(app.join(format!("strings/{tag}.json")), "{}").unwrap();
+    }
+    stage(json!({}), &["en", "ja"]);
+    stage(
+        json!({"CFBundleLocalizations": ["fr", "ja"]}),
+        &["fr", "ja"],
+    );
+}
+
+#[test]
 fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
     use crate::{plist::render_plan_plist, MacosAppConfig};
     let app = |keys: serde_json::Value| {

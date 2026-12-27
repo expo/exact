@@ -26,7 +26,7 @@ pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Va
                  without null or control characters"
             ));
         }
-        if key == LOCALIZATIONS && !is_language_list(value) {
+        if root(key) == LOCALIZATIONS && !is_language_list(value) {
             return Err(format!(
                 "{field}.{key}: list BCP 47 language tags, as in [\"en\", \"pt-BR\"], \
                  the one the app falls back to first"

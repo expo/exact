@@ -49,6 +49,8 @@ fn an_app_sets_the_keys_that_the_build_does_not_write() {
             ),
             (serde_json::json!({(LOCALIZATIONS):"ja"}), "BCP 47"),
             (serde_json::json!({(LOCALIZATIONS):[]}), "BCP 47"),
+            (serde_json::json!({"CFBundleLocalizations~ipad":"bad"}), "BCP 47"),
+            (serde_json::json!({"CFBundleLocalizations-iphoneos":[]}), "BCP 47"),
             (
                 serde_json::json!({"CFBundleDevelopmentRegion":"ja"}),
                 "Set strings.base or lang",
