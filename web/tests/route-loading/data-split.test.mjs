@@ -28,7 +28,7 @@ import {
   seedDocument, replaceOnce, typedEarly, savedBetween, clickCounts, clearedEarly,
   replacedWhileOpening, backWhileOpening, heldPress, fetchedAgain, heldCopy, ranHeld, droppedHeld,
   heldInside, ranInside, actedMeanwhile, keptAct, failedView, failedAsStated, adoptedAgain,
-  typedKept, savedInOrder, stayedCleared, stayedReplaced, stayedBack, landedOnce,
+  typedKept, savedInOrder, stayedCleared, stayedReplaced, stayedBack, landedOnce, readsWhileOpening, wentAway,
 } from './data-split-acts.mjs';
 import {listedRouteTests} from './listed-route.mjs';
 import {refusesToListen, withPublicationHost} from './publication-host.mjs';
@@ -148,6 +148,77 @@ component App:
       text count`);
   writeFileSync(join(app, 'app.contract'), press);
   sites.press = publish('press', relative(root, app));
+  writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'test.route.opening', name: 'Opening'}}));
+  writeFileSync(join(app, 'app.contract'), `routes nav:
+  home "/" Home
+  about "/about" About
+  item "/items/:id" Item
+  other "/others/:id" Other
+type Named = { name: string }
+source named() -> Named:
+  url "https://opening.example/names"
+source item(id: string, turn: number) -> Named:
+  url "https://opening.example/items/{id}"
+source visit(id: string) -> Named:
+  url "https://opening.example/visits/{id}"
+  method "POST"
+source rename(name: string) -> Named:
+  url "https://opening.example/names/1"
+  method "PATCH"
+  body json
+component App:
+  state turn = 0
+  resource names = named() as shape Named else empty()
+  mutation saved as shape Named
+  provide:
+    turn = turn
+  action open(to: string):
+    nav = push(nav, path("item", to))
+  action leave:
+    nav = push(nav, path("about"))
+  action again:
+    turn = turn + 1
+  action save:
+    send saved = rename("New")
+  view:
+    column:
+      text names.name testId="names"
+      text saved?.name ?? "" testId="saved"
+      button "One" press=open("1") testId="open-1"
+      button "Two" press=open("2") testId="open-2"
+      button "Leave" press=leave testId="leave"
+      button "Again" press=again testId="again"
+      button "Save" press=save testId="save"
+      outlet
+component Home:
+  view:
+    text "Home"
+component About:
+  view:
+    text "About"
+component Long:
+  view:
+    column:
+${Array.from({length: 330}, (_, i) => '      text "A long view that two routes share, row ' + i + '"').join('\n')}
+component Item(id: string):
+  inject:
+    turn: number
+  resource detail = item(id) with turn as shape Named else empty()
+  resource seen = visit(id) as shape Named else empty()
+  view:
+    column:
+      text pending(detail).toString() testId="pending"
+      text failed(detail) ? "Failed" : detail.name testId="item"
+      text seen.name
+${Array.from({length: 40}, (_, i) => '      text "Item row ' + i + '"').join('\n')}
+      Long()
+component Other(id: string):
+  view:
+    column:
+      text id
+      Long()
+`);
+  sites.opening = publish('opening', relative(root, app));
   const read = readFileSync(join(root, 'web/tests/route-loading/read-routes/app.contract'), 'utf8');
   const rows = Array.from({length: 32}, (_, i) => '        text "Home row ' + i + '"').join('\n');
   const shell = read.replace('      if entry.name == "about":', rows + '\n      if entry.name == "about":');
@@ -693,6 +764,50 @@ for (const engine of Object.keys(engines)) {
     stayedBack(await backWhileOpening(await suiteBrowser(engine, engines[engine])));
   }, 120000);
 
+  // LLP 1172.007.001: a read leaves with the script of its view, and one wait owns it.
+  test(`${engine} a view's reads leave with its script and are taken once`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    const opened = {early: ['GET /items/1'], before: [], late: ['POST /visits/1'], shown: 'Old items 1', url: 'items/1', errors: []};
+    assert.deepEqual(await readsWhileOpening(browser), opened);
+    assert.deepEqual(await readsWhileOpening(browser, {fail: true}), {...opened, shown: 'Failed'});
+  }, 120000);
+
+  test(`${engine} a read whose turn went elsewhere is dropped`, async () => {
+    const act = async page => {
+      const dropped = page.waitForEvent('requestfailed');
+      await page.getByTestId('open-2').click();
+      await dropped;
+    };
+    const browser = await suiteBrowser(engine, engines[engine]);
+    let gone;
+    await readsWhileOpening(browser, {act: async (...at) => { gone = await wentAway(...at); }, hang: '1'});
+    assert.deepEqual(gone, ['GET /items/1']);
+    assert.deepEqual(await readsWhileOpening(browser, {act, hang: '1'}), {early: ['GET /items/1'], before: ['GET /items/1'], late: ['POST /visits/2'],
+      shown: 'Old items 2', url: 'items/2', errors: []});
+  }, 120000);
+
+  test(`${engine} a write or a changed argument during the wait reads again`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    const save = async page => {
+      await page.getByTestId('save').click();
+      await texted(page, 'saved', 'New names 1');
+    };
+    // Request interception turns the browser's cache off, so read the mode that each fetch asks for.
+    const modes = [];
+    const seed = async page => {
+      await page.exposeFunction('fetched', (url, cache) => url.endsWith('/items/1') && modes.push(cache));
+      await page.addInitScript(() => {
+        const send = window.fetch;
+        window.fetch = (url, options) => { window.fetched(String(url), options?.cache); return send(url, options); };
+      });
+    };
+    const {late, shown} = await readsWhileOpening(browser, {act: save, seed});
+    assert.deepEqual([sorted(late), shown], [['GET /items/1', 'POST /visits/1'], 'New items 1']);
+    assert.deepEqual(modes, ['default', 'reload']);
+    const again = await readsWhileOpening(browser, {act: page => page.getByTestId('again').click()});
+    assert.deepEqual(sorted(again.late), ['GET /items/1', 'POST /visits/1']);
+  }, 120000);
+
   test(`${engine} a tampered module never runs`, async () => {
     const {out, regions} = sites.notes;
     const browser = await suiteBrowser(engine, engines[engine]);
@@ -933,6 +1048,23 @@ test('the replace check refuses a runtime that counts no visit for a loaded navi
     replaceOnce(text, 'if(routeTop()[0]!==o[0])regionVisit++;', '')));
   assert.deepEqual(reading.errors, []);
   assert.throws(() => stayedReplaced(reading));
+}, 120000);
+// Each seed breaks one rule of LLP 1172.007.001.
+for (const [rule, anchor, by, act, hang] of [
+  ['D1, reads that wait for the script', '&&!e.capability&&', '&&false&&'],
+  ['D2, arguments a request does not carry', 'r?.identity??r?.signature,', '', page => page.getByTestId('again').click()],
+  ['D3, a held read that outlives its visit', 'if(turn.reads?.visit!==regionVisit)turn.reads?.drop();', '', wentAway, '1'],
+  ['D5, a reply older than a write', 'sent!==', 'null===', async page => {
+    await page.getByTestId('save').click();
+    await texted(page, 'saved', 'New names 1');
+  }],
+]) test(`the early-read checks refuse a runtime without ${rule}`, async () => {
+  const seed = page => seedRuntime(page, sites.opening, text => replaceOnce(text, anchor, by));
+  let gone;
+  const {early, late, shown} = await readsWhileOpening(await suiteBrowser('chromium', engines.chromium),
+    {act: async (...at) => { gone = await act?.(...at); }, hang, seed});
+  const kept = {D1: early, D2: late.includes('GET /items/1'), D3: gone, D5: shown}[rule.slice(0, 2)];
+  assert.deepEqual(kept, {D1: [], D2: false, D3: [], D5: 'Old items 1'}[rule.slice(0, 2)]);
 }, 120000);
 test('the Back check refuses a runtime that runs a superseded navigation', async () => {
   const reading = await backWhileOpening(await suiteBrowser('chromium', engines.chromium), page => seedRuntime(page, sites.read, text =>

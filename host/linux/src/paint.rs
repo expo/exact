@@ -556,6 +556,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         width: surface.w as u32,
         height: surface.h as u32,
         pixels,
+        #[cfg(feature = "drawn-tiles")]
+        drawn: Default::default(),
     };
     let full = base.is_none();
     if let Some(quads) = &mut batch {
@@ -1262,6 +1264,7 @@ fn node<'scene, const HARDWARE: bool>(
                     && shift.abs() < rect.h
                 {
                     out.frame.materialize();
+                    out.frame.mark(rect);
                     let n = shift.unsigned_abs() as usize * rect.w as usize;
                     let len = out.frame.pixels.len() - n;
                     let (from, to) = if shift < 0 { (n, 0) } else { (0, n) };

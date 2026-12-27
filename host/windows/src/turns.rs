@@ -389,14 +389,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 commands.clear();
                 labels.begin(display::frame::Grid::new(host.size(), dest));
                 labels.records = !COLLECT;
+                let restores = !COLLECT && count >= crate::labels::ground::LEAST;
+                let spare = restores.then(|| std::mem::take(&mut pixels));
+                labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
                 forms.tops(&mut labels.tops);
-                let painted = host.stage_native_layers::<HARDWARE>(
+                let mut painted = host.stage_native_layers::<HARDWARE>(
                     pixels,
                     labels,
                     Some(&mut commands),
                     |id| effects.as_ref().map_or_else(Effect::default, |e| e.get(id)),
                 );
+                labels.ground.end(&mut painted.frame);
                 let pending = std::mem::take(&mut labels.pending);
                 labels.check()?;
                 (
@@ -522,6 +526,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         painted.frame = frame;
         let retired = host.present_recycling(painted)?;
+        #[cfg(all(windows, feature = "directwrite"))]
+        if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
+            labels.ground.presented();
+        }
         if retired.capacity() <= limit {
             *spare = retired;
         }

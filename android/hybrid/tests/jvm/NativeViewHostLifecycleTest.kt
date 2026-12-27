@@ -953,7 +953,7 @@ internal object NativeViewHostLifecycleTest {
             } else {
                 val (tl, tr, br, bl) = if (corners == "even") List(4) { 12f } else listOf(16f, 12f, 8f, 4f)
                 val radii = floatArrayOf(tl, tl, tr, tr, br, br, bl, bl)
-                borderCont.setCornerRadiiPx(tl, tr, br, bl, drawViaPath = false)
+                borderCont.setCornerRadiiPx(radii, drawViaPath = false)
                 borderCont.setBorder(4f, 4f, 4f, 4f, ink, ink, ink, ink)
                 drawBoxBorders(refCanvas, 120f, 80f, 4f, 4f, 4f, 4f, ink, ink, ink, ink, radii, path, strokeP, fillP)
             }
