@@ -347,7 +347,7 @@ fn uses_midi(plan: &Plan) -> bool {
         })
 }
 
-fn sends_activity(name: &str) -> bool {
+pub(crate) fn sends_activity(name: &str) -> bool {
     matches!(name, "startActivity" | "updateActivity" | "endActivity")
 }
 

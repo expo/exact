@@ -187,9 +187,7 @@ extension ActivityJSON {
         let rows = pending
         pending.removeAll()
         for row in rows {
-          // An update may leave out its alert and its stale date.
-          let args = Array(row[2...]) + [.null, .null]
-          let result = await perform(row[1].text, args)
+          let result = await perform(row)
           guard !Task.isCancelled else { return }
           answerActivity(view, row[0], result)
         }
@@ -197,15 +195,20 @@ extension ActivityJSON {
     }
   }
 
-  private func perform(_ name: String?, _ args: [ActivityJSON]) async
-    -> Result<String, ActivityRefusal>
-  {
+  private func perform(_ row: [ActivityJSON]) async -> Result<String, ActivityRefusal> {
+    guard row.count >= 5 else { return .failure(.init(code: "encoding")) }
+    let name = row[1].text
+    // An update may leave out its alert and its stale date.
+    let args = Array(row[3...]) + [.null, .null]
     let id = args[0].text
     let starting = name == "startActivity"
     let live = starting ? nil : Live.activities.first { $0.id == id }
     let kind = starting ? id : live?.attributes.kind
     guard let entry = entries.first(where: { $0.kind == kind }) else {
       return .failure(.init(code: "unknown"))
+    }
+    guard row[2].text == activityStateTypes[entry.kind] else {
+      return .failure(.init(code: "encoding"))
     }
     let state = ExactActivityAttributes.ContentState(shape: entry.shape, state: args[1])
     let stale = name == "updateActivity" ? args[3].date : nil

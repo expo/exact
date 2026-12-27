@@ -103,7 +103,7 @@ fn an_unused_activity_adds_nothing_to_a_widget_bundle() {
     assert!(names[0].starts_with("host.ios.v1.widget:card#"));
 
     manifest.json.as_object_mut().unwrap().remove("widgets");
-    let selected = crate::build::activities::for_plan(&manifest, &plan);
+    let selected = crate::build::activities::for_plan(&manifest, &plan, false);
     assert!(!crate::build::images::declared(&selected));
     assert!(entries(app.path(), &selected).unwrap().is_empty());
 }
@@ -194,6 +194,17 @@ const PROBE: &str = r##"
 import UIKit
 @main struct Probe {
   static func main() {
+    let plan = try! Data(contentsOf: URL(fileURLWithPath: "\(plans)/fast.plan"))
+    let drawing = ActivityDrawing(plan: plan, state: #"{"note":"Eat","left":1}"#,
+      place: 0, textSize: 17, date: Date(), viewport: false)
+    let measured = drawing.items(CGSize(width: 140, height: 200))!
+    let painted = drawing.items(measured[0].frame.size)!
+    measured.withUnsafeBufferPointer { first in
+      painted.withUnsafeBufferPointer { second in
+        precondition(first.baseAddress == second.baseAddress)
+      }
+    }
+    precondition(drawing.items(CGSize(width: 190, height: 200))![0].frame.width == 190)
     draw("card", nil, nil)
     for place in [0, 1, 2, 7] { draw("fast", #"{"note":"Eat","left":1}"#, place) }
     draw("fast", #"{"left":1}"#, 0)
@@ -298,4 +309,24 @@ fast 0
 error: the state has another shape
 ";
     assert_eq!(drawn, expected, "{output:?}");
+}
+
+#[test]
+fn an_origin_omits_activities_even_when_it_reads_them() {
+    let (app, _) = card();
+    let mut manifest = contract::Manifest::read(app.path()).unwrap();
+    manifest.json.as_object_mut().unwrap().remove("widgets");
+    let plan = contract::compile(
+        r#"type Facts = { linked: bool }
+component App:
+  resource facts = exactActivities() as shape Facts
+  view:
+    text `${facts.linked}`
+"#,
+    )
+    .unwrap();
+    assert!(exact_core_plan::uses_activities(&plan));
+    let selected = crate::build::activities::for_plan(&manifest, &plan, true);
+    assert!(!crate::build::images::declared(&selected));
+    assert!(digests(app.path(), &selected, &plan).unwrap().is_empty());
 }

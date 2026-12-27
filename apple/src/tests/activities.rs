@@ -81,12 +81,18 @@ component App:
     send sent = startActivity("fast", Fast(endsAt=5, note=none))
   action change:
     send sent = updateActivity(id, Fast(endsAt=6, note=some("late")), some("Late"), some(9))
+  action badStart:
+    send sent = startActivity("fast", Fast(endsAt=0 / 0, note=none))
+  action badChange:
+    send sent = updateActivity(id, Fast(endsAt=1 / 0, note=none))
   action stop:
     send sent = endActivity(id, Fast(endsAt=6, note=none), "immediate")
   view:
     column:
       button "Start" press=start testId="start"
       button "Change" press=change testId="change"
+      button "Bad start" press=badStart testId="badStart"
+      button "Bad change" press=badChange testId="badChange"
       button "Stop" press=stop testId="stop"
       text `${id} ${why}`
 "#;
@@ -108,22 +114,32 @@ component App:
         shown.contains("unknown: no activity matches this kind or id"),
         "{shown}"
     );
-    let (_, shown) = send("start", false, "encoding");
-    assert!(
-        shown.contains("encoding: the activity attributes or state"),
-        "{shown}"
-    );
+    let encoding = |(row, shown): (Json, String)| {
+        assert_eq!(row, json!(["encoding"]));
+        assert!(
+            shown.contains("encoding: the activity attributes or state"),
+            "{shown}"
+        );
+    };
+    encoding(send("badStart", false, "encoding"));
     let (started, shown) = send("start", true, "a1");
     let fast = json!({"endsAt": 5.0, "note": null});
-    assert_eq!(started, json!(["startActivity", "fast", fast]));
+    assert_eq!(started, json!(["startActivity", "Fast", "fast", fast]));
     assert!(shown.contains("a1 fine"), "{shown}");
+    encoding(send("badChange", false, "encoding"));
     let (changed, shown) = send("change", false, "denied");
     let late = json!({"endsAt": 6.0, "note": "late"});
-    assert_eq!(changed, json!(["updateActivity", "a1", late, "Late", 9.0]));
+    assert_eq!(
+        changed,
+        json!(["updateActivity", "Fast", "a1", late, "Late", 9.0])
+    );
     assert!(shown.contains("denied: Live Activities are off"), "{shown}");
     let (stopped, shown) = send("stop", true, "a1");
     let last = json!({"endsAt": 6.0, "note": null});
-    assert_eq!(stopped, json!(["endActivity", "a1", last, "immediate"]));
+    assert_eq!(
+        stopped,
+        json!(["endActivity", "Fast", "a1", last, "immediate"])
+    );
     assert!(shown.contains("a1 fine"), "{shown}");
 }
 

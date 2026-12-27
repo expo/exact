@@ -102,6 +102,7 @@ fn an_app_links_its_activities_and_the_token_of_those_with_push() {
         assert!(header.contains("exact_session_activity_sends"), "{header}");
         assert_eq!(registry.matches("import ActivityKit").count(), 1);
         assert_eq!(kinds(&registry, "activityEntries"), ["fast", "quiet"]);
+        assert!(registry.contains(r#""fast": "Fast","#));
         let pushed: &[&str] = if push { &["fast"] } else { &[] };
         assert_eq!(kinds(&registry, "pushStartEntries"), pushed);
         let expected = if push {
@@ -220,4 +221,49 @@ struct Start: Decodable {
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+fn a_literal_activity_kind_checks_the_state_argument() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    let source = APP
+        .replace("FIELDS", "linked: bool")
+        .replace("READ", "linked")
+        .replace(
+            "component App:",
+            r#"type Wrong = { time: number }
+type Started = { id: string }
+component App:
+  mutation started as shape Started
+  action start:
+    let stateArg = Wrong(time=4)
+    send started = startActivity("fast", stateArg)"#,
+        )
+        .replace(
+            "    text `${facts.linked}`",
+            r#"    button "Start" press=start"#,
+        );
+    std::fs::write(&path, &source).unwrap();
+    let manifest = json!({
+        "app": {"id":"dev.exact.fast","name":"Fast"},
+        "live_activities": [{"kind":"fast", "state":"Fast", "component":"FastActivity",
+            "preview":{"left":3,"note":null}}]
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let error = contract::compile_path(&path)
+        .err()
+        .expect("wrong activity state");
+    assert_eq!(error.id, "type-activity-send", "{error:?}");
+    assert!(error.message.contains("Wrong") && error.message.contains("Fast"));
+    let line = source.lines().nth(error.span.line as usize - 1).unwrap();
+    assert!(line[error.span.col as usize - 1..].starts_with("stateArg"));
+    let computed = source
+        .replace(
+            "    send started",
+            "    let kind = \"fast\"\n    send started",
+        )
+        .replace("startActivity(\"fast\"", "startActivity(kind");
+    std::fs::write(&path, computed).unwrap();
+    contract::compile_path(&path).unwrap();
 }

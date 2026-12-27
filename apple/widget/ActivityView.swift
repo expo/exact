@@ -2,6 +2,7 @@
 import ActivityKit
 import SwiftUI
 import WidgetKit
+import os
 
 extension ExactActivityAttributes: ActivityAttributes {}
 
@@ -10,6 +11,7 @@ struct DeclaredActivity: Sendable {
   let shape: String
   /// Whether a locked phone shows each placement.
   let shown: [Bool]
+  let viewport: Bool
 }
 
 /// The system takes one configuration for each type of attributes. `kind` selects the plan.
@@ -44,21 +46,31 @@ private struct ActivityPlacement: View {
   var body: some View {
     let kind = context.attributes.kind
     let declared = declaredActivities[kind]
-    if let drawing = drawing(declared), let items = drawing.items(.init(width: 400, height: 400)) {
+    if let drawing = drawing(declared) {
       drawing {
         GeometryReader { geometry in
-          ZStack(alignment: .topLeading) {
-            ForEach(drawing.items(geometry.size) ?? []) {
-              WidgetItemView(item: $0, date: drawing.date)
+          if let items = drawing.items(geometry.size) {
+            ZStack(alignment: .topLeading) {
+              ForEach(items) {
+                WidgetItemView(item: $0, date: drawing.date)
+              }
             }
+            .widgetURL(items.lazy.compactMap(\.link).first)
+            .activityBackgroundTint(place == 0 ? ground(items, scheme) : nil)
+          } else {
+            fallback
           }
         }
       }
       .padding(place == 0 ? 14 : 0)
       .privacySensitive(declared?.shown[place] != true)
-      .widgetURL(items.lazy.compactMap(\.link).first)
-      .activityBackgroundTint(place == 0 ? ground(items, scheme) : nil)
-    } else if (1...3).contains(place) {
+    } else {
+      fallback
+    }
+  }
+
+  @ViewBuilder private var fallback: some View {
+    if (1...3).contains(place) {
       Image(systemName: "arrow.up.forward.app")
     } else {
       Text(verbatim: name).font(.headline).padding()
@@ -79,19 +91,35 @@ private struct ActivityPlacement: View {
     else { return nil }
     return ActivityDrawing(
       plan: plan, state: String(decoding: state, as: UTF8.self), place: place,
-      textSize: textSize.body, date: Date())
+      textSize: textSize.body, date: Date(), viewport: declared.viewport)
   }
 }
 
 /// Answers what the system offers with the size of the content, and draws in the assigned bounds.
-private struct ActivityDrawing: Layout {
+struct ActivityDrawing: Layout {
   let plan: Data
   let state: String
   let place: Int
   let textSize: CGFloat
   let date: Date
+  let viewport: Bool
+
+  // Layout and its GeometryReader share this frame only for the lifetime of this drawing.
+  private let frame = OSAllocatedUnfairLock<(CGSize, [WidgetItem]?)?>(initialState: nil)
 
   func items(_ offer: CGSize) -> [WidgetItem]? {
+    frame.withLock { last in
+      if let (size, items) = last {
+        // A viewport-dependent branch may change when the system accepts our intrinsic size.
+        if size == offer || (!viewport && items?.first?.frame.size == offer) { return items }
+      }
+      let items = render(offer)
+      last = (offer, items)
+      return items
+    }
+  }
+
+  private func render(_ offer: CGSize) -> [WidgetItem]? {
     do {
       return try widgetFrame(
         plan: plan, props: state, size: offer, body: textSize, date: date, place: place)
@@ -107,7 +135,7 @@ private struct ActivityDrawing: Layout {
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    items(offer(proposal))?.first?.frame.size ?? .zero
+    items(offer(proposal))?.first?.frame.size ?? proposal.replacingUnspecifiedDimensions()
   }
 
   func placeSubviews(

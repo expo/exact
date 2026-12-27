@@ -279,7 +279,7 @@ fn build_at(
     let manifest = compiled
         .as_ref()
         .map_or(std::borrow::Cow::Borrowed(&manifest), |((plan, _), ..)| {
-            activities::for_plan(&manifest, plan)
+            activities::for_plan(&manifest, plan, origin.is_some())
         });
     let declares_activities = manifest.json.pointer("/live_activities/0").is_some();
     if let Some(origin) = origin.as_mut().filter(|_| own.config.any_expression) {
@@ -389,6 +389,7 @@ fn build_at(
             options,
             standalone_drawers,
             canvas::Host::Standalone {
+                declares_activities,
                 ibex_carrier,
                 app_http,
                 app_upload,

@@ -142,6 +142,18 @@ impl Configuration {
         }
     }
 
+    fn for_host(plan: &exact_plan::Plan, host: Host) -> Self {
+        let mut config = Self::for_plan(plan, matches!(host, Host::Resident(_)));
+        config.activities &= matches!(
+            host,
+            Host::Standalone {
+                declares_activities: true,
+                ..
+            }
+        );
+        config
+    }
+
     fn rust_flags(mut self, host: Host, development: bool) -> String {
         if let Host::Standalone {
             app_http,
@@ -168,6 +180,7 @@ impl Configuration {
 #[derive(Clone, Copy)]
 pub(super) enum Host {
     Standalone {
+        declares_activities: bool,
         ibex_carrier: bool,
         app_http: bool,
         app_upload: bool,
@@ -200,7 +213,7 @@ pub(super) fn prepare(
         development,
         ..
     } = options;
-    let configuration = Configuration::for_plan(plan, matches!(host, Host::Resident(_)));
+    let configuration = Configuration::for_host(plan, host);
     let shim = Shim::write(app, out, host, has_undrawn)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);

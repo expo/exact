@@ -974,6 +974,10 @@ component FastActivity:
 - A locked phone hides a place without `data-privacy="public"`.
 - The background of the `lockScreen` view fills the whole banner. A text
   without a color is white in the Dynamic Island.
+- Pass the record type named by `state` in `app.json` to all three calls.
+  For a literal kind, `exact check` points to a mismatch in `startActivity`.
+  With a computed kind or an activity id, iOS returns `encoding` and leaves
+  the activity unchanged.
 - `updateActivity` takes an alert and a stale date after the state. The alert
   opens the Dynamic Island and plays a sound. After the stale date, in Unix
   milliseconds, `activityState` is `"stale"`.
@@ -986,8 +990,8 @@ component FastActivity:
   `denied` when Live Activities are off for the app, `visibility` when the app
   is not in front, `limit` when too many activities are running, `size` when the
   attributes and state together exceed 4 KB, `encoding` if they cannot be
-  written as JSON, `unknown` for an unrecognized kind or id, or `unsupported`
-  before iOS 17.
+  written as JSON or the state type differs, `unknown` for an unrecognized
+  kind or id, or `unsupported` before iOS 17.
 - An update of the app that changes the `state` type cannot draw an older
   activity. It shows the app's name until the next `updateActivity`.
 

@@ -23,9 +23,13 @@ fn activities(entries: &Entries) -> String {
         if let Declaration::Activity(_) = entry.declaration {
             let shape = contract::snapshot::shape_digest(&entry.plan);
             let shown = entry.public;
+            let viewport =
+                entry.plan.resources.iter().any(|resource| {
+                    entry.plan.str(resource.name) == contract::snapshot::VIEWPORT_SLOT
+                });
             let _ = writeln!(
                 rows,
-                "  {kind:?}: DeclaredActivity(shape: {shape:?}, shown: {shown:?}),"
+                "  {kind:?}: DeclaredActivity(shape: {shape:?}, shown: {shown:?}, viewport: {viewport}),"
             );
         }
     }
@@ -115,7 +119,7 @@ pub(crate) fn digests(
     use exact_delivery::{IOS_ACTIVITY, IOS_WIDGET};
     let keys = [("widgets", IOS_WIDGET), ("live_activities", IOS_ACTIVITY)];
     return_if!(keys.iter().all(|(key, _)| manifest.json[key].get(0).is_none()) => Ok(Vec::new()));
-    let manifest = crate::build::activities::for_plan(manifest, app);
+    let manifest = crate::build::activities::for_plan(manifest, app, false);
     let entries = entries(app_dir, &manifest)?;
     let saved = timelines(&entries, app)
         .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;

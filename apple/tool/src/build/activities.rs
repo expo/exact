@@ -18,10 +18,11 @@ bool exact_session_activity_answer(void *, uint64_t, bool, const uint8_t *, size
 pub(super) fn for_plan<'a>(
     manifest: &'a contract::Manifest,
     plan: &exact_plan::Plan,
+    origin: bool,
 ) -> std::borrow::Cow<'a, contract::Manifest> {
     use std::borrow::Cow;
     if manifest.json.pointer("/live_activities/0").is_none()
-        || exact_core_plan::uses_activities(plan)
+        || !origin && exact_core_plan::uses_activities(plan)
     {
         return Cow::Borrowed(manifest);
     }
@@ -74,6 +75,11 @@ impl Selected {
         for (name, entries) in [("activityEntries", all), ("pushStartEntries", pushed)] {
             writeln!(registry, "let {name} = {:?}", json!(entries).to_string()).unwrap();
         }
+        registry.push_str("let activityStateTypes: [String: String] = [\n");
+        for activity in &declared {
+            writeln!(registry, "  {:?}: {:?},", activity.kind, activity.state).unwrap();
+        }
+        registry.push_str("]\n");
         registry.push_str(include_str!("../../../activities/Attributes.swift"));
         registry.push_str(include_str!("../../../activities/Activities.swift"));
         let mut pushed = declared.iter().filter(|activity| activity.push);

@@ -39,18 +39,23 @@ pub unsafe extern "C" fn exact_session_activities(
     }
 }
 
-/// `["7", "startActivity", "departure", { … }]`: the ticket, the name and the arguments.
+/// The ticket, operation, state type and arguments. A failed conversion keeps the ticket
+/// in order so the host can answer the refusal after any earlier sends.
 fn row<C>(plan: &Plan, send: &ActivitySend<C>) -> Vec<Json> {
-    let ticket = send.ticket.to_string();
-    let args = send.args.iter().map(|(value, ty)| {
+    let ticket = Json::from(send.ticket.to_string());
+    let Some((_, ty)) = send.args.get(1) else {
+        return vec![ticket, "encoding".into()];
+    };
+    let ty = plan.type_(*ty);
+    let mut row = vec![ticket, send.name.into(), plan.str(ty.name).into()];
+    for (value, ty) in &send.args {
         let shape = Shape::from_plan(plan, *ty).ok();
-        let json = shape.and_then(|shape| to_json(value, &shape).ok());
-        json.unwrap_or_default()
-    });
-    [ticket.into(), send.name.into()]
-        .into_iter()
-        .chain(args)
-        .collect()
+        let Some(json) = shape.and_then(|shape| to_json(value, &shape).ok()) else {
+            return vec![row.remove(0), "encoding".into()];
+        };
+        row.push(json);
+    }
+    row
 }
 
 /// Put the sends that wait in `text`, as a JSON array that lives until the session's next output.
