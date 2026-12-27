@@ -203,7 +203,7 @@ no gap between them.
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android | Built from API 30, the level that a game needs. The surface fills the window behind the page, which paints no ground of its own while the surface has a picture. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
+| Android | Built from API 30, the level that a game needs. The surface takes the size and position of its canvas. The page exposes only the part inside ancestor clips once the first frame appears. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
 | Windows | `exact check` refuses `surfaces` by name |
 
 **D16. On Linux the surfaces are a library beside the app.** The window's program comes from the

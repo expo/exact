@@ -45,6 +45,36 @@ class SurfaceHostTest {
 
     private fun heard() = SurfaceNative.heard.toList().also { SurfaceNative.heard.clear() }
 
+    fun theSurfaceTracksTheCanvasAndItsClip() {
+        shows(row(4, "meter", ""))
+        val view = root.children.single()
+        fun draw() = root.viewTreeObserver.listener?.onPreDraw()
+        fun size() = view.layoutParams.run { listOf(width, height) }
+        expect(listOf(0, 0), size())
+        page.scene.nodes[4] = Node(2, 60f, 40f, 23f)
+        draw()
+        expect(listOf(0, 0), size())
+        val canvas = Node(1, 60f, 40f, 23f)
+        page.scene.nodes[4] = canvas
+        expect(false, draw())
+        expect(true, draw())
+        expect(listOf(120, 80), size())
+        expect(listOf(30f, 54f), listOf(view.x, view.y))
+        expect(listOf(24, 52, 144, 126), page.window)
+        canvas.offset = -3f
+        expect(true, draw())
+        expect(2f, view.y)
+        expect(listOf(24, 0, 144, 74), page.window)
+        canvas.shownWidth = 40f
+        expect(false, draw())
+        expect(listOf(80, 80), size())
+        page.scene.nodes.clear()
+        draw()
+        expect(listOf(0, 0, 0, 0), page.window)
+        shows()
+        expect(null, root.viewTreeObserver.listener)
+    }
+
     fun aSurfaceGetsItsArgumentsBeforeWhatThePageSends() {
         Native.posts.addLast(arrayOf("meter", "first"))
         Native.posts.addLast(arrayOf("meter", "second"))
@@ -211,6 +241,7 @@ class SurfaceHostTest {
 }
 
 fun main() {
+    SurfaceHostTest().theSurfaceTracksTheCanvasAndItsClip()
     SurfaceHostTest().aSurfaceGetsItsArgumentsBeforeWhatThePageSends()
     SurfaceHostTest().thePageHearsEachTextOnceItHasTheCanvas()
     SurfaceHostTest().aNewCanvasGetsANewSurface()

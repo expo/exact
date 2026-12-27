@@ -4,7 +4,11 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 27] = [
+const SEEDS: [(&str, &str, &str); 31] = [
+    ("wrong_mount", "node.generation != current.row.generation", "false"),
+    ("no_scroll", "view.y = page.y + top", "view.y = page.y"),
+    ("no_clip", "y(box.top)", "top"),
+    ("wrong_density", "val density = page.density", "val density = 1f"),
     (
         "changed_args",
         "            current.surface.setArgs(row.args)\n",

@@ -522,8 +522,9 @@ that `device` makes everything again.
 ## On Android
 
 - The default is Android 13 (API 33). For Android 11 or 12 set `host.android.minSdkVersion` to 30. The device needs Vulkan 1.1.
-- The surface fills the window behind the page, whatever the size of its `canvas`. Give the page
-  no background where the surface should show. Pixels that the surface leaves clear are black.
+- The surface follows its `canvas` as the page scrolls or resizes. A scroll port clips the picture
+  without resizing it. Leave the page transparent where the surface should show. Pixels that the
+  surface leaves clear are black.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. It gets no fingers and no keys, and no description reaches TalkBack.
 - `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.

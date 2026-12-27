@@ -5,7 +5,9 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceView
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import kotlin.math.roundToInt
 import dev.exact.shell.ExactAppSurface
 import dev.exact.shell.ExactWorldSurface
 import java.nio.ByteBuffer
@@ -30,7 +32,7 @@ internal class ShownSurface(val node: Int, val generation: Int, val name: String
 
 /**
  * The host of an app whose own Rust types draw its canvases (LLP 1009), in place of the one that
- * holds a game. It shows one surface at a time, in a view that fills the window behind the page.
+ * holds a game. It shows one surface at a time, behind its canvas.
  */
 internal class ExactWorldHost {
     private class Mounted(val row: ShownSurface) {
@@ -52,6 +54,8 @@ internal class ExactWorldHost {
     private var resumed = false
     private var focused = false
     private var destroyed = false
+    private val placement = FieldPlacement()
+    private val beforeDraw = ViewTreeObserver.OnPreDrawListener { mounted?.let(::place) ?: true }
     private val refuse = Runnable { refuseOthers() }
 
     /** The canvases that another surface keeps out. Read and written on the owner thread. */
@@ -150,7 +154,9 @@ internal class ExactWorldHost {
         next.surface = ExactAppSurface(activity, row.name, listener, hear)
         next.surface.setArgs(row.args)
         next.view = next.surface.attachTo(root)
+        next.view.layoutParams = FrameLayout.LayoutParams(0, 0)
         mounted = next
+        root.viewTreeObserver.addOnPreDrawListener(beforeDraw)
         hear.run()
         if (EXACT_NATIVE_VIEWS_ENABLED) next.view.z = BELOW_NATIVE_VIEWS
         next.view.requestApplyInsets()
@@ -159,8 +165,45 @@ internal class ExactWorldHost {
         next.surface.onWindowFocusChanged(focused)
     }
 
+    /** A local scroll can move the canvas without a turn on the owner thread. Keep the
+     * buffer at the full size of the canvas, even when a scroll port hides part of it. */
+    private fun place(current: Mounted): Boolean {
+        val node = page.scene.nodes[current.row.node]
+        val density = page.density
+        val box = placement
+        if (node == null || node.generation != current.row.generation ||
+            !box.resolve(page.scene, node, page.renderRootOverride, density, page::gestureTransform) ||
+            box.alpha <= 0f || box.right <= box.left || box.bottom <= box.top ||
+            box.scale <= 0f || box.scaleY <= 0f
+        ) {
+            page.surfaceWindow(0, 0, 0, 0)
+            return true
+        }
+        fun x(at: Float) = ((box.x + at * box.scale) * density).roundToInt()
+        fun y(at: Float) = ((box.y + at * box.scaleY) * density).roundToInt()
+        val left = x(0f)
+        val top = y(0f)
+        val width = x(node.shownWidth) - left
+        val height = y(node.shownHeight) - top
+        val view = current.view
+        val params = view.layoutParams
+        if (params.width != width || params.height != height) {
+            params.width = width
+            params.height = height
+            view.layoutParams = params
+            // Wait for the holder to take the new size before exposing its pixels.
+            return false
+        }
+        view.x = page.x + left
+        view.y = page.y + top
+        page.surfaceWindow(x(box.left), y(box.top), x(box.right), y(box.bottom))
+        return true
+    }
+
     private fun unmount() {
         val last = mounted ?: return
+        root.viewTreeObserver.removeOnPreDrawListener(beforeDraw)
+        page.surfaceWindow(0, 0, 0, 0)
         mounted = null
         page.isOverSurface = false
         last.surface.onDestroy()
