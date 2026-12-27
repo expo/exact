@@ -29,6 +29,17 @@ pub(crate) use secure::{mask, SecureEdit};
 pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
+pub(super) fn mouse_hover(bounds: Option<[f32; 4]>) -> [Value; 2] {
+    let mut record: Vec<_> = bounds
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| Value::Number(v.into()))
+        .collect();
+    record.push(Value::str("mouse"));
+    [Value::Bool(bounds.is_some()), Value::record(record)]
+}
+
+#[cfg(not(exact_core_no_std))]
 pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     use exact_engine_api::FieldAction::*;
     match action {
@@ -1037,9 +1048,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .dispatch_marked(id, Value::str(value), sample);
                 self.finish_input(id, event_kind, None, result, writes)
             }
-            #[cfg(all(
-                exact_host_appkit,
-                any(not(exact_core_product), exact_file_input, exact_mac_file_drops)
+            #[cfg(any(
+                not(exact_core_product),
+                exact_file_error,
+                all(exact_host_appkit, exact_mac_file_drops)
             ))]
             NativeEvent::FileError => {
                 if request != 0 || !value.is_empty() {
@@ -1052,7 +1064,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     self.view.sites.site(session.core(), id),
                     Some((Kind::File, _))
                 );
-                let finder = cfg!(exact_mac_file_drops)
+                let finder = cfg!(all(exact_host_appkit, exact_mac_file_drops))
                     && session.reader().get(id).is_some_and(|row| {
                         crate::transfer::with_drop_policy(&row.properties, |policy, _| {
                             exact_core_plan::file_drop_filter(policy)

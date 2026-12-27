@@ -261,6 +261,9 @@ impl Selected {
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.uikit.show_picker = super::sharing::uses_show_picker(plan);
+        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.show_picker =>
+            "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
@@ -321,6 +324,7 @@ impl Selected {
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
+            && !(per_app && self.config.uikit.show_picker)
             && !(standalone && self.config.geometry_observers)
             && !(standalone && self.config.list_selection)
             && !screen
@@ -544,8 +548,7 @@ impl Selected {
             && !self.packages.selected()
             // The text session has no part of any feature that the app or its host selects.
             && self.config == CoreArchivePlan::default()
-            && exact_core_plan::plain_text_root(plan)
-            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0
+            && CoreArchivePlan::fixed_text_root(plan)
     }
 
     pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {

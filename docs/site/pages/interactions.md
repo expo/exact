@@ -76,7 +76,7 @@ component Search:
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. If a server counts bytes, [set a third of its limit or count the bytes](contract.md#send-a-mutation). The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple=true` has no limit on iOS, Android or macOS.
 - On iOS and macOS, write `textarea maxlength=2 -exact-maxlength-boundary="grapheme"` to keep only whole graphemes from each insertion. The budget stays at two UTF-16 units. Pasting `A` followed by `か` and its combining mark (U+3099) into an empty field inserts just `A`. Pasting `👍🏽` or `🇯🇵` inserts nothing. This also works on a text `input` with a fixed type and a single value.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, macOS and Android, for the part of the selection that is inside it. The `select` event is web only. For text that arrives later, such as a transcript, [replace the range it was asked for](contract-grammar.md#replace-a-range-later).
-- Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android and the web. The `text` can hold elements with a background or a press. On Android, put it on a `column` to let readers drag between paragraphs. **Select all** takes the group and **Copy** puts a line break between paragraphs. Set `user-select="none"` on a text or box to skip it. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS you cannot exclude a run inside a selectable paragraph.
+- Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android, Linux and the web. The `text` can hold elements with a background, and on hosts other than Linux elements with a press or a link. On Linux, put it on a single paragraph. On Android, put it on a `column` to let readers drag between paragraphs. **Select all** takes the group and **Copy** puts a line break between paragraphs. Set `user-select="none"` on a text or box to skip it. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS you cannot exclude a run inside a selectable paragraph.
 
 ### Dismiss the keyboard with a drag
 
@@ -676,7 +676,27 @@ To show the action in that menu alone, write `selection only`, as in `button "Lo
 
 - The page has no button and no gap for it. Tab and VoiceOver do not find one there.
 - A shortcut in the button's `aria-keyshortcuts` still runs the action.
-- The button cannot take `display`. To make the action unavailable, set `disabled`, which dims it in the menu. An `if` around the button alone is refused, because the field has to come directly before it. Put both in the `if`.
+- To leave the action out of the menu, give the button a `display` that is `"none"` at the time. Its shortcut does nothing then. Any other value brings the action back. The field keeps its focus, selection and Undo history.
+- To dim the action in the menu instead, set `disabled`.
+- An `if` around the button alone is refused, because the field has to come directly before it.
+
+This card offers **Edit Reading** only while the selection stays inside the first two characters, 東京:
+
+```contract
+component App:
+  state line = "東京に行く"
+  state last = 0
+  state asked = ""
+  action select(e: InputEvent):
+    last = e.selectionEnd
+  action ask(range: TextRange):
+    asked = `${range.start} to ${range.end}`
+  view:
+    column gap=8:
+      textarea id="line" bind=line selectionchange=select aria-label="Line"
+      button "Edit Reading" aria-controls="line" -exact-menu="selection only" display=(last <= 2 ? "flex" : "none") press=ask
+      text asked
+```
 
 With `-exact-menu="selection"`, a button that `display="none"` hides is not in the menu either.
 
@@ -1950,7 +1970,7 @@ While the pan is off, a drag can go to a `pan` on an element around it. A pan th
 
 ### Place a card beside the hovered element
 
-On the web, iOS and macOS, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
+On the web, iOS, macOS and Linux, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
 
 ```contract
 component Task:

@@ -4,6 +4,7 @@
 
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
+use crate::paint::Target;
 use exact_engine_api::{Engine, Event, MouseRelease, Verdict};
 use exact_scene::flag;
 use std::time::{Duration, Instant};
@@ -436,9 +437,10 @@ impl<
         }
         let (x, y) = (x.floor() as i32, y.floor() as i32);
         let frame = self.presented()?;
-        let mut controls = frame.controls.iter();
-        let hit = controls.rposition(|c| c.covers(x, y));
-        let hit = hit.map(|at| (at, frame.controls[at].node));
+        let mut controls = frame.controls.iter().enumerate();
+        let hit = controls
+            .rfind(|(at, c)| c.covers(x, y) && frame.shows(Target::Control(*at), x, y))
+            .map(|(at, c)| (at, c.node));
         #[cfg(feature = "toggles")]
         let hit = hit.filter(|&(_, node)| !self.container(node)).or_else(|| {
             // A box or a text that only takes the focus leaves a press to the label that is
@@ -474,8 +476,15 @@ impl<
         x: i32,
         y: i32,
     ) -> impl DoubleEndedIterator<Item = &crate::paint::Scroller> + Clone + '_ {
-        let ports = self.presented.iter().flat_map(|p| &p.scrollers);
-        ports.filter(move |s| s.port.contains(x, y) && !self.inert(s.node))
+        let shown = self.presented.iter();
+        let ports = shown.flat_map(move |p| {
+            let ports = p.scrollers.iter().enumerate();
+            let at = move |(at, s): &(usize, &crate::paint::Scroller)| {
+                s.port.contains(x, y) && p.shows(Target::Scroller(*at), x, y)
+            };
+            ports.filter(at).map(|(_, s)| s)
+        });
+        ports.filter(|s| !self.inert(s.node))
     }
 
     /// The scroll target and whether it is the only port at the point. At an edge only

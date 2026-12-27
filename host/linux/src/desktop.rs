@@ -48,6 +48,7 @@ mod ground;
 mod heif;
 mod height;
 mod hint;
+mod inline;
 pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
@@ -104,7 +105,6 @@ use gtk4::{
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
 use native::Native;
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

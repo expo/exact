@@ -82,15 +82,15 @@ impl<
         Ok(())
     }
 
-    pub fn hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
+    pub fn hover(&mut self, node: u32, bounds: Option<[f32; 4]>) -> Result<(), String> {
         if self
             .companion
             .nodes
             .get(&node)
             .is_some_and(|m| m.has_hover && !m.pointer_ignored)
-            && (!entered || !self.inert(node))
+            && (bounds.is_none() || !self.inert(node))
         {
-            self.engine.terminal_hover(node, entered)?;
+            self.engine.terminal_hover(node, bounds)?;
             self.settle()?;
         }
         Ok(())

@@ -43,6 +43,7 @@ impl Inner {
             Box::new(Self {
                 clip,
                 text: text.unwrap_or_default(),
+                ..Default::default()
             })
         })
     }
@@ -372,13 +373,15 @@ pub(super) fn project<const MOTION: bool>(
         });
         let multiline =
             flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
-        let inner = if whole {
+        let mut inner = if whole {
             Inner::read(host, item.node, background)
         } else if kind == Kind::Field && multiline {
-            companion
-                .insets
-                .get(&node)
-                .map(|&text| Box::new(Inner { clip: None, text }))
+            companion.insets.get(&node).map(|&text| {
+                Box::new(Inner {
+                    text,
+                    ..Default::default()
+                })
+            })
         } else {
             None
         };
@@ -418,7 +421,15 @@ pub(super) fn project<const MOTION: bool>(
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
             if let Some(&child) = shown.next() {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, child, &mut text);
+                runs = text::runs(
+                    scene,
+                    companion,
+                    palette,
+                    child,
+                    &mut text,
+                    target.visit,
+                    &mut inline::Parts::default(),
+                );
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
@@ -444,12 +455,33 @@ pub(super) fn project<const MOTION: bool>(
             Kind::NativeView => String::new(),
             Kind::Text => {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, node, &mut text);
+                let mut parts = inline::Parts::default();
+                runs = text::runs(
+                    scene,
+                    companion,
+                    palette,
+                    node,
+                    &mut text,
+                    target.visit,
+                    &mut parts,
+                );
                 if scene.row::<exact_scene::Label>(node).is_none() {
-                    name = scene
-                        .row::<Text>(node)
-                        .map(|(_, raw)| raw.clone())
-                        .unwrap_or_else(|| text.clone());
+                    name = if parts.spaces.is_empty() {
+                        scene
+                            .row::<Text>(node)
+                            .map(|(_, raw)| raw.clone())
+                            .unwrap_or_else(|| text.clone())
+                    } else {
+                        inline::spoken(scene, &text, &parts.spaces)
+                    };
+                }
+                if !parts.is_empty() {
+                    for part in &mut parts.spaces {
+                        if part.space.height > 0. {
+                            part.graphic = drawings.remove(&part.node);
+                        }
+                    }
+                    inner.get_or_insert_with(Default::default).parts = parts;
                 }
                 text
             }

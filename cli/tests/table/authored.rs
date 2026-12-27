@@ -27,7 +27,7 @@ fn android_accepts_both_reveals_and_still_locates_an_unsupported_file_input() {
 }
 
 #[test]
-fn linux_and_macos_admit_an_error_action_on_a_file_input() {
+fn file_pickers_admit_an_error_action_on_a_file_input() {
     let source = br#"component App:
   state problem = ""
   action loaded(files: Picked[]):
@@ -44,20 +44,17 @@ fn linux_and_macos_admit_an_error_action_on_a_file_input() {
         let files: Files = &[("app.contract", source), ("app.json", manifest)];
         run(&format!("exact check {host}"), files).0
     };
-    for host in ["linux", "macos"] {
+    for host in ["ios", "linux", "macos"] {
         let out = check(host);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    for host in ["ios", "android"] {
-        let out = check(host);
-        let found = finding(&out, "handlers.file-error").expect(host);
-        assert!(found.message.contains("Linux and macOS"), "{found:?}");
-        assert_eq!(
-            finding_sites(&out, "handlers.file-error"),
-            [("app.contract", 9)],
-            "{host}"
-        );
-    }
+    let out = check("android");
+    let found = finding(&out, "handlers.file-error").unwrap();
+    assert!(found.message.contains("iOS, Linux and macOS"), "{found:?}");
+    assert_eq!(
+        finding_sites(&out, "handlers.file-error"),
+        [("app.contract", 9)]
+    );
 }
 
 #[test]

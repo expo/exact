@@ -196,7 +196,7 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "tray")]
     Kept(bool, u16),
     Submit(Target, u64),
-    Hover(Target, bool),
+    Hover(Target, Option<[f32; 4]>),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.
