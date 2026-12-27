@@ -816,6 +816,78 @@ component App:
     }
 }
 
+/// The native bar covers the button of a tab, which still opens its menu and takes a drop.
+#[test]
+fn a_tab_under_the_native_bar_opens_its_menu_and_takes_a_drop() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{ContextMenu, NativeEvent, Target};
+    let source = r#"routes nav:
+  tab library "/"
+  tab review "/review"
+component App:
+  state log = "start"
+  action pick(name: string):
+    nav = select(nav, name)
+  action add(word: string):
+    log = `${log} ${word}`
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text log testId="log"
+        text (nav.tab) testId="tab"
+      column id="options" popover="auto" role="menu" testId="options":
+        button "Settings" press=add("settings") popovertarget="options" popovertargetaction="hide"
+      row role="tablist":
+        button role="tab" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-selected=(nav.tab == "review") press=pick("review") contextmenu=add("aim") contextPopover="options" dropAccept="x-exact/card" dragenter=add("enter") drop=add("drop") testId="review":
+          image "symbol:star"
+          text "Review"
+"#;
+    let without = source.replace("press=pick(\"review\") ", "");
+    let mut h = Host::new(&contract::compile(&without).unwrap());
+    h.apply(&Op::Open("/"));
+    assert!(h.apply(&Op::Present).contains(super::POPOVER_ERR));
+
+    for disabled in [false, true] {
+        let tab = format!("testId=\"review\" disabled={disabled}");
+        let source = source.replace("testId=\"review\"", &tab);
+        let mut h = Host::new(&contract::compile(&source).unwrap());
+        h.apply(&Op::Open("/"));
+        let taken = h.apply(&Op::Present);
+        assert!(taken.starts_with("taken"), "{taken}");
+        let review = h.node("review");
+        assert!(h.scene.inert(review), "the bar covers its row");
+        let menu = h
+            .scene
+            .row::<ContextMenu>(review)
+            .map(|(row, _)| row.target);
+        assert_eq!(menu, Some(h.node("options")));
+        let drop = "x-exact/card\n1\n1\n1\n1\nc1";
+        for (kind, value) in [
+            (NativeEvent::Contextmenu, ""),
+            (NativeEvent::LocalEnter, drop),
+            (NativeEvent::LocalDropPreviewed, drop),
+        ] {
+            let generation = h.scene.item(review).unwrap().node.generation;
+            h.engine.post(Event::Native {
+                target: Target::new(h.scene.header.revision, review, generation),
+                kind,
+                request: 0,
+                value: value.into(),
+            });
+            h.engine.run();
+            h.apply(&Op::Present);
+        }
+        let (log, tab) = (h.node("log"), h.node("tab"));
+        let shown = |id| &*h.scene.row::<exact_scene::Text>(id).unwrap().1;
+        let heard = ["start aim enter drop", "start"][usize::from(disabled)];
+        assert_eq!([shown(log), shown(tab)], [heard, "library"]);
+    }
+}
+
 #[test]
 fn removing_the_last_action_leaves_a_live_page_with_an_empty_menu() {
     use crate::failure_tests::{Host, Op};
