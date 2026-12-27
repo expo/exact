@@ -433,21 +433,12 @@ fn build_at(
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
-        own.config.file_picker = hooks.file_picker;
-        own.config.file_cancel = hooks.file_cancel;
-        own.config.slider_text = hooks.slider_text;
-        own.config.slider_neutral = hooks.slider_neutral;
-        own.config.select_push = hooks.select_push;
-        own.config.uikit.slider_thumbless = hooks.slider_thumbless;
-        own.config.slider_limits = hooks.slider_limits;
-        own.config.suggestions = hooks.suggestions;
+        own.config.select_controls(&hooks);
         own.config.bound_path = plan
             .nodes
             .iter()
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
-        own.config.date_picker = hooks.date_picker.any();
-        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);

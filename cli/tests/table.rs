@@ -8,6 +8,8 @@ mod android;
 mod android_location;
 #[path = "table/android_pointer.rs"]
 mod android_pointer;
+#[path = "table/android_streams.rs"]
+mod android_streams;
 #[path = "table/authored.rs"]
 mod authored;
 #[path = "table/clipboard.rs"]

@@ -217,7 +217,7 @@ component App:
 
 ### Use another file on one platform
 
-For a few lines, a condition is enough. In a view or an action, a build for another platform leaves out what stands under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
+For a few lines, a condition is enough. In a view or an action, a build for another platform leaves out what stands under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). It keeps both sides of a condition that also needs a value of the running app, such as `page.platform == "ios" || busy`. [`exact why ios/platform`](../../@main/cli/REFERENCE.md#why) lists these conditions and names that value.
 
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 
@@ -1472,6 +1472,8 @@ Both forms pass `exact check` without a host. The host checks differ.
 ## Time and localization
 
 ### Timers
+
+To display a countdown on iOS, macOS or Android, use [a time label and an interval bar](controls.md#sliders-and-progress). The host updates them without calling an action.
 
 Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding an unkeyed child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
 

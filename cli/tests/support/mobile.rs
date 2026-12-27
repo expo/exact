@@ -1181,6 +1181,7 @@ component App:
     let moved = two.replace("inset-top", "inset-bottom");
     let wider = template.replace("10vw", "20vw");
     let padding = scalar.replace("24", "`${count}px`");
+    let width = padding.replace("padding-top", "width");
     let edge = padding.replace("padding-top", "border-top-width");
     let height = padding.replace("padding-top", "line-height");
     let tracks = grid.replacen("=\"2fr\"", "=(wide ? \"2fr\" : \"1fr\")", 1);
@@ -1192,6 +1193,7 @@ component App:
         (&template, wider, "width", 0, 1),
         (&two, moved, "padding-top", 0, 2),
         (&padding, edge, "border-top-width", 0, 1),
+        (&width, width.replace("width", "height"), "height", 0, 1),
         (&scalar, padding.clone(), "padding-top", 0, 1),
         (&scalar, height, "line-height", 0, 1),
         (grid, tracks, "grid-template-columns", 0, 1),

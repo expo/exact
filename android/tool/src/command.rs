@@ -116,7 +116,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;
             let manifest = contract::Manifest::read(Path::new(app))?;
-            print!("{}", manifest.native_streams(&plan, true, false)?);
+            print!("{}", manifest.android_streams(&plan, true)?);
         }
         [command, plan_file, out_file, streams @ ..]
             if command == "gen-launch-exls" && streams.len() <= 1 =>
