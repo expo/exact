@@ -1207,6 +1207,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         (App::new("plain-origin", ORIGIN), &[][..]),
         (app, &["-localized", "-clock"]),
         (App::new("page-origin", &page), &["-page"]),
+        (App::new("secret-account", ORIGIN), &["-secrets"]),
         (App::new("kept-origin", &kept), &["-settings"]),
         (
             App::new("weekly-origin", &weekly),
@@ -1241,6 +1242,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let geometry = selects.contains(&"-geometry");
         let bound = selects.contains(&"-list-selection") || geometry;
         selected.account_images = bound;
+        selected.account_secrets = selects.contains(&"-secrets");
         let archive = selected.archive;
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
@@ -1271,13 +1273,14 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             ("exact_wall_clock", "-clock"),
             ("exact_page", "-page"),
             ("exact_root_settings", "-settings"),
+            ("exact_app_secrets", "-secrets"),
         ] {
             let expected = selects.contains(&suffix);
             assert_eq!(account.iter().any(|s| s.contains(flag)), expected, "{flag}");
         }
         let mut archives = vec![account];
-        // The qualification archive has no reports of geometry.
-        if !geometry {
+        // The qualification archive has no geometry reports or account worker.
+        if !geometry && !selected.account_secrets {
             let (_, origin) = origin_product::command(
                 &app.0,
                 (target, false),
@@ -1293,6 +1296,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             // The name of the checkout can hold a suffix too.
             let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
             for suffix in [
+                "-secrets",
                 "-localized",
                 "-language",
                 "-slider-limits",

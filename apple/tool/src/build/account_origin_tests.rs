@@ -928,15 +928,18 @@ fn an_account_collection_keeps_only_granted_secrets_from_app_ts() {
     let source = r#"import {read} from "exact:secrets";
 export const grants = "secret.keep totp.entries";
 export async function welcome() { return {subject: await read("totp.entries") === null ? "" : "kept"} }"#;
-    let entry = app.path().join("app.contract");
+    let manifest = contract::Manifest::read(app.path()).unwrap();
     let resolve = |text: &str| {
         fs::write(app.path().join("app.ts"), text).unwrap();
-        let compiled = contract::compile_path_collection_mapped(&entry).map_err(|e| e.message)?;
-        let (plan, map) = origin::admit_ios_collection(&entry, compiled).unwrap();
-        app_bytecode::resolve(app.path(), &plan, &map, false, false)
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        admit(app.path(), &manifest, action, Options::release(true))
+            .map(|(_, app)| app.origin.unwrap().account_secrets)
+            .map_err(|why| why.to_string())
     };
-    let bytes = resolve(source).unwrap();
-    assert!(app_secrets(bytes.as_deref()));
+    assert!(resolve(source).unwrap());
     let denied =
         resolve(&source.replace("secret.keep totp.entries", "secret.keep other")).unwrap_err();
     assert!(denied.contains("totp.entries"), "{denied}");

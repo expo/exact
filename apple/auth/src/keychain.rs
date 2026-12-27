@@ -199,6 +199,8 @@ impl<S: SecOps> KeychainBackend<S> {
         open_lease_directory(&self.lease).map_err(|e| self.refused(e, "open the credential lease"))
     }
 
+    // An empty Keychain reads as missing even before first unlock. Probing a denied
+    // directory can therefore leave a lease mark on an unlocked device.
     fn refused(&self, error: io::Error, what: &str) -> SecretError {
         let message = format!("{what}: {error}");
         if error.kind() == ErrorKind::PermissionDenied

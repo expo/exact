@@ -1,5 +1,3 @@
-import UIKit
-
 /// The engine opens before its session view exists. A disconnected scene stays hidden.
 @MainActor
 @_cdecl("exact_account_scene_state")

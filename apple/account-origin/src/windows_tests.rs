@@ -579,3 +579,63 @@ fn both_windows_restore_the_account_preference_after_relaunch() {
     assert_eq!(reopened.states(), ["signed-in"; 2]);
     assert_eq!(themes(&mut reopened), vec![Value::str("dark"); 2]);
 }
+
+#[cfg(feature = "app-sources")]
+pub(crate) mod kept_secrets {
+    use super::*;
+    use exact_js_ibex::{capsec_secrets::SecretStore, IbexAppCarrier};
+
+    struct Kept;
+
+    impl SecretStore for Kept {
+        fn read(&self, name: &str) -> Result<Option<String>, String> {
+            Ok((name == "totp.entries").then(|| "private".into()))
+        }
+
+        fn write(&self, _: &str, _: Option<Option<&str>>, _: Option<&str>) -> Result<bool, String> {
+            unreachable!()
+        }
+    }
+
+    pub(crate) fn install(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String> {
+        carrier.with_secret_store(Arc::new(Kept))
+    }
+
+    #[test]
+    fn each_login_reads_the_app_secret() {
+        let world = World::local().with(
+            true,
+            &[
+                (
+                    "  resource account =",
+                    "  resource status = checkKey() as shape string else empty()\n",
+                ),
+                ("      if !signedIn && !pending", "      text status\n"),
+            ],
+        );
+        let source = r#"import {read} from "exact:secrets";
+async function checkKey() { return await read("totp.entries") === null ? "empty" : "kept" }
+export { checkKey };"#;
+        let range = source.find("export {").unwrap()..source.len();
+        let names = [("checkKey".into(), "checkKey".into())];
+        let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &names)
+            .unwrap()
+            .with_secrets();
+        let bytes = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+            .unwrap()
+            .with_secret_grants(&["secret.keep totp.entries".into()])
+            .bytes;
+        let mut host = world.begin_with_script(Some(bytes));
+        host.settle();
+        for id in [None, Some("acct-a")] {
+            if let Some(id) = id {
+                host.sign_in(id);
+                assert_eq!(host.account().1, id);
+            }
+            assert_eq!(
+                host.engine().resource("status"),
+                Some(&exact_plan::Value::str("kept"))
+            );
+        }
+    }
+}
