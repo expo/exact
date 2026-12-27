@@ -339,6 +339,10 @@ if "build-queries" in sys.argv:
     assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
     assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
     assert "exact_rust_sources" in flags
+    assert "link-arg=-Wl,--icf=all" in flags
+    assert "link-arg=-Wl,--pack-dyn-relocs=android+relr" in flags
+    assert "link-arg=-Wl,--exclude-libs,ALL" not in flags
+    assert "link-arg=-Wl,--no-eh-frame-hdr" not in flags
 elif "--profile" in sys.argv:
     path = Path.cwd() / "Project SDK, copy/target/android/jni.map"
     arg = f"link-arg=--version-script={{path}}"

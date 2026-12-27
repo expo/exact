@@ -470,11 +470,17 @@ delivery_assets
 exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
-rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
+rustflags="--cfg exact_android_canvas --cfg exact_native"
 if [ "$rust_queries" = 1 ]; then
-    # The outer library must export JNI methods from its host dependency and unwind a query panic.
-    rustflags="--cfg exact_rust_sources --cfg exact_android_canvas --cfg exact_native -C link-arg=-Wl,-z,max-page-size=16384"
+    # The outer library exports JNI methods from its host dependency and unwinds a query panic.
+    rustflags="--cfg exact_rust_sources $rustflags"
+    exclude_libs=""
+    frame_flags=""
+else
+    rustflags="$rustflags -C force-unwind-tables=no"
+    frame_flags=" -C link-arg=-Wl,--no-eh-frame-hdr"
 fi
+rustflags="$rustflags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all$frame_flags -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
 fi
