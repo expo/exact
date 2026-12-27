@@ -1,5 +1,6 @@
 final class SessionView: UIView {
   var moves: [CGFloat] = []
+  var panEnds: [String] = []
   var shadows: [UInt32: [CALayer]] = [:]
   let identity: UInt64
   var snapshot: Snapshot? = Snapshot()
@@ -753,7 +754,7 @@ final class SessionView: UIView {
     row.transitions = 1
 
     // An action can remove a transition on its very first movement.
-    row.touch_action = 4 | 8
+    row.touch_action = 4 | 8 | 16
     s.transform = row
     presenter.sync(id, on: self)
     let gate = box.gestureRecognizers?.first as? LayoutPan
@@ -773,6 +774,20 @@ final class SessionView: UIView {
     check(moves == [1, 2] && gate !== next, "a recycled view retained the prior contact")
     next?.track(.began, translation: CGPoint(x: 5, y: 0), velocity: .zero)
     check(moves == [1, 2, 5], "a recycled view lost its new pan")
+    let button = UIButton()
+    box.addSubview(button)
+    row.touch_action &= ~4
+    s.transform = row
+    presenter.sync(id, on: self)
+    check(panEnds == ["cancel"] && next?.view == nil, "disabling a pan must cancel it once")
+    check(box.gestureRecognizers?.first == nil, "a disabled pan installed a recognizer")
+    check(button.superview === box && button.isUserInteractionEnabled, "the button lost its view")
+    row.touch_action |= 4
+    s.transform = row
+    presenter.sync(id, on: self)
+    next?.track(.ended, translation: .zero, velocity: .zero)
+    let fresh = box.gestureRecognizers?.first as? LayoutPan
+    check(fresh != nil && fresh !== next && panEnds == ["cancel"], "the old lift reached the card")
   }
 
   private func runHitChecks(_ report: @escaping ([String]) -> Void) {
