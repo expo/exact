@@ -707,7 +707,22 @@ pub(crate) fn copied_dialog(
         .or_else(|| {
             let copies = component_copies(plan).ok()?;
             let own = copies.get(source?)?;
-            named().find(|&site| copies.get(site) == Some(own))
+            // A footer can name its card's dialog. The source map lists callers nearest first.
+            let mut component = own.component.as_str();
+            let mut chain = own.chain.as_slice();
+            loop {
+                let mut matches = named().filter(|&site| {
+                    copies
+                        .get(site)
+                        .is_some_and(|copy| copy.component == component && copy.chain == chain)
+                });
+                if let Some(site) = matches.next() {
+                    return matches.next().is_none().then_some(site);
+                }
+                let (caller, rest) = chain.split_first()?;
+                component = caller["component"].as_str()?;
+                chain = rest;
+            }
         })
 }
 

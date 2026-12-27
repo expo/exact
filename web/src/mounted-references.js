@@ -7,7 +7,7 @@ function mountedTarget(id,key,command/*copies{*/,copy/*}else{*//*}copies*/){
   if(!group||!r.isConnected)return;
   /*copies{*/let/*}else{*/const/*}copies*/ targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/focusRowTargets(group.rows,key)??/*covered{*/liveTargets(group.nodes)/*}else{*/group.nodes/*}covered*/;
   /*copies{*/// Each copy of a component names its own dialog. The number is the dialog's place in the app.
-  if(copy)targets=new Set([...targets].filter(node=>/^n\d+/.exec(node.dataset.k)?.[0]==='n'+copy));
+  if(copy!=null)targets=new Set([...targets].filter(node=>/^n\d+/.exec(node.dataset.k)?.[0]==='n'+copy));
   /*}else{*//*}copies*/if(targets.size!==1)return;
   const node=targets.values().next().value;
   /*covered{*/if(command&&inCoveredPage(node))return;
@@ -54,7 +54,7 @@ function mountedReferences(records){
       const ids=raw.match(/[^\t\n\f\r ]+/g)??[];
       const names=[];
       for(const id of ids){
-        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,'')/*copies{*/,false,node.dataset.exactCopy/*}else{*//*}copies*/);
+        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,'')/*copies{*/,false,refNames[i]==='commandfor'?node.dataset.exactCopy:null/*}else{*//*}copies*/);
         if(!target){if(i>1)break;continue;}
         names.push(target.id);
       }

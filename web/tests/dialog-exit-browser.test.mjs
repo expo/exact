@@ -442,6 +442,7 @@ component App:
     both = !both
   view:
     column:
+      text "You can ask again" id="hint"
       button "Toggle" press=toggle
       Card(name="B")
       if both:
@@ -470,8 +471,17 @@ component Card:
       Row(label=\`Ask \${name}\`, ask=ask)
       text \`\${target} \${log}\` testId=\`read-\${name}\`
       dialog id="remove" bind=pending close=finish aria-label=\`Remove \${name}\` testId=\`dialog-\${name}\` -exact-exit-animation="out 40ms linear both":
-        button \`Cancel \${name}\` commandfor="remove" command="close"
+        button \`Cancel \${name}\` commandfor="remove" command="close" aria-describedby="hint"
         button \`Stop \${name}\` press=stop
+        Footer(name=name, stop=stop)
+component Footer:
+  props:
+    name: string
+    stop: action
+  view:
+    row:
+      button \`Back \${name}\` commandfor="remove" command="close"
+      button \`Done \${name}\` press=stop
 `;
 const mounted = {name: 'Cards', app: {id: 'dev.exact.cards', name: 'Cards'}, web_mounted_references: true};
 
@@ -484,7 +494,13 @@ for (const engine of engines) {
         return part('dialog').matches(':modal') === open && part('read').textContent === value;
       }, [card, open, value]);
       const ways = {
-        cancel: card => press(page, `Cancel ${card}`),
+        back: card => press(page, `Back ${card}`),
+        done: card => press(page, `Done ${card}`),
+        cancel: async card => {
+          const button = page.getByRole('button', {name: `Cancel ${card}`});
+          expect(await button.getAttribute('aria-describedby')).toBe('hint');
+          await button.click();
+        },
         escape: () => page.keyboard.press('Escape'),
         stop: card => press(page, `Stop ${card}`),
       };
@@ -506,3 +522,33 @@ for (const engine of engines) {
       await shows('B', false, `- ${log.B}Ask B`);
     }, [], {'app.json': JSON.stringify(mounted)}, engine);
 }
+
+published('a bound dialog at the root opens even when a child uses its ID', 'root-dialog', `component App:
+  state pending: string? = none
+  action ask:
+    pending = some("root")
+  action stop:
+    close("remove")
+  task start mount:
+    after(1,ask)
+  view:
+    dialog id="remove" bind=pending aria-label="Root" testId="root":
+      button "Finish" press=stop
+      Child()
+component Child:
+  state pending: string? = none
+  action ask:
+    pending = some("child")
+  view:
+    column:
+      button "Ask" press=ask
+      dialog id="remove" bind=pending aria-label="Child" testId="child":
+        button "Cancel" commandfor="remove" command="close"
+`, '/', async page => {
+  await page.getByTestId('root').waitFor();
+  expect(await page.getByTestId('child').isVisible()).toBe(false);
+  await press(page, 'Ask');
+  await press(page, 'Cancel');
+  await press(page, 'Finish');
+  await page.getByTestId('root').waitFor({state: 'hidden'});
+}, [], {'app.json': JSON.stringify(mounted)});
