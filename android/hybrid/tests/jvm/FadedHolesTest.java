@@ -9,6 +9,7 @@ import static exact.android.SceneKt.*;
 
 /** The holes that a fading page or overlay leaves for the native views and videos under the canvas. */
 final class FadedHolesTest {
+    private static final int BLUE = 0xff0000ff;
     private final CanvasHandoffTest test;
     private final SceneState scene;
     private final SceneNode list;
@@ -25,6 +26,14 @@ final class FadedHolesTest {
         var box = scene.getNodes().get(1);
         list.setKind(kind);
         list.setFlags(0);
+        list.setBorderLeft(2);
+        list.setBorderTop(2);
+        list.setBorderRight(2);
+        list.setBorderBottom(2);
+        list.setBorderColorLeft(BLUE);
+        list.setBorderColorTop(BLUE);
+        list.setBorderColorRight(BLUE);
+        list.setBorderColorBottom(BLUE);
         var fading = ancestor ? box : list;
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
         fading.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1, null));
@@ -59,6 +68,12 @@ final class FadedHolesTest {
             boolean closed = draw.ops.stream().noneMatch(op -> op.isClear);
             test.expect(frame[0] == 0 ? closed : open,
                     "overlay " + kind + " ancestor=" + ancestor + " target=" + frame[0] + " sample=" + frame[1] + draw.ops);
+            if (kind != KIND_VIDEO || ancestor) continue;
+            // The canvas opens no layer for the video, so its border fades by itself.
+            var border = draw.ops.stream().filter(op -> op.color == BLUE).toList();
+            var layers = draw.ops.stream().filter(op -> op.op.equals("saveLayerAlpha")).map(op -> op.alpha).toList();
+            test.expect(border.isEmpty() == (frame[1] == 0), "a border at " + frame[1] + ": " + draw.ops);
+            test.expect(layers.equals(frame[1] == .5f ? List.of(128) : List.of()), "a border's layer at " + frame[1] + ": " + layers);
         }
     }
 

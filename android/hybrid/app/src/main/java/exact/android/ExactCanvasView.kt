@@ -981,7 +981,8 @@ class ExactCanvasView(
 
         if ((!nativeViewsEnabled || node.kind != KIND_NATIVE_VIEW) && !scene.backdrops.stopped) {
             if (BORDER_PATTERNS) primitives.strokePaint.patterns = scene.borderPattern(node)
-            primitives.drawBorders(canvas, node, wPx, hPx, hasRadius)
+            val shown = if (isOverlayLeaf) gestureTransform(node.id).drawnOpacity(node.opacity) else 1f
+            primitives.drawBorders(canvas, node, wPx, hPx, hasRadius, shown)
         }
         if (NATIVE_CONTROLS) buttons?.draw(canvas, node, wPx, hPx)
 

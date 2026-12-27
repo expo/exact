@@ -414,8 +414,10 @@ internal class CanvasPrimitives(
         }
     }
 
-    fun drawBorders(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
-        if (!hasBorder(node)) return
+    /** An [opacity] below one is for a box that no layer fades. */
+    fun drawBorders(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean, opacity: Float = 1f) {
+        if (!hasBorder(node) || opacity <= 0f) return
+        val layer = if (opacity < 0.999f) canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (opacity * 255f).roundToInt()) else -1
         drawBoxBorders(
             canvas = canvas,
             wPx = wPx,
@@ -433,6 +435,7 @@ internal class CanvasPrimitives(
             strokePaint = strokePaint,
             fillPaint = fillPaint,
         )
+        if (layer >= 0) canvas.restoreToCount(layer)
     }
 
     fun drawFittedBitmap(
