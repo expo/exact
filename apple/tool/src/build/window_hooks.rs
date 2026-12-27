@@ -30,7 +30,7 @@ pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<Strin
 
 use exact_schema::detents::{route_order, Detent};
 
-fn identifier(stop: Detent, route: u32, declared: usize) -> String {
+fn identifier(stop: Detent, scope: &str, key: u32, declared: usize) -> String {
     let unit = match stop {
         Detent::Medium => return ".medium".into(),
         Detent::Large => return ".large".into(),
@@ -38,11 +38,11 @@ fn identifier(stop: Detent, route: u32, declared: usize) -> String {
         Detent::Percent(_) => "pct",
         Detent::Points(_) => "pt",
     };
-    format!(".init(\"exact.route.{route}.{unit}.{declared}\")")
+    format!(".init(\"exact.{scope}.{key}.{unit}.{declared}\")")
 }
 
-fn swift_detent(stop: Detent, route: u32, declared: usize) -> String {
-    let id = identifier(stop, route, declared);
+fn swift_detent(stop: Detent, scope: &str, key: u32, declared: usize) -> String {
+    let id = identifier(stop, scope, key, declared);
     let height = match stop {
         Detent::Medium | Detent::Large => return format!("{id}()"),
         Detent::Fit => return format!("fittedRouteDetent(self, visit, {id})"),
@@ -65,7 +65,7 @@ pub(super) fn emit_initial_detent_hook(
         let stops = route_order(words);
         if let Some(&(i, stop)) = stops.iter().min_by_key(|(i, _)| *i) {
             if stops[0].0 != i {
-                let initial = identifier(stop, *route, i);
+                let initial = identifier(stop, "route", *route, i);
                 let _ = writeln!(cases, "  case {route}: return {initial}");
             }
         }
@@ -102,21 +102,34 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
   let ids: [UISheetPresentationController.Detent.Identifier]
   switch root.route {
 "#);
-        for (route, words) in &hooks.route_detents {
-            let Some(ids) = words
-                .iter()
-                .enumerate()
-                .map(|(i, w)| Some(identifier(Detent::parse(w)?, *route, i)))
-                .collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            let ids = ids.join(", ");
-            let _ = writeln!(out, "  case {route}: ids = [{ids}]");
+        let ids = |out: &mut String, scope: &str, specs: &[(u32, Vec<String>)]| {
+            for (key, words) in specs {
+                let Some(ids) = words
+                    .iter()
+                    .enumerate()
+                    .map(|(i, w)| Some(identifier(Detent::parse(w)?, scope, *key, i)))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let _ = writeln!(out, "  case {key}: ids = [{}]", ids.join(", "));
+            }
+        };
+        ids(out, "route", &hooks.route_detents);
+        if !hooks.page_detents.is_empty() {
+            out.push_str(
+                r#"  default:
+    guard let page: ExactSceneSite = view.snapshot?.row(root.node, .site) else { return nil }
+    switch page.site {
+"#,
+            );
+            ids(out, "page", &hooks.page_detents);
+            out.push_str("    default: return nil\n    }\n");
+        } else {
+            out.push_str("  default: return nil\n");
         }
         out.push_str(
-            r#"  default: return nil
-  }
+            r#"  }
   let index = Int(row.selected_detent) - 1
   return ids.indices.contains(index) ? ids[index] : nil
 }
@@ -228,7 +241,7 @@ pub(super) fn sheet_options(
             let stop = plan.str(o.undimmed);
             let id = plan
                 .sheet_stop(&plan.routes[o.route.0 as usize], stop)
-                .and_then(|i| Some(identifier(Detent::parse(stop)?, route, i)));
+                .and_then(|i| Some(identifier(Detent::parse(stop)?, "route", route, i)));
             (o.clone(), id)
         })
         .collect()
@@ -304,12 +317,12 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let activity = hooks.window_host && !hooks.account_view;
     let scenes = hooks.window_host && hooks.account_windows;
     let live = hooks.live_routes() && hooks.window_host;
-    let cases = |specs: &[(u32, Vec<String>)]| {
+    let cases = |scope: &str, specs: &[(u32, Vec<String>)]| {
         let mut cases = String::new();
         for (key, words) in specs {
             let detents = route_order(words)
                 .into_iter()
-                .map(|(i, stop)| swift_detent(stop, *key, i))
+                .map(|(i, stop)| swift_detent(stop, scope, *key, i))
                 .collect::<Vec<_>>();
             if !detents.is_empty() {
                 let _ = writeln!(cases, "    case {key}: return [{}]", detents.join(", "));
@@ -321,11 +334,11 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     if live {
         body.push_str("loadedRoutes(self)?.detents(self, route, visit)");
     } else if hooks.window_host {
-        for (key, specs) in [
-            ("route", &hooks.route_detents),
-            ("page.site", &hooks.page_detents),
+        for (scope, key, specs) in [
+            ("route", "route", &hooks.route_detents),
+            ("page", "page.site", &hooks.page_detents),
         ] {
-            let arms = cases(specs);
+            let arms = cases(scope, specs);
             if arms.is_empty() {
                 continue;
             }

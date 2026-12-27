@@ -43,8 +43,7 @@ fn detents(plan: &Plan, route_one_based: u32) -> impl Iterator<Item = &str> {
 fn page_fits(plan: &Plan, declaration: Option<u32>) -> bool {
     declaration
         .and_then(|id| plan.nodes.get(id as usize))
-        .and_then(|node| crate::native_tables::page_detents(plan, &node))
-        .is_some_and(|words| words.contains("fit-content"))
+        .is_some_and(|node| crate::native_tables::page_fits(plan, &node))
 }
 
 fn route_uses_fit_content_detent(plan: &Plan, route_one_based: u32) -> bool {
@@ -509,17 +508,17 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         // as a constraint would lock that measurement to the last selected stop.
         let page_fit = modal_route.is_some_and(|route| detents(&self.plan, route).next().is_none())
             && page_fits(&self.plan, self.node_site(slot).map(|id| id.0));
-        let intrinsic_height = owner.is_some()
-            && (page_fit
-                || modal_route
+        let intrinsic_height = page_fit
+            || owner.is_some()
+                && modal_route
                     .is_some_and(|route| route_uses_fit_content_detent(&self.plan, route))
-                    && !(owner.is_some_and(|block| block.minimum_margins.is_some())
-                        && self.core.computed_style(slot).is_some_and(|style| {
-                            // After the first report the controller supplies the pinned height.
-                            let pinned = pane.owner.is_some() && !pane.intrinsic_height;
-                            style.insets[2] == StyleValue::Length(0)
-                                && (pinned || style.height == StyleValue::Auto)
-                        })));
+                && !(owner.is_some_and(|block| block.minimum_margins.is_some())
+                    && self.core.computed_style(slot).is_some_and(|style| {
+                        // After the first report the controller supplies the pinned height.
+                        let pinned = pane.owner.is_some() && !pane.intrinsic_height;
+                        style.insets[2] == StyleValue::Length(0)
+                            && (pinned || style.height == StyleValue::Auto)
+                    }));
         let page = modal_route.is_none()
             && owner.is_some_and(|block| block.minimum_margins.is_some())
             && self.reader().get(slot).is_some_and(|row| {

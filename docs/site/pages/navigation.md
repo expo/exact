@@ -548,7 +548,7 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
     column navigationKey=`${e.id}` navigationPresentation=(e.name == "add" ? "modal" : "") background-color="-exact-background" position="absolute" inset=0:
 ```
 
-- On iOS, a keyed page with `navigationPresentation="modal"` can set a literal `navigationDetent="large"`, `"fit-content"` or a list such as `"fit-content large"`. The route’s `detents` take precedence. For `fit-content`, leave out the page’s height so its children set it. Even with `position="absolute" inset=0` the page measures its content at the sheet’s width. The key must identify a stack entry for UIKit to present a sheet.
+- On iOS, a keyed page with `navigationPresentation="modal"` can set a literal `navigationDetent="large"`, `"fit-content"` or a list such as `"fit-content large"`. If the route declares `detents`, those heights take precedence. Otherwise, `navigationSelectedDetent` selects a height from the page’s list. For `fit-content`, leave out `height` and `min-height="100%"` so the children set the page’s height. Even with `position="absolute" inset=0` the page measures its content at the sheet’s width. The key must identify a stack entry for UIKit to present a sheet.
 - With an empty value, a page whose route line has no `modal` opens as an ordinary pushed screen.
 - On iOS, macOS and Android, a computed value works only inside a navigation root: put `navigationKey` on the app's outer root element, or `navigationBack` on an enclosing element. Outside one, the page opens in place.
 - The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.

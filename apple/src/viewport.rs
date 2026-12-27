@@ -436,7 +436,10 @@ pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteSto
     emit_stops(routes, context, emit);
 }
 
-#[cfg(not(exact_core_no_std))]
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_core_dynamic)
+))]
 #[doc(hidden)]
 pub fn page_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteStop) {
     emit_stops(
@@ -632,7 +635,7 @@ macro_rules! viewport_entries {
         /// # Safety
         /// The session is exclusive. The callback accepts its context synchronously
         /// and does not call back into the session.
-        #[cfg(not(any(exact_core_no_std, exact_apple_canvas)))]
+        #[cfg(all(any(not(exact_core_product), exact_core_dynamic), not(any(exact_core_no_std, exact_apple_canvas))))]
         #[cfg_attr($export, export_name = concat!($prefix, "page_stops"))]
         pub unsafe extern "C" fn exact_session_page_stops(
             raw: *mut c_void,

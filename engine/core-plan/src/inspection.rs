@@ -812,14 +812,24 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         }
         #[cfg(not(exact_core_no_std))]
-        if uikit
-            && native_tables::page_detents(p, &n).is_some_and(|words| words.contains("fit-content"))
-        {
-            if let Some(id) = n.bindings.iter().find(|&id| {
-                let size = p.binding(id);
-                size.is_style(StyleId::Height)
-                    && !matches!(size.direct_text(p), Some("auto" | "fit-content"))
-            }) {
+        if uikit && native_tables::page_fits(p, &n) {
+            let last = |style| {
+                n.bindings
+                    .iter()
+                    .filter(|&id| p.binding(id).is_style(style))
+                    .last()
+            };
+            let height = last(StyleId::Height).filter(|&id| {
+                !matches!(p.binding(id).direct_text(p), Some("auto" | "fit-content"))
+            });
+            let full_min = last(StyleId::MinHeight).filter(|&id| {
+                p.binding(id)
+                    .direct_text(p)
+                    .and_then(|s| s.strip_suffix('%'))
+                    .and_then(exact_core::style_ir::literal::basis_points)
+                    .is_some_and(|n| n >= 10_000)
+            });
+            if let Some(id) = height.or(full_min) {
                 let key = "navigationDetent.page-height";
                 site(NodeBinding(node_id, id), key);
                 a.count_str(key, 1, true);

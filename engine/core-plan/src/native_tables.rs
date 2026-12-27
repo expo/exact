@@ -554,6 +554,14 @@ pub fn page_detents<'a>(plan: &'a Plan, node: &NodesRow) -> Option<&'a str> {
     .then_some(stops)
 }
 
+pub(crate) fn page_fits(plan: &Plan, node: &NodesRow) -> bool {
+    page_detents(plan, node).is_some_and(|words| {
+        words
+            .split_ascii_whitespace()
+            .any(|word| word == "fit-content")
+    })
+}
+
 #[cfg(not(exact_core_no_std))]
 pub fn page_stops(plan: &Plan) -> impl Iterator<Item = (u32, Vec<String>)> + '_ {
     plan.nodes.iter().enumerate().filter_map(|(i, node)| {

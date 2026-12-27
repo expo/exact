@@ -1239,9 +1239,15 @@ fn a_fitted_page_needs_a_height_its_children_can_set() {
         ("large", r#"height="100%""#, true),
         ("fit-content", "inset=0", true),
         ("fit-content", r#"height="100%""#, false),
+        ("fit-content large", r#"min-height="100%""#, false),
+        ("fit-content", "min-height=120", true),
+        ("fit-content", r#"class=Tall height="auto""#, true),
+        ("fit-content", "class=Tall", false),
     ] {
         let source = format!(
-            r#"component App:
+            r#"style Tall:
+  height="100%"
+component App:
   view:
     main:
       column navigationKey="details" navigationPresentation="modal" navigationDetent="{stop}" position="absolute" {height}:

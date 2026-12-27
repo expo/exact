@@ -45,27 +45,30 @@ private final class LoadedRoutes {
       guard let raw, let unit else { return }
       let table = Unmanaged<LoadedRoutes>.fromOpaque(raw).takeUnretainedValue()
       table.routes[route, default: []].append(
-        table.stop(route, index, String(cString: unit), value))
+        table.stop("route", route, index, String(cString: unit), value))
     }
     exact_session_page_stops(session, context) { raw, page, index, unit, value in
       guard let raw, let unit else { return }
       let table = Unmanaged<LoadedRoutes>.fromOpaque(raw).takeUnretainedValue()
-      table.pages[page, default: []].append(table.stop(page, index, String(cString: unit), value))
+      table.pages[page, default: []].append(
+        table.stop("page", page, index, String(cString: unit), value))
     }
   }
 
-  private func stop(_ route: UInt32, _ index: Int, _ name: String, _ value: Double) -> Stop {
+  private func stop(_ scope: String, _ key: UInt32, _ index: Int, _ name: String, _ value: Double)
+    -> Stop
+  {
     if name == "fit" { hasFit = true }
     let id: Detent.Identifier
     switch name {
     case "medium": id = .medium
     case "large": id = .large
-    default: id = .init("exact.route.\(route).\(name).\(index)")
+    default: id = .init("exact.\(scope).\(key).\(name).\(index)")
     }
     return Stop(declared: index, unit: name, value: value, id: id)
   }
 
-  @MainActor private func stops(_ host: SessionView, _ route: UInt32, _ visit: UInt64) -> [Stop]? {
+  @MainActor func stops(_ host: SessionView, _ route: UInt32, _ visit: UInt64) -> [Stop]? {
     if let declared = routes[route] { return declared }
     guard !pages.isEmpty, let tag = host.controllers[visit]?.viewIfLoaded?.tag,
       let node = UInt32(exactly: tag), let page: ExactSceneSite = host.snapshot?.row(node, .site)
@@ -75,11 +78,6 @@ private final class LoadedRoutes {
 
   @MainActor func fits(_ host: SessionView, _ entry: ExactSceneEntry) -> Bool {
     stops(host, entry.route, entry.visit)?.contains { $0.unit == "fit" } == true
-  }
-
-  func identifier(_ route: UInt32, _ index: Int) -> Detent.Identifier? {
-    guard index > 0 else { return nil }
-    return routes[route]?.first { $0.declared == index - 1 }?.id
   }
 
   @MainActor
@@ -92,7 +90,7 @@ private final class LoadedRoutes {
     if let follows = options.widthFollows {
       sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = follows
     }
-    if let limit = identifier(route, options.undimmed) {
+    if let limit = routes[route]?.first(where: { $0.declared == options.undimmed - 1 })?.id {
       sheet.largestUndimmedDetentIdentifier = limit
     }
   }
@@ -150,5 +148,7 @@ private final class LoadedRoutes {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome),
     row.selected_detent > 0
   else { return nil }
-  return loadedRoutes(view)?.identifier(root.route, Int(row.selected_detent))
+  return loadedRoutes(view)?.stops(view, root.route, root.visit)?.first {
+    $0.declared == Int(row.selected_detent) - 1
+  }?.id
 }
