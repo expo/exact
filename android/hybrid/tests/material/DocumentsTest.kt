@@ -274,9 +274,9 @@ class DocumentsTest {
 
     @Test
     fun `a picker opens in a folder that the app can still reach`() {
-        file("notes/deep/a.md"); file("secret/b.md"); file("near.md")
+        file("notes/deep/a.md"); file("notes/online.sheet"); file("secret/b.md"); file("near.md")
         val folder = pickFolder("notes")
-        val deep = call { listFolder(it, folder.id) }.documents.single()
+        val (deep, online) = call { listFolder(it, folder.id) }.documents.sortedBy { it.name }
         val near = pick("near.md")
         val pickers = listOf<suspend (ExactModuleContext, String?) -> List<ChosenDocument>>(
             { context, place -> openDocuments(context, emptyList(), false, place) },
@@ -289,7 +289,8 @@ class DocumentsTest {
             @Suppress("DEPRECATION")
             asked.last().getParcelableExtra<Uri>(DocumentsContract.EXTRA_INITIAL_URI)?.toString()
         }
-        for (place in listOf(folder.id, deep.id, near.id)) assertEquals(List(3) { place }, starts(place))
+        for (place in listOf(folder.id, deep.id, online.id, near.id)) assertEquals(List(3) { place }, starts(place))
+        assertEquals(List(3) { folder.id }, starts("${folder.id}?other=1#part"))
         val nowhere = List(3) { null }
         assertEquals(nowhere, starts(null))
         val secret = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "secret")

@@ -316,8 +316,10 @@ private class Changes : ContentObserver(null) {
 
 private suspend fun ExactModuleContext.choose(request: Intent, startIn: String?): List<ChosenDocument> {
     // Without a place to start in, the picker opens where the person last used it.
-    if (startIn != null && describeDocument(this, startIn).access != "none") {
-        request.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(startIn))
+    val start = startIn?.let { describeDocument(this, it) }
+    // A document that is gone has no type. A virtual one has no bytes, but it is in a folder.
+    if (start != null && start.mime.isNotEmpty()) {
+        request.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(start.id))
     }
     val answer = present(request)
     val data = answer.data
