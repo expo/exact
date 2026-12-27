@@ -516,6 +516,7 @@ selection_flags! {
         links: true => "macosHasLinks" from selection::appkit::links(plan),
         external_links: true from exact_core_plan::plan_uses_hrefs(plan),
         link_titles: true from selection::appkit::titled_links(plan),
+        drag_files: true from selection::drag_files(plan),
         drag_links: true from selection::drag_links(plan),
         file_drops: true [shown] from plan.bindings.iter()
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),

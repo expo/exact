@@ -70,7 +70,7 @@ internal class CanvasHitResult(
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
         if (HOVER_LOOK) over?.add(node.id)
-        if (SWIPE_ROWS && topId == 0) topId = node.id
+        if ((SWIPE_ROWS || INTEREST) && topId == 0) topId = node.id
         if (TOGGLES) meet(node)
         if (KEY_SURFACES) meetKeys(node)
         if (CONTEXT_MENUS && contextId == 0 && node.asksContext) contextId = node.id
@@ -377,7 +377,7 @@ private fun hitTestNode(
         return true
     }
     val pressable = (node.isPressable || SLIDERS && node.kind == KIND_RANGE) && !node.isDisabled
-    if (!hovers && !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
+    if (!hovers && !(INTEREST && node.hasHint) && !node.hasGesture && !node.isReorderHandle && !node.isScrollable &&
         node.bgColor == 0 && (!EXACT_GRADIENTS_ENABLED || !scene.gradients.isPainted(node.id)) &&
         !pressable && node.hitPolicy == 0 && !(TOGGLES && node.isToggleLabel) && !(CONTEXT_MENUS && node.asksContext) &&
         !(KEY_SURFACES && node.takesKeys) && !(POINTER_EVENTS && node.takesPointer)) return false

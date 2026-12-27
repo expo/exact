@@ -656,6 +656,9 @@ impl Selected {
         header.clear();
         if self.is_tier2() {
             header.push_str(swift_hooks::TIER2_TEXT_C_HEADER);
+            if self.config.canonical {
+                header.push_str("#include \"Canonical.h\"\n");
+            }
             if self.has_tier2_stress_lab() {
                 header.push_str(swift_hooks::TIER2_STRESS_LAB_C_HEADER);
             }
@@ -744,6 +747,22 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             bundle_version: self.config.bundle_version || self.config.uikit.delivery_check,
             ..self.config.clone()
         }
+    }
+
+    /// The canonical renderer's object, for an app that chooses it.
+    pub(super) fn canonical_archive(
+        &self,
+        out: &Path,
+        options: Options,
+        (catalogue, target, piece): (&str, Option<&str>, &str),
+        minimum_os: &str,
+    ) -> Result<Option<PathBuf>> {
+        let Some(target) = target.filter(|_| self.config.canonical) else {
+            return Ok(None);
+        };
+        let plan = self.ios_plan(options.development, (catalogue, target, piece), false);
+        let release = !options.development;
+        super::canonical_archive(&plan, minimum_os, release, out).map(Some)
     }
 
     /// The archive the product links: its own session archive, built in its directory, or

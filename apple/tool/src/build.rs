@@ -117,6 +117,9 @@ pub use app_bytecode::admit_kept;
 
 pub mod actor;
 
+mod drag_files;
+pub use drag_files::emit_drag_files;
+pub use exact_apple_stamp::drag_files::{drag_reads, stage_drag_reads};
 mod http_links;
 pub use http_links::{
     app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
@@ -431,6 +434,7 @@ fn build_at(
             &own,
         )?;
         hooks.images = images;
+        stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
@@ -444,6 +448,7 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
+        sources.swift(own.config.canonical, "swift/Canonical");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -624,6 +629,7 @@ fn build_at(
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
+            || own.config.canonical
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
@@ -679,7 +685,8 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json = delivery::record_ios_needs(delivery_json, &plan, app_dir, &manifest)?;
+        delivery_json =
+            delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
@@ -1012,7 +1019,7 @@ fn build_at(
             registry += &image_swift;
         }
         sources.swift(
-            images || media || app_upload || app_download,
+            images || media || app_upload || app_download || hooks.drag_files,
             "image-pipeline/ExactAppFiles",
         );
         if images {
@@ -1445,6 +1452,12 @@ fn build_at(
             selected_inputs,
             app_worlds: &app_worlds,
             world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
+            canonical: own.canonical_archive(
+                &out,
+                options,
+                (&catalogue, target, piece),
+                &minimum_os,
+            )?,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),
