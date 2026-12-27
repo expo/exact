@@ -137,7 +137,7 @@ final class CanvasCaptureTest {
     }
 
     public static void main(String[] args) throws Exception {
-        same(Integer.parseInt(args[0]), 68, "the capture event");
+        same(Integer.parseInt(args[0]), CanvasCaptureKt.CAPTURE_EVENT, "the capture event");
         var storage = Files.createTempDirectory("exact-canvas-capture");
         try {
             Files.createDirectories(storage.resolve("cache"));

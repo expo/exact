@@ -16,6 +16,8 @@ use exact_apple_tool::{
 };
 use std::fs;
 
+#[path = "accessibility/group_press.rs"]
+mod group_press;
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
 #[path = "accessibility/press_point.rs"]
@@ -446,6 +448,25 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
     eprintln!("{report}");
     assert_eq!(report["failures"], serde_json::json!([]), "{report}");
     Ok(report["steps"].clone())
+}
+
+#[test]
+#[ignore = "sends UIKit's accessibility focus notification on a simulator"]
+fn a_group_hears_when_voiceover_comes_and_goes() -> Result<()> {
+    let step = |heard: &str| serde_json::json!({"heard": heard, "editing": true, "selected": 9});
+    assert_eq!(
+        accessibility_steps("access-focus")?,
+        serde_json::json!([
+            step(""),
+            step("reader+ bar+ "),
+            step("reader+ bar+ bar- "),
+            step("reader+ bar+ bar- bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ bar- reader- "),
+        ])
+    );
+    Ok(())
 }
 
 #[test]

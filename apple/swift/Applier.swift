@@ -295,6 +295,11 @@ final class SessionView: UIView {
   #endif
   #if FIELD
     let textAreaSelections = TextAreaSelections()
+    var leavingField: LeavingField?
+    override func willMove(toWindow newWindow: UIWindow?) {
+      if newWindow == nil { endLeavingField() }
+      super.willMove(toWindow: newWindow)
+    }
     var fieldValues: [UInt32: String] = [:]
     enum FieldUpdate { case input, assignment, composition }
     var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -905,6 +910,7 @@ final class SessionView: UIView {
   private func disposeTail() {
     closeLinkedHosts(self)
     #if FIELD
+      endLeavingField()
       for case (let id, let input as TextInputView) in views {
         input.textInputRetireDelegate()
         retireField(id, input)

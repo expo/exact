@@ -518,6 +518,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "focus" => Handler("focus"),
         "blur" => Handler("blur"),
         "focusin" => Handler("focusin"),
+        "accessibilityfocuschange" => Handler("accessibilityfocuschange"),
         "focusout" => Handler("focusout"),
         "keydown" => Handler("key"),
         "keycapture" => Handler("keycapture"),
@@ -767,6 +768,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // Where a virtualized list opens: at its start, or at its end (a
         // transcript), CSS Scroll Snap 2's container-level `scroll-start`.
         "scroll-start" => Prop(ScrollStart),
+        "-exact-max-zoom" => Prop(MaxZoom),
         // @ref LLP 1145 D4 — how far ahead a virtualized list's edges fire.
         "reach-margin" => Prop(ReachMargin),
         // @ref LLP 1010 §6.11 — the rows a virtualized list keeps mounted.

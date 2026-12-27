@@ -4,13 +4,16 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.time.Duration
+import kotlin.math.hypot
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -19,7 +22,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The highlight of a press stays in the boxes that cut the pressed element. */
+/** The highlight of a press stays in the boxes that cut the pressed element, and text in a box that cuts it. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29, 36, 37], manifest = Config.NONE, qualifiers = "mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -282,6 +285,53 @@ class PressClipTest {
         old.clipW = 0f
         old.clipH = 0f
         expect(page, Triple(60, 12, true), Triple(12, 12, false))
+    }
+
+    @Test fun aParagraphCutsItsTextAndTheButtonInIt() {
+        // Four lines of text in a box for two, under a button that starts in a corner of the box.
+        val text = node(6, 0, 40f, 40f, 100f, 40f).apply {
+            kind = KIND_TEXT
+            fontSize = 16f
+            children = intArrayOf(7)
+            clipW = 100f
+            clipH = 40f
+        }
+        node(7, 6, 0f, 0f, 0f, 0f).run {
+            kind = KIND_TEXT
+            role = ROLE_BUTTON
+            flags = FLAG_PRESSABLE
+            this.text = "MMMMMMM MMMMMMM MMMMMMM MMMMMMM"
+            fontSize = 16f
+        }
+        scene.roots = intArrayOf(6)
+        fun inkOutside(radius: Int): Int {
+            image.eraseColor(Color.TRANSPARENT)
+            page.onSceneUpdated()
+            page.draw(Canvas(image))
+            val box = RectF(40f, 40f, 140f, 80f)
+            // The pixels on the edge of a corner are cut in part.
+            fun inside(x: Int, y: Int): Boolean {
+                val dx = maxOf(box.left + radius - (x + 0.5f), x + 0.5f - (box.right - radius), 0f)
+                val dy = maxOf(box.top + radius - (y + 0.5f), y + 0.5f - (box.bottom - radius), 0f)
+                return box.contains(x + 0.5f, y + 0.5f) && (radius == 0 || hypot(dx, dy) < radius + 1f)
+            }
+            var out = 0
+            for (y in 0 until 200) for (x in 0 until 200) if (image.getPixel(x, y) != Color.TRANSPARENT && !inside(x, y)) out++
+            return out
+        }
+        fun reached(x: Float, y: Float) = listOf(
+            hitTestScene(scene, 0, { null }, x, y).pressableId,
+            (page.accessibilityNodeProvider as CanvasAccessibility).getVirtualViewAt(x, y),
+        ).map { it == 7 }
+
+        assertTrue("text that shows its overflow", inkOutside(0) > 100)
+        text.clipEnabled = true
+        assertEquals("ink outside a square box", 0, inkOutside(0))
+        assertEquals(listOf(true, true), reached(43f, 43f))
+        with(text) { radiusTL = 20f; radiusTR = 20f; radiusBR = 20f; radiusBL = 20f }
+        assertEquals("ink outside a round box", 0, inkOutside(20))
+        assertEquals("a finger and TalkBack in a cut corner", listOf(false, false), reached(43f, 43f))
+        assertEquals(listOf(true, true), reached(80f, 50f))
     }
 
     @Test fun theCardStandsStillWhileItsButtonTurns() {

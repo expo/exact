@@ -17,7 +17,7 @@ internal const val CANVAS_CAPTURE = true
 private const val EXCP = 0x45584350
 
 /** `capture` in the `native_events` of `scene/tables/scene.json`. */
-private const val CAPTURE = 68
+internal const val CAPTURE_EVENT = 69
 
 /** Why there is no file: a DOMException's name and a sentence. */
 private class CaptureRefused(val error: String, message: String) : Exception(message)
@@ -134,7 +134,7 @@ internal fun ExactActivity.captureCanvases() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
-                Native.nativeEvent(h, revision, node, generation, CAPTURE, value, nowMs())
+                Native.nativeEvent(h, revision, node, generation, CAPTURE_EVENT, value, nowMs())
                 drainOwner()
             }
         }

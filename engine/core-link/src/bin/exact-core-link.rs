@@ -130,6 +130,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-scroll-clip", features::scroll_clip_margin),
     ("--has-scroll-drags", features::scroll_drags),
     ("--has-scroll-snap", native_tables::uses_scroll_snap),
+    ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),
     ("--has-set-scheme", link::plan_uses_set_scheme),
     ("--has-share", features::share_required),
@@ -140,11 +141,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
-    ("--has-status-bar-style", |plan| {
-        plan.bindings
-            .iter()
-            .any(|b| b.is_prop(PropId::StatusBarStyle))
-    }),
+    ("--has-status-bar-style", link::plan_uses_status_bar_style),
     (
         "--has-swipe-toggles",
         features::presentation::has_swipe_toggles,

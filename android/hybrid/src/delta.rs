@@ -368,6 +368,11 @@ impl Session {
                 not(any(target_os = "android", exact_no_scene_colours))
             ))]
             mark_rows!(text_languages, MASK_TEXT_STYLE);
+            #[cfg(any(
+                exact_scroll_zoom,
+                not(any(target_os = "android", exact_no_scene_colours))
+            ))]
+            mark_rows!(scroll_zooms, MASK_GEOM | MASK_SCROLL);
             #[cfg(exact_native)]
             mark_rows!(effects, MASK_TEXT_STYLE);
             #[cfg(exact_native)]
@@ -599,6 +604,11 @@ impl Session {
                         not(any(target_os = "android", exact_no_scene_colours))
                     ))]
                     Some(Table::TextLanguage) => MASK_TEXT_STYLE,
+                    #[cfg(any(
+                        exact_scroll_zoom,
+                        not(any(target_os = "android", exact_no_scene_colours))
+                    ))]
+                    Some(Table::ScrollZoom) => MASK_GEOM | MASK_SCROLL,
                     #[cfg(exact_native)]
                     Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
@@ -1130,6 +1140,9 @@ impl Session {
                     [0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY]
                 };
                 push_floats(&mut buf, scroll);
+                if let Some(max) = sparse::max_zoom(&self.snapshot, id) {
+                    push_f32(&mut buf, max);
+                }
             }
 
             if mask & MASK_CHILDREN != 0 {

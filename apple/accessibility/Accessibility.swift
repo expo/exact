@@ -247,6 +247,10 @@ import UIKit
         refreshAccessActions(self)
         refreshAccessDetails(self)
         refreshSpokenText(self, nil)
+        // The lists above are filtered by the nearest box. UIKit's hit test needs the listing view.
+        for case (_, let element as ListedElement) in accessObjects.values {
+          element.accessibilityContainer = element.list
+        }
       }
       let covered = coveredControllerRoots(self)
       // UIKit can request a sheet or route directly, below a hidden group.
@@ -356,6 +360,8 @@ import UIKit
           if let pills = atomElements(self, id) {
             return [element] + (role.hidesChildren ? [] : children()) + pills
           }
+          // UIKit tests earlier entries first, and a viewless row covers its controls.
+          if forAutomation, views[id] == nil, !role.hidesChildren { return children() + [element] }
           return [element] + (role.hidesChildren ? [] : children())
         }
       }
@@ -384,11 +390,17 @@ import UIKit
         clearContainerElements($0.1)
         return nil
       }
-      let element = held ?? UIAccessibilityElement(accessibilityContainer: parent)
+      let element = held ?? ListedElement(accessibilityContainer: parent)
       accessObjects[id] = (n.generation, element)
       if held == nil { applyViewlessHint(n, snapshot) }
+      // UIKit gives a hit test's point in the coordinates of the view that lists the element.
+      let list = sequence(first: parent, next: \.superview).first {
+        $0 === self || $0.isAccessibilityElement || $0.accessibilityContainerType != .none
+          || $0.next is UIViewController
+      }
+      (element as? ListedElement)?.list = list ?? parent
       element.accessibilityContainer = parent
-      element.accessibilityFrameInContainerSpace = safeFrame
+      element.accessibilityFrameInContainerSpace = parent.convert(safeFrame, to: list ?? parent)
       element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
       return element
     }
@@ -703,6 +715,7 @@ import UIKit
       }
     #endif
     func clearAccessibilityState() {
+      stopAccessFocus(self)
       accessObjects.removeAll()
       presentedStates.removeAll()
       liveRegionCadence.removeAll()
@@ -713,6 +726,7 @@ import UIKit
       openModal = nil
     }
   }
+  private func stopAccessFocus(_: some UIView) {}
   func disposeAccess(_ view: SessionView) { view.clearAccessibilityState() }
 #endif
 
@@ -750,3 +764,16 @@ private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessi
 @MainActor private func chromeReadoutInert(_: some UIView, _: UInt32, _: Snapshot) -> Bool? { nil }
 
 private func swipeAccessibility(_: some UIView, _: UInt32, _: ([UInt32]) -> [Any]) -> [Any]? { nil }
+
+/// An element without a view. Its frame is in the coordinates of the view that lists it, or that
+/// lists its group. UIKit adds the origin of the element's container instead.
+private final class ListedElement: UIAccessibilityElement {
+  weak var list: UIView?
+  override var accessibilityFrame: CGRect {
+    get {
+      let frame = accessibilityFrameInContainerSpace
+      return list.map { UIAccessibility.convertToScreenCoordinates(frame, in: $0) } ?? frame
+    }
+    set { super.accessibilityFrame = newValue }
+  }
+}

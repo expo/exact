@@ -76,6 +76,7 @@ pub use surface::{
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
+pub(crate) use world::manifest_range;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::build_target_world_archive_with_options;
 pub(crate) mod button_metrics;
@@ -156,6 +157,7 @@ mod paths;
 use paths::{cargo_home, list_fixtures, source_paths, SwiftFiles};
 pub mod prebuilt;
 mod publication;
+pub mod reader;
 mod scene_headers;
 mod session_archive;
 pub(crate) mod widgets;
@@ -419,6 +421,7 @@ fn build_at(
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
         publication::stage_vectors(&bundle, vector_data.as_deref())?;
+        reader::stage(&plan, app_dir, &bundle)?;
         if vectors {
             sources.push(root().join("apple/vectors/Host.swift"));
             sources.swift(vector_acceptance, "tool/tests/vectors/Checks");
@@ -588,13 +591,10 @@ fn build_at(
         sources.disclosure(disclosures, hooks.field || key_surface);
         let keys = hooks.field_keys || separator_keys;
         let media = hooks.video || own.config.playback.audio;
-        let input_controls = hooks.slider
-            || hooks.stepper
-            || hooks.switch_control
-            || hooks.file_picker
-            || hooks.date_picker.any()
-            || hooks.color_well;
-        sources.swift(hooks.button || input_controls, "swift/BoxlessControl");
+        sources.swift(
+            hooks.button || hooks.input_controls(),
+            "swift/BoxlessControl",
+        );
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
@@ -623,13 +623,12 @@ fn build_at(
                 || hooks.native_views
                 || hooks.surface_events
                 || image_events.any()
-                || own.config.playback.audio_reports
-                || own.config.playback.video_reports
-                || own.config.playback.picture
+                || own.config.playback.reports()
+                || own.config.reader
                 || own.config.reveal_results
                 || own.config.text_ranges
                 || own.config.atom_press
-                || input_controls,
+                || hooks.input_controls(),
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
@@ -916,6 +915,7 @@ fn build_at(
         }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
+        reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
         let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
