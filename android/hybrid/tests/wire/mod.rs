@@ -856,6 +856,9 @@ impl Mirror {
                             let _length = r.f32();
                         }
                     }
+                    if pflags & 32 != 0 {
+                        let _place = [r.u32(), r.u32(), r.u32()];
+                    }
                 }
             }
         }

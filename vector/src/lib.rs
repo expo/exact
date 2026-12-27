@@ -12,11 +12,6 @@ pub enum Catalogue {
 }
 
 impl Catalogue {
-    /// Whether the host draws a shape for each item of a loop.
-    fn draws_loops(self) -> bool {
-        self != Self::Android
-    }
-
     /// Whether the host cuts the dashes of a literal shape into its outline.
     fn cuts_dashes(self) -> bool {
         matches!(self, Self::Appkit | Self::Uikit)
