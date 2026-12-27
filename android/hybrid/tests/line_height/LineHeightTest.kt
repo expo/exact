@@ -1,3 +1,5 @@
+// Android's own layout of wrapped lines, on an emulator or a phone. README.md beside this file builds and installs it.
+//     adb shell am instrument -w org.exact.lineheight/exact.android.LineHeightTest
 package exact.android
 
 import android.app.Activity

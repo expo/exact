@@ -96,7 +96,7 @@ internal class AtomText(wire: String, dark: Boolean) {
 
     /** The only style of a text without pills, which needs no spans. */
     fun paint(node: SceneNode, measurer: TextMeasurer, ink: Int): LabelPaint? =
-        runs.singleOrNull()?.takeIf { pills.isEmpty() }?.paint(node, measurer, ink)
+        runs.singleOrNull()?.takeIf { pills.isEmpty() }?.paintAlone(node, measurer, ink)
 
     fun styled(text: String, paintOf: (TextRun) -> LabelPaint, pillOf: (LabelPaint, Atom, String) -> AtomSpan): CharSequence {
         val styled = SpannableStringBuilder()

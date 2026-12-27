@@ -34,6 +34,16 @@ internal class TextRun(buf: ByteBuffer) {
         },
         ink,
     )
+
+    /** The paint of a text that has no other run, and so no span for the line through it. */
+    fun paintAlone(node: SceneNode, measurer: TextMeasurer, ink: Int): LabelPaint {
+        val style = paint(node, measurer, ink)
+        if (TEXT_DECORATION || decoration and 2 == 0) return style
+        return LabelPaint(0).apply {
+            set(style)
+            isStrikeThruText = true
+        }
+    }
 }
 
 internal fun textRuns(wire: String): List<TextRun> {

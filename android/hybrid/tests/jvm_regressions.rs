@@ -267,6 +267,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                 && !file.ends_with("world/ExactWorldHost.kt")
                 && !file.ends_with("ExactWorldPostQueue.kt")
                 && !file.ends_with("atoms/Atoms.kt")
+                && !file.ends_with("text/TextDecoration.kt")
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -274,6 +275,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         host.join("world/ExactSurfaceHost.kt"),
         host.join("world/SurfaceNative.kt"),
         host.join("atoms/MarkdownLabels.kt"),
+        host.join("TextDecorationStub.kt"),
         root.join("android/hybrid/tests/jvm/MarkdownLabelsTest.kt"),
     ]);
     surfaces.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
@@ -320,6 +322,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .map(|name| root.join(format!("android/hybrid/tests/jvm/stubs/{name}.java"))),
     );
     gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/LineRoomTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PixelGridTest.java"));
@@ -422,6 +425,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.ImageFitTest"),
         "java ImageFitTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.LineRoomTest"),
+        "java LineRoomTest",
     );
     run_checked(
         jdk.command("java")

@@ -784,7 +784,7 @@ internal class CanvasPrimitives(
             maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
         } else if (node.singleLineState == 3) maxOf(widthInt, ceil(node.singleLineWidthPx).toInt()) else widthInt
         val line = lineOf(node.lineHeight)
-        val grows = FONT_LINES && line == 0f && text is String && drawPaint.growsFor(text, node.fontFamily)
+        val grows = FONT_LINES && line == 0f && text is String && drawPaint.tallGlyphs(text, 0, text.length) != null
         val layout = measurer.layout(
             text, drawPaint, lineWidth, if (text is String && !grows) drawnLine(node, drawPaint) else line, node.maxLines, align, node.ellipsize,
             if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END, lineRoom(node.lineHeight),

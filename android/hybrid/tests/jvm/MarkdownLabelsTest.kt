@@ -48,6 +48,13 @@ object MarkdownLabelsTest {
         // The next text has one style, and the one after it none.
         scene.readAtoms(tail(wire(Style(12, weight = 700))))
         check(node.atomPaint(TextMeasurer(1f), 0) != null)
+        // Without `text-decoration` in the app, the label's own paint draws the line through its only run.
+        check(!TEXT_DECORATION)
+        val measurer = TextMeasurer(1f)
+        for (decoration in listOf(2, 0)) {
+            scene.readAtoms(tail(wire(Style(12, decoration = decoration))))
+            check(node.atomPaint(measurer, 0)?.isStrikeThruText == (decoration == 2)) { "decoration $decoration" }
+        }
         scene.removeAtoms(node)
         check(node.atomPaint(TextMeasurer(1f), 0) == null)
     }

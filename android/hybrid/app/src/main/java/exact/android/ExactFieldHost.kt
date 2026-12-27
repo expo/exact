@@ -1153,12 +1153,13 @@ internal class ExactFieldHost(
             edit.setPadding(left, top + above, right, bottom)
         }
         if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
-        // Two pitches count the gap twice. A fixed editor also omits the lower half
-        // of the font leading after its last line.
-        val trailing = if (LINE_ROOM && room > 0 && !node.growsWithContent) {
-            edit.lineSpacingExtra.roundToInt() - above
-        } else room
-        val limit = textareaLineLimit(edit, binding.bounds.height - top - inset + trailing)
+        // Two pitches count the room after the last line, which an editor does not draw.
+        val inner = if (LINE_ROOM && room > 0 && !node.growsWithContent) {
+            edit.lineSpacingExtra.roundToInt() - edit.paddingTop - edit.paddingBottom
+        } else {
+            room - top - inset
+        }
+        val limit = textareaLineLimit(edit, binding.bounds.height + inner)
         if (edit.maxLines != limit) edit.maxLines = limit
     }
 
