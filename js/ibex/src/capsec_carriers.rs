@@ -488,7 +488,9 @@ impl ExactHttpCarrier {
                 ));
             }
             for &ip in &ips {
-                if !self.is_resolved_ip_permitted(principal, &current_origin, current_method, ip) {
+                if let Err(suggested_minimal_grant) =
+                    self.check_resolved_ip(principal, &current_origin, current_method, ip)
+                {
                     let denial = DenialRecord {
                         turn_id: self.session.turn_id(),
                         principal: principal.to_string(),
@@ -499,9 +501,7 @@ impl ExactHttpCarrier {
                         )),
                         reason: DenialReason::OutsideGrant,
                         untrusted: true,
-                        suggested_minimal_grant: (principal == APP_PRINCIPAL
-                            && needs_local_network(&current_origin, ip))
-                        .then(|| LOCAL_NETWORK_GRANT.into()),
+                        suggested_minimal_grant,
                     };
                     self.session.emit_denial(&denial);
                     return Err(CarrierError::Denied(denial));
@@ -664,22 +664,23 @@ impl ExactHttpCarrier {
         self.fetch(principal, url, method, Vec::new(), body, vm_heap_headroom)
     }
 
-    fn is_resolved_ip_permitted(
+    /// A package or session may refuse an address the app already allows.
+    fn check_resolved_ip(
         &self,
         principal: &str,
         req_origin: &Origin,
         method: HttpMethod,
         ip: IpAddr,
-    ) -> bool {
+    ) -> Result<(), Option<String>> {
         // The global check excludes metadata addresses, including embedded IPv4.
         // Only the remaining addresses need formatting for the grant checks.
         if is_globally_routable_ip(ip) {
-            return true;
+            return Ok(());
         }
         // Cloud instance metadata endpoints (including CGNAT metadata 100.100.100.200)
         // are NEVER permitted under any grant.
         if is_disallowed_metadata_ip(ip) {
-            return false;
+            return Err(None);
         }
         let ip_host = host_of(ip);
         // Non-global resolved IP (unspecified, loopback, private, link-local, CGNAT,
@@ -689,7 +690,7 @@ impl ExactHttpCarrier {
         let session_grant = self.session.session_grant_snapshot();
         let app_grants = &self.session.policy().policy().app;
         let pkg_grants = self.session.policy().grants_for_principal(principal);
-        let all_admit_ip = |grants: &exact_grants::GrantSet| {
+        let admits_ip = |grants: &exact_grants::GrantSet| {
             grants.iter().any(|g| match g {
                 Grant::Fetch(o) => o == &ip_origin,
                 Grant::FetchLocalNetwork { loopback } => {
@@ -709,7 +710,16 @@ impl ExactHttpCarrier {
                 _ => false,
             })
         };
-        all_admit_ip(app_grants) && all_admit_ip(pkg_grants) && all_admit_ip(&session_grant)
+        if !admits_ip(app_grants) {
+            return Err(
+                (principal == APP_PRINCIPAL && needs_local_network(req_origin, ip))
+                    .then(|| LOCAL_NETWORK_GRANT.into()),
+            );
+        }
+        if !admits_ip(pkg_grants) || !admits_ip(&session_grant) {
+            return Err(None);
+        }
+        Ok(())
     }
 }
 

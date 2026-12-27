@@ -180,6 +180,29 @@ fn a_local_name_reaches_its_device_by_the_address_that_works() {
 }
 
 #[test]
+fn a_narrowed_session_does_not_need_another_app_grant() {
+    let name = "speaker.example.test";
+    let url = "https://speaker.example.test:1400";
+    let grant = format!("net.fetch {url}");
+    let policy = AppGrantPolicy {
+        app: GrantSet::parse(&format!("{grant}\n{LOCAL}")).unwrap(),
+        ..AppGrantPolicy::empty()
+    };
+    let session = CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
+    session
+        .set_session_grant(GrantSet::parse(&grant).unwrap())
+        .unwrap();
+    let network = Arc::new(names(&[(name, &[LINK])]));
+    let carrier = ExactHttpCarrier::new(session, network.clone());
+    let Err(CarrierError::Denied(denial)) = carrier.fetch_simple("app", url, "GET", vec![], 4096)
+    else {
+        panic!("the session does not allow local addresses");
+    };
+    assert_eq!(denial.suggested_minimal_grant, None);
+    assert!(network.sent.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_redirect_does_not_cross_the_edge_of_the_local_network() {
     let everywhere = format!("{LOCAL}\nnet.fetch https:\nnet.fetch http:");
     let redirect = |status, to| Network {
