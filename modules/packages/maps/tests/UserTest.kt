@@ -64,7 +64,7 @@ fun main() {
     val cone = style.layers.filterIsInstance<SymbolLayer>().single { it.id == "exact-heading" }
     check(cone.properties["icon-image"] == "exact-heading") { "the position has no cone" }
     check(cone.properties["icon-rotate"].toString() == Expression.get("heading").toString()) { "the cone does not turn" }
-    check(cone.filter.toString() == Expression.has("heading").toString()) { "a position without a heading has a cone" }
+    check(cone.shows.toString() == Expression.has("heading").toString()) { "a position without a heading has a cone" }
     for (degrees in listOf(0, 90)) {
         map.setProps(position(-122.40, ""","accuracy":400,"heading":$degrees"""))
         check(source.features.last().getNumberProperty("heading").toInt() == degrees)
