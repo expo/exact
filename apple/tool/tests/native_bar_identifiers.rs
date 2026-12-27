@@ -526,6 +526,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 failure: "a lazy tab must wait for its stack",
             },
             Mutation {
+                file: "TabBarLayout.swift",
+                anchor: "guard found != nil,",
+                replacement: "guard !$active, found != nil,",
+                failure: "a row under the tab bar took its touch",
+            },
+            Mutation {
                 file: "TabBarHost.swift",
                 anchor: "session.acknowledgement == nil,",
                 replacement: "!$active, session.acknowledgement == nil,",
@@ -561,8 +567,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "syncHidden(tbc: tbc, isHidden: bar.hidden != 0)",
-                replacement: r#"syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
+                anchor: "hidden = bar.hidden != 0\n",
+                replacement: r#"hidden = bar.hidden != 0
     if $active, let previous, previous !== destination {
       let curtain = UIView(frame: tbc.view.bounds)
       curtain.backgroundColor = .black
@@ -573,7 +579,8 @@ fn bar_identifiers() -> (Probe, Probe) {
         // The probe samples for at least 0.4 s.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { curtain.removeFromSuperview() }
       }
-    }"#,
+    }
+"#,
                 failure: "a tab change must keep page content visible throughout the transition",
             },
             Mutation {
