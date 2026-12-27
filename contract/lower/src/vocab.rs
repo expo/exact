@@ -155,8 +155,8 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
-        only: "an `iframe` on web and Android",
-        note: "With content-height, the frame is as tall as its document. On web the document must permit the embedding origin. Leave height unset and use max-height to set a limit. The default is auto.",
+        only: "an `iframe` on web, Android, macOS and standalone iOS",
+        note: "With content-height, the frame is as tall as its document. Leave height unset and use max-height to set a limit. The default is auto. On iOS and macOS, auto also fits a local document when height is unset. On web the document must permit the embedding origin.",
     },
     CompileAttr {
         name: "class",
