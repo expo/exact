@@ -2038,6 +2038,8 @@ A burst of scripted reveals inside the quiet range reports the final offset once
 
 When a selected local provider has the app’s `signin.apple` grant, or the app calls `@exact/passkeys` (LLP 1133.011 D4), refuse ad hoc and Developer ID signing before staging. Use `--unsigned` and sign externally with a matching Mac development or Mac App Store profile because the builder cannot embed profiles and [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
 
+A selected provider with `device.icloud-documents` also requires `--unsigned` and an external signer. Write the four entitlements of LLP 1172.008.003 using the named container or `iCloud.` followed by the Mac bundle ID. The build uses `app.id` unless `--bundle-id` overrides it. Request `Production` for a release and `Development` otherwise. The signer verifies and embeds the matching profile.
+
 Replace or retire the generated entitlements plist only when its contents match the recorded digest. Never follow a symlink at either path. The build must generate the entitlements required by the selected providers.
 
 When a build must publish a plist, check both paths even if the plist is absent. If the existing plist cannot be verified or a non-regular entry blocks the digest path, preserve the previous app and both entries. Report `build.entitlements-conflict` and name each path the developer needs to move aside before rebuilding. These include the plist if present and any entry blocking the digest path. The developer can also choose a fresh output directory.

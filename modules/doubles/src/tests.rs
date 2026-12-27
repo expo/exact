@@ -505,3 +505,31 @@ fn parity_tracks_which_command_was_discarded_and_which_write_failed() {
         assert!(compare_door_traces(&wrong, &reference).is_err());
     }
 }
+
+#[test]
+fn parity_requires_one_reference_binding_per_package_in_a_session() {
+    let trace = |second_package: &str, restart: bool, first, second| {
+        let admit = |request_id, package: &str, binding| DoorTraceEvent::CallAdmitted {
+            request_id,
+            package_id: package.into(),
+            operation: "inspect".into(),
+            binding,
+            inherited_lease: false,
+        };
+        let mut events = vec![admit(1, "local/store", first)];
+        if restart {
+            events.push(DoorTraceEvent::SessionDestroyed { session_id: 1 });
+        }
+        events.push(admit(2, second_package, second));
+        events
+    };
+    let compare = |package, restart| {
+        compare_door_traces(
+            &trace(package, restart, Binding::Double, Binding::Double),
+            &trace(package, restart, Binding::Fixture, Binding::Real),
+        )
+    };
+    compare("local/other", false).unwrap();
+    compare("local/store", true).unwrap();
+    assert!(compare("local/store", false).is_err());
+}

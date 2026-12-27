@@ -2098,6 +2098,7 @@ component Child(onDone: action()):
 
 ```text
 endActivity(id, finalState, dismissalPolicy): immediate, default, or Unix milliseconds
+startActivity received …. Pass the … record declared for this activity in app.json.
 startActivity(kind, state)
 updateActivity(id, state, alert, staleDate): alert is option<string>, staleDate is option<number> (Unix milliseconds)
 …: a string kind or id, then a state record
