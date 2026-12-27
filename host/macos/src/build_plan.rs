@@ -34,7 +34,7 @@ pub fn record_signing_plan(
         options.release,
     )
     .map_err(BuildError::Admission)?;
-    if config.store {
+    if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;
     }
     if account.is_some() && options.signing_identity.is_some() {
