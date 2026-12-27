@@ -23,6 +23,7 @@ final class SlidingPagesTest {
     private static final int RED = 0xffff0000;
     private static final int GREEN = 0xff00ff00;
     private static final int BLUE = 0xff0000ff;
+    private static final int YELLOW = 0xffffff00;
     private final SceneState scene = new SceneState();
     private final ExactCanvasView canvas;
     private int now = 1000;
@@ -473,19 +474,180 @@ final class SlidingPagesTest {
         same(255, layer(trial.after(0)), "no layer for the page beneath");
     }
 
-    /** A shared element flies between the pages, so they stay where they are. */
-    private static void leavesTheWayToASharedElement() {
+    /** A picture that both pages show, small at the bottom of the red page and large at the top of the yellow one. */
+    private static SlidingPagesTest withASharedElement() {
+        LayoutNative.part = 0;
         var trial = new SlidingPagesTest();
         trial.scene.getShared$main().setView(trial.canvas);
-        trial.name(20, "card");
+        trial.picture(2, 500, 100, 80);
         trial.change(new int[0], 2);
-        trial.page(3, GREEN);
-        trial.card(3, "card");
-        trial.change(new int[0], 2, 3);
-        same(List.of(true, false), List.of(trial.flies(), trial.slides()), "opens with a shared element");
+        trial.openPicture();
+        return trial;
+    }
 
-        // The element flies also when it changes while the page is on its way.
-        trial = new SlidingPagesTest();
+    private void openPicture() {
+        page(3, YELLOW);
+        scene.getNodes().get(30).setY(300);
+        picture(3, 0, 400, 200);
+        change(new int[0], 2, 3);
+    }
+
+    private void closePicture() {
+        change(new int[]{3, 30, 31}, 2);
+    }
+
+    private void picture(int page, float y, float width, float height) {
+        var box = node(page * 10 + 1, page);
+        box.setY(y);
+        box.setWidth(width);
+        box.setHeight(height);
+        box.setBgColor(GREEN);
+        scene.getNodes().get(page).setChildren(new int[]{page * 10, page * 10 + 1});
+        name(page * 10 + 1, "picture");
+    }
+
+    /** The picture is so far along to its new place. */
+    private void flown(double part) {
+        LayoutNative.part = part;
+        scene.getLayoutMotion$main().doFrame(0);
+    }
+
+    /** The boxes in the air: their top, width and height. */
+    private List<List<Float>> air() {
+        var boxes = new ArrayList<List<Float>>();
+        var draw = new Canvas();
+        scene.getShared$main().draw(scene, draw, 1f, (node, width, height) -> {
+            float top = 0, scale = 1;
+            for (var op : draw.ops) {
+                if (op.op.equals("save")) {
+                    top = 0;
+                    scale = 1;
+                } else if (op.op.equals("translate")) top += op.t;
+                else if (op.op.equals("scale")) scale *= op.l;
+            }
+            boxes.add(List.of(top, width * scale, height * scale));
+            return Unit.INSTANCE;
+        });
+        return boxes;
+    }
+
+    /** How often a colour is drawn, also in the pictures of the pages. */
+    private static long copies(Canvas canvas, int color) {
+        return canvas.ops.stream().filter(op -> op.color == color).count()
+            + canvas.drawn.keySet().stream().mapToLong(node -> copies(node.recorded, color)).sum();
+    }
+
+    /** Draw a frame with one copy of the picture and these pages. */
+    private Canvas frame(int later, boolean red, boolean yellow, String why) {
+        var draw = after(later);
+        same(List.of(1L, red, yellow), List.of(copies(draw, GREEN), shows(draw, RED), shows(draw, YELLOW)), why);
+        return draw;
+    }
+
+    private void restsWithPicture(boolean open, String why) {
+        var draw = frame(300, !open, open, why);
+        same(0, pictures(draw, "pb-exit").size() + pictures(draw, "page-leaving").size(), why + ", with no picture of a page");
+        same(List.of(true, false), List.of(air().isEmpty(), flies()), why + ", and the element is in its place");
+    }
+
+    /** Without a finger, the pages fade one after the other while the picture flies above them. */
+    private static void fadesUnderASharedElement() {
+        var trial = withASharedElement();
+        same(List.of(true, true), List.of(trial.flies(), trial.slides()), "opens");
+        trial.frame(0, true, false, "the red page first");
+        same(List.of(List.of(500f, 100f, 80f)), trial.air(), "from its place there");
+        trial.flown(0.5);
+        trial.frame(60, true, false, "fades");
+        same(List.of(List.of(250f, 250f, 140f)), trial.air(), "half way");
+        // It waits above the page for that to come into view.
+        trial.flown(1);
+        trial.frame(140, false, true, "comes into view");
+        same(List.of(List.of(0f, 400f, 200f)), trial.air(), "waits");
+        trial.restsWithPicture(true, "open");
+
+        LayoutNative.part = 0;
+        trial.closePicture();
+        same(List.of(true, true), List.of(trial.flies(), trial.slides()), "closes");
+        var draw = trial.frame(0, false, true, "the yellow page first");
+        same(0L, copies(pictures(draw, "page-leaving").get(0).recorded, GREEN), "its picture has none of the element");
+        trial.flown(1);
+        trial.frame(200, true, false, "the red page comes into view");
+        trial.restsWithPicture(false, "closed");
+    }
+
+    /** The picture is as far on its way as the finger, and the page fades as far. */
+    private static void followsTheFinger() {
+        // The page is 7/8 of its way when the finger is half way.
+        var half = List.of(List.of(437.5f, 137.5f, 95f));
+        for (var end : List.of("cancelled", "refused", "closed")) {
+            var trial = withASharedElement();
+            trial.flown(1);
+            trial.restsWithPicture(true, "open");
+            onPredictiveBackStarted(trial.canvas, 0, 0, false);
+            same(List.of(List.of(0f, 400f, 200f)), trial.air(), "starts from its place");
+            onPredictiveBackProgressed(trial.canvas, 0.5f, 0, 0);
+            var draw = trial.frame(0, true, true, "under the finger");
+            same(half, trial.air(), "under the finger");
+            same(0.125f, pictures(draw, "pb-exit").get(0).alpha, "the page fades");
+            // A change of something else leaves both where they are.
+            trial.change(new int[0], 2, 3);
+            trial.frame(0, true, true, "after a change");
+            same(half, trial.air(), "after a change");
+            LayoutNative.part = 0;
+            if (end.equals("cancelled")) onPredictiveBackCancelled(trial.canvas);
+            else {
+                long token = onPredictiveBackInvoked(trial.canvas);
+                trial.frame(10, true, true, "waits for the change");
+                same(half, trial.air(), "waits for the change");
+                if (end.equals("closed")) trial.closePicture();
+                onPredictiveBackCommitSettled(trial.canvas, token, false);
+            }
+            same(half, trial.air(), end + " from there");
+            draw = trial.frame(60, true, true, end);
+            float alpha = pictures(draw, "pb-exit").get(0).alpha;
+            if (end.equals("closed")) {
+                same(true, alpha > 0 && alpha < 0.125f, "the page fades on from " + alpha);
+                trial.flown(1);
+            } else {
+                same(true, alpha > 0.125f && trial.air().get(0).get(0) < 437.5f, end + ": both return, " + alpha);
+            }
+            trial.restsWithPicture(!end.equals("closed"), end);
+        }
+    }
+
+    /** A finger takes the picture over where it flies. */
+    private static void takesAFlightOver() {
+        var trial = withASharedElement();
+        trial.flown(0.5);
+        trial.after(60);
+        onPredictiveBackStarted(trial.canvas, 0, 0, false);
+        same(List.of(List.of(250f, 250f, 140f)), trial.air(), "without a jump");
+        trial.flown(1);
+        onPredictiveBackProgressed(trial.canvas, 1, 0, 0);
+        trial.after(0);
+        same(List.of(List.of(500f, 100f, 80f)), trial.air(), "to the other place");
+        onPredictiveBackCancelled(trial.canvas);
+        trial.restsWithPicture(true, "cancelled");
+    }
+
+    /** With no place to go to, the picture moves with its page. */
+    private static void staysOnItsPage() {
+        var trial = withASharedElement();
+        trial.flown(1);
+        trial.restsWithPicture(true, "open");
+        trial.scene.getNodes().get(21).setY(900);
+        onPredictiveBackStarted(trial.canvas, 0, 0, false);
+        onPredictiveBackProgressed(trial.canvas, 0.5f, 0, 0);
+        var draw = trial.after(0);
+        same(List.of(true, 1f), List.of(trial.air().isEmpty(), pictures(draw, "pb-exit").get(0).alpha), "a card out of view");
+        same(1L, copies(pictures(draw, "pb-exit").get(0).recorded, GREEN), "on its page");
+        cancelPredictiveBackImmediate(trial.canvas, true);
+    }
+
+    /** An element also flies when it changes while the page is on its way. */
+    private static void fliesOnTheWay() {
+        LayoutNative.part = 0;
+        var trial = new SlidingPagesTest();
         trial.scene.getShared$main().setView(trial.canvas);
         trial.page(3, GREEN);
         trial.name(30, "card");
@@ -494,7 +656,7 @@ final class SlidingPagesTest {
         same(List.of(false, true), List.of(trial.flies(), trial.slides()), "slides");
         trial.card(3, "card");
         trial.change(new int[0], 2, 3);
-        same(List.of(true, false), List.of(trial.flies(), trial.slides()), "flies on the way");
+        same(List.of(true, true), List.of(trial.flies(), trial.slides()), "flies on the way");
     }
 
     /** Put a view of its own on a page. */
@@ -800,7 +962,12 @@ final class SlidingPagesTest {
         goesAtOnceWhenItIsNotInPlace();
         forgetsAPageWhoseChangeFailed();
         drawsOnePageAtATime();
-        leavesTheWayToASharedElement();
+        fadesUnderASharedElement();
+        followsTheFinger();
+        takesAFlightOver();
+        staysOnItsPage();
+        fliesOnTheWay();
+        LayoutNative.part = 0;
         SystemClock.setUptimeMillisForTest(1000);
     }
 }

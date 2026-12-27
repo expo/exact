@@ -133,7 +133,10 @@ internal class ExactPredictiveBackRenderer(
             canvas.isHardwareAccelerated &&
             rw <= MAX_EXIT_RENDER_NODE_PX &&
             rh <= MAX_EXIT_RENDER_NODE_PX
-        if (recordExit && pbFrame.outgoingAlpha <= 0f) return
+        if (recordExit && pbFrame.outgoingAlpha <= 0f) {
+            exitFrame = pbFrame
+            return
+        }
         val save = canvas.save()
         canvas.translate(xPx, yPx)
         if (colClipWPx > 0f) {
@@ -229,7 +232,7 @@ internal class ExactPredictiveBackRenderer(
             return
         }
         val eased = ExactPredictiveBack.easeProgress(pb.commitExitProgress)
-        val alpha = (1f - eased).coerceIn(0f, 1f)
+        val alpha = (1f - eased).coerceIn(0f, 1f) * base.outgoingAlpha
         if (alpha <= 0.005f) return
         val edgeSign = if (pb.swipeEdge == ExactPredictiveBack.EDGE_RIGHT) -1f else 1f
         val extraShift = edgeSign * 36f * density * eased

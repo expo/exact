@@ -19,7 +19,8 @@ internal object SharedElementsStub {
     fun commit(scene: SceneState, whole: Boolean) {}
     fun settle(scene: SceneState) {}
     fun prune(scene: SceneState) {}
-    fun land(scene: SceneState) {}
+    fun follow(canvas: ExactCanvasView, renewed: Boolean) {}
+    fun without(scene: SceneState, above: Int, beneath: Int, picture: () -> Unit) = picture()
     fun hides(node: SceneNode) = false
     fun picture(node: SceneNode, ready: Bitmap?) = ready
     fun paint(scene: SceneState, canvas: Canvas, view: ExactCanvasView) {}
