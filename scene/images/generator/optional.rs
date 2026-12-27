@@ -75,7 +75,7 @@ pub(super) fn keeps(row: &Value) -> bool {
     if row["name"] == "Suggestion" {
         return named("suggestions");
     }
-    ["text_language", "scroll_clip", "hover_look", "scroll_zoom"]
+    ["text_language", "scroll_clip", "hover_look", "scroll_zoom", "box_edges"]
         .iter()
         .any(|f| row["feature"] == *f && named(f))
 }

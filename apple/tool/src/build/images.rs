@@ -2,7 +2,7 @@ use super::*;
 pub use contract::uses_image_data;
 use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
-use exact_schema::{PropId, StyleId};
+use exact_schema::StyleId;
 
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
@@ -38,7 +38,26 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
     selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
 }
 
+pub const EDGE_BANDS: &str = include_str!("../../../image-pipeline/EdgeBands.swift");
 pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
+
+pub fn emit_box_edges(companion: bool, header: &mut String, swift: &mut String) {
+    let prefix = if companion { "exact_images_" } else { "exact_" };
+    *header += &format!("uint32_t {prefix}snapshot_box_edges(const void *, uint32_t);\n");
+    if companion {
+        *swift += "let exact_snapshot_box_edges = exact_images_snapshot_box_edges\n";
+    }
+    *swift += r#"
+func boxEdges(_ scene: Snapshot, _ id: UInt32) -> UInt32 {
+  if #available(iOS 26, tvOS 26, visionOS 26, macOS 26, *) {
+    return exact_snapshot_box_edges(scene.raw, id)
+  }
+  return 0
+}
+
+"#;
+    *swift += include_str!("../../../image-pipeline/BoxEdges.swift");
+}
 
 pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
     use StyleId::*;
@@ -48,7 +67,7 @@ pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
-    selection::native_property(plan, &[PropId::SafeAreaExtend])
+    selection::image_edges(plan)
 }
 
 pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {

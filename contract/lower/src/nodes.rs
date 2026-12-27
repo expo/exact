@@ -458,7 +458,7 @@ impl Lowerer<'_> {
         shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
-        crate::images::check_tag(tag, expanded)?;
+        crate::images::check_tag(tag, expanded, self.cx.shortcut_platform)?;
         if inline_image {
             crate::images::check_box_in_text(expanded)?;
         }

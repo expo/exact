@@ -207,6 +207,7 @@ impl Recipe {
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.background_layers, "exact_background_layers"),
             (shared || app.text_language, "exact_text_language"),
+            (shared || app.box_edges, "exact_box_edges"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),

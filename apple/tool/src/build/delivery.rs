@@ -675,6 +675,7 @@ pub(super) fn archive_command(
             "-suggestions",
         ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
+        (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
         (
             account.is_some_and(|a| a.archive.text_language),
             "-language",
@@ -733,6 +734,7 @@ pub(super) fn archive_command(
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
+            (account.archive.box_edges, "exact_box_edges"),
             (account.archive.conditional_pan, "exact_layout_pan"),
             (account.archive.slider_limits, "exact_slider_limits"),
             (account.archive.suggestions, "exact_suggestions"),

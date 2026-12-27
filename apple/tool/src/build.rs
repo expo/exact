@@ -99,7 +99,10 @@ pub use core_product::{
 pub mod dev_host;
 pub(crate) mod images;
 pub mod module_pack;
-pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents};
+pub use images::{
+    emit_box_edges, image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents,
+    EDGE_BANDS,
+};
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
 mod linked;
@@ -699,6 +702,7 @@ fn build_at(
             &plan,
             canvas
                 || own.config.uikit.hatches
+                || own.config.box_edges
                 || dynamic_core
                 || main_thread_paint
                 || flags.nav_chrome,
@@ -917,6 +921,12 @@ fn build_at(
                 "const uint8_t *{prefix}snapshot_suggestion(const void *, uint32_t, size_t *);\n"
             );
             registry += &format!("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {prefix}snapshot_suggestion(scene.raw, id, $0) }} }}\n");
+        }
+        if own.config.box_edges {
+            if !hooks.image_edges {
+                registry += images::EDGE_BANDS;
+            }
+            emit_box_edges(companion, &mut header, &mut registry);
         }
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);

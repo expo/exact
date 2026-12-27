@@ -21,6 +21,10 @@ pub mod revision {
 mod observation {
     include!(concat!(env!("OUT_DIR"), "/observation.rs"));
 }
+#[cfg(exact_box_edges)]
+mod box_edges {
+    include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));
+}
 #[cfg(exact_text_language)]
 mod language {
     include!(concat!(env!("OUT_DIR"), "/language.rs"));

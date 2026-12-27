@@ -1164,6 +1164,12 @@ pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
 }
 
 fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    if selected.archive_plan.box_edges || (selected.archive_plan.images && selected.image_edges) {
+        swift.push_str(exact_apple_tool::build::EDGE_BANDS);
+    }
+    if selected.archive_plan.box_edges {
+        exact_apple_tool::build::emit_box_edges(false, header, swift);
+    }
     let events = selected.image_events;
     swift_sources!(swift; events.any() => [IMAGE_LOAD, include_str!("../swift/ImageEvents.swift")]
         else r#"enum MacImageResults {

@@ -518,6 +518,14 @@ fn image_extension_links_only_for_authored_edges() {
     let plain = contract::compile("component App\n  view\n    text \"Plain\"\n").unwrap();
     let (_, links) = emit_links(&select_for_plan(&plain, &cfg, true));
     assert!(!links.contains("enum ImagePixels"));
+    assert!(!links.contains("BoxMirror"));
+    let chart = contract::compile(
+        "component App\n  view\n    column -exact-safe-area-extend=\"start end\"\n      text \"12 days\"\n",
+    ).unwrap();
+    let (header, links) = emit_links(&select_for_plan(&chart, &cfg, true));
+    assert!(header.contains("exact_snapshot_box_edges"));
+    assert!(links.contains("class BoxMirror"));
+    assert!(!links.contains("enum ImagePixels"));
     for edges in ["", " -exact-safe-area-extend=\"top start\""] {
         let plan = contract::compile(&format!(
             "component App\n  view\n    image \"symbol:star\"{edges}\n"
@@ -547,7 +555,9 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../swift/ImageOriginal.swift"),
         include_str!("../swift/Images.swift"),
         include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"),
+        include_str!("../../../apple/image-pipeline/EdgeBands.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
+        include_str!("../../../apple/image-pipeline/BoxEdges.swift"),
         include_str!("ImageEdges.swift"),
         include_str!("images/AppImageFiles.swift"),
         include_str!("../../../apple/swift/ImageLoad.swift"),

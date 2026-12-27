@@ -5,6 +5,7 @@ fn main() {
         "snapshot",
         "revision",
         "observation",
+        "box_edges",
         "language",
         "sliders",
         "suggestions",

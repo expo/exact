@@ -5527,6 +5527,19 @@
         ["node", "u32"],
         ["text", "str", "The list id on a field, date picker or datalist, or the subtitle on an option."]
       ]
+    },
+    {
+      "name": "BoxEdges",
+      "rows": "box_edges",
+      "feature": "box_edges",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["extend", "u32", [1, 15], "LLP 1263.001 D2. The same physical bands as ImageStyle.extend."]
+      ],
+      "raises": {"uikit": "View", "appkit": "View", "painted": "Nothing", "android": "Nothing"}
     }
   ],
   "uikit_styles": {

@@ -1239,7 +1239,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 }
 
-#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+#[cfg(any(exact_canvas_images, exact_box_edges, not(exact_core_no_std)))]
 pub(crate) fn image_edges(
     row: &exact_core::scene_delta::TextNode,
 ) -> Result<u32, exact_core::CoreFault> {
