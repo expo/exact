@@ -25,6 +25,13 @@ pub fn unsaved(plan: &Plan) -> Option<&'static str> {
     )
 }
 
+/// Prints that warning for a development app's first generation. A later one is a rebuild.
+pub(crate) fn warn_unsaved(plan: &Plan, generation: Option<u64>) {
+    if let Some(message) = unsaved(plan).filter(|_| generation.is_none_or(|id| id == 1)) {
+        eprintln!("exact dev (macOS) warning: {message}");
+    }
+}
+
 /// One structured macOS target admission refusal with actionable guidance.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MacosAdmissionRefusal {

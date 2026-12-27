@@ -1297,11 +1297,7 @@ pub fn build_dev_generation_observing(
     let mut config = MacosAppConfig::load(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs, false)?;
     reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning);
-    // A later generation is a rebuild of an app that was told.
-    let first = generation.is_none_or(|id| id == 1);
-    if let Some(message) = crate::admit::unsaved(&compiled.plan).filter(|_| first) {
-        eprintln!("exact dev (macOS) warning: {message}");
-    }
+    crate::admit::warn_unsaved(&compiled.plan, generation);
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
     if !compatible {
