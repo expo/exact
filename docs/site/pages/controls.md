@@ -502,7 +502,9 @@ The iOS wheel shows 00, 15, 30 and 45. On macOS an arrow key goes to the next or
 
 Android's clock shows every minute and has no limits. When you confirm a time outside `min` and `max` or between two steps, the state gets the nearest time they allow, or the later of two as near. A value between two steps opens at that time too. Steps count from `min`, or from midnight without one, and a `step` above one day (`86400`) on a time input is ignored. The clock has no seconds.
 
-The iOS and macOS pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. They offer every day of a date input. `exact check` refuses any other step (`host.ios.time-step`, `host.ios.date-step` and the same keys for `macos`). For Mondays only, use a `select` with those days, or check the day in the action.
+The iOS and macOS pickers count minutes from the hour, so a `step` has to divide the hour into whole minutes and a `min` has to be a literal on a step. Without `step`, the pickers offer every minute. `exact check` refuses any other step (`host.ios.time-step`, `host.macos.time-step`).
+
+The iOS, macOS and Android pickers offer every day of a date input. `exact check` refuses a date `step` other than `"1"` there (`host.ios.date-step`, `host.macos.date-step`, `host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
 
 A browser accepts a typed time between two steps, so check the value in the action there. Linux offers every minute.
 

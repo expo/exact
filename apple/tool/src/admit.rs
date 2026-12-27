@@ -9,7 +9,10 @@ use exact_apple_stamp::classify::{
 pub use exact_apple_stamp::popovers::last_prop;
 use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_constant_word};
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
-use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
+use exact_core_plan::{
+    hosts_spinbutton, unkept_date_step, AdmissionSite, BindingKey, DATE_STEP_REASON,
+    DATE_STEP_REPAIR,
+};
 use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{NodesId, NodesRow, Plan};
@@ -265,11 +268,11 @@ pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
         .last()?;
     let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
     match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
-        Kind::Date => (step != Some(1)).then_some(UnkeptStep {
+        Kind::Date => unkept_date_step(plan, node).map(|binding| UnkeptStep {
             binding,
             key: "date-step",
-            reason: "date inputs offer every day, so they cannot keep a step of days",
-            repair: "Remove `step`. Check the chosen day in the action, or offer the days in a `select`.",
+            reason: DATE_STEP_REASON,
+            repair: DATE_STEP_REPAIR,
         }),
         Kind::Time | Kind::DateTimeLocal => {
             let min = match last_prop(plan, node, PropId::Min) {

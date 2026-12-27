@@ -181,6 +181,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         HitSlop,
         InitialColour,
         Input(String),
+        DateStep,
         Frame(String),
         FrameCommand(String),
         Decorations(String),
@@ -217,6 +218,10 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         use exact_core_plan::{native_tables::unsupported_field_type, vocab};
         let control = node.node_type == vocab::NodeType::Control as u8;
         let field = node.node_type == vocab::NodeType::TextInput as u8;
+        if let Some(step) = exact_core_plan::unkept_date_step(p, &node) {
+            let site = AdmissionSite::NodeBinding(NodesId(i as u32), step);
+            record(Gap::DateStep, site);
+        }
         for b in exact_core_plan::node_bindings(p, &node) {
             let kind = if field {
                 unsupported_field_type(p, &b)
@@ -366,6 +371,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     _ => "Use a `select` of the values to offer, or a text field.",
                 }
                 .into(),
+            ),
+            Gap::DateStep => (
+                "host.android.date-step".into(),
+                format!("Android {}.", exact_core_plan::DATE_STEP_REASON),
+                exact_core_plan::DATE_STEP_REPAIR.into(),
             ),
             Gap::FrameCommand(name) => (
                 format!("command.{name}"),
