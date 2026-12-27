@@ -9,6 +9,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import exact.android.images.ImageStore;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import kotlin.Unit;
@@ -55,6 +56,31 @@ final class KeySurfaceTest {
         node.setHeight(id == 1 ? 200 : 100);
         scene.getNodes().put(id, node);
         return node;
+    }
+
+    /** A drawn button of 20 dp. */
+    private SceneNode button(int id, int flags) {
+        var button = node(id, FLAG_PRESSABLE | flags);
+        button.setKind(KIND_PRESSABLE);
+        button.setBgColor(-1);
+        button.setLabel("Button " + id);
+        button.setY(id * 20);
+        button.setHeight(20);
+        button.setParentId(1);
+        return button;
+    }
+
+    private void update(int... children) {
+        scene.getNodes().get(1).setChildren(children);
+        scene.setRevision(1);
+        scene.setAxTopologyChanged(true);
+        canvas.onSceneUpdated();
+    }
+
+    private List<View> stops() {
+        var stops = new ArrayList<View>();
+        canvas.addFocusables(stops, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
+        return stops;
     }
 
     private boolean press(int key, int repeat, int meta) {
@@ -140,21 +166,10 @@ final class KeySurfaceTest {
     /** The drawn buttons of a page, before its canvas and its box. */
     private static void drawnButtonsAreStops() {
         var test = new KeySurfaceTest();
-        for (int id = 4; id <= 5; id++) {
-            var button = test.node(id, FLAG_PRESSABLE | (id == 5 ? FLAG_DISABLED : 0));
-            button.setKind(KIND_PRESSABLE);
-            button.setBgColor(-1);
-            button.setLabel("Button " + id);
-            button.setY(id * 20);
-            button.setHeight(20);
-            button.setParentId(1);
-        }
-        test.scene.getNodes().get(1).setChildren(new int[]{4, 5, 2, 3});
-        test.scene.setRevision(1);
-        test.scene.setAxTopologyChanged(true);
-        test.canvas.onSceneUpdated();
-        var stops = new ArrayList<View>();
-        test.canvas.addFocusables(stops, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
+        test.button(4, 0);
+        test.button(5, FLAG_DISABLED);
+        test.update(4, 5, 2, 3);
+        var stops = test.stops();
         var ids = stops.stream().map(View::getTag).toList();
         check(ids.equals(List.of(4, 2, 3)), "stops " + ids);
         check(stops.get(0).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus");
@@ -172,8 +187,52 @@ final class KeySurfaceTest {
         test.expect("3 a|KeyA|false|false");
     }
 
+    /** A slider at 20 dp and a button at 100 dp, with no other element. */
+    private static void onlyAFocusedSliderMoves() {
+        var test = new KeySurfaceTest();
+        var slider = test.button(6, 0);
+        slider.setKind(KIND_RANGE);
+        slider.setY(20);
+        test.button(5, 0);
+        SliderKt.readSlider(test.scene, slider, ByteBuffer.allocate(16).putFloat(5).putFloat(0).putFloat(10).putFloat(1).flip());
+        test.update(6, 5);
+        var stops = test.stops();
+        List<Runnable> ways = List.of(
+                () -> check(stops.get(1).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus"),
+                () -> {
+                    for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                        var touch = MotionEvent.obtain(1L, 1L, action, 50, 110, 0);
+                        test.canvas.dispatchTouchEvent(touch);
+                        touch.recycle();
+                    }
+                });
+        for (var leave : ways) {
+            check(stops.get(0).requestFocus(View.FOCUS_FORWARD, null), "the slider takes no focus");
+            check(test.press(KEYCODE_DPAD_UP, 0, 0) && test.heard.size() == 2, "the slider heard " + test.heard);
+            test.heard.clear();
+            leave.run();
+            check(!test.press(KEYCODE_DPAD_UP, 0, 0), "an arrow key moved a slider without the focus");
+            test.expect();
+        }
+    }
+
+    private static void spacePressesNoLink() {
+        var test = new KeySurfaceTest();
+        test.button(4, 0).setRole(ROLE_LINK);
+        test.update(4);
+        check(test.stops().get(0).requestFocus(View.FOCUS_FORWARD, null), "the link takes no focus");
+        for (int key : new int[]{KEYCODE_SPACE, KEYCODE_ENTER}) {
+            boolean enter = key == KEYCODE_ENTER;
+            check(test.press(key, 0, 0) == enter, "key " + key);
+            test.canvas.dispatchKeyEvent(new KeyEvent(ACTION_UP, key));
+            check(test.pressed.equals(enter ? List.of(4) : List.of()), "key " + key + " pressed " + test.pressed);
+        }
+    }
+
     static void run() {
         drawnButtonsAreStops();
+        onlyAFocusedSliderMoves();
+        spacePressesNoLink();
         hardwareKeys();
         softwareKeys();
         focusAndBlur();

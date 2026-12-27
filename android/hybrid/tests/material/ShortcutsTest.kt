@@ -293,6 +293,32 @@ class ShortcutsTest {
         expect("the button of an alert", 11)
     }
 
+    @Test fun theFieldOfAnAlertHearsItsKeysAndThenAChordPressesItsButton() {
+        activity.canvasView = page
+        node(12, 10, 1 shl 14).kind = KIND_FIELD
+        scene.nodes.getValue(10).children = intArrayOf(11, 12)
+        scene.editableIds.add(12)
+        show(open = 1, kind = 0)
+        val window = dialogs.topWindow()!!
+        val field = dialogs.presented.getValue(10).sheetFieldHost!!.bindings.getValue(12).view
+        assertTrue(field.requestFocus())
+        fun send(action: Int, key: Int, meta: Int = 0) {
+            val event = KeyEvent(1, 1, action, key, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0)
+            window.decorView.dispatchKeyEventPreIme(event)
+            window.callback.dispatchKeyEvent(event)
+        }
+        send(ACTION_DOWN, KEYCODE_X)
+        send(ACTION_UP, KEYCODE_X)
+        send(ACTION_DOWN, KEYCODE_S, CTRL)
+        send(ACTION_UP, KEYCODE_S, CTRL)
+        assertEquals(listOf("12 x", "12 x up", "12 Control+s", "12 Control+s up"), heard)
+        expect("the button that names the chord", 11)
+        send(ACTION_DOWN, KEYCODE_ALT_LEFT, ALTED)
+        heard.clear()
+        window.decorView.dispatchWindowFocusChanged(false)
+        assertEquals("another app is in front", listOf("12 Alt up"), heard)
+    }
+
     @Test fun aKeyThatIsDownWhileASheetOpensComesUpOnThePageAlone() {
         activity.canvasView = page
         fun event(action: Int, repeat: Int = 0, flags: Int = 0) =

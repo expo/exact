@@ -91,21 +91,31 @@ open class KeyOwner : ExitOwner() {
 
 /** An editor that lets the page hear a hardware key before the software keyboard and the editor use it. */
 internal open class KeyEditText(context: Context) : EditText(context) {
-    var onKey: ((KeyEvent) -> Unit)? = null
+    private var keyCanvas: ExactCanvasView? = null
+    private var field = 0
+
+    fun hearKeys(canvas: ExactCanvasView, id: Int) {
+        keyCanvas = canvas
+        field = id
+    }
 
     override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
-        onKey?.invoke(event)
+        keyCanvas?.let { hear(it, event) }
         return super.dispatchKeyEventPreIme(event)
     }
-}
 
-internal fun KeyEditText.hearKeys(canvas: ExactCanvasView, id: Int) {
-    onKey = { event ->
-        val node = canvas.scene.nodes[id]
+    private fun hear(canvas: ExactCanvasView, event: KeyEvent) {
+        val node = canvas.scene.nodes[field]
         if (event.action != KeyEvent.ACTION_DOWN) canvas.scene.releaseKey(event)
         else if (node != null && node.flags and (FLAG_KEYS or FLAG_DISABLED) == FLAG_KEYS && !node.inert && !event.isAndroids) {
             canvas.scene.pressKey(canvas, node, event, BaseInputConnection.getComposingSpanStart(text) >= 0)
         }
+    }
+
+    /** The window of an alert has no canvas that sees it lose the focus. */
+    override fun onWindowFocusChanged(focused: Boolean) {
+        super.onWindowFocusChanged(focused)
+        if (!focused) keyCanvas?.scene?.releaseKeys()
     }
 }
 

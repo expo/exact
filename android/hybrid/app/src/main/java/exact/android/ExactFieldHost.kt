@@ -796,7 +796,8 @@ internal class ExactFieldHost(
         val id = binding.id
         val edit = binding.view
         edit.binding = binding
-        if (KEY_SURFACES && canvasView != null) edit.hearKeys(canvasView, id)
+        // An alert has no canvas of its own.
+        if (KEY_SURFACES) (canvasView ?: (context as? ExactActivity)?.canvasView)?.let { edit.hearKeys(it, id) }
         if (CANVAS_SCROLL && rootLayout is FieldScrollLayout && canvasView != null) {
             // The canvas draws editors inside scroll ports.
             edit.setOnScrollChangeListener { _, _, _, _, _ ->

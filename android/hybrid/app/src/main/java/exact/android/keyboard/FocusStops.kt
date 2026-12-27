@@ -171,9 +171,10 @@ internal class FocusStops(private val view: StopCanvas) {
         pressed = null
     }
 
-    /** Enter and Space press a button when they come up, as on a platform view. */
+    /** Enter and Space press a button when they come up, as on a platform view. Space presses no link. */
     fun presses(event: KeyEvent): Boolean {
         val node = button?.takeIf { it === focused() && event.isPlainEnterOrSpace } ?: return false
+        if (node.role == ROLE_LINK && event.keyCode == KeyEvent.KEYCODE_SPACE) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) pressed = node
         } else {

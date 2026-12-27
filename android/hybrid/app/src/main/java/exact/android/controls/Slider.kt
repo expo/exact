@@ -166,10 +166,10 @@ private fun SceneState.redraw(canvas: ExactCanvasView, node: SceneNode) {
     canvas.invalidate()
 }
 
-/** Give the arrow keys to [node]. The canvas has one keyboard focus for all that it draws. */
+/** Give the arrow keys to [node], or to no slider. The canvas has one keyboard focus for all that it draws. */
 internal fun SceneState.keySlider(canvas: ExactCanvasView, node: SceneNode?) {
-    keyed = node ?: return
-    canvas.setOnKeyListener { _, key, press -> press.action == KeyEvent.ACTION_DOWN && slideByKey(canvas, key) }
+    keyed = node
+    if (node != null) canvas.setOnKeyListener { _, key, press -> press.action == KeyEvent.ACTION_DOWN && slideByKey(canvas, key) }
 }
 
 /** Remember a touch that begins on a slider. Its first way decides whether the slider or the page takes it. */

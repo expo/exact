@@ -329,7 +329,9 @@ public class View {
         if (genericMotionListener != null && enabled && genericMotionListener.onGenericMotion(this, ev)) return true;
         return false;
     }
-    public boolean dispatchKeyEvent(KeyEvent ev) { return false; }
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        return keysForTest != null && keysForTest.onKey(this, ev.getKeyCode(), ev);
+    }
     public AccessibilityNodeProvider getAccessibilityNodeProvider() {
         return accessibilityDelegate != null ? accessibilityDelegate.getAccessibilityNodeProvider(this) : null;
     }

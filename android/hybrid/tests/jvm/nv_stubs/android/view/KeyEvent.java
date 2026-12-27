@@ -9,6 +9,7 @@ public class KeyEvent {
     public static final int ACTION_DOWN = 0;
     public static final int ACTION_UP = 1;
     public static final int KEYCODE_BACK = 4;
+    public static final int KEYCODE_DPAD_UP = 19;
     public static final int KEYCODE_VOLUME_UP = 24;
     public static final int KEYCODE_A = 29;
     public static final int KEYCODE_Z = 54;

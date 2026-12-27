@@ -236,3 +236,30 @@ fn a_release_reaches_an_element_that_takes_no_more_presses() {
         "-p outer up p "
     );
 }
+
+#[test]
+fn the_field_of_an_open_alert_hears_a_press_and_its_release() {
+    let (mut session, mut scene) = open(
+        r#"component App:
+  state log = ""
+  action hear(key: string):
+    log = `${log}${key} `
+  action ask:
+    showModal("rename")
+  view:
+    column:
+      button "Rename" testId="ask" press=ask
+      text log testId="log"
+      dialog id="rename" role="alertdialog" aria-label="Rename deck":
+        input testId="name" keydown=hear keyup=hear aria-label="Name"
+        button "Save" press=ask commandfor="rename" command="close"
+        button "Cancel" commandfor="rename" command="close"
+"#,
+    );
+    let ask = scene.by_test_id("ask").unwrap();
+    assert!(session.press(scene.revision, ask, scene.nodes[&ask].generation, 1));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for sent in ["a\nKeyA\nfalse\nfalse", "a\nKeyA\nfalse\nfalse\nup"] {
+        assert_eq!(key(&mut session, &mut scene, "name", sent), "a ");
+    }
+}
