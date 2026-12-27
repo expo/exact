@@ -556,7 +556,8 @@ component App
         text "Log"
 ```
 
-- Store `at`. The timer reads milliseconds since launch, which restart at zero.
+- Store `at`. The timer reads milliseconds since launch, which restart at zero and, on
+  Linux and in most browsers, leave out the time that the device sleeps. `at` counts it.
   Tick every minute for a date, every second for a clock. The current `utcOffset`
   follows daylight saving and zone changes.
 - In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
