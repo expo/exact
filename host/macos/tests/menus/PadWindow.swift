@@ -78,11 +78,19 @@ extension ExactMacAppDelegate {
     expect("-GAAUGR+-+-") { center.post(name: .GCControllerDidDisconnect, object: full) }
     center.post(name: .GCControllerDidConnect, object: full)
     expect("-GAAUGR+-+-") { shoulder.setValue(0) }
-    expect("-GAAUGR+-+-+") { shoulder.setValue(1) }
+    let trigger = full.physicalInputProfile.buttons[GCInputLeftTrigger]!
+    expect("-GAAUGR+-+-") { trigger.setValue(1) }
+    window.resignKey()
+    let log = "-GAAUGR+-+-GamepadLeftTrigger"
+    expect(log) { trigger.setValue(0) }
+    window.becomeKey()
+    let captured = log + "GamepadMenu"
+    expect(captured) { press(full, GCInputButtonMenu) }
+    expect(captured + "+") { shoulder.setValue(1) }
     precondition(host.performAccessiblePress(node("options")))
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-    expect("-GAAUGR+-+-+-") { shoulder.setValue(0) }
-    expect("-GAAUGR+-+-+-D") { press(full, GCInputButtonB) }
-    expect("-GAAUGR+-+-+-D") { press(full, GCInputButtonA) }
+    expect(captured + "+-") { shoulder.setValue(0) }
+    expect(captured + "+-D") { press(full, GCInputButtonB) }
+    expect(captured + "+-D") { press(full, GCInputButtonA) }
   }
 }

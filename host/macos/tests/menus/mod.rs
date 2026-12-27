@@ -194,6 +194,8 @@ fn a_controller_button_presses_the_button_that_names_it() {
     log = log + "R"
   view:
     column width=400 height=400:
+      button "Release" aria-keyshortcuts="GamepadLeftTrigger" keyup=add press=add("P")
+      button "Capture" aria-keyshortcuts="GamepadMenu" keycapture=add press=add("P")
       button "Hint" aria-keyshortcuts="GamepadRightShoulder" keydown=down keyup=up press=add("P")
       if first:
         button "First" aria-keyshortcuts="GamepadY" keydown=replace keyup=add press=add("P")
@@ -203,7 +205,7 @@ fn a_controller_button_presses_the_button_that_names_it() {
       button "Again" aria-keyshortcuts="GamepadX GamepadDPadLeft" press=add("A")
       button "Undo grade" -exact-menu="edit" aria-keyshortcuts="GamepadLeftShoulder Meta+U" press=add("U")
       button "Later" aria-keyshortcuts="GamepadRightTrigger" disabled=true press=add("L")
-      input aria-label="Note" testId="note"
+      input aria-label="Note" testId="note" keydown=add
       button "Options" testId="options" command="show-modal" commandfor="dialog"
       dialog id="dialog" aria-label="Options":
         button "Next deck" aria-keyshortcuts="GamepadB" press=add("D")

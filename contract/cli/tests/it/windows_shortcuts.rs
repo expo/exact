@@ -286,24 +286,32 @@ fn a_controller_button_is_a_chord_only_where_a_host_hears_it() {
             assert!(message.contains(part), "{host}: {message}");
         }
     }
-    std::fs::write(
-        &path,
-        r#"component App:
+    for handlers in [
+        "keydown=change keyup=change",
+        "keyup=change",
+        "keycapture=change",
+    ] {
+        std::fs::write(
+            &path,
+            format!(
+                r#"component App:
   state hint = ""
   action change(key: string):
     hint = key
   view:
-    button "Hint" aria-keyshortcuts="GamepadRightShoulder" keydown=change keyup=change
-"#,
-    )
-    .unwrap();
-    for host in ["ios", "macos"] {
-        contract::compile_path_ported_for_target(&path, host).unwrap();
-    }
-    for host in ["web", "linux"] {
-        let message = refusal(Some(host));
-        for part in ["GamepadRightShoulder", "keydown", "press"] {
-            assert!(message.contains(part), "{host}: {message}");
+    button "Hint" aria-keyshortcuts="GamepadRightShoulder" {handlers}
+"#
+            ),
+        )
+        .unwrap();
+        for host in ["ios", "macos"] {
+            contract::compile_path_ported_for_target(&path, host).unwrap();
+        }
+        for host in ["web", "linux"] {
+            let message = refusal(Some(host));
+            for part in ["GamepadRightShoulder", "keydown", "press"] {
+                assert!(message.contains(part), "{host}: {message}");
+            }
         }
     }
     for (keys, part) in [
@@ -334,9 +342,11 @@ fn windows_reservations_and_game_bindings_see_the_command_key() {
         warnings.iter().any(|e| e.message.contains("opening Start")),
         "{warnings:?}"
     );
-    assert!(!warnings
-        .iter()
-        .any(|e| e.id == "analyze-shortcut-meta-only"));
+    assert!(
+        !warnings
+            .iter()
+            .any(|e| e.id == "analyze-shortcut-meta-only")
+    );
     let file = contract_syntax::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let bound = serde_json::from_str(bindings).unwrap();
     for (host, key) in [("macos", "Meta"), ("windows", "Control")] {
