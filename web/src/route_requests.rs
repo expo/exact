@@ -491,7 +491,7 @@ pub(crate) fn scalar_reads(plan: &Plan) -> bool {
         && !sources::keyed(plan)
         && !crate::app_data::esm::enabled(plan)
         && !sources::platforms(plan)
-        && !plan.facts.worlds.enabled()
+        && !plan.facts.worlds.reads_records()
         && !plan.resources.is_empty()
         && !plan.fetches.is_empty()
         && plan.modules.is_empty()
@@ -529,8 +529,6 @@ pub(crate) struct Transport<'a> {
     pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
-    /// Whether a mutation takes the answer of a view command.
-    pub command_answers: bool,
     /// Whether a mutation takes the outcome of a `share`.
     pub shares: bool,
     /// Whether a mutation checks or replaces a range of a field.
@@ -1083,8 +1081,8 @@ pub(crate) fn wire_transport(
     } else {
         send
     };
-    let decode = if transport.command_answers {
-        format!("if(reply.kind==='targetGone')return {{failure:[reply.kind,reply.message,'']}};{decode}")
+    let decode = if transport.modules {
+        format!("if(entry.request.module&&reply.code)return {{failure:[reply.code,reply.message,'']}};{decode}")
     } else {
         decode
     };

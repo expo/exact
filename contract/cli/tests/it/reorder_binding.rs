@@ -294,7 +294,7 @@ fn preview_and_native_admission_locate_each_grid() {
           column width=100 height=100 reorderFor="b"
       dialog aria-label="Edit":
         ::backdrop:
-          background-color="red"
+          background-color="oklch(0.6 0.2 30)"
         text "Edit"
 "#,
     );

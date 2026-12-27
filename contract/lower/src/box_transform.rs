@@ -16,11 +16,11 @@
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Span};
 use exact_kernel_style::svg::TransformList;
-use exact_motion::{Animations, TransitionProperty, Transitions};
+use exact_motion::{TransitionProperty, Transitions};
 use std::fmt::Write as _;
 
 /// The rows, in the order CSS applies them.
-const ROWS: [&str; 3] = ["translate", "rotate", "scale"];
+pub(crate) const ROWS: [&str; 3] = ["translate", "rotate", "scale"];
 
 /// The most functions one list takes on a box.
 const MAX: usize = 8;
@@ -105,30 +105,6 @@ fn transitions(attrs: &[Attr], property: TransitionProperty) -> bool {
 }
 
 impl Lowerer<'_> {
-    /// Whether the element's `animation` or `-exact-exit-animation` names
-    /// keyframes that set `transform`.
-    pub(crate) fn animates_transform(&self, attrs: &[Attr]) -> bool {
-        let mut animates = false;
-        let plays = |a: &&Attr| matches!(a.name.as_str(), "animation" | "-exact-exit-animation");
-        for a in attrs.iter().filter(plays) {
-            crate::svg::each_literal(&a.value, &mut |text, _| {
-                let list = Animations::parse(text).unwrap_or_default();
-                animates |= (list.0.iter()).any(|a| self.transform_keyframes.contains(&a.name));
-                Ok(())
-            })
-            .expect("the visit refuses nothing");
-        }
-        animates
-    }
-
-    /// Record that the keyframes `name` set `transform` to `lists`, if any.
-    pub(crate) fn note_keyframes(&mut self, name: &str, lists: &[(String, Span)]) {
-        if !lists.is_empty() {
-            self.transform_keyframes.insert(name.into());
-            self.note_lists(lists);
-        }
-    }
-
     /// Record a box's checked `transform`.
     pub(crate) fn note_transform(&mut self, value: &Expr, span: Span) {
         let mut lists = Vec::new();
@@ -140,10 +116,11 @@ impl Lowerer<'_> {
         self.note_lists(&lists);
     }
 
-    /// Record the first `transform`, which only the web draws: the list with a
-    /// function that has no row, or else the first list.
-    fn note_lists(&mut self, lists: &[(String, Span)]) {
-        let Some(sites) = self.sites.as_mut().filter(|s| s.transform.is_none()) else {
+    /// Record a `transform` that only the web draws: the first of the app with
+    /// a function that has no row, or else its first list.
+    pub(crate) fn note_lists(&mut self, lists: &[(String, Span)]) {
+        let named = |found: &Option<(Span, Option<String>)>| matches!(found, Some((_, Some(_))));
+        let Some(sites) = self.sites.as_mut().filter(|s| !named(&s.transform)) else {
             return;
         };
         let odd = lists.iter().find_map(|(text, span)| {
@@ -151,7 +128,8 @@ impl Lowerer<'_> {
             let name = names.find(|n| n.starts_with("skew") || *n == "matrix")?;
             Some((*span, Some(name.to_owned())))
         });
-        sites.transform = odd.or_else(|| lists.first().map(|(_, span)| (*span, None)));
+        let first = lists.first().map(|(_, span)| (*span, None));
+        sites.transform = odd.or(sites.transform.take()).or(first);
     }
 }
 

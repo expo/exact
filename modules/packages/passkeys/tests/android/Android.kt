@@ -12,3 +12,5 @@ class Activity : Context() {
     fun startActivityForResult(intent: Intent, code: Int): Unit = error("Unexpected activity")
     fun finishActivity(code: Int): Unit = error("Unexpected activity")
 }
+
+class KeyguardManager(var isDeviceSecure: Boolean = true)

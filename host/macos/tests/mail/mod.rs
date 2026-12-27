@@ -1364,3 +1364,43 @@ extension ExactMacAppDelegate {
         exercise_window(dir, &out, "StoreMail", &exercise, false);
     }
 }
+
+#[test]
+#[ignore = "posts mouse drags to competing pan clauses in an AppKit window"]
+fn pan_clauses() {
+    exercise_pans(false);
+}
+
+#[test]
+#[ignore = "posts mouse drags to competing pan clauses with a worker"]
+fn pan_clauses_on_appkit() {
+    exercise_pans(true);
+}
+
+fn exercise_pans(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "PanClauses",
+        r#"component App:
+  state rows = range(80)
+  state log = ""
+  action leaked:
+    log = log + "leak "
+  action lifted(vx: number, vy: number, e: PanEvent):
+    log = log + `${e.clause}/${e.dx}/${e.dy} `
+  view:
+    column:
+      row width=360 height=440:
+        box width=140 height=240 testId="photo" gesture="tap(taps=2), pan(x, slop=12), pan(y, slop=30)" panrelease=lifted
+        box width=100 height=100 testId="mixed" gesture="swipe(right); pan(y)" panrelease=lifted
+        column width=120:
+          box width=120 height=30 testId="boundary" gesture="pan(y)" panrelease=lifted
+          box width=120 height=40 pointerup=leaked testId="sibling"
+      text log testId="log"
+      list virtualized=true width=320 height=80:
+        for i in rows key=i:
+          text `Row ${i}`
+"#,
+        include_str!("PanClauses.swift"),
+    );
+}

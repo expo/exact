@@ -370,6 +370,11 @@ impl Selected {
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        if has_canvas || origin {
+            if let Some((_, message)) = selection::unlinked_file_drops(plan) {
+                return Err(message.into());
+            }
+        }
         let app_host = !resident && !origin && !has_canvas;
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
@@ -616,7 +621,7 @@ impl Selected {
             self.config.uikit.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);
-            self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
+            self.config.wall_clock = crate::selection::reads_wall_clock(plan);
             self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.uikit.activities = exact_core_plan::uses_activities(plan);
             self.config.root_settings = plan.root_settings_required();

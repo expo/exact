@@ -69,8 +69,8 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, crates as surface_crates, drawn_selector, given as given_to_surfaces,
-    has_drawer, hears_surfaces, linux_library, swift_hooks as surface_swift_hooks,
+    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
+    linux_library, repairs as surface_repairs, swift_hooks as surface_swift_hooks,
     web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
 };
 mod canonical;
@@ -433,21 +433,12 @@ fn build_at(
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
-        own.config.file_picker = hooks.file_picker;
-        own.config.file_cancel = hooks.file_cancel;
-        own.config.slider_text = hooks.slider_text;
-        own.config.slider_neutral = hooks.slider_neutral;
-        own.config.select_push = hooks.select_push;
-        own.config.uikit.slider_thumbless = hooks.slider_thumbless;
-        own.config.slider_limits = hooks.slider_limits;
-        own.config.suggestions = hooks.suggestions;
+        own.config.select_controls(&hooks);
         own.config.bound_path = plan
             .nodes
             .iter()
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
-        own.config.date_picker = hooks.date_picker.any();
-        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
@@ -1251,11 +1242,9 @@ fn build_at(
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
-        if own.packages.push_notifications() {
-            let environment = swift(simulator || development, "sandbox", "production");
-            registry += &format!("let exactPushEnvironment = {environment:?}\n");
-            sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
-        }
+        let sandbox = simulator || development;
+        own.packages
+            .link_notifications(sandbox, &mut registry, &mut sources);
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
@@ -1315,7 +1304,7 @@ fn build_at(
         images::refresh_assets(
             &bundle,
             app_dir,
-            &map,
+            (&plan, &map),
             images
                 || canvas
                 || media

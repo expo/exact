@@ -5,6 +5,8 @@ pub use exact_module_schema::local::passkeys::*;
 use exact_module_schema::*;
 
 pub const ANDROID_SOURCE: &str = include_str!("../android/Passkeys.kt");
+pub const ANDROID_CAPABILITIES: &str = include_str!("../android/Capabilities.kt");
+pub const ANDROID_REQUEST: &str = include_str!("../android/Request.kt");
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_passkeys";
 const TEXT_BYTES: u32 = 64 * 1024;
 
@@ -67,20 +69,42 @@ fn operation(name: &str, result: TypeRef, options: Option<&str>, doc: &str) -> O
 }
 
 pub fn schema() -> ModuleSchema {
+    let mut probe = operation(
+        PROBE,
+        named("PasskeyCapabilities"),
+        None,
+        "Check device authentication without opening a sheet.",
+    );
+    probe.slice = CAPABILITIES.into();
+    probe.args.push(field(
+        "options",
+        text(TEXT_BYTES),
+        true,
+        "The server's request options for silent preparation on Android.",
+    ));
     let mut contributions = Vec::new();
+    let mut probes = Vec::new();
     let targets: Vec<_> = Target::ALL
         .into_iter()
         .map(|target| {
             let adapter: Option<(_, &[&str])> = match target {
                 Target::Ios | Target::Macos => Some((
                     "ASAuthorizationController",
-                    &["swift/Passkeys.swift", "swift/PasskeyOptions.swift"],
+                    &["swift/Module.swift", "swift/Passkeys.swift", "swift/PasskeyOptions.swift"],
                 )),
                 Target::Web => Some(("navigator.credentials", &["web/passkeys.mjs"])),
-                Target::Android => Some(("CredentialManager", &["android/Passkeys.kt"])),
+                Target::Android => Some(("CredentialManager", &["android/Request.kt", "android/Passkeys.kt"])),
                 Target::Linux | Target::Windows | Target::Tvos => None,
             };
             if let Some((_, paths)) = adapter {
+                let probe_paths: &[&str] = match target {
+                    Target::Ios | Target::Macos => &["swift/Module.swift", "swift/Capabilities.swift"],
+                    Target::Android => &["android/Request.kt", "android/Capabilities.kt"],
+                    _ => paths,
+                };
+                probes.push(BundleContribution::AdapterSources {
+                    target, paths: probe_paths.iter().map(|path| (*path).into()).collect(),
+                });
                 contributions.push(BundleContribution::AdapterSources {
                     target,
                     paths: paths.iter().map(|path| (*path).into()).collect(),
@@ -116,6 +140,36 @@ pub fn schema() -> ModuleSchema {
         allowed_profiles: vec![],
         coordinators: vec![],
         shapes: vec![
+            ShapeDecl {
+                name: "PasskeyCapabilities".into(),
+                fields: vec![
+                    field(
+                        "deviceSecure",
+                        TypeRef::Bool,
+                        true,
+                        "The device can authenticate its owner.",
+                    ),
+                    field(
+                        "preparationError",
+                        text(128),
+                        true,
+                        "A known error type from preparing the request.",
+                    ),
+                    field(
+                        "providerConfigured",
+                        TypeRef::Bool,
+                        true,
+                        "Whether a provider is configured, when explicitly reported.",
+                    ),
+                    field(
+                        "userVerifyingPlatformAuthenticator",
+                        TypeRef::Bool,
+                        true,
+                        "A platform authenticator can verify the user.",
+                    ),
+                ],
+                doc: "An absent fact is unknown.".into(),
+            },
             ShapeDecl {
                 name: "PasskeyResult".into(),
                 fields: vec![
@@ -185,16 +239,28 @@ pub fn schema() -> ModuleSchema {
             .to_vec(),
             doc: "How a request ended.".into(),
         }],
-        slices: vec![SliceDecl {
-            name: CORE.into(),
-            link_unit: "exact_pkg_passkeys_core".into(),
-            shared_rust_core: None,
-            host_services: vec![],
-            grants: vec![GrantSpec::Capability { name: GRANT.into() }],
-            contributions,
-            required_config_keys: vec![],
-            doc: "Register and sign in with the system's sheet.".into(),
-        }],
+        slices: vec![
+            SliceDecl {
+                name: CAPABILITIES.into(),
+                link_unit: "exact_pkg_passkeys_capabilities".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability { name: GRANT.into() }],
+                contributions: probes,
+                required_config_keys: vec![],
+                doc: "Check capabilities without a sheet.".into(),
+            },
+            SliceDecl {
+                name: CORE.into(),
+                link_unit: "exact_pkg_passkeys_core".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability { name: GRANT.into() }],
+                contributions,
+                required_config_keys: vec![],
+                doc: "Register and sign in with the system's sheet.".into(),
+            },
+        ],
         providers: vec![
             provider("default", &[Target::Ios, Target::Macos], vec![RP_ID.into()]),
             provider("browser", &[Target::Web], vec![]),
@@ -219,6 +285,7 @@ pub fn schema() -> ModuleSchema {
                 None,
                 "Whether this app and system can use passkeys. Asks the person nothing.",
             ),
+            probe,
         ],
         published_values: vec![],
         streams: vec![],

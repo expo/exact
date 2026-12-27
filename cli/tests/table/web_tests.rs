@@ -14,6 +14,8 @@ mod replies;
 mod routes;
 #[path = "web_tests/streams.rs"]
 mod streams;
+#[path = "web_tests/waits.rs"]
+mod waits;
 #[path = "web_tests/web_only.rs"]
 mod web_only;
 
@@ -151,6 +153,9 @@ test "above"
   pick "go" "../../../../../../../../../../etc/hosts"
 test "elsewhere"
   tap "go" drop file "/etc/hosts"
+test "late" on web
+  resize 390x844
+  prefer pointer coarse
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
@@ -163,6 +168,7 @@ test "elsewhere"
         (7, "ios"),
         (10, "../etc/hosts"),
         (12, "/etc/hosts"),
+        (15, "Move it to the launch lines"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {
@@ -422,8 +428,8 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
-/// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
-/// warning about a reply that the app cannot use names no line.
+/// Both commands report the lines marked `// wrong`, and no others. Returns their messages,
+/// and those of the warnings.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
     wrong_lines_fail(BOTH, manifest, app, module, suite)
 }

@@ -291,6 +291,8 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
     let gestures = include_str!("../../../session/web/gestures.mjs");
     fs::write(tools.join("session/web/gestures.mjs"), gestures).unwrap();
     fs::write(tools.join("session/web/requests.mjs"), requests).unwrap();
+    let work = include_str!("../../../session/web/work.mjs");
+    fs::write(tools.join("session/web/work.mjs"), work).unwrap();
     for (name, source) in files {
         fs::write(root.join(name), source).unwrap();
     }

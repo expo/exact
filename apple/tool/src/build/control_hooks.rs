@@ -257,11 +257,11 @@ impl SwiftHooks {
 }
 "#];
         }
-        if self.file_picker || self.paste {
+        if self.file_picker || self.paste || self.file_drops {
             out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
             out.method(
-                "@MainActor @inline(__always) ",
-                "registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)])",
+                "@MainActor @discardableResult @inline(__always) ",
+                "registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool",
                 swift(
                     self.picked_files,
                     r"
@@ -269,12 +269,13 @@ impl SwiftHooks {
     let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
     host.services = services
     services.registerPickedFiles(directory, paths: paths)
+    return true
 ",
-                    "",
+                    "false",
                 ),
             );
         }
-        if self.paste {
+        if self.paste || self.file_drops {
             out.method(
                 "@MainActor @inline(__always) ",
                 "forgetPickedFiles(_ view: SessionView, _ directory: URL)",

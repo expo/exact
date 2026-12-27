@@ -111,10 +111,6 @@ pub(crate) fn has_record(plan: &Plan) -> bool {
         || plan.mutations.iter().any(|m| holds_record(plan, m.ty))
 }
 pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) -> Checked<String> {
-    // The compiler's private unit receiver commits an effect without a result slot.
-    if path == Some("@local/effects") && plan.type_(ty).kind == TypeKind::Unit {
-        return Ok("null".into());
-    }
     decode_reply(plan, ty, value, path, false, None)
 }
 /// Decode a reply that can hold objects of app.ts. `app` is the script's test for one.
@@ -567,7 +563,7 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
         transition.push_str("if(r.platform){platformGate(r,false);changed=true;continue;}");
         request.push_str("if(r.platform){platformGate(r,forced.has(index));return;}");
     }
-    if plan.facts.worlds.enabled() {
+    if plan.facts.worlds.reads_records() {
         transition.push_str("if(r.world)continue;");
         request.push_str("if(r.world)return;");
     }
@@ -632,7 +628,7 @@ pub(crate) fn wire(
         && (retry_turn(plan) || context)
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
-        && !plan.facts.worlds.enabled()
+        && !plan.facts.worlds.reads_records()
         && !bare;
     let inputs = context || !plan.resource_pages.is_empty();
     if keyed(plan) {

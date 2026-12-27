@@ -29,6 +29,8 @@ open class ScrollSnapHost : ScrollZoomHost() {
     // A node can change its nearest scroller without changing its id.
     private val owners = HashMap<Int, Int>()
     internal val snapAreas = HashMap<Int, MutableMap<Int, Area>>()
+    /** Scrollers that `SnapSettles` still has to bring to a stop. */
+    internal val unrested = HashSet<Int>()
     private var dragOwner: Any? = null
     private var dragAcross = false
     private var settling = false
@@ -295,5 +297,161 @@ open class ScrollSnapHost : ScrollZoomHost() {
         // A flick turns to the next stop even if its destination falls short of halfway.
         if (!ahead.isNaN()) return ahead
         return if (snap) nearest else projected
+    }
+}
+
+internal fun snapSettles(view: ExactCanvasView, scene: SceneState) = SnapSettles(view, scene)
+
+/**
+ * Brings a scroller to its stop when its own scroll was cut short. The canvas can scroll another one
+ * meanwhile.
+ */
+internal class SnapSettles(private val view: ExactCanvasView, private val scene: SceneState) {
+    /** [gesture] owns the movement of a placed list, if one has begun. */
+    private class Settle(val owner: ScrollOwner, val across: Boolean, var gesture: Any?) {
+        var scroller: OverScroller? = null
+        // How far the content had shifted along y before the canvas let go of the scroller.
+        var shift = 0f
+    }
+
+    private val settles = LinkedHashMap<Int, Settle>()
+    private val frame = Runnable(::step)
+
+    /** Null where the scroller can rest anywhere along the axis that moved. A reveal, without a [gesture], moves both. */
+    private fun settle(node: SceneNode?, across: Boolean, gesture: Any?): Settle? {
+        val port = scene.snapPorts[node?.id]?.takeIf { it.mandatory } ?: return null
+        val axes = port.axes
+        if (gesture != null && axes and (if (across) 1 else 2) == 0) return null
+        return Settle(ScrollOwner(node!!), across && axes != 2 || axes == 1, gesture).also {
+            settles[node.id] = it
+            scene.unrested.add(node.id)
+        }
+    }
+
+    /** Takes over a fling as it runs. Returns whether the scroller has to reach a stop. */
+    fun carry(node: SceneNode?, across: Boolean, fling: OverScroller, gesture: Any?): Boolean {
+        val settle = settle(node, across, gesture) ?: return false
+        settle.scroller = fling
+        settle.shift = scene.glideY
+        stepNext()
+        return true
+    }
+
+    /** Notes a scroller that stopped, until [letSettle]. */
+    fun hold(node: SceneNode?, across: Boolean, gesture: Any?) {
+        settle(node, across, gesture)
+    }
+
+    /** A finger stops the scrollers that it touches. */
+    fun hold(hits: CanvasHitResult) {
+        for ((id, settle) in settles) if (id in hits.scrollables) settle.scroller = null
+    }
+
+    /** Whether a finger keeps this scroller from going on to its stop. */
+    fun isHeld(id: Int) = settles[id]?.scroller == null
+
+    /** Another scroll moves this one, and reports its end. */
+    fun take(node: SceneNode) {
+        val settle = settles.remove(node.id) ?: return
+        scene.unrested.remove(node.id)
+        if (LIST_PLACEMENT) scene.placements.rest(scene, node.id, settle.gesture)
+    }
+
+    /** An offset that the app writes takes its scroller. */
+    fun takeWritten() {
+        for (settle in settles.values.toList()) {
+            if (scene.wroteScroll(settle.owner.id, settle.across)) scene.nodes[settle.owner.id]?.let(::take)
+        }
+    }
+
+    /** Sends each scroller that is held off its stop there. */
+    fun letSettle() {
+        for (settle in settles.values.toList()) {
+            if (settle.scroller != null) continue
+            val node = mounted(settle) ?: continue
+            settle.scroller = OverScroller(view.context)
+            if (!aim(settle, node)) {
+                take(node)
+                continue
+            }
+            if (LIST_PLACEMENT && !settle.across && settle.gesture == null) {
+                settle.gesture = settle
+                scene.placements.begin(scene, node.id, settle)
+            }
+            stepNext()
+        }
+    }
+
+    /** The view goes away, so nothing shows the rest of the motion. */
+    fun land() {
+        for (settle in settles.values.toList()) mounted(settle)?.let { land(settle, it) }
+        view.removeCallbacks(frame)
+    }
+
+    private fun mounted(settle: Settle): SceneNode? {
+        val id = settle.owner.id
+        scene.nodes[id]?.takeIf(settle.owner::matches)?.let { return it }
+        settles.remove(id)
+        scene.unrested.remove(id)
+        return null
+    }
+
+    /** Whether the nearest stop is elsewhere. The content can have changed on the way. */
+    private fun aim(settle: Settle, node: SceneNode): Boolean {
+        val density = view.primitives.density
+        val at = if (settle.across) node.scrollX else node.scrollY
+        val from = (at * density).roundToInt()
+        val delta = (scene.nearestStop(node, settle.across, at) * density).roundToInt() - from
+        if (delta == 0) return false
+        settle.shift = 0f
+        if (settle.across) node.glideX = 0f
+        settle.scroller?.startScroll(from, from, if (settle.across) delta else 0, if (settle.across) 0 else delta)
+        return true
+    }
+
+    /** One step a frame moves every scroller. */
+    private fun stepNext() {
+        view.removeCallbacks(frame)
+        view.postOnAnimation(frame)
+    }
+
+    private fun step() {
+        for (settle in settles.values.toList()) {
+            val scroller = settle.scroller ?: continue
+            val node = mounted(settle) ?: continue
+            if (!scene.canReplayScroll(node, view.renderRootOverride)) {
+                land(settle, node)
+                continue
+            }
+            scroller.computeScrollOffset()
+            view.moveAlong(node, settle.across, place(settle, node, scroller.currX, scroller.currY))
+            if (scroller.isFinished && !aim(settle, node)) finish(settle, node)
+        }
+        if (settles.values.any { it.scroller != null }) stepNext()
+        view.invalidate()
+    }
+
+    private fun place(settle: Settle, node: SceneNode, x: Int, y: Int): Float {
+        val at = if (settle.across) x / view.primitives.density + node.glideX else y / view.primitives.density + settle.shift
+        return at.coerceIn(scene.scrollStart(node, settle.across), scene.scrollLimit(node, settle.across))
+    }
+
+    private fun land(settle: Settle, node: SceneNode) {
+        if (node.shownWidth > 0f && node.shownHeight > 0f) {
+            val across = settle.across
+            val end = settle.scroller?.let { place(settle, node, it.finalX, it.finalY) }
+            val stop = scene.nearestStop(node, across, end ?: if (across) node.scrollX else node.scrollY)
+            if (across) node.moveScroll(stop, node.scrollY) else node.moveScroll(node.scrollX, stop)
+        }
+        finish(settle, node, shown = false)
+    }
+
+    private fun finish(settle: Settle, node: SceneNode, shown: Boolean = true) {
+        settles.remove(node.id)
+        scene.unrested.remove(node.id)
+        if (shown) view.reports.offer(node, force = true)
+        view.reports.end(node.id)
+        if (LIST_PLACEMENT) scene.placements.rest(scene, node.id, settle.gesture)
+        view.onMotion?.invoke()
     }
 }

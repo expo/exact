@@ -1,5 +1,5 @@
 use crate::{
-    Corners, Glyph, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shape,
+    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shadow, Shape,
     atlas::{Atlas, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
 };
@@ -91,6 +91,69 @@ impl Image {
             hole: Shape::default(),
             group: self.group,
             colour: [255; 4],
+        }
+    }
+}
+
+impl Gradient {
+    /// The line and the ramp's length, which a gradient has in place of a hole's corners.
+    fn quad(&self) -> Quad {
+        Quad {
+            outer: self.shape,
+            hole: Shape {
+                edges: [0.; 4],
+                corners: Corners {
+                    x: self.line.map(|part| part as f32),
+                    y: [self.ramp.length as f32, 0., 0., 0.],
+                },
+            },
+            group: self.group,
+            colour: [255; 4],
+        }
+    }
+}
+
+impl Shadow {
+    /// Which cells repeat and how large a cell is are in place of the corners of the mask's box, or
+    /// of the hole that a shadow inside its box does not have.
+    fn quad(&self) -> Quad {
+        let ([column, row], [across, down]) = (self.middle, self.again);
+        if self.inset {
+            let [x, y, ..] = self.of.edges;
+            let [right, down_to] = [
+                self.origin[0] - x.floor() as i32,
+                self.origin[1] - y.floor() as i32,
+            ];
+            let [width, height] = self.mask.size;
+            return Quad {
+                outer: self.of,
+                hole: Shape {
+                    edges: [0.; 4],
+                    corners: Corners {
+                        x: [column, row, across, down].map(|cells| cells as f32),
+                        y: [
+                            self.cell as f32,
+                            right as f32,
+                            down_to as f32,
+                            (width + height * 4096) as f32,
+                        ],
+                    },
+                },
+                group: self.group,
+                colour: self.colour,
+            };
+        }
+        Quad {
+            outer: Shape {
+                edges: self.edges(),
+                corners: Corners {
+                    x: [column, row, across, down].map(|cells| cells as f32),
+                    y: [self.cell as f32, 0., 0., 0.],
+                },
+            },
+            hole: self.of,
+            group: self.group,
+            colour: self.colour,
         }
     }
 }
@@ -247,6 +310,22 @@ fn hash(item: &Item) -> u64 {
                 ..image.quad()
             }
             .write(PICTURE, &mut bytes);
+        }
+        Item::Gradient(gradient) => {
+            gradient.ramp.hash(&mut out);
+            Quad {
+                group: 0,
+                ..gradient.quad()
+            }
+            .write(0, &mut bytes);
+        }
+        Item::Shadow(shadow) => {
+            shadow.mask.hash(&mut out);
+            Quad {
+                group: 0,
+                ..shadow.quad()
+            }
+            .write(0, &mut bytes);
         }
         Item::Glyph(glyph) => {
             glyph.key.hash(&mut out);
@@ -422,7 +501,15 @@ impl<'a> Instances<'a> {
             ),
             (Item::Quad(quad), _) => (*quad, NO_MASK),
             (Item::Image(image), _) => (image.quad(), PICTURE),
-            (Item::Glyph(_) | Item::Outlined(_), None) => unreachable!("they have masks"),
+            (Item::Gradient(gradient), Some(Some(place))) => {
+                (gradient.quad(), place.at[0] | place.at[1] << 16)
+            }
+            (Item::Shadow(shadow), Some(Some(place))) => {
+                (shadow.quad(), place.at[0] | place.at[1] << 16)
+            }
+            (Item::Glyph(_) | Item::Outlined(_) | Item::Gradient(_) | Item::Shadow(_), None) => {
+                unreachable!("they have masks")
+            }
         };
         let shows = match item {
             Item::Image(image) => Shows::Picture(image.key),

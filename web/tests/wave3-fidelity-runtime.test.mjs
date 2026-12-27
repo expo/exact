@@ -77,7 +77,7 @@ function instantiateReveal(scrollBehavior = 'auto') {
   const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n')
     // The page windows no list.
     .replace(/\/\*windows\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}windows\*\//, '$1');
-  const seek = new Function('focusById', `${source}\nreturn seek;`)((id, key, run) => run(node));
+  const seek = new Function('focusById', 'beginReveal', `${source}\nreturn seek;`)((id, key, run) => run(node), () => {});
   return (behavior, offset) => {
     node.scrollTop = 0;
     pending = null;
@@ -865,9 +865,10 @@ function sharedStreams(count, check = () => {}) {
     resources[entry.resource].active = null;
     log.push([entry.resource, reply.message ?? reply.body]);
   };
-  const [share, refreshes] = new Function('resources', 'turn', 'moduleSample', 'complete',
+  const moduleRefuse = (entry, error) => complete(entry.capability, {message: error.message});
+  const [share, refreshes] = new Function('resources', 'turn', 'moduleSample', 'complete', 'moduleRefuse',
     readFileSync(resolve(root, 'web/src/shared-streams.js'), 'utf8') +
-    ';return [moduleShare, rows => { moduleRefreshed = new Set(rows); }];')(resources, turn, moduleSample, complete);
+    ';return [moduleShare, rows => { moduleRefreshed = new Set(rows); }];')(resources, turn, moduleSample, complete, moduleRefuse);
   // As the page does, make the request active, then retire the one it replaces, then send it.
   const ask = (resource, refresh = false) => {
     const entry = {resource, request: {module: ['local/deck', 'pages'], args: [{search: ''}]}, controller: new AbortController()};

@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
+    #[cfg(test)]
+    capture_access: Option<PathBuf>,
     temporary_files: bool,
     share_claim: bool,
     pub picked_files: bool,
@@ -54,6 +56,8 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
+    /// A tap on a reminder can open a page.
+    pub(in crate::build) reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     /// Swift that makes the providers that work from the start of a window.
@@ -254,6 +258,7 @@ pub(crate) fn check_with_requests(
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
+        reminder_paths: local::routed_reminders(plan),
         ..Packages::default()
     };
     if !uses.is_empty() || !reachable_hatches.is_empty() {
@@ -322,24 +327,28 @@ fn resolve_packages(
             exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
+            exact_pkg_background::schema,
         );
-        let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
+        let provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
+        #[cfg(test)]
+        let mut provider = provider;
         let schema = provider.schema;
         // A standard schema was checked as it was linked.
         if local::app_owned(id) {
             local::check_operation_modes(plan, &schema)?;
         }
-        if cfg!(test)
-            && schema.package_id == local::media::PACKAGE_ID
-            && ["ios", "record-control"]
-                .iter()
-                .any(|name| app == root().join("modules/packages/media/tests").join(name))
-        {
-            provider
-                .sources
-                .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
-            // The test reads its clips as an app's own provider would.
-            provider.picked_files = true;
+        #[cfg(test)]
+        if schema.package_id == local::media::PACKAGE_ID {
+            let tests = root().join("modules/packages/media/tests");
+            let recording = tests.join("ios");
+            if app == recording || app == tests.join("record-control") {
+                provider.sources.push(recording.join("AudioInput.swift"));
+                // The test reads its clips as an app's own provider would.
+                provider.picked_files = true;
+            }
+            if app == recording {
+                result.capture_access = Some(recording.join("CaptureAccess.swift"));
+            }
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);
@@ -754,6 +763,27 @@ impl Packages {
         }
     }
 
+    pub(in crate::build) fn link_notifications(
+        &self,
+        sandbox: bool,
+        registry: &mut String,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        let folder = root().join("modules/packages/notifications/swift");
+        if self.reminder_paths {
+            sources.push(folder.join("ReminderTap.swift"));
+            // `ModuleLaunch.swift` has the one launch method of the app delegate.
+            if !self.launches() {
+                sources.push(folder.join("ReminderLaunch.swift"));
+            }
+        }
+        if self.push_notifications() {
+            let environment = if sandbox { "sandbox" } else { "production" };
+            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
+            sources.push(folder.join("PushDelegate.swift"));
+        }
+    }
+
     pub(in crate::build) fn push_notifications(&self) -> bool {
         self.operations
             .iter()
@@ -784,7 +814,7 @@ impl Packages {
             return Ok(Err("the app has no Swift module".into()));
         }
         if !self.can_register() {
-            let uses = "app.launch, temporary files or the playback level";
+            let uses = "app.launch, background tasks, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -884,7 +914,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without temporary files or app.launch");
+            "the installed host supports only local providers without background tasks, temporary files or app.launch");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -1072,6 +1102,8 @@ impl Packages {
     fn can_register(&self) -> bool {
         !self.temporary_files
             && !self.playback_level
+            // The app links the coordinator that this module reaches.
+            && !self.has_module("ExactBackground")
             && self.launch.is_empty()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
@@ -1377,6 +1409,8 @@ impl Packages {
             // example app. Each service checks the current call and manifest.
             if self.needs_capture_permission() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
+                #[cfg(test)]
+                runtime.extend(self.capture_access.iter().cloned());
             }
             if self.share_claim {
                 runtime.push(sdk.join("ExactShare.swift"));
