@@ -2,6 +2,30 @@
 use super::*;
 
 #[test]
+fn geometry_listeners_select_the_android_observers() {
+    for handler in ["", "truncationchange=cut", "resize=size"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state clipped = false
+  action cut(value: bool):
+    clipped = value
+  action size(width: number, height: number):
+    clipped = width < height
+  view:
+    text "Hello" line-clamp=2 {handler}
+"#
+        ))
+        .unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(
+            flags.contains(&"--cfg=exact_geometry_observers"),
+            !handler.is_empty(),
+            "{handler}"
+        );
+    }
+}
+
+#[test]
 fn only_translucent_glass_selects_the_backdrop_renderer() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

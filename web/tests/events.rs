@@ -63,8 +63,12 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 100);
+    assert_eq!(kinds.len(), 101);
     assert!(admit(E::Accessibilityfocuschange).is_err());
+    assert_eq!(
+        admit(E::Truncationchange).unwrap().attachment,
+        Attachment::Truncation
+    );
     assert_eq!(admit(E::Pinch).unwrap().dom, "pinch");
     assert_eq!(admit(E::Pinchrelease).unwrap().dom, "pinchrelease");
     assert_eq!(admit(E::Scrollsnapchange).unwrap().dom, "scrollsnapchange");
@@ -702,6 +706,7 @@ fn cases() -> serde_json::Value {
       text `${size}`
 "#,
         &copy_source(" tabindex=0"),
+        "component App:\n  state cut = false\n  action check(truncated: bool):\n    cut = truncated\n  view:\n    text (cut ? \"Cut\" : \"Whole\") line-clamp=2 truncationchange=check\n",
     ] {
         let (_, result) = build_source(source);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);

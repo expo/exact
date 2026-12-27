@@ -254,13 +254,14 @@ fn audio_repair(plan: &Plan) -> Option<String> {
     let audios = plan.nodes.iter().filter(|node| is_audio(plan, node));
     let bindings = audios.flat_map(|node| node.bindings.iter());
     let names = bindings.map(|id| plan.binding(id)).filter_map(|b| {
-        let timed = [PropId::CurrentTime, PropId::StartTime, PropId::EndTime];
+        let timed = [PropId::StartTime, PropId::EndTime];
         let refused = timed.iter().any(|&id| b.is_prop(id)) || !audio_takes(plan, &b);
         let name = PropId::from_wire(b.id).filter(|_| refused)?.name();
         Some(format!("`{name}`"))
     });
     let names = Vec::from_iter(names.collect::<BTreeSet<_>>()).join(", ");
-    (!names.is_empty()).then(|| format!("Remove {names} from the audio. Android has no such player setting. To move the sound, use `fastSeek`."))
+    (!names.is_empty())
+        .then(|| format!("Remove {names} from the audio. Android has no such player setting."))
 }
 
 fn omit_call(host: &str) -> String {
@@ -278,6 +279,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
         "handlers.event.toggle" => "Remove `toggle` here. On a row with `delete=`, only iOS, Android and macOS report it, and on a `scroll` with `SwipeActions` iOS, macOS and the web. For a popover, change your state in the action that shows or hides it.",
         "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
+        "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag.",
         "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",

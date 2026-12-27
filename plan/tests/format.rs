@@ -252,6 +252,7 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Scrollsnapchange,
         EventKind::Delete,
         EventKind::Accessibilityfocuschange,
+        EventKind::Truncationchange,
         EventKind::Pinch,
         EventKind::Pinchrelease,
     ] {
@@ -900,7 +901,7 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x4c45f7d8b1b3c017,
+        FORMAT_DIGEST, 0xa6798d991cbd96a5,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

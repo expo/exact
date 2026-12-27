@@ -47,7 +47,7 @@ final class PinchTest {
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
                 (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
                 (revision, id, generation, kind, value) -> {
-                    if (id == GRID && (kind == 76 || kind == 77)) heard.add(kind + " " + value);
+                    if (id == GRID && (kind == 77 || kind == 78)) heard.add(kind + " " + value);
                     return Unit.INSTANCE;
                 }, () -> Unit.INSTANCE);
         canvas.setSizeForTest(800, 1200);
@@ -77,7 +77,7 @@ final class PinchTest {
         send(ACTION_DOWN, 400);
         send(ACTION_POINTER_DOWN | 1 << 8, 400, 400, 400);
         int before = Native.takes;
-        reports(76, "1.5,-10.0,20.0");
+        reports(77, "1.5,-10.0,20.0");
         send(ACTION_MOVE, 440, 400, 340);
         if (Native.takes != before + 1) throw new AssertionError("a frame took " + (Native.takes - before) + " reports");
     }
@@ -85,11 +85,11 @@ final class PinchTest {
     static void run() {
         var test = new PinchTest();
         test.spread();
-        test.expect("76 1.5,130.0,270.0");
-        if (test.grid.getScrollY() != 0) throw new AssertionError("two fingers scrolled");
-        reports(77, "1.5,-10.0,20.0");
-        test.send(ACTION_POINTER_UP | 1 << 8, 440, 400, 340);
         test.expect("77 1.5,130.0,270.0");
+        if (test.grid.getScrollY() != 0) throw new AssertionError("two fingers scrolled");
+        reports(78, "1.5,-10.0,20.0");
+        test.send(ACTION_POINTER_UP | 1 << 8, 440, 400, 340);
+        test.expect("78 1.5,130.0,270.0");
         test.send(ACTION_UP, 440);
 
         // The canvas of a dialog starts at (30, 60) of the page's window.
@@ -99,14 +99,14 @@ final class PinchTest {
         test.canvas.setScreenLocForTest(70, 140);
         test.canvas.setPressViewport$main(page);
         test.spread();
-        test.expect("76 1.5,160.0,330.0");
+        test.expect("77 1.5,160.0,330.0");
 
         // Another gesture ends the contact, and the pinch with it.
-        reports(77, "1.0,-10.0,20.0");
+        reports(78, "1.0,-10.0,20.0");
         test.grid.setGestureSpec("pinch(min-delta=0.2)");
         test.scene.setGesturesVersion(test.scene.getGesturesVersion() + 1);
         test.canvas.onSceneUpdated();
-        test.expect("77 1.0,160.0,330.0");
+        test.expect("78 1.0,160.0,330.0");
 
         test = new PinchTest();
         test.send(ACTION_DOWN, 400);
@@ -116,9 +116,9 @@ final class PinchTest {
         // A second finger ends that scroll and can pinch.
         test.send(ACTION_POINTER_DOWN | 1 << 8, 260, 400, 400);
         float stopped = test.grid.getScrollY();
-        reports(76, "0.5,-10.0,20.0");
+        reports(77, "0.5,-10.0,20.0");
         test.send(ACTION_MOVE, 200, 400, 340);
-        test.expect("76 0.5,130.0,270.0");
+        test.expect("77 0.5,130.0,270.0");
         if (test.grid.getScrollY() != stopped) throw new AssertionError("the pinch scrolled");
         System.out.println("PinchTest passed");
     }

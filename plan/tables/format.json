@@ -1559,6 +1559,7 @@
       "scrollsnapchange",
       "delete",
       "accessibilityfocuschange",
+      "truncationchange",
       "pinch",
       "pinchrelease"
     ]

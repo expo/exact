@@ -1926,7 +1926,8 @@
         ["content_x", "f32"],
         ["content_y", "f32"],
         ["content_width", "f32"],
-        ["content_height", "f32"]
+        ["content_height", "f32"],
+        ["truncation", "u32", [0, 2]]
       ],
       "native_fields": [
         [
@@ -6790,16 +6791,17 @@
     ],
     [
       "pinch",
-      76
+      77
     ],
     [
       "pinch-release",
-      77
+      78
     ]
   ],
   "geometry_events": [
     ["resize", 42],
-    ["intersect", 43]
+    ["intersect", 43],
+    ["truncation", 76]
   ],
   "native_field_events": [],
   "native_commands": {

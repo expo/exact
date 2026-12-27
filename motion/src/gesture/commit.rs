@@ -25,9 +25,9 @@ pub const COMMIT_WIRE_PAN_RELEASE: u32 = 16;
 /// Native scene wire ID for `NativeEvent::ReorderDrop`.
 pub const COMMIT_WIRE_REORDER_DROP: u32 = 17;
 /// Native scene wire ID for `NativeEvent::Pinch`.
-pub const COMMIT_WIRE_PINCH: u32 = 76;
+pub const COMMIT_WIRE_PINCH: u32 = 77;
 /// Native scene wire ID for `NativeEvent::PinchRelease`.
-pub const COMMIT_WIRE_PINCH_RELEASE: u32 = 77;
+pub const COMMIT_WIRE_PINCH_RELEASE: u32 = 78;
 /// Maximum UTF-8 byte length of a serialized `ReorderDrop` payload (`LLP 1215.004` D2).
 pub const REORDER_DROP_MAX_PAYLOAD_BYTES: usize = 1024;
 

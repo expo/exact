@@ -594,7 +594,7 @@ export async function engine({
             else if (choice) continue;
             /*}else{*//*}haptic*/onHaptic?.(ev);
           } else if (ev.type === 'commit') {
-            if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 77 && targetEl?.isConnected/*}else{*//*}pinch*/) {
+            if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 78 && targetEl?.isConnected/*}else{*//*}pinch*/) {
               const v = ev.values;
               if (ev.wireKind === 9) targetEl.$swipe?.();
               else if (ev.wireKind === 10) targetEl.$swipeleft?.();
@@ -611,7 +611,7 @@ export async function engine({
                 }
               }
               else if (ev.wireKind === 15) /*surface{*/takeClick(targetEl), /*}else{*//*}surface*/targetEl.$longpress?.();
-              /*pinch{*/else if (ev.wireKind === 76 || ev.wireKind === 77) targetEl.$pinched?.(v.slice(0, 3), ev.wireKind === 77);
+              /*pinch{*/else if (ev.wireKind === 77 || ev.wireKind === 78) targetEl.$pinched?.(v.slice(0, 3), ev.wireKind === 78);
               /*}else{*//*}pinch*/else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
               onCommit?.(ev);
             }

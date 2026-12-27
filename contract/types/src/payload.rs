@@ -37,6 +37,8 @@ handlers! {
     "focusout",
     // UIKit's accessibility focus came to the element or to one inside it, or left them both.
     "accessibilityfocuschange",
+    // Whether a text ends in an ellipsis, or shows all its words again.
+    "truncationchange",
     "keydown",
     "key",
     "keycapture",
@@ -215,7 +217,9 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
         | "error"
         | "pictureinpictureerror" => Some("string"),
         "playing" | "timeupdate" | "durationchange" | "ratechange" => Some("number"),
-        "hover" | "fullscreenchange" | "accessibilityfocuschange" => Some("bool"),
+        "hover" | "fullscreenchange" | "accessibilityfocuschange" | "truncationchange" => {
+            Some("bool")
+        }
         "select" => Some("MarkdownSelection"),
         _ => None,
     }
@@ -326,6 +330,11 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
             "within",
             "bool",
             "whether VoiceOver is on the element or inside it, `within`",
+        ),
+        ("truncationchange", _) => one(
+            "truncated",
+            "bool",
+            "whether the text lost words, `truncated`",
         ),
         ("playing" | "timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
         ("durationchange", _) => one("duration", "number", "the media's `duration`"),
