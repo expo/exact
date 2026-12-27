@@ -320,7 +320,7 @@ fn a_refused_text_fit_names_the_styles_that_cut_a_line_off() {
 }
 
 #[test]
-fn ios_and_macos_shrink_a_text_that_wraps_and_the_other_hosts_refuse_it() {
+fn android_and_windows_refuse_to_shrink_a_text_that_wraps() {
     let source =
         "component App:\n  view:\n    text \"A sentence\" line-clamp=2 text-fit=\"shrink 50%\"\n";
     for host in ["ios", "macos", "android", "linux", "windows"] {
@@ -335,7 +335,11 @@ fn ios_and_macos_shrink_a_text_that_wraps_and_the_other_hosts_refuse_it() {
                 finding.message.contains("text-fit") || finding.message.contains("style.fit")
             })
             .map(|finding| format!("{} {:?}", finding.message, finding.expected));
-        assert_eq!(repair.is_none(), matches!(host, "ios" | "macos"), "{host}");
+        assert_eq!(
+            repair.is_none(),
+            !matches!(host, "android" | "windows"),
+            "{host}"
+        );
         if let Some(repair) = repair {
             assert!(
                 repair.contains("has a literal `white-space="),

@@ -1406,3 +1406,42 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
         );
     }
 }
+
+#[test]
+fn only_a_field_with_a_list_links_suggestions() {
+    let fixture = include_str!("../../tests/navigation/search_title.contract");
+    let dir = tempfile::tempdir().unwrap();
+    for enabled in [false, true] {
+        let source = if enabled {
+            fixture.to_owned()
+        } else {
+            fixture.replace(" list=\"cities\"", "")
+        };
+        let app = contract::compile(&source).unwrap();
+        crate::admit::admit_ios_plan(&app, dir.path(), false).unwrap();
+        let session = crate::build::session_archive::SessionArchive::for_plan(&app, false, None);
+        assert_eq!(session.is_some_and(|s| s.suggestions), enabled);
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let mut sources = Vec::new();
+        let hooks = swift_link::select_opt_in_hosts(
+            &app,
+            dir.path(),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        own.config.suggestions = hooks.suggestions;
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_suggestions")),
+            enabled
+        );
+        for file in ["Suggestions.swift", "FieldSuggestions.swift"] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), enabled);
+        }
+    }
+}

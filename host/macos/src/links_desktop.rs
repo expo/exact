@@ -277,7 +277,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     } else {
         swift.push_str("@inline(__always) func drainHapticCommands(_: SessionView) {}\n");
     }
-    if selected.haptic_commands || selected.press_cues {
+    if selected.haptic_commands || selected.press_cues || selected.swipe_cues {
         exact_apple_tool::build::haptics::cues(swift);
         swift.push_str(include_str!("../swift/Haptics.swift"));
     }

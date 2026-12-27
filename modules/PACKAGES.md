@@ -43,7 +43,7 @@ Where this page excludes `worlds`, leave out
   Face ID, a fingerprint or the device passcode with
   [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
   Canvas drawers and `worlds`.
-- Standalone iOS, macOS and Android apps without collections can find
+- Standalone iOS, macOS, Android and Linux apps without collections can find
   devices on the network with [`@exact/local-network`](#exactlocal-network).
   On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
@@ -1066,7 +1066,7 @@ Keystore under a rule that asks for the person on every read, from an
 
 ### `@exact/local-network`
 
-On iOS, macOS and Android, finds the devices that announce a service on the
+On iOS, macOS, Android and Linux, finds the devices that announce a service on the
 local network, such as a speaker or a sensor. This is the search that Apple
 calls Bonjour and Android calls network service discovery
 ([RFC 6763](https://www.rfc-editor.org/rfc/rfc6763.html)). Other hosts refuse
@@ -1114,7 +1114,7 @@ component App:
 |---|---|
 | `"searching"` | The search runs. An empty list means that nothing has answered yet. |
 | `"denied"` | The app may not use the local network. While iOS or macOS asks the person, the answer is this or `"searching"` with an empty list. |
-| `"unavailable"` | The device has neither Wi-Fi nor a wired network, and nothing is found. |
+| `"unavailable"` | The device has neither Wi-Fi nor a wired network, and nothing is found. On Linux, also when Avahi does not run. |
 
 Each entry of `services` has these fields. The list is sorted by name.
 
@@ -1133,12 +1133,19 @@ seconds there.
 iOS and macOS ask the person when the search starts. Android asks nothing. On
 Android 17 a person can take the access away in Settings.
 
+On Linux the search uses [Avahi](https://avahi.org/), which most desktops
+install, and it asks nothing. The Debian package recommends `avahi-daemon`. The
+status is `"unavailable"` while Avahi does not run, and `"denied"` where the
+system's policy keeps the app from it. An app that posts local reminders on
+Linux cannot search too.
+
 To talk to a device that you found, call a function in `app.ts` that requests
 `http://${host}:${port}`, with the grant `net.fetch local-network`. See [Talk to
 a device on the local
 network](../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network).
 A device that speaks something other than HTTP needs an [app-owned
-module](AUTHORING.md).
+module](AUTHORING.md). On Linux every device does, because an app there cannot
+use `exact:http` beside a package.
 
 In `app.test.contract`, send the services with `answer events`.
 

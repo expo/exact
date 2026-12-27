@@ -18,6 +18,7 @@ mod archive;
 mod compute;
 mod feedback;
 mod ffi;
+pub use ffi::raise_frame_thread;
 mod frame_executor;
 pub use frame_executor::{MetalFrameBinding, MetalFrameExecutor};
 mod host;
