@@ -974,10 +974,25 @@ fn a_token_in_a_composite_style_shows_its_unsaved_declaration() {
         json!({"start":{"line":4,"character":2},"end":{"line":4,"character":5}})
     );
 
-    // The last theme that parsed serves while its block is edited.
-    let source = format!("{used}theme:\n  ink=\n{view} color=\"i|nk\"\n");
+    // Only a `theme` line starts the block, also after a byte order mark.
+    for (before, line) in [("\u{feff}", 1), ("themes\n\n", 3)] {
+        let source =
+            format!("{before}theme:\n  ink=\"#444444\"\n{view} color=\"i|nk\"\n    text color=\n");
+        let shown = ask(&mut editor, "hover", &source);
+        assert_eq!(shown["contents"]["value"], "token ink: color = #444444");
+        let found = ask(&mut editor, "definition", &source);
+        assert_eq!(found["range"]["start"], json!({"line":line,"character":2}));
+    }
+
+    // The last theme that parsed serves while its block is edited, but its
+    // lines may have moved since.
+    let whole = format!("{used}theme:\n  ink=\"#333333\"\n{view} color=\"i|nk\"\n");
+    ask(&mut editor, "hover", &whole);
+    let source = format!("\n\n{used}theme:\n  ink=\n{view} color=\"i|nk\"\n");
     let shown = ask(&mut editor, "hover", &source);
     assert_eq!(shown["contents"]["value"], "token ink: color = #333333");
+    let found = ask(&mut editor, "definition", &source);
+    assert!(found.is_null(), "{found}");
 
     // The app does not use this file, whose package tokens still apply.
     let part = uri(&dir.path().join("part.contract"));
@@ -1018,6 +1033,50 @@ fn a_design_edit_rechecks_the_contract_files_that_read_it() {
     // Closing without saving brings the file on disk back.
     editor.edit(&uri(&design), 0, "");
     assert_eq!(editor.diagnostics(&app), refused);
+    editor.quit();
+}
+
+#[test]
+fn a_shared_design_edit_rechecks_each_open_app_that_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    let design = shared.join("app.forma");
+    let palette = |name: &str| format!("forma palette\ntheme\n  {name} = #123456 scheme=fixed\n");
+    std::fs::write(&design, palette("tone.old")).unwrap();
+    let mut editor = Editor::start(json!({}), json!([]));
+    let apps = ["one", "two"].map(|name| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(
+            folder.join("app.json"),
+            r#"{"app":{"id":"com.acme.shared","name":"Shared"},"forma":"../shared/app.forma"}"#,
+        )
+        .unwrap();
+        uri(&folder.join("app.contract"))
+    });
+    let source = "component App:\n  view:\n    text \"x\" color=\"var(--tone.new)\"\n";
+    for app in &apps {
+        editor.edit(app, 1, source);
+        assert_ne!(editor.diagnostics(app)["diagnostics"], json!([]));
+    }
+    // Each app is checked again when the design opens, changes and closes.
+    for (version, text, clean) in [
+        (1, palette("tone.new"), true),
+        (2, palette("tone.other"), false),
+        (3, palette("tone.new"), true),
+        (0, String::new(), false),
+    ] {
+        editor.edit(&uri(&design), version, &text);
+        for app in &apps {
+            let found = editor.diagnostics(app);
+            assert_eq!(
+                found["diagnostics"] == json!([]),
+                clean,
+                "{version}: {found}"
+            );
+        }
+    }
     editor.quit();
 }
 

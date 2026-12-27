@@ -10,14 +10,15 @@ pub(super) struct Palette {
     root: PathBuf,
     design: Option<(PathBuf, Arc<str>)>,
     theme: Option<ThemeDecl>,
+    /// The theme is from an earlier text, because the block does not parse now.
+    theme_is_stale: bool,
     packages: Vec<DesignSource>,
 }
 
 pub(super) struct Declaration {
     pub value: String,
-    file: PathBuf,
-    line: u32,
-    col: u32,
+    /// The file, line and column, when they are known in the current text.
+    place: Option<(PathBuf, u32, u32)>,
 }
 
 impl Palette {
@@ -40,9 +41,10 @@ impl Palette {
             };
             return Some(Declaration {
                 value: value.clone(),
-                file: self.root.clone(),
-                line: entry.span.line,
-                col: entry.span.col,
+                place: (!self.theme_is_stale).then(|| {
+                    let Span { line, col, .. } = entry.span;
+                    (self.root.clone(), line, col)
+                }),
             });
         }
         let own = match &self.design {
@@ -57,9 +59,7 @@ impl Palette {
         };
         Some(Declaration {
             value: token.value.value,
-            file,
-            line,
-            col: token.name.col,
+            place: Some((file, line, token.name.col)),
         })
     }
 }
@@ -67,18 +67,19 @@ impl Palette {
 /// The inline `theme` at its lines in `text`. It is parsed alone, because the
 /// parser keeps no declarations when the root component has a syntax error.
 fn live_theme(text: &str) -> Option<ThemeDecl> {
-    let start = if text.starts_with("theme") {
-        0
-    } else {
-        text.find("\ntheme")? + 1
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let header = |line: &str| {
+        line.strip_prefix("theme").is_some_and(|rest| {
+            let rest = rest.trim_start();
+            rest.is_empty() || rest.starts_with(':') || rest.starts_with("//")
+        })
     };
-    let mut block = "\n".repeat(text[..start].matches('\n').count());
-    for (i, line) in text[start..].split_inclusive('\n').enumerate() {
-        if i > 0 && !line.starts_with(char::is_whitespace) && !line.starts_with("//") {
-            break;
-        }
-        block.push_str(line);
-    }
+    let start = text.lines().position(header)?;
+    let mut lines = text.split_inclusive('\n').skip(start);
+    let mut block = "\n".repeat(start) + lines.next()?;
+    block.extend(
+        lines.take_while(|line| line.starts_with(char::is_whitespace) || line.starts_with("//")),
+    );
     completion::parse(&block)?.theme
 }
 
@@ -89,10 +90,9 @@ impl Server {
         let design = self
             .design_path(root)
             .and_then(|path| Some((path.clone(), self.text(&path)?)));
-        let theme = self
-            .text(root)
-            .and_then(|text| live_theme(&text))
-            .or_else(|| completion::parse(&self.indexed_text(root)?)?.theme);
+        let live = self.text(root).and_then(|text| live_theme(&text));
+        let theme_is_stale = live.is_none();
+        let theme = live.or_else(|| completion::parse(&self.indexed_text(root)?)?.theme);
         let mut packages: Vec<DesignSource> = Vec::new();
         for entry in std::iter::once(root).chain((file != root).then_some(file)) {
             if let Ok(graph) = self.compiler.source_graph_base(entry) {
@@ -115,6 +115,7 @@ impl Server {
             root: root.to_owned(),
             design,
             theme,
+            theme_is_stale,
             packages,
         }
     }
@@ -131,9 +132,10 @@ impl Server {
                 found.value
             )));
         }
-        let text = self.text(&found.file)?;
-        let span = Span::at(found.line, found.col, found.col + name.len() as u32, 0);
+        let (path, line, col) = found.place?;
+        let text = self.text(&path)?;
+        let span = Span::at(line, col, col + name.len() as u32, 0);
         let (start, end) = contract::edits::span_byte_range(&text, span)?;
-        Some(json!({"uri":self.uri(&found.file)?,"range":self.range(&text,start,end)}))
+        Some(json!({"uri":self.uri(&path)?,"range":self.range(&text,start,end)}))
     }
 }

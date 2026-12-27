@@ -190,6 +190,7 @@ impl Server {
                 Some("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")
             ) && document(&msg["params"]).is_some_and(|file| {
                 self.root(&file) == root
+                    || self.reads_design(root, &file)
                     || (msg["method"] == "textDocument/didOpen"
                         && file.ends_with("app.contract")
                         && !root.ends_with("app.contract")
@@ -347,9 +348,8 @@ impl Server {
                 change["text"].as_str()?
             }
             "textDocument/didClose" => {
-                let root = self.root(&file);
+                self.mark(&file);
                 self.buffers(&file).remove(&file)?;
-                self.dirty.insert(root);
                 self.other_roots(&file);
                 return Some(());
             }
@@ -378,8 +378,24 @@ impl Server {
                 uri: doc["uri"].as_str()?.into(),
             },
         );
-        self.dirty.insert(self.root(&file));
+        self.mark(&file);
         Some(())
+    }
+
+    /// Check the app of `file` again, and each open app whose design it is.
+    fn mark(&mut self, file: &Path) {
+        self.dirty.insert(self.root(file));
+        if design_file(file) {
+            let roots: BTreeSet<_> = self.docs.keys().map(|doc| self.root(doc)).collect();
+            let readers = roots.into_iter().filter(|r| self.reads_design(r, file));
+            self.dirty.extend(readers.collect::<Vec<_>>());
+        }
+    }
+
+    /// Whether `file` is the design of the app at `root`, whose manifest may
+    /// name one outside its folder.
+    fn reads_design(&self, root: &Path, file: &Path) -> bool {
+        design_file(file) && self.design_path(root).is_some_and(|path| path == file)
     }
 
     fn uri(&self, file: &Path) -> Option<String> {
@@ -403,7 +419,8 @@ impl Server {
             return None;
         }
         let path = root.parent()?.join(name);
-        let file = if path.is_file() || self.docs.contains_key(&path) || !cwd.is_absolute() {
+        let open = canonical(&path).is_some_and(|file| self.buffer(&file).is_some());
+        let file = if open || path.is_file() || !cwd.is_absolute() {
             path
         } else {
             cwd.join(name)
