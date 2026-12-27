@@ -1019,6 +1019,15 @@ private fun checkBoxClips(context: Context) {
 
     root.radiusTL = 0f
     root.radiusTR = 0f
+    // A positive spread must leave a soft edge on both sides of the face.
+    for (inset in listOf(false, true)) {
+        drawShadows(root, layer(Color.RED, blur = 8f, spread = 16f, inset = inset))
+        val edge = if (inset) 48 else 80
+        val alpha = Color.alpha(pixels.getPixel(px(edge), px(32)))
+        check(alpha in 100..150) { "Spread edge alpha was $alpha, inset=$inset" }
+        expectPixel(32, 32, Color.TRANSPARENT)
+        expectPixel(if (inset) 72 else 56, 32, Color.TRANSPARENT)
+    }
     // The first layer covers the second, and an opaque ink stays opaque inside its blur.
     drawShadows(root, layer(Color.RED, x = 16f, blur = 2f), layer(Color.BLUE, x = 16f, spread = 8f))
     expectPixel(32, 32, Color.TRANSPARENT)
