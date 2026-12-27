@@ -358,6 +358,117 @@ fn seeded_scale_draws_and_presses_in_the_frames_own_pixels() {
     }
 }
 
+/// Ten rows of 12 pixels in a port of 30, with one that can be pressed.
+const ROWS: &str = r##"keyframes appear:
+  from opacity=0
+  to opacity=1
+component App
+  state picks = 0
+  action pick
+    picks = picks + 1
+  action ask
+    showModal("sure")
+  view
+    column
+      box height=6 width=64
+      column width=40 height=30 overflow-y="auto" border-radius=4
+        box width=40 height=60 flex-shrink=0 background-color="white"
+        button press=pick appearance="none" flex-shrink=0 width=40 height=12 background-color="red" aria-label="Pick"
+        box width=40 height=48 flex-shrink=0 background-color="blue"
+      box width=picks height=4 background-color="black"
+      dialog id="sure" width=20 height=20 background-color="lime"
+        column
+          button press=pick appearance="none" width=20 height=10 background-color="yellow" aria-label="Pick here"
+          button appearance="none" commandfor="sure" command="close" width=20 height=10 background-color="black" animation="appear 1s linear both" aria-label="Close"
+"##;
+
+#[test]
+fn seeded_scrolled_row_is_drawn_and_pressed_where_it_shows() {
+    let [white, red, blue] = [[255; 4], [0, 0, 255, 255], [255, 0, 0, 255]];
+    let mut frames = open(ROWS);
+    assert_eq!(pixel(&frames.frame(), 20, 30), white);
+    // Outside the port, and without a move, nothing scrolls.
+    frames.scroll(50, 20, 40.).unwrap();
+    frames.scroll(20, 20, -9.).unwrap();
+    assert_eq!(frames.frame().damage, None);
+    frames.scroll(20, 20, 40.).unwrap();
+    let frame = frames.frame();
+    // The row is 60 into the content, so it now starts 20 below the top of the port.
+    assert_eq!(
+        [25, 26, 35].map(|y| pixel(&frame, 20, y)),
+        [white, red, red]
+    );
+    // It would reach 38, two pixels past the end of the port.
+    assert_eq!([36, 37].map(|y| pixel(&frame, 20, y)), [[0; 4]; 2]);
+    assert_eq!(pixel(&frame, 0, 35), [0; 4]);
+    for (y, picked) in [(37, 0), (25, 0), (30, 1)] {
+        frames.press(20, y).unwrap();
+        let shown = (0..3).filter(|&x| pixel(&frames.frame(), x, 37)[3] == 255);
+        assert_eq!(shown.count(), picked, "a press at {y}");
+    }
+    frames.scroll(20, 20, 1e6).unwrap();
+    assert_eq!(pixel(&frames.frame(), 20, 35), blue);
+    // The end holds the last 30 of 120 pixels. From there, 40 back shows the row at 16.
+    frames.scroll(20, 20, -40.).unwrap();
+    let frame = frames.frame();
+    assert_eq!(
+        [15, 16, 27, 28].map(|y| pixel(&frame, 20, y)),
+        [white, red, red, blue]
+    );
+    frames.scroll(20, 20, -1e6).unwrap();
+    frames.scroll(20, 20, 40.).unwrap();
+    assert_eq!(
+        [25, 26].map(|y| pixel(&frames.frame(), 20, y)),
+        [white, red]
+    );
+    let mut dense = Frames::open(
+        compile(ROWS),
+        Size {
+            width: 128,
+            height: 96,
+            scale: 2.,
+        },
+    )
+    .unwrap();
+    dense.scroll(40, 40, 80.).unwrap();
+    assert_eq!([51, 52].map(|y| pixel(&dense.frame(), 40, y)), [white, red]);
+}
+
+#[test]
+fn seeded_dialog_takes_every_press_until_it_closes() {
+    let mut frames = open(ROWS);
+    frames.scroll(20, 20, 40.).unwrap();
+    frames.advance(STEP * 100).unwrap();
+    let picks = |frames: &mut Frames| {
+        frames.key("Escape", Held::default()).unwrap();
+        let frame = frames.frame();
+        (0..8).filter(|&x| pixel(&frame, x, 37)[3] == 255).count()
+    };
+    // After a press, the button that the dialog focuses is not inverted.
+    frames.press(60, 45).unwrap();
+    frames.act("ask", &[]).unwrap();
+    // The dialog is in the middle, 22 from the left and 14 from the top.
+    let frame = frames.frame();
+    assert_eq!(pixel(&frame, 30, 18), [0, 255, 255, 255]);
+    // Its motion starts when it opens.
+    assert_eq!(pixel(&frame, 30, 28), [0, 255, 0, 255]);
+    // The page shows through a wash of black at 77 of 255.
+    assert_eq!(pixel(&frame, 63, 47), [0, 0, 0, 77]);
+    assert_eq!(pixel(&frame, 10, 30), [0, 0, 178, 255]);
+    frames.press(10, 30).unwrap();
+    frames.scroll(10, 30, -40.).unwrap();
+    assert_eq!(frames.frame().damage, None);
+    frames.press(30, 18).unwrap();
+    assert_eq!(picks(&mut frames), 1);
+    assert_eq!(pixel(&frames.frame(), 63, 47), [0; 4]);
+    // The covered row takes a press again.
+    frames.press(10, 30).unwrap();
+    assert_eq!(picks(&mut frames), 2);
+    frames.act("ask", &[]).unwrap();
+    frames.press(30, 28).unwrap();
+    assert_eq!(pixel(&frames.frame(), 63, 47), [0; 4]);
+}
+
 const ROUTED: &str = r#"routes nav:
   home "/"
   score "/score"
@@ -427,7 +538,8 @@ component App
 fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     for (view, named) in [
         ("box rotate=\"45deg\"", "rotate"),
-        ("scroll height=10", "scroll"),
+        ("list height=10", "list"),
+        ("box overflow-x=\"auto\"", "overflow-x"),
         ("input value=\"a\" aria-label=\"Name\"", "input"),
         ("box popover=\"auto\" id=\"menu\"", "popover"),
         ("text \"a\" transition=\"color 1s\"", "transition: color"),
@@ -456,6 +568,9 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     let chosen = "component App\n  state on = false\n  view\n    text \"a\" transition=(on ? \"none\" : \"color 1s\")\n";
     let error = open_error(chosen);
     assert!(error.contains("transition: color"), "{error}");
+    let ended = "component App\n  action end\n    close()\n  view\n    button \"End\" press=end\n";
+    let error = open_error(ended);
+    assert!(error.contains("close()"), "{error}");
     let kept = "component App\n  state score = 0 persist\n  view\n    text `${score}`\n";
     let error = open_error(kept);
     assert!(error.contains("persist"), "{error}");

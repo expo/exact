@@ -114,13 +114,18 @@ These are the system interface's own rules, from its guide to writing an app (`d
       background and offset as effects of the node, and rounds the offset to
       whole layout pixels.
     - Keyframes take the colour scheme of their node. A node that is not
-      displayed leaves the engine, so its motion starts afresh when it is
-      shown, as in CSS.
+      displayed, or is in a closed dialog, leaves the engine, so its motion
+      starts afresh when it is shown, as in CSS.
+    - `scroll` is the wheel of the host at a pixel of the frame. A caller
+      passes a compiled plan and names no target, so opening makes each box
+      with a fixed `overflow-y` of `auto` or `scroll` a scroll view, as a
+      build for a target does. A dialog is the painter's own: while it is
+      open, only its controls and ports take input.
     - Pango measures and draws the text with the code that the desktop window
       uses. Glyphs have grey edges, because subpixel edges are wrong over a
       clear ground.
-    - Opening refuses by name what a frame would leave out: scrolling,
-      fields, dialogs, `scale`, `rotate`, motion of any property but the
+    - Opening refuses by name what a frame would leave out: lists,
+      sideways scrolling, fields, popovers, `scale`, `rotate`, motion of any property but the
       three that it samples, settings, native modules and sources that only a
       host with a window answers, such as `exactPage()`.
   - A caller can stage into pixels retired by an earlier presentation. The painter resets every pixel to the display ground before drawing. Only a successful handoff releases the preceding frame's storage for reuse, so a refused frame leaves the displayed pixels and input targets intact.

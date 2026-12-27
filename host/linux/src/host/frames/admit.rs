@@ -58,17 +58,45 @@ fn shown(prop: PropId) -> bool {
                 | NavigationBack
                 | HeadTitle
                 | HeadDescription
+                | Command
+                | Commandfor
+                | Closedby
+                | Autofocus
         )
+}
+
+const CALLER: (&str, &str) = ("frames", "an app for frames");
+
+/// Make each box that declares `overflow-y` of `auto` or `scroll` a scroll view, as a build for
+/// a named target does.
+pub(super) fn scrollers(plan: &mut Plan) -> Result<(), String> {
+    for at in 0..plan.nodes.len() {
+        let node = plan.node(exact_plan::NodesId(at as u32));
+        let kind = NodeType::from_wire(node.node_type);
+        let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
+        let Some(down) = bindings.find(|b| b.is_style(StyleId::OverflowY)) else {
+            continue;
+        };
+        let scrolls = matches!(down.direct_text(plan), Some("auto" | "scroll"));
+        match kind {
+            Some(NodeType::View) if scrolls => {
+                plan.nodes.to_mut()[at].node_type = NodeType::ScrollView as u8;
+            }
+            Some(NodeType::ScrollView) if scrolls => {}
+            Some(NodeType::ScrollView) => {
+                return Err(
+                    "frames scroll up and down only. Give the scroll overflow-y=\"auto\"".into(),
+                );
+            }
+            _ => admit::style(plan, &down, StyleId::OverflowY, CALLER, &[])?,
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn admit(plan: &Plan) -> Result<(), String> {
     if plan.root_settings_required() {
         return Err("remove persist and setLocale. Frames keep no settings".into());
-    }
-    if exact_core_plan::needs_dialogs(plan) {
-        return Err(
-            "replace the dialog or popover with a conditional box. Frames draw neither".into(),
-        );
     }
     if !plan.modules.is_empty() || !plan.tools.is_empty() || !plan.surfaces.is_empty() {
         return Err(
@@ -106,8 +134,9 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
     }
     for node in plan.nodes.iter() {
         let kind = NodeType::from_wire(node.node_type).ok_or("unknown node")?;
-        use NodeType::{Control, Head, Image, Pressable, Text, View};
-        if !matches!(kind, View | Text | Image | Pressable | Control | Head) {
+        use NodeType::{Control, Head, Image, Pressable, ScrollView, Text, View};
+        let drawn = [View, ScrollView, Text, Image, Pressable, Control, Head];
+        if !drawn.contains(&kind) {
             return Err(format!(
                 "frames cannot draw {}. Use boxes, text, images and buttons",
                 kind.name()
@@ -121,14 +150,10 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         }
     }
     for binding in plan.bindings.iter() {
-        if let Some(style) = binding.style_id() {
-            admit::style(
-                plan,
-                &binding,
-                style,
-                ("frames", "an app for frames"),
-                &DRAWN,
-            )?;
+        if binding.is_style(StyleId::OverflowY) {
+            // `scrollers` has read it with its node.
+        } else if let Some(style) = binding.style_id() {
+            admit::style(plan, &binding, style, CALLER, &DRAWN)?;
         } else if let Some(prop) = PropId::from_wire(binding.id).filter(|prop| !shown(*prop)) {
             return Err(format!("remove {} from an app for frames", prop.name()));
         }
@@ -136,11 +161,14 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
     let refused = admit::instruction(plan, |ins| match ins.op {
         Opcode::Command => {
             let name = plan.str(StrId(ins.args[0] as u32));
-            (!matches!(
-                name,
-                "focus" | "blur" | "preventDefault" | "stopPropagation"
-            ))
-            .then_some(name)
+            let shown = match name {
+                // Without a dialog, `close` asks for the end of a window.
+                "close" => ins.args[1] != 0,
+                "focus" | "blur" | "preventDefault" | "stopPropagation" => true,
+                "showModal" => true,
+                _ => false,
+            };
+            (!shown).then_some(name)
         }
         Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {
             Stdlib::Frame => Some("frame"),

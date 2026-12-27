@@ -144,13 +144,14 @@ impl<C: Calls, H: Http> Frames<C, H> {
 
     /// Open an app that finds these surroundings from its first task on.
     pub fn open_in(
-        app: Plan,
+        mut app: Plan,
         calls: C,
         http: H,
         size: Size,
         around: &Surroundings,
     ) -> Result<Self, String> {
         let layout = size.layout()?;
+        admit::scrollers(&mut app)?;
         admit::admit(&app)?;
         let motion = motion::Motion::of(&app)?;
         let font = crate::shaped::Font {
@@ -254,6 +255,15 @@ impl<C: Calls, H: Http> Frames<C, H> {
         self.host.pointer_down_at(x, y, self.opened + self.at)?;
         self.paint()?;
         self.host.pointer_up(x, y)?;
+        self.paint()
+    }
+
+    /// Scroll what is under a pixel of the picture by this many pixels, down when above zero.
+    /// The innermost box there that can move that way moves, as for the wheel of a mouse.
+    pub fn scroll(&mut self, x: i32, y: i32, by: f32) -> Result<(), String> {
+        let (_, scale) = self.labels.grid.scale();
+        let (x, y) = self.labels.grid.logical(x, y);
+        self.host.wheel(x, y, by / scale)?;
         self.paint()
     }
 
