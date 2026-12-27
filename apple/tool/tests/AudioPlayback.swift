@@ -81,7 +81,7 @@ extension AudioPlayer {
     try silence(seconds: 120, at: bundle.appendingPathComponent("assets/chapter.wav"))
     try silence(seconds: 120, at: bundle.appendingPathComponent("assets/chapter2.wav"))
     try silence(seconds: 1, at: bundle.appendingPathComponent("assets/short.wav"))
-    var buffering = false
+    var buffering = true
     var events: [(SceneNativeEvent, String)] = []
     report = { event, _, source in
       if !buffering && (event == .waiting || event == .playing) { return }
@@ -104,8 +104,8 @@ extension AudioPlayer {
     }
     resume()
     set(0)
-    expect([.play], "Play")
-    buffering = true
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    expect([.play, .waiting, .playing], "slow start")
     statusChanged(.waitingToPlayAtSpecifiedRate)
     statusChanged(.waitingToPlayAtSpecifiedRate)
     statusChanged(.playing)
@@ -115,10 +115,25 @@ extension AudioPlayer {
     set(1)
     statusChanged(.playing)
     expect([.waiting, .pause], "pause while stalled")
-    precondition(player!.rate == 0)
-    buffering = false
+    precondition(player!.rate == 0 && playback == .idle)
     set(0)
-    expect([.play], "Play after a stall")
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    player!.pause()
+    expect([.play, .waiting, .pause], "system pause before the first sound")
+    precondition(playback == .idle)
+    player!.automaticallyWaitsToMinimizeStalling = false
+    set(1)
+    set(0)
+    expect([.play, .playing], "start with data")
+    player!.automaticallyWaitsToMinimizeStalling = true
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    reachedEnd()
+    expect([.waiting, .ended], "end while stalled")
+    precondition(playback == .idle)
+    buffering = false
+    set(1)
+    set(0)
+    expect([.play], "Play after the end")
     for change in ["foreground", "rate"] {
       player!.pause()
       expect([.pause], "a system pause")
@@ -232,7 +247,7 @@ extension AudioPlayer {
       source = path
       set(0)
       let failed = player?.currentItem
-      expect([.mediaerror], path)
+      expect(failed == nil ? [.mediaerror] : [.play, .mediaerror], path)
       let attempt = load
       try silence(seconds: 120, at: bundle.appendingPathComponent(path))
       set(0)
@@ -366,7 +381,7 @@ extension AudioPlayer {
     player!.pause()
     let kinds = (next(4) + next()).map(\.kind)
     precondition(player!.rate == 0, "a load ended a system pause")
-    precondition(kinds.filter { $0 == .pause }.count == 1 && !kinds.contains(.play), "\(kinds)")
+    precondition(kinds.filter { $0 == .play || $0 == .pause } == [.play, .pause], "\(kinds)")
     stop()
   }
 }

@@ -609,10 +609,23 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         assert!(playback.audio_buffering && playback.audio_reports && !playback.audio_ticks);
         assert_eq!(playback.remote_seek, remote);
     }
-    let movie = compile(r#"video "clip.mp4" waiting=toggle"#).unwrap();
-    assert!(exact_core_link::admit_ios(&movie, false).is_err());
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    for leaf in [r#"video "clip.mp4""#, "column"] {
+        let plan = compile(&format!("{leaf} waiting=toggle")).unwrap();
+        assert!(exact_core_link::admit_ios(&plan, false).is_err());
+        assert!(!exact_core_plan::native_tables::uses_player_events(&plan));
+        for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AppKit] {
+            let missing = links.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert_eq!(missing.len(), 1, "{leaf}: {missing:?}");
+            assert!(missing.contains_key("handlers.event.waiting"));
+        }
+        let errors = crate::admit_ios_plan(&plan, dir.path(), true).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].key.as_deref(), Some("handlers.audio-target"));
+    }
     let check_playback = |selected: &Selected, background: bool, mix: bool| {
         use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
+        assert!(!selected.config.playback.remote_seek);
         let swift = selected.config.playback.swift();
         assert!(swift.contains(&format!("background = {background}")));
         assert!(swift.contains(&format!("mix = {mix}")));

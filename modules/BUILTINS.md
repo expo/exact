@@ -791,8 +791,10 @@ Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
 either omit `controls` or set it to the literal `false`.
 
 On iOS and the web, use `waiting=waitForData playing=resume` to show
-a spinner during a stall. `playing` fires when the sound starts and when
-it resumes. Clear the spinner on `pause`, `ended` and `error` too.
+a spinner while the sound buffers. A slow start sends `play`, then
+`waiting`, then `playing` when the sound starts. A later stall sends
+`waiting` once and `playing` when the sound resumes. Clear the spinner
+on `pause`, `ended` and `error` too.
 
 iOS pauses the player when headphones come off, during a call and when
 another app takes over the sound. `pause` then fires, as it does after
@@ -899,12 +901,13 @@ Now Playing and the system Play and Pause buttons. This works with or
 without video controls. On iOS, setting `paused=true` on that audio or
 video keeps system Play available.
 
-On iOS, give a seekable `audio` a `currentTime` to offer the Lock Screen
-skip buttons and scrubber. Use `currentTime=0` to start at the beginning
-or `currentTime=start` as in the chapter above. The player requests
-15-second skips and uses the interval or position the system sends.
-A move fires `timeupdate` and leaves a paused chapter paused. Play resumes
-at its `playbackRate`. Omit `currentTime` to keep just the playback buttons.
+On iOS, give a seekable `audio` with a known duration a nonnegative
+`currentTime` to offer the Lock Screen skip buttons and scrubber.
+Use `currentTime=0` to start at the beginning or `currentTime=start` as
+in the chapter above. The player requests 15-second skips and uses the
+interval or position the system sends. A move updates Now Playing and
+fires `timeupdate` even while paused. Play resumes at the chapter’s
+`playbackRate`. Omit `currentTime` to keep just the playback buttons.
 
 Set `metadata` for what the system's controls show. Without a title, they
 show the app name, or the page title on the web. `artwork` is one picture:

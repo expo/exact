@@ -9,7 +9,7 @@ final class StoryPlayback: NSObject {
   private weak var player: AVPlayer?
   private var fields: [String] = []
   private let artwork = NowPlayingArtwork()
-  private var seek: ((Double, Bool) -> Void)?
+  private var seek: (move: (Double, Bool) -> Void, ranges: NSKeyValueObservation?)?
   private var registeredSeeks = false
   private var active = false
   private var playing = false
@@ -21,7 +21,7 @@ final class StoryPlayback: NSObject {
   }
 
   func allowSeeking(_ enabled: Bool, _ move: @escaping (Double, Bool) -> Void) {
-    seek = enabled ? move : nil
+    seek = enabled ? (move, nil) : nil
   }
 
   private func registerSeeks(_ enabled: Bool) {
@@ -31,11 +31,20 @@ final class StoryPlayback: NSObject {
     for command in [
       center.skipBackwardCommand, center.skipForwardCommand, center.changePlaybackPositionCommand,
     ] {
+      (command as? MPSkipIntervalCommand)?.preferredIntervals = enabled ? [15] : []
       if enabled {
-        (command as? MPSkipIntervalCommand)?.preferredIntervals = [15]
         command.addTarget(self, action: #selector(receive))
       } else {
         command.removeTarget(self)
+      }
+    }
+  }
+
+  private func watch<T>(_ player: AVPlayer, _ key: KeyPath<AVPlayer, T>) -> NSKeyValueObservation {
+    player.observe(key) { [weak self] observed, _ in
+      DispatchQueue.main.async {
+        guard let self, self.player === observed else { return }
+        self.update()
       }
     }
   }
@@ -47,19 +56,10 @@ final class StoryPlayback: NSObject {
       player = next
       playing = false
       guard let next else { return }
-      func watch<T>(_ key: KeyPath<AVPlayer, T>) -> NSKeyValueObservation {
-        next.observe(key) { [weak self] observed, _ in
-          DispatchQueue.main.async {
-            guard let self, self.player === observed else { return }
-            self.update()
-          }
-        }
-      }
       observations = [
-        watch(\.rate), watch(\.currentItem), watch(\.currentItem?.duration),
-        watch(\.timeControlStatus),
+        watch(next, \.rate), watch(next, \.currentItem), watch(next, \.currentItem?.duration),
+        watch(next, \.timeControlStatus),
       ]
-      if MediaPlayback.remoteSeek { observations.append(watch(\.currentItem?.seekableTimeRanges)) }
     }
     update()
   }
@@ -92,9 +92,15 @@ final class StoryPlayback: NSObject {
       active = true
     }
     guard active else { return }
+    let duration = item.duration.seconds
     if MediaPlayback.remoteSeek {
-      registerSeeks(
-        seek != nil && item.duration.seconds.isFinite && !item.seekableTimeRanges.isEmpty)
+      let enabled = seek != nil && duration.isFinite
+      if !enabled {
+        seek?.ranges = nil
+      } else if seek?.ranges == nil {
+        seek?.ranges = watch(player, \.currentItem?.seekableTimeRanges)
+      }
+      registerSeeks(enabled && !item.seekableTimeRanges.isEmpty)
     }
     let name =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName")
@@ -114,7 +120,6 @@ final class StoryPlayback: NSObject {
     }
     let elapsed = player.currentTime().seconds
     if elapsed.isFinite { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
-    let duration = item.duration.seconds
     if duration.isFinite { info[MPMediaItemPropertyPlaybackDuration] = duration }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }
@@ -133,6 +138,7 @@ final class StoryPlayback: NSObject {
   }
 
   @objc private func receive(_ event: MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus {
+    guard MediaPlayback.remoteSeek else { return performCommand(event.command) }
     let seconds =
       (event as? MPChangePlaybackPositionCommandEvent)?.positionTime
       ?? (event as? MPSkipIntervalCommandEvent)?.interval
@@ -146,14 +152,16 @@ final class StoryPlayback: NSObject {
       item.status != .failed, !player.isMuted, player.volume > 0
     else { return .noActionableNowPlayingItem }
     let commands = MPRemoteCommandCenter.shared()
-    let back = command === commands.skipBackwardCommand
-    let relative = back || command === commands.skipForwardCommand
-    if MediaPlayback.remoteSeek, relative || command === commands.changePlaybackPositionCommand {
-      guard registeredSeeks, let seek, !item.seekableTimeRanges.isEmpty,
-        let seconds, seconds.isFinite, seconds >= 0
-      else { return .commandFailed }
-      seek(back ? -seconds : seconds, relative)
-      return .success
+    if MediaPlayback.remoteSeek {
+      let back = command === commands.skipBackwardCommand
+      let relative = back || command === commands.skipForwardCommand
+      if relative || command === commands.changePlaybackPositionCommand {
+        guard registeredSeeks, let seek, item.duration.seconds.isFinite,
+          !item.seekableTimeRanges.isEmpty, let seconds, seconds.isFinite, seconds >= 0
+        else { return .commandFailed }
+        seek.move(back ? -seconds : seconds, relative)
+        return .success
+      }
     }
     if command === commands.pauseCommand
       || (command === commands.togglePlayPauseCommand && player.rate != 0)
@@ -175,7 +183,10 @@ final class StoryPlayback: NSObject {
   @objc private func relinquish() {
     guard active else { return }
     active = false
-    if MediaPlayback.remoteSeek { registerSeeks(false) }
+    if MediaPlayback.remoteSeek {
+      seek?.ranges = nil
+      registerSeeks(false)
+    }
     NotificationCenter.default.removeObserver(self)
     let commands = MPRemoteCommandCenter.shared()
     commands.playCommand.removeTarget(self)
