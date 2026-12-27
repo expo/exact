@@ -105,6 +105,9 @@ fn run_presenter(
     if dev && !app.dev {
         return Err("wrong Linux host or launch mode".into());
     }
+    let Some(entry) = entry.first(plan.plan(), dev)? else {
+        return Ok(());
+    };
     let catalogue = vector::decode(&app)?;
     let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
     #[cfg(feature = "wayland-desktop")]
@@ -886,7 +889,7 @@ impl Display {
                 return Ok(());
             }
             #[cfg(feature = "tray")]
-            Action::Status(node, generation) => {
+            Action::Status(_, node, generation) => {
                 let mut rows = self.placed.iter().flat_map(|placed| placed.icons());
                 if !rows.any(|row| row.takes(node, generation)) {
                     return Ok(());

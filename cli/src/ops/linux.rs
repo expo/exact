@@ -119,7 +119,7 @@ pub(super) fn collection(
     if api::providers::reminders(plan.plan()) {
         providers::check_settings(plan.plan(), drawing.is_some())?;
         if plan.account_partition().is_some() {
-            return Err("Use scheduleLocal or cancelLocal with a device-local collection on Linux. Omit the account partition.".into());
+            return Err("Use scheduleLocal, cancelLocal or setAppBadge with a device-local collection on Linux. Omit the account partition.".into());
         }
         let app = providers::reminders(map, plan.plan(), dev, release, Some(bytes))?;
         return Ok((app, plan.plan().clone()));

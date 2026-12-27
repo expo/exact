@@ -22,6 +22,8 @@ mod edges;
 mod fitted_boxes;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
+#[path = "edited_and_fresh/growing_columns.rs"]
+mod growing_columns;
 #[path = "edited_and_fresh/held_items.rs"]
 mod held_items;
 #[path = "edited_and_fresh/images.rs"]
@@ -48,6 +50,8 @@ mod shown_again;
 mod shown_items;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
+#[path = "edited_and_fresh/wrappers.rs"]
+mod wrappers;
 #[path = "edited_and_fresh/wrapping_columns.rs"]
 mod wrapping_columns;
 

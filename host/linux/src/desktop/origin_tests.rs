@@ -1402,7 +1402,7 @@ fn seeded_a_status_row_presses_only_the_button_that_it_showed() {
         true,
     );
     let mut shown = Shown::open(root.path(), &channels);
-    let status = |t: Target| Action::Status(t.node, t.generation);
+    let status = |t: Target| Action::Status(0, t.node, t.generation);
     let keep = shown.find("Keep").unwrap();
     let turn = Action::Press(shown.find("Turn").unwrap());
     shown.behind([turn, status(keep)]);
