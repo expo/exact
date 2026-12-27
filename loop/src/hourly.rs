@@ -1215,6 +1215,9 @@ fn dispatch(
                             test_threads,
                         )
                         .and_then(|mut guard| {
+                            if let Some(unit) = unit {
+                                guard.catalogues(unit)?;
+                            }
                             let trace = command
                                 .apple_trace_request
                                 .as_ref()
@@ -1239,8 +1242,6 @@ fn dispatch(
                                     .any(|resource| resource == "build-directory");
                                 guard.simulator = simulator;
                                 guard.reserve_caches(unit, &command.resources);
-                                guard.prebuilt = unit.map_or_else(Vec::new, |u| u.prebuilt.clone());
-                                guard.publishes = unit.and_then(|u| u.publishes.clone());
                                 if let Some(target) = target.as_ref().filter(|_| {
                                     !guard.shared_build_directory
                                         || unit.is_none_or(|u| u.workspaces.check.is_none())

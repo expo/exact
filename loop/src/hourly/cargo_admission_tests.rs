@@ -1409,3 +1409,27 @@ fn builds_its_archive_with_the_device_recipe(row: &str, cache: &str, name: &str)
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn simulator_catalogue_and_controls_inherit_the_same_developer_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let units = Units::load(workspace, None).unwrap();
+    let developer = |row: &str| {
+        let unit = units.units.iter().find(|u| u.id == row).expect(row);
+        let mut guard = Guard::new(dir.path(), dir.path(), false, 1).unwrap();
+        guard.catalogues(unit).unwrap();
+        let output = guard.shell_command("printenv DEVELOPER_DIR").output().unwrap();
+        assert!(output.status.success(), "{row} has no DEVELOPER_DIR");
+        let path = String::from_utf8(output.stdout).unwrap();
+        assert!(!path.trim().is_empty(), "{row}");
+        path
+    };
+    let selected = developer("apple-tool-publish-simulator");
+    for row in
+        ["apple-native-control-sequences", "defects-ios-simulator", "apple-tool-publish-device"]
+    {
+        assert_eq!(developer(row), selected, "{row}");
+    }
+}
