@@ -11172,7 +11172,7 @@ a … dial has a closed range: `in low..high`
 `…` is a …: only a `number` dial can change while the app runs
 `…` is fixed at build. Add `runtime` to its line to change it while the app runs
 `…` is not a run-time dial of the design. It has …
-`…` mixes `…` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C …)`
+`…` mixes `…` in with `color-mix()`, in a form that the hosts do not compute. Mix two colours that are each fixed or `oklch(L C …)`, with a share above 0%
 `…` reads `…` and `…`. A token, and a token with its `pair`, can follow one run-time dial
 `…` reads `…`, which changes while the app runs. Only a colour can follow it
 `…` replaces a colour role and cannot follow `…` yet. Give the colour a name of its own, such as `accent.fill`

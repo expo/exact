@@ -2283,6 +2283,12 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "notificationIcon": {
+              "type": "string",
+              "pattern": "^assets/.+\\.(png|webp|xml)$",
+              "x-hint": "Name a .png or .webp picture or a vector drawable in .xml under assets/.",
+              "description": "The small icon of the app's notifications. Android draws its opaque parts in one color."
+            },
             "id": {
               "deprecated": true,
               "not": {},
