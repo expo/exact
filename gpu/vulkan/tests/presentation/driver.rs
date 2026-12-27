@@ -102,6 +102,7 @@ impl Ledger {
 }
 
 pub struct Context {
+    pub platform: Cell<SurfacePlatform>,
     pub handles: Rc<Cell<u64>>,
     pub native_loss: Cell<bool>,
     pub ledger: RefCell<Ledger>,
@@ -124,6 +125,7 @@ impl Context {
 
     pub fn new(handles: Rc<Cell<u64>>) -> Rc<Self> {
         Rc::new(Self {
+            platform: Cell::new(SurfacePlatform::Headless),
             handles,
             native_loss: Cell::new(false),
             ledger: Default::default(),
@@ -151,7 +153,7 @@ impl Context {
         T::from_raw(n)
     }
     pub fn platform(&self) -> Option<SurfacePlatform> {
-        Some(SurfacePlatform::Headless)
+        Some(self.platform.get())
     }
     pub fn headless(self: &Rc<Self>) -> Result<Rc<NativeSurface>, Error> {
         self.call(Point::Headless)?;
@@ -285,6 +287,7 @@ impl NativeSurface {
         size: Size,
         _: Format,
         _: bool,
+        previous: Option<Size>,
     ) -> Result<Configuration, Error> {
         if self.lost.get() {
             return Err(R::ERROR_SURFACE_LOST_KHR.into());
@@ -294,7 +297,11 @@ impl NativeSurface {
         if let Some(turn) = self.turned.get().filter(|_| !self.hidden.get()) {
             return Err(Error::Transform(turn));
         }
-        if self.extent.get().is_some_and(|extent| extent != size) {
+        if self
+            .extent
+            .get()
+            .is_some_and(|extent| extent != size && previous != Some(extent))
+        {
             return Err(Error::Extent(size));
         }
         for point in [
