@@ -273,6 +273,9 @@ pub(crate) struct TxnState {
     moved: bool,
     /// The turn's fragments begin here: each gets the next id, and none is used again.
     first_made: FragmentId,
+    /// The fragments of the last turn, if a rollback undid it.
+    #[cfg(debug_assertions)]
+    pub(crate) undone: Option<core::ops::Range<FragmentId>>,
     /// Frames of this turn recorded what they asked while the fast run around them waits.
     pub(crate) framed: bool,
     /// Transient partial multi-question prefix matches during one revalidation pass.
@@ -654,6 +657,8 @@ impl LayoutJob {
         finished!(self, "begin_txn", "layout");
         self.cancel();
         self.settle();
+        #[cfg(debug_assertions)]
+        self.assert_no_undone_layout();
         self.state.refused = None;
         self.state.txn.run_before = self.state.pass_serial;
         self.state.txn.active = true;
