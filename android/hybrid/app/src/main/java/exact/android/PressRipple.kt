@@ -31,7 +31,8 @@ internal interface RippleHost {
     val left: Int
     val top: Int
     fun layout(l: Int, t: Int, r: Int, b: Int)
-    fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float, scaleY: Float)
+    /** Turn and scale the layer about its pivot, move it by ([x], [y]) and show only [clip] of it. */
+    fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float, scaleY: Float, x: Float, y: Float, clip: Rect?)
     /** Draw a frame. [queued] runs once it is queued for the display, unless the frame is lost. */
     fun invalidate(queued: Runnable)
     fun postOnAnimation(action: Runnable)
@@ -43,12 +44,17 @@ internal class ViewRippleHost(private val view: View) : RippleHost {
     override val left: Int get() = view.left
     override val top: Int get() = view.top
     override fun layout(l: Int, t: Int, r: Int, b: Int) = view.layout(l, t, r, b)
-    override fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float, scaleY: Float) {
+    override fun setTransform(
+        pivotX: Float, pivotY: Float, rotation: Float, scale: Float, scaleY: Float, x: Float, y: Float, clip: Rect?,
+    ) {
         view.pivotX = pivotX
         view.pivotY = pivotY
         view.rotation = rotation
         view.scaleX = scale
         view.scaleY = scaleY
+        view.translationX = x
+        view.translationY = y
+        view.clipBounds = clip
     }
     override fun invalidate(queued: Runnable) {
         view.invalidate()
@@ -107,6 +113,9 @@ internal class PressRipple(
     private var painted = false
     private var pressHits: CanvasHitResult? = null
     private var clips: List<PressClip> = emptyList()
+    /** Where the canvas showed the node at the press, and where it does now. */
+    private var pressedAt: FieldPlacement? = null
+    private var shownAt: FieldPlacement? = null
     /** The pressed node, or 0 when no wave shows or waits. */
     var targetId = 0
         private set
@@ -152,6 +161,8 @@ internal class PressRipple(
         }
         hasRadius = anyRadius
         colour = content
+        // Keep the fractional centre when the layer rounds out to whole pixels.
+        rect.roundOut(bounds)
         if (inScroller) {
             waiting = true
             host.postDelayed(begin, tapTimeoutMs())
@@ -166,6 +177,7 @@ internal class PressRipple(
         hits: CanvasHitResult,
         content: Int,
         transform: GestureController.TransformState?,
+        at: FieldPlacement? = null,
     ) {
         val corners = floatArrayOf(
             pressed.radiusTL * density,
@@ -188,6 +200,7 @@ internal class PressRipple(
         )
         pressHits = hits
         clips = hits.pressableClips
+        pressedAt = at
         targetId = pressed.id
         targetGeneration = hits.pressableGen
     }
@@ -228,7 +241,42 @@ internal class PressRipple(
         painted = false
         pressHits = null
         clips = emptyList()
+        pressedAt = null
+        shownAt = null
         targetId = 0
+    }
+
+    /** The canvas draws the node at [at] now. The wave moves and scales with it, and what no longer shows of the node cuts it. */
+    fun follow(at: FieldPlacement) {
+        shownAt = at
+        place()
+    }
+
+    private fun place() {
+        val centreX = rect.centerX() - bounds.left
+        val centreY = rect.centerY() - bounds.top
+        val from = pressedAt
+        val to = shownAt
+        if (from == null || to == null) {
+            return host.setTransform(centreX, centreY, rotation, scale, scaleY, 0f, 0f, null)
+        }
+        val toScale = scale * to.scale / from.scale
+        val toScaleY = scaleY * to.scaleY / from.scaleY
+        val left = ((to.left - from.left) * density).coerceAtLeast(0f)
+        val top = ((to.top - from.top) * density).coerceAtLeast(0f)
+        val right = ((from.right - to.right) * density).coerceAtLeast(0f)
+        val bottom = ((from.bottom - to.bottom) * density).coerceAtLeast(0f)
+        val clip = if (left + top + right + bottom == 0f) null else Rect(
+            (rect.left + left).roundToInt() - bounds.left, (rect.top + top).roundToInt() - bounds.top,
+            (rect.right - right).roundToInt() - bounds.left, (rect.bottom - bottom).roundToInt() - bounds.top,
+        )
+        // A placement holds the left and top edge, and the layer scales about its centre.
+        host.setTransform(
+            centreX, centreY, rotation, toScale, toScaleY,
+            (to.x - from.x) * density + rect.width() / 2f * (toScale - scale),
+            (to.y - from.y) * density + rect.height() / 2f * (toScaleY - scaleY),
+            clip,
+        )
     }
 
     fun layout() {
@@ -243,10 +291,8 @@ internal class PressRipple(
         painted = false
         startMs = nowMs()
         releaseMs = UNSET_MS
-        // Keep the fractional centre when the layer rounds out to whole pixels.
-        rect.roundOut(bounds)
         layout()
-        host.setTransform(rect.centerX() - bounds.left, rect.centerY() - bounds.top, rotation, scale, scaleY)
+        place()
         // Invalidate directly so touch-down joins the current frame's traversal instead of waiting an extra vsync.
         frames.draw()
     }
@@ -269,7 +315,7 @@ internal class PressRipple(
     /** Drop the feedback if the pressed node became disabled or otherwise not live. True without a target. */
     fun dropDeadTarget(scene: SceneState, rootOverride: Int): Boolean {
         if (targetId == 0) return true
-        if (ExactCanvasView.isRippleTargetLive(scene, targetId, targetGeneration, rootOverride)) return false
+        if (ExactCanvasView.isRippleTargetLive(scene, targetId, targetGeneration, rootOverride, released = releaseMs != UNSET_MS)) return false
         cancel()
         return true
     }

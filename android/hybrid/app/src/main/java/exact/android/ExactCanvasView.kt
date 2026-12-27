@@ -191,7 +191,6 @@ class ExactCanvasView(
             if (fields) fieldHost?.sync(isDarkMode)
         }
     } else null
-    private var rippleAt: FieldPlacement? = null
     internal val ax: CanvasAccessibility = CanvasAccessibility(
         this,
         scene,
@@ -224,10 +223,6 @@ class ExactCanvasView(
     internal fun exposedAccessibilityIds(): Set<Int> = ax.exposedVirtualIds()
 
     internal fun layoutFrame() {
-        if (LAYOUT_MOTION && ripple.targetId != 0) {
-            val shown = shownRippleTarget()
-            if (shown == null || rippleAt?.sameAs(shown) != true) ripple.cancel()
-        }
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         gestures.onTransformUpdated?.invoke()
         invalidate()
@@ -284,9 +279,21 @@ class ExactCanvasView(
         ax.scrolled(node)
     }
 
-    /** The ripple draws on a layer of its own, which does not follow its button. */
-    private fun shownRippleTarget() = scene.nodes[ripple.targetId]?.let { node ->
-        FieldPlacement().takeIf { it.resolve(scene, node, renderRootOverride, primitives.density, gestures::transformFor) }
+    private fun shownAt(node: SceneNode) = FieldPlacement().takeIf {
+        it.resolve(scene, node, renderRootOverride, density, gestures::transformFor)
+    }
+
+    /** The ripple draws on a layer of its own over the page, so it follows its button here and ends once a box covers that. */
+    private fun followRipple() {
+        val node = scene.nodes[ripple.targetId] ?: return
+        val at = shownAt(node) ?: return ripple.cancel()
+        val x = at.x + node.shownWidth * at.scale
+        val y = at.y + node.shownHeight * at.scaleY
+        val covered = scene.coveredByLaterSibling(
+            node.id, minOf(at.x, x), minOf(at.y, y), maxOf(at.x, x), maxOf(at.y, y),
+            gestures::transformFor, height / density, rootOverride = renderRootOverride,
+        )
+        if (covered) ripple.cancel() else ripple.follow(at)
     }
 
     internal fun commitGesture(id: Int, kind: Int, payload: String) {
@@ -588,6 +595,7 @@ class ExactCanvasView(
             else -> currentPredictiveBackFrame()
         }
         if (HOVER_LOOK) hover?.follow()
+        followRipple()
         val looks = (HOVER_LOOK || PRESS_FEEDBACK) && beginLooks()
         try {
             if (onlyRoot != 0) {
@@ -1190,8 +1198,8 @@ class ExactCanvasView(
                         hits,
                         primitives.contentColour(scene, pressed, ink()),
                         gestures.transformFor(downTargetId),
+                        shownAt(pressed),
                     )
-                    if (LAYOUT_MOTION) rippleAt = shownRippleTarget()
                 }
                 return true
             }

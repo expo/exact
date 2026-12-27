@@ -88,10 +88,6 @@ internal class FieldPlacement {
         return false
     }
 
-    /** Whether the node still shows where, and as much of it as, it did at [other]. */
-    fun sameAs(other: FieldPlacement) = x == other.x && y == other.y && left == other.left &&
-        top == other.top && right == other.right && bottom == other.bottom
-
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
         // A negative factor swaps the edges.
         val x1 = (l - x) / scale

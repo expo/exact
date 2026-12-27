@@ -11,6 +11,7 @@ import exact.android.images.ImageStore
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -102,6 +103,32 @@ class PressClipTest {
     @Test fun aListCutsTheHighlightOfARowThatItShowsInPart() {
         press(60f, 160f)
         expect(page, Triple(60, 152, true), Triple(60, 168, true), Triple(60, 175, false))
+    }
+
+    /** As a drawer does: the tap makes the page inert, and the page moves aside or the drawer covers it. */
+    private fun tapThenMove(change: () -> Unit) {
+        press(60f, 30f)
+        page.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 60f, 30f, 0))
+        for (node in scene.nodes.values) node.inert = true
+        change()
+        page.onSceneUpdated()
+        shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(50))
+        image.eraseColor(Color.TRANSPARENT)
+        page.draw(Canvas(image))
+    }
+
+    @Test fun theHighlightMovesWithAPageThatItsTapMadeInert() {
+        tapThenMove { scene.nodes.getValue(1).x = 80f }
+        assertEquals(Color.TRANSPARENT, image.getPixel(60, 30))
+        assertNotEquals(Color.TRANSPARENT, image.getPixel(140, 30))
+    }
+
+    @Test fun aBoxThatCoversTheButtonCoversTheHighlight() {
+        tapThenMove {
+            node(6, 0, 0f, 0f, 200f, 200f).bgColor = Color.WHITE
+            scene.roots = intArrayOf(1, 6)
+        }
+        assertEquals(Color.WHITE, image.getPixel(60, 30))
     }
 
     @Test fun aWholeNewSceneKeepsTheHighlight() {
