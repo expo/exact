@@ -274,6 +274,7 @@ impl Manifest {
                             || m.json.get("watch").is_some()
                             || m.json["widgets"].get(0).is_some()
                             || m.json["live_activities"].get(0).is_some()
+                            || m.json.pointer("/host/ios/widgetBundle").is_some()
                             || m.runs_at_launch()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
