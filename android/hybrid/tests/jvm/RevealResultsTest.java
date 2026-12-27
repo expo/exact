@@ -75,6 +75,16 @@ final class RevealResultsTest {
         scene.getNodes().put(id, list);
     }
 
+    /** The first list has to rest at the start of a row. */
+    private void stops() {
+        scene.readSnap$main(FIRST, 32, ByteBuffer.allocate(18).put((byte) 2).put((byte) 1).putFloat(0).putFloat(0)
+                .putFloat(0).putFloat(0).flip());
+        for (int i = 0; i < 10; i++) {
+            scene.readSnap$main(FIRST + 1 + i, 64, ByteBuffer.allocate(23).putInt(FIRST).put((byte) 0).put((byte) 1)
+                    .put((byte) 0).putFloat(0).putFloat(i * 100).putFloat(300).putFloat(100).flip());
+        }
+    }
+
     private void openSheet() {
         var root = new SceneNode(2);
         root.setParentId(1);
@@ -88,6 +98,9 @@ final class RevealResultsTest {
         sheet = canvas();
         sheet.setRenderRootOverride(2);
     }
+
+    /** As the dialog host answers for the root of a canvas, which is zero for the page. */
+    private boolean inFront(int root) { return root == (sheet == null ? 0 : 2); }
 
     private SceneNode node(int id) { return scene.getNodes().get(id); }
 
@@ -108,7 +121,7 @@ final class RevealResultsTest {
         var commands = SceneCommandsKt.readSceneCommands(wire.flip());
         for (var canvas : sheet == null ? List.of(page) : List.of(page, sheet)) {
             commands.position(0);
-            canvas.revealRows$main(commands, true);
+            canvas.revealRows$main(commands, true, this::inFront);
         }
         expect(answers.isEmpty(), "an answer inside the batch");
     }
@@ -189,6 +202,17 @@ final class RevealResultsTest {
             stopped.answered("1 interrupted");
         }
 
+        // A finger that rests on a list with stops takes it too, before it lifts.
+        var held = new RevealResultsTest();
+        held.stops();
+        held.run(ticket(1), reveal(FIRST, 7, true));
+        held.frame(true);
+        held.touch(ACTION_DOWN, 150);
+        held.answered("1 interrupted");
+        held.touch(ACTION_UP, 150);
+        held.answered();
+        held.expect(held.node(FIRST).getScrollY() % 100 == 0, "the list rests off its stops");
+
         // A drag keeps the list that a reveal asks for.
         var dragged = new RevealResultsTest();
         dragged.touch(ACTION_DOWN, 150);
@@ -217,7 +241,17 @@ final class RevealResultsTest {
         modal.answered("1 arrived");
         modal.run(ticket(2), reveal(SHEET, 4, true));
         modal.answered("2 unchanged");
+
+        // A target behind a modal sheet counts as removed, and so does one in a sheet that closes.
         modal.run(ticket(3), reveal(FIRST, 4, false));
-        modal.answered("3 arrived");
+        modal.answered("3 removed");
+        modal.run(ticket(4), reveal(SHEET, 0, true));
+        modal.frame(true);
+        modal.sheet = null;
+        modal.answered("4 removed");
+        modal.run(ticket(5), reveal(FIRST, 7, true));
+        modal.frame(true);
+        modal.openSheet();
+        modal.answered("5 removed");
     }
 }

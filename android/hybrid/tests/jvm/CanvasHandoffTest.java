@@ -508,7 +508,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         list.setChildren(new int[]{5});
         scene.getNodes().put(5, row);
         var batch = ByteBuffer.allocate(24).putInt(5).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
-        canvas.revealRows$main(batch.flip(), true);
+        canvas.revealRows$main(batch.flip(), true, null);
         var frame = canvas.frameForTest;
         expect(frame != null && list.getScrollY() == 65, "missing sheet glide");
         row.setY(254);
@@ -848,7 +848,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         list.setChildren(new int[]{5});
         scene.getNodes().put(5, row);
         var batch = ByteBuffer.allocate(24).putInt(5).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
-        canvas.revealRows$main(batch.flip(), true);
+        canvas.revealRows$main(batch.flip(), true, null);
         scrollFrame(true);
         expect(list.getScrollY() == 130, "the correction bounded a reveal");
         scrollFrame(false);

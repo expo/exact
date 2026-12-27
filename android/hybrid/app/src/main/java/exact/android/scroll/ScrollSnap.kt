@@ -347,6 +347,9 @@ internal class SnapSettles(private val view: ExactCanvasView, private val scene:
         for ((id, settle) in settles) if (id in hits.scrollables) settle.scroller = null
     }
 
+    /** Whether a finger keeps this scroller from going on to its stop. */
+    fun isHeld(id: Int) = settles[id]?.scroller == null
+
     /** Another scroll moves this one, and reports its end. */
     fun take(node: SceneNode) {
         val settle = settles.remove(node.id) ?: return

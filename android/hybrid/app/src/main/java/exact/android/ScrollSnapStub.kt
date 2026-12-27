@@ -24,6 +24,7 @@ internal fun snapSettles(view: ExactCanvasView, scene: SceneState) = Unit
 internal fun SnapSettles.carry(node: SceneNode?, across: Boolean, fling: OverScroller, gesture: Any?) = false
 internal fun SnapSettles.hold(node: SceneNode?, across: Boolean, gesture: Any?) {}
 internal fun SnapSettles.hold(hits: CanvasHitResult) {}
+internal fun SnapSettles.isHeld(id: Int) = false
 internal fun SnapSettles.take(node: SceneNode) {}
 internal fun SnapSettles.takeWritten() {}
 internal fun SnapSettles.letSettle() {}

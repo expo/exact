@@ -430,12 +430,15 @@ class ExactCanvasView(
 
     /** Whether a person moves this scroller. Null while it rests. */
     internal fun personScrolls(id: Int): Boolean? = when {
-        SCROLL_SNAP && id in scene.unrested -> false
+        SCROLL_SNAP && id in scene.unrested -> settles?.isHeld(id) == true
         activeScrollId != id || !isScrolling -> null
         else -> !flinging || dragging
     }
 
-    internal fun revealRows(buf: java.nio.ByteBuffer, finalBatch: Boolean) {
+    /** `inFront` tells whether no modal dialog covers the canvas that draws from this root. A closed sheet is not in front. */
+    internal fun revealRows(
+        buf: java.nio.ByteBuffer, finalBatch: Boolean, inFront: ((root: Int) -> Boolean)? = null,
+    ) {
         if (LIST_REVEALS) {
             val busy = dragging || gestures.isReorderAutoScrolling()
             val drag = if (busy) activeScrollId else 0
@@ -449,7 +452,11 @@ class ExactCanvasView(
                     if (moving) reports.discardDeferred(glide) else stopScroll()
                 },
                 root = renderRootOverride,
-                follow = if (REVEAL_RESULTS) ::followReveal else null,
+                follow = if (REVEAL_RESULTS) renderRootOverride.let { root ->
+                    { ticket, look, reveal ->
+                        followReveal(ticket, { if (inFront?.invoke(root) != false) look() else null }, reveal)
+                    }
+                } else null,
             ) { node, x, y, landing ->
                 // Stopping a swipe flushes its last offset. A reveal has already replaced it.
                 reports.discardDeferred(node.id)
