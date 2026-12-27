@@ -151,10 +151,19 @@ private final class BarScreen: ScreenController, BarOwner {
   }
 }
 
+@MainActor private func barScreen(_ host: SessionView) -> BarScreen? {
+  var window = host.window
+  #if NAVIGATION
+    // UIKit detaches the presenter while an opaque full-screen page covers it.
+    window = window ?? host.modals.presentedWindow
+  #endif
+  guard let screen = window?.rootViewController as? BarScreen, screen.sessions.first === host
+  else { return nil }
+  return screen
+}
+
 @MainActor func applySystemBars(_ host: SessionView, _ revision: Revision) {
-  guard let screen = host.window?.rootViewController as? BarScreen,
-    screen.sessions.first === host
-  else { return }
+  guard let screen = barScreen(host) else { return }
   if revision.header.whole != 0 { screen.declarations.removeAll(keepingCapacity: true) }
   for removal in revision.removals
   where removal.table == SceneTable.node.rawValue || removal.table == SceneTable.systembars.rawValue
@@ -168,8 +177,7 @@ private final class BarScreen: ScreenController, BarOwner {
 
 // UIKit may attach the revealed page after the revision that popped its successor.
 @MainActor func refreshSystemBars(_ host: SessionView) {
-  guard let screen = host.window?.rootViewController as? BarScreen,
-    screen.sessions.first === host, let snapshot = host.snapshot
+  guard let screen = barScreen(host), let snapshot = host.snapshot
   else { return }
   var root = BarWinners()
   #if NAVIGATION

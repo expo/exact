@@ -174,46 +174,46 @@ fn system_bars_follow_the_visible_route_and_presentation() -> Result<()> {
 #[test]
 #[ignore = "reads UIKit controller preferences on an owned simulator"]
 fn fullscreen_defers_only_the_bottom_gesture_until_dismissed() -> Result<()> {
-    prepare_native()?;
-    let contract = super::fixture_attributes(
-        include_str!("painted_fullscreen.contract"),
-        r#"navigationPresentation="fullscreen""#,
-        r#"-exact-defer-system-gestures="bottom""#,
-    )
-    .unwrap();
+    let contract = include_str!("gesture_edges.contract");
     let app = "gesture-edges";
-    let product = build::build_app_from(
+    let product = build::build_app_core_from(
         Options {
             simulator: true,
             development: false,
             reference: false,
         },
         app,
-        &fixture(app, &contract),
+        &fixture(app, contract),
     )?;
     let mut device = Simulator::named(&format!("gesture-edges-{}", std::process::id()))?;
     let record = super::walk(
         &mut device,
         &product,
         "/",
-        &[json!({"press":"Show overlay"}), json!({"press":"Dismiss"})],
+        &[
+            json!({"press":"Draw"}),
+            json!({"press":"Toggle"}),
+            json!({"press":"Toggle"}),
+            json!({"press":"Dismiss"}),
+        ],
         "",
     );
     device.delete()?;
     let record = record?;
     let states = record["walk"].as_array().unwrap();
-    assert_eq!(states.len(), 3);
-    for (i, state) in states.iter().enumerate() {
+    let expected = [None, Some(4), Some(0), Some(4), None];
+    assert_eq!(states.len(), expected.len());
+    for (i, (state, edges)) in states.iter().zip(expected).enumerate() {
         assert_eq!(state["refusal"], "", "step {i}");
         assert_eq!(state["gestureEdges"], 0, "presenter at step {i}");
-        assert_eq!(
-            state["sheetEdges"].as_u64(),
-            (i == 1).then_some(4),
-            "step {i}"
-        );
+        assert_eq!(state["sheetEdges"].as_u64(), edges, "step {i}");
+        if edges.is_some() {
+            assert_eq!(state["presenterDetached"], true, "step {i}");
+            assert_eq!(state["sheetDarkContent"], true, "step {i}");
+            assert_eq!(state["sheetHomeHidden"], i == 2, "step {i}");
+            assert_eq!(state["sheetBarsHidden"], i == 2, "step {i}");
+        }
     }
-    assert_eq!(states[1]["sheetHomeHidden"], false);
-    assert_eq!(states[1]["sheetBarsHidden"], false);
     Ok(())
 }
 

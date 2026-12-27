@@ -1088,7 +1088,8 @@ impl Lowerer<'_> {
                         sites.gesture_edges.get_or_insert(a.span);
                     }
                     let Some(mask) = gesture_edges(&a.value) else {
-                        return err("lower-attr-value", "`-exact-defer-system-gestures` takes a literal list of distinct edges (top, left, bottom, right) or none", a.span);
+                        let grammar = crate::vocab::accepts(prop).unwrap();
+                        return err("lower-attr-value", format!("`-exact-defer-system-gestures` takes a string literal containing {grammar}"), a.span);
                     };
                     let mut asm = Asm::new();
                     asm.number(f64::from(mask));

@@ -762,6 +762,9 @@ fn kind(a: &AttrTarget) -> &'static str {
 }
 
 fn prop_type(p: PropId) -> String {
+    if p == PropId::DeferredGestureEdges {
+        return "string literal".into();
+    }
     if p == PropId::Atoms {
         return "a literal list of `atom` names: `atoms=\"citation mention\"`".into();
     }

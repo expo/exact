@@ -300,6 +300,8 @@ extension FrameObserver {
         if let p = sheet.presentingViewController?.viewIfLoaded?.safeAreaInsets {
           reading["presenterInsets"] = [p.top, p.right, p.bottom, p.left]
         }
+        reading["presenterDetached"] = h.window == nil
+        reading["sheetDarkContent"] = sheet.preferredStatusBarStyle == .darkContent
         reading["sheetEdges"] = sheet.preferredScreenEdgesDeferringSystemGestures.rawValue
         reading["sheetHomeHidden"] = sheet.prefersHomeIndicatorAutoHidden
         reading["sheetBarsHidden"] = sheet.prefersStatusBarHidden
