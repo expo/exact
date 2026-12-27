@@ -730,6 +730,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let plays =
                 host == UIKit || host == AndroidCanvas && native_tables::unmoved_audio(p, &n);
             if sound && !(plays && native_tables::foreground_audio(p, &n)) {
+                site(AdmissionSite::Node(node_id), "node.Audio");
                 a.count_str("node.Audio", 1, true);
             }
             // The linker checks player options before it emits a product.
@@ -873,6 +874,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     if media.is_some() && !listening && links.property_mask & IMAGE_ERRORS == 0 =>
                 {
                     Some("handlers.error-target")
+                }
+                event if reports && uikit && native_tables::buffer_event(event) => {
+                    (!native_tables::is_audio(p, &n)).then_some("handlers.audio-target")
                 }
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
