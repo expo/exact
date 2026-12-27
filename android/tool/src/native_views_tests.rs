@@ -1342,3 +1342,26 @@ fn passkeys_link_only_the_requested_operations() {
             .is_some());
     }
 }
+
+#[test]
+fn passkeys_false_does_not_link_immediate_sign_in() {
+    let app = tempfile::tempdir().unwrap();
+    let account = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/passkeys/tests/account");
+    std::fs::copy(account.join("app.json"), app.path().join("app.json")).unwrap();
+    let text = std::fs::read_to_string(account.join("app.contract")).unwrap();
+    for (value, linked) in [
+        ("false", false),
+        ("true", true),
+        ("known.options != \"\"", true),
+    ] {
+        let source = text.replace("Credentials=true", &format!("Credentials={value}"));
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        let plan = android_plan(app.path());
+        assert_eq!(
+            super::native_views::push::recorded(&plan).contains("@exact/passkeys"),
+            linked,
+            "{value}"
+        );
+    }
+}

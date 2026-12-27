@@ -985,6 +985,12 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 continue;
             };
             if local::records_presence(&m.package, option) {
+                if m.package == local::passkeys::PACKAGE_ID
+                    && option == local::passkeys::IMMEDIATE
+                    && matches!(value.as_ref(), Expr::Bool(false, _))
+                {
+                    continue;
+                }
                 found
                     .entry(m.name.clone())
                     .or_default()
