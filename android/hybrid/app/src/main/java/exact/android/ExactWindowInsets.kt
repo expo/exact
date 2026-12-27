@@ -33,6 +33,7 @@ internal class ExactWindowInsets(
     private var left = 0f
     private var imeBottom = 0
     private var navigationBottom = 0
+    private var held = false
     private val safeTypes: Int
         get() = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
 
@@ -78,6 +79,7 @@ internal class ExactWindowInsets(
 
     fun attach(root: View) {
         root.setOnApplyWindowInsetsListener { view, insets ->
+            if (held) return@setOnApplyWindowInsetsListener insets
             if (Build.VERSION.SDK_INT >= 30) {
                 readSafeArea(insets.getInsets(safeTypes))
                 val ime = WindowInsets.Type.ime()
@@ -96,7 +98,14 @@ internal class ExactWindowInsets(
         if (view.width > 0 && view.height > 0) resample(view.width / density, view.height / density)
     }
 
+    /** While [value] is true, the page keeps its size and insets, whatever the window does. */
+    fun hold(root: View, value: Boolean) {
+        held = value
+        if (!value) root.requestApplyInsets()
+    }
+
     fun resample(width: Float = current.width, height: Float = current.height) {
+        if (held) return
         val next = sample(width, height, current)
         if (next == current) return
         current = next

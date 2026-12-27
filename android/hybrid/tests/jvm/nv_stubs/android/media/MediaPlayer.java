@@ -60,7 +60,8 @@ public class MediaPlayer {
         source = new String(new FileInputStream(file).readAllBytes());
     }
     public void setDataSource(Context context, Uri uri) { source = uri.toString(); }
-    public void setSurface(Surface surface) {}
+    public Surface surface;
+    public void setSurface(Surface value) { surface = value; }
     public void setOnPreparedListener(OnPreparedListener l) { prepared = l; }
     public void setOnCompletionListener(OnCompletionListener l) { completion = l; }
     public void setOnErrorListener(OnErrorListener l) { error = l; }
