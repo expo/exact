@@ -635,6 +635,10 @@ fn build_at(
         let segments = reloadable || selection::headers::controls(&plan).segments;
         own.config.title_segments = flags.nav_chrome && segments;
         sources.swift(own.config.title_segments, "title/TitleSegments");
+        sources.swift(
+            hooks.radio_segments || own.config.title_segments,
+            "controls/RepeatTap",
+        );
         let title_view = own.config.title_segments || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);

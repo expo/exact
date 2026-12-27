@@ -281,6 +281,16 @@ fn a_list_reports_release_before_settlement() -> Result<()> {
 
 #[test]
 #[ignore = "drives the linked release app on the iOS simulator"]
+fn a_text_says_when_it_is_cut_and_when_all_its_words_show() -> Result<()> {
+    observes(
+        "truncation",
+        "testTruncation",
+        include_str!("list/Truncation.swift"),
+    )
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
 fn a_smooth_reveal_ends_at_its_row() -> Result<()> {
     observes("reveal", "testReveal", include_str!("list/Reveal.swift"))
 }

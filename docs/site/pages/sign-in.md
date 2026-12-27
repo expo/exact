@@ -12,7 +12,7 @@ The sign-in flow depends on the host.
 
 ## Show screens only to signed-in people
 
-Make the sign-in a route of its own and give the other routes a [guard](contract-grammar.md#routes), whichever way the app signs people in. While `signedIn` is false, the guard opens `login` instead. A refused screen draws nothing and makes no request.
+Make the sign-in a route of its own and give the other routes a [guard](contract-grammar.md#routes), whichever way the app signs people in. While `signedIn` is false, the guard opens `login` instead. A refused screen draws nothing and makes no request. To also send a signed-in person away from `login`, give it the opposite guard, `when !signedIn else redirect notes`.
 
 ```contract
 routes nav:
