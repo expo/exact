@@ -64,7 +64,7 @@ const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
 pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` and `playing` on an `audio` in a standalone iOS app or on the web. Remove them from other native elements.";
 
-pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
+pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
@@ -103,17 +103,17 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder."),
+        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. On macOS, use `files` for any Finder file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder. Only the web takes other types and lists of them."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, use `files` for any Finder file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
-        ("prop.navigationDetent", "set `navigationDetent` on a dialog sheet or named panel, or declare `detents` on a modal route. An adaptive panel needs explicit sheet heights without fit-content"),
+        ("prop.navigationDetent", "set `navigationDetent` on a dialog sheet or named panel, or declare `detents` on a modal route. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
         ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet, an adaptive panel with explicit heights or a keyed sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {

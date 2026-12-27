@@ -342,8 +342,10 @@ pub(crate) fn on_node(
     if matches!(kind, EventKind::Copy | EventKind::Cut) && html() {
         row.carried = Carried::Fixed(COPY_HTML_ARGS);
     }
-    if kind == EventKind::Error && exact_core_plan::file_input(plan, &node) {
-        return Err("the web copies no files for a file input, so it reports no `error` for one. Remove `error` here, and report a failed read where the app's web module reads the files".into());
+    if kind == EventKind::Error
+        && (exact_core_plan::file_input(plan, &node) || handles(plan, &node, EventKind::Drop))
+    {
+        return Err("the web copies no files for a file input or drop, so it reports no `error` for either. Remove `error` here and report a failed read where the app's web module reads the files".into());
     }
     if kind == EventKind::Load && node.node_type == exact_kernel_style::NodeType::Image as u8 {
         row.carried = Carried::Fixed(IMAGE_LOAD_ARGS);

@@ -488,3 +488,184 @@ fn a_line_shrinks_in_a_custom_button_and_in_a_link() {
         );
     }
 }
+
+/// The least share of its size that UIKit and AppKit shrink the title of each button to.
+#[cfg(exact_native)]
+#[test]
+fn a_native_button_tells_its_host_how_far_its_title_shrinks() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state on = true
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Own" testId="own" press=flip buttonStyle="bordered" white-space="nowrap" text-fit=(on ? "shrink 75%" : "none")
+      button testId="text" buttonStyle="bordered":
+        image "symbol:search"
+        text "Text" white-space="nowrap" text-fit=(on ? "shrink 50%" : "none")
+        text "joined" white-space="normal"
+      button testId="none" buttonStyle="bordered" white-space="nowrap" text-fit="shrink 75%":
+        text "None" text-fit="none"
+      button testId="plain" buttonStyle="bordered" white-space="nowrap":
+        text "Plain"
+      button testId="stack" buttonStyle="bordered" white-space="nowrap" flex-direction="column":
+        image "symbol:search"
+        if on:
+          text "A" text-fit="shrink 75%"
+        else:
+          text "B" text-fit="shrink 60%"
+"#,
+    )
+    .unwrap();
+    let scales = |engine: &mut CoreEngine, scene: &Snapshot| {
+        ["own", "text", "none", "plain", "stack"].map(|id| {
+            let node = find(engine, id).unwrap();
+            let face = scene.row::<exact_scene::ButtonFace>(node).unwrap().0;
+            face.title_scale
+        })
+    };
+    let initial = [0.75, 0.5, 0., 0., 0.75];
+    assert_eq!(scales(&mut engine, &scene), initial);
+    for expected in [[0., 0., 0., 0., 0.6], initial] {
+        let node = find(&mut engine, "own").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        assert_eq!(scales(&mut engine, &scene), expected);
+    }
+}
+
+#[test]
+fn a_stacked_button_can_shrink_alternative_titles() {
+    let source = r#"component App:
+  state on = true
+  state picked = some(1)
+  action flip:
+    on = !on
+  view:
+    button press=flip buttonStyle="bordered" flex-direction="column" white-space="nowrap" text-fit="shrink 75%":
+      image "symbol:search"
+      if on:
+        text "A"
+      else:
+        match picked:
+          some(day):
+            text "B"
+          none:
+            text "C"
+"#;
+    open_ios(source).unwrap();
+    let subtitle = source.replace("text \"B\"", "text \"B\"\n            text \"Subtitle\"");
+    assert!(open_ios(&subtitle)
+        .err()
+        .unwrap()
+        .contains("value.style.fit"));
+}
+
+#[test]
+fn ios_shrinks_a_native_title_only_on_one_line_of_its_own() {
+    let title = |button: &str, text: &str| {
+        format!("button buttonStyle=\"bordered\" {button}:\n      text \"A\" {text}")
+    };
+    let fit = r#"text-fit="shrink 75%""#;
+    let line = r#"white-space="nowrap""#;
+    let two = format!("{}\n      text \"B\"", title(&format!("{line} {fit}"), ""));
+    for (view, admitted) in [
+        (title(&format!("{line} {fit}"), ""), true),
+        (title(line, fit), true),
+        (title(fit, line), true),
+        (title("", &format!("{line} {fit}")), true),
+        (two.clone(), true),
+        (
+            format!("{}\n      text \"B\"", title("", &format!("{line} {fit}"))),
+            true,
+        ),
+        (
+            format!(
+                "{}\n      text \"B\" white-space=\"normal\"",
+                title(line, fit)
+            ),
+            true,
+        ),
+        (format!("{}\n      text \"B\"", title(fit, line)), true),
+        (
+            format!("{}\n      text \"B\"", title(fit, line))
+                .replace("\"A\"", r#"(on ? "A" : "")"#),
+            false,
+        ),
+        (format!("{}\n      text \"B\"", title(line, fit)), true),
+        (
+            format!("{}\n      text \"B\" {fit}", title(line, "")),
+            false,
+        ),
+        // UIKit wraps a title that does not ask for one line, and does not shrink it.
+        (title(fit, ""), false),
+        (title("", fit), false),
+        (
+            title(&format!("{line} {fit}"), r#"white-space="normal""#),
+            false,
+        ),
+        (
+            two.replace(line, &format!(r#"{line} flex-direction="column""#)),
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    {view}\n");
+        match open_ios(&source) {
+            Ok(_) => assert!(admitted, "{view}"),
+            Err(error) => {
+                assert!(
+                    !admitted && error.contains("value.style.fit"),
+                    "{view}: {error}"
+                )
+            }
+        }
+    }
+}
+
+/// A button that names no look stays a box, whose text every host shrinks, and only a native
+/// title that can shrink links the code that does it.
+#[test]
+fn only_a_named_look_links_a_shrinking_title() {
+    let fit = r#"white-space="nowrap" text-fit="shrink 75%""#;
+    let look = r#"buttonStyle="bordered""#;
+    let choice = |floor| {
+        format!(
+            r#"button "A" {look} press=flip white-space="nowrap" text-fit=(on ? "none" : "shrink {floor}%")"#
+        )
+    };
+    for (view, native, links) in [
+        (format!(r#"button "A" {fit}"#), false, false),
+        (format!("button:\n      text \"A\" {fit}"), false, false),
+        (format!(r#"button "A" {fit} {look}"#), true, true),
+        (format!(r#"button "A" {fit} appearance="auto""#), true, true),
+        (
+            format!("button {look}:\n      text \"A\" {fit}"),
+            true,
+            true,
+        ),
+        (format!(r#"button "A" text-fit="none" {look}"#), true, false),
+        (
+            format!(r#"button "A" {look} {fit}"#).replace("75%", "100%"),
+            true,
+            false,
+        ),
+        (choice(100), true, false),
+        (choice(75), true, true),
+        (
+            format!("button \"A\" {look}\n    text \"B\" {fit}"),
+            true,
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n   column:\n    {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        let buttons = plan
+            .nodes
+            .iter()
+            .any(|node| exact_core_plan::button(&plan, &node));
+        assert_eq!(buttons, native, "{view}");
+        assert_eq!(exact_core_plan::shrinking_titles(&plan), links, "{view}");
+    }
+}

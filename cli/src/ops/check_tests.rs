@@ -576,3 +576,20 @@ fn an_icon_that_ios_does_not_take_is_named() {
     assert!(!warns(json!([{"src": "icon.svg"}, sized])));
     assert!(!warns(json!([])));
 }
+
+#[test]
+fn a_strict_build_skipping_target_checks_keeps_ellipsis_advisory() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App
+  view
+    text "Title" white-space="nowrap" text-overflow="ellipsis"
+"#,
+    )
+    .unwrap();
+    let argv = ["build", "macos", "--strict"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
+    let warnings = build_source_warnings(&request);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}

@@ -1465,3 +1465,26 @@ fn a_step_asks_the_readers_of_its_own_dial() {
     .unwrap();
     assert_eq!(asked.into_inner(), [last.slot]);
 }
+
+#[cfg(exact_text_fit)]
+#[test]
+fn shrinking_plain_text_needs_no_extra_layout_record() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = session
+        .turn(|t| {
+            let id = t.layout_node(
+                "Title",
+                None,
+                LayoutKind::Text,
+                Constraints::default(),
+                StyleSite::default(),
+            )?;
+            let limit = StyleValue::Factor(75_f32.to_bits());
+            t.set_style_value(id, StylePropId::TEXT_FIT, Some(StyleOperand::Value(limit)))?;
+            Ok(id)
+        })
+        .unwrap();
+    assert_eq!(session.layout.style(id).unwrap().text_fit(), Some(75.));
+    assert_eq!(session.reader().extended(id), None);
+}

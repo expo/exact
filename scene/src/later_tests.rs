@@ -245,10 +245,17 @@ impl Pair {
 
 #[test]
 fn a_page_opens_with_the_rows_near_its_port_and_gets_the_rest_later() {
+    for group in [0, 1] {
+        check_open(group);
+    }
+}
+
+fn check_open(group: u32) {
     let (mut app, mut pair, mut dice) = (App::default(), Pair::new(), Dice(1));
     app.open(0, &mut dice);
     pair.take(&app);
     app.open(600, &mut dice);
+    app.pages[1].sheet = group;
     let first = pair.take(&app).unwrap();
     assert!((100..200).contains(&first), "{first} nodes in the first frame");
     let near = agree(&pair.0, &pair.1, "opened");
@@ -287,8 +294,6 @@ fn a_page_comes_whole_when_its_rows_do_not_wait() {
         let odd = |app: &mut App| app.pages[1].rows.iter_mut().for_each(|row| row.odd = odd);
         assert_eq!(nodes(&odd, false, true), (all + 1, false), "rows that are not plain");
     }
-    let sheet = |app: &mut App| app.pages[1].sheet = 1;
-    assert_eq!(nodes(&sheet, false, true), (all + 1, false), "a page in a sheet");
     let inert = |app: &mut App| app.pages[1].frame = flag::AUTHOREDINERT;
     assert_eq!(nodes(&inert, false, true), (all + 1, false), "a frame that is not plain");
     #[cfg(exact_native)]

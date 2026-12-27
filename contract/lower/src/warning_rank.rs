@@ -41,6 +41,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-delete-row"
         | "lower-byte-bound"
         | "lower-saved-size"
+        | "lower-lowest-param"
         | "lower-shared-then"
         | "lower-signed-out-answer"
         | "lower-sound-undeclared"

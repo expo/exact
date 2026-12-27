@@ -63,6 +63,7 @@ pub(crate) struct Features {
     own_spinbutton: bool,
     text_groups: bool,
     text_selection: bool,
+    selection_events: bool,
     context: bool,
     border_patterns: bool,
     box_shadows: bool,
@@ -149,6 +150,8 @@ impl Features {
         flags.extend(text_groups.then_some("--cfg=exact_android_groups"));
         let text_selection = exact_core_plan::uses_text_selection(plan);
         flags.extend(text_selection.then_some("--cfg=exact_android_selection"));
+        let selection_events = exact_core_plan::selection_events(plan);
+        flags.extend(selection_events.then_some("--cfg=exact_selection_events"));
         let context = link::plan_uses_context_menus(plan);
         flags.extend(context.then_some("--cfg=exact_context_events"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
@@ -227,6 +230,7 @@ impl Features {
             own_spinbutton: exact_core_plan::own_spinbutton(plan),
             text_groups,
             text_selection,
+            selection_events,
             context,
             border_patterns: link::plan_uses_border_patterns(plan),
             box_shadows: link::plan_uses_box_shadow(plan),
@@ -289,6 +293,9 @@ impl Features {
         }
         if self.key_routes {
             map.push_str(" Java_exact_android_KeyNative_send;");
+        }
+        if self.atoms {
+            map.push_str(" Java_exact_android_AtomNative_tokens;");
         }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
@@ -366,6 +373,7 @@ impl Features {
             (self.descriptions, "controls", "Description"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
+            (self.atoms, "atoms", "FieldAtoms"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
@@ -392,6 +400,7 @@ impl Features {
             (self.language, "text", "TextLanguage"),
             (self.text_groups, "text", "TextGroups"),
             (self.text_selection, "text", "TextSelection"),
+            (self.selection_events, "text", "SelectionEvents"),
             (self.text_selection && self.tier2, "text", "ShapedSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),

@@ -9,11 +9,13 @@ mod atlas;
 mod lower;
 mod picture;
 mod render;
+mod tiles;
 
 pub use exact_canonical_text::{Face, GlyphKey};
 pub use lower::{Corners, Glyph, Group, Image, Item, Page, Quad, Scheme, Shape, lower};
 pub use picture::{Picture, Pictures, RasterKey};
 pub use render::{CANONICAL_WGSL, Renderer, vertex_layout};
+pub use tiles::{Layer, LayerKey, Plan, Shows, Tile, Tiles};
 
 #[cfg(test)]
 mod tests;

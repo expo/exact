@@ -108,8 +108,8 @@ impl RasterKey {
 
     /// Rows of red, green, blue and alpha, premultiplied, clear where the picture does not
     /// reach. Each pixel is a mean of the picture, weighted by a triangle that reaches one
-    /// pixel of the picture or of the raster to each side, whichever is wider. It is only
-    /// sums, products and quotients in a fixed order, so every machine gives the same bytes.
+    /// pixel of the picture or of the raster to each side, whichever is wider. The weights are
+    /// whole parts of [`ONE`], so every machine gives the same bytes.
     ///
     /// # Panics
     /// When `picture` does not have four bytes for each pixel.
@@ -121,55 +121,86 @@ impl RasterKey {
             let sides = (side(&self.shape), side(&self.whole));
             weights(self.size[axis], sides, picture.size[axis])
         });
-        let first = down.iter().map(|row| row.first).min().unwrap_or(0);
-        let end = down.iter().map(|row| row.first + row.parts.len()).max();
-        let (width, wide) = (picture.size[0] as usize, across.len());
-        let count = end.unwrap_or(0) - first;
-        // Across each row of the picture that shows, then down.
-        let mut rows = vec![[0f32; 4]; wide * count];
-        let mut multiplied = vec![[0f32; 4]; width];
-        let shown = picture.pixels.as_chunks::<4>().0[first * width..].chunks_exact(width);
-        for (from, out) in shown.zip(rows.chunks_exact_mut(wide)) {
-            for (out, &[red, green, blue, alpha]) in multiplied.iter_mut().zip(from) {
-                *out = [red, green, blue, 255].map(|c| (u32::from(c) * u32::from(alpha)) as f32);
-            }
-            for (column, out) in across.iter().zip(out) {
-                for (part, pixel) in column.parts.iter().zip(&multiplied[column.first..]) {
-                    add(out, *part, pixel);
-                }
-            }
+        let pixels = picture.pixels.as_chunks::<4>().0;
+        let least = |row: &[[u8; 4]]| row.iter().fold(255, |least, pixel| pixel[3].min(least));
+        if pixels.chunks(area[0]).all(|row| least(row) == 255) {
+            return mean::<_, { SHIFT - 8 }>(&picture.pixels, area[0], &across, &down);
         }
-        let mut out = Vec::with_capacity(wide * down.len() * 4);
-        let mut sums = vec![[0f32; 4]; wide];
-        for row in &down {
-            sums.fill([0.; 4]);
-            let from = rows[(row.first.max(first) - first) * wide..].chunks_exact(wide);
-            for (part, from) in row.parts.iter().zip(from) {
-                sums.iter_mut()
-                    .zip(from)
-                    .for_each(|(sum, pixel)| add(sum, *part, pixel));
-            }
-            out.extend(sums.iter().flatten().map(|sum| (sum / 255. + 0.5) as u8));
-        }
-        out
+        let multiplied: Vec<u16> = pixels
+            .iter()
+            .flat_map(|&[red, green, blue, alpha]| {
+                let part = |c: u8| (u32::from(c) * u32::from(alpha) * 256 + 127) / 255;
+                [red, green, blue, 255].map(|c| part(c) as u16)
+            })
+            .collect();
+        mean::<_, SHIFT>(&multiplied, area[0], &across, &down)
     }
 }
 
-fn add(sum: &mut [f32; 4], part: f32, pixel: &[f32; 4]) {
-    for (sum, value) in sum.iter_mut().zip(pixel) {
-        *sum += part * value;
+/// The whole of a mean.
+const ONE: u32 = 1 << SHIFT;
+const SHIFT: u32 = 14;
+
+/// How many rows are weighted across at a time. A processor adds to several sums at once.
+const ROWS: usize = 4;
+
+/// The weighted means of a picture `width` pixels wide, down and then across. A sum down,
+/// shifted right by `BY`, is 256 times a channel of the result.
+fn mean<T: Copy + Into<u32>, const BY: u32>(
+    picture: &[T],
+    width: usize,
+    across: &[Weights],
+    down: &[Weights],
+) -> Vec<u8> {
+    let shown = across.iter().filter(|column| !column.parts.is_empty());
+    let first = shown.clone().map(|column| column.first).min().unwrap_or(0);
+    let end = shown.map(|column| column.first + column.parts.len()).max();
+    let end = end.unwrap_or(first);
+    let mut sums = vec![[0u32; 4]; end - first];
+    let mut weighed = vec![[[0u16; 4]; ROWS]; end - first];
+    let mut out = vec![[0u8; 4]; across.len() * down.len()];
+    for (rows, out) in down.chunks(ROWS).zip(out.chunks_mut(across.len() * ROWS)) {
+        for (at, row) in rows.iter().enumerate() {
+            sums.fill([1 << (BY - 1); 4]);
+            for (line, part) in (row.first..).zip(&row.parts) {
+                let from = &picture[(line * width + first) * 4..(line * width + end) * 4];
+                for (sum, value) in sums.as_flattened_mut().iter_mut().zip(from) {
+                    *sum += u32::from(*part) * (*value).into();
+                }
+            }
+            for (pixel, sum) in weighed.iter_mut().zip(&sums) {
+                pixel[at] = sum.map(|sum| (sum >> BY) as u16);
+            }
+        }
+        for (x, column) in across.iter().enumerate() {
+            let mut sums = [[1 << (SHIFT + 7); 4]; ROWS];
+            let from = &weighed[column.first.saturating_sub(first)..];
+            for (part, pixels) in column.parts.iter().zip(from) {
+                for (sum, value) in sums
+                    .as_flattened_mut()
+                    .iter_mut()
+                    .zip(pixels.as_flattened())
+                {
+                    *sum += u32::from(*part) * u32::from(*value);
+                }
+            }
+            for (row, sum) in out.chunks_exact_mut(across.len()).zip(sums) {
+                row[x] = sum.map(|sum: u32| (sum >> (SHIFT + 8)) as u8);
+            }
+        }
     }
+    out.into_flattened()
 }
 
 /// What a pixel of a raster shows along one axis: a part of each picture pixel from `first`.
 struct Weights {
     first: usize,
-    parts: Vec<f32>,
+    parts: Vec<u16>,
 }
 
 /// The weights of `count` raster pixels, where a box and the whole picture, of `pixels`
 /// pixels, have these start and end edges. They sum to how much of the box's part of the
-/// raster pixel the picture reaches. The box's own coverage is the renderer's to apply.
+/// raster pixel the picture reaches, in parts of [`ONE`]. The box's own coverage is the renderer's to apply.
 fn weights(count: u32, (shape, whole): ([f32; 2], [f32; 2]), pixels: u32) -> Vec<Weights> {
     let step = pixels as f32 / (whole[1] - whole[0]);
     let reach = step.max(1.);
@@ -186,17 +217,22 @@ fn weights(count: u32, (shape, whole): ([f32; 2], [f32; 2]), pixels: u32) -> Vec
         let centre = (at as f32 + 0.5 - whole[0]) * step;
         let first = ((centre - reach).floor().max(0.) as u32).min(pixels - 1);
         let end = ((centre + reach).ceil().max(0.) as u32).clamp(first + 1, pixels);
-        let mut parts: Vec<f32> = (first..end)
-            .map(|pixel| (reach - (pixel as f32 + 0.5 - centre).abs()).max(0.))
-            .collect();
-        let sum: f32 = parts.iter().sum();
-        if sum > 0. {
-            parts.iter_mut().for_each(|part| *part *= shown / sum);
-        } else {
-            // Past the picture's edge, its nearest pixel.
-            let nearest = if centre < 0. { 0 } else { parts.len() - 1 };
-            parts[nearest] = shown;
-        }
+        let near = |pixel: u32| (reach - (pixel as f32 + 0.5 - centre).abs()).max(0.);
+        let sum: f32 = (first..end).map(near).sum();
+        // Each part ends at the rounded sum of those before it and itself, so that together they
+        // are all that is shown.
+        let (mut before, mut given) = (0., 0);
+        let parts = (first..end).map(|pixel| {
+            before += near(pixel);
+            let part = match sum > 0. {
+                true => before / sum,
+                // Past the picture's edge, its nearest pixel.
+                false => 1.,
+            };
+            let to = (part * shown * ONE as f32 + 0.5) as u16;
+            to - std::mem::replace(&mut given, to)
+        });
+        let parts = parts.collect();
         Weights {
             first: first as usize,
             parts,

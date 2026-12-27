@@ -140,6 +140,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-scroll-snap", native_tables::uses_scroll_snap),
     ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),
+    ("--has-selection-events", features::selection_events),
     ("--has-set-scheme", link::plan_uses_set_scheme),
     ("--has-share", features::share_required),
     ("--has-shared-elements", features::shared_elements),

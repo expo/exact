@@ -115,7 +115,7 @@ final class SplitHost {
       // the current projection even when no route changed.
       if activeColumns[outlet] == [0, 1], entries.count == 1, let root = entries.first,
         let secondary = nav(outlet: outlet, column: 1), let primary = view.navigation[outlet],
-        primary.topViewController === buildController(root),
+        routePage(primary.topViewController) === buildController(root),
         secondary.splitViewController != nil,
         view.routeSplitWidths()[root.route] != nil
       {

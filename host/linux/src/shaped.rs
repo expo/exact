@@ -123,10 +123,8 @@ impl Run {
         if f.numeric != 0 {
             add(pango::AttrFontFeatures::new("tnum=1").into());
         }
-        // Pango reads an unspecified language from the process locale.
-        if self.language != Language::default() {
-            let language = pango::Language::from_string(self.language.tag());
-            add(pango::AttrLanguage::new(&language).into());
+        if let Some(language) = spoken(self.language) {
+            add(language.into());
         }
         if self.decoration & 1 != 0 {
             add(pango::AttrInt::new_underline(pango::Underline::Single).into());
@@ -408,6 +406,12 @@ impl Measurer {
         }
         Metrics::new(w, height, baseline)
     }
+}
+
+/// Pango reads an unspecified language from the process locale.
+pub(crate) fn spoken(language: Language) -> Option<pango::AttrLanguage> {
+    (language != Language::default())
+        .then(|| pango::AttrLanguage::new(&pango::Language::from_string(language.tag())))
 }
 
 /// The language a text inherits.

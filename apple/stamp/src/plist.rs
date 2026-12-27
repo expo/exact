@@ -84,6 +84,9 @@ pub fn validate_apple_version(field: &str, raw: &str) -> Result<(), StampError> 
     }
 }
 
+/// The oldest iOS that an app linked from an Exact checkout runs on.
+pub const LINKED_MINIMUM: &str = "16.0";
+
 /// Resolve the same deployment requirement for a stamped host and a per-app link.
 pub fn minimum_os(
     manifest: &contract::Manifest,
@@ -103,7 +106,7 @@ pub fn minimum_os(
         if parse_ver(version) < parse_ver(floor) {
             return Err(StampError::new(
                 "stamp.minimum-os-too-low",
-                format!("host.ios.minimumOS {version:?} < host minimum {floor}"),
+                format!("host.ios.minimumOS {version:?} < host minimum {floor}. Set it to \"{floor}\" or later."),
             ));
         }
     }

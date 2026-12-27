@@ -123,7 +123,7 @@ impl Session {
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
-                Focus(_) | Blur | BlurField(_) => self.host_commands.push(command),
+                Focus(_) | Blur | BlurField(_) | TextRange(..) => self.host_commands.push(command),
                 // The engine has stored it.
                 SetScheme(_) => {}
                 _ => {}

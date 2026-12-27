@@ -27,6 +27,24 @@ fn direct_profile(request: &Request) -> bool {
         .is_none_or(|value| value.eq_ignore_ascii_case("direct"))
 }
 
+/// What a build says of `host.ios.minimumOS`. An app linked from a checkout can go lower than
+/// one on a prebuilt host.
+fn minimum_os(request: &Request, manifest: &contract::Manifest) -> Option<Diagnostic> {
+    use exact_apple_stamp::{host_manifest::SdkMetadata, plist, SdkTarget};
+    let host = SdkMetadata::default_for(SdkTarget::Device).minimum_os_version;
+    let mut message = plist::minimum_os(manifest, Some(&host)).err()?.message;
+    let mut id = ids::CHECK_FINDING;
+    let linked = direct_profile(request) || request.flags.get("release") == Some(&true);
+    if linked && plist::minimum_os(manifest, Some(plist::LINKED_MINIMUM)).is_ok() {
+        if request.flag("strict") {
+            return None;
+        }
+        id = ids::CHECK_WARNING;
+        message += " Only an app that is linked whole from an Exact checkout runs on an older iOS. A build on a prebuilt host, such as one with `--profile app-drop`, is refused.";
+    }
+    Some(Diagnostic::new(id, message).actual("host.ios.minimumOS"))
+}
+
 fn check_standalone(
     request: &Request,
     host: &str,
@@ -55,6 +73,9 @@ fn check_standalone(
     if keeps {
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);
         exact_apple_tool::build::check_secret_owner(named.unwrap_or(&Default::default()))?;
+    }
+    if host == "android" && exact_apple_tool::build::keeps_secrets(root) {
+        exact_android_tool::check_secret_owner(map.admitted_manifest().map(|(m, _)| &m.json))?;
     }
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
@@ -557,6 +578,30 @@ fn check_report(
                 && contract_lower::undescribed(&d.error.id).is_none()
         };
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
+            // An empty identifier can fail the manifest schema before host admission.
+            if host == "android"
+                && report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.error.id == "app-manifest")
+            {
+                let root = path.parent().unwrap_or(&request.cwd);
+                if exact_apple_tool::build::keeps_secrets(root)
+                    && contract::Manifest::read_diagnostics(root).is_err_and(|errors| {
+                        errors.iter().any(|e| {
+                            matches!(
+                                e.pointer.as_str(),
+                                "/app" | "/app/id" | "/host/android/applicationId"
+                            )
+                        })
+                    })
+                {
+                    findings.push(Diagnostic::new(
+                        ids::CHECK_FINDING,
+                        exact_android_tool::SECRET_OWNER,
+                    ));
+                }
+            }
             unchecked = request.host;
             return None;
         }
@@ -834,6 +879,10 @@ fn check_report(
         if host == "ios" && settings.is_some_and(blank) {
             let message = "No PNG in `icons` of app.json has `\"sizes\": \"1024x1024\"`, so the app that `exact build ios` links whole has a blank icon. List an opaque PNG of 1024 × 1024 pixels with that size.";
             findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"));
+        }
+        let manifest = map.admitted_manifest().filter(|_| host == "ios");
+        if let Some((manifest, _)) = manifest.filter(|_| request.verb == "check") {
+            findings.extend(minimum_os(request, manifest));
         }
         let instead = match host {
             "web" | "android" => None,
