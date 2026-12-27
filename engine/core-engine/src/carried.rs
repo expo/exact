@@ -1052,8 +1052,40 @@ pub(crate) mod atoms;
 pub(crate) mod markdown;
 
 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
-pub(super) fn markdown_text(text: &str) -> String {
-    exact_markdown::pieces(text)
+pub(super) fn markdown_pieces(text: &str, transform: u8) -> Vec<exact_markdown::Piece> {
+    let mut pieces = exact_markdown::pieces(text);
+    transform_pieces(&mut pieces, transform);
+    pieces
+}
+
+/// Applies `text-transform` to the words that a reader shows. The source keeps its references,
+/// its syntax and its addresses.
+#[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
+fn transform_pieces(pieces: &mut [exact_markdown::Piece], transform: u8) {
+    use exact_core::style_ir::apply_text_transform;
+    if transform == 0 {
+        return;
+    }
+    // A word can go on in the next piece, so each is read after the word before it. A pill is
+    // no part of the words beside it.
+    let mut word = String::new();
+    for piece in pieces {
+        if piece.atom.is_some() {
+            word.clear();
+            piece.text = apply_text_transform(&piece.text, transform).into();
+            continue;
+        }
+        let start = apply_text_transform(&word, transform).len();
+        word.push_str(&piece.text);
+        piece.text = apply_text_transform(&word, transform)[start..].into();
+        let kept = word.rfind([' ', '\n']).unwrap_or(0);
+        word.drain(..kept);
+    }
+}
+
+#[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
+pub(super) fn markdown_text(text: &str, transform: u8) -> String {
+    markdown_pieces(text, transform)
         .into_iter()
         .map(|p| p.text)
         .collect()

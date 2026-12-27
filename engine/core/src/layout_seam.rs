@@ -128,6 +128,8 @@ pub struct FontSize {
     pub alignment: u8,
     /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow, bit 5: single-line editor, bit 6: Markdown, bit 7: AppKit field without the system's border.
     flags: u8,
+    /// The `text-transform` of a Markdown source, for its reader to apply.
+    transform: u8,
     /// A named style's leading times the size; `None` is normal.
     leading_bits: u32,
     pub face: crate::style_ir::TextFace,
@@ -151,8 +153,10 @@ impl FontSize {
     pub fn field(self) -> bool {
         self.flags & 1 != 0
     }
-    pub fn with_markdown(mut self, enabled: bool) -> Self {
-        self.flags = (self.flags & !64) | (u8::from(enabled) << 6);
+    /// The font of a Markdown source, whose reader applies `transform` to the words it shows.
+    pub fn with_markdown(mut self, transform: u8) -> Self {
+        self.flags |= 64;
+        self.transform = transform;
         self
     }
     pub fn is_markdown(self) -> bool {

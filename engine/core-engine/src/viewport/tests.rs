@@ -81,6 +81,7 @@ fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
         single_line_field: false,
         bare_field: false,
         markdown: false,
+        transform: 0,
         white_space: 0,
         text_overflow: 0,
         face: TextFace::default(),
@@ -101,6 +102,12 @@ fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
     };
     f(&markup);
     assert_eq!(log.borrow().runs[0].0, "Hello");
+    f(&TextRequest {
+        text: "Q&amp;A",
+        transform: 1,
+        ..markup
+    });
+    assert_eq!(log.borrow().runs[0].0, "Q&A");
     let plain = measure_points::<0>(Box::new(SpyPlatform(Rc::clone(&log))));
     plain(&markup);
     assert_eq!(log.borrow().runs[0].0, markup.text);
