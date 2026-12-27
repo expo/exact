@@ -268,7 +268,7 @@ impl Runtime {
                 }
             } else if !matches!(
                 kind,
-                "service interface" | "service provider" | "module service"
+                "service interface" | "service provider" | "module class"
             ) {
                 errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
             }
@@ -287,9 +287,11 @@ impl Runtime {
                         "activity-alias" | "permission" | "uses-library"
                     ) =>
                 {
-                    // The class of a module's own service is compiled later, with the release class.
-                    let own = approvals::module_service(c);
-                    retain(if own { "module service" } else { &c.element }, &c.name);
+                    // The class of a module's own service is compiled later, with the release class,
+                    // and so is a standard package's provider.
+                    let own = approvals::module_service(c)
+                        || c.element == "provider" && c.name.starts_with("exact.modules.");
+                    retain(if own { "module class" } else { &c.element }, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
                             if value == "androidx.startup" {
@@ -512,6 +514,12 @@ impl Libraries {
             }
         }
         Ok(libs)
+    }
+
+    /// Adds a component whose class is in the Kotlin of a standard package.
+    pub(super) fn declare(&mut self, component: exact_module_schema::android::Component) {
+        let component = BundleContribution::AndroidComponent(component);
+        self.approvals.selected.insert(component);
     }
 
     pub(super) fn publish(

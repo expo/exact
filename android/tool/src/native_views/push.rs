@@ -2,6 +2,7 @@
 
 use super::{libraries::Libraries, library, maps, scanner, webkit, write, Result};
 use exact_module_schema::{local, Target};
+use exact_pkg_clipboard as clipboard;
 use exact_pkg_notifications as notifications;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -22,10 +23,18 @@ pub(crate) fn used(plan: &exact_plan::Plan) -> bool {
     provider(plan).is_some()
 }
 
-/// The packages in the release record: those with libraries that the build links.
+/// The clipboard package of an app that copies pictures. Its provider is in the app's manifest.
+fn pictures(plan: &exact_plan::Plan) -> Option<&str> {
+    let mut ids = plan.modules.iter().map(|row| plan.str(row.package));
+    ids.find(|id| local::provider_interface(id) == clipboard::PACKAGE_ID)
+        .filter(|_| local::sanitizes_clipboard(plan, clipboard::WRITE_PNG))
+}
+
+/// The packages in the release record: those that link libraries or declare a component.
 pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     let mut ids = library::app_modules(plan);
     ids.extend(provider(plan).map(local::provider_interface));
+    ids.extend(pictures(plan).map(local::provider_interface));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
     ids.extend(maps::used(plan).then_some(maps::ID));
@@ -53,6 +62,15 @@ pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u
         }
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(notifications::PACKAGE_ID.into(), digest)].into()));
+    }
+    if let Some(id) = pictures(plan) {
+        let schema = local::clipboard_provider(plan, id, clipboard::schema(), Target::Android)?;
+        let mut hash = Sha256::new();
+        for (_, source) in clipboard::android_sources(&schema) {
+            hash.update(Sha256::digest(source));
+        }
+        let digest = format!("{:x}", hash.finalize());
+        linked.push((schema, [(clipboard::PACKAGE_ID.into(), digest)].into()));
     }
     if webkit::used(plan) {
         linked.push(webkit::record());

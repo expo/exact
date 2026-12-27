@@ -378,8 +378,12 @@ if [ -f "$nv_stage/src/calls.kt" ]; then
     has_local_calls=1
 fi
 has_clipboard_html=0
-if [ -f "$nv_stage/src/Sanitizer.kt" ]; then
+if [ -f "$nv_stage/src/WriteHtml.kt" ]; then
     has_clipboard_html=1
+fi
+has_clipboard_png=0
+if [ -f "$nv_stage/src/WritePng.kt" ]; then
+    has_clipboard_png=1
 fi
 has_audio_level=0
 if [ -f "$nv_stage/src/PlaybackLevel.kt" ]; then
@@ -468,7 +472,7 @@ fi
 delivery_assets
 exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
-[ "$has_clipboard_html" = 0 ] || exclude_libs=""
+[ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
@@ -713,6 +717,7 @@ for option in \
     "$has_ibc:ibex-carrier" \
     "$has_clipboard:clipboard-writer" \
     "$has_clipboard_html:clipboard-html" \
+    "$has_clipboard_png:clipboard-png" \
     "$has_status_bar:status-bar" \
     "$has_border_patterns:border-patterns" \
     "$has_shadows:box-shadows" \
@@ -754,6 +759,7 @@ for option in \
     "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
+    "$has_clipboard_png:png:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_delivery:delivery:Java_exact_android_ExactDelivery_bindRelease;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \

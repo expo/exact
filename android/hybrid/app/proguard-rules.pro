@@ -80,6 +80,10 @@
     public static native byte[] sanitizeHtml(byte[]);
     public static native byte[] plainText(byte[]);
 }
+# Only an app that copies pictures has this one.
+-keepclassmembernames class exact.modules.exact_clipboard.ExactClipboardSanitizer {
+    public static native byte[] sanitizePng(byte[]);
+}
 -keep class exact.android.ClipboardNative {
     public static native <methods>;
 }

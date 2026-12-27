@@ -632,6 +632,9 @@ pub(crate) fn stage_or_check(
                 write(dir, name, source)?;
                 sources += 1;
             }
+            if schema.operations.iter().any(|op| op.name == clipboard::WRITE_PNG) {
+                libraries.declare(clipboard::android_pictures());
+            }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
