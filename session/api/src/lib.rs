@@ -130,7 +130,11 @@ pub enum Op {
         times: Option<u32>,
     },
     TestDismissBrowser,
-    TestPointerMount(u32),
+    /// What a finger does that lands on this node and moves this far.
+    TestPointerMount {
+        node: u32,
+        by: [f64; 2],
+    },
     /// The generation of a mounted view that listens for this event.
     TestViewMount {
         node: u32,
@@ -402,8 +406,10 @@ pub enum Answer {
         node: u32,
         role: String,
     },
+    /// The finger scrolls the node this far, along the axes that the node scrolls.
     TestScrollPort {
         horizontal: bool,
+        by: [f64; 2],
     },
     TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),

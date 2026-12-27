@@ -1,6 +1,6 @@
 //! Items drawn on the CPU by the exact area each covers of a pixel, in f64: what the
 //! shader approximates. Nothing here is shared with the shader or the atlas.
-use exact_canonical::{Corners, Glyph, Item, Outlined, Page, Picture, Shape};
+use exact_canonical::{Corners, Fade, Glyph, Item, Outlined, Page, Picture, Shape};
 use exact_canonical_text::rasterize;
 
 /// Rows a pixel is cut into. Across a row the area is exact.
@@ -180,13 +180,31 @@ impl Seen<'_> {
     /// The page, blended an item at a time into 8-bit channels, as a GPU's target holds it.
     pub fn draw(&self, size: [u32; 2], background: [u8; 3]) -> Vec<u8> {
         let [red, green, blue] = background;
-        let mut out = [red, green, blue, 255].repeat((size[0] * size[1]) as usize);
-        let items = self.page.items.iter();
-        for ((x, y), ink) in items.flat_map(|item| self.inks(item, size)) {
-            let pixel = &mut out[((y * size[0] + x) * 4) as usize..][..4];
+        let pixels = (size[0] * size[1]) as usize;
+        let mut out = [red, green, blue, 255].repeat(pixels);
+        let blend = |pixel: &mut [u8], ink: [f64; 4]| {
             for (channel, colour) in pixel.iter_mut().zip(ink) {
                 let under = f64::from(*channel) * (1. - ink[3] / 255.);
                 *channel = (under + colour).round() as u8;
+            }
+        };
+        // What is drawn of each fade around the item, the innermost last.
+        let mut open: Vec<(&Fade, Vec<u8>)> = vec![];
+        let mut fades = self.page.fades.iter().peekable();
+        for (nth, item) in self.page.items.iter().enumerate() {
+            while let Some(fade) = fades.next_if(|fade| fade.items.start == nth) {
+                open.push((fade, vec![0; pixels * 4]));
+            }
+            let into = open.last_mut().map_or(&mut out, |(_, drawn)| drawn);
+            for ((x, y), ink) in self.inks(item, size) {
+                blend(&mut into[((y * size[0] + x) * 4) as usize..][..4], ink);
+            }
+            while let Some((fade, drawn)) = open.pop_if(|(fade, _)| fade.items.end == nth + 1) {
+                let into = open.last_mut().map_or(&mut out, |(_, drawn)| drawn);
+                for (pixel, ink) in into.chunks_mut(4).zip(drawn.chunks(4)) {
+                    let part = |i: usize| f64::from(ink[i]) * f64::from(fade.opacity) / 255.;
+                    blend(pixel, std::array::from_fn(part));
+                }
             }
         }
         out
@@ -206,9 +224,13 @@ impl Seen<'_> {
     /// an item or of its clip, and in what is translucent.
     pub fn blended(&self, size: [u32; 2]) -> Vec<bool> {
         let mut out = vec![false; (size[0] * size[1]) as usize];
-        let items = self.page.items.iter();
-        for ((x, y), ink) in items.flat_map(|item| self.inks(item, size)) {
-            out[(y * size[0] + x) as usize] |= (1e-6..255. - 1e-6).contains(&ink[3]);
+        for (nth, item) in self.page.items.iter().enumerate() {
+            let mut fades = self.page.fades.iter();
+            let faded = fades.any(|fade| fade.items.contains(&nth));
+            for ((x, y), ink) in self.inks(item, size) {
+                let through = (1e-6..255. - 1e-6).contains(&ink[3]) || faded && ink[3] > 0.;
+                out[(y * size[0] + x) as usize] |= through;
+            }
         }
         out
     }

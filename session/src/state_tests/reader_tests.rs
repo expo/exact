@@ -220,7 +220,10 @@ component App:
     };
     for op in [
         prefer.clone(),
-        Op::TestPointerMount(1),
+        Op::TestPointerMount {
+            node: 1,
+            by: [0., 1.],
+        },
         Op::TestBurst,
         Op::TestDismissBrowser,
         Op::TestSend {

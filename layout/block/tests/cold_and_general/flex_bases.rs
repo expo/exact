@@ -39,6 +39,43 @@ fn a_percentage_minimum_height_is_not_an_items_base() {
     );
 }
 
+/// The inner item is as low as its padding, whatever its negative margin takes from its content, and
+/// the outer one as tall as both items in it: 30px and 4px. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_negative_margin_makes_a_growing_item_no_lower_than_its_padding() {
+    let tall = |margin: f32, height: f32| {
+        let mut s = style(Display::Block);
+        (s.margin[0], s.size[1], s.flex_shrink) = (px(margin), px(height), 0.);
+        node(s, vec![])
+    };
+    let growing = |display, basis, padding: f32, items: Vec<Node>| {
+        let mut s = style(display);
+        s.flex_direction = FlexDirection::Column;
+        (s.flex_grow, s.flex_basis, s.flex_shrink) = (1., basis, 0.);
+        s.padding[2] = px(padding);
+        node(s, items)
+    };
+    for display in [Display::Flex, Display::Block] {
+        for basis in [px(0.), LengthValue::Percent(0.), LengthValue::Auto] {
+            let inner = growing(display, basis, 4., vec![tall(-50., 10.)]);
+            let outer = growing(Display::Flex, basis, 0., vec![tall(0., 30.), inner]);
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.size[1] = px(20.);
+            assert_boxes(
+                node(column, vec![outer]),
+                &[
+                    [0., 0., 320., 20.],
+                    [0., 0., 320., 34.],
+                    [0., 0., 320., 30.],
+                    [0., 30., 320., 4.],
+                    [0., -50., 320., 10.],
+                ],
+            );
+        }
+    }
+}
+
 /// A percentage limit counts no repeated rows in a grid's flex base size, and one in pixels does.
 /// The numbers are Chromium's, and for the percentages Firefox's too.
 #[test]

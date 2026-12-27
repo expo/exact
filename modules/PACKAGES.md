@@ -1433,8 +1433,8 @@ component App:
 
 Each marker is a view of its own, so cap a list of markers at about 200. For a
 directory of thousands of places, put them into one
-[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. On Android and
-the web, `map-points` draws all of its points without a view for each:
+[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. Use `map-points` with
+`cluster` to group nearby places on iOS, macOS, Android and the web:
 
 ```contract
 use Map, MapCenter, MapFilter from "@exact/maps"
@@ -1467,11 +1467,13 @@ component App:
   `id` beside its `geometry`, a text or a whole number. `exact check` reads a
   file of the app and refuses another shape or a missing ID. The map reports
   such a file from a server, or one that does not arrive, through
-  `unavailable`. On the web, when you change `src`, the previous points
+  `unavailable`. On iOS, macOS and the web, when you change `src`, the previous points
   stay on the map until the replacement file passes these checks. A late
   response from a file you no longer want cannot replace them.
-- `cluster` draws near points as one circle with their number. A press on it
-  moves in until it opens and then sends `onregionchange`, as a pan does.
+- `cluster` draws near points as one circle with their number. Pressing it
+  zooms in to separate the places. The map sends `onregionchange` when
+  the camera settles. At zoom 22 on iOS and macOS, only places at the same
+  map position stay grouped. Use a list to let people choose among them.
 - `pointpress` receives the ID of a pressed point. With more than one
   `map-points`, use IDs that differ between the files.
 - `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
@@ -1483,12 +1485,10 @@ component App:
   empty list shows no point, and `none` shows all. A change sends only the name
   of the property and the values to the map, and leaves the camera alone.
 
-Assistive technology does not find these points, since they are part of the
-picture. Show the places in a list beside the map too, and let a row open the
-same card.
-
-iOS and macOS do not draw `map-points` yet, and `exact check` refuses it there.
-Show `map-marker` for the places within the bounds of `onregionchange`.
+On iOS and macOS, VoiceOver reads the number of places in a cluster and
+the ID of an individual point. On Android and the web, the points are part of
+the picture. Show the places in a list beside the map too, and let a row open
+the same card.
 
 ### `@exact/media`
 

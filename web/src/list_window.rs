@@ -51,6 +51,8 @@ pub(crate) struct Window {
     pub recycle: bool,
     pub item_only_key: bool,
     images: bool,
+    /// The page around the list can be covered while the window scrolls another one.
+    covered: bool,
     pub row_root: usize,
 }
 
@@ -324,6 +326,10 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             // A constrained ancestor can shrink the auto-overflow list into its own port.
             let owner = plan.node(site);
             let kind = NodeType::from_wire(owner.node_type);
+            // The window scrolls this box. Its own admission checks the boxes around it.
+            if crate::page_scroll::scrolls(plan, site) {
+                break;
+            }
             (!matches!(kind, Some(NodeType::ScrollView | NodeType::List))
                 && in_flow(&owner)
                 && !any_style(&owner, &[OverflowY, OverflowX])
@@ -467,6 +473,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         recycle,
         item_only_key,
         images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
+        covered: document && crate::page_scroll::selected(plan) && crate::routes::layered(plan),
         row_root: root,
     })
 }
@@ -852,6 +859,7 @@ window_flags! {
     glides => window.glides,
     fragment_children => window.fragment_children,
     images => window.images,
+    covered => window.covered,
     no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,
@@ -1098,6 +1106,7 @@ pub(crate) fn runtime(
             ("row-content", selection.row_content),
             ("pages", selection.page_items_indexed.is_some()),
             ("discovers", !development && selection.lazy),
+            ("covered", selection.covered),
             ("document-port", selection.document),
             ("either-port", either_port),
             ("document-kept-port", selection.measured_document),

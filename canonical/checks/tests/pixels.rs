@@ -33,7 +33,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 10] = [
+const OWN: [Own; 12] = [
     Own {
         name: "text",
         page: "text",
@@ -59,7 +59,17 @@ const OWN: [Own; 10] = [
     picture("picture-end", &[[0, -91]]),
     cut("cut", &[]),
     cut("cut-end", &[[0; 2], [0; 2], [0; 2], [0; 2], [0, -48]]),
+    fade("fade", &[]),
+    fade("fade-end", &[[0; 2], [0, -41]]),
 ];
+const fn fade(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "fade",
+        size: [180, 205],
+        moved,
+    }
+}
 const fn cut(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
     Own {
         name,
@@ -398,11 +408,15 @@ fn every_device_covers_the_same_part_of_each_pixel() {
             }
         }
         for items in frames {
-            let groups = page.groups.clone();
+            let (groups, fades) = (page.groups.clone(), vec![]);
             let drawn = screen.draw(
                 size,
                 [0; 3],
-                &Page { items, groups },
+                &Page {
+                    items,
+                    groups,
+                    fades,
+                },
                 &pictures(),
                 &scrolled,
             );
@@ -556,6 +570,13 @@ fn seeded_square_clip_is_refused() {
         let square = |page: &mut Page| page.groups[group].corners = Corners::default();
         refused("cut", |_| (), square);
     }
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_opacity_is_refused() {
+    refused("fade", |_| (), |page| page.fades[0].opacity += 9);
+    refused("fade", |_| (), |page| page.fades.clear());
 }
 
 #[test]
