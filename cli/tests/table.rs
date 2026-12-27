@@ -4,6 +4,8 @@
 
 #[path = "table/android.rs"]
 mod android;
+#[path = "table/android_location.rs"]
+mod android_location;
 #[path = "table/android_pointer.rs"]
 mod android_pointer;
 #[path = "table/authored.rs"]

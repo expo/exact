@@ -824,6 +824,36 @@ fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
     assert_eq!(text(&host, "result"), "1 10 15");
 }
 
+/// A display has no lock keys, so they are off.
+#[test]
+fn a_press_names_its_element_and_its_pointer() {
+    let mut host = support::boot(
+        r#"component App:
+  state result = ""
+  action pick(e: MouseEvent):
+    result = `${e.target} ${e.pointerType}${e.getModifierState("CapsLock") ? " caps" : ""}`
+  view:
+    column:
+      button press=pick testId="save" id="save" appearance="none" height=48 width=200:
+        text "Save" id="label" width=80 height=30
+      text result testId="result"
+"#,
+        (320, 200),
+    );
+    let save = shown(&host, "save");
+    let edge = (save.x as f32 + 1., save.y as f32 + 1.);
+    let label = (save.x as f32 + 20., save.y as f32 + 24.);
+    click(&mut host, label);
+    assert_eq!(text(&host, "result"), "label mouse");
+    finger(&mut host, label, &[]);
+    assert_eq!(text(&host, "result"), "label touch");
+    click(&mut host, edge);
+    assert_eq!(text(&host, "result"), "save mouse");
+    host.press(host.find("save").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "save ");
+}
+
 #[cfg(feature = "dialogs")]
 #[test]
 fn seeded_click_uses_the_centered_dialog() {
@@ -836,6 +866,55 @@ fn seeded_click_uses_the_centered_dialog() {
     let r = shown(&host, "yes");
     click(&mut host, ((r.x + 5) as f32, (r.y + 6) as f32));
     assert_eq!(text(&host, "log"), "5 6");
+}
+
+#[test]
+fn a_backdrop_covers_the_page_in_the_scheme_of_its_dialog() {
+    let source = |scheme: &str, rows: &str, id: &str| {
+        format!(
+            r##"theme:
+  veil="light-dark(#0000ff80, #00ff0080)"
+component App:
+  view:
+    column width="100%" height="100%" background-color="#ff0000":
+      button "Ask" command="show-modal" commandfor="{id}" testId="ask"
+      dialog id="sure" closedby="any" width=100 height=60 {scheme} aria-label="Sure":
+{rows}        text "Sure?" testId="sure-text"
+      dialog id="plain" width=100 height=60 aria-label="Plain":
+        text "Plain"
+"##
+        )
+    };
+    let block = |rows: &str| format!("        ::backdrop:\n          {rows}\n");
+    let color = block("background-color=\"veil\"");
+    let blur = block("backdrop-filter=\"blur(8px)\"");
+    // The page is red. What covers it is half blue, half green, or the 30% black of the host.
+    let (blue, green) = (0xff7f_0080, 0xff7f_8000);
+    let host_dim = if cfg!(feature = "dialogs") {
+        0xffb2_0000
+    } else {
+        0xffff_bfbf
+    };
+    for (scheme, rows, id, light, dark) in [
+        ("", color.as_str(), "sure", blue, green),
+        ("color-scheme=\"dark\"", &color, "sure", green, green),
+        ("color-scheme=\"light\"", &color, "sure", blue, blue),
+        ("", &blur, "sure", host_dim, host_dim),
+        ("", &color, "plain", host_dim, host_dim),
+    ] {
+        let mut host = support::boot(&source(scheme, rows, id), (300, 200));
+        let corner = |host: &mut Host| *host.stage().frame.pixels.last().unwrap();
+        assert_eq!(
+            corner(&mut host),
+            0xffff_0000,
+            "a closed dialog covers nothing"
+        );
+        click_on(&mut host, "ask");
+        assert_eq!(corner(&mut host), light, "{scheme} {rows} {id}");
+        host.set_dark(true);
+        host.frame().unwrap();
+        assert_eq!(corner(&mut host), dark, "{scheme} {rows} {id}, dark");
+    }
 }
 
 fn right_to_left_rail(snap: &str) -> Host {

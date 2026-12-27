@@ -53,10 +53,14 @@ fn a_selection_and_a_selection_action_give_a_range_that_a_commit_takes_back() {
     }
     let field = APP.replace(MENU, "");
     assert_ne!(field, APP);
-    for host in ["web", "android", "linux", "windows"] {
+    assert_eq!(refused(&field, "web").2, "");
+    for host in ["android", "linux", "windows"] {
         let (id, line, message) = refused(&field, host);
         assert_eq!((id.as_str(), line), ("lower-text-range", 5), "{host}");
-        assert!(message.contains("requires iOS or macOS"), "{message}");
+        assert!(
+            message.contains("requires the web, iOS or macOS"),
+            "{message}"
+        );
     }
     // The order of the two arguments is free.
     let swapped = "commitTextRange(replacement=some(reading), range=range)";

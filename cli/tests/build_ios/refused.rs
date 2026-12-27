@@ -206,3 +206,74 @@ component App
         }
     }
 }
+
+#[cfg(not(windows))]
+#[test]
+fn an_unsigned_build_gives_the_repair_of_the_check() {
+    let (app, pack) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    super::make_app(app.path());
+    super::make_host_pack(pack.path(), super::SdkTarget::Device);
+    let source = r#"component App
+  state row = "stay"
+  action grade
+    row = "done"
+  view
+    column gesture="swipe(right, haptic=outward)" swiperight=grade
+      text row
+"#;
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    let build = format!("build ios --unsigned --host-pack {}", pack.path().display());
+    let refused = &super::mobile(app.path(), &build, false)["findings"][0];
+    let checked = &findings(app.path(), "ios")[0];
+    assert_eq!(refused["message"], checked.message.as_str());
+    let message = &checked.message;
+    assert!(
+        message.contains("`prop.gesture.haptic`") && message.contains("Omit `haptic`"),
+        "{message}"
+    );
+    assert_eq!(refused["range"]["line"], 6);
+}
+
+#[test]
+fn a_check_and_a_plan_refuse_the_same_input_types() {
+    let app = TempDir::new().unwrap();
+    super::make_app(app.path());
+    for (ty, refused) in [
+        ("month", true),
+        ("week", true),
+        ("date", false),
+        ("color", false),
+        ("text", false),
+    ] {
+        let source = format!(
+            r#"component App
+  state due = ""
+  action set(next: string)
+    due = next
+  view
+    input type="{ty}" value=due change=set aria-label="Due"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let checked = findings(app.path(), "ios");
+        let plan = super::mobile(app.path(), "build ios --plan", false);
+        let reasons = plan["result"]["native_reasons"].as_array().unwrap();
+        assert_eq!(reasons.len(), usize::from(refused), "{ty}: {plan}");
+        assert_eq!(checked.len(), usize::from(refused), "{ty}: {checked:?}");
+        if refused {
+            let (check, reason) = (&checked[0], &reasons[0]);
+            let key = format!("host.ios.unpresented-control.{ty}");
+            assert_eq!(check.actual.as_deref(), Some(key.as_str()));
+            assert_eq!(check.range.as_ref().unwrap().line, 6);
+            let detail = reason["detail"].as_str().unwrap();
+            assert_eq!(check.message, detail);
+            for part in [
+                format!("type=\"{ty}\"").as_str(),
+                "a `select`",
+                "a text field",
+            ] {
+                assert!(detail.contains(part), "{detail}");
+            }
+        }
+    }
+}

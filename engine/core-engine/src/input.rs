@@ -19,9 +19,13 @@ mod kinds;
 mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
+mod secure;
 mod windows;
 #[cfg(exact_native)]
 pub(crate) use kinds::native_kind;
+pub(crate) use secure::MASKED;
+#[cfg(any(exact_native, exact_engine_development))]
+pub(crate) use secure::{mask, SecureEdit};
 pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
@@ -49,9 +53,6 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     }
 }
 
-/// What a secure field's typed value is recorded as.
-pub(super) const MASKED: &str = "•••";
-
 /// Bound the key before decoding it, even in a session without a key receiver.
 #[cfg(exact_native)]
 fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'static str> {
@@ -59,41 +60,6 @@ fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'s
         return Err("key input exceeds 256 UTF-8 bytes; send one keyboard record");
     }
     Ok(())
-}
-
-#[cfg(any(exact_native, exact_engine_development))]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SecureEdit {
-    Text,
-    Compound,
-}
-
-/// Compound key and composition payloads can supply several values.
-#[cfg(any(exact_native, exact_engine_development))]
-pub(super) fn mask(event: &mut Event) -> SecureEdit {
-    match event {
-        Event::Text { text, .. }
-        | Event::Paste { text, .. }
-        | Event::Field {
-            action: FieldAction::Change(text),
-            ..
-        } => {
-            text.clear();
-            return SecureEdit::Text;
-        }
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-        Event::Key { key, .. } => key.clear(),
-        Event::Shown { input, .. } => return mask(input),
-        Event::Observed { record, value } => {
-            record.value_offset = 0;
-            record.value_count = 0;
-            value.clear();
-        }
-        #[cfg(exact_native)]
-        Event::Native { value, .. } => value.clear(),
-        _ => {}
-    }
-    SecureEdit::Compound
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -156,103 +122,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref()?;
         let id = session.shown_target(&self.view.numbers, node, generation)?;
         Some((session, id))
-    }
-
-    pub(super) fn is_secure_slot(
-        &self,
-        session: &Session<DATA, SELECT>,
-        id: SlotId,
-        site: exact_core_plan::Site,
-    ) -> bool {
-        let row = session.reader().get(id);
-        let textarea = row.as_ref().is_some_and(|row| {
-            row.properties
-                .string(StringProperty::SemanticTag)
-                .is_some_and(|tag| tag == "textarea")
-        }) || (site.declaration != exact_core_plan::lists::VIEW
-            && self
-                .plan
-                .node(exact_plan::NodesId(site.declaration))
-                .bindings
-                .iter()
-                .any(|b_id| {
-                    let b = self.plan.binding(b_id);
-                    b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_core_plan::vocab::PropId::SemanticTag as u16
-                        && exact_core_plan::literal_value(&self.plan, &b)
-                            .is_some_and(|v| v.as_str() == Some("textarea"))
-                }));
-        if textarea {
-            return false;
-        }
-        let properties = row.as_ref().map(|row| &row.properties);
-        carried::control_is(properties, self.view.sites.control(site), "password")
-    }
-
-    /// The event types into a password field.
-    #[cfg(any(exact_native, exact_engine_development))]
-    pub(super) fn secure(&self, event: &Event) -> bool {
-        #[cfg(exact_native)]
-        use exact_scene::NativeEvent as E;
-        let node = match event {
-            Event::Text { node, .. }
-            | Event::Paste { node, .. }
-            | Event::Field {
-                node,
-                action: FieldAction::Change(_),
-            } => *node,
-            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-            Event::Key { node, .. } => *node,
-            Event::Shown { input, .. } => return self.secure(input),
-            #[cfg(exact_native)]
-            Event::Native {
-                kind: E::ControlChange | E::MarkedInput | E::CompositionStart | E::CompositionEnd,
-                request,
-                ..
-            } if *request & 1 != 0 => return true,
-            #[cfg(exact_native)]
-            Event::Native {
-                target,
-                kind:
-                    E::ControlChange
-                    | E::Key
-                    | E::SelectionChange
-                    | E::RangeReplacement
-                    | E::Paste
-                    | E::MarkedInput
-                    | E::CompositionStart
-                    | E::CompositionEnd,
-                ..
-            } => target.node,
-            #[cfg(exact_native)]
-            Event::Observed { record, .. }
-                if matches!(
-                    Observed::of(record.kind),
-                    Some(Observed::Value | Observed::Composition)
-                ) =>
-            {
-                if self
-                    .shown_node(record.node, record.node_generation)
-                    .is_none()
-                {
-                    return true;
-                }
-                record.node
-            }
-            _ => return false,
-        };
-        self.secure_node(node)
-    }
-
-    #[cfg(any(exact_native, exact_engine_development))]
-    pub(super) fn secure_node(&self, node: u32) -> bool {
-        let Some((session, id)) = self.mounted_node(node) else {
-            return false;
-        };
-        self.view
-            .sites
-            .site(session.core(), id)
-            .is_some_and(|(_, site)| self.is_secure_slot(session, id, site))
     }
 
     pub(super) fn test_target(&self, name: &str) -> Option<SlotId> {
@@ -1248,13 +1117,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let record = released.unwrap_or(value);
-                let Some(event) = crate::carried::parse_keyboard_event(record) else {
+                let (locks, record) = crate::carried::split_locks(record);
+                let Some(mut event) = crate::carried::parse_keyboard_event(record) else {
                     return Verdict::AppRefused;
                 };
                 value.clear();
                 // A veto belongs to the entire key route, including capture handlers.
                 #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 let prior = self.session.as_mut().unwrap().drain_commands();
+                if exact_core_plan::EVENT_FACTS {
+                    let session = self.session.as_mut().unwrap();
+                    // The answer to an earlier event says nothing about this key.
+                    session.drain_named_commands("preventDefault");
+                    let focused = session.reader().resolve(target.node);
+                    event.1 =
+                        exact_core_plan::with_facts(event.1, session.key_facts(focused, locks));
+                }
                 let deliver = |engine: &mut Self| {
                     #[cfg(any(exact_host_appkit, exact_key_routes))]
                     if engine.view.sites.key_capture
@@ -1366,7 +1244,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {
                 let edge = self.view.scene.snapshot().padding_edge(target.node);
-                let Some(record) = gesture_commit::mouse(value, edge) else {
+                let Some((record, _flags, _offset)) = gesture_commit::mouse(value, edge) else {
                     return Verdict::AppRefused;
                 };
                 // The host applies a published invocation. Links and other defaults still need Press.
@@ -1376,6 +1254,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return self.dispatch(&mut Event::Press { node: target.node }, writes);
                     }
                 }
+                #[cfg(not(exact_core_no_std))]
+                let record =
+                    Self::press_facts(&self.view, session, target.node, _flags, _offset, record);
                 (Some(record), None, 0)
             }
             EventKind::Press | EventKind::Close => (None, None, 0),
@@ -1495,7 +1376,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
-    [primary, character]: [Option<Value>; 2],
+    optional: impl IntoIterator<Item = Value>,
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1503,6 +1384,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(primary.into_iter().chain(character));
+    fields.extend(optional);
     Value::record(fields)
 }

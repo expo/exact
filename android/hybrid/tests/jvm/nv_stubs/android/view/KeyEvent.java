@@ -6,6 +6,8 @@ public class KeyEvent {
     public static final int META_ALT_ON = 2;
     public static final int META_CTRL_ON = 0x1000;
     public static final int META_META_ON = 0x10000;
+    public static final int META_CAPS_LOCK_ON = 0x100000;
+    public static final int META_NUM_LOCK_ON = 0x200000;
     public static final int ACTION_DOWN = 0;
     public static final int ACTION_UP = 1;
     public static final int KEYCODE_BACK = 4;
@@ -37,10 +39,12 @@ public class KeyEvent {
     public boolean isAltPressed() { return (meta & META_ALT_ON) != 0; }
     public boolean isCtrlPressed() { return (meta & META_CTRL_ON) != 0; }
     public boolean isMetaPressed() { return (meta & META_META_ON) != 0; }
+    public boolean isCapsLockOn() { return (meta & META_CAPS_LOCK_ON) != 0; }
+    public boolean isNumLockOn() { return (meta & META_NUM_LOCK_ON) != 0; }
     public boolean isSystem() { return keyCode == KEYCODE_VOLUME_UP; }
     public int getUnicodeChar() { return getUnicodeChar(meta); }
     public int getUnicodeChar(int meta) {
-        if ((meta & ~META_SHIFT_ON) != 0 || keyCode < KEYCODE_A || keyCode > KEYCODE_Z) return 0;
-        return ((meta & META_SHIFT_ON) != 0 ? 'A' : 'a') + keyCode - KEYCODE_A;
+        if ((meta & ~(META_SHIFT_ON | META_CAPS_LOCK_ON | META_NUM_LOCK_ON)) != 0 || keyCode < KEYCODE_A || keyCode > KEYCODE_Z) return 0;
+        return ((meta & (META_SHIFT_ON | META_CAPS_LOCK_ON)) != 0 ? 'A' : 'a') + keyCode - KEYCODE_A;
     }
 }

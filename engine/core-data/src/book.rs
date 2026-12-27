@@ -553,6 +553,7 @@ book! {
         }
         let record = turn(old.map(|cap| cap.record))?;
         if let Some(Capability { ticket, .. }) = old {
+            self.http.retain(|ask| ask.capability.ticket != ticket);
             self.live.remove(&ticket);
             self.retired.insert(ticket);
             self.cancelled.push(ticket);
@@ -590,7 +591,10 @@ book! {
 
     #[cfg(exact_live_reads)]
     fn feed_held(&self) -> Option<usize> {
-        self.feeds.held()
+        self.feeds.held(|index| {
+            let active = self.resources[index].held.active;
+            self.http.iter().any(|ask| Some(ask.capability) == active)
+        })
     }
 
     #[cfg(exact_live_reads)]

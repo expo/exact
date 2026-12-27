@@ -598,10 +598,14 @@ impl Modules {
         }
     }
 
-    /// The app's web module and the scripts that it imports statically, by their published paths.
+    /// The app's web module, the entries of its packages and the scripts that they import
+    /// statically, by their published paths.
     pub(crate) fn opening_scripts(&self, files: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
-        let mut left: Vec<String> = self.loaders.get("app").cloned().into_iter().collect();
+        // No setting can name a file under `exact-pkg/local/`.
+        let entries = self.loaders.values();
+        let entries = entries.filter(|path| !path.starts_with("exact-pkg/local/"));
+        let mut left: Vec<String> = entries.cloned().collect();
         while let Some(path) = left.pop() {
             let source = files.get(&path).map(|bytes| String::from_utf8_lossy(bytes));
             let Some(source) = source.filter(|_| found.insert(path.clone())) else {
@@ -659,10 +663,6 @@ impl Modules {
             .filter(|name| self.has_operation(name) && !self.uses_module_request(plan, name))
             .map(str::to_owned)
             .collect()
-    }
-
-    pub(crate) fn waits(&self, extension: &str) -> bool {
-        WAITS.contains(&extension) && waits(&self.loaders, extension)
     }
 
     pub(crate) fn uses_module_request(&self, plan: &Plan, name: &str) -> bool {
@@ -1094,11 +1094,16 @@ fn move_directory(assets: &mut BTreeMap<String, Vec<u8>>, from: &str) -> String 
     to
 }
 
-/// The name in the app's folder of a file that was published from `modules/web` or from the list
-/// `assets` of `app.json`.
+/// The name that an app has for a published file: its place in the app's folder if it comes from
+/// `modules/web` or the list `assets` of `app.json`, or `@exact/<package>/<file>`.
 pub(crate) fn source_name(app: &Path, published: &str) -> Option<String> {
-    let name = published.strip_prefix(APP_FILES)?;
     let digest = |part: &str| part.len() == 12 && part.bytes().all(|b| b.is_ascii_hexdigit());
+    if let Some(path) = published.strip_prefix("exact-pkg/") {
+        let (package, path) = path.split_once('/')?;
+        let (_, file) = path.split_once('/').filter(|(part, _)| digest(part))?;
+        return (package != "local").then(|| format!("@exact/{package}/{file}"));
+    }
+    let name = published.strip_prefix(APP_FILES)?;
     let moved = name.split_once('/').filter(|(part, _)| digest(part));
     let name = moved.map_or(name, |(_, rest)| rest);
     let own = format!("modules/web/{name}");

@@ -35,10 +35,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             f64::from(u8::from(down)),
             contact.pressure.into(),
             contact.at.modifiers,
-            [
-                self.plan.names_primary().then_some(Value::Bool(true)),
-                self.plan.names_character().then_some(Value::NONE),
-            ],
+            session.pointer_facts(id, [0.; 2]),
         );
         Some((id, kind, record))
     }
