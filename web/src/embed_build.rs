@@ -128,7 +128,8 @@ fn sanitize_embed_body(
         ("const domId=node.id", "const domId=__ownId(node.id)"),
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
-        ("new IntersectionObserver(intersectReport,", "__io(intersectReport,"),
+        ("new IntersectionObserver(", "__io("),
+        ("matchMedia(", "__media("),
         ("new BroadcastChannel(", "new __BC("),
     ];
     let shape_sites;
@@ -311,9 +312,9 @@ pub(crate) fn bundle_module(
     if page.retry_masks() {
         raw_body.to_mut().push_str(include_str!("retry-masks.js"));
     }
-    let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
     let [page_port, page_bar] = crate::page_scroll::embed_scripts(plan);
     raw_body.to_mut().push_str(&page_bar);
+    let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
     // A mount that refuses its first address still holds listeners, and the hash of the window.
     let address = match embed.history {
         HistoryMode::Document => "location.pathname+location.search",
@@ -415,6 +416,11 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         sanitized_body.contains("__io("),
         "const __io=(run,area)=>{const o=new IntersectionObserver((...a)=>routeEmbedAc.signal.aborted?o.disconnect():run(...a),area);__obs.push(o);return o;};\n  ",
     );
+    // A media query outlives the mount, so its listeners end with it.
+    let queries = crate::control_emission::pick(
+        sanitized_body.contains("__media("),
+        "const __media=q=>{const m=globalThis.matchMedia(q),add=m.addEventListener.bind(m);m.addEventListener=(t,f,o)=>add(t,f,{...Object(o),signal:__sig(o?.signal)});return m;};\n  ",
+    );
     // The root of this mount has the window's mode, as `body` has in a page of its own.
     let mode = crate::control_emission::optional(!page.root_mode.is_empty(), || {
         let words = crate::resource::quote(&page.root_mode);
@@ -483,19 +489,21 @@ export function mount(host,opts={{}}){{\n\
   const __activeEl=()=>{{const a=doc.activeElement;return a&&r.contains(a)?a:null;}};\n\
   const __byId=id=>{{const pid=instPrefix(id);return (typeof doc.getElementById==='function'?doc.getElementById(pid):null)||r.querySelector('[id=\"'+String(pid).replace(/\\\\/g,'\\\\\\\\').replace(/\"/g,'\\\\\"')+'\"]');}};\n\
   const __noop=()=>{{}};\n\
+  {page_port}\
   {adapter}\n\
+  const __obs=[],__chans=[],__timers=new Set(),__ends=[];\n\
+  const __retire=()=>{{for(const end of __ends.splice(0))try{{end({{type:'pagehide',persisted:false}});}}catch(e){{console.error(e);}}r.dispatchEvent(new Event('exact-retire'));}};\n\
   if(signal){{\n\
     if(signal.aborted)routeEmbedAc.abort(signal.reason);\n\
-    else signal.addEventListener('abort',()=>routeEmbedAc.abort(signal.reason),{{once:true,signal:routeEmbedAc.signal}});\n\
+    else signal.addEventListener('abort',()=>{{__retire();routeEmbedAc.abort(signal.reason);}},{{once:true,signal:routeEmbedAc.signal}});\n\
   }}\n\
-  const __obs=[],__chans=[],__timers=new Set();\n\
-  {page_port}\
   const __RO=typeof ResizeObserver==='function'?class extends ResizeObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
   const __MO=typeof MutationObserver==='function'?class extends MutationObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
-  {intersections}const __BC=typeof BroadcastChannel==='function'?class extends BroadcastChannel{{constructor(n){{super(n);__chans.push(this);}}}}:class{{postMessage(){{}}close(){{}}}};\n\
+  {intersections}{queries}const __BC=typeof BroadcastChannel==='function'?class extends BroadcastChannel{{constructor(n){{super(n);__chans.push(this);}}}}:class{{postMessage(){{}}close(){{}}}};\n\
   const __sig=s=>{{if(!s)return routeEmbedAc.signal;if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.any==='function')return AbortSignal.any([routeEmbedAc.signal,s]);const ac=new AbortController(),end=e=>ac.abort(e?.target?.reason);if(routeEmbedAc.signal.aborted||s.aborted)ac.abort(routeEmbedAc.signal.aborted?routeEmbedAc.signal.reason:s.reason);else{{routeEmbedAc.signal.addEventListener('abort',end,{{once:true,signal:ac.signal}});s.addEventListener('abort',end,{{once:true,signal:ac.signal}});}}return ac.signal;}};\n\
   const __on=(t,ev,fn,opt)=>t?.addEventListener?.(ev,fn,typeof opt==='object'&&opt?{{...opt,signal:__sig(opt.signal)}}:{{capture:!!opt,signal:routeEmbedAc.signal}});\n\
-  const addEventListener=(t,fn,opt)=>__on(window,t,fn,opt);\n\
+  // What the app ends when its page closes, it ends when its mount does.\n\
+  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on(window,t,fn,opt);}};\n\
   const setTimeout=(fn,ms,...a)=>{{const id=globalThis.setTimeout(()=>{{__timers.delete(id);fn(...a);}},ms);__timers.add(id);return id;}};\n\
   const setInterval=(fn,ms,...a)=>{{const id=globalThis.setInterval(fn,ms,...a);__timers.add(id);return id;}};\n\
   const clearTimeout=id=>{{__timers.delete(id);globalThis.clearTimeout(id);}};\n\
@@ -520,7 +528,7 @@ export function mount(host,opts={{}}){{\n\
   }},{{signal:routeEmbedAc.signal}});\n\
   {sanitized_body}\n\
   function navigate(url){{{navigate_body}}}\n\
-  function destroy(){{__baseDestroy?.();if(shadow&&host.shadowRoot)host.shadowRoot.textContent='';else r.remove();}}\n\
+  function destroy(){{__retire();__baseDestroy?.();if(shadow&&host.shadowRoot)host.shadowRoot.textContent='';else r.remove();}}\n\
   return {{destroy,navigate,get url(){{{url_getter}}}}};\n\
 }}\n"
     );

@@ -7,7 +7,7 @@ const BROWSER: &str =
     "AbortController AbortSignal Array ArrayBuffer BigInt BigUint64Array Blob Boolean \
     BroadcastChannel CSS CustomEvent DOMException DataView Date Element Error ErrorEvent Event \
     Float32Array Float64Array FontFace Function HTMLDialogElement HTMLElement Headers Image \
-    Infinity InputEvent Int32Array IntersectionObserver Intl JSON Map Math MessageChannel \
+    Infinity InputEvent Int32Array IntersectionObserver Intl JSON Map Math MediaMetadata MessageChannel \
     MessageEvent MouseEvent MutationObserver NaN Node Number Object OffscreenCanvas Promise \
     RangeError ReadableStream Reflect RegExp Request ResizeObserver Response Set ShadowRoot \
     String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams Uint32Array Uint8Array \
