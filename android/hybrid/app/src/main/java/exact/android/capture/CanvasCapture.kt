@@ -92,7 +92,13 @@ internal class CanvasCaptures(
         val bitmap = Bitmap.createBitmap(pixels(w), pixels(h), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.translate(-x * view.density, -y * view.density)
-        view.drawContents(canvas, node)
+        // The children alone, because the background and the border belong to the page.
+        val all = Float.POSITIVE_INFINITY
+        view.drawChildren(
+            canvas, node.children, canCache = false, cacheDepth = 0,
+            clipLeftDp = -all, clipRightDp = all, clipTopDp = -all, clipBottomDp = all,
+            suppressVideoPunch = true, skipCovered = false,
+        )
         return bitmap
     }
 
