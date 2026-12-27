@@ -24,7 +24,7 @@ extension ExactPasskeysModule {
     report: (String, Data, String) async throws -> Void
   ) async -> PasskeyUpdate {
     guard args.displayName == nil else { return PasskeyUpdate(status: .unknown) }
-    guard let handle = try? Base64URL(args.userId).data,
+    guard !args.rpId.allSatisfy(\.isWhitespace), let handle = try? Base64URL(args.userId).data,
       (1...64).contains(handle.count), handle.base64URL == args.userId
     else { return PasskeyUpdate(status: .refused) }
     do {

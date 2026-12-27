@@ -69,6 +69,7 @@ function login(capabilities) {
 test("only an explicit preference asks for immediate UI", async () => {
   let probes = 0;
   const {asked, get} = login(async () => { probes++; return {immediateGet: true}; });
+  await 0;
   await get();
   await get(false);
   await get(true);
@@ -76,9 +77,16 @@ test("only an explicit preference asks for immediate UI", async () => {
   expect(asked.map(r => r.uiMode)).toEqual([undefined, undefined, "immediate"]);
 });
 
+test("a pending capability never delays a press", async () => {
+  const {asked, get} = login(() => new Promise(() => {}));
+  expect((await get(true)).status).toBe("unsupported");
+  expect(asked).toEqual([]);
+});
+
 test("an unavailable immediate request never opens an ordinary sheet", async () => {
   for (const probe of [undefined, async () => ({immediateGet: false}), async () => { throw Error(); }]) {
     const {asked, get} = login(probe);
+    await 0;
     expect((await get(true)).status).toBe("unsupported");
     expect(asked).toEqual([]);
   }

@@ -1393,6 +1393,73 @@ export async function change() {
             remedy,
         );
     }
+    // Some hosts also report that no resource declares `change`.
+    let accepts = |op: &str, files: Files| {
+        let (out, _) = run(op, files);
+        let named = out
+            .findings
+            .iter()
+            .any(|f| f.message.contains("displayName"));
+        assert!(!named, "{op}: {:?}", out.findings);
+        assert!(
+            files.len() > 2 || out.exit_code == 0,
+            "{op}: {:?}",
+            out.findings
+        );
+    };
+    // The check refuses only what the source settles. The host answers the rest.
+    let written = |value: &str| {
+        let value = format!("displayName={value}");
+        let stated = "component App:\n  state shown: string? = none\n  state label = \"New\"\n";
+        details
+            .replace("component App:\n", stated)
+            .replace(r#"displayName="New name""#, &value)
+    };
+    let typed = |value: &str| {
+        String::from_utf8_lossy(update)
+            .replace("change()", "change(shown?: string)")
+            .replace(r#""New name""#, value)
+    };
+    for (contract, value, present) in [
+        (true, "none", Some(false)),
+        (true, "`${2} names`", Some(true)),
+        (true, "label", Some(true)),
+        (false, "`${shown}`", Some(true)),
+        (false, r#""New " + shown"#, Some(true)),
+        (false, "shown", None),
+        (false, r#"shown ? "New name" : undefined"#, None),
+    ] {
+        let source = if contract {
+            written(value)
+        } else {
+            typed(value)
+        };
+        let page = if contract { source.as_bytes() } else { page };
+        let files = [
+            ACCOUNT[0],
+            ("app.contract", page),
+            ("app.ts", source.as_bytes()),
+        ];
+        let files = if contract { &files[..2] } else { &files[..] };
+        for (host, refuses, remedy) in [
+            ("ios", true, "Remove `displayName`"),
+            ("macos", true, "Remove `displayName`"),
+            ("android", false, "Supply `displayName`"),
+            ("web", false, "Supply `displayName`"),
+        ] {
+            let op = format!("exact check {host}");
+            if present == Some(refuses) {
+                says(&op, files, remedy);
+            } else {
+                accepts(&op, files);
+            }
+        }
+    }
+    // A module option takes no optional value on any host.
+    let optional = written("shown");
+    let files = [ACCOUNT[0], ("app.contract", optional.as_bytes())];
+    says("exact check android", &files, "type-option-option");
+    says("exact check web", &files, "type-option-option");
     let whole = String::from_utf8_lossy(ACCOUNT[0].1);
     let without = whole.replace(r#"{"passkeys.rpId": "example.org"}"#, "{}");
     assert_ne!(whole, without);

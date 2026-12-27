@@ -1202,7 +1202,14 @@ fn passkey_names<'a>(
                         || value.is_void()
                         || (value.is_undefined()
                             && semantic.is_unresolved_reference(value.node_id()));
-                    known = Some(!absent);
+                    // These expressions never evaluate to `undefined`. Others need their type.
+                    let present = matches!(
+                        value,
+                        Expression::StringLiteral(_)
+                            | Expression::TemplateLiteral(_)
+                            | Expression::BinaryExpression(_)
+                    );
+                    known = (absent || present).then_some(present);
                     break;
                 }
             }

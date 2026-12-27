@@ -195,7 +195,7 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 179;
+const EXPECTED_CHECKS = 181;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
@@ -211,6 +211,7 @@ const SEEDS = [
   { tag: "passkeys-press", file: "passkeys/web/passkeys.mjs", edits: [["doc.hidden || win.navigator.userActivation?.isActive === false", "false"]], fails: "passkeys: a request without a press opens nothing" },
   { tag: "passkeys-busy", file: "passkeys/web/passkeys.mjs", edits: [['if (open) throw failure("busy", "Another passkey request is open.");', ""]], fails: "passkeys: a second request answers busy" },
   { tag: "passkeys-abort", file: "passkeys/web/passkeys.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "passkeys: an abort ends a waiting request" },
+  { tag: "passkeys-wait", file: "passkeys/web/passkeys.mjs", edits: [["made = await win.navigator.credentials[method]", "await 0; made = await win.navigator.credentials[method]"]], fails: "passkeys: an immediate request leaves in the task of the press" },
   { tag: "oauth-state", file: "oauth/web/oauth.mjs", edits: [["if (!constantTimeEqual(returnedState, state)) {", "if (false) {"]], fails: "oauth: a callback with another state is refused before the token exchange" },
   { tag: "oauth-s256", file: "oauth/web/oauth.mjs", edits: [["return base64UrlEncode(new Uint8Array(digest));", "return base64UrlEncode(new Uint8Array(digest).reverse());"]], fails: "oauth: WebCrypto S256 challenge matches RFC 7636" },
   { tag: "auth-session-destroy", file: "auth-session/web/auth-session.mjs", edits: [['activeCleanup(makeError("SESSION_DESTROYED"', 'void (makeError("SESSION_DESTROYED"']], fails: "auth-session: destroy ends an open sheet" },
@@ -632,6 +633,24 @@ ${["made", "signed"].map((id) => `      text (match ${id} { case some(r) => \`\$
         await page.getByRole("button", { name: "Register" }).click();
         await page.getByText("InvalidStateError", { exact: true }).waitFor({ timeout: 5000 });
         expect(await page.getByTestId("made").textContent()).toMatch(/^exists /);
+        // The app's first press finds the answer that the page asked for when it opened.
+        const first = await browser.newPage();
+        try {
+          await first.addInitScript(() => {
+            PublicKeyCredential.getClientCapabilities = async () => ({ immediateGet: true });
+            CredentialsContainer.prototype.get = async ({ uiMode }) => {
+              window.asked = [uiMode, navigator.userActivation.isActive];
+              throw new DOMException("", "NotAllowedError");
+            };
+          });
+          await first.goto(origin);
+          await first.getByLabel("Request options").fill(request);
+          await first.getByRole("button", { name: "Nearby" }).click();
+          await first.getByText("cancelled", { exact: true }).waitFor({ timeout: 5000 });
+          expect(await first.evaluate(() => window.asked)).toEqual(["immediate", true]);
+        } finally {
+          await first.close();
+        }
         // Nobody answers the next request. Another call still gets its reply.
         await cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled: false });
         await page.getByRole("button", { name: "Sign in" }).click();

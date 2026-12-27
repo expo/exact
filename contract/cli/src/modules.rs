@@ -500,7 +500,8 @@ fn call(
         match given.iter().position(|(n, _)| *n == f.name) {
             Some(i) => {
                 let value = given.remove(i).1;
-                if wrap {
+                // A written `none` leaves the option out.
+                if wrap && !matches!(value, Expr::None(_)) {
                     let at = value.span();
                     Expr::Some(Box::new(value), at)
                 } else {
@@ -797,14 +798,19 @@ pub(crate) fn passkey_names(file: &File, host: &str) -> Result<(), Vec<CompileEr
             return;
         }
         let display = args.iter().find_map(|arg| match arg {
-            Expr::NamedArg(key, _, at) if key == "displayName" => Some(*at),
+            Expr::NamedArg(key, value, at) if key == "displayName" => Some((&**value, *at)),
             _ => None,
         });
-        if let Some(message) = local::passkeys::name_refusal(host, display.is_some()) {
+        let present = match display {
+            None | Some((Expr::None(_), _)) => false,
+            // The types refuse an option here, so any other value is text.
+            Some(_) => true,
+        };
+        if let Some(message) = local::passkeys::name_refusal(host, present) {
             errors.push(error(
                 "contract-module-target-unsupported",
                 message,
-                display.unwrap_or(span),
+                display.map_or(span, |(_, at)| at),
             ));
         }
     });
@@ -998,7 +1004,7 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
             if local::records_presence(&m.package, option) {
                 if m.package == local::passkeys::PACKAGE_ID
                     && option == local::passkeys::IMMEDIATE
-                    && matches!(value.as_ref(), Expr::Bool(false, _))
+                    && matches!(value.as_ref(), Expr::Bool(false, _) | Expr::None(_))
                 {
                     continue;
                 }

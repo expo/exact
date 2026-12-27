@@ -1352,6 +1352,7 @@ fn passkeys_false_does_not_link_immediate_sign_in() {
     let text = std::fs::read_to_string(account.join("app.contract")).unwrap();
     for (value, linked) in [
         ("false", false),
+        ("none", false),
         ("true", true),
         ("known.options != \"\"", true),
     ] {

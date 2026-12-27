@@ -409,6 +409,23 @@ const checks = {
     account.destroy();
     check(pkg, "destroy ends a waiting request", await Promise.race([last, sleep(1_000)]) === "Cancelled");
 
+    let ready;
+    const client = {
+      parseCreationOptionsFromJSON: () => ({}), parseRequestOptionsFromJSON: () => ({}),
+      getClientCapabilities: () => new Promise((resolve) => { ready = resolve; }),
+    };
+    const nearby = api({ ...view, PublicKeyCredential: client });
+    const now = { options: "{}", preferImmediatelyAvailableCredentials: true };
+    asked = null;
+    const early = await Promise.race([nearby.get(now), sleep(1_000)]);
+    check(pkg, "a press before the browser reports immediateGet does not wait", early?.status === "unsupported" && asked === null, JSON.stringify(early));
+    ready({ immediateGet: true });
+    await sleep(0);
+    answers(made());
+    const same = nearby.get(now);
+    check(pkg, "an immediate request leaves in the task of the press", asked?.uiMode === "immediate");
+    await same;
+
     const bare = api({ navigator: view.navigator });
     check(pkg, "isSupported follows the browser", (await account.isSupported()) === true && (await bare.isSupported()) === false);
     check(pkg, "a browser without passkeys answers unsupported", (await bare.create({ options: options() })).status === "unsupported");

@@ -26,6 +26,11 @@ export function implementation({root}) {
   const win = doc.defaultView;
   /*core{*/
   let open = null;
+  /*immediate{*/
+  // Waiting for this answer after a press could spend the activation that the request needs.
+  let immediate = false;
+  win.PublicKeyCredential?.getClientCapabilities?.().then(able => { immediate = able.immediateGet === true; }, () => {});
+  /*}else{*//*}immediate*/
 
   async function ceremony(method, parse, args, signal) {
     const {options} = args;
@@ -52,13 +57,7 @@ export function implementation({root}) {
       /*immediate{*/
       if (method === "get" && args.preferImmediatelyAvailableCredentials === true) {
         // Unsupported dictionary members are silently ignored by browsers.
-        let capabilities;
-        try {
-          capabilities = await win.PublicKeyCredential.getClientCapabilities();
-        } catch {
-          return answer("unsupported");
-        }
-        if (capabilities.immediateGet !== true) return answer("unsupported");
+        if (!immediate) return answer("unsupported");
         request.uiMode = "immediate";
       }
       /*}else{*//*}immediate*/

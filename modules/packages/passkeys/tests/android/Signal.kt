@@ -1,7 +1,6 @@
 package androidx.credentials
 
 import android.content.Context
-import androidx.credentials.exceptions.publickeycredential.SignalCredentialStateException
 
 class SignalCurrentUserDetailsRequest(val json: String) {
     init {
@@ -11,7 +10,7 @@ class SignalCurrentUserDetailsRequest(val json: String) {
 
 class CredentialManager {
     val sent = mutableListOf<String>()
-    var failure: SignalCredentialStateException? = null
+    var failure: Exception? = null
 
     companion object {
         fun create(context: Context) = context.updates

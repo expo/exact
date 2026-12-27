@@ -3,10 +3,9 @@ package exact.modules.exact_passkeys
 import android.os.Build
 import androidx.credentials.CredentialManager
 import androidx.credentials.SignalCurrentUserDetailsRequest
-import androidx.credentials.exceptions.publickeycredential.SignalCredentialRateLimitExceededException
-import androidx.credentials.exceptions.publickeycredential.SignalCredentialSecurityException
-import androidx.credentials.exceptions.publickeycredential.SignalCredentialStateException
 import exact.android.ExactModuleContext
+import java.util.Base64
+import kotlin.coroutines.cancellation.CancellationException
 import org.json.JSONObject
 
 internal suspend fun signalCurrentUserDetails(
@@ -14,20 +13,29 @@ internal suspend fun signalCurrentUserDetails(
 ): PasskeyUpdate {
     val app = context.androidContext
     if (Build.VERSION.SDK_INT < 34 || app == null || displayName == null) return PasskeyUpdate("unknown")
-    if (rpId.isBlank()) return PasskeyUpdate("refused")
+    if (rpId.isBlank() || !isHandle(userId)) return PasskeyUpdate("refused")
     val json = JSONObject().put("rpId", rpId).put("userId", userId)
         .put("name", name).put("displayName", displayName)
+    val request = try {
+        SignalCurrentUserDetailsRequest(json.toString())
+    } catch (_: IllegalArgumentException) {
+        return PasskeyUpdate("refused")
+    }
     return try {
-        val request = SignalCurrentUserDetailsRequest(json.toString())
         CredentialManager.create(app).signalCredentialState(request)
         PasskeyUpdate("submitted")
-    } catch (_: IllegalArgumentException) {
-        // Validation errors can include the complete request.
-        PasskeyUpdate("refused")
-    } catch (error: SignalCredentialStateException) {
-        when (error) {
-            is SignalCredentialSecurityException, is SignalCredentialRateLimitExceededException -> PasskeyUpdate("refused")
-            else -> PasskeyUpdate("unknown")
-        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        // The message can name the account.
+        PasskeyUpdate("unknown")
     }
+}
+
+/** WebAuthn's user handle: 1 to 64 bytes in unpadded base64url, written the one way that encodes them. */
+private fun isHandle(text: String): Boolean = try {
+    val bytes = Base64.getUrlDecoder().decode(text)
+    bytes.size in 1..64 && Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) == text
+} catch (_: IllegalArgumentException) {
+    false
 }

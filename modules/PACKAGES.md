@@ -2415,15 +2415,18 @@ After a signed-in user changes their login on your server, call
 and on the web, include both names as in the
 [account update example](packages/passkeys/tests/details/app.contract).
 On iOS and macOS 26 and later, omit `displayName`. The system accepts only
-the login name. Run `exact check <host>` to check the names in Contract
-and in TypeScript calls with an object literal. In TypeScript, `undefined`
-omits the display name. When a variable or spread supplies the fields,
-the host answers `"unknown"` if it cannot send those names.
+the login name. `exact check <host>` refuses a call whose source shows the
+wrong names: a `displayName` written as text on iOS and macOS, or one left
+out or written as `none` (`undefined` in TypeScript) on Android and the web.
+It accepts a variable or a spread, and the host then answers `"unknown"` if
+it cannot send those names.
 
 `status` is `"submitted"` when the system accepted the signal. Each password
-manager decides whether to apply it. A rejected update answers `"refused"`.
-An unavailable API or provider answers `"unknown"`. On Android this call
-links the Play services provider through Gradle.
+manager decides whether to apply it. A blank `rpId` or a malformed `userId`
+answers `"refused"` in an app. An unavailable API answers `"unknown"`. When
+the system or browser rejects an update, Android answers `"unknown"` and the
+others answer `"refused"`. On Android this call links the Play services
+provider through Gradle.
 
 A WebAuthn library on your server makes the `options` and checks the
 answer. Both travel as the JSON text that
@@ -2438,6 +2441,8 @@ For a first attempt that skips discovery on other devices, use
 The system can still show a sheet. Omit the preference to offer all options.
 Immediate sign-in needs iOS 16, macOS 13, Android 14 or a browser reporting
 `immediateGet` (Chrome 149). It answers `"unsupported"` where unavailable.
+A page asks the browser for `immediateGet` when it opens, and a press before
+the browser has replied also answers `"unsupported"`.
 On the web, leave `allowCredentials` empty. Chrome declines immediate
 requests with an allowlist or in a private window. On Android, the build
 uses Gradle to link AndroidX Credentials for this option.

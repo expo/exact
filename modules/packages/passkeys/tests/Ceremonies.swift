@@ -129,6 +129,10 @@ final class LAContext {
       throw ASAuthorizationError(.failed)
     }
     check(refused.status == .refused)
+    let nowhere = ExactPasskeys_SignalCurrentUserDetailsArgs(
+      displayName: nil, name: "new-login", rpId: " ", userId: "AQID")
+    let blank = await ExactPasskeysModule.update(nowhere) { _, _, _ in fatalError("blank domain") }
+    check(blank.status == .refused)
     let both = ExactPasskeys_SignalCurrentUserDetailsArgs(
       displayName: "New name", name: "new-login", rpId: "example.org", userId: "AQID")
     let unsupported = await ExactPasskeysModule.update(both) { _, _, _ in
