@@ -14,7 +14,8 @@ private func same(_ a: CATransform3D, _ b: CATransform3D) -> Bool {
 
 @MainActor
 func checkAxisScale(
-  _ session: SessionView, _ snap: Snapshot, turns: [String], shrink: String, turning: String,
+  _ session: SessionView, _ snap: Snapshot, turns: [String], reverse: [String], alternate: String,
+  holds: [String], shrink: String, turning: String,
   flip: String,
   over: String, paused: String, even: String, shrinkExit: String, evenExit: String
 ) {
@@ -75,6 +76,29 @@ func checkAxisScale(
       let shown = presented(layer, at: time).transform
       check(same(shown, css(1, 1, angle)), "at \(time)s expected \(angle) degrees, got \(shown)")
     }
+    unmount()
+  }
+
+  // At a reverse jump the later interval still owns the boundary.
+  for (wire, pair) in zip(reverse, [[60, 0], [120, 60], [120, 0], [80, 40]] as [[CGFloat]]) {
+    let layer = mount(wire).layer
+    for (time, angle) in zip([-0.05, 0, 0.001, 0.5, 0.501], [120, 120, pair[0], pair[0], pair[1]]) {
+      let shown = presented(layer, at: time).transform
+      check(same(shown, css(1, 1, angle)), "reverse at \(time)s expected \(angle), got \(shown)")
+    }
+    unmount()
+  }
+  let back = mount(alternate).layer
+  for (time, angle) in zip(
+    [0.5, 0.501, 1.0, 1.499, 1.5, 1.501], [60, 0, 0, 0, 60, 60] as [CGFloat])
+  {
+    check(
+      same(presented(back, at: time).transform, css(1, 1, angle)), "alternate-reverse at \(time)")
+  }
+  unmount()
+  for (wire, angle) in zip(holds, [120, 60, 0, 0] as [CGFloat]) {
+    let shown = mount(wire).layer.transform
+    check(same(shown, css(1, 1, angle)), "paused step expected \(angle), got \(shown)")
     unmount()
   }
 

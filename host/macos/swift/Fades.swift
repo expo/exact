@@ -80,7 +80,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     guard let p = Self.directedProgress(state.enter[i], atLocalTime: time)
     else { return nil }
     return sampleTrack(
-      spec: state.enter[i], progress: p, resting: resting, extract: value,
+      spec: state.enter[i], progress: p, before: state.enter[i].beforeFlag(at: time),
+      resting: resting, extract: value,
       lerp: { $0 + ($1 - $0) * $2 })
   }
 
@@ -300,9 +301,9 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     let duration = Double(spec.durationMs) / 1000
     let active =
       duration == 0 ? 0 : (spec.infinite ? Double.infinity : duration * Double(spec.iterations))
-    func sample(_ progress: Double) -> Double {
+    func sample(_ progress: Double, before: Bool) -> Double {
       sampleTrack(
-        spec: spec, progress: progress, resting: resting, extract: track.value,
+        spec: spec, progress: progress, before: before, resting: resting, extract: track.value,
         lerp: { $0 + ($1 - $0) * $2 }) ?? resting
     }
 
@@ -314,15 +315,18 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       (held.duration, held.fillMode, held.isRemovedOnCompletion) = (0.0001, .both, false)
       if spec.paused {
         guard let p = Self.directedProgress(spec, atLocalTime: elapsed) else { return }
-        held.values = Array(repeating: sample(p), count: 2)
+        held.values = Array(repeating: sample(p, before: spec.beforeFlag(at: elapsed)), count: 2)
       } else if !reduced && active == 0 && delay > 0 {
-        let before = Self.directedProgress(spec, atLocalTime: elapsed).map(sample) ?? resting
+        let before =
+          Self.directedProgress(spec, atLocalTime: elapsed).map {
+            sample($0, before: spec.beforeFlag(at: elapsed))
+          } ?? resting
         (held.calculationMode, held.keyTimes) = (.discrete, [0, 1])
-        held.values = [before, forward ? sample(final) : resting]
+        held.values = [before, forward ? sample(final, before: spec.finalBefore) : resting]
         (held.duration, held.beginTime, held.isRemovedOnCompletion) = (delay, now, !forward)
       } else {
         guard forward && active.isFinite else { return }
-        let value = sample(final)
+        let value = sample(final, before: spec.finalBefore)
         guard value != resting else { return }
         held.values = [value, value]
       }
