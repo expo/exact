@@ -485,6 +485,7 @@ fn parity_tracks_which_command_was_discarded_and_which_write_failed() {
     compare_door_traces(&double([2, 1], [1, 2]), &reference).unwrap();
     for wrong in [
         double([1, 2], [1, 2]),
+        double([1, 1], [1, 2]),
         double([2, 2], [1, 2]),
         double([2, 1], [2, 1]),
     ] {
