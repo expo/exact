@@ -45,7 +45,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `wakelock`, `scroll-start="end"` on a virtualized list, collections, declared game worlds or `surfaces`.
 - The [`resize` and `intersect` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses both events in an app that uses a collection, draws a canvas or declares a game world.
-- Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.
+- Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
 
 ### Link the whole app from a checkout
 
@@ -84,10 +84,19 @@ If `apple.environment` reports a missing catalogue or a stale stamp, rerun the p
 | `app.id` | The identity in the compiled plan | Required |
 | `host.ios.bundleId` | The bundle identifier for builds and signing | `app.id` |
 | `short_name`, then `name` | The name under the icon | The app's name |
+| `icons` | The app's icon | A blank icon |
 | `app.version` | The version | `1.0.0` |
 | `host.ios.buildNumber`, then `app.buildNumber` | The build number | `1` |
 | `host.ios.minimumOS` | The oldest iOS version the app supports | `"16.0"` for linked apps, the [host's minimum](../../../@main/contract/reference/APP-JSON.md#identity-and-install) for stamped apps |
 | `host.ios.deviceFamily` | Array of `iphone`, `ipad` or both (for example `["iphone"]`) | `["iphone", "ipad"]` |
+
+For the icon, put an opaque PNG of 1024 × 1024 pixels in the app and list it with that size. Without `sizes`, an app that Exact links whole keeps the blank icon.
+
+```json
+{ "icons": [{ "src": "assets/icon.png", "sizes": "1024x1024" }] }
+```
+
+[macOS](macos.md#build-the-app) and [Android](android.md) take their icon from the same list. The prebuilt host of `exact dev ios` shows a blank icon, so look at yours in an app from `exact build ios`. For the App Store, see [`icons`](../../../@main/contract/reference/APP-JSON.md#identity-and-install).
 
 The build writes `Info.plist` and the entitlements from these settings and from the [packages](../../../@main/modules/AUTHORING.md#ask-for-access) the app uses. It refuses a raw `host.ios.entitlements` dictionary with `build.stamp-refused`, although `exact check ios` accepts it. A provider that needs iCloud asks for it with a [grant](../../../@main/modules/AUTHORING.md#ask-for-access), `device.cloudkit` or `device.icloud-documents`. To see what the build will write, run `exact build ios --plan --json` and read `privacy_manifest`, `entitlements` and `info_plist` (the keys you set yourself) in the `result`.
 

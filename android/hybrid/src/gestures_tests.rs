@@ -1108,7 +1108,7 @@ fn disabled_system_animations_end_an_authored_transition() {
     assert_eq!((pose[0], active), (held, true));
 }
 
-#[cfg(all(exact_native, exact_android_canvas))]
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
 #[test]
 fn a_gesture_box_sends_its_timings_and_its_values_once() {
     use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};

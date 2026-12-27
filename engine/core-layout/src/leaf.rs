@@ -768,7 +768,7 @@ impl super::CoreLayoutDriver {
         if !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
             return Err(CoreFault::TypeMismatch);
         }
-        let next: Option<Rc<[OwnedTextRun]>> = runs
+        let mut next = runs
             .filter(|b| !b.is_empty())
             .map(|boxed| {
                 let valid = |r: &OwnedTextRun| {
@@ -780,13 +780,16 @@ impl super::CoreLayoutDriver {
                 boxed
                     .iter()
                     .all(valid)
-                    .then(|| Rc::from(boxed))
+                    .then_some(boxed)
                     .ok_or(CoreFault::MalformedStyle)
             })
             .transpose()?;
-        if self.text_runs.get(&id).map(|r| r.as_ref()) == next.as_deref() {
+        let old = self.text_runs.get(&id).map(|r| r.as_ref());
+        if old == next.as_deref() {
             return Ok(());
         }
+        let coloured = old.zip(next.as_deref_mut()).is_some_and(same_but_colours);
+        let next: Option<Rc<[OwnedTextRun]>> = next.map(Rc::from);
         let key = meta.leaf_key()?;
         let old = match next {
             Some(runs) => self.text_runs.insert(id, runs),
@@ -798,7 +801,7 @@ impl super::CoreLayoutDriver {
         if let Some(key) = key {
             if self.is_tier2_text(kind, &meta.style) {
                 self.sync_inline_text_runs(id, key, kind, &meta.style.clone(), &meta.text.clone());
-            } else {
+            } else if !coloured {
                 self.refresh_leaf(id, key);
             }
         }
@@ -961,6 +964,17 @@ impl super::CoreLayoutDriver {
             self.refresh_leaf(slot, child);
         }
     }
+}
+
+/// Whether the runs differ from the `old` ones in colours alone, which no measurement reads.
+fn same_but_colours((old, new): (&[OwnedTextRun], &mut [OwnedTextRun])) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new).all(|(old, new)| {
+            let colour = core::mem::replace(&mut new.color_rgba, old.color_rgba);
+            let same = old == new;
+            new.color_rgba = colour;
+            same
+        })
 }
 
 /// Select the extended measurement payload for a product with typography declarations.
