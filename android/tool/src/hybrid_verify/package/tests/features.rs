@@ -226,7 +226,11 @@ fn seeded_source_selects_visuals_independently() {
         let sources = features.kotlin_sources(&root, dir.path()).unwrap();
         let has = |file: &str| sources.iter().any(|path| path.ends_with(file));
         assert_eq!(has("gradients/BackgroundLayers.kt"), layered, "{image}");
-        assert_eq!(has("gradients/BackgroundLayersStub.kt"), !layered, "{image}");
+        assert_eq!(
+            has("gradients/BackgroundLayersStub.kt"),
+            !layered,
+            "{image}"
+        );
     }
 }
 
