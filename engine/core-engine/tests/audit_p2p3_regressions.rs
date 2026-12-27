@@ -513,7 +513,9 @@ component App
     ack(&mut eng2, &r0);
     assert!(eng2.dispatch_terminal_key(None, None, "m").unwrap());
     let dlg = find_node(&mut eng2, "dlg");
-    assert!(eng2.dismiss_terminal_modal("confirm", Some(dlg)).unwrap());
+    assert!(eng2
+        .dismiss_terminal_modal("confirm", Some(dlg), true)
+        .unwrap());
     assert_eq!(
         eng2.url(),
         "/detail",
