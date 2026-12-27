@@ -184,11 +184,16 @@ final class AccessibilityChecks {
   }
   /// The name, the value and the button trait of each button, as they change and while one saves.
   private func checkValues(_ host: SessionView, _ snapshot: Snapshot) {
-    let buttons = ["edit", "meaning", "save", "next"].compactMap { name in
-      host.views.values.first { $0.accessibilityIdentifier == name }
+    // The tree names the box that has no view of its own.
+    let elements = host.accessibleTree(nil).flatMap {
+      ($0 as? NSObject)?.accessibilityElements ?? [$0]
+    }
+    .compactMap { $0 as? NSObject }
+    let buttons = ["Edit reading for 生", "Edit meaning", "Save", "Next"].compactMap { name in
+      elements.first { $0.accessibilityLabel == name }
     }
     guard buttons.count == 4 else {
-      failures.append("only \(host.views.values.compactMap(\.accessibilityIdentifier).sorted())")
+      failures.append("only \(elements.map { $0.accessibilityLabel ?? "" })")
       return finish()
     }
     records.append([

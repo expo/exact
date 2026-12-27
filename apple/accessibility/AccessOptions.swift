@@ -30,10 +30,9 @@ func accessAdvice(_ scene: Snapshot, _ id: UInt32) -> (
   }
 }
 
-/// The value that a button has again when its spinner stops.
-@MainActor func authoredValue(_ host: SessionView, _ button: UIButton) -> String? {
-  host.snapshot.flatMap { accessAdvice($0, UInt32(button.tag)).value }
-    .flatMap { $0.isEmpty ? nil : $0 }
+/// The value of a button when no spinner speaks for it.
+@MainActor func authoredValue(_ host: SessionView, _ id: UInt32) -> String? {
+  host.snapshot.flatMap { accessAdvice($0, id).value }.flatMap { $0.isEmpty ? nil : $0 }
 }
 
 @MainActor func clearAccessOptions(_ view: NSObject) {

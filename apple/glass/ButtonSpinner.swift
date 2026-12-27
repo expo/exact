@@ -12,13 +12,14 @@ func buttonSpinnerImage(_ source: String) -> (
   _ view: SessionView, _ config: inout UIButton.Configuration, _ button: SceneButton
 ) {
   let words = view.buttonSymbolIdentity(button).flatMap { spinnerWords($0.2) }
-  button.accessibilityValue = words.flatMap(spokenProgress) ?? authoredValue(view, button)
+  button.accessibilityValue =
+    words.flatMap(spokenProgress) ?? authoredValue(view, UInt32(button.tag))
   guard words != nil else { return }
   config.image = nil
   config.showsActivityIndicator = true
 }
 
-@MainActor @inline(__always) private func authoredValue<T: UIView>(_: T, _: UIButton) -> String? {
+@MainActor @inline(__always) private func authoredValue<T: UIView>(_: T, _: UInt32) -> String? {
   nil
 }
 
