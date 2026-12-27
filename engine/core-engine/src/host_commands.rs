@@ -487,7 +487,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
-                    Focus(_) | Blur | BlurField(_) => true,
+                    Focus(_) | Blur | BlurField(_) | TextRange(..) => true,
                     _ => false,
                 }));
             }
@@ -530,7 +530,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_mac_text_export)]
             "saveFile" => n == 4,
             "selectText" | "setRangeText" | "format" => apple && !authored,
-            "setSelectionRange" => !authored && (appkit || (apple && n == 3)),
+            "setSelectionRange" => {
+                !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
+            }
             "scrollBy" => apple && Self::HOST_REVEALS && n == 3,
             #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
