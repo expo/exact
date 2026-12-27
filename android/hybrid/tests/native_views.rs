@@ -905,6 +905,7 @@ class ExactFieldHost {
         val drawInPort get() = port != 0
         var viewportClip: android.graphics.Rect? = null
     }
+    class FieldBinding
     val scene = SceneState()
 }
 // ShortcutsStub.kt names them.
