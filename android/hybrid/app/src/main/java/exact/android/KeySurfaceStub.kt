@@ -9,7 +9,7 @@ internal const val KEY_SURFACES = false
 internal const val KEY = 6
 
 typealias KeyCanvas = StopCanvas
-internal typealias KeyHit = CanvasHitState
+internal typealias KeyHit = PointerHit
 internal typealias KeyOwner = ExitOwner
 internal typealias KeyEditText = EditText
 
