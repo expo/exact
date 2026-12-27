@@ -1,0 +1,105 @@
+//! The canvases that an app's own `Surface` draws (LLP 1009): what the host mounts and passes on,
+//! and what a surface sends back.
+use crate::Session;
+use exact_scene::NativeEvent;
+
+impl Session {
+    /// The mounted canvases that name a surface, when they or an argument changed since the last
+    /// call. For each there is its node, its generation, and the length and the bytes of its name
+    /// and of its arguments. Every number is a little-endian `u32`.
+    pub fn take_shown_surfaces(&mut self) -> Option<Vec<u8>> {
+        let mut rows = Vec::new();
+        for (node, generation, name, args) in self.engine.shown_surfaces() {
+            rows.extend(node.to_le_bytes());
+            rows.extend(generation.to_le_bytes());
+            for field in [name.as_bytes(), &args] {
+                rows.extend((field.len() as u32).to_le_bytes());
+                rows.extend(field);
+            }
+        }
+        if self.shown_surfaces == rows {
+            return None;
+        }
+        self.shown_surfaces.clone_from(&rows);
+        Some(rows)
+    }
+
+    /// Gives the page a surface's message, or the reason that it failed. It answers false, and
+    /// does nothing, while the scene that the host took last does not have the canvas.
+    pub fn surface_event(
+        &mut self,
+        node: u32,
+        generation: u32,
+        failed: bool,
+        text: String,
+        now_ms: u64,
+    ) -> bool {
+        let item = self.snapshot.item(node);
+        if item.is_none_or(|item| item.node.generation != generation) {
+            return false;
+        }
+        let kind = match failed {
+            true => NativeEvent::ImageError,
+            false => NativeEvent::Message,
+        };
+        let revision = self.snapshot.header.revision;
+        self.native_event(revision, node, generation, kind as u32, text, now_ms);
+        true
+    }
+}
+
+#[cfg(all(test, exact_android_canvas))]
+mod tests {
+    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
+
+    /// The node, the generation, the name and the arguments of the one canvas.
+    fn canvas(rows: &[u8]) -> (u32, u32, &[u8], &[u8]) {
+        let word = |at: usize| u32::from_le_bytes(rows[at..at + 4].try_into().unwrap());
+        let args = 12 + word(8) as usize;
+        assert_eq!(rows.len(), args + 4 + word(args) as usize);
+        (word(0), word(4), &rows[12..args], &rows[args + 4..])
+    }
+
+    #[test]
+    fn a_page_tells_its_canvases_once_and_hears_the_ones_that_the_host_shows() {
+        let source = r#"component App:
+  state level = 1
+  state shown = true
+  action hear(text: string):
+    level = 2
+  action fail(why: string):
+    shown = false
+  view:
+    column:
+      if shown:
+        canvas surface=meter(level=level) message=hear error=fail width=20 height=20
+      text "Meter"
+"#;
+        let plan = contract::compile(source).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        };
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        let rows = session.take_shown_surfaces().unwrap();
+        let (node, generation, name, args) = canvas(&rows);
+        assert_eq!(name, b"meter");
+        assert!(args.ends_with(&1f64.to_le_bytes()));
+        assert_eq!(session.take_shown_surfaces(), None);
+
+        session.take_and_acknowledge_delta().unwrap();
+        assert!(!session.surface_event(node, generation + 1, false, "old".into(), 10));
+        assert_eq!(session.take_shown_surfaces(), None);
+        assert!(session.surface_event(node, generation, false, "tap".into(), 20));
+        let rows = session.take_shown_surfaces().unwrap();
+        assert_eq!(canvas(&rows).0, node);
+        assert!(canvas(&rows).3.ends_with(&2f64.to_le_bytes()));
+
+        assert!(session.surface_event(node, generation, true, "lost".into(), 30));
+        assert_eq!(session.take_shown_surfaces(), Some(vec![]));
+        session.take_and_acknowledge_delta().unwrap();
+        assert!(!session.surface_event(node, generation, false, "late".into(), 40));
+    }
+}

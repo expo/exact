@@ -34,7 +34,7 @@ plan_answers() {
 delivery_assets() {
     [ "$has_delivery" = 1 ] || return 0
     {
-        printf 'cleartext=%s\nopen-url=%s\nworld=%s\n' "$allow_cleartext" "$has_open_url" "$world_game"
+        printf 'cleartext=%s\nopen-url=%s\ndrawn=%s\n' "$allow_cleartext" "$has_open_url" "$drawn"
         # The code has these two compiled in, so an update cannot turn them off either.
         [ "$back_to_first_tab" = 1 ] && choice=on || choice=off
         echo "back-to-first-tab=$choice"

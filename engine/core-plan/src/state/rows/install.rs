@@ -3,6 +3,7 @@
 //! is made for the order it leaves. Installing it moves what was staged, so the commit
 //! allocates nothing and a refused turn leaves every record as it was.
 use super::*;
+use exact_core::SmallSort;
 
 /// What a patch leaves, built before the commit.
 #[derive(Default)]
@@ -174,7 +175,7 @@ impl Rows {
                     .enumerate()
                     .filter_map(|(j, (id, k))| k.as_ref().map(|_| (&**id, j))),
             );
-            entries.sort_unstable_by_key(|&(id, _)| id);
+            entries.small_sort_by_key(|&(id, _)| id);
         }
         let find = |id: &str| {
             entries

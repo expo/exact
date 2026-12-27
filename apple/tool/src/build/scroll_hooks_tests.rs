@@ -308,6 +308,31 @@ fn refresh_hooks_are_opt_in_and_ios_admission_accepts_refresh_on_scroll_and_list
 }
 
 #[test]
+fn page_pairing_links_only_with_snap_areas_and_recycling() {
+    let plan =
+        contract::compile(include_str!("../../tests/list/row_recycle/pager.contract")).unwrap();
+    for (snap, row_recycle, appearance) in [
+        (true, true, true),
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let mut hooks = SwiftHooks {
+            snap,
+            row_recycle,
+            appearance,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("PageReuse.swift")),
+            snap && row_recycle && appearance
+        );
+    }
+}
+
+#[test]
 fn only_grouped_cards_link_the_row_separator_painter() {
     for (list, expected) in [("none", false), ("inset-grouped", true)] {
         let source = format!("component App:\n  view:\n    list listStyle=\"{list}\":\n      section:\n        row:\n          text \"Trail\"\n");

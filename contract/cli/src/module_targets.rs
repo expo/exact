@@ -1,6 +1,7 @@
 //! Target admission for the exact declaration recorded by the compiler.
 
 use crate::{
+    map::SurfaceCalls,
     plan_digest, resolve,
     sources::{name_error, Sources},
     CompileError, Origin, SourceMap,
@@ -469,6 +470,8 @@ struct SavedAdmission<T> {
     declarations: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_template: Option<String>,
+    #[serde(default, skip_serializing_if = "SurfaceCalls::is_empty")]
+    surface_calls: SurfaceCalls,
 }
 
 /// The build-only package record for a saved plan.
@@ -483,8 +486,26 @@ pub fn saved_package_admission(
     bytes: &[u8],
     map: &SourceMap,
     declarations: Option<String>,
+    surface_calls: SurfaceCalls,
 ) -> String {
-    encode_admission(bytes, map.parts().1, "app", None, declarations, None)
+    let sources = map.parts().1;
+    encode_admission(
+        bytes,
+        sources,
+        "app",
+        None,
+        (declarations, None, surface_calls),
+    )
+}
+
+/// The surface calls in the record beside a saved plan.
+pub fn saved_surface_calls(plan: &Path) -> Result<SurfaceCalls, String> {
+    let path = package_admission_path(plan);
+    let failed = |e: &dyn std::fmt::Display| format!("cannot read {}: {e}", path.display());
+    let text = std::fs::read(&path).map_err(|e| failed(&e))?;
+    let saved: SavedAdmission<serde::de::IgnoredAny> =
+        serde_json::from_slice(&text).map_err(|e| failed(&e))?;
+    Ok(saved.surface_calls)
 }
 
 pub(crate) fn saved_entry_admission(
@@ -493,7 +514,8 @@ pub(crate) fn saved_entry_admission(
     role: &str,
     template: Option<String>,
 ) -> String {
-    encode_admission(&plan.encode(), sources, role, Some(plan), None, template)
+    let extra = (None, template, SurfaceCalls::new());
+    encode_admission(&plan.encode(), sources, role, Some(plan), extra)
 }
 
 /// A saved action keeps a built-in command's opcode even when it has no module row.
@@ -540,8 +562,7 @@ fn encode_admission(
     sources: &Sources,
     role: &str,
     entry: Option<&Plan>,
-    declarations: Option<String>,
-    text_template: Option<String>,
+    (declarations, text_template, surface_calls): (Option<String>, Option<String>, SurfaceCalls),
 ) -> String {
     let mut packages = sources.package_admission.clone();
     if let Some(plan) = entry {
@@ -587,6 +608,7 @@ fn encode_admission(
         packages,
         declarations,
         text_template,
+        surface_calls,
     })
     .expect("package admission is serializable")
 }

@@ -211,6 +211,31 @@ extension ExactMacAppDelegate {
         putPage("日本", "<b>日本</b>")
         heard("<b>日本</b>", "日本")
         heard("none", "日本", #selector(NSTextView.pasteAsPlainText(_:)))
+        if !macEditsMarkdown(editor) {
+          func utf16(_ html: String) -> Data {
+            Data([0xfe, 0xff]) + html.data(using: .utf16BigEndian)!
+          }
+          func putLink(_ data: Data) {
+            put {
+              board.setString("お茶🍵", forType: .string)
+              board.setData(data, forType: .html)
+            }
+          }
+          let link = #"<a href="https://example.org/tea">お茶🍵</a>"#
+          let page = utf16(link)
+          let before = editor.string
+          putLink(page)
+          heard(link, "お茶🍵")
+          precondition(editor.string == before + "お茶🍵")
+          heard("none", "お茶🍵", #selector(NSTextView.pasteAsPlainText(_:)))
+          for skipped in [
+            page + Data([0]), page + Data([0xd8, 0]),
+            utf16(String(repeating: "茶", count: (1 << 20) / 3 + 1)),
+          ] {
+            putLink(skipped)
+            heard("none", "お茶🍵")
+          }
+        }
         putPage("largest page", comment(1 << 20))
         heard("1048576", "largest page")
         putPage("larger page", comment((1 << 20) + 1))

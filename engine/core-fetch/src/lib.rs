@@ -1,6 +1,7 @@
 //! The declared HTTP source link for format-6 plans.
 #![forbid(unsafe_code)]
 
+use exact_core::SmallSort;
 use exact_core_data::{Answer, Failure, FetchLink, HttpRequest};
 use exact_js_value::{PlanShapes, Shape};
 
@@ -136,7 +137,7 @@ fn request(
             vars.push((name, val));
         }
         if vars.windows(2).any(|w| w[0].0 >= w[1].0) {
-            vars.sort_by_key(|(k, _)| *k);
+            vars.small_sort_by_key(|(k, _)| *k);
             vars.dedup_by(|later, kept| {
                 if later.0 != kept.0 {
                     return false;

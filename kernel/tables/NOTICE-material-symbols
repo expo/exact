@@ -14,6 +14,10 @@ Google's Material Symbols Outlined at 24 px, weight 400:
   camera           photo_camera
   chooser          unfold_more
   info-fill        info, filled
+  info             info
+  person           account_circle
+  play             play_arrow
+  heart            favorite
 
 They come from https://github.com/google/material-design-icons (symbols/web) under
 the Apache License 2.0, whose text is in LICENSE-material-symbols.

@@ -1207,7 +1207,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_audio_level=0 has_event_streams=0
+rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_canvas_capture=0
 {questions}
 {flags}
 done
@@ -1424,7 +1424,7 @@ fn only_a_development_host_has_features_that_the_plan_does_not_use() {
         .unwrap();
     let probe = format!(
         r#"set -eu
-all_features=$1 profile=$2 tier=$3 root=$4 installed=0 world_game= export_kit=
+all_features=$1 profile=$2 tier=$3 root=$4 installed=0 drawn= export_kit=
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir='app with spaces'

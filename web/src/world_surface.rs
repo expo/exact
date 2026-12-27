@@ -150,10 +150,11 @@ impl super::Worlds {
                 .or_insert_with(|| Delivery {
                     url: url.clone(),
                     messages: BTreeMap::new(),
+                    worker: true,
                 });
             worlds.names.insert(name);
         }
-        worlds.surfaces = true;
+        worlds.workers = true;
         plan.facts.worlds = worlds;
         census.worlds = plan.facts.worlds.clone();
         Ok(())

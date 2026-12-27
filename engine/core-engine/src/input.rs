@@ -12,6 +12,7 @@ pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
+mod masking;
 #[cfg(all(
     exact_native,
     any(not(exact_core_product), exact_audio_reports, exact_video_picture)
@@ -22,6 +23,9 @@ pub(crate) mod observations;
 mod windows;
 #[cfg(exact_native)]
 pub(crate) use kinds::native_kind;
+pub(super) use masking::MASKED;
+#[cfg(any(exact_native, exact_engine_development))]
+pub(crate) use masking::{SecureEdit, mask};
 pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
@@ -49,9 +53,6 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     }
 }
 
-/// What a secure field's typed value is recorded as.
-pub(super) const MASKED: &str = "•••";
-
 /// Bound the key before decoding it, even in a session without a key receiver.
 #[cfg(exact_native)]
 fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'static str> {
@@ -59,41 +60,6 @@ fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'s
         return Err("key input exceeds 256 UTF-8 bytes; send one keyboard record");
     }
     Ok(())
-}
-
-#[cfg(any(exact_native, exact_engine_development))]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SecureEdit {
-    Text,
-    Compound,
-}
-
-/// Compound key and composition payloads can supply several values.
-#[cfg(any(exact_native, exact_engine_development))]
-pub(super) fn mask(event: &mut Event) -> SecureEdit {
-    match event {
-        Event::Text { text, .. }
-        | Event::Paste { text, .. }
-        | Event::Field {
-            action: FieldAction::Change(text),
-            ..
-        } => {
-            text.clear();
-            return SecureEdit::Text;
-        }
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-        Event::Key { key, .. } => key.clear(),
-        Event::Shown { input, .. } => return mask(input),
-        Event::Observed { record, value } => {
-            record.value_offset = 0;
-            record.value_count = 0;
-            value.clear();
-        }
-        #[cfg(exact_native)]
-        Event::Native { value, .. } => value.clear(),
-        _ => {}
-    }
-    SecureEdit::Compound
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -378,6 +344,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
             // A disabled search still owes the end even though its native header covers it.
             E::CompositionEnd if self.ends_composition(target, kind) => native_kind(kind),
+            // The file is ready after the app can have covered the canvas or made it inert.
+            #[cfg(exact_canvas_capture)]
+            E::Capture => native_kind(kind),
             _ => None,
         };
         // Which of its two handlers hears the end of a press is known at delivery.
@@ -460,7 +429,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
                         && !scene.authored_inert(t.node)
-                    || cfg!(any(not(exact_core_product), exact_apple_world))
+                    || exact_core_plan::SURFACES
                         && matches!(kind, E::ImageError | E::Message)
                         && node.kind == Kind::Canvas as u32
                         && !scene.authored_inert(t.node))
@@ -883,6 +852,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::RangeCommit {
             return self.finish_range_commit(request, value, writes);
         }
+        #[cfg(exact_canvas_capture)]
+        if kind == NativeEvent::Capture {
+            return self.finish_capture(target, value, writes);
+        }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };
@@ -1024,8 +997,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                let surface = cfg!(any(not(exact_core_product), exact_apple_world))
-                    && node == Some(Kind::Canvas);
+                let surface = exact_core_plan::SURFACES && node == Some(Kind::Canvas);
                 if (kind == NativeEvent::ImageError && !image && !surface)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))

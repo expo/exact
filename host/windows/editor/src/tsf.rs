@@ -6,8 +6,10 @@ mod edge;
 mod face;
 mod format;
 pub use face::{Parked, Typeface};
+pub use list::{Font, FontList};
 mod fallback;
 mod history;
+mod list;
 use history::{History, Kind, State};
 mod line;
 use line::caret;
@@ -152,7 +154,7 @@ mod object {
         pub(super) multiline: bool,
         pub(super) wrap_dips: Cell<Option<i32>>,
         pub(super) text_scale: Cell<f32>,
-        pub(super) typeface: Cell<Option<Typeface>>,
+        pub(super) typeface: RefCell<Option<Typeface>>,
         pub(super) column: Cell<Option<f32>>,
         pub(super) trailing: Cell<bool>,
         pub(super) reveal: Cell<Reveal>,
@@ -246,7 +248,7 @@ impl Store {
             read_only,
             wrap_dips: Cell::default(),
             text_scale: Cell::new(1.),
-            typeface: Cell::default(),
+            typeface: RefCell::default(),
             column: Cell::default(),
             trailing: Cell::default(),
             reveal: Cell::default(),

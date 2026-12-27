@@ -174,16 +174,24 @@ fn a_button_is_measured_in_the_language_its_caption_is_drawn_in() {
 }
 
 #[test]
-fn an_editable_field_keeps_the_language_of_the_system() {
+fn an_editable_field_publishes_the_language_only_for_its_accessible_name() {
     let mut page = Page::open(
         r#"component App:
   state draft = "骨"
   view:
     column lang="ja" align-items="flex-start":
+      input value=draft lang="" aria-label="Title" testId="cleared"
       input value=draft aria-label="Draft" testId="field"
       text "骨" testId="text"
 "#,
     );
-    assert_eq!(page.text("field").0, "");
+    assert_eq!(page.text("cleared").0, "");
+    // VoiceOver reads the label in the inherited language even on an editor.
+    let label = if cfg!(any(exact_host_appkit, target_os = "ios")) {
+        "ja"
+    } else {
+        ""
+    };
+    assert_eq!(page.text("field").0, label);
     assert_eq!(page.text("text").0, "ja");
 }

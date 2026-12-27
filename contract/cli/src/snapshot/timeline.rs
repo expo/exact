@@ -73,6 +73,77 @@ fn props(plan: &Plan, ty: TypesId) -> Option<TypesId> {
     (shaped && dated && entry.fields.iter().count() == 2).then_some(field("props")?.ty)
 }
 
+/// The rows of the app that the Edit Widget sheet offers for a kind of `intents.entities`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RowList {
+    /// The kind.
+    pub kind: String,
+    /// The name of the `derive`, `state` or `resource`.
+    pub value: String,
+    /// The resources that the value reads. It is complete once each has an answer.
+    pub resources: Vec<String>,
+}
+
+/// Whether `ty` is a list of `{ id, title }`, with a `description` and a `within` or without.
+fn lists_rows(plan: &Plan, ty: TypesId) -> bool {
+    let Some(row) = plan.type_(ty).elem.map(|elem| plan.type_(elem)) else {
+        return false;
+    };
+    let text = |ty: TypesId| plan.type_(ty).kind == TypeKind::String;
+    let mut required = 0;
+    let known = row.fields.iter().all(|id| {
+        let field = plan.field(id);
+        let ty = plan.type_(field.ty);
+        match plan.str(field.name) {
+            "id" | "title" => {
+                required += 1;
+                text(field.ty)
+            }
+            "description" | "within" => {
+                text(field.ty) || (ty.kind == TypeKind::Option && ty.elem.is_some_and(text))
+            }
+            _ => false,
+        }
+    });
+    plan.type_(ty).kind == TypeKind::List && row.kind == TypeKind::Record && known && required == 2
+}
+
+/// The rows that the widgets of the app offer.
+pub fn row_lists(
+    manifest: &crate::Manifest,
+    plan: &Plan,
+) -> Result<Vec<RowList>, Vec<CompileError>> {
+    let kinds = manifest.widgets().and_then(|w| manifest.entity_kinds(&w));
+    let kinds = kinds.map_err(|m| vec![refusal("snapshot-manifest", m, Span::default())])?;
+    let mut found = Vec::new();
+    let mut errors = Vec::new();
+    for crate::EntityKind { kind, rows, .. } in kinds {
+        match root_value(plan, &rows) {
+            Some((ty, resources)) if lists_rows(plan, ty) => found.push(RowList {
+                kind,
+                value: rows,
+                resources: named(plan, resources),
+            }),
+            _ => {
+                let message = format!("intents.entities.{kind}: `rows` names `{rows}`; give the root component a `derive`, `state` or `resource` of that name with the type `{{ id: string, title: string, description: string?, within: string? }}[]`. `description` and `within` may be left out");
+                errors.push(refusal("snapshot-rows", message, Span::default()));
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(found)
+    } else {
+        Err(errors)
+    }
+}
+
+fn named(plan: &Plan, resources: BTreeSet<usize>) -> Vec<String> {
+    let names = resources
+        .into_iter()
+        .map(|index| plan.resources[index].name);
+    names.map(|name| plan.str(name).to_owned()).collect()
+}
+
 /// The timelines of the widgets whose `refresh` names a value of the root component.
 pub fn timelines(
     entries: &BTreeMap<String, Entry>,
@@ -94,10 +165,7 @@ pub fn timelines(
             found.push(Timeline {
                 kind: kind.clone(),
                 value: widget.refresh.clone(),
-                resources: resources
-                    .into_iter()
-                    .map(|index| plan.str(plan.resources[index].name).to_owned())
-                    .collect(),
+                resources: named(plan, resources),
             });
         } else {
             let (value, props) = (&widget.refresh, &widget.props);
@@ -115,6 +183,56 @@ pub fn timelines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_of_rows_has_an_id_and_a_title_for_each() {
+        let lists = |row: &str, value: &str, rows: &str| {
+            let source = format!("type City = {{ {row} }}\ntype Time = {{ epochAtZero: number }}\ncomponent App:\n  resource clock = exactTime() as shape Time\n  derive cities = clock.epochAtZero > 0 ? [{value}] : []\n  view:\n    text \"Weather\"\n");
+            let manifest = crate::Manifest {
+                json: serde_json::json!({
+                    "intents": {"entities": {"city": {"title": "City", "rows": rows}}},
+                    "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
+                        "props": "Props", "refresh": "card", "preview": {},
+                        "configuration": {"title": "Card", "parameters": [
+                            {"name": "city", "type": "entity", "title": "City", "entity": "city"}]}}]
+                }),
+                ..Default::default()
+            };
+            row_lists(&manifest, &crate::compile(&source).unwrap())
+        };
+        let (city, oslo) = (
+            "id: string, title: string",
+            r#"City(id="oslo", title="Oslo""#,
+        );
+        let expected = RowList {
+            kind: "city".into(),
+            value: "cities".into(),
+            resources: vec!["clock".into()],
+        };
+        let all = format!("{city}, description: string?, within: string");
+        let value = format!(r#"{oslo}, description=none, within="no")"#);
+        assert_eq!(lists(&all, &value, "cities").unwrap(), [expected]);
+        lists(city, &format!("{oslo})"), "cities").unwrap();
+        for (row, value, rows) in [
+            (city, format!("{oslo})"), "towns"),
+            (city, format!("{oslo})"), "clock"),
+            ("id: string", r#"City(id="oslo")"#.into(), "cities"),
+            (
+                "id: number, title: string",
+                r#"City(id=1, title="Oslo")"#.into(),
+                "cities",
+            ),
+            (
+                &format!("{city}, note: string"),
+                format!(r#"{oslo}, note="")"#),
+                "cities",
+            ),
+        ] {
+            let errors = lists(row, &value, rows).unwrap_err();
+            let named = format!("`rows` names `{rows}`");
+            assert!(errors[0].to_string().contains(&named), "{errors:?}");
+        }
+    }
 
     #[test]
     fn a_value_names_the_resources_that_it_reads_through_others() {

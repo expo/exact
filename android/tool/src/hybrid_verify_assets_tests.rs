@@ -8,6 +8,7 @@ fn seeded_an_apk_holds_exactly_the_assets_of_its_libraries() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

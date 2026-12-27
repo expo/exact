@@ -1096,6 +1096,8 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
   return MacButtonFaceSpec(
     style: row.style, controlSize: row.control_size,
+    circlePaddingDifference: row.corner_style == 7
+      ? (row.inset_left + row.inset_right) - (row.inset_top + row.inset_bottom) : nil,
     imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
 }"#], "nil";
     }

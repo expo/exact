@@ -22,6 +22,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use exact_core::SlotId;
+use exact_core::SmallSort;
 use exact_engine_api::Wakelock;
 
 /// One node of a holder's ancestor chain, the holder first: its slot, whether it was hidden
@@ -186,7 +187,7 @@ impl Holders {
                 stale.extend_from_slice(&node.holders);
             }
         }
-        stale.sort_unstable();
+        stale.small_sort();
         stale.dedup();
         for id in stale {
             self.rejudge(id, &mut judge);
