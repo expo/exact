@@ -107,6 +107,59 @@ mod worker_tests {
         worker.join().unwrap().unwrap();
     }
 
+    struct Asked(Sender<String>);
+
+    impl Http for Asked {
+        fn fetch(&mut self, _: &str, url: &str, _: &[u8]) -> exact_engine_api::Reply {
+            self.0.send(url.into()).unwrap();
+            exact_engine_api::Reply::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#"{"name":"Moon"}"#.to_vec(),
+            }
+        }
+    }
+
+    /// A page that opens on a dark desktop never asks for what a light one needs.
+    #[test]
+    fn the_first_request_knows_the_scheme_of_the_desktop() {
+        let source = r#"type Art = { name: string }
+source art(scheme: string) -> Art:
+  url "https://art.example.test/{scheme}"
+type View = { prefersColorScheme: string }
+component App:
+  resource view = exactViewport() as shape View
+  resource shown = art(view.prefersColorScheme) as shape Art else empty(name="")
+  view:
+    column:
+      button shown.name
+"#;
+        let plan = contract::compile(source).unwrap();
+        let (mut channels, mut pages) = channels(
+            LaunchUrl::default(),
+            #[cfg(feature = "commands")]
+            false,
+        );
+        channels.seen.system.dark = true;
+        let input = channels.input.clone();
+        let (asked, requests) = mpsc::channel();
+        let work = worker::work::<false, _, _>(plan, false, Default::default(), |_| {
+            Ok((Default::default(), (), Asked(asked)))
+        });
+        let font = text::Font {
+            row: 20.,
+            round: true,
+            theme: None,
+        };
+        let worker = std::thread::spawn(move || work(font, channels));
+        input.send(Action::Size(540, 480)).unwrap();
+        wait_for(&input, &mut pages, |f| target(f, "Moon").is_some());
+        input.send(Action::End).unwrap();
+        worker.join().unwrap().unwrap();
+        let requests: Vec<_> = requests.try_iter().collect();
+        assert_eq!(requests, ["https://art.example.test/dark"]);
+    }
+
     #[test]
     fn seeded_an_app_asks_for_the_full_screen_and_hears_of_it() {
         let root = tempfile::tempdir().unwrap();

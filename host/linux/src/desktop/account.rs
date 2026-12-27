@@ -169,10 +169,6 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             streams.hear(&mut self.door);
         }
         let outbound = self.door.take_outbound();
-        #[cfg(feature = "event-streams")]
-        if let Some(streams) = &mut self.streams {
-            streams.run(&mut self.door, &self.input);
-        }
         let attempt = self.door.attempt();
         if let Some((_, ended)) = self.asking.take_if(|(asked, _)| Some(&*asked) != attempt) {
             ended.cancel();
@@ -192,6 +188,10 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             self.born = None;
             self.view = origin::Display::default();
             return self.dispatch_calls(Vec::new());
+        }
+        #[cfg(feature = "event-streams")]
+        if let Some(streams) = &mut self.streams {
+            streams.run(&mut self.door, &self.input);
         }
         let transport = self.transport;
         for step in outbound.sign_in {
@@ -430,6 +430,8 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     ) -> Result<(), String> {
         #[cfg(feature = "script")]
         drop(self.calls);
+        #[cfg(feature = "event-streams")]
+        drop(self.streams);
         if let Some(closing) = self.door.begin_close() {
             origin::drain(closing, events)?;
         }

@@ -78,6 +78,11 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         if let Some(store) = &channels.settings {
             engine.set_root_settings(store.clone());
         }
+        // The first requests can depend on what the window reports.
+        let now = engine.viewport_sample().preferences;
+        if let Some(next) = channels.seen.facts().news(now) {
+            engine.resize_preferences(next);
+        }
         attach(engine);
     });
     #[cfg(feature = "wall-clock")]

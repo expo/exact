@@ -53,6 +53,8 @@ impl Streams {
         let Some(engine) = door.engine() else {
             return;
         };
+        // The engine stops a retired stream when it hands out the cancelled work.
+        let _ = engine.take_cancelled();
         let asked = engine.take_stream_commands();
         if asked.is_empty() && self.live.is_none() {
             return;

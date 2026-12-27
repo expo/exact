@@ -189,7 +189,8 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
 }
 
 /// A stream carries the token of the account on the screen. What the last account's connection
-/// still sends reaches nobody.
+/// still sends reaches nobody. The connection ends when its `when` turns false, and none opens
+/// while the records of the account cannot.
 #[cfg(feature = "event-streams")]
 #[test]
 fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
@@ -203,52 +204,30 @@ fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
         .replacen("collection notes", &declared, 1)
         .replacen(
             "  resource wall",
-            "  state log = \"\"\n  resource event = edits() when account.state == \"signed-in\" as shape Profile else empty(subject=\"\")\n  resource wall",
+            "  state log = \"\"\n  state paused = false\n  resource event = edits() when account.state == \"signed-in\" && !paused as shape Profile else empty(subject=\"\")\n  resource wall",
             1,
         )
         .replacen(
             "  action typeDraft",
-            "  action record:\n    log = log + event.subject + \"|\"\n  action typeDraft",
+            "  action record:\n    log = log + event.subject + \"|\"\n  action pause:\n    paused = !paused\n  action typeDraft",
             1,
         )
         .replacen(
             "    column gap=8:\n",
-            "    column gap=8:\n      button `Heard ${log}`\n",
+            "    column gap=8:\n      button `Heard ${log}`\n      button `Paused ${paused}` press=pause\n",
             1,
         );
     let fixture = fixture::notebook(&source).unwrap();
     let issuer = fixture.config.auth.issuer.clone();
-    let (mut channels, mut pages) = origin::tests::channels(
-        Default::default(),
-        #[cfg(feature = "commands")]
-        true,
-    );
-    channels.streams = "event record - - 60000 0 0".into();
-    let input = channels.input.clone();
+    let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
     let accounts = Mutex::new(vec!["south", "north"]);
     let authorize: Authorize = Arc::new(move |step, _| {
         let account = accounts.lock().unwrap().pop().unwrap();
         granted(step, account)
     });
-    let config = fixture.config;
-    let worker = std::thread::spawn(move || {
-        let font = text::Font {
-            row: 20.,
-            round: true,
-            theme: Some(pango::FontDescription::from_string("Sans 12")),
-        };
-        run(
-            config,
-            &SharedStore::new(OAuthMemoryStore::new()),
-            authorize,
-            font,
-            channels,
-            (540, 480),
-            false,
-            #[cfg(feature = "script")]
-            None,
-        )
-    });
+    let streams =
+        |channels: &mut worker::Channels| channels.streams = "event record - - 60000 0 0".into();
+    let (input, mut pages, ended) = window_of(&fixture, &store, authorize, false, streams);
     let agent = reads::agent();
     // The provider says whose token the connection carries.
     let connect = |account: &str| {
@@ -286,18 +265,36 @@ fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
         first.write_all(event(text).as_bytes()).unwrap();
     }
     shown = until(&shown, None, "Heard one|two|");
+    let closed = |mut stream: std::net::TcpStream| {
+        // A socket that a shutdown cut off can read as reset.
+        let reset = |e: std::io::Error| e.kind() == std::io::ErrorKind::ConnectionReset;
+        let end = stream.read(&mut [0]);
+        assert!(end.map_or_else(reset, |n| n == 0), "it stayed open");
+    };
+    shown = until(&shown, Some("Paused false"), "Paused true");
+    closed(first);
+    shown = until(&shown, Some("Paused true"), "Paused false");
+    let mut first = connect("north");
     shown = until(&shown, Some("Sign out"), "Sign in");
     let _ = first.write_all(event("late").as_bytes());
-    // A socket that a shutdown cut off can read as reset.
-    let reset = |e: std::io::Error| e.kind() == std::io::ErrorKind::ConnectionReset;
-    let end = first.read(&mut [0]);
-    assert!(end.map_or_else(reset, |n| n == 0), "it stayed open");
+    closed(first);
     shown = until(&shown, Some("Sign in"), "Profile south");
     let mut second = connect("south");
     second.write_all(event("three").as_bytes()).unwrap();
     until(&shown, None, "Heard three|");
+
+    // The first window still has the records open.
+    let no_login: Authorize = Arc::new(|_, _| panic!("repeated browser login"));
+    let (other, mut pages, leaving) = window_of(&fixture, &store, no_login, false, streams);
+    let refusal = page(&mut pages).refusal.unwrap();
     send(Action::End);
-    worker.join().unwrap().unwrap();
+    ended().unwrap();
+    other.send(Action::Retry(refusal.id)).unwrap();
+    let mut third = connect("south");
+    third.write_all(event("four").as_bytes()).unwrap();
+    wait_for(&other, &mut pages, |f| target(f, "Heard four|").is_some());
+    other.send(Action::End).unwrap();
+    leaving().unwrap();
 }
 
 /// Notes with a greeting in the languages of `TABLES`.
@@ -1201,6 +1198,60 @@ fn seeded_account_script_restarts_for_the_same_login_and_keeps_the_saved_note() 
     });
 }
 
+/// Another window of the same app. The last value waits for its end.
+fn window_of(
+    fixture: &fixture::Notebook,
+    store: &Arc<SharedStore<OAuthMemoryStore>>,
+    authorize: Authorize,
+    dev: bool,
+    prepare: impl FnOnce(&mut worker::Channels),
+) -> (Sender<Action>, Pages, impl FnOnce() -> Result<(), String>) {
+    let cfg = &fixture.config;
+    let config = DoorConfig {
+        second_client: None,
+        auth: cfg.auth.clone(),
+        envelope: cfg.envelope.clone(),
+        read: cfg.read,
+        base: cfg.base.clone(),
+        grants: cfg.grants.clone(),
+        url: cfg.url.clone(),
+        silent: cfg.silent,
+    };
+    let (mut channels, pages) = origin::tests::channels(
+        Default::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    prepare(&mut channels);
+    let input = channels.input.clone();
+    let store = store.clone();
+    let (finished, result) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let outcome = run(
+            config,
+            &store,
+            authorize,
+            text::Font {
+                row: 20.,
+                round: true,
+                theme: Some(pango::FontDescription::from_string("Sans 12")),
+            },
+            channels,
+            (540, 480),
+            dev,
+            #[cfg(feature = "script")]
+            None,
+        );
+        finished.send(outcome).unwrap();
+    });
+    let join = move || {
+        let outcome = result.recv_timeout(Duration::from_secs(8)).unwrap();
+        handle.join().unwrap();
+        outcome
+    };
+    (input, pages, join)
+}
+
 /// A retry opens the partition, or the page outside once the person has signed out in another
 /// window. Both take the person's languages.
 #[test]
@@ -1214,51 +1265,7 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
 fn retry_after_release() {
     let fixture = translated();
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
-    let launch = |authorize: Authorize, dev: bool| {
-        let cfg = &fixture.config;
-        let config = DoorConfig {
-            second_client: None,
-            auth: cfg.auth.clone(),
-            envelope: cfg.envelope.clone(),
-            read: cfg.read,
-            base: cfg.base.clone(),
-            grants: cfg.grants.clone(),
-            url: cfg.url.clone(),
-            silent: cfg.silent,
-        };
-        let (channels, pages) = origin::tests::channels(
-            Default::default(),
-            #[cfg(feature = "commands")]
-            true,
-        );
-        let input = channels.input.clone();
-        let store = store.clone();
-        let (finished, result) = mpsc::channel();
-        let handle = std::thread::spawn(move || {
-            let outcome = run(
-                config,
-                &store,
-                authorize,
-                text::Font {
-                    row: 20.,
-                    round: true,
-                    theme: Some(pango::FontDescription::from_string("Sans 12")),
-                },
-                channels,
-                (540, 480),
-                dev,
-                #[cfg(feature = "script")]
-                None,
-            );
-            finished.send(outcome).unwrap();
-        });
-        let join = move || {
-            let outcome = result.recv_timeout(Duration::from_secs(8)).unwrap();
-            handle.join().unwrap();
-            outcome
-        };
-        (input, pages, join)
-    };
+    let launch = |authorize, dev| window_of(&fixture, &store, authorize, dev, |_| {});
     let (owner, mut first, running) = launch(Arc::new(|step, _| north(step)), false);
     let sign_in = page(&mut first);
     owner.send(Action::Presented(sign_in.receipt.id)).unwrap();
