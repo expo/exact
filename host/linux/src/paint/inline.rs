@@ -237,12 +237,7 @@ pub(super) fn fragments(
             let meta = view.companion.node(node).unwrap();
             let inert = navigation.inert(view.snapshot, view.companion, node);
             for &rect in hits.rects.borrow().iter() {
-                let part = Control {
-                    node,
-                    rect,
-                    clip: label.clip.rect,
-                    pointer_ignored: meta.pointer_ignored,
-                };
+                let part = Control::new(node, rect, label.clip.rect, meta.pointer_ignored);
                 if meta.has_hover && !inert {
                     out.hovers.push(part);
                 }

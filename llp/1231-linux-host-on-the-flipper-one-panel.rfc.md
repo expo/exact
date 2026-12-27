@@ -110,9 +110,17 @@ These are the system interface's own rules, from its guide to writing an app (`d
       plan and is read from there. One that follows state is read from the
       applied revision, and every value it can take is checked on opening.
       Under reduced motion each run shows its end at once, those under way
-      too. The painter takes the sampled opacity,
-      background and offset as effects of the node, and rounds the offset to
-      whole layout pixels.
+      too. The painter takes the sampled opacity, background, offset, scale
+      and turn as effects of the node.
+    - An offset that is whole in layout and frame pixels moves the box as
+      layout would, so its pixels stay exact. Any other pose draws the
+      subtree upright into a clear layer, and blends each frame pixel from
+      the four nearest of the layer. It goes about the middle of the box, as
+      in the desktop window. Along a side the layer has one to two pixels
+      for each of the frame, so enlarged text is drawn at its size. The
+      layer holds only what the ancestors' clip can show, so a ticker longer
+      than the frame costs what its band does. A control keeps the way back
+      to where it was upright, and a press counts there.
     - Keyframes take the colour scheme of their node. A node that is not
       displayed, or is in a closed dialog, leaves the engine, so its motion
       starts afresh when it is shown, as in CSS.
@@ -125,9 +133,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
       uses. Glyphs have grey edges, because subpixel edges are wrong over a
       clear ground.
     - Opening refuses by name what a frame would leave out: lists,
-      sideways scrolling, fields, popovers, `scale`, `rotate`, motion of any property but the
-      three that it samples, settings, native modules and sources that only a
-      host with a window answers, such as `exactPage()`.
+      sideways scrolling, fields, popovers, `transform`, `transform-origin`, a
+      turn about another axis, motion of any property but the five that it
+      samples, settings, native modules and sources that only a host with a
+      window answers, such as `exactPage()`.
   - A caller can stage into pixels retired by an earlier presentation. The painter resets every pixel to the display ground before drawing. Only a successful handoff releases the preceding frame's storage for reuse, so a refused frame leaves the displayed pixels and input targets intact.
   - Keys are aimed at the frame presented: a control the session has mounted and the display has not yet shown takes none (`1231/shown`).
   - Timers use the engine's deadlines: the host lends its clock, sleeps until the armed deadline, and posts the wake.

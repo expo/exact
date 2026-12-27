@@ -1,8 +1,10 @@
 //! Transitions and keyframes, sampled at the session's own time.
 use super::{Calls, Host, Http};
-use crate::paint::Effect;
+use crate::paint::{Effect, Pose};
 use exact_core_plan::{
-    binding_closed_values, literal_value, node_bindings, presentation::transition_text, BindingKey,
+    binding_closed_values, literal_value, node_bindings,
+    presentation::{planar_degrees, transition_text},
+    BindingKey,
 };
 use exact_motion::{Animations, Change, Engine, Property, TransitionProperty, Transitions, Value};
 use exact_plan::Plan;
@@ -23,10 +25,28 @@ fn key(node: &exact_scene::Node) -> u64 {
     u64::from(node.generation) << 32 | u64::from(node.node)
 }
 
+/// The whole layout pixels that a pose only moves a box by, when they are whole in the frame too.
+fn steps(pose: Pose, density: (f32, f32)) -> Option<[i16; 2]> {
+    let whole = |shift: f64, density: f32| {
+        let step = shift.round();
+        let even = |n: f64| (n - n.round()).abs() < 1e-4;
+        let fits = even(shift) && even(step * f64::from(density));
+        (fits && step.abs() <= f64::from(i16::MAX)).then_some(step as i16)
+    };
+    let upright = pose.scale == [1.; 2] && pose.degrees % 360. == 0.;
+    let [x, y] = pose.shift;
+    (whole(x, density.0).filter(|_| upright))
+        .zip(whole(y, density.1))
+        .map(|(x, y)| [x, y])
+}
+
 /// Whether a frame shows this property between its two values.
 pub(super) fn plays(property: Property) -> bool {
-    use Property::{BackgroundColor, Opacity, Translate};
-    matches!(property, Opacity | Translate | BackgroundColor)
+    use Property::{BackgroundColor, Opacity, Rotate, Scale, Translate};
+    matches!(
+        property,
+        Opacity | Translate | Scale | Rotate | BackgroundColor
+    )
 }
 
 /// The transitions in a value of `transition`, when a frame plays them all.
@@ -37,7 +57,7 @@ fn read(value: &exact_plan::Value) -> Result<Transitions, String> {
         |one: &TransitionProperty| matches!(one, TransitionProperty::Property(p) if plays(*p));
     match list.0.iter().map(|one| one.property).find(|one| !played(one)) {
         Some(other) => Err(format!(
-            "remove transition: {}. Frames animate opacity, translate and background-color, each by its name",
+            "remove transition: {}. Frames animate opacity, translate, scale, rotate and background-color, each by its name",
             other.css_name()
         )),
         None => Ok(list),
@@ -47,8 +67,9 @@ fn read(value: &exact_plan::Value) -> Result<Transitions, String> {
 impl Motion {
     /// Nothing for a plan in which nothing can move.
     pub fn of(plan: &Plan) -> Result<Option<Self>, String> {
-        use StyleId::{Animation, Transition, Translate, TranslatePercent};
-        let moves = |style| matches!(style, Transition | Animation | Translate | TranslatePercent);
+        use StyleId::{Animation, Rotate, Scale, Transition, Translate, TranslatePercent};
+        let placed = |style| matches!(style, Translate | TranslatePercent | Scale | Rotate);
+        let moves = |style| placed(style) || matches!(style, Transition | Animation);
         if !plan
             .bindings
             .iter()
@@ -95,7 +116,12 @@ impl Motion {
 
     /// Read the targets of the applied revision, and say whether anything is drawn elsewhere
     /// or otherwise than before.
-    pub fn follow<C: Calls, H: Http>(&mut self, host: &Host<C, H>) -> Result<bool, String> {
+    /// A layout pixel is `density` pixels of the frame.
+    pub fn follow<C: Calls, H: Http>(
+        &mut self,
+        host: &Host<C, H>,
+        density: (f32, f32),
+    ) -> Result<bool, String> {
         let refused = |why| format!("motion: {why:?}");
         let mut effects = HashMap::with_capacity(self.effects.len());
         let mut nodes = HashMap::with_capacity(self.nodes.len());
@@ -121,10 +147,14 @@ impl Motion {
             };
             let [px, percent] =
                 [paint.translate, paint.translate_percent].map(Option::unwrap_or_default);
+            let scale = paint.scale.unwrap_or([1.; 2]);
+            let turn = paint.rotation.map(|r| r.transform());
+            let degrees = turn.and_then(planar_degrees).unwrap_or_default();
             let [entering, _] = paint.animations;
             let transitions = self.declared.get(&declaration);
             let still = transitions.is_none() && entering.is_empty();
-            if still && px == [0.; 2] && percent == [0.; 2] && self.nodes.get(&id) != Some(&key) {
+            let at_rest = [px, percent, scale] == [[0.; 2], [0.; 2], [1.; 2]] && degrees == 0.;
+            if still && at_rest && self.nodes.get(&id) != Some(&key) {
                 continue;
             }
             nodes.insert(id, key);
@@ -158,6 +188,11 @@ impl Motion {
             for (property, value) in [
                 (Property::Opacity, Value::scalar(opacity.into())),
                 (Property::Translate, Value::four(x, y, z, w)),
+                (
+                    Property::Scale,
+                    Value::new(scale[0].into(), scale[1].into()),
+                ),
+                (Property::Rotate, Value::scalar(degrees.into())),
                 (Property::BackgroundColor, Value::rgba8(r, g, b, a)),
             ] {
                 let change = Change {
@@ -175,9 +210,18 @@ impl Motion {
             let sample = |property| self.engine.sampled_value(key, property).unwrap_or_default();
             let at = sample(Property::Translate);
             let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
+            let scale = sample(Property::Scale);
+            let pose = Pose {
+                shift: [at.x + at.z * width / 100., at.y + at.w * height / 100.],
+                degrees: sample(Property::Rotate).x,
+                scale: [scale.x, scale.y],
+            };
+            let whole = steps(pose, density);
+            let [dx, dy] = whole.unwrap_or_default();
             let effect = Effect {
-                dx: (at.x + at.z * width / 100.).round() as i16,
-                dy: (at.y + at.w * height / 100.).round() as i16,
+                dx,
+                dy,
+                pose: whole.is_none().then_some(pose),
                 background: (shown != fill).then_some(shown),
                 opacity: Some(sample(Property::Opacity).x as f32),
             };

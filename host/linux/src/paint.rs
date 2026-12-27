@@ -35,6 +35,8 @@ pub use palette::{Contrast, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
 mod pages;
+#[cfg(feature = "frames")]
+mod posed;
 #[cfg(feature = "slider")]
 mod slider;
 #[cfg(feature = "toggles")]
@@ -55,6 +57,8 @@ pub use native::{Label, Native};
 pub use offsets::Effects;
 #[cfg(feature = "pages")]
 pub use pages::PageBox;
+#[cfg(feature = "frames")]
+pub use posed::Pose;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
 #[cfg(feature = "slider")]
@@ -96,11 +100,28 @@ pub struct Control {
     pub clip: Rect,
     /// Pointer input skips this control even when the keyboard can reach it.
     pub pointer_ignored: bool,
+    #[cfg(feature = "frames")]
+    upright: Option<posed::Upright>,
 }
 
 impl Control {
+    fn new(node: u32, rect: Rect, clip: Rect, pointer_ignored: bool) -> Self {
+        Self {
+            node,
+            rect,
+            clip,
+            pointer_ignored,
+            #[cfg(feature = "frames")]
+            upright: None,
+        }
+    }
+
     /// Whether pointer input at a point of the frame reaches this control.
     pub fn covers(&self, x: i32, y: i32) -> bool {
+        #[cfg(feature = "frames")]
+        if self.upright.is_some_and(|own| !own.contains(x, y)) {
+            return false;
+        }
         !self.pointer_ignored && self.rect.intersect(self.clip).contains(x, y)
     }
 }
@@ -518,6 +539,9 @@ pub struct Effect {
     /// The node's own opacity, in place of the one in its revision.
     #[cfg(feature = "frames")]
     pub opacity: Option<f32>,
+    /// A place that whole layout pixels cannot give, in place of `dx` and `dy`.
+    #[cfg(feature = "frames")]
+    pub pose: Option<Pose>,
 }
 
 #[cfg(feature = "frames")]
@@ -788,6 +812,10 @@ fn node<'scene, const HARDWARE: bool>(
     let record = item.node;
     let (change, fill) = sample(id);
     #[cfg(feature = "frames")]
+    let mut from = from;
+    #[cfg(feature = "frames")]
+    let layer = (change.pose).map(|pose| posed::open(pose, &record, &mut from, out, native));
+    #[cfg(feature = "frames")]
     let blank = Paint::default();
     // A background can fade in on a box that has no paint of its own.
     #[cfg(feature = "frames")]
@@ -1036,12 +1064,8 @@ fn node<'scene, const HARDWARE: bool>(
     } else {
         delegated
     };
-    let target = || Control {
-        node: id,
-        rect,
-        clip: from.clip.rect,
-        pointer_ignored: meta.is_some_and(|m| m.pointer_ignored),
-    };
+    let ignored = meta.is_some_and(|m| m.pointer_ignored);
+    let target = || Control::new(id, rect, from.clip.rect, ignored);
     #[cfg(feature = "pointer-events")]
     if meta.is_some_and(|m| m.pointer != Default::default())
         && !navigation.inert(snapshot, view.companion, id)
@@ -1064,22 +1088,12 @@ fn node<'scene, const HARDWARE: bool>(
     }
     #[cfg(feature = "places")]
     if view.places {
-        out.places.push(Control {
-            node: id,
-            rect,
-            clip: from.clip.rect,
-            pointer_ignored: false,
-        });
+        out.places
+            .push(Control::new(id, rect, from.clip.rect, false));
     }
     #[cfg(feature = "pointing")]
-    if let Some(m) = meta.filter(|m| m.has_hover && !navigation.inert(snapshot, view.companion, id))
-    {
-        out.hovers.push(Control {
-            node: id,
-            rect,
-            clip: from.clip.rect,
-            pointer_ignored: m.pointer_ignored,
-        });
+    if meta.is_some_and(|m| m.has_hover) && !navigation.inert(snapshot, view.companion, id) {
+        out.hovers.push(target());
     }
     // A drawing holds its parts. They are not boxes of the scene.
     let mut composed = cfg!(feature = "artwork") && kind == Kind::Svg;
@@ -1315,6 +1329,10 @@ fn node<'scene, const HARDWARE: bool>(
         } else {
             native.focus(&mut out.frame, rect, radii, clip, palette);
         }
+    }
+    #[cfg(feature = "frames")]
+    if let Some(layer) = layer {
+        posed::close(layer, out, native);
     }
 }
 

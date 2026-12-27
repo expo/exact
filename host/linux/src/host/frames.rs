@@ -302,7 +302,7 @@ impl<C: Calls, H: Http> Frames<C, H> {
     fn paint(&mut self) -> Result<(), String> {
         for _ in 0..64 {
             let moved = match &mut self.motion {
-                Some(motion) => motion.follow(&self.host)?,
+                Some(motion) => motion.follow(&self.host, self.labels.grid.scale())?,
                 None => false,
             };
             if !moved && !self.host.stale() {

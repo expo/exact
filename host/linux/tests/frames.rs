@@ -469,6 +469,188 @@ fn seeded_dialog_takes_every_press_until_it_closes() {
     assert_eq!(pixel(&frames.frame(), 63, 47), [0; 4]);
 }
 
+/// The alpha of the first pixels of a row.
+fn alphas(frame: &Frame<'_>, y: usize, count: usize) -> Vec<u8> {
+    (0..count).map(|x| pixel(frame, x, y)[3]).collect()
+}
+
+#[test]
+fn seeded_half_step_covers_half_of_the_pixels_at_both_ends() {
+    let box_at = |shift: &str| {
+        format!("component App\n  view\n    box width=3 height=4 background-color=\"white\" translate=\"{shift}\"\n")
+    };
+    let row = |shift: &str| alphas(&open(&box_at(shift)).frame(), 1, 5);
+    assert_eq!(row("0px 0px"), [255, 255, 255, 0, 0]);
+    assert_eq!(row("0.5px 0px"), [128, 255, 255, 128, 0]);
+    assert_eq!(row("1px 0px"), [0, 255, 255, 255, 0]);
+    // A pixel of a dense frame is half a layout pixel.
+    let mut dense = sized(&box_at("0.25px 0.5px"), 128, 96, 2.).unwrap();
+    let frame = dense.frame();
+    assert_eq!(alphas(&frame, 2, 8), [128, 255, 255, 255, 255, 255, 128, 0]);
+    assert_eq!(alphas(&frame, 0, 8), [0; 8]);
+
+    // A band that is wider than the frame goes by without a gap or a jump.
+    let mut band = open(
+        r##"keyframes go:
+  from translate="0px 0px"
+  to translate="-100px 0px"
+component App
+  view
+    box width=40 height=8 overflow="hidden"
+      row width=300 height=8 animation="go 1s linear both"
+        box width=130 height=8 flex-shrink=0 background-color="white"
+        box width=170 height=8 flex-shrink=0 background-color="red"
+"##,
+    );
+    band.advance(STEP * 5).unwrap();
+    assert_eq!(alphas(&band.frame(), 4, 42)[38..], [255, 255, 0, 0]);
+    band.advance(STEP * 45).unwrap();
+    // The two colours met at 130 and have moved by 100.
+    let frame = band.frame();
+    assert_eq!([29, 30].map(|x| pixel(&frame, x, 4)[0]), [255, 0]);
+    let mut band = open(
+        r##"component App
+  view
+    box width=40 height=8 overflow="hidden"
+      row width=300 height=8 translate="-100.5px 0px"
+        box width=130 height=8 flex-shrink=0 background-color="white"
+        box width=170 height=8 flex-shrink=0 background-color="red"
+"##,
+    );
+    let frame = band.frame();
+    assert_eq!([28, 29, 30].map(|x| pixel(&frame, x, 4)[0]), [255, 128, 0]);
+    assert_eq!(alphas(&frame, 4, 42)[38..], [255, 255, 0, 0]);
+}
+
+#[test]
+fn seeded_pose_turns_and_scales_about_the_middle() {
+    let posed = |pose: &str| {
+        format!(
+            r##"component App
+  state picks = 0
+  action pick
+    picks = picks + 1
+  view
+    box width=64 height=48 position="relative"
+      button press=pick appearance="none" position="absolute" left=22 top=19 width=20 height=10 background-color="white" aria-label="Pick" {pose}
+      box position="absolute" left=0 top=0 width=picks height=1 background-color="black"
+"##
+        )
+    };
+    // The first and last pixels of the rows and columns in which something shows.
+    let bounds = |frame: &Frame<'_>, least: u8| {
+        let shows = |x: usize, y: usize| pixel(frame, x, y)[3] >= least;
+        let across: Vec<_> = (0..64).filter(|&x| (1..48).any(|y| shows(x, y))).collect();
+        let down: Vec<_> = (1..48).filter(|&y| (0..64).any(|x| shows(x, y))).collect();
+        [
+            across[0],
+            across[across.len() - 1],
+            down[0],
+            down[down.len() - 1],
+        ]
+    };
+    // 20 by 10 becomes 30 by 10, and stands on its end about (32, 24).
+    let mut frames = open(&posed("rotate=\"90deg\" scale=\"1.5 1\""));
+    let frame = frames.frame();
+    assert_eq!(bounds(&frame, 1), [27, 36, 9, 38]);
+    assert_eq!(pixel(&frame, 27, 9), [255; 4]);
+    // A press counts where the box shows and not where layout put it.
+    for (x, y, picked) in [(24, 24, 0), (32, 10, 1), (32, 39, 1), (36, 38, 2)] {
+        frames.press(x, y).unwrap();
+        let shown = alphas(&frames.frame(), 0, 4);
+        let shown = shown.iter().filter(|a| **a == 255).count();
+        assert_eq!(shown, picked, "a press at {x}, {y}");
+    }
+
+    // Turned by 45 degrees it reaches (20 + 10) / 2 / √2 = 10.6 from its middle.
+    let mut frames = open(&posed("rotate=\"45deg\""));
+    let frame = frames.frame();
+    assert_eq!(bounds(&frame, 1), [21, 42, 13, 34]);
+    // Its slanted edges cover part of a pixel.
+    let part = |word: &&[u8]| (1..255).contains(&word[3]);
+    assert!(frame.pixels.chunks(4).filter(part).count() > 20);
+    // The corner of those bounds is not in the box.
+    for (x, y, picked) in [(41, 14, 0), (38, 30, 1)] {
+        frames.press(x, y).unwrap();
+        assert_eq!(alphas(&frames.frame(), 0, 1)[0] == 255, picked == 1);
+    }
+
+    let mut frames = open(&posed("scale=0"));
+    assert_eq!(frames.frame().pixels.iter().max(), Some(&0));
+    frames.press(32, 24).unwrap();
+    assert_eq!(frames.frame().damage, None);
+    // At a quarter it takes 29.5 to 34.5 and 22.75 to 25.25, each to the nearest pixel.
+    let mut frames = open(&posed("scale=0.25"));
+    assert_eq!(bounds(&frames.frame(), 1), [30, 34, 23, 24]);
+    // Twice the size, its corners are drawn with twice the pixels.
+    let mut frames = open(&posed("scale=2 border-radius=5"));
+    let frame = frames.frame();
+    assert_eq!(bounds(&frame, 255), [12, 51, 14, 33]);
+    assert_eq!(pixel(&frame, 13, 15), [0; 4]);
+}
+
+#[test]
+fn seeded_boxes_in_a_turned_box_turn_with_it() {
+    let mut frames = open(
+        r##"keyframes spin:
+  from rotate="0deg" scale=1
+  to rotate="180deg" scale=2
+component App
+  state picks = 0
+  action pick
+    picks = picks + 1
+  view
+    box width=64 height=48 position="relative"
+      box position="absolute" left=22 top=14 width=20 height=20 overflow="hidden" animation="spin 1s linear both"
+        button press=pick appearance="none" width=10 height=10 background-color="white" aria-label="Pick" rotate="90deg" translate="-5px 0px"
+      box position="absolute" left=0 top=0 width=picks height=1 background-color="black"
+"##,
+    );
+    // The clip of the outer box keeps the right half of the button.
+    assert_eq!(
+        [21, 22, 26, 27].map(|x| pixel(&frames.frame(), x, 20)[3]),
+        [0, 255, 255, 0]
+    );
+    frames.advance(STEP * 50).unwrap();
+    // Twice the size and upside down about (32, 24), the button is at the lower right.
+    let frame = frames.frame();
+    assert_eq!(
+        [41, 42, 51, 52].map(|x| pixel(&frame, x, 40)[3]),
+        [0, 255, 255, 0]
+    );
+    assert_eq!(
+        [23, 24, 43, 44].map(|y| pixel(&frame, 45, y)[3]),
+        [0, 255, 255, 0]
+    );
+    frames.press(24, 18).unwrap();
+    frames.press(53, 40).unwrap();
+    assert_eq!(pixel(&frames.frame(), 0, 0), [0; 4]);
+    frames.press(45, 30).unwrap();
+    assert_eq!(alphas(&frames.frame(), 0, 2), [255, 0]);
+}
+
+#[test]
+fn seeded_far_and_huge_poses_draw_what_the_frame_can_show() {
+    for (pose, covered) in [
+        ("translate=\"-3e9px 1e9px\"", 0),
+        ("scale=0.000001", 0),
+        ("scale=100000", 64 * 48),
+        ("scale=1000 rotate=\"33deg\"", 64 * 48),
+    ] {
+        let source = format!(
+            r##"component App
+  view
+    box width=64 height=48 background-color="white" {pose}
+      box width=64 height=48 background-color="red" {pose}
+        text "hi" font-size=9 {pose}
+"##
+        );
+        let mut frames = open(&source);
+        let shown = frames.frame().pixels.chunks(4).filter(|p| p[3] != 0);
+        assert_eq!(shown.count(), covered, "{pose}");
+    }
+}
+
 const ROUTED: &str = r#"routes nav:
   home "/"
   score "/score"
@@ -537,7 +719,8 @@ component App
 #[test]
 fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     for (view, named) in [
-        ("box rotate=\"45deg\"", "rotate"),
+        ("box rotate=\"x 45deg\"", "rotate"),
+        ("box scale=2 transform-origin=\"0 0\"", "transform-origin"),
         ("list height=10", "list"),
         ("box overflow-x=\"auto\"", "overflow-x"),
         ("input value=\"a\" aria-label=\"Name\"", "input"),
@@ -554,7 +737,7 @@ fn seeded_app_that_a_frame_cannot_show_is_refused_by_name() {
     let error = open_error(page);
     assert!(error.contains("exactPage"), "{error}");
     for (stop, named) in [
-        ("rotate=\"90deg\"", "@keyframes turn moves rotate"),
+        ("color=\"red\"", "@keyframes turn moves color"),
         (
             "transform=\"rotate(90deg)\"",
             "@keyframes turn moves transform",

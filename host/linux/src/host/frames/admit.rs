@@ -1,18 +1,22 @@
 //! Refuse at opening what a frame would leave out.
 use crate::host::admit;
-use exact_core_plan::BindingKey;
+use exact_core_plan::{presentation::turns_flat, BindingKey};
 use exact_motion::Keyframes;
 use exact_plan::{Opcode, Plan, Stdlib, StrId};
 use exact_schema::{NodeType, PropId, StyleId};
 
 /// The styles that this host draws and the bitmap painter does not.
-const DRAWN: [StyleId; 21] = {
+const DRAWN: [StyleId; 24] = {
     use StyleId::*;
     [
         Translate,
         TranslatePercent,
         // Without a perspective, depth moves nothing.
         TranslateZ,
+        Scale,
+        Rotate,
+        // `turns_flat` reads it with the angle.
+        RotateAxis,
         Transition,
         Animation,
         FontWeight,
@@ -127,7 +131,7 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
             let other = other.map(|value| value.0.name());
             if let Some(property) = other.or(stop.transform.as_ref().map(|_| "transform")) {
                 return Err(format!(
-                    "@keyframes {name} moves {property}. Frames animate opacity, translate and background-color"
+                    "@keyframes {name} moves {property}. Frames animate opacity, translate, scale, rotate and background-color"
                 ));
             }
         }
@@ -153,6 +157,11 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         if binding.is_style(StyleId::OverflowY) {
             // `scrollers` has read it with its node.
         } else if let Some(style) = binding.style_id() {
+            if style == StyleId::Rotate && !turns_flat(plan, &binding) {
+                return Err(
+                    "remove the axis from rotate. Frames turn a box in its own plane".into(),
+                );
+            }
             admit::style(plan, &binding, style, CALLER, &DRAWN)?;
         } else if let Some(prop) = PropId::from_wire(binding.id).filter(|prop| !shown(*prop)) {
             return Err(format!("remove {} from an app for frames", prop.name()));

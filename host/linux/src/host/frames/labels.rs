@@ -124,7 +124,8 @@ impl Labels {
         {
             let ctx = cairo::Context::new(&surface)?;
             let (sx, sy) = self.grid.scale();
-            ctx.translate(-f64::from(area.x), -f64::from(area.y));
+            let (left, top) = self.grid.origin();
+            ctx.translate(-f64::from(left + area.x), -f64::from(top + area.y));
             ctx.scale(sx.into(), sy.into());
             let [r, g, b, a] = label.ink.to_be_bytes().map(|n| f64::from(n) / 255.);
             ctx.set_source_rgba(r, g, b, a);
@@ -142,6 +143,10 @@ impl Labels {
 impl Native for Labels {
     fn grid(&self) -> Grid {
         self.grid
+    }
+
+    fn set_grid(&mut self, grid: Grid) {
+        self.grid = grid;
     }
 
     fn label(
