@@ -417,7 +417,8 @@ fn blocking_doctest_rows_keep_their_passing_evidence() {
     repo.write_units("---\ncheck = 'cargo test --offline -p leaf --doc selected'\ngate = true\nbudget_ms = 1000\npackage = 'leaf'\n");
     repo.commit();
     let row = || {
-        let (record, _) = hourly::hourly_fixture(repo.directory.path(), repo.cache.path()).unwrap();
+        // A single worker takes three readings of a reusable test executable.
+        let record = run_with_workers(&repo, 1);
         record.commands.into_iter().find(|c| c.command.ends_with("--doc selected")).unwrap()
     };
     let passed = row();
@@ -428,6 +429,8 @@ fn blocking_doctest_rows_keep_their_passing_evidence() {
     );
     #[cfg(debug_assertions)]
     assert_eq!(passed.test_cases, 1, "{passed:?}");
+    assert_eq!(passed.readings_ms.len(), 1, "{passed:?}");
+    assert!(!passed.budget_judged);
     repo.write("leaf/src/lib.rs", &documented("renamed"));
     repo.commit();
     let refused = row();
@@ -510,13 +513,17 @@ fn artifacts_restore_toolchain_selection_without_parent_rustup() {
 }
 
 fn run_artifact_fixture(repo: &Repo) -> hourly::Record {
+    run_with_workers(repo, 2)
+}
+
+fn run_with_workers(repo: &Repo, workers: usize) -> hourly::Record {
     hourly::hourly_run(
         repo.directory.path(),
         repo.cache.path(),
-        2,
+        workers,
         1,
         |root, units, commands, start, class| {
-            hourly::parallel(root, units, commands, start, 2, 1, class)
+            hourly::parallel(root, units, commands, start, workers, 1, class)
         },
     )
     .unwrap()
