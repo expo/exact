@@ -65,11 +65,28 @@ extension ExactMacAppDelegate {
     area.redo(nil)
     check("🌊xy\n", "historyRedo[-]4-4;")
 
+    area.setMarkedText(
+      "に", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    area.setMarkedText(
+      "にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: typing)
+    check("🌊xyにほん\n", "marked[🌊xyに\n];marked[🌊xyにほん\n];")
+    area.setMarkedText(
+      "", selectedRange: NSRange(location: 0, length: 0), replacementRange: typing)
+    check("🌊xy\n", "deleteCompositionText[-]4-4;")
+
+    area.setSelectedRange(NSRange(location: 3, length: 1))
+    area.setMarkedText(
+      "仮", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    area.insertText("", replacementRange: typing)
+    check("🌊x\n", "marked[🌊x仮\n];deleteCompositionText[-]3-3;")
+    area.insertText("y", replacementRange: typing)
+    check("🌊xy\n", "insertText[y]4-4;")
+
     let both = (host.views[find("both")!] as! SceneTextAreaScroll).textArea
     area.setMarkedText(
       "한", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
     precondition(window.makeFirstResponder(both))
-    check("🌊xy한\n", "insertText[한]5-5;")
+    check("🌊xy한\n", "marked[🌊xy한\n];")
     precondition(window.makeFirstResponder(area))
     area.writingValue = true
     _ = area.shouldChangeText(
@@ -89,8 +106,9 @@ extension ExactMacAppDelegate {
     until { text("both") == "한x" && macEditsSettled(host) }
     both.setSelectedRange(NSRange(location: 0, length: 0))
     until { text("order")?.hasSuffix("move[한x]0;") == true }
-    guard text("count") == "2",
-      text("order") == "insertText[한]1;move[한]1;insertText[한x]2;move[한x]2;move[한x]0;"
+    guard text("count") == "4",
+      text("order")
+        == "marked[ㅎ];marked[하];insertText[한]1;move[한]1;insertText[한x]2;move[한x]2;move[한x]0;"
     else { fatalError("event order \(text("order") ?? "nil")") }
 
     let preview = (host.views[find("selection")!] as! SceneTextAreaScroll).textArea
@@ -102,7 +120,7 @@ extension ExactMacAppDelegate {
     precondition(window.makeFirstResponder(both))
     both.setSelectedRange(NSRange(location: 2, length: 0))
     for _ in 0..<1000 { both.insertText("s", replacementRange: typing) }
-    until { text("count") == "1002" && macEditsSettled(host) }
+    until { text("count") == "1004" && macEditsSettled(host) }
     precondition(text("both") == "한x" + String(repeating: "s", count: 1000))
 
     // A handler that rewrites the text gets one report of the caret, with the text that is shown.
@@ -122,20 +140,34 @@ extension ExactMacAppDelegate {
     shouted("AB", "insertText[ab]2;move[AB]2;")
     loud.insertText("Z", replacementRange: typing)
     shouted("ABZ", "insertText[Z]3;move[ABZ]3;")
-    // A blur confirms a composition. The page gets its text once, then.
+    // The app can transform a candidate. The editor keeps it until confirmation.
     loud.setMarkedText(
-      "か", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
-    precondition(text("caps") == caps)
+      "x", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    caps += "marked[ABZx];"
+    until { text("loud") == "ABZX" && text("caps") == caps && macEditsSettled(host) }
+    precondition(loud.hasMarkedText() && loud.string == "ABZx")
     precondition(window.makeFirstResponder(both))
-    until { text("caps")?.hasPrefix(caps + "insertText[か]4;") == true }
+    until { loud.string == "ABZX" && macEditsSettled(host) }
+    precondition(text("caps") == caps)
     precondition(window.makeFirstResponder(loud))
     loud.setSelectedRange(NSRange(location: 4, length: 0))
     until { macEditsSettled(host) }
+    loud.setMarkedText(
+      "x", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    caps += "marked[ABZXx];"
+    until { text("loud") == "ABZXX" && text("caps") == caps && macEditsSettled(host) }
+    loud.setMarkedText(
+      "xy", selectedRange: NSRange(location: 2, length: 0), replacementRange: typing)
+    caps += "marked[ABZXxy];"
+    until { text("loud") == "ABZXXY" && text("caps") == caps && macEditsSettled(host) }
+    precondition(loud.string == "ABZXxy" && loud.hasMarkedText())
+    loud.insertText("a日", replacementRange: typing)
+    shouted("ABZXA日", "insertText[a日]6;move[ABZXA日]6;")
     let long = String(repeating: "wide 🌊 ", count: 12_500)
     precondition(board.clearContents() != 0 && board.setString(long, forType: .string))
     let start = Date()
     precondition(loud.readSelection(from: board))
-    until { text("loud") == "ABZか" + long.uppercased() && macEditsSettled(host) }
+    until { text("loud") == "ABZXA日" + long.uppercased() && macEditsSettled(host) }
     NSLog(
       "pasted %d characters in %.0f ms", long.utf16.count, Date().timeIntervalSince(start) * 1000)
     precondition(text("size") == "\(long.utf16.count)")

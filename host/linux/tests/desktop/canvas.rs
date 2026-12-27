@@ -344,8 +344,8 @@ fn seeded_canvas_field_events_follow_the_current_edit() {
         Action::Editor(field, 1, true, None),
         Action::Editor(field, 1, false, None),
         Action::FieldKey(field, "A".into(), 0),
-        Action::Hover(button, true),
-        Action::Hover(button, false),
+        Action::Hover(button, Some([0.; 4])),
+        Action::Hover(button, None),
         Action::Editor(field, 2, false, None),
         Action::FieldKey(field, "late".into(), 0),
     ] {

@@ -557,7 +557,9 @@ fn seeded_collection_hover_writes_only_from_live_pointer_targets() {
                 (keep, true),
                 (keep, false),
             ] {
-                input.send(Action::Hover(t, inside)).unwrap();
+                input
+                    .send(Action::Hover(t, inside.then_some([0.; 4])))
+                    .unwrap();
             }
         },
     );

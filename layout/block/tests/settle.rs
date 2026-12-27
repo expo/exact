@@ -559,6 +559,64 @@ fn a_resize_keeps_content_widths_and_an_edit_does_not() {
     }
 }
 
+/// Resizes measure an absolute box that fits its content once while its room holds its least
+/// width, and again in less room, where that width is needed. An edit in it does too. A percentage
+/// of an item in it does not read the room.
+#[test]
+fn resizes_keep_the_content_widths_of_an_absolute_box() {
+    let limits = [LengthValue::Auto, LengthValue::Percent(1.)];
+    let forms = [Display::Block, Display::Flex].map(|around| limits.map(|limit| (around, limit)));
+    for (around, limit) in forms.into_iter().flatten() {
+        let item = |width| BoxStyle {
+            max_size: [limit, LengthValue::Auto],
+            ..sized(width, 10.)
+        };
+        let (mut job, root, _) = settled();
+        let around = BoxStyle {
+            display: around,
+            position: Position::Relative,
+            ..block()
+        };
+        let mut row = BoxStyle {
+            display: Display::Flex,
+            position: Position::Absolute,
+            flex_wrap: FlexWrap::Wrap,
+            ..block()
+        };
+        row.inset[3] = LengthValue::Px(0.);
+        row.max_size[0] = LengthValue::Px(80.);
+        job.begin_txn();
+        let around = job.txn_insert(Some(root), around);
+        let row = job.txn_insert(Some(around), row);
+        let items = [(); 3].map(|()| job.txn_insert(Some(row), item(30.)));
+        let turns = [
+            (200, 80, 3),
+            (201, 80, 0),
+            (60, 60, 0),
+            (20, 30, 3),
+            (90, 80, 0),
+            (91, 70, 3),
+            (92, 70, 0),
+        ];
+        for (width, expected, measured) in turns {
+            if width != 200 {
+                job.begin_txn();
+            }
+            if width == 91 {
+                job.txn_set_style(items[0], item(10.));
+            }
+            let mut budget = Budget::new(u32::MAX);
+            laid_out(&mut job, root, width, &mut budget);
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            #[cfg(debug_assertions)]
+            assert_eq!(budget.layout_work.content_width_items, measured, "{width}");
+            #[cfg(not(debug_assertions))]
+            let _ = measured;
+            assert_eq!(width_of(&job, row), px(expected), "{width}");
+        }
+    }
+}
+
 /// The fast path has no content width for a row with a ratio that takes its width from a height.
 /// Resizes ask for it once.
 #[test]

@@ -141,7 +141,15 @@ impl Runs {
             [3, 1].map(|side| units(style.padding[side]) + (border[side] * 64.) as i32);
         let rtl = style.direction == Direction::Rtl;
         let (before, after) = match kind {
-            LayoutKind::Image => (units(style.width), 0),
+            LayoutKind::Image => {
+                // Pango shapes the joiner as a rectangle. Its em is the image height, which an
+                // image has only after its styles.
+                #[cfg(target_os = "linux")]
+                if units(style.height) > 0 {
+                    self.list[first].size = points(units(style.height));
+                }
+                (units(style.width), 0)
+            }
             _ if rtl => (right, left),
             _ => (left, right),
         };
@@ -152,10 +160,11 @@ impl Runs {
     }
 }
 
-/// Only the UIKit and AppKit labels place this room.
+/// Hosts that measure the room with the text and place it on the same line.
 #[cfg(exact_run_room)]
 const PLACES_ROOM: bool = cfg!(any(
     test,
+    target_os = "linux",
     exact_host_appkit,
     all(
         target_os = "ios",
