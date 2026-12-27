@@ -4,7 +4,7 @@
 use super::{admission, ColdControls, Inert};
 use crate::{
     active,
-    control_emission::{choose, optional, pick},
+    control_emission::{choose, optional, pick, select, select_template},
     plan::Plan,
 };
 use exact_kernel_style::{NodeType, PropId};
@@ -278,7 +278,12 @@ pub(super) fn seal(cold: ColdControls) -> String {
         cold.persisted_text,
         "&&!n.hasAttribute('data-exact-persist')",
     );
-    let script = include_str!("early-seal.js").replace("/*control.persisted*/", stored);
+    let script = select_template(
+        include_str!("early-seal.js"),
+        "control.sample",
+        cold.mounted_reader,
+    )
+    .replace("/*control.persisted*/", stored);
     script.lines().map(str::trim).collect()
 }
 
@@ -327,28 +332,57 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     )
 }
 
-/// The places in the source of the controls whose early choice a large page keeps.
-pub(crate) fn chosen(plan: &Plan) -> String {
-    let sites = plan.nodes.iter().enumerate().filter(|(site, node)| {
-        super::row_kind(plan, *site, node) == 1
-            && plan
-                .events(node)
-                .any(|event| matches!(event, EventKind::Input | EventKind::Change))
-            && picks(plan, node).is_some()
-    });
-    places(&sites.map(|(site, _)| site).collect())
+/// A field or choice without a reader stays out of the log, including on a history return.
+/// The recorder keys a committed text change by its own entry so the next input in that field
+/// starts a new draft without replacing the commit.
+pub(crate) fn recorder(plan: &Plan, cold: ColdControls) -> String {
+    let mut choices = BTreeSet::new();
+    let mut fields = BTreeSet::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        if !plan
+            .events(&node)
+            .any(|event| matches!(event, EventKind::Input | EventKind::Change))
+        {
+            continue;
+        }
+        match super::row_kind(plan, site, &node) {
+            1 if cold.picked.is_some() && picks(plan, &node).is_some() => {
+                choices.insert(site);
+            }
+            2 if cold.mounted_reader => {
+                fields.insert(site);
+            }
+            _ => {}
+        }
+    }
+    select(
+        include_str!("early-picks.js"),
+        &[
+            ("control.fields", !fields.is_empty()),
+            ("control.choices", !choices.is_empty()),
+        ],
+    )
+    .replace("/*control.readers*/", &places(&fields))
+    .replace("/*control.sites*/", &places(&choices))
 }
 
 /// Delivers the last choice of each control and the last text of each field, in the order in which
 /// a person left them. The first turn has put the values of the state back, and so does the action
 /// of an `input` before the `change`. The field's adoption (`ordinary_adoption`) says how its text
 /// runs.
-pub(super) fn deliver(picks: super::Picks, routed: bool) -> String {
+pub(super) fn deliver(picks: super::Picks, cold: ColdControls) -> String {
     let same = pick(
-        !picks.still || routed,
+        !picks.still || cold.routed,
         "&&p.at===p.site(n._k??n.dataset.k??n.dataset.x)",
     );
-    let script = include_str!("deliver-picks.js").replace("/*control.same*/", same);
+    let script = select(
+        include_str!("deliver-picks.js"),
+        &[
+            ("control.fields", cold.mounted_reader),
+            ("control.choices", cold.picked.is_some()),
+        ],
+    )
+    .replace("/*control.same*/", same);
     script.lines().map(str::trim).collect()
 }
 
@@ -410,11 +444,14 @@ pub(crate) fn notes<'a>(reports: impl Iterator<Item = (&'a str, &'a Report)>) ->
     for ((kept, waiting), files) in rows {
         let files = listed(files, 3);
         text.push_str(&format!("\nnote: early presses in {files}: "));
-        text.push_str(match (kept, waiting.as_str()) {
-            (false, _) => "a press runs no action before the page's script has run",
-            (true, "") => "the page keeps each press on a button and runs its action once the script has run, unless the script restores an earlier visit of the app or the button is closed, gone or can stand for something else by then",
-            (true, _) => "the page keeps a press on a button and runs its action once the script has run, unless the script restores an earlier visit of the app or the button is closed, gone or can stand for something else by then. These buttons wait for the script: ",
-        });
+        if kept {
+            text.push_str("the page keeps early presses on buttons and labels. It runs their actions in order with edits when the script starts. It skips a press if the control is closed, gone or can stand for something else, or if history can restore a different view or state.");
+            if !waiting.is_empty() {
+                text.push_str(" These actions wait for the script: ");
+            }
+        } else {
+            text.push_str("a press runs no action before the page's script has run");
+        }
         text.push_str(&waiting);
     }
     text
@@ -591,7 +628,12 @@ component Put:
         assert!(built.text.contains("\nnote: early presses in index.html: a press runs no action before the page's script has run"), "{}", built.text);
         let (large, built) = build(600);
         assert!(large.contains("const q=r._log=[];"));
-        assert!(built.text.contains("\nnote: early presses in index.html: the page keeps a press on a button and runs its action once the script has run, unless the script restores an earlier visit of the app or the button is closed, gone or can stand for something else by then. These buttons wait for the script: "), "{}", built.text);
+        assert!(built.text.contains("buttons and labels"), "{}", built.text);
+        assert!(
+            built.text.contains("These actions wait for the script: "),
+            "{}",
+            built.text
+        );
     }
 
     #[test]
@@ -748,6 +790,45 @@ component App:
         let queued = projected(COPY, true);
         assert!(queued.contains("const q=r._log=[];"));
         assert!(queued != projected(COPY, false));
+    }
+
+    #[test]
+    fn a_recorder_carries_only_the_readers_on_its_page() {
+        let form = r#"component App:
+  state draft = ""
+  state on = false
+  state n = 0
+  action edit(value: string):
+    draft = value
+  action flip(value: bool):
+    on = value
+  action add:
+    n = n + 1
+  view:
+    column:
+      button `Add ${n}` press=add
+      FIELD
+"#;
+        let build = |field: &str| {
+            let source = form.replace("FIELD", field) + &text(600);
+            publish(&source).0.remove("index.html").unwrap()
+        };
+        let text = build(r#"input value=draft input=edit aria-label="Draft""#);
+        assert!(text.contains("const seal="));
+        assert!(!text.contains("picks.site"));
+        assert!(!text.contains("n[p.key]=p.value"));
+        assert!(!text.contains("control.sample"));
+        let choice = build(r#"input type="checkbox" checked=on change=flip aria-label="On""#);
+        let seal = choice
+            .split_once("const seal=")
+            .unwrap()
+            .1
+            .split_once("return batch")
+            .unwrap()
+            .0;
+        assert!(!seal.contains("querySelectorAll"));
+        assert!(!choice.contains("const text=(n,input,change)"));
+        assert!(!choice.contains("p.t?.run?.(p)"));
     }
 
     #[test]

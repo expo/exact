@@ -10,7 +10,7 @@ pub(crate) fn cold_doors(
     media: &crate::media::Early,
     unread: &[u32],
     pressed: &str,
-    chosen: &str,
+    recorder: &str,
     active: bool,
     module: bool,
     retain_focus: bool,
@@ -126,8 +126,7 @@ pub(crate) fn cold_doors(
             // The listeners hear an event after the door of a script that waits for it, which
             // delivers that event itself. A field that is no such control only takes its turn, and
             // starts no waiting script.
-            let picks = include_str!("early-picks.js").replace("/*control.sites*/", chosen);
-            script.push_script(&picks);
+            script.push_script(recorder);
             script.push_if(cold.reopens, &format!("if({restored})picks.end();"));
         }
         if cold.starts {

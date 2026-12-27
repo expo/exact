@@ -297,6 +297,17 @@ const form = `component App:
       text saved testId="saved"
       text log testId="log"
 `;
+const commits = form.slice(0, form.indexOf('  view:')) + `  action commit(value: string):
+    draft = value
+    log = log + "commit " + value + ","
+  view:
+    column:
+      input value=draft change=commit testId="draft" aria-label="Draft"
+      input type="checkbox" checked=on aria-label="Unread" testId="unread"
+      button "Save" press=save testId="save"
+      button "Add" press=add testId="add"
+      text log testId="log"
+`;
 const tabs = ' render=client';
 const shell = form.replace('component App:', `routes nav:
   tab home "/"${tabs}
@@ -378,6 +389,7 @@ beforeAll(async () => {
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
     form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
+    commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
   })]) {
     const app = join(work, 'app-' + name);
     mkdirSync(app);
@@ -698,7 +710,7 @@ for (const engine of engines) test(`${engine}: an early choice runs what its con
   // Text alone starts no waiting script. The first press delivers it.
   const typed = async html => (await see(html, ['type'], ['more'])).map(shown => shown[0]);
   expect(await typed(pages.asleep)).toEqual(['', 'draft words,']);
-  expect(await typed(once(pages.asleep, 'picks.set(n,p);', 'picks.set(n,p);picks.wake=1;')), 'text that starts the script')
+  expect(await typed(once(pages.asleep, 'picks.set(key,p);', 'picks.set(key,p);picks.wake=1;')), 'text that starts the script')
     .toEqual(['draft words,', 'draft words,']);
   // The styled field takes the turn of the field that it replaces.
   const styled = async html => (await see(html, [down('kind'), 'type']))[0][0];
@@ -738,6 +750,25 @@ for (const engine of engines) test(`${engine}: early edits and presses run in th
   }
   // Enter presses the button, and the field has no focus then either.
   expect((await visit(engine, pages.form, [type('one'), keys('save', 'Enter')], [], written))[0]).toEqual(['draft one,save one,', '']);
+}, 60000);
+
+for (const engine of engines) test(`${engine}: a new draft leaves an earlier change in place`, async () => {
+  const blur = page => page.getByTestId('add').focus();
+  const early = [type('a'), blur, type('b')];
+  for (const name of ['commits', 'both']) {
+    const first = name === 'both' ? 'draft a,commit a,draft ab,' : 'commit a,';
+    const log = first + 'commit ab,';
+    expect(await visit(engine, pages[name], ['add', ...early], [blur], written), name)
+      .toEqual([['add,' + first, 'ab'], ['add,' + log, 'ab']]);
+    expect((await visit(engine, pages[name], [...early, 'save'], [], written))[0], name)
+      .toEqual([log + 'save ab,', '']);
+  }
+}, 60000);
+
+for (const engine of engines) test(`${engine}: a checkbox without a reader never holds a draft`, async () => {
+  const held = async page => expect(await page.evaluate(() =>
+    [...document.body._picks.held.keys()].map(n => n.dataset.testid))).toEqual(['draft']);
+  await visit(engine, pages.commits, [type('a'), 'unread', held, 'save', held], [], written);
 }, 60000);
 
 for (const engine of engines) test(`${engine}: a press on a label runs its action once`, async () => {

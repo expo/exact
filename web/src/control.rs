@@ -271,9 +271,7 @@ impl ColdControls {
 
     /// The page script's part that delivers what the recorder kept.
     pub fn replay(self, plan: &Plan) -> String {
-        let choices = self
-            .picks
-            .map(|picks| large_presses::deliver(picks, self.routed));
+        let choices = self.picks.map(|picks| large_presses::deliver(picks, self));
         let presses = if self.queued {
             large_presses::drain(plan, self)
         } else {

@@ -495,8 +495,8 @@ pub(crate) fn project_plan<'p>(
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });
-    let chosen = optional(page.cold.picks.is_some(), || {
-        crate::control::large_presses::chosen(plan)
+    let recorder = optional(page.cold.picks.is_some(), || {
+        crate::control::large_presses::recorder(plan, page.cold)
     });
     crate::control::cold_doors(
         &mut page.html,
@@ -504,7 +504,7 @@ pub(crate) fn project_plan<'p>(
         &page.media,
         &page.cold_unread,
         &pressed,
-        &chosen,
+        &recorder,
         active,
         page.activation_module,
         crate::control::retain_focus(plan),

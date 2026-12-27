@@ -27,10 +27,8 @@ impl Hooks {
                 pick(self.input, "if(in_)"),
             )
         };
-        let run_input = pick(
-            self.input,
-            "controlRun(n,{type:'input',_early:true,stopPropagation(){}},n._input,p);",
-        );
+        let input = "controlRun(n,{type:'input',_early:true,stopPropagation(){}},n._input,p);";
+        let run_input = pick(self.input, input);
         let start = self.early_start();
         let run_change = pick(
             self.change,
@@ -68,23 +66,28 @@ impl Hooks {
         let deliver = format!("{start}{guard}{run_input}{run_change}");
         // A text that the page kept runs at its turn among the choices and presses, with the value
         // that the field had then. An event that is still on its way delivers the last one itself.
-        let [read, hold, kept] = pick(
+        // A change-only reader leaves its last focused draft for the native change event.
+        let reader = if self.change {
+            "&&(n._input||n._change&&!p.change&&p===t.last&&n===active)"
+        } else {
+            pick(!self.ordinary_inputs_only(), "&&n._input")
+        };
+        let [read, kept] = pick(
             self.picks,
             [
                 "const picks=r._picks,held=picks?.held;".to_owned(),
-                format!("if(t){{{}continue;}}", pick(self.change, "if(!n._input&&!picks.get(t.n)?.change){n._edit=(n._edit||0)+1;p.edit=n._edit;controlOffer(n,p);}")),
                 format!(
-                    "const t=held?.get(n);if(t){{\
+                    "if(t){{\
                        if(r._ed?.target===n&&{opening_edit})picks.delete(t.n);\
-                       else if(cur!==t.value)picks.set(t.n,{{t,value:cur,input:1,change:n!==active}});\
-                       t.run=p=>{{{start}if(p.input{}){{{run_input}}}{}}};\
+                       else if(cur!==t.last.value)picks.set(t.n,t.last={{t,value:cur,input:1,change:n!==active}});\
+                       t.run=p=>{{{start}if(p.input{reader}){{{input}}}{}}};\
                      }}",
-                    pick(!self.ordinary_inputs_only(), "&&n._input"),
                     pick(self.change, "if(p.change&&n._change)controlRun(n,{type:'change',_early:true,stopPropagation(){}},n._change,p);"),
                 ),
             ],
         );
-        let (open, close, logged) = pick(self.picks, ("!t&&(", ")", "||t"));
+        let (lookup, open, close, logged) =
+            pick(self.picks, ("const t=held?.get(n);", "!t&&(", ")", "||t"));
         // Activation holds at most the focused field it queued, and nothing holds a field
         // later, so only that field listens for the key or blur that releases it.
         format!(
@@ -97,13 +100,14 @@ impl Hooks {
                for(const [n,value,shape,p]of reads){{\
                  {discrete}\
                  n.model=value;const cur=p.value,cold=n.defaultValue;\
-                 {kept}\
+                 {lookup}\
                  if({open}{restored}cur===cold{close}){{if({bound_val}cur!==value)controlRepair(n,true);continue;}}\
                  {editable_guard}\
                  {unread}\
-                 const seen=cur===value||r._ed?.target===n&&{opening_edit};\
-                 if(n===active){{n._hold=true;n.addEventListener('keyup',e=>{{if(!e.isComposing)controlRelease(n);}});n.addEventListener('blur',()=>controlRelease(n));{hold}if(!seen){{{focused}{hold_offer}}}continue;}}\
-                 if(seen{logged})continue;\
+                 {kept}\
+                 const seen=cur===value||r._ed?.target===n&&{opening_edit}{logged};\
+                 if(n===active){{n._hold=true;n.addEventListener('keyup',e=>{{if(!e.isComposing)controlRelease(n);}});n.addEventListener('blur',()=>controlRelease(n));if(!seen){{{focused}{hold_offer}}}continue;}}\
+                 if(seen)continue;\
                  deliveries.push({queued});\
                }}\
                if(last)deliveries.push(last);\
