@@ -169,7 +169,7 @@ component App:
 - The offsets count UTF-16 units, as JavaScript does. Two equal offsets give the position of the caret.
 - Any range of the text works, also one that nobody selected and one in a word that an input method is still composing. A range over several lines gives the box around all of them.
 - A password field is `unavailable`, and so is a range past the end of the text.
-- On Linux, an offset inside an emoji is `unavailable`. So is a range that reaches past the caret while an input method is composing. A Linux window that shows a `collection` refuses `rangeFrame`.
+- On Linux, an offset inside an emoji is `unavailable`. So is a range in a read-only field with `markup="markdown"`, which shows the text without its marks. While an input method is composing, a range that reaches past the caret is `unavailable`, and in an `input` so is one with right-to-left letters in or before it, or with no letters up to its end. A Linux window that shows a `collection` refuses `rangeFrame`.
 
 ## Find elements by a word
 

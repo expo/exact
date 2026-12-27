@@ -838,7 +838,7 @@ impl<
             // `take` leaves later changes in the engine while a frame waits.
             let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
-            if quiet && current && self.unshown.is_none() {
+            if current {
                 self.type_reply();
             }
             if quiet && !std::mem::take(&mut self.posted) {

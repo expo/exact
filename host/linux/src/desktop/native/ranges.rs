@@ -41,6 +41,11 @@ impl Ask {
 }
 
 fn measure(native: &Native, range: [u32; 2]) -> Option<[f64; 4]> {
+    // A preview has other text than the field's value, which the offsets count in.
+    let markdown = native.markdown.as_ref();
+    if markdown.is_some_and(|markdown| markdown.previews()) {
+        return None;
+    }
     let marked = native.edit.as_ref()?.marked.get();
     let entry = native.widget.downcast_ref::<Entry>();
     let (field, area) = if let Some(entry) = entry {
@@ -48,10 +53,15 @@ fn measure(native: &Native, range: [u32; 2]) -> Option<[f64; 4]> {
         if !text.property::<bool>("visibility") {
             return None;
         }
-        let ends = places(&text.text(), range)?;
-        let insertion = text.position().min(text.selection_bound());
-        if marked && ends[1] > insertion {
-            return None;
+        let source = text.text();
+        let ends = places(&source, range)?;
+        if marked {
+            // GTK tells where it draws a caret beside marked text, but not a character. The
+            // marked text moves none in or before a line that runs to the right.
+            let before: String = source.chars().take(ends[1] as usize).collect();
+            if ends[1] > text.position() || ends[0] < ends[1] && !rightward(&before) {
+                return None;
+            }
         }
         (text.clone().upcast::<Widget>(), line(&text, ends)?)
     } else {
@@ -88,6 +98,17 @@ fn places(text: &str, range: [u32; 2]) -> Option<[i32; 2]> {
         (left == 0).then_some(before)
     };
     Some([place(range[0])?, place(range[1])?])
+}
+
+/// Whether each character of a paragraph that starts with `text` is drawn after the one before.
+/// A paragraph without a letter takes its direction from its surroundings.
+fn rightward(text: &str) -> bool {
+    let turns = |c: char| {
+        // The controls that embed, override and isolate a direction.
+        matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || pango::find_base_dir(c.encode_utf8(&mut [0; 4])) == pango::Direction::Rtl
+    };
+    pango::find_base_dir(text) == pango::Direction::Ltr && !text.contains(turns)
 }
 
 fn line(text: &gtk4::Text, [start, end]: [i32; 2]) -> Option<graphene::Rect> {
@@ -129,7 +150,14 @@ fn body(view: &gtk4::TextView, [start, end]: [i32; 2]) -> Option<graphene::Rect>
     }
     let end = buffer.iter_at_offset(end);
     let mut all = place(view.iter_location(&at));
+    let (mut paragraph, mut plain) = (at, false);
     while at < end {
+        if at >= paragraph {
+            let mut first = at;
+            first.set_line_offset(0);
+            paragraph.forward_line();
+            plain = rightward(&buffer.text(&first, &paragraph, true));
+        }
         let mut next = at;
         view.forward_display_line(&mut next);
         if next <= at || next > end {
@@ -137,9 +165,7 @@ fn body(view: &gtk4::TextView, [start, end]: [i32; 2]) -> Option<graphene::Rect>
         }
         // The ends of a line enclose it, unless a part of it runs from right to left. To find a
         // character, GTK reads its whole paragraph.
-        let leftward =
-            |c: char| pango::find_base_dir(c.encode_utf8(&mut [0; 4])) == pango::Direction::Rtl;
-        if !buffer.text(&at, &next, true).contains(leftward) {
+        if plain {
             all = all.union(&place(view.iter_location(&at)));
             at = next;
             at.backward_char();

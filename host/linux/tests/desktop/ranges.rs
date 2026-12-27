@@ -135,10 +135,21 @@ fn seeded_range_that_a_field_does_not_show_is_unavailable() {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_range_over_wrapped_lines_encloses_each_character() {
-    for text in ["one and two ", "one \u{5d0}\u{5d1}\u{5d2} two "] {
-        let text = text.repeat(12);
+    // Letters and digits in a paragraph that runs from right to left run from left to right, and a
+    // control changes the direction for the lines after it. Both can fill a line of their own.
+    let rtl = |part: &str| format!("\u{5d0}\u{5d1}\u{5d2} {}", part.repeat(16));
+    for text in [
+        "one and two ".repeat(12),
+        "one \u{5d0}\u{5d1}\u{5d2} two ".repeat(12),
+        rtl("abc. def "),
+        rtl("123 - 456 "),
+        format!("abc \u{202e}{}", "def ghi. ".repeat(12)),
+        format!("{}\\n12 - 34, 56 - 78", rtl("abc. ")),
+    ] {
         let shown = field("textarea", &text);
-        for [start, end] in [[0, text.chars().count() as u32], [7, 90]] {
+        // The source writes a line feed with two characters.
+        let count = text.replace("\\n", "\n").chars().count() as u32;
+        for [start, end] in [[0, count], [7, 90]] {
             let found = ask(&shown, start, end).unwrap();
             let each = (start..end).map(|at| {
                 let [x, y, w, h] = ask(&shown, at, at + 1).unwrap();
@@ -159,6 +170,69 @@ fn seeded_range_over_wrapped_lines_encloses_each_character() {
             }
             assert!(found[3] > 40., "{text} has wrapped");
         }
+        shown.window.close();
+    }
+}
+
+/// Let GTK's own input method mark a letter at the caret, as Ctrl+Shift+U does.
+fn mark(shown: &Shown) -> gtk4::IMContext {
+    use gdk::ModifierType as M;
+    let controllers = shown.editor.observe_controllers();
+    let method = controllers
+        .iter::<glib::Object>()
+        .filter_map(|c| c.ok()?.downcast::<gtk4::EventControllerKey>().ok())
+        .find_map(|keys| keys.im_context());
+    let method = method.unwrap();
+    let choice = method.downcast_ref::<gtk4::IMMulticontext>().unwrap();
+    choice.set_context_id(Some("gtk-im-context-simple"));
+    let display = WidgetExt::display(&shown.window);
+    let key = display.map_keyval(gdk::Key::U).unwrap()[0];
+    let device = display.default_seat().unwrap().keyboard().unwrap();
+    let surface = shown.window.surface().unwrap();
+    let held = M::CONTROL_MASK | M::SHIFT_MASK;
+    assert!(method.filter_key(true, &surface, &device, 0, key.keycode(), held, 0));
+    method
+}
+
+/// GTK draws the marked letter between the two that run from right to left, which moves both.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_range_beside_marked_text_is_where_gtk_draws_it() {
+    for kind in ["input", "textarea"] {
+        let shown = field(kind, "ab\u{5d0}\u{5d1}cd");
+        for (step, count) in [
+            (gtk4::MovementStep::BufferEnds, -1i32),
+            (gtk4::MovementStep::LogicalPositions, 3),
+        ] {
+            shown
+                .editor
+                .emit_by_name::<()>("move-cursor", &[&step, &count, &false]);
+        }
+        let [latin, aleph, bet] = [(0, 2), (2, 3), (3, 4)].map(|(a, b)| ask(&shown, a, b).unwrap());
+        let method = mark(&shown);
+        shown.sync();
+        assert_eq!(ask(&shown, 0, 2), Some(latin), "{kind}");
+        let moved = [bet[0], aleph[1], aleph[2], aleph[3]];
+        // An input does not say where it draws a character.
+        let drawn = (kind == "textarea").then_some(moved);
+        assert_eq!(ask(&shown, 2, 3), drawn, "{kind}");
+        method.reset();
+        // The field has no marked text from here on, before its composition counts as ended.
+        assert_eq!(ask(&shown, 2, 3), Some(aleph), "{kind}");
+        settle_composition();
+        assert_eq!(ask(&shown, 2, 3), Some(aleph), "{kind}");
+        shown.window.close();
+    }
+}
+
+/// A read-only Markdown text shows no marks, so an offset in its value has no place in it.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_range_of_a_markdown_reader_is_unavailable() {
+    for (more, shows) in [("", true), (" readonly=true", false)] {
+        let kind = format!("textarea markup=\"markdown\"{more}");
+        let shown = field(&kind, "**one** two");
+        assert_eq!(ask(&shown, 0, 3).is_some(), shows, "{kind}");
         shown.window.close();
     }
 }

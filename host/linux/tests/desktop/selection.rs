@@ -186,6 +186,31 @@ fn seeded_selection_answers_what_the_field_has_after_the_batch() {
     }
 }
 
+/// Marked text stays, so a command cannot take the focus from its field. The other field has none
+/// and hears no `compositionend`, after which the app would ask again.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_selection_beside_a_composition_is_unavailable() {
+    let mut frame = asked("input", "choose");
+    let aim = std::mem::take(&mut frame.aim);
+    let mut shown = Shown::new(frame.controls);
+    let c = shown.controls.iter().find(|c| c.kind == Kind::Field);
+    let (other, editor) = mounted_field(c.unwrap(), shown.input.clone());
+    let row = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    shown.window.set_child(None::<&Widget>);
+    row.append(&shown.widgets[&shown.field].widget);
+    row.append(&other.widget);
+    shown.window.set_child(Some(&row));
+    shown.editors.register(&other);
+    semantics::wait_for_focus(&shown.window);
+    editor.grab_focus();
+    editor.emit_by_name::<()>("preedit-changed", &[&"\u{6728}"]);
+    shown.run(aim, 0);
+    assert_eq!(shown.answers(), [(1, "unavailable".into())]);
+    assert!(editor.has_focus());
+    shown.window.close();
+}
+
 /// The app hears each call once, also for a field that is not there and for a number that is no
 /// offset. An answer that comes twice counts once.
 #[test]

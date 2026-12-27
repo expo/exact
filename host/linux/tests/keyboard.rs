@@ -174,6 +174,37 @@ fn a_late_text_leaves_a_newer_value_of_the_app() {
     }
 }
 
+/// A page that changes with every frame always has a next frame waiting. It takes the text and
+/// opens the keyboard again.
+#[test]
+fn a_page_that_changes_with_every_frame_takes_the_text() {
+    let page = PAGE
+        .replace(
+            "  action clear\n    address = \"\"",
+            "  state ticks = 0\n  action tick\n    ticks = ticks + 1",
+        )
+        .replace("after(1000, clear)", "every(10, tick)")
+        .replace("${inputs}", "${ticks}");
+    let (mut host, asked) = boot_page(&page);
+    host.key(Key::Ok).unwrap();
+    let mut now = 0.;
+    let mut tick = |host: &mut Host| {
+        now += 10.;
+        host.wake(now).unwrap();
+    };
+    tick(&mut host);
+    let typed = asked.borrow_mut().typed.take().unwrap();
+    typed.give(Some("text".into()));
+    for _ in 0..4 {
+        tick(&mut host);
+        host.frame().unwrap();
+    }
+    assert_eq!(host.text("inputs").as_deref(), Some("5"));
+    assert_eq!(host.text("shown").as_deref(), Some("text"));
+    host.key(Key::Ok).unwrap();
+    assert_eq!(asked.borrow().titles.len(), 2);
+}
+
 /// A field that is mounted again under the same `id` and with the same text is another field.
 #[test]
 fn a_late_text_is_not_typed_into_a_field_that_is_gone_or_mounted_again() {

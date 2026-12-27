@@ -303,7 +303,8 @@ mod field {
             if !field.usable() {
                 return;
             }
-            if self.composing(&edit) {
+            // Marked text in another field keeps the focus there, and its end is not heard here.
+            if edit.marked.get() || edit.settling.get() {
                 answer.outcome = "composing".into();
             } else if let Some((text, ends)) = self.selected.take() {
                 if field.source() == text && field.selection() == ends {

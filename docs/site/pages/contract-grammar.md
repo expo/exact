@@ -2385,7 +2385,7 @@ The action runs once for each call. Pass values of your own first, as in `then=s
 
 An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`.
 
-On Linux an offset inside an emoji is no place in the text, and the answer is `"unavailable"`. A Linux window that shows a `collection` refuses `then=`.
+On Linux an offset inside an emoji is no place in the text, and the answer is `"unavailable"`. It is `"unavailable"` too while an input method has marked text in another field. A Linux window that shows a `collection` refuses `then=`.
 
 #### Replace a range later
 
