@@ -146,9 +146,10 @@ pub(crate) fn with_text_styles(
                 out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
                 if fresh {
                     line_height::multiplier(attrs, &mut out);
-                    if crate::tags::paragraph(tag) {
-                        out.extend(visible_ellipsis(attrs, &checked.file.styles));
-                    }
+                }
+                // Inlined props can change clipping. distinct_errors merges repeated warnings.
+                if crate::tags::paragraph(tag) {
+                    out.extend(visible_ellipsis(attrs, &checked.file.styles));
                 }
                 transform_drag |= has(attrs, "transformDragFor");
                 let keyed = has(attrs, "navigationKey");
@@ -301,27 +302,49 @@ fn has(attrs: &[Attr], name: &str) -> bool {
 }
 
 fn visible_ellipsis(attrs: &[Attr], styles: &[StyleDecl]) -> Option<LowerError> {
-    let site = attrs
-        .iter()
-        .rfind(|a| a.name == "text-overflow")
-        .or_else(|| attrs.iter().find(|a| a.name == "class"))?;
-    let choices = crate::control_roles::Rows::of(attrs, styles);
-    let visible = choices.classes().iter().any(|class| {
-        let rows = class.iter().copied().chain(attrs);
+    let own = attrs.iter().rfind(|a| a.name == "text-overflow");
+    let class = attrs.iter().find(|a| a.name == "class");
+    let site = own.or(class)?;
+    let folded = class.map(|a| contract_syntax::class::fold_expr(&a.value));
+    for branch in crate::control_roles::Rows::classes(folded.iter(), styles) {
+        let rows = branch.into_iter().chain(attrs);
         let last = |name: &str| rows.clone().rfind(|a| a.name == name);
-        // The web emitter supplies overflow:hidden with a positive line clamp.
-        matches!(last("text-overflow").map(|a| &a.value), Some(Expr::Str(s, _)) if s.trim() == "ellipsis")
-            && !last("line-clamp").is_some_and(|a| crate::shorthands::may_clamp(&a.value))
-            && crate::overflow::Overflow::of(rows, "visible").visible_x()
-    });
-    if !visible {
-        return None;
+        let may_be = |name, words: &[&str]| {
+            last(name).is_some_and(|a| {
+                style_leaves(a)
+                    .into_iter()
+                    .any(|v| matches!(v, Expr::Str(s, _) if words.contains(&s.trim())))
+            })
+        };
+        if !may_be("text-overflow", &["ellipsis"]) || !may_be("white-space", &["nowrap", "pre"]) {
+            continue;
+        }
+        // A positive clamp supplies overflow:hidden unless an explicit row overrides it.
+        let clamped = last("line-clamp").is_some_and(|a| {
+            style_leaves(a).into_iter().all(|v| match v {
+                Expr::Str(s, _) => s.trim().parse::<u32>().is_ok_and(|n| n > 0),
+                _ => v.numeric_literal().is_some_and(|n| n > 0.),
+            })
+        });
+        if crate::overflow::Overflow::may_show_x(rows, clamped) {
+            return Some(LowerError {
+                id: "lower-visible-ellipsis",
+                message: r#"With visible overflow, the web lets the line run past the box even when a native label shows an ellipsis. For `text-overflow="ellipsis"`, add overflow="hidden" to this element."#.into(),
+                span: site.span,
+            });
+        }
     }
-    Some(LowerError {
-        id: "lower-visible-ellipsis",
-        message: r#"With visible overflow, the web lets the line run past the box even when a native label shows an ellipsis. For `text-overflow="ellipsis"`, add overflow="hidden" to this element."#.into(),
-        span: site.span,
-    })
+    None
+}
+
+fn style_leaves(a: &Attr) -> Vec<&Expr> {
+    let mut leaves = Vec::new();
+    crate::theme::leaves(
+        crate::values::style_input(&a.value),
+        &mut Vec::new(),
+        &mut leaves,
+    );
+    leaves
 }
 
 fn styled_attrs(tag: &str, attrs: &[Attr], styles: &[StyleDecl]) -> Option<Vec<Attr>> {

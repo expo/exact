@@ -409,7 +409,6 @@ pub(super) fn build_source_warnings(request: &Request) -> Vec<Diagnostic> {
     let (mut out, _) = check_source(&check, "app.contract", false, None);
     out.findings.retain(|d| {
         undescribed(d)
-            || d.actual.as_deref() == Some("[lower-visible-ellipsis]")
             || check.host.is_some() && d.actual.as_deref() == Some("[analyze-arranged-panes]")
     });
     out.findings
