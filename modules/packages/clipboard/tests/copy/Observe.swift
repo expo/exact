@@ -48,7 +48,10 @@ final class Observe: XCTestCase {
   /// The person copies in another app, and comes back.
   private func holds(_ items: [[String: Any]], _ expected: String, line: UInt = #line) {
     XCUIDevice.shared.press(.home)
-    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15), line: line)
+    // iOS can suspend the app before a wait sees it in the background.
+    let left = XCTNSPredicateExpectation(
+      predicate: NSPredicate { [app] _, _ in app.state != .runningForeground }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [left], timeout: 15), .completed, line: line)
     UIPasteboard.general.items = items
     app.activate()
     shows("offered", expected, line: line)
