@@ -858,6 +858,60 @@ fn dialog_binding_host_support() {
 }
 
 #[test]
+fn a_dialog_button_gives_its_value_to_the_close_action() {
+    let source = r#"enum Choice = *"once" | "always"
+component App:
+  state pending: string? = none
+  state done = ""
+  action ask:
+    pending = some("A")
+  action finish(choice: Choice?):
+    done = choice ?? "none"
+  view:
+    column:
+      button "Ask" press=ask
+      dialog id="archive" role="alertdialog" bind=pending close=finish aria-label="Archive?":
+        text done
+        button "Archive" value="once" commandfor="archive" command="close"
+        button "Always" value="always" commandfor="archive" command="close"
+        button "Cancel" commandfor="archive" command="close"
+"#;
+    let mut session = contract::CompileSession::new();
+    let path = std::path::Path::new("app.contract");
+    // Only the button without a value is the alert's Cancel.
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let report = session.check_path_source_for_target(path, source, Some(host));
+        assert!(report.ok, "{host}: {:?}", report.diagnostics);
+    }
+    for (from, to, words) in [
+        ("value=\"once\"", "value=\"never\"", "`value` expects"),
+        ("value=\"once\"", "value=1", "`value` expects"),
+        (
+            "Choice?):",
+            "Choice):",
+            "optional, such as `choice: string?`",
+        ),
+        (" close=finish", "", "`action finish(choice: string?)`"),
+        ("\"close\"", "\"request-close\"", "Only `command=\"close\"`"),
+        (
+            "value=\"once\"",
+            "value=\"once\" press=ask",
+            "Remove `press`",
+        ),
+        (" bind=pending", "", "use dialog `bind`"),
+    ] {
+        let bad = source.replacen(from, to, 1);
+        let error = contract::compile(&bad).err().expect(to).message;
+        assert!(error.contains(words) && !error.contains("@__"), "{error}");
+    }
+    let unvalued = source
+        .replace(" value=\"once\"", "")
+        .replace(" value=\"always\"", "");
+    let error = contract::compile(&unvalued).err().unwrap().message;
+    assert!(error.contains("Remove the parameter"), "{error}");
+}
+
+#[test]
 fn llp1259_dialog_bind_needs_one_stable_owner() {
     let source = BOUND_DIALOG;
     contract::compile(source).unwrap();
