@@ -511,6 +511,7 @@ impl Bindings<'_> {
                     children,
                     ..
                 } => {
+                    let dates = crate::ast::payload_control(tag, attrs) == Some("date multiple");
                     if let Some(pos) = attrs.iter().position(|a| a.name == "bind") {
                         let span = attrs[pos].span;
                         refuse_explicit_pair(tag, attrs, span)?;
@@ -520,8 +521,36 @@ impl Bindings<'_> {
                             self.list_row(&attrs[pos], children)?;
                         } else {
                             let (prop, event, ty) = control_pair(tag, attrs, span)?;
-                            let ty = ty.map(|ty| TypeExpr::Named(ty.into(), span));
+                            let ty = ty.map(|name| {
+                                let t = TypeExpr::Named(name.into(), span);
+                                if dates {
+                                    TypeExpr::List(Box::new(t), span)
+                                } else {
+                                    t
+                                }
+                            });
                             self.expand(attrs, pos, prop, event, ty.as_ref())?;
+                        }
+                    }
+                    if dates {
+                        if !attrs.iter().any(|a| a.name == "height") {
+                            let span = attrs.iter().find(|a| a.name == "multiple").unwrap().span;
+                            attrs.push(Attr {
+                                name: "height".into(),
+                                value: Expr::Number(360., span),
+                                span,
+                                written: false,
+                            });
+                        }
+                        // ISO day keys contain no commas. Keep the existing scene text column.
+                        if let Some(value) = attrs.iter_mut().find(|a| a.name == "value") {
+                            let span = value.span;
+                            let days = std::mem::replace(&mut value.value, Expr::None(span));
+                            value.value = Expr::Call(
+                                "join".into(),
+                                vec![days, Expr::Str(",".into(), span)],
+                                span,
+                            );
                         }
                     }
                     self.nodes(children)?;

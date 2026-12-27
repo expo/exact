@@ -28,6 +28,12 @@ pub(crate) struct AppleOnly {
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::multiple_dates,
+        site: |sites| sites.multiple_dates,
+        message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::list_only,
         site: |sites| sites.list_only,
         message: "cannot limit a date picker to listed days. Remove `-exact-list-only` and check the chosen day in the change action",

@@ -348,6 +348,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_suggestions",
         "exact_arrangement",
         "exact_date_input",
+        "exact_multiple_dates",
         "exact_color_input",
         "exact_wall_clock",
         "exact_page",
@@ -1045,6 +1046,7 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
     for (element, day, time, date_time) in [
         ("input type=\"date\" aria-label=\"Due\"", true, false, false),
+        ("input type=\"date\" multiple=true aria-label=\"Days\"", true, false, false),
         ("input type=\"time\" aria-label=\"Start\"", false, true, false),
         ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
         (
@@ -1077,6 +1079,7 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
+            ("MultipleDates.swift", element.contains("multiple=true")),
             ("TimePicker.swift", time || date_time),
             ("DateTimePicker.swift", date_time),
             ("PickerValue.swift", expected),
@@ -1087,12 +1090,13 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
                 "{element} {file}"
             );
         }
-        own.config.date_picker = hosts.date_picker.any();
+        own.config.select_controls(&hosts);
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         // A macOS module pack has no links file.
         for links in [Some("links.rs"), None] {
             let args = core_archive_recipe("out", &plan, links).unwrap().join(" ");
             assert_eq!(args.contains("exact_date_input"), expected, "{element} {links:?}");
+            assert_eq!(args.contains("exact_multiple_dates"), element.contains("multiple=true"));
         }
     }
 }

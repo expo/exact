@@ -476,3 +476,14 @@ fn wheel_select_tracks_the_bound_value_through_an_insertion() {
         include_str!("select/Wheel.swift"),
     );
 }
+
+#[test]
+#[ignore = "selects and deselects days on an iOS Simulator"]
+fn multiple_dates_keep_selection_across_months() {
+    tap_release_app(
+        "multiple-dates",
+        include_str!("multiple_dates.contract"),
+        "testMultipleDates",
+        include_str!("MultipleDatesTest.swift"),
+    );
+}

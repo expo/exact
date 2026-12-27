@@ -343,6 +343,11 @@ impl SwiftHooks {
         let mut factories = String::new();
         let mut faces = String::new();
         let mut pickers = Vec::new();
+        if self.multiple_dates {
+            pickers.push("child is SceneMultipleDates".into());
+            types.push_str("  case SceneKind.date.rawValue where ((view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0) & 64 != 0: return SceneMultipleDates.self\n");
+            faces.push_str("  case SceneKind.date.rawValue where view.views[id] is SceneMultipleDates: (view.views[id] as? SceneMultipleDates)?.apply(view, id)\n");
+        }
         for (_, flags, class) in variants {
             let _ = writeln!(types, "  case SceneKind.select.rawValue where (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags == {flags}: return {class}.self");
             let _ = writeln!(

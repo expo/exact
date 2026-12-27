@@ -1,0 +1,8 @@
+component App:
+  state days: string[] = []
+  view:
+    column padding=20 gap=16:
+      input type="date" multiple=true min="2026-03-08" max="2026-04-02" bind=days aria-label="Days off"
+      text `Selected ${days.length}`
+      for day in days key=day:
+        text day

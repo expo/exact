@@ -504,6 +504,8 @@ pub(super) fn select_opt_in_hosts(
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
     let suggests = |kind| !canvas && (reloadable || exact_core_plan::suggests(plan, kind));
     let fields = suggests(exact_core_plan::SuggestionKind::Text);
+    hooks.multiple_dates = !canvas && (reloadable || exact_core_plan::multiple_dates(plan));
+    sources.swift(hooks.multiple_dates, "calendar/MultipleDates");
     hooks.date_suggestions = suggests(exact_core_plan::SuggestionKind::Date);
     hooks.suggestions = fields || hooks.date_suggestions;
     sources.swift(fields, "search/FieldSuggestions");

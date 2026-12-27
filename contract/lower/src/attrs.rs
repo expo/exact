@@ -1159,6 +1159,11 @@ impl Lowerer<'_> {
                         sites.slider_limits.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::Multiple && control == Some("date multiple") {
+                    if let Some(sites) = &mut self.sites {
+                        sites.multiple_dates.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::ListOnly {
                     if control != Some("date") || !siblings.iter().any(|a| a.name == "list") {
                         return err(

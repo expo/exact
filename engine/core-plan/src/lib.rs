@@ -586,6 +586,19 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
+/// Whether an inline calendar selects several days.
+pub fn multiple_dates(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        n.bindings
+            .iter()
+            .any(|id| plan.binding(id).is_prop(crate::vocab::PropId::Multiple))
+            && matches!(
+                sites::form_control(plan, &n),
+                Some(exact_core::layout_seam::LayoutKind::Date)
+            )
+    })
+}
+
 /// Whether a date picker limits selection to the listed days.
 pub fn list_only(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ListOnly)

@@ -223,3 +223,44 @@ fn only_ios_can_limit_dates_to_the_list() {
         assert!(error.to_string().contains("-exact-list-only"), "{error}");
     }
 }
+
+#[test]
+fn only_ios_binds_multiple_dates() {
+    let source = r#"component App:
+  state days: string[] = []
+  view:
+    input type="date" multiple=true bind=days aria-label="Days off" height=360
+"#;
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for host in contract::MODULE_TARGETS {
+        for sites in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, sites, path);
+            if *host == "ios" {
+                result.unwrap();
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .iter()
+                        .any(|e| e.message.contains("Remove `multiple`")),
+                    "{host}"
+                );
+            }
+        }
+    }
+    let explicit = source
+        .replace(
+            "  view:",
+            "  action choose(next: string[]):\n    days = next\n  view:",
+        )
+        .replace("bind=days", "value=days change=choose");
+    contract::compile(&explicit).unwrap();
+    for invalid in [
+        source.replace("multiple=true", "multiple=false"),
+        source.replace("multiple=true", "multiple=true list=\"marked\""),
+        source.replace("string[] = []", "string = \"\""),
+    ] {
+        assert!(contract::compile(&invalid).is_err(), "{invalid}");
+    }
+}

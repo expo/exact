@@ -525,7 +525,7 @@ pub(crate) fn control(
         file_input(attrs)?;
     } else if let Some(a) = attrs.iter().find(|a| {
         matches!(a.name.as_str(), "accept" | "capture")
-            || (a.name == "multiple" && !email_input(attrs))
+            || (a.name == "multiple" && control != Some("date") && !email_input(attrs))
     }) {
         return err(
             "lower-attr-tag",
@@ -536,6 +536,14 @@ pub(crate) fn control(
             },
             a.span,
         );
+    }
+    if control == Some("date") {
+        if let Some(word) = attrs.iter().find(|a| a.name == "multiple") {
+            if !matches!(word.value, Expr::Bool(true, _)) || attrs.iter().any(|a| a.name == "list")
+            {
+                return err("lower-attr-tag", "Use literal `multiple=true` on a date input without `list`, or remove `multiple` to pick one day.", word.span);
+            }
+        }
     }
     Ok(control)
 }

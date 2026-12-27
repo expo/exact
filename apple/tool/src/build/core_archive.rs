@@ -190,6 +190,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             "exact_no_shared_streams",
         ),
         (plan.date_picker, "exact_date_input"),
+        (plan.uikit.multiple_dates, "exact_multiple_dates"),
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
@@ -307,6 +308,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_sizing_titles"),
         (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
+        (true, "exact_multiple_dates"),
         (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
@@ -454,6 +456,7 @@ pub struct UIKitFeatures {
     pub(super) button_metrics: bool,
     pub(super) slider_thumbless: bool,
     pub(super) select_wheel: bool,
+    pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
@@ -672,6 +675,7 @@ impl CoreArchivePlan {
         self.slider_limits = hooks.slider_limits;
         self.suggestions = hooks.suggestions;
         self.date_picker = hooks.date_picker.any();
+        self.uikit.multiple_dates = hooks.multiple_dates;
         self.color_well = hooks.color_well;
     }
 
