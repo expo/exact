@@ -536,3 +536,44 @@ fn a_step_measures_no_paragraph_with_a_coloured_run() {
     assert_eq!((work.host_measurements, work.nodes_measured), (0, 0));
     assert_eq!(ink(&mut app, "run"), at("fill", 120.));
 }
+
+/// A design that differs only in formulas with the same colour at the default is a new design:
+/// the open app keeps its hue and shows the new colour there.
+#[cfg(feature = "development")]
+#[test]
+fn an_edited_formula_shows_at_the_hue_that_is_open() {
+    let source = r#"component App:
+  action pick(value: number):
+    setDial("hue", value)
+  view:
+    column background-color="surface.page" testId="page" height=9:
+      column background-color="light-dark(surface.bar, #ffffff)" testId="bar" height=9
+      button "120" press=pick(120) testId="120"
+"#;
+    // The lobe is 0 at the default, 295, and at its peak at 120.
+    let lobe = "oklch(0.17 calc(0.015 + 0.05 * max(0, cos((hue - 120) * 1deg))) hue)";
+    let edited = design("runtime").replace("oklch(0.17 0.015 hue)", lobe);
+    assert_ne!(edited, design("runtime"));
+    let [first, next] =
+        [design("runtime"), edited].map(|design| super::modes::compile(&design, source));
+    let mut app = Shown::open(&first);
+    assert!(app.press("120"));
+    let bar = app.background("bar");
+    app.engine.replace_design_plan(&next.encode()).unwrap();
+    assert!(app.take().is_some());
+    let dark = Formula {
+        c0: 0.015 + 0.05,
+        ..formulas("page")[1]
+    };
+    let shown = [at("page", 120.)[0], dark.at(120.).srgb8().packed()];
+    assert_eq!(app.background("page"), shown);
+    assert_eq!(app.background("bar"), bar);
+    // A colour that stops following the dial, and one that starts to.
+    let still = super::modes::compile(&design("runtime").replace(PAGE, "#112233"), source);
+    app.engine.replace_design_plan(&still.encode()).unwrap();
+    assert!(app.take().is_some());
+    assert_eq!(app.background("page"), [0x112233ff; 2]);
+    app.engine.replace_design_plan(&first.encode()).unwrap();
+    assert!(app.take().is_some());
+    assert_eq!(app.background("page"), at("page", 120.));
+}

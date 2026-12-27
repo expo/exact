@@ -132,7 +132,7 @@ impl Server {
             "files": files,
             "changed": planned.changed.iter().map(|(f, t)| json!({"file": f, "token": t})).collect::<Vec<_>>(),
             "class": class,
-            "synthetic": planned.synthetic.iter().map(|(expr, values)| json!({"expr": expr, "values": values.iter().map(|v| v.css()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "synthetic": planned.synthetic.iter().map(|(expr, values)| json!({"expr": expr, "values": values})).collect::<Vec<_>>(),
             "values": planned.values.iter().map(|(name, css)| json!({"name": name, "css": css})).collect::<Vec<_>>(),
         });
         if verify {
