@@ -69,7 +69,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         {
             return b.direct_text(plan).is_some();
         }
-        if b.is_prop(PropId::TestId) {
+        if b.is_prop(PropId::TestId) || b.is_prop(PropId::StatusBarStyle) {
             return b.direct_text(plan).is_some();
         }
         if b.is_prop(PropId::ImageSource) {
@@ -88,7 +88,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             Some(Display | FlexDirection | AlignItems | JustifyContent) => true,
             Some(RowGap | ColumnGap) => true,
             Some(AccentColor | ColorScheme | BackgroundColor) => true,
-            Some(BackgroundImage) => true,
+            Some(BackgroundImage | BoxShadow) => true,
             Some(
                 LineHeight | LineClamp | WhiteSpace | TextAlign | TextWrapStyle | OverflowWrap,
             ) => !paragraphs,
@@ -96,7 +96,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         };
         style
             && exact_core_plan::literal_value(plan, &b).is_some_and(|value| {
-                !b.is_style(BackgroundImage) || crate::parse_style(plan, &b, &value).is_some()
+                !(b.is_style(BackgroundImage) || b.is_style(BoxShadow))
+                    || crate::parse_style(plan, &b, &value).is_some()
             })
     };
     if !plan.nodes.iter().all(|n| {

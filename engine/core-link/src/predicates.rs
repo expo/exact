@@ -373,6 +373,10 @@ pub fn plan_uses_head(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Head as u8)
 }
 
+pub fn plan_uses_status_bar_style(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| b.is_prop(PropId::StatusBarStyle))
+}
+
 pub fn plan_uses_hit_slop(p: &Plan) -> bool {
     use exact_core_plan::presentation::slop_edge;
     p.bindings

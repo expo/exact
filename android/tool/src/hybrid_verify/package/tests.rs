@@ -209,7 +209,7 @@ const PARAGRAPH: &str = r##"column padding=24 background-color="#ffffff":
         text "Red " color="#d02020" font-size=24 font-weight=700
         text "Blue" color="#2040d0" font-size=36 font-style="italic""##;
 
-const VISUALS: &str = r##"column padding=24 background-color="#ffffff" gap=16:
+const VISUALS: &str = r##"column padding=24 background-color="#ffffff" gap=16 status-bar-style="dark-content" box-shadow="0 2px 4px #000000":
       view height=96 background-image="linear-gradient(to right, #ff0000, #0000ff)"
       text "A balanced heading for a narrow screen" width=240 font-size=24 text-wrap="balance"
       text "These words should reach both edges of the first line and wrap onto the next." width=240 font-size=18 text-align="justify"
@@ -251,6 +251,11 @@ fn seeded_source_build_admits_static_views_and_refuses_optional_features() {
         );
     }
     check(r#"text "Label" color="CanvasText" color-scheme="dark""#).unwrap();
+    check(
+        r##"column status-bar-style="light-content" box-shadow="0 2px 4px #000000":
+      text "Card""##,
+    )
+    .unwrap();
     check(r#"text "Body" line-height=24 font-size=16 font-weight=500"#).unwrap();
     for body in [
         r#"column:
@@ -312,6 +317,7 @@ fn build_source_fixture(body: &str, export: &str) {
     for marker in [
         b"Lexact/android/ExactGradients$Entry;".as_slice(),
         b"Lexact/android/Tier2Shaper;",
+        b"Lexact/android/StatusProjection;",
         b"Java_exact_android_Native_invalidateTier2Env",
     ] {
         assert_eq!(
