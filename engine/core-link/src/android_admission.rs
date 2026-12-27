@@ -184,6 +184,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         OpenAnimation,
+        PivotTracks,
         HitSlop,
         InitialColour,
         Input(String),
@@ -315,6 +316,10 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 && product_forms(p, &b, ANDROID_STYLES).is_none()
             {
                 record(Gap::OpenAnimation, site);
+            } else if pivots.contains(&id)
+                && !crate::appkit::all_stops(p, &b, |s| s.translate.is_none() && s.rotate.is_none())
+            {
+                record(Gap::PivotTracks, site);
             }
         } else if b.id == StyleId::Transition as u16 {
             // One entry the row cannot carry drops the whole list.
@@ -360,6 +365,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.animation".into(),
                 "Android cannot read every value of this animation.".into(),
                 "Write a complete animation string as a literal or choose between complete literal strings.".into(),
+            ),
+            Gap::PivotTracks => (
+                "host.android.animation.transform-origin".into(),
+                "Android keeps a `transform-origin` still only while the keyframes change `scale` and `opacity`.".into(),
+                "Move the `rotate` or `translate` keyframes to a box around this one, or remove `transform-origin`.".into(),
             ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),

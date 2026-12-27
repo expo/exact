@@ -21,6 +21,8 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
       text "Photo" rotate=(distance * 5)
       column rotate=(distance * 5):
         text "Child"
+      column rotate="90deg":
+        input aria-label="Inside"
 "#;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
     for key in ["style.rotate", "style.rotate_axis"] {
@@ -29,16 +31,48 @@ fn android_check_locates_rotation_outside_the_canvas_presenter() {
     for key in ["value.style.rotate", "value.style.rotate_axis"] {
         assert_eq!(
             finding_sites(&out, key),
-            [10, 11, 12, 13, 14, 15, 18].map(|line| ("app.contract", line))
+            [10, 11, 12, 13, 14, 20].map(|line| ("app.contract", line))
         );
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
         assert!(
             hint.contains("z axis")
-                && hint.contains("no children")
+                && hint.contains("text field")
                 && hint.contains("choose")
                 && hint.contains("degrees"),
             "{hint}"
         );
+    }
+}
+
+/// The canvas keeps the pivot still with a translation, which a turn, a slide or a gesture also needs.
+#[test]
+fn android_scales_from_a_pivot_that_nothing_else_moves() {
+    let source = br#"keyframes grow:
+  from scale="0.4 1"
+  to scale="1 1"
+keyframes turn:
+  from rotate="0deg"
+  to rotate="90deg"
+component App:
+  state on = false
+  view:
+    column:
+      column transform-origin="top left" scale=(on ? "0.5 0.25" : "1 1") transition="scale 200ms":
+        input aria-label="Name"
+      column transform-origin="100% 8px" animation="grow 1s"
+      column transform-origin="top left" animation="turn 1s"
+      column transform-origin="top left" rotate="45deg"
+      column transform-origin="top left" translate="4px 0px" scale=2
+      column transform-origin="top left" gesture="pan" scale=2
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    assert!(finding(&out, "style.transform_origin").is_none());
+    for (key, lines) in [
+        ("value.style.transform_origin", vec![15, 16, 17]),
+        ("host.android.animation.transform-origin", vec![14]),
+    ] {
+        let sites: Vec<_> = lines.into_iter().map(|line| ("app.contract", line)).collect();
+        assert_eq!(finding_sites(&out, key), sites, "{key}: {:?}", out.findings);
     }
 }
 

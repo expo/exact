@@ -59,7 +59,7 @@ fn only_linux_admits_an_error_action_on_a_file_input() {
 }
 
 #[test]
-fn android_rotation_requires_a_leaf_after_mounting() {
+fn android_rotation_refuses_a_field_inside_after_mounting() {
     let source = br#"component App:
   state shown = true
   view:

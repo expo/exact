@@ -67,6 +67,20 @@ internal object NativeOcclusionTest {
             requireEquals(0f, resolveNativeBackdropPlan(s2, 3, transformFor = tf).containerAlpha, "backdrop rejects scale=$badScale")
         }
 
+        // A box around (100, 100) turns by 90 degrees with the button around (130, 100) in it.
+        val s2b = SceneState()
+        val g2b = GestureController()
+        addNode(s2b, 1, w = 200f, h = 200f, children = intArrayOf(2))
+        addNode(s2b, 2, parentId = 1, x = 50f, y = 80f, w = 100f, h = 40f, children = intArrayOf(3))
+        addNode(s2b, 3, parentId = 2, kind = KIND_BUTTON, x = 60f, y = 10f, w = 40f, h = 20f, flags = FLAG_PRESSABLE).label = "Turned"
+        s2b.roots = intArrayOf(1)
+        s2b.markAncestors(3)
+        g2b.testTransforms = mapOf(2 to GestureController.TransformState().apply { rotateDeg = 90f })
+        val axTurned = CanvasAccessibility(canvasView, s2b, g2b, { _, _, _ -> }, { _, _ -> })
+        requireEquals("90,110,110,150", axTurned.shownBounds(3)?.run { "$left,$top,$right,$bottom" }, "TalkBack outlines the turned button")
+        requireEquals(3, axTurned.getVirtualViewAt(100f, 130f), "TalkBack finds the turned button")
+        requireTrue(axTurned.getVirtualViewAt(130f, 100f) != 3) { "nothing is left where the button was" }
+
         // 3. Native-view-enabled build on a screen without live native views (`trackNativeViews = false`):
         // overflow, scale, and hiddenReorderRowId consistency (plain stub parity runs in jvm_regressions.rs).
         val sPlain = SceneState().apply { trackNativeViews = false }

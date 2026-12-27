@@ -101,6 +101,11 @@ fn appkit_and_android_rotation_keep_their_planar_boundaries() {
         (
             "column rotate=\"30deg\":\n      text \"Child\"",
             true,
+            true,
+        ),
+        (
+            "column rotate=\"30deg\":\n      input aria-label=\"Name\"",
+            true,
             false,
         ),
         (r#"input aria-label="Name" rotate="30deg""#, true, false),

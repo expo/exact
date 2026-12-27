@@ -64,7 +64,8 @@ fn closed_factors(plan: &Plan, binding: &BindingsRow, mut read: impl FnMut([f32;
     .is_some()
 }
 
-fn all_stops(
+/// Whether every keyframe that the binding can select passes `accepts`.
+pub(crate) fn all_stops(
     plan: &Plan,
     binding: &BindingsRow,
     accepts: impl Fn(&exact_core_plan::paint::AnimStop) -> bool,

@@ -342,6 +342,113 @@ fn opacity_translate_and_rotate_timings_reach_the_canvas() {
     assert_eq!((word(124), float(128), float(148)), (1, 0.2, -450.));
 }
 
+/// Where the point `[x, y]` of a `BOX` shows, from the centre of the box at rest.
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+fn painted([x, y]: [f64; 2], pose: [f64; 9]) -> [f64; 2] {
+    let [tx, ty, scale_x, _, _, _, tx_pct, ty_pct, scale_y] = pose;
+    [
+        (x - BOX.0 / 2.) * scale_x + tx + tx_pct * BOX.0 / 100.,
+        (y - BOX.1 / 2.) * scale_y + ty + ty_pct * BOX.1 / 100.,
+    ]
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+#[test]
+fn a_two_axis_scale_keeps_the_chosen_corner_still() {
+    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
+    let still = |s: &mut HybridGestureSession, corner: [f64; 2], factors: [f64; 2], now| {
+        let (pose, _) = s.sample_transform(4, now);
+        let (shown, rest) = (
+            painted(corner, pose),
+            [corner[0] - BOX.0 / 2., corner[1] - BOX.1 / 2.],
+        );
+        let [x, y] = [0, 1].map(|i| (shown[i] - rest[i]).abs());
+        assert!(x < 1e-3 && y < 1e-3, "{shown:?} for {rest:?} at {now}");
+        for (shown, wanted) in [pose[2], pose[8]].into_iter().zip(factors) {
+            assert!((shown - wanted).abs() < 1e-3, "{pose:?} at {now}");
+        }
+    };
+    for (origin, corner) in [
+        ("top left", [0., 0.]),
+        ("right bottom", [BOX.0, BOX.1]),
+        ("12px 25%", [12., BOX.1 / 4.]),
+    ] {
+        let boot = |styles: &str| {
+            let source = format!(
+                r#"keyframes open:
+  from scale="0.5 0.2"
+  to scale="1 0.6"
+component App:
+  state small = false
+  action toggle:
+    small = !small
+  view:
+    column:
+      button "Toggle" press=toggle
+      column width=220 height=96 transform-origin="{origin}" {styles}
+"#
+            );
+            let viewport = Viewport {
+                width: 390.,
+                height: 844.,
+                font: 16.,
+            };
+            let plan = contract::compile(&source).unwrap().encode();
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap()
+        };
+        let row = |session: &mut Session| {
+            let bytes = session.take_and_acknowledge_delta().unwrap();
+            let start = bytes.windows(4).position(|w| w == b"MOTN").unwrap();
+            bytes[start..].to_vec()
+        };
+        let word = |row: &[u8], at: usize| u32::from_le_bytes(row[at..at + 4].try_into().unwrap());
+        let float = |row: &[u8], at| f64::from(f32::from_bits(word(row, at)));
+
+        let mut session =
+            boot(r#"scale=(small ? "0.5 0.2" : "1 0.6") transition="scale 200ms linear""#);
+        let mut s = HybridGestureSession::new(8.);
+        let mut play = |row: &[u8], now| {
+            assert_eq!((word(row, 4), word(row, 40)), (1, 1 | 8));
+            let percent = [92, 96].map(|at| float(row, at));
+            for (property, timing, value) in [
+                (Scale, 44, [float(row, 32), float(row, 36), 0., 0.]),
+                (
+                    Translate,
+                    68,
+                    [float(row, 24), float(row, 28), percent[0], percent[1]],
+                ),
+            ] {
+                let (curve, seconds) = (word(row, timing) as i32, float(row, timing + 4));
+                assert!(s.set_style(4, property, value, BOX, curve, seconds, 0., [0.; 4], now));
+            }
+        };
+        play(&row(&mut session), 0.);
+        let snap = session.snapshot();
+        let button = (snap.all_reading_order().into_iter())
+            .map(|key| snap.item(key).unwrap().node)
+            .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        assert!(session.press(snap.header.revision, button.node, button.generation, 100));
+        play(&row(&mut session), 1.);
+        for (now, factors) in [(1., [1., 0.6]), (1.1, [0.75, 0.4]), (1.2, [0.5, 0.2])] {
+            still(&mut s, corner, factors, now);
+        }
+
+        #[cfg(exact_android_keyframes)]
+        {
+            let row = row(&mut boot(r#"scale="1 0.6" animation="open 200ms linear""#));
+            // The untimed slots of the resting values come before the text.
+            let text = row.windows(5).position(|at| at == b"RVhLQ").unwrap();
+            let wire = std::str::from_utf8(&row[text..][..word(&row, text - 4) as usize]).unwrap();
+            let mut s = HybridGestureSession::new(8.);
+            s.play_keyframes(4, wire, 0., false).unwrap();
+            for (now, factors) in [(0., [0.5, 0.2]), (0.1, [0.75, 0.4]), (0.19, [0.975, 0.58])] {
+                still(&mut s, corner, factors, now);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_turn_plays_every_degree_and_reverses_from_the_angle_on_screen() {
     let mut s = HybridGestureSession::new(8.0);
