@@ -55,6 +55,7 @@ class ChainScroll: ChainScrollBase {
 ) -> UIView? {
   guard event?.type == .touches, let hit else { return hit }
   if let borrower = side.panGestureRecognizer.view as? ChainScroll, borrower !== side {
+    guard !side.isDragging else { return hit }
     // Scene hit testing also visits the page under a sidebar to look for controls.
     let path = sequence(first: hit, next: \.superview).prefix { $0 !== side }
     if !borrower.bounds.contains(side.convert(point, to: borrower))
@@ -113,7 +114,7 @@ private final class PageTouch: UIGestureRecognizer {
   override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
   override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-    state = .failed
+    if event.touches(for: self)?.isSubset(of: touches) ?? true { state = .failed }
   }
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
     state = .failed

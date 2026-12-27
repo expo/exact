@@ -1118,6 +1118,8 @@ final class SessionView: UIView {
 
 private final class TouchEvent: UIEvent {
   override var type: UIEvent.EventType { .touches }
+  var contacts: Set<UITouch>?
+  override func touches(for gesture: UIGestureRecognizer) -> Set<UITouch>? { contacts }
 }
 
 private final class GuardedPage: ChainScroll {
@@ -1136,6 +1138,37 @@ private final class GuardedPage: ChainScroll {
 private final class PanReading: UILabel, UIScrollViewDelegate {
   weak var page: UIScrollView?
   weak var inner: UIScrollView?
+  var original: [UIGestureRecognizer] = []
+  var contactFailure: String? = "page did not begin dragging"
+
+  // Deliver the second contact while UIKit still tracks the first.
+  func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    guard let inner, scrollView.isDragging, scrollView.panGestureRecognizer.view === inner,
+      !original.isEmpty
+    else { return }
+    let before = original
+    original = []
+    let event = TouchEvent()
+    let pan = scrollView.panGestureRecognizer
+    if text == "Pinned" {
+      let bounds = scrollView.bounds
+      _ = scrollView.hitTest(CGPoint(x: bounds.midX, y: bounds.midY), with: event)
+      contactFailure = pan.view === inner ? nil : "second finger interrupted the page drag"
+    } else if text == "Short" {
+      guard
+        let observer = inner.gestureRecognizers?.first(where: {
+          $0 !== pan && !before.contains($0)
+        })
+      else { return }
+      let finger = UITouch()
+      event.contacts = [finger, UITouch()]
+      observer.touchesEnded([finger], with: event)
+      contactFailure =
+        observer.state == .possible && observer.numberOfTouches > 0
+        ? nil : "first lift ended the shared pan"
+    }
+  }
+
   var drags = 0
   var stops = 0
   func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { drags += 1 }
@@ -1144,6 +1177,7 @@ private final class PanReading: UILabel, UIScrollViewDelegate {
   override var accessibilityValue: String? {
     get {
       guard let page, let inner, page.panGestureRecognizer.view === page else { return nil }
+      if let contactFailure { return contactFailure }
       if let guarded = page as? GuardedPage, guarded.vetoes != 1 { return nil }
       return
         "\(Int(page.contentOffset.y.rounded())),\(Int(inner.contentOffset.y.rounded())),\(drags),\(stops)"
@@ -1153,12 +1187,25 @@ private final class PanReading: UILabel, UIScrollViewDelegate {
 }
 
 extension SessionView {
-  private func checkPagePan(_ check: (Bool, String) -> Void) {
-    guard #available(iOS 17, *) else { return }
-    let row = SceneBox(frame: CGRect(x: 0, y: 0, width: 360, height: 120))
-    row.traitOverrides.horizontalSizeClass = .regular
+  private func mountPanRow(_ row: SceneBox, width: UIUserInterfaceSizeClass) -> UIViewController {
+    let root = window!.rootViewController!
+    let child = UIViewController()
+    root.addChild(child)
+    child.view = row
+    root.setOverrideTraitCollection(UITraitCollection(horizontalSizeClass: width), forChild: child)
     addSubview(row)
-    defer { row.removeFromSuperview() }
+    child.didMove(toParent: root)
+    return child
+  }
+
+  private func checkPagePan(_ check: (Bool, String) -> Void) {
+    let row = SceneBox(frame: CGRect(x: 0, y: 0, width: 360, height: 120))
+    let child = mountPanRow(row, width: .regular)
+    defer {
+      child.willMove(toParent: nil)
+      row.removeFromSuperview()
+      child.removeFromParent()
+    }
     let page = GuardedPage(frame: row.bounds)
     page.contentSize = CGSize(width: 360, height: 420)
     let side = SceneScroll(frame: CGRect(x: 0, y: 0, width: 80, height: 120))
@@ -1206,10 +1253,7 @@ extension SessionView {
     for (index, name) in names.enumerated() {
       let row = SceneBox(
         frame: CGRect(x: 0, y: CGFloat(index) * height, width: bounds.width, height: height))
-      if #available(iOS 17, *) {
-        row.traitOverrides.horizontalSizeClass = name == "Compact" ? .compact : .regular
-      }
-      addSubview(row)
+      _ = mountPanRow(row, width: name == "Compact" ? .compact : .regular)
       let page: ChainScroll =
         name == "Guarded" ? GuardedPage(frame: row.bounds) : SceneScroll(frame: row.bounds)
       let inner = SceneScroll(
@@ -1266,6 +1310,11 @@ extension SessionView {
         inner.addSubview(SceneButtonBase(frame: CGRect(origin: .zero, size: inner.contentSize)))
       }
       let reading = PanReading(frame: row.bounds)
+      if name == "Pinned" || name == "Short" {
+        reading.original = inner.gestureRecognizers ?? []
+      } else {
+        reading.contactFailure = nil
+      }
       reading.page = page
       reading.inner = inner
       page.delegate = reading

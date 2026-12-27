@@ -235,7 +235,7 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
     use exact_core_plan::{ComponentCache, Mounts};
     use exact_plan::RegionKind;
     use exact_schema::NodeType;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     let scroll = |id| {
         matches!(
@@ -247,8 +247,24 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
     let mut second = |parent, arm, order| *first.entry((parent, arm)).or_insert(order) != order;
     let mut found = false;
     let mut cache = ComponentCache::default();
-    Mounts::new(plan, &mut cache).visit_child_sites(|child, parent, order| {
-        if found || !scroll(child) || scroll(parent) {
+    let mounts = Mounts::new(plan, &mut cache);
+    // Placement skips layout-only views. Count their positions too, up to
+    // the enclosing scroll or the controller that owns a navigation entry.
+    let mut panes = BTreeSet::new();
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let id = exact_plan::NodesId(i as u32);
+        if scroll(id) {
+            panes.insert(id);
+            mounts.ancestors_until(node.parent, node.arm, None, |parent, _, _| {
+                let wrapper = plan.node(parent);
+                NodeType::from_wire(wrapper.node_type) != Some(NodeType::View)
+                    || selection::has_prop(plan, &wrapper, PropId::NavigationKey)
+                    || !panes.insert(parent)
+            });
+        }
+    }
+    mounts.visit_child_sites(|child, parent, order| {
+        if found || !panes.contains(&child) || scroll(parent) {
             return;
         }
         found = second(parent, None, order);
