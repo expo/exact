@@ -25,20 +25,17 @@ pub struct LayoutOutput {
     /// The box's mode, outside the layout wire format: its paint can read it.
     #[cfg(exact_theme_modes)]
     pub mode: u8,
-    /// Zero until a dial of the design changes the box's paint, and another value after each
-    /// change, outside the layout wire format.
-    #[cfg(exact_dials)]
-    pub(super) dial: u8,
+    /// Bit 0 is direction and bit 1 is relative positioning. The remaining bits
+    /// distinguish successive changes to a dial's paint outside the wire format.
+    flow: u8,
     pub text: crate::style_ir::TextPresentation,
     pub appearance: u8,
-    pub relative: bool,
     pub parent: Option<SlotId>,
     pub rect: Rect,
     pub baseline: i32,
     pub color: u32,
     pub dark: u32,
     pub font_size: i32,
-    pub direction: Direction,
     pub display: Display,
 }
 /// What a host is given beside a node's layout where the node has it, held apart from the
@@ -116,10 +113,20 @@ const _: () =
     assert!(core::mem::size_of::<LayoutOutput>() <= if cfg!(exact_item_order) { 96 } else { 88 });
 
 impl LayoutOutput {
+    pub fn direction(&self) -> Direction {
+        if self.flow & 1 == 0 {
+            Direction::Ltr
+        } else {
+            Direction::Rtl
+        }
+    }
+    pub fn relative(&self) -> bool {
+        self.flow & 2 != 0
+    }
     /// Whether a dial has changed the box's paint, which no other field shows.
     pub(crate) fn dialled(&self) -> bool {
         #[cfg(exact_dials)]
-        return self.dial != 0;
+        return self.flow >> 2 != 0;
         #[cfg(not(exact_dials))]
         false
     }
@@ -181,7 +188,7 @@ impl LayoutOutput {
         }
     }
     pub(crate) fn has_presentation(self) -> bool {
-        self.text != Default::default() || self.relative || self.appearance != 0
+        self.text != Default::default() || self.relative() || self.appearance != 0
     }
     #[inline]
     pub fn sticky_top_edge(self) -> bool {
@@ -237,6 +244,9 @@ impl LayoutRow {
             0 => (text, font_size),
             shrunk => (text.resized(), shrunk),
         };
+        let flow = style.direction as u8 | (u8::from(style.relative) << 1);
+        #[cfg(exact_dials)]
+        let flow = flow | self.dial << 2;
         LayoutOutput {
             precise: None,
             #[cfg(exact_typography)]
@@ -248,22 +258,19 @@ impl LayoutRow {
             },
             #[cfg(exact_theme_modes)]
             mode: style.mode,
-            #[cfg(exact_dials)]
-            dial: self.dial,
+            flow,
             text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
                 | self.sticky_flags(style)
                 | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
                 | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
-            relative: style.relative,
             parent: self.parent,
             rect: self.rect,
             baseline: self.baseline,
             color: style.color,
             dark: style.dark,
             font_size,
-            direction: style.direction,
             display: style.display,
         }
     }
