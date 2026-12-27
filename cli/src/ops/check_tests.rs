@@ -394,3 +394,15 @@ fn a_saved_state_without_an_app_id_is_named_on_macos() {
     assert!(warns("macos", "app.id", None));
     assert!(!warns("macos", "app.id", Some(manifest)));
 }
+
+#[test]
+fn an_icon_that_ios_does_not_take_is_named() {
+    let app = json!({"id": "org.example.units", "name": "Units"});
+    let warns = |icons: Value| warns("ios", "icons", Some(json!({"app": app, "icons": icons})));
+    let sized = json!({"src": "icon.png", "sizes": "1024x1024"});
+    assert!(warns(json!([{"src": "icon.png"}])));
+    assert!(warns(json!([{"src": "icon.svg", "sizes": "1024x1024"}])));
+    // A picture that cannot be read is the build's to refuse.
+    assert!(!warns(json!([{"src": "icon.svg"}, sized])));
+    assert!(!warns(json!([])));
+}
