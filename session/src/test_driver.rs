@@ -19,8 +19,13 @@ pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
 pub use crate::test_faults::offline_account;
 pub use crate::test_faults::{Failure, Hit};
+pub use exact_js_ibex::LocalRequest;
 pub use fetch::checks_requests;
 use fetch::take_requests;
+
+/// A verifier's provider for package calls from app.ts. Arguments and replies use plan values.
+pub type NativeAnswers =
+    Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, exact_engine_api::CallFailure> + Send>;
 
 mod calls;
 pub(crate) mod clock;

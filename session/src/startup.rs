@@ -323,12 +323,22 @@ impl<'a> SuitePlan<'a> {
     }
 
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {
+        self.module_worker_with_native(app, None)
+    }
+
+    /// Route package calls from app.ts to the verifier's provider. The caller owns its
+    /// state, resets it on replay and includes it in the walk's state key. Installing a
+    /// provider makes no claim about protocol coverage.
+    pub fn module_worker_with_native(
+        &self,
+        app: &Path,
+        native: Option<crate::test_driver::NativeAnswers>,
+    ) -> Result<Option<carried::ModuleWorker>, String> {
         let Source::Shared(plan, map) = &self.source else {
             return Err("missing suite plan".into());
         };
         map.admit_hostless_calls()?;
-        self.build
-            .worker(app, plan, map, None, CompileMode::Verification)
+        self.build.worker(app, plan, map, native)
     }
 
     /// `None` when only one session may open the build.

@@ -814,3 +814,97 @@ fn a_schema_package_is_in_scope_only_when_the_app_uses_it() {
         assert_eq!(has(format!("interface `{package}` declares names")), !in_scope, "{source}{r}");
     }
 }
+
+#[test]
+fn verification_worker_routes_package_calls() {
+    use exact_engine_api::{CapabilityInfo, Kind, Reply};
+    use exact_session::{test_driver::SuitePlan, Issued};
+
+    fn build(_: TypeScriptInput) -> Result<Vec<u8>, String> {
+        use exact_js_ibex_compile::{compile_bundle, BundleInput};
+        let script = r#"let finish;
+function quote() {
+  __exact_turn_host("local/desk#ask", "{}");
+  return new Promise(resolve => { finish = resolve; });
+}
+function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "");
+  if (!reply) return false;
+  if (reply.slice(2, 3) !== "+") throw Error("no desk");
+  finish(JSON.parse(reply.slice(3)));
+  return true;
+}
+export { quote, __exactLocalPump };"#;
+        let range = script.find("export").unwrap()..script.len();
+        let names = ["quote", "__exactLocalPump"].map(|name| (name.into(), name.into()));
+        let bundle = BundleInput::admit(script, range.clone(), &names).unwrap();
+        Ok(compile_bundle("app.ts", &bundle, Some(range))
+            .unwrap()
+            .bytes)
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    std::fs::create_dir_all(app.join("modules/desk")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#,
+    );
+    write(
+        "modules/desk/module.contract",
+        "module:\n  async ask() -> string\n",
+    );
+    write("app.ts", "import { ask } from \"local/desk\";\nexport const quote = async (): Promise<string> => await ask();\n");
+    write("app.contract", "component App:\n  resource said = quote() as shape string else empty()\n  view:\n    text said\n");
+    let (plan, map) = contract::CompileSession::for_target(None)
+        .compile_path_for_verification(&app.join("app.contract"))
+        .unwrap();
+    let builder = AppBuilder {
+        typescript: build,
+        rust: |_, _| Ok(None),
+        web: |_| false,
+    };
+    let suite = SuitePlan::verification(&plan, map, Some(builder), None);
+    let ask = |worker: &exact_session::ModuleWorker| {
+        let capability = CapabilityInfo {
+            ticket: 1,
+            session: 1,
+            generation: 1,
+            owner: 1,
+            kind: Kind::OneShot,
+        };
+        let issued = Issued {
+            capability,
+            target: "said".into(),
+        };
+        worker(
+            issued,
+            "quote".into(),
+            exact_plan::Value::list(vec![]).to_bytes(),
+        )
+        .unwrap()
+    };
+    let worker = suite.module_worker(app).unwrap().unwrap();
+    assert!(
+        matches!(ask(&worker), Reply::Called(Err(error)) if error.kind == exact_engine_api::CallFailureKind::Unavailable)
+    );
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let provider = Box::new(move |request: exact_session::test_driver::LocalRequest| {
+        assert_eq!(request.package, "local/desk");
+        assert_eq!(request.operation, "ask");
+        let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(exact_plan::Value::str(if call == 0 { "open" } else { "closed" }).to_bytes())
+    });
+    let modeled = suite
+        .module_worker_with_native(app, Some(provider))
+        .unwrap()
+        .unwrap();
+    for expected in ["open", "closed"] {
+        let result = ask(&modeled);
+        assert!(
+            matches!(result, Reply::Called(Ok(ref bytes)) if *bytes == exact_plan::Value::str(expected).to_bytes()),
+            "{result:?}"
+        );
+    }
+}

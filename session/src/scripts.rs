@@ -6,13 +6,14 @@ mod actor;
 
 use crate::carried::{failed, retired, Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
+use crate::test_driver::NativeAnswers as Local;
 use crate::test_faults::{refused, Faults, KeptSecrets};
 use actor::{Actor, Exchange, Input, Turn};
 use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::actor::http::FetchReply;
 use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
-use exact_js_ibex::carrier::{HostlessCarrier, LocalRequest};
+use exact_js_ibex::carrier::HostlessCarrier;
 use exact_js_ibex::upload;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -20,8 +21,6 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Arc;
-
-pub(crate) type Local = Box<dyn Fn(LocalRequest) -> Result<Vec<u8>, CallFailure> + Send>;
 
 enum Command {
     Function {
