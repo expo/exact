@@ -184,7 +184,9 @@ final class GestureSessionHost {
     followOuter(touches, event)
     for touch in touches {
       guard let (button, _, _) = outer[ObjectIdentifier(touch)] else { continue }
-      guard button.isHighlighted, button.isEnabled, button.window != nil else {
+      guard button.isHighlighted, button.isEnabled, button.isUserInteractionEnabled,
+        button.window != nil
+      else {
         releaseOuter(button)
         continue
       }
@@ -728,7 +730,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     if event.touches(for: self)?.isSubset(of: touches) ?? true, let touch = touches.first {
       pressOrigin = touch.view
       if let view, let button = button(), button !== view, view.isDescendant(of: button),
-        button.isEnabled,
+        button.isEnabled, button.isUserInteractionEnabled,
         !button.showsMenuAsPrimaryAction
       {
         hostSession.holdOuter(button, touch, by: self)
