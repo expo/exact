@@ -439,6 +439,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
+  The same waiver covers declared WebSocket streams on iOS and macOS.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 

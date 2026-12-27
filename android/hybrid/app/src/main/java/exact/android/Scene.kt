@@ -790,7 +790,11 @@ class SceneState : MotionOwner() {
                 node.label = readUtf8(buf)
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
+                val oldPlaceholder = if (BUTTON_VALUES) node.placeholder else ""
                 node.placeholder = readUtf8(buf)
+                if (BUTTON_VALUES && !isNew && oldGen == node.generation && node.changesButtonValue(oldPlaceholder)) {
+                    stateChanged?.let { it[id] = (it[id] ?: 0) or AX_CHANGE_VALUE }
+                }
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (BORDER_PATTERNS) readBorderPattern(node, buf)
