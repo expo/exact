@@ -715,6 +715,26 @@ pub fn vapid_encoding(key: &str) -> bool {
 }
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
+
+impl ModuleSchema {
+    /// Use a slice-specific remedy when a target excludes several different features.
+    pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
+        let reason = row.refusal_for_slice(slice)?;
+        if self.package_id != local::NOTIFICATIONS || !row.supported {
+            return Some(reason);
+        }
+        Some(match slice {
+            "settings" => "Remove notificationSettings() or use iOS or macOS.",
+            "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
+            "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
+            "badge" => "Use iOS, macOS or the web to set the number on an icon.",
+            "push" => "Use iOS, Android or the web for push registration.",
+            "events" => "Remove pushEvents() or use Android or the web.",
+            _ => return Some(reason),
+        }.into())
+    }
+}
+
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
 pub const REMINDER_PATH: &str = "tapUrl";
@@ -770,6 +790,7 @@ pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
+const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
 
 /// A scoped name after `local/` is reserved for a linked provider.
@@ -931,6 +952,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => matches!(target, "ios" | "macos"),
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
             matches!(target, "ios" | "macos")
         }

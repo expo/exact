@@ -66,25 +66,6 @@ impl<'a> Tree<'a> {
 
 const CONSTANT_CHILDREN: &str = "Choose SVG children with literal component arguments and constants.";
 const ONE_IF: &str = "An `svg` can have one `if` that follows state, directly inside it and beside plain shapes only. Elsewhere keep the shape and hide it with a value: fill=(on ? colour : \"none\"), or r=(on ? 10 : 0).";
-const ONE_PATH: &str = "Draw the items as one `path` whose `d` a `fn` computes from the list: path d=dots(points), with fn dots(points: number[]) -> string = points.map(x => `M${x} 50h4`).join(\"\").";
-pub const SERIES_HINT: &str = r##"Overlay one absolutely positioned SVG per series, keyed by a stable series ID.
-    column width=20 height=20 position="relative":
-      for s in series key=s.id:
-        svg position="absolute" inset=0 width=20 height=20 viewBox="0 0 20 20":
-          path d=s.d stroke="#127654" fill="none""##;
-
-fn independent_path(plan: &Plan, root: NodesRow, body: &[(Place, u32, u32)]) -> bool {
-    use StyleId::{Height, OverflowX, OverflowY, Width};
-    let [(_, _, path)] = body else { return false };
-    let path = plan.node(NodesId(*path));
-    path.node_type == NodeType::SvgPath as u8
-        && root.bindings.iter().chain(path.bindings.iter()).all(|id| {
-            let b = plan.binding(id);
-            b.kind != BindingKind::Style
-                || StyleId::from_bit(b.id.into())
-                    .is_some_and(|s| is_paint(s) || matches!(s, Width | Height | OverflowX | OverflowY))
-        })
-}
 
 /// The author's name for the first value that the condition reads.
 fn read_name(plan: &Plan, code: exact_plan::Code) -> Option<&str> {
@@ -103,7 +84,7 @@ fn read_name(plan: &Plan, code: exact_plan::Code) -> Option<&str> {
 }
 
 impl<const META: bool> Lowering<'_, META> {
-    /// Refuses the regions of a place, which is in `site`. A host can draw loops outside definitions.
+    /// Refuses the regions of a place, which is in `site`. Only a definition refuses loops.
     pub(super) fn refuse_regions(&mut self, site: u32, place: Place, loops: bool) {
         let (plan, tree) = (self.plan, self.tree);
         let regions = at(&tree.regions, place);
@@ -123,17 +104,8 @@ impl<const META: bool> Lowering<'_, META> {
             };
             let ty = plan.node(NodesId(site)).node_type;
             let body = (Some(ArmsId(r.arms.start)), None);
-            let series = regions.len() == 1
-                && at(&tree.nodes, place).is_empty()
-                && at(&tree.regions, body).is_empty()
-                && ty == NodeType::Svg as u8
-                && independent_path(plan, plan.node(NodesId(site)), at(&tree.nodes, body));
-            let fix = match each {
-                _ if ty != NodeType::Svg as u8 && ty != NodeType::SvgGroup as u8 => CONSTANT_CHILDREN,
-                true if series => SERIES_HINT,
-                true => ONE_PATH,
-                false => ONE_IF,
-            };
+            let drawn = ty == NodeType::Svg as u8 || ty == NodeType::SvgGroup as u8;
+            let fix = if drawn { ONE_IF } else { CONSTANT_CHILDREN };
             // The first shape inside shows which `if` or `for` it is.
             let first = at(&tree.nodes, body).first().map_or(site, |n| n.2);
             self.refuse(first, what, fix);
@@ -143,8 +115,7 @@ impl<const META: bool> Lowering<'_, META> {
     /// Draws what stands in a place of `site` into the group `parent` of the record.
     pub(super) fn draw(&mut self, site: u32, place: Place, parent: Option<u16>, inherited: &Inherited) {
         let tree = self.tree;
-        let repeats = self.catalogue.draws_loops();
-        let mut loops = at(&tree.regions, place).iter().filter(|r| repeats && r.2.kind == RegionKind::Each).peekable();
+        let mut loops = at(&tree.regions, place).iter().filter(|r| r.2.kind == RegionKind::Each).peekable();
         for &(_, order, node) in at(&tree.nodes, place) {
             while let Some(r) = loops.next_if(|r| r.1 < order) {
                 self.repeat(site, r.2, parent, inherited);

@@ -947,7 +947,7 @@ If your app declares a game under `worlds`, its minimum Android version defaults
 | System | What changes for the game |
 |---|---|
 | Below API 33 | The display reports the frame start time. The game uses a target one sixtieth of a second later. |
-| Below API 31 | Game text can be missing when it needs the system font. Pack a glyph set for consistent text. Touch, key and controller times have millisecond precision. |
+| Below API 31 | Text in the system font shows the letters of connected scripts, such as Arabic, in their separate forms. Pack a glyph set for those scripts. Touch, key and controller times have millisecond precision. |
 
 On the Android 10 emulator the controls can appear while the game stays blank on launch. Android 11 is the earliest version verified to draw the board on repeated cold starts.
 

@@ -9,7 +9,8 @@ pub mod env;
 pub use env::{LayoutEnv, LayoutRegions, SegmentRect, ViewportFold};
 pub(crate) mod insets;
 pub use insets::{
-    enable as enable_insets, enable_with_env as enable_layout_env, FontCalculation, FontResolver,
+    enable as enable_insets, enable_with_env as enable_layout_env, FontBases, FontCalculation,
+    FontResolver,
 };
 #[cfg(exact_button_metrics)]
 mod button;
@@ -817,6 +818,7 @@ impl LayoutSeam {
                 self.mount_cascades += 1;
             }
             let parent_style = parent.and_then(|p| self.style(p));
+            let pane = || self.font_pane(driver.as_deref(), id, parent);
             #[cfg_attr(not(exact_theme_modes), allow(unused_mut))]
             let mut style = site.compute(
                 &state,
@@ -826,12 +828,13 @@ impl LayoutSeam {
                 kind,
                 self.body,
                 &self.token_work,
-                self.insets.as_deref(),
+                self.insets.as_deref().map(|e| (e, &pane as _)),
                 self.border_grid,
             )?;
             #[cfg(exact_theme_modes)]
             self.modes.resolve(&mut style, parent_style.as_deref())?;
-            let cacheable = inline.is_empty().then_some(mount_key);
+            let cacheable = (inline.is_empty() && style.inset_readers() & insets::FONT_PANE == 0)
+                .then_some(mount_key);
             drop(parent_style);
             let (named, inherits) = (style.named, style.inherits);
             if let Some(insets) = &mut self.insets {
@@ -1083,6 +1086,7 @@ impl LayoutSeam {
             let new = match borrowed.as_deref() {
                 Some(style) => style,
                 None => {
+                    let pane = || self.font_pane(driver.as_deref(), id, row.parent);
                     let style = fresh.insert(row.site.compute(
                         &row.state,
                         &row.inline,
@@ -1091,7 +1095,7 @@ impl LayoutSeam {
                         row.kind,
                         self.body,
                         &self.token_work,
-                        self.insets.as_deref(),
+                        self.insets.as_deref().map(|e| (e, &pane as _)),
                         self.border_grid,
                     )?);
                     #[cfg(exact_theme_modes)]

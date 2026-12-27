@@ -11,6 +11,8 @@ pub(super) fn swift_imports(work: &Path) -> Vec<String> {
         work.to_str().unwrap(),
         "-I",
         root().join("apple/include").to_str().unwrap(),
+        "-I",
+        root().join("canonical/apple/include").to_str().unwrap(),
     ])
 }
 
@@ -21,9 +23,11 @@ pub(super) fn frameworks(s: &SelectedPlan) -> Vec<String> {
     names.extend((s.video || s.worlds).then_some("AVFoundation"));
     names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
     names.extend(s.video_controls.then_some("AVKit"));
-    if s.worlds {
-        names.extend(["Metal", "MetalPerformanceShaders", "GameController"]);
+    if s.worlds || s.canonical {
+        names.extend(["Metal", "MetalPerformanceShaders"]);
     }
+    names.extend(s.worlds.then_some("GameController"));
+    names.extend(s.canonical.then_some("Accelerate"));
     names
         .into_iter()
         .flat_map(|name| strings(&["-framework", name]))
@@ -71,6 +75,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
         (s.tier2, "GlyphText"),
+        (s.canonical, "Canonical"),
         (s.character_ranges, "CharacterRange"),
         (s.definitions, "Definitions"),
         (s.definitions && s.tier2, "GlyphDefinitions"),

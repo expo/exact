@@ -78,13 +78,11 @@ pub fn dimension(id: u32) -> Option<Dimension> {
 pub(crate) fn resolve_font(
     id: u32,
     input_px: f64,
-    viewport: [f32; 2],
-    root_font: f32,
-    parent: f32,
+    bases: exact_core::layout_seam::FontBases<'_>,
 ) -> Option<exact_core::layout_seam::FontCalculation> {
     with_entry(id, |entry| {
         let (root, ops) = entry.ops()?;
-        exact_core_layout::math::eval_font_ops(ops, *root, input_px, viewport, root_font, parent)
+        exact_core_layout::math::eval_font_ops(ops, *root, input_px, bases)
     })
 }
 

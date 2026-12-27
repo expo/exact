@@ -49,7 +49,7 @@ fn a_host_without_suggestions_refuses_the_list_by_name() {
             "the slider moves by `step`",
         ),
         (FRUIT, &["web", "ios", "macos"][..], button),
-        (&day, &["web"][..], button),
+        (&day, &["web", "ios"][..], button),
         (&time, &["web"][..], button),
         (&moment, &["web"][..], button),
         (&ink, &["web"][..], button),
@@ -181,4 +181,45 @@ fn a_suggestion_needs_only_a_value() {
     contract::compile(&GOAL.replace(written, r#"option value="5""#)).unwrap();
     let error = contract::compile(&GOAL.replace(written, "option")).unwrap_err();
     assert!(error.to_string().contains("`value`"), "{error}");
+}
+
+#[test]
+fn only_ios_can_limit_dates_to_the_list() {
+    let source = r#"component App:
+  state day = "2026-03-08"
+  state history: string[] = ["2026-03-08", "2026-03-12"]
+  view:
+    column:
+      input type="date" list="days" -exact-list-only=true bind=day aria-label="Day"
+      datalist id="days":
+        for d in history key=d:
+          option value=d
+"#;
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    assert!(contract::unheeded_uses(&plan, "ios").is_empty());
+    for host in contract::MODULE_TARGETS {
+        for sites in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, sites, path);
+            if *host == "ios" {
+                result.unwrap();
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .iter()
+                        .any(|e| e.message.contains("Remove `-exact-list-only`")),
+                    "{host}"
+                );
+            }
+        }
+    }
+    for invalid in [
+        source.replace(r#"list="days""#, ""),
+        source.replace(r#"type="date""#, r#"type="time""#),
+        source.replace("only=true", r#"only="true""#),
+    ] {
+        let error = contract::compile(&invalid).unwrap_err();
+        assert!(error.to_string().contains("-exact-list-only"), "{error}");
+    }
 }

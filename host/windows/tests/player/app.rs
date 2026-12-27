@@ -220,7 +220,7 @@ fn seeded_speed_follows_the_queue_without_playing_or_seeking() {
         assert_eq!(setting(&app), (clip.clone(), speed));
     }
     app.host
-        .audio_event(&clip, AudioEvent::RateChanged)
+        .audio_event(&clip, AudioEvent::RateChanged(1.25))
         .unwrap();
     app.dispatch(Input::Tick, |f, _| Ok(f)).unwrap();
     let shortcut = |shift| {

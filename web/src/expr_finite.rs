@@ -6,6 +6,7 @@
 
 use super::{capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
 use crate::plan::Plan;
+use exact_kernel_style::style::calc::ContainerUnit;
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -247,9 +248,12 @@ impl Template {
             let before = &self.shape[..at];
             let start = before.strip_suffix(['+', '-']).unwrap_or(before);
             let after = &self.shape[at + 1..];
+            let unit = after.split([' ', ')', ',', '*', '/']).next().unwrap();
             (start.is_empty() || start.ends_with(['(', ',', ' ', ']', '*', '/']))
                 && (after.starts_with("px")
-                    || math && after.starts_with(['%', ' ', ')', ',', '*', '/']))
+                    || math
+                        && (after.starts_with(['%', ' ', ')', ',', '*', '/'])
+                            || ContainerUnit::parse(unit).is_some()))
         })
     }
 
@@ -404,6 +408,7 @@ fn numeric_css(
                     // alternative on the document root selects its viewport basis.
                     Some(unit)
                         if ["%", "em", "rem"].contains(&unit)
+                            || id == FontSize && ContainerUnit::parse(unit).is_some()
                             || exact_kernel_style::ViewportUnit::ALL
                                 .iter()
                                 .any(|u| u.name() == unit) =>
