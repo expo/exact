@@ -18,8 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// pure-display bodies; `LLP 1243.002` D4). A `canvas` or a bare `button` changes only the
 /// look of a button ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
 const BAD_TAGS: &[&str] = &[
-    "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text", "time",
-    "tr", "ul",
+    "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text", "time", "tr", "ul",
 ];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
 /// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
@@ -33,7 +32,7 @@ const BODY_TAGS: &[&str] = &[
 /// a `view` whose semantic tag leaves child lowering unchanged.
 const PLAIN: &[&str] = &[
     "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
-    "aside", "footer", "fieldset", "legend",
+    "aside", "dialog", "footer", "fieldset", "legend",
 ];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
 /// whether it is a paragraph, which no use under a [`PLAIN`] container is in.
@@ -206,9 +205,9 @@ fn use_contexts<'a>(
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     untyped_actions: &BTreeMap<&str, Signatures<'_>>,
     boxed: &dyn Fn(&str) -> bool,
+    around: &Around<'_>,
     strict: bool,
 ) -> UseContexts<'a> {
-    let scoped = |v: &Expr| matches!(v, Expr::Str(r, _) if r == "alertdialog");
     let mut out = UseContexts::new();
     // A press may supply a MouseEvent even with no explicit arguments.
     // Check each binding after expansion resolves injects and captures.
@@ -250,6 +249,7 @@ fn use_contexts<'a>(
             } => {
                 let tint_ok =
                     crate::components_svg_tint::use_tint_proved(name, args, svg_tint_props);
+                let reads_place = at.dialog && around.reads_dialog(name, children);
                 let (context, bad_kind) = if !fully_bound(name, args) {
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
@@ -258,6 +258,7 @@ fn use_contexts<'a>(
                     (None, Some("page_scroll"))
                 } else if at.plain
                     && !at.bad
+                    && !reads_place
                     && !(at.boxed && boxed(name))
                     && (!at.cell || task_frames.contains_key(name))
                 {
@@ -285,6 +286,7 @@ fn use_contexts<'a>(
                 let virtual_cell = styled_list && crate::collection::is_virtual_list(tag, attrs);
                 let merges = attrs.iter().filter(|a| a.name == "a11y-merge");
                 let bad_a11y_merge = merges.clone().any(|a| !matches!(a.value, Expr::Bool(..)));
+                let dialog = tag == "dialog";
                 at.plain = PLAIN.contains(&tag.as_str()) && !bad_button;
                 at.popover = contract_syntax::inline::is_popover(attrs);
                 at.merged |= merges
@@ -294,9 +296,16 @@ fn use_contexts<'a>(
                     || bad_button
                     || (styled_list && !virtual_cell)
                     || bad_a11y_merge
-                    || attrs.iter().any(|a| a.name == "role" && scoped(&a.value));
+                    || attrs.iter().any(|a| {
+                        a.name == "role"
+                            && match &a.value {
+                                Expr::Str(role, _) => role == "alertdialog",
+                                _ => dialog,
+                            }
+                    });
                 at.cell |= virtual_cell;
                 at.boxed |= crate::buttons::boxes_buttons(n);
+                at.dialog |= dialog;
             }
             _ => {}
         }
@@ -323,20 +332,40 @@ struct Place {
     cell: bool,
     /// Where a button is a box.
     boxed: bool,
+    dialog: bool,
 }
 
-/// The components with an `id` that an element elsewhere may name, or that name one, also
-/// through a component that they call. The web finds the element for a constant reference in the
-/// reference's own tree.
-fn tied(components: &[Component]) -> BTreeSet<&str> {
-    let naming: BTreeSet<_> = (components.iter())
-        .filter(|c| names_elsewhere(c))
-        .map(|c| c.name.as_str())
-        .collect();
-    let ids = |c: &Component| Node::walk(&c.view).any(|n| attrs_of(n).any(|a| a.name == "id"));
-    holding(components, |c| {
-        naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
-    })
+/// The components that read more of their place than the others, also through a component that
+/// they call.
+struct Around<'a> {
+    /// Those with an `id` that an element elsewhere may name, or that name one. The web finds
+    /// the element for a constant reference in the reference's own tree.
+    tied: BTreeSet<&'a str>,
+}
+
+impl<'a> Around<'a> {
+    fn new(components: &'a [Component]) -> Self {
+        let naming: BTreeSet<_> = (components.iter())
+            .filter(|c| names_elsewhere(c))
+            .map(|c| c.name.as_str())
+            .collect();
+        let ids = |c: &Component| Node::walk(&c.view).any(|n| attrs_of(n).any(|a| a.name == "id"));
+        Self {
+            tied: holding(components, |c| {
+                naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
+            }),
+        }
+    }
+
+    /// Whether the component `name`, or the `children` of its call, can name an element of the
+    /// dialog around the call or have one that the dialog names.
+    fn reads_dialog(&self, name: &str, children: &[Node]) -> bool {
+        self.tied.contains(name)
+            || Node::walk(children).any(|n| {
+                attrs_of(n).any(|a| a.name == "id" || ID_REFS.contains(&a.name.as_str()))
+                    || matches!(n, Node::Use { name, .. } if self.tied.contains(name.as_str()))
+            })
+    }
 }
 
 /// Attributes that name another element by its `id`.
@@ -635,8 +664,9 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
+    let around = std::cell::LazyCell::new(|| Around::new(&file.components));
     let signatures = std::cell::LazyCell::new(|| {
-        crate::components_frames::bare_signatures(file, types, &tied(&file.components))
+        crate::components_frames::bare_signatures(file, types, &around.tied)
     });
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -817,6 +847,13 @@ pub(crate) fn prepare_with_expanded_tier(
     }
     // A child copied into a shared wrapper also loses the caller's ancestors.
     copied.retain(|name| !placed_vars.contains(name) && !expands(name));
+    for c in file.components.iter().filter(|c| !c.resources.is_empty()) {
+        let calls = |n: &Node| matches!(n, Node::Use { name, .. } if *name == c.name);
+        let tied = |by: &&Component| around.tied.contains(by.name.as_str());
+        if (file.components.iter().skip(1).filter(tied)).any(|by| Node::walk(&by.view).any(calls)) {
+            copied.remove(c.name.as_str());
+        }
+    }
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
@@ -883,6 +920,7 @@ pub(crate) fn prepare_with_expanded_tier(
             &svg_tint_props,
             &untyped_actions,
             &boxed,
+            &around,
             strict,
         );
         // A key on another call can keep the frame of a page's component. The page's own call still
@@ -910,6 +948,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         &svg_tint_props,
                         &untyped_actions,
                         &boxed,
+                        &around,
                         strict,
                     );
                     for (name, list) in body_ctxs {

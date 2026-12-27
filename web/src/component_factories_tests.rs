@@ -1064,9 +1064,15 @@ require('node:assert/strict').match(walk(root)[0], /^AAa/);
     runs_alike("Card", source, 4, events);
 }
 
-/// `press` for the events of `runs_alike`, which shows the page after it.
+/// `press` and `resize` for the events of `runs_alike`; each shows the page after it.
 const STEPS: &str = "
 const press = (...at) => { for (const i of at) { buttons(root)[i].onclick(ev()); show(); } };
+const resize = width => {
+  globalThis.innerWidth = width;
+  for (const f of listeners.get('resize') || []) f({ type: 'resize' });
+  frame(clockNow + 16);
+  show();
+};
 ";
 
 #[test]
@@ -1098,4 +1104,76 @@ component Row(id: string, pick: action):
 require('node:assert/strict').equal(walk(root)[0], 'pa1 pa2 dbb1 dcc1 dcc2 ');"
     );
     runs_alike("Row", source, 2, &events);
+}
+
+#[test]
+fn a_shared_card_reads_the_viewport_of_now_in_and_out_of_a_dialog() {
+    let source = r#"type Viewport = { width: number }
+component App:
+  state log = ""
+  action pick(id: string):
+    log = `${log}${id}`
+  view:
+    column:
+      text log
+      Card(title="a", pick=pick)
+      dialog id="one" aria-label="One":
+        Card(title="b", pick=pick)
+        Card(title="c", pick=pick)
+        Card(title="d", pick=pick)
+      dialog id="two" aria-label="Two":
+        Card(title="e", pick=pick)
+component Note(note: string):
+  resource viewport = exactViewport() as shape Viewport
+  view:
+    row role="note":
+      text `${note} ${viewport.width > 600 ? "wide" : "narrow"}`
+      if viewport.width > 600:
+        text `${viewport.width}`
+component Card(title: string, pick: action(string)):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+    pick(title)
+  view:
+    column:
+      button press=tap appearance="none":
+        text `${title}${taps}`
+      Note(note=title)
+"#;
+    let events = format!(
+        "{STEPS}resize(601); press(0, 1, 1); resize(600); press(3, 4); resize(1024);
+require('node:assert/strict').equal(walk(root).filter(t => t === '1024').length, 5);"
+    );
+    runs_alike("Card", source, 5, &events);
+}
+
+/// A reference to an `id` in a shared body finds no element, so such a call stays in the page.
+#[test]
+fn a_page_names_an_element_of_a_card_in_its_dialog() {
+    let source = r#"component App:
+  view:
+    column:
+      Card(id="a")
+      Card(id="b")
+      dialog id="one" aria-labelledby="c":
+        Card(id="c")
+      dialog id="two" aria-labelledby="d":
+        Card(id="d")
+component Card(id: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      text `Card ${id}` id=id
+      button press=tap appearance="none":
+        text `${taps}`
+"#;
+    let page = super::tests::component_page(CALLS, source);
+    let scripts = super::component_dom::extract_scripts(&page);
+    assert_eq!(scripts.matches("..._c0(").count(), 2);
+    for id in ["c", "d"] {
+        assert!(page.contains(&format!("aria-labelledby=\"{id}\"")), "{id}");
+    }
 }
