@@ -1034,16 +1034,14 @@ impl SourceMap {
                 format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
-        if let Some(span) = sites.pan_start {
-            let instead = if matches!(target, "ios" | "macos" | "android") {
-                " and put `pan` on a narrow box along that side"
-            } else {
-                ""
-            };
+        if let Some(span) = sites
+            .pan_start
+            .filter(|_| !matches!(target, "ios" | "macos" | "android"))
+        {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`{instead}, or target web."),
+                format!("`{target}` cannot limit where a `pan` starts. Remove `-exact-pan-start`, or target web, iOS, macOS or Android."),
             ));
         }
         if let Some(span) = sites.pan_switch.filter(|_| target == "android") {
