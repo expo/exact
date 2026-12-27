@@ -208,7 +208,27 @@ component Card:
       text `${good} good, ${again} again`
 ```
 
-A controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+By default a controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+
+On iOS and macOS, put key handlers on the button itself to hear a hold. The controller sends its name to the handlers and skips `press`. A tap still uses `press`.
+
+```contract
+component App:
+  state hint = false
+  action show(key: string):
+    hint = true
+  action hide(key: string):
+    hint = false
+  action toggle:
+    hint = !hint
+  view:
+    column:
+      button "明日" aria-keyshortcuts="GamepadRightShoulder" keydown=show keyup=hide press=toggle
+      if hint:
+        text "あした"
+```
+
+Opening a sheet keeps the release with the original button. Disconnecting the controller or leaving the app releases the hold once. Removing the button discards its release.
 
 - The face buttons are `GamepadA`, `GamepadB`, `GamepadX` and `GamepadY`, named as on an Xbox controller. The others are `GamepadDPadUp`, `GamepadDPadDown`, `GamepadDPadLeft`, `GamepadDPadRight`, `GamepadLeftShoulder`, `GamepadRightShoulder`, `GamepadLeftTrigger`, `GamepadRightTrigger`, `GamepadLeftThumbstick`, `GamepadRightThumbstick`, `GamepadMenu` and `GamepadView`. The thumbstick names mean a click on the stick.
 - A name takes no modifier. If the value is computed, write each name in full in the source.

@@ -63,9 +63,26 @@ extension ExactMacAppDelegate {
     window.makeFirstResponder(host)
     expect("-GAAUG") { press(full, GCInputButtonA) }
 
+    let shoulder = full.physicalInputProfile.buttons[GCInputRightShoulder]!
+    let center = NotificationCenter.default
+    let next = full.physicalInputProfile.buttons[GCInputButtonY]!
+    expect("-GAAUGR") { next.setValue(1) }
+    expect("-GAAUGR") { next.setValue(0) }
+    expect("-GAAUGR+") { shoulder.setValue(1) }
+    expect("-GAAUGR+-") {
+      center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+    }
+    expect("-GAAUGR+-") { shoulder.setValue(0) }
+    expect("-GAAUGR+-+") { shoulder.setValue(1) }
+    expect("-GAAUGR+-+") { center.post(name: .GCControllerDidDisconnect, object: small) }
+    expect("-GAAUGR+-+-") { center.post(name: .GCControllerDidDisconnect, object: full) }
+    center.post(name: .GCControllerDidConnect, object: full)
+    expect("-GAAUGR+-+-") { shoulder.setValue(0) }
+    expect("-GAAUGR+-+-+") { shoulder.setValue(1) }
     precondition(host.performAccessiblePress(node("options")))
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-    expect("-GAAUGD") { press(full, GCInputButtonB) }
-    expect("-GAAUGD") { press(full, GCInputButtonA) }
+    expect("-GAAUGR+-+-+-") { shoulder.setValue(0) }
+    expect("-GAAUGR+-+-+-D") { press(full, GCInputButtonB) }
+    expect("-GAAUGR+-+-+-D") { press(full, GCInputButtonA) }
   }
 }

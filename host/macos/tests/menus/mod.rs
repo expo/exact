@@ -180,10 +180,25 @@ fn a_controller_button_presses_the_button_that_names_it() {
         app.path().join("app.contract"),
         r#"component App:
   state log = "-"
+  state first = true
   action add(text: string):
     log = log + text
+  action down(key: string):
+    if key == "GamepadRightShoulder":
+      log = log + "+"
+  action up(key: string):
+    if key == "GamepadRightShoulder":
+      log = log + "-"
+  action replace(key: string):
+    first = false
+    log = log + "R"
   view:
-    column width=400 height=300:
+    column width=400 height=400:
+      button "Hint" aria-keyshortcuts="GamepadRightShoulder" keydown=down keyup=up press=add("P")
+      if first:
+        button "First" aria-keyshortcuts="GamepadY" keydown=replace keyup=add press=add("P")
+      else:
+        button "Second" aria-keyshortcuts="GamepadY" keydown=add keyup=add press=add("P")
       button "Good" aria-keyshortcuts="3 GamepadA" press=add("G")
       button "Again" aria-keyshortcuts="GamepadX GamepadDPadLeft" press=add("A")
       button "Undo grade" -exact-menu="edit" aria-keyshortcuts="GamepadLeftShoulder Meta+U" press=add("U")

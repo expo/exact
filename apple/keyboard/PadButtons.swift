@@ -1,15 +1,18 @@
 // Linked for a button whose `aria-keyshortcuts` names a button of a game controller.
 @MainActor func hearPads(_ screen: ScreenController) {
-  let pads = PadKeys { [weak screen] name in screen?.pressPad(name) }
+  let pads = PadKeys(
+    inactive: UIScene.willDeactivateNotification,
+    belongs: { [weak screen] in ($0 as? UIScene) === screen?.shortcutWindow?.windowScene }
+  ) { [weak screen] name in screen?.pressPad(name) }
   let key = unsafeBitCast(PadKeys.self, to: UnsafeRawPointer.self)
   objc_setAssociatedObject(screen, key, pads, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
 extension ScreenController {
-  fileprivate func pressPad(_ name: String) {
+  fileprivate func pressPad(_ name: String) -> PadKeys.Release? {
     guard hasActiveShortcutWindow, let host = soleSession, !typesText, showsOwnPage(host),
       let scene = host.snapshot
-    else { return }
+    else { return nil }
     let named = scene.all.compactMap { scene.node($0) }.filter { node in
       Shortcut.words(scene, node.node).contains { $0 == name }
         && takesShortcut(scene, node.node, generation: node.generation)
@@ -18,8 +21,12 @@ extension ScreenController {
       let node = named.min(by: {
         (scene.place($0.node) ?? .max) < (scene.place($1.node) ?? .max)
       })
-    else { return }
-    host.dispatchPress(node.node, generation: node.generation, snapshot: scene)
+    else { return nil }
+    guard node.flags & (SceneFlag.fieldKey | SceneFlag.keyCapture) != 0 else {
+      host.dispatchPress(node.node, generation: node.generation, snapshot: scene)
+      return nil
+    }
+    return PadKeys.hold(name, host, node)
   }
 
   // A focused canvas and a text selection take text input too, but they are the app's own views
@@ -50,5 +57,12 @@ extension UIView {
   // A container can say that it has the focus of the view inside it.
   fileprivate var focusedView: UIView? {
     subviews.lazy.compactMap(\.focusedView).first ?? (isFirstResponder ? self : nil)
+  }
+}
+
+extension SessionView {
+  fileprivate func sendPadKey(_ id: UInt32, _ value: String) -> Bool {
+    guard let target = snapshot?.nativeTarget(id) else { return false }
+    return nativeInput(target, .key, value: value)
   }
 }
