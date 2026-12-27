@@ -152,7 +152,8 @@ pub(super) fn print_protocol(provider: api::Provider) {
     let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
-    let parts = tray.into_iter().chain(reader).chain(surface);
+    let context = cfg!(feature = "context-menus").then_some(api::CONTEXT);
+    let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts.chain(streams).chain(sockets).chain(clock).collect();
     println!("{}{linked}", provider.protocol());
 }

@@ -12,6 +12,8 @@ commands = []
 # With `commands` or `providers`, admit menus in a window that shows a collection.
 collections = []
 tray = ["exact-core-plan/kept-window"]
+# Admit context menus in a window with Rust queries.
+context-menus = []
 reader = []
 event-streams = []
 socket-streams = ["event-streams"]

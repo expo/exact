@@ -143,6 +143,14 @@ Live queries suit data that depends on what the person does. They run in `exact 
 
 On Linux the app can also have [canvases that its own Rust draws](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
 
+For [context menus](interactions.md#a-menu-on-selectable-text) on Linux, install the two presenters of such an app with the `context-menus` feature, from your Exact checkout:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,context-menus --bin exact-linux-queries --bin exact-linux-timed-queries
+```
+
+A row that a query returns opens its menu by a right click, the Menu key or Shift+F10. When a new answer removes the row, the menu closes and its commands no longer run.
+
 ```contract
 type Article = {
   id: number,

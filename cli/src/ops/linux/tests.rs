@@ -1046,6 +1046,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-origin-script-http", "text command"),
         ("exact-linux-provider", "translation"),
         ("exact-linux-local", "translation"),
+        ("exact-linux-queries", "context menu"),
         ("exact-linux-reads", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
@@ -1055,6 +1056,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-script-http", "text command"),
         ("exact-linux-script-http-transfer", "drag"),
         ("exact-linux-script-motion", "swipe and a text command"),
+        ("exact-linux-timed-queries", "context menu"),
         ("exact-linux-updates", "translation"),
     ] {
         assert!(opened.contains(&wanted) || !runs(wanted.0), "{wanted:?}");

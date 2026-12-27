@@ -147,6 +147,8 @@ presenters for it as well:
 cargo install --locked --profile linux --path host/linux --features query-clock,surfaces --bin exact-linux-queries --bin exact-linux-timed-queries
 ```
 
+Add `context-menus` to the features if the app has `contextmenu` or `contextPopover`.
+
 An app with [its own modules](../../../../modules/AUTHORING.md) needs no other presenter, because its build
 links one.
 

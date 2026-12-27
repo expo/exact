@@ -403,6 +403,16 @@ pub(in crate::desktop) fn in_app(
     hand: impl std::future::Future<Output = ()> + 'static,
     run: impl FnOnce(api::App, exact_plan::Plan) -> Result<(), String>,
 ) {
+    let describe = |root: &std::path::Path| api::describe(root, &plan, false).unwrap();
+    alone(name, hand, describe, |app| run(app, plan.clone()));
+}
+
+fn alone(
+    name: &str,
+    hand: impl std::future::Future<Output = ()> + 'static,
+    describe: impl FnOnce(&std::path::Path) -> api::App,
+    run: impl FnOnce(api::App) -> Result<(), String>,
+) {
     // GTK belongs to one thread, and the window runs the main loop of its process.
     if std::env::var_os("EXACT_TEST_LAUNCH").is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -420,8 +430,116 @@ pub(in crate::desktop) fn in_app(
         std::process::exit(1);
     }));
     let root = tempfile::tempdir().unwrap();
-    let mut app = api::describe(root.path(), &plan, false).unwrap();
+    let mut app = describe(root.path());
     app.name = format!("Menus-{}", std::process::id());
     glib::MainContext::default().spawn_local(hand);
-    run(app, plan).unwrap();
+    run(app).unwrap();
+}
+
+/// Notes that the app's Rust crate returns. The answer for the second page waits for the test.
+#[cfg(feature = "queries")]
+mod queried {
+    use super::*;
+    use crate::{Answer, Calls};
+    use exact_plan::Value;
+    use std::sync::{Arc, Mutex};
+
+    const NOTES: &str = r#"type Note = { id: string, title: string }
+component App:
+  state page = 1
+  state aimed = "none"
+  state renamed = "none"
+  resource notes = notes(page) as shape Note[]
+  action next:
+    page = page + 1
+  action aim(id: string):
+    aimed = id
+  action rename:
+    renamed = aimed
+  view:
+    column width=300 height=300:
+      button "Next" press=next width=80
+      for note in notes key=note.id:
+        row width=300 height=40 contextmenu=aim(note.id) contextPopover="actions":
+          button note.title press=next width=100
+      text `Aimed ${aimed}`
+      text `Renamed ${renamed}`
+      column id="actions" popover="auto" role="menu" position="absolute":
+        button "Rename" role="menuitem" press=rename popovertarget="actions" popovertargetaction="hide"
+"#;
+
+    #[derive(Clone, Default)]
+    struct Pages(Arc<Mutex<Option<Answer>>>);
+
+    fn notes(titles: [&str; 2]) -> Result<Value, String> {
+        let note = |title: &str| Value::record(vec![Value::str(title), Value::str(title)]);
+        Ok(Value::list(titles.map(note).to_vec()))
+    }
+
+    impl Calls for Pages {
+        fn call(&mut self, _: &str, page: &[Value], answer: Answer) {
+            if page == [Value::Number(1.)] {
+                answer.give(notes(["Tea", "Rice"]));
+            } else {
+                *self.0.lock().unwrap() = Some(answer);
+            }
+        }
+    }
+
+    async fn use_returned_rows(pages: Pages) {
+        let hand = Hand::opened("Tea").await;
+        hand.click("3", "Rice").await;
+        hand.focused("Rename").await;
+        hand.key("Return").await;
+        hand.shows("Renamed Rice").await;
+        let tea = labelled(hand.0.upcast_ref(), "Tea").unwrap();
+        tea.parent().unwrap().grab_focus();
+        hand.key("Menu").await;
+        hand.focused("Rename").await;
+        hand.key("Return").await;
+        hand.shows("Renamed Tea").await;
+
+        // The rows stay until the answer for the next page arrives.
+        hand.click("1", "Next").await;
+        hand.click("3", "Rice").await;
+        hand.shows("Aimed Rice").await;
+        hand.focused("Rename").await;
+        let answer = pages.0.lock().unwrap().take().unwrap();
+        answer.give(notes(["Milk", "Salt"]));
+        hand.shows("Salt").await;
+        hand.key("Return").await;
+        glib::timeout_future(Duration::from_millis(200)).await;
+        assert!(labelled(hand.0.upcast_ref(), "Rename").is_none());
+        hand.shows("Renamed Tea").await;
+        hand.click("3", "Milk").await;
+        hand.focused("Rename").await;
+        hand.key("Return").await;
+        hand.shows("Renamed Milk").await;
+        hand.0.close();
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_a_returned_row_opens_its_context_menu_and_a_new_answer_closes_it() {
+        let name = "layers::tests::queried::seeded_a_returned_row_opens_its_context_menu_and_a_new_answer_closes_it";
+        let root = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+        write(
+            "app.json",
+            r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#,
+        );
+        write("app.contract", NOTES);
+        let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
+        let pages = Pages::default();
+        let describe = |_: &std::path::Path| {
+            let app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+            assert_eq!(app.provider(&plan), api::Provider::Queries);
+            app
+        };
+        alone(name, use_returned_rows(pages.clone()), describe, |app| {
+            let catalogue = vector::decode(&app).unwrap();
+            let entry = LaunchUrl::default();
+            facts::resource_window(app, plan.clone(), entry, false, catalogue, pages)
+        });
+    }
 }
