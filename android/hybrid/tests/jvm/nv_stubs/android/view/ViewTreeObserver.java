@@ -7,8 +7,16 @@ public final class ViewTreeObserver {
     public interface OnPreDrawListener {
         boolean onPreDraw();
     }
-    public void addOnPreDrawListener(OnPreDrawListener listener) {}
-    public void removeOnPreDrawListener(OnPreDrawListener listener) {}
+    private final List<OnPreDrawListener> preDraw = new ArrayList<>();
+    public void addOnPreDrawListener(OnPreDrawListener listener) { preDraw.add(listener); }
+    public void removeOnPreDrawListener(OnPreDrawListener listener) { preDraw.remove(listener); }
+    public boolean dispatchOnPreDraw() {
+        boolean cancel = false;
+        for (OnPreDrawListener listener : new ArrayList<>(preDraw)) {
+            cancel |= !listener.onPreDraw();
+        }
+        return cancel;
+    }
 
     public interface OnGlobalLayoutListener {
         void onGlobalLayout();

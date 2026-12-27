@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -406,11 +407,13 @@ class CanvasProbe : Instrumentation() {
         scene.nativeViewIds = hashSetOf(3)
         lateinit var canvas: ExactCanvasView
         lateinit var host: ExactNativeViewHost
+        var background: Drawable? = null
         val density = activity.resources.displayMetrics.density
         fun px(dp: Int) = (dp * density).roundToInt()
         val image = Bitmap.createBitmap(px(140), px(120), Bitmap.Config.ARGB_8888)
         val ready = CountDownLatch(1)
         onMain {
+            background = activity.window.decorView.background
             val root = FieldScrollLayout(activity)
             canvas = probeCanvas(activity, scene)
             root.addView(canvas)
@@ -487,7 +490,10 @@ class CanvasProbe : Instrumentation() {
             }
             check(errors.isEmpty()) { errors.joinToString() }
         } finally {
-            onMain { host.onDestroy() }
+            onMain {
+                activity.window.setBackgroundDrawable(background)
+                host.onDestroy()
+            }
         }
     }
 

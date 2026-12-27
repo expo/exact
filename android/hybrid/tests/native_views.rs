@@ -912,11 +912,12 @@ class ExactFieldHost {
 open class AudioActivity : android.app.Activity()
 class ExactDialogHost
 typealias LabelPaint = android.text.TextPaint
+internal val SceneNode.isRound get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
 class CanvasPrimitives {
     val themeState = this
-    fun surfaceArgb(dark: Boolean) = android.graphics.Color.WHITE
+    fun surfaceArgb(dark: Boolean) = if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
     fun leading(node: SceneNode, paint: LabelPaint) = 0f
-    fun clipContent(canvas: android.graphics.Canvas, node: SceneNode, w: Float, h: Float) {}
+    var clipContent: (android.graphics.Canvas, SceneNode, Float, Float) -> Unit = { _, _, _, _ -> }
 }
 class OwnerGate { fun post(block: Runnable) = false }
 internal enum class DrainOutcome { IDLE, WITHHELD, DELTA }
