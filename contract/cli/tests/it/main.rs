@@ -258,4 +258,5 @@ mod followed_advice;
 mod fonts;
 mod modules;
 mod persist_records;
+mod saved_size;
 mod speak_as;
