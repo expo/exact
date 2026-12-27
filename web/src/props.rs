@@ -1181,6 +1181,7 @@ pub(crate) fn attribute_at(
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
         let text = value.as_str().ok_or("id references need text")?;
+        idref::check_spaces(plan, site, id, name, text)?;
         if printer == Printer::Reference && text.split_ascii_whitespace().count() > 1 {
             return Err(format!("property {} needs one id", id.name()));
         }

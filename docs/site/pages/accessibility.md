@@ -58,7 +58,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - The web refuses an image or a dialog that breaks these rules. On iOS, macOS, Android, Linux and Windows, `exact check` and the build warn, and the warning says what to add.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
-- On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once.
+- On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once, and write it without spaces: a space separates two ids. The web refuses a reference to an `id` with a space that it can read when it builds.
 - The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
 - These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
 - `aria-description` adds a hint on the web, iOS and macOS. Android accepts it without using it, and Linux and Windows refuse it.
