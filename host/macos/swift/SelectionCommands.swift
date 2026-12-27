@@ -63,7 +63,7 @@ struct MacFieldCommand {
       let outcome = accepted ? select(host, arg, edits) : "unavailable"
       if let ticket { answerMacSelection(host, ticket, id, outcome) }
     }
-    if !host.routeSheets.holdSelection(id, apply) { apply(host, true) }
+    if !host.routeSheets.holdSelection(host, id, apply) { apply(host, true) }
     ticket = nil
     words.removeAll(keepingCapacity: true)
     return true

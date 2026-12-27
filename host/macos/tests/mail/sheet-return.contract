@@ -3,6 +3,7 @@ routes nav:
     picker "/picker" modal
 component App:
   state draft = "A猫B"
+  state search = "test"
   state commands = 0
   state keep = true
   action open:
@@ -13,6 +14,14 @@ component App:
     nav = back(nav)
     focus("draft")
     setSelectionRange("draft", 1, 2)
+  action rangeFirst:
+    nav = back(nav)
+    setSelectionRange("draft", 1, 2)
+    focus("draft")
+  action all:
+    nav = back(nav)
+    setSelectionRange("draft", 1, 2)
+    selectText("draft")
   action remove:
     keep = false
   action paste:
@@ -28,6 +37,9 @@ component App:
             button "Remove" press=remove testId="remove"
         else:
           column navigationKey=`${e.id}` position="absolute" inset=0:
+            textarea testId="search" bind=search aria-label="Search" width=200 height=60
+            button "Range first" press=rangeFirst testId="rangeFirst"
+            button "Select all" press=all testId="all"
             button "Cancel" press=cancel testId="cancel"
             button "Close" press=finish testId="finish"
             if commands == 0:

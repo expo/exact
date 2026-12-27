@@ -148,15 +148,22 @@ final class AppRouteSheets {
     guard let ending, let presenter = ending.presenter, host.views[id]?.window === presenter,
       let node = host.snapshot?.node(id)
     else { return false }
+    if selectAll {
+      // selectText supersedes earlier ranges in the same dismissal.
+      for apply in ending.selections { apply(host, nil) }
+      ending.selections.removeAll()
+    }
     ending.request = (id, node.generation, selectAll)
     ending.responder = presenter.firstResponder
     return true
   }
 
-  @MainActor func holdSelection(_ id: UInt32, _ apply: @escaping (SessionView, Bool) -> Void)
-    -> Bool
-  {
-    guard let ending, ending.request?.id == id else { return false }
+  @MainActor func holdSelection(
+    _ host: SessionView, _ id: UInt32, _ apply: @escaping (SessionView, Bool) -> Void
+  ) -> Bool {
+    // The matching focus command can follow the range.
+    guard let ending, let presenter = ending.presenter, host.views[id]?.window === presenter
+    else { return false }
     ending.selections.append { host, focused in apply(host, focused == id) }
     return true
   }
@@ -204,6 +211,7 @@ final class AppRouteSheets {
     pending = nil
     inspector.retire()
     let closing = ending
+    closing?.selections.removeAll()
     ending = nil
     while let sheet = windows.popLast() {
       if sheet !== closing { sheet.end(live: false) }

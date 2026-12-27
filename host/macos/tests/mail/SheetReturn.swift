@@ -1,5 +1,5 @@
 // Keep the general pasteboard out of the exercise.
-private final class SheetEditor: SceneTextAreaView {
+final class SheetEditor: SceneTextAreaView {
   override func pasteAsPlainText(_ sender: Any?) {
     insertText("plain", replacementRange: selectedRange())
   }
@@ -53,10 +53,7 @@ extension ExactMacAppDelegate {
     }
     open()
     let sheet = host.routeSheets.front!
-    let editor = SheetEditor(nodeId: 0, frame: NSRect(x: 0, y: 120, width: 200, height: 60))
-    editor.host = host
-    sheet.contentView!.addSubview(editor)
-    editor.string = "test"
+    let editor = (view("search") as! SceneTextAreaScroll).textArea
     check(sheet.makeFirstResponder(editor))
     editor.selectAll(nil)
     NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: sheet)
@@ -68,19 +65,25 @@ extension ExactMacAppDelegate {
     editor.selectAll(nil)
     check(sheet.performKeyEquivalent(with: paste))
     check(editor.string == "plain" && count() == "Commands 1", "expected plain paste")
-    editor.removeFromSuperview()
     press("cancel")
     closed()
     check(window.firstResponder === opener, "no return to opener")
-    for replacement in ["X", "Y"] {
+    for (action, replacement, code) in [
+      ("finish", "X", UInt16(7)), ("finish", "Y", 16), ("rangeFirst", "Z", 6),
+    ] {
       open()
-      press("finish")
+      press(action)
       closed()
-      window.sendEvent(key(window, replacement, replacement == "X" ? 7 : 16, .shift))
+      window.sendEvent(key(window, replacement, code, .shift))
       check(
         window.firstResponder === draft && draft.string == "A\(replacement)B",
         "after return \(draft.string), opener \(window.firstResponder === opener)")
     }
+    open()
+    press("all")
+    closed()
+    check(
+      window.firstResponder === draft && draft.selectedRange() == NSRange(location: 0, length: 3))
     if !expectsWorker {
       for target in [view("remove"), nil, host, opener] {
         open()

@@ -986,11 +986,13 @@ nested dialog belongs to its presenting window. In background mode,
 position its overlay in the same content view. Wait for its native
 dismissal before closing or replacing the presenter, even if the same
 revision removed both from the scene. When an action dismisses a sheet
-and requests focus on a view in the presenting page, wait for dismissal
-before applying focus and any selection paired with it. Check the
-target's generation and eligibility again. If the responder changes
-after the request, keep that choice. Without a valid request, restore
-the previous responder if its window is exposed and still owns it.
+and requests focus on a mounted view in the presenting page, wait for
+dismissal before applying focus and any range for that view. The range
+can precede or follow the focus command. A later `selectText` supersedes
+earlier ranges. Check the target's generation and eligibility again.
+If the responder changes after the request, keep that choice. Without a
+valid request, restore the previous responder if its window is exposed
+and still owns it.
 
 When a live inspector changes windows, keep its text view with the
 page. For a single-line field, end the edit in the source window before
