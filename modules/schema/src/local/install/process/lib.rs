@@ -276,7 +276,10 @@ impl Turn {
             match (&*pipe).write(&text[..text.len().min(PIECE)]) {
                 Ok(count) => text = &text[count..],
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(_) => return Err(ENDED.into()),
+                Err(_) => {
+                    self.input.end();
+                    return Err(ENDED.into());
+                }
             }
         }
     }
@@ -299,6 +302,7 @@ impl Provider {
         let input = reader.ok_or_else(|| format!("`{command}` has no input {name:?}"))?;
         let input = input.input.clone();
         let mut state = input.state();
+        state.pipe.as_ref().ok_or(ENDED)?;
         let number = state.turns.last().map_or(0, |last| last + 1);
         state.turns.insert(number);
         drop(state);

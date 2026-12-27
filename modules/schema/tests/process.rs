@@ -170,6 +170,7 @@ fn asks(command: &str, args: &[&str], env: Option<&str>) -> RunArgs {
 struct Call {
     cancelled: Arc<AtomicBool>,
     answer: mpsc::Receiver<Result<Json, String>>,
+    deferred: bool,
 }
 
 impl Call {
@@ -180,11 +181,17 @@ impl Call {
             reply: Some(reply).into(),
         };
         let result = ask(&context);
-        if let Some(reply) = context.reply.into_inner().unwrap() {
+        let reply = context.reply.into_inner().unwrap();
+        let deferred = reply.is_none();
+        if let Some(reply) = reply {
             reply.send(result.map(Into::into)).unwrap();
         }
         let cancelled = context.cancelled;
-        Self { cancelled, answer }
+        Self {
+            cancelled,
+            answer,
+            deferred,
+        }
     }
 
     fn answer(self) -> Result<Json, String> {
@@ -425,6 +432,23 @@ fn a_command_reads_what_the_page_writes_until_the_page_ends_it() {
     // Without a name, a command has an empty input.
     let empty = Page::open(&mut provider, asks("cat", &[], None));
     assert_eq!(empty.next(), ("exit".into(), "0".into()));
+}
+
+#[test]
+fn a_command_that_closes_its_input_refuses_further_calls_at_once() {
+    let mut provider = Provider::default();
+    let args = asks("sh", &["-c", "exec 0<&-; echo ready; exec sleep 60"], None);
+    let page = Page::start(&mut provider, args, Some("lines")).unwrap();
+    assert_eq!(page.next().1, "ready");
+    let first = write(&mut provider, "one").answer().unwrap_err();
+    let next = write(&mut provider, "two");
+    let end = close(&mut provider);
+    page.0.close();
+    assert!(first.contains("has ended"));
+    for call in [next, end] {
+        assert!(!call.deferred);
+        assert_eq!(call.answer().unwrap_err(), first);
+    }
 }
 
 /// More than a pipe holds.
