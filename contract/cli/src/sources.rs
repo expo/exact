@@ -411,6 +411,7 @@ impl Loader<'_, '_> {
                     });
                 let dial_words = crate::dials::named(&self.sources.texts);
                 let manifest = manifest.map(|m| &m.json);
+                let target = self.cx.page_target.as_deref();
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -422,7 +423,7 @@ impl Loader<'_, '_> {
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
                         crate::modules::desugar(file, &scopes)?;
                         crate::modules::service_types(file, manifest)?;
-                        crate::modules::programs(file, manifest)
+                        crate::modules::programs(file, manifest, target)
                     };
                 let normalized = contract_syntax::normalize_merged(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
