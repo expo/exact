@@ -618,6 +618,16 @@ fn seeded_an_app_moves_a_web_page_and_hears_where_it_goes() {
         tab.mount.ask(Ask::Traverse(-1));
         arrives!("HOME/first", ">");
         assert_eq!(tab.address(), format!("{home}/first"));
+        // The page from the history is bound to its own site again.
+        let press = async |tab: &Tab, y: f32| {
+            input(&tab.window, Some((&tab.view(), 20., y)), &["click", "1"]).await;
+        };
+        press(&tab, 50.).await;
+        until("a link out of the page from the history", || {
+            !opened.borrow().is_empty()
+        })
+        .await;
+        assert_eq!(opened.take(), [format!("{away}/other")]);
 
         // What cannot be reached leaves the page and its history as they are.
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -651,9 +661,6 @@ fn seeded_an_app_moves_a_web_page_and_hears_where_it_goes() {
         arrives!("HOME/first", ">");
 
         // The page is still bound to its site, and only a link inside it is one to follow.
-        let press = async |tab: &Tab, y: f32| {
-            input(&tab.window, Some((&tab.view(), 20., y)), &["click", "1"]).await;
-        };
         press(&tab, 50.).await;
         until("a link that leaves", || !opened.borrow().is_empty()).await;
         assert_eq!(opened.take(), [format!("{away}/other")]);

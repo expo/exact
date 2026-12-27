@@ -596,13 +596,20 @@ impl Frame {
             } else {
                 #[cfg(feature = "frames")]
                 if inner_radii != SQUARE {
+                    let shape = rim::Rim::new(&[(rect, fitted(rect, radii))], y);
                     let hole = rim::Rim::new(&[(inner, inner_radii)], y);
                     let (from, to) = hole.filled();
+                    // Where the inner curves cross, the row has no hole, and the sides meet halfway.
+                    let split = from.min(from.midpoint(to));
+                    let split = split.clamp(inner.x, inner.x + inner.w);
                     for (x, pixel) in (x..).zip(row) {
                         if !(from..to).contains(&x) {
                             let mut inked = *pixel;
-                            blend(&mut inked, if x < from { left } else { right });
-                            rim::mix(pixel, inked, 255 - hole.share(x));
+                            blend(&mut inked, if x < split { left } else { right });
+                            // The rim blends later, so this is the border's share of the box alone.
+                            let whole = shape.share(x).max(1);
+                            let border = whole.saturating_sub(hole.share(x));
+                            rim::mix(pixel, inked, border * 255 / whole);
                         }
                     }
                     return;

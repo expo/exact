@@ -21,7 +21,7 @@ impl Rim {
                 part.0 = part.0.max(f64::from(rect.x) + left);
                 part.1 = part.1.min(f64::from(rect.x + rect.w) - right);
             }
-            (part.0, part.1.max(part.0))
+            part
         }))
     }
 
@@ -38,13 +38,12 @@ impl Rim {
         }
     }
 
-    /// The columns that the shapes fill.
+    /// The columns that the shapes fill. The end is before the start where they fill none.
     pub(super) fn filled(&self) -> (i32, i32) {
         let (from, to) = self.0.iter().fold((f64::MIN, f64::MAX), |all, part| {
             (all.0.max(part.0), all.1.min(part.1))
         });
-        let from = from.ceil() as i32;
-        (from, from.max(to.floor() as i32))
+        (from.ceil() as i32, to.floor() as i32)
     }
 
     /// How much of the pixel in column `x` is inside, of 255.

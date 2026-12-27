@@ -147,6 +147,23 @@ fn seeded_round_corners_are_smooth_over_any_picture() {
         [pixel(&frame, 20, 1), pixel(&frame, 20, 20)],
         [[255, 0, 0, 255], [0, 0, 255, 255]]
     );
+    // Where a border thins out into a corner, it covers an eighth of a pixel that the box half fills.
+    let mut side = open(&view(
+        r##"    box width=40 height=40 border-radius=8 border-left="1px solid #0000ff" background-color="#ff0000"
+"##,
+    ));
+    let blue = pixel(&side.frame(), 5, 0)[0];
+    assert!((25..45).contains(&blue), "{blue}");
+    // The left border ends at its corner, also where a wide right one leaves the row no ground.
+    let mut sides = open(&view(
+        r##"    box width=3 height=11 border-radius=16 border="2px solid #0000ff" border-top-width=3 border-right="8px solid #00ff00"
+"##,
+    ));
+    let frame = sides.frame();
+    assert_eq!(
+        [pixel(&frame, 1, 8), pixel(&frame, 5, 3)],
+        [[255, 0, 0, 255], [0, 255, 0, 255]]
+    );
     // The white ground of a button does not show around its black border.
     let mut button = open(
         r#"component App

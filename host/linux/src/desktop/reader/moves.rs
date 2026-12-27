@@ -299,7 +299,7 @@ impl Load {
                     self.site.before.take();
                     self.settle(webkit, site);
                 } else if self.site.before.borrow().is_none() && !self.site.admits(&address()) {
-                    // WebKit asks for no step to a page of the history that it has kept.
+                    // Should a page of another site come without a step, it is bound to that site.
                     self.site.asked.replace(address());
                     self.settle(webkit, site);
                 }
