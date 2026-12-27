@@ -2057,6 +2057,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-canonical"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+ "exact-painted",
+ "exact-scene",
+]
+
+[[package]]
 name = "exact-canvas"
 version = "0.1.0"
 dependencies = [
@@ -4483,6 +4492,7 @@ dependencies = [
  "rustix",
  "signal-hook",
  "smol_str",
+ "tempfile",
  "unicode-segmentation",
  "unicode-width",
  "vt100",
@@ -4616,6 +4626,7 @@ name = "exact-vector"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-core-engine",
  "exact-engine-api",
  "exact-kernel-style",
