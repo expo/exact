@@ -3,12 +3,23 @@ use crate::Session;
 use exact_core_engine::{StreamCommand, StreamInput};
 use exact_engine_api::Engine;
 
+/// One input of a connection, as the host gives it. Kinds 0 to 4 are `StreamInput` in order.
+pub struct Heard {
+    pub id: u64,
+    pub kind: i32,
+    pub status: u16,
+    /// A content type, a read or a reason.
+    pub data: Vec<u8>,
+}
+
 impl Session {
     /// The commands of the engine, after the turns that a new stream needs. Each one is a kind and
     /// a connection. Kind 0 opens it, and gives its silent limit and the wait before it in
     /// milliseconds, then a length and the request: the address and each header's name and value,
     /// with a zero byte between them. Kind 1 asks for the next bytes, and 2 closes the connection.
     pub fn take_streams(&mut self, now_ms: u64) -> Vec<u8> {
+        #[cfg(exact_local_calls)]
+        self.run_heard(now_ms);
         let mut frame = Vec::new();
         loop {
             let turn = self.engine.next_turn_index();
@@ -20,6 +31,43 @@ impl Session {
             }
             self.pump_loader(now_ms);
         }
+    }
+
+    /// Run what an input causes. While the account is being read, the input waits: a new account
+    /// retires its connection first, and the same one still gets it.
+    pub fn hear_stream(&mut self, heard: Heard, now_ms: u64) {
+        #[cfg(exact_local_calls)]
+        {
+            self.local_calls.heard.push_back(heard);
+            self.run_heard(now_ms);
+        }
+        #[cfg(not(exact_local_calls))]
+        self.run_input(heard, now_ms);
+    }
+
+    #[cfg(exact_local_calls)]
+    fn run_heard(&mut self, now_ms: u64) {
+        while !self.reads_account() {
+            let Some(heard) = self.local_calls.heard.pop_front() else {
+                return;
+            };
+            self.run_input(heard, now_ms);
+        }
+    }
+
+    fn run_input(&mut self, heard: Heard, now_ms: u64) {
+        let text = String::from_utf8_lossy(match heard.kind {
+            1 => &[],
+            _ => &heard.data,
+        });
+        let input = match heard.kind {
+            0 => StreamInput::Open(heard.status, &text),
+            1 => StreamInput::Bytes(&heard.data),
+            2 => StreamInput::Closed,
+            3 => StreamInput::Idle,
+            _ => StreamInput::Failed(&text),
+        };
+        self.stream_input(heard.id, input, now_ms);
     }
 
     /// Run what one input of connection `id` causes.

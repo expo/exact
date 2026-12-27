@@ -2,7 +2,7 @@
 //! every app, as a host in an installed toolchain does.
 #![cfg(exact_event_streams)]
 
-use exact_android::{window::AndroidApp, BootInputs, FixedMeasure, Session};
+use exact_android::{streams::Heard, window::AndroidApp, BootInputs, FixedMeasure, Session};
 use exact_core_engine::StreamInput;
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use wire::Mirror;
@@ -106,6 +106,13 @@ impl App {
         }
     }
 
+    fn press(&mut self, id: &str) {
+        let node = self.mirror.by_test_id(id).unwrap();
+        let generation = self.mirror.nodes[&node].generation;
+        let revision = self.mirror.revision;
+        assert!(self.session.press(revision, node, generation, 1));
+    }
+
     fn shown(&mut self) -> String {
         if let Some(delta) = self.session.take_and_acknowledge_delta() {
             self.mirror.apply(&delta);
@@ -166,10 +173,7 @@ fn a_changed_argument_replaces_the_connection_and_its_event() {
     app.session.stream_input(1, event, 0);
     commands(&mut app.session, 0);
     assert_eq!(app.shown(), "a open|a|");
-    let node = app.mirror.by_test_id("move").unwrap();
-    let generation = app.mirror.nodes[&node].generation;
-    let revision = app.mirror.revision;
-    assert!(app.session.press(revision, node, generation, 1));
+    app.press("move");
     let moved = [Command::Stop(1), start(2, 0, "two")];
     assert_eq!(commands(&mut app.session, 1), moved);
     let late = StreamInput::Bytes(b"data: \"late\"\n\n");
@@ -226,4 +230,127 @@ fn a_window_reads_the_rows_that_its_app_was_given() {
     let mut other = window(LINES);
     assert_eq!(commands(&mut other, 0), []);
     assert!(!other.take_http_requests().is_empty());
+}
+
+/// Two accounts share one app. The host answers its account calls as `Account.kt` does.
+#[cfg(exact_local_calls)]
+mod account {
+    use super::*;
+    use exact_plan::Value;
+
+    const FEED: &str = r#"
+type Account = { subject: string, state: string }
+type Outcome = { ok: bool, code: string }
+source edits(reader: string) -> string:
+  url "https://127.0.0.1:4433/{reader}"
+component App:
+  resource account = exactAccount() as shape Account
+  resource event = edits(account.subject) when account.state == "signed-in" as shape string else empty()
+  mutation attempt as shape Outcome
+  state log = ""
+  action record:
+    log = log + `${account.subject} got ${event}|`
+  action closed:
+    log = log + "end|"
+  action login:
+    send attempt = exactSignIn()
+  action logout:
+    send attempt = exactSignOut()
+  view:
+    column:
+      text `${event} ${log}`
+      button "Sign in" press=login testId="login"
+      button "Sign out" press=logout testId="logout"
+"#;
+
+    /// Answers the one call that waits. Its record has these fields and no others.
+    fn answer(app: &mut App, operation: &str, values: [Value; 2]) {
+        let none = Value::list(vec![]);
+        let calls = app.session.take_local_calls();
+        let (ticket, _) = wire::local_call(&calls, "exact/account", operation, none);
+        let reply = Value::record(values.into()).to_bytes();
+        assert!(app.session.complete_local_call(ticket, Some(reply), 1));
+    }
+
+    fn account(app: &mut App, subject: &str) {
+        let state = if subject.is_empty() {
+            "signed-out"
+        } else {
+            "signed-in"
+        };
+        answer(app, "exactAccount", [subject.into(), state.into()]);
+    }
+
+    fn changes(app: &mut App, press: &str, operation: &str) {
+        app.shown();
+        app.press(press);
+        answer(app, operation, [Value::Bool(true), "ok".into()]);
+    }
+
+    fn hear(app: &mut App, id: u64, kind: i32, text: &str) {
+        let heard = Heard {
+            id,
+            kind,
+            status: 200,
+            data: text.into(),
+        };
+        app.session.hear_stream(heard, 1);
+    }
+
+    /// An app whose first reader has an open stream with one event.
+    fn signed_in() -> App {
+        let mut app = App::with(FEED, EVENTS);
+        assert_eq!(commands(&mut app.session, 0), []);
+        account(&mut app, "");
+        assert_eq!(commands(&mut app.session, 0), []);
+        changes(&mut app, "login", "exactSignIn");
+        assert_eq!(commands(&mut app.session, 0), []);
+        account(&mut app, "ann");
+        assert_eq!(commands(&mut app.session, 0), [start(1, 0, "ann")]);
+        hear(&mut app, 1, 0, "text/event-stream");
+        hear(&mut app, 1, 1, "data: \"a\"\n\n");
+        assert_eq!(commands(&mut app.session, 0), [Command::Read(1)]);
+        assert_eq!(app.shown(), "a ann got a|");
+        app
+    }
+
+    #[test]
+    fn a_new_account_gets_nothing_from_the_stream_of_the_one_before() {
+        let mut app = signed_in();
+        changes(&mut app, "login", "exactSignIn");
+        hear(&mut app, 1, 1, "data: \"late\"\n\n");
+        assert_eq!(commands(&mut app.session, 1), []);
+        account(&mut app, "bob");
+        let replaced = [Command::Stop(1), start(2, 0, "bob")];
+        assert_eq!(commands(&mut app.session, 1), replaced);
+        hear(&mut app, 1, 1, "data: \"later\"\n\n");
+        assert_eq!(app.shown(), " ann got a|");
+        hear(&mut app, 2, 0, "text/event-stream");
+        hear(&mut app, 2, 1, "data: \"b\"\n\n");
+        assert_eq!(app.shown(), "b ann got a|bob got b|");
+    }
+
+    #[test]
+    fn a_sign_out_stops_the_stream_and_drops_what_came_late() {
+        let mut app = signed_in();
+        changes(&mut app, "logout", "exactSignOut");
+        hear(&mut app, 1, 1, "data: \"late\"\n\n");
+        account(&mut app, "");
+        assert_eq!(commands(&mut app.session, 1), [Command::Stop(1)]);
+        hear(&mut app, 1, 1, "data: \"later\"\n\n");
+        assert_eq!(app.shown(), " ann got a|");
+    }
+
+    #[test]
+    fn the_same_account_keeps_its_stream_and_what_it_brought() {
+        let mut app = signed_in();
+        changes(&mut app, "login", "exactSignIn");
+        hear(&mut app, 1, 1, "data: \"b\"\n\n");
+        hear(&mut app, 1, 1, "data: \"c\"\n\n");
+        assert_eq!(app.shown(), "a ann got a|");
+        account(&mut app, "ann");
+        let read = [Command::Read(1), Command::Read(1)];
+        assert_eq!(commands(&mut app.session, 1), read);
+        assert_eq!(app.shown(), "c ann got a|ann got b|ann got c|");
+    }
 }

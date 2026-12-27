@@ -1110,9 +1110,8 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
-            let streams = (map.admitted_manifest()).map_or(Ok(String::new()), |(m, _)| {
-                m.native_streams(&plan, !pack, false)
-            });
+            let streams = (map.admitted_manifest())
+                .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
             if let Err(message) = streams {
                 let key = Some("event_streams".into());
                 refuse(message, key, None, Default::default());

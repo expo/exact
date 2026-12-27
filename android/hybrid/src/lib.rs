@@ -91,7 +91,7 @@ pub mod sounds;
 #[cfg(exact_rust_sources)]
 mod sources;
 #[cfg(exact_event_streams)]
-mod streams;
+pub mod streams;
 #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
 mod surfaces;
 #[cfg(exact_canvas_images)]
@@ -387,7 +387,7 @@ pub struct BootInputs<'a> {
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
-    /// The rows of `event_streams`, as `Manifest::native_streams` gives them.
+    /// The rows of `event_streams`, as `Manifest::android_streams` gives them.
     #[cfg(exact_event_streams)]
     pub event_streams: &'a str,
     /// Explicit Rust drivers can supply names and drive SourceSession themselves.

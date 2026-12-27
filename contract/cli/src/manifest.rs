@@ -17,6 +17,7 @@ pub use web_routes::{
 };
 pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
+mod android_streams;
 mod channels;
 pub use activities::Activity;
 mod watch;
@@ -121,6 +122,8 @@ pub struct ResolvedStream {
     /// Whether each line is a value, as the source's `Accept` header asks.
     pub ndjson: bool,
 }
+
+const NO_STREAMS: &str = "event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.";
 
 /// The `Accept` header that makes a stream read a value from each line (LLP 1016.000 D10).
 const NDJSON: &str = "application/x-ndjson";
@@ -379,11 +382,23 @@ impl Manifest {
         standalone: bool,
         development: bool,
     ) -> Result<String, String> {
+        if self.json["event_streams"].is_object() && self.json.get("auth").is_some() {
+            return Err(NO_STREAMS.into());
+        }
+        self.stream_rows(plan, standalone, development)
+    }
+
+    fn stream_rows(
+        &self,
+        plan: &exact_plan::Plan,
+        standalone: bool,
+        development: bool,
+    ) -> Result<String, String> {
         let Some(streams) = self.json["event_streams"].as_object() else {
             return Ok(String::new());
         };
-        if !standalone || self.draws_in_rust() || self.json.get("auth").is_some() {
-            return Err("event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.".into());
+        if !standalone || self.draws_in_rust() {
+            return Err(NO_STREAMS.into());
         }
         let rows = streams.iter().map(|(name, options)| {
             let stream = <EventStream as serde::Deserialize>::deserialize(options)
