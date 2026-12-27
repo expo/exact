@@ -334,6 +334,15 @@ fn link_product<const EMIT: bool>(
     let session =
         reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
+    if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
+        out.push_str(exact_plan::code_links::REQUEST_BODIES);
+    }
+    if any || has("prop.datetime") || has("prop.start") {
+        out.push_str(exact_plan::code_links::LIVE_TIME);
+    }
+    if any || has("style.transition") || has("style.layout_transition") {
+        out.push_str(exact_plan::code_links::TRANSITIONS);
+    }
     if any || has("style.grid_template_rows") {
         out.push_str(exact_plan::code_links::GRID_ROWS);
     }

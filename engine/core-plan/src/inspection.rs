@@ -291,6 +291,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         });
         rules.by_index_mut(rule_idx).2 += 1;
         let &(ref key, rule, _, _) = rules.by_index(rule_idx);
+        if !cfg!(exact_live_time) && (b.is_prop(PropId::Datetime) || b.is_prop(PropId::Start)) {
+            emit("live-time.unlinked");
+        }
+        if !cfg!(exact_transitions)
+            && (b.is_style(StyleId::Transition) || b.is_style(StyleId::LayoutTransition))
+        {
+            emit("transitions.unlinked");
+        }
         // A product for one app draws what its build has admitted.
         #[cfg(not(exact_core_no_std))]
         if styled && native && crate::fixed_position(p, &b) {

@@ -690,6 +690,9 @@ impl CoreLayoutDriver {
             if self.tables.as_deref().is_none_or(|t| t.stale.is_empty()) {
                 return Ok(());
             }
+            if !cfg!(exact_grid_solver) {
+                return Err(CoreFault::InvalidPlan);
+            }
             let stale = core::mem::take(&mut self.tables_mut().stale);
             // A table before the parts in it, whose rows' boxes it may still hold.
             let mut stale = Vec::from_iter(stale);
