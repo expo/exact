@@ -919,6 +919,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .collect()
     }
 
+    /// Run the action that a `setSelectionRange` names with `then=`, once.
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    pub fn terminal_selected(&mut self, ticket: u32, outcome: &str) -> exact_engine_api::Verdict {
+        self.finish_reveal(ticket.into(), outcome, &mut Vec::new())
+    }
+
     /// Whether an action called `close()` since this was last asked.
     pub fn take_window_close(&mut self) -> bool {
         let session = self.session.as_mut();

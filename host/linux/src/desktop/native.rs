@@ -497,6 +497,8 @@ mod fading;
 mod fields;
 mod hints;
 mod pressable;
+#[cfg(feature = "commands")]
+pub(super) mod ranges;
 mod roles;
 mod rows;
 mod sets;
