@@ -1291,7 +1291,16 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
-        own.link_streams(prefix, &mut header, &mut registry, &mut sources);
+        own.link_streams(
+            if account {
+                "exact_account_view_"
+            } else {
+                prefix
+            },
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         own.link_sounds(
             prefix,
             &plan,

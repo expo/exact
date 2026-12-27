@@ -69,6 +69,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-image-sizes", native_tables::uses_image_sizes),
     ("--has-images", link::plan_uses_images),
     ("--has-inline-controls", link::plan_uses_inline_controls),
+    ("--has-interest", features::interest_hints),
     ("--has-invokers", native_tables::uses_invokers),
     ("--has-key-routes", features::routes_keys),
     ("--has-key-shortcuts", features::key_shortcuts),

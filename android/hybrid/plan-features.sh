@@ -54,6 +54,7 @@ read_plan_features() {
         has_image_sizes:--has-image-sizes \
         has_images:--has-images \
         has_inline_controls:--has-inline-controls \
+        has_interest:--has-interest \
         has_invokers:--has-invokers \
         has_key_routes:--has-key-routes \
         has_key_shortcuts:--has-key-shortcuts \

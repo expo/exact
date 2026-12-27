@@ -15,7 +15,7 @@ canvas-draw = ["exact-core-engine/canvas-draw", "dep:exact-engine-carrier", "dep
 data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 share-handler = ["dep:exact-js-ibex", "dep:exact-js-api", "dep:exact-js-value"]
-event-streams = ["exact-core-plan/app-modules"]
+event-streams = ["exact-core-plan/app-modules", "exact-core-engine/event-streams"]
 gestures = ["dep:exact-motion"]
 tier2-text = ["dep:exact-text-coretext", "dep:exact-text", "dep:exact-layout"]
 # The canonical renderer draws the text, so layout measures its font (LLP 1172.023.007 D4).
