@@ -199,6 +199,36 @@ private final class Page: UIScrollView {
     resize(300)
     travel(from: 678, to: 600)
 
+    // Delete a line and type it again before the first resize finishes.
+    discardRevealTravel(scroll)
+    for height: CGFloat in [320, 300] {
+      UIViewPropertyAnimator(duration: 0.25, curve: .easeOut) {
+        scroll.frame.size.height = height
+      }.startAnimation()
+      CATransaction.flush()
+      host.revealElement([(18, 2)])
+      for _ in 0..<4 {
+        clock.step()
+        let end = scroll.layer.presentation()!.bounds.maxY
+        precondition(
+          abs(end - 900) < 1, "resize separated the last row from the edge by \(end - 900)")
+      }
+    }
+    for _ in 0..<18 { clock.step() }
+
+    // Two changes can reach UIKit before either animation has a start time.
+    for height: CGFloat in [320, 290] {
+      UIViewPropertyAnimator(duration: 0.25, curve: .easeOut) {
+        scroll.frame.size.height = height
+      }.startAnimation()
+    }
+    host.revealElement([(18, 2)])
+    let pending = scroll.layer.animation(forKey: revealTravel) as? CABasicAnimation
+    precondition((pending?.fromValue as? CGPoint)?.y == -30, "missed the newer pending resize")
+    for _ in 0..<18 { clock.step() }
+    resize(300)
+    travel(from: 610, to: 600)
+
     func checkStill(_ reason: String) {
       clock.step()
       precondition(

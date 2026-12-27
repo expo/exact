@@ -256,13 +256,13 @@ impl Graph {
                 self.edge(value, self.derives + id);
             }
         }
-        let receivers = || plan.route_results.iter().filter_map(|row| row.receiver);
-        for row in &plan.route_results {
+        for row in plan.route_results.iter().filter(|row| row.args.len > 0) {
+            let receivers = crate::route_results::receivers(plan, row.action);
             let action = row.action.0 as usize;
             for code in row.args.iter().map(|id| plan.arg(id).expr) {
                 let params = self.actions[action].params;
                 let value = self.code(plan, code, params, self.clean, Some(action))?;
-                for receiver in receivers() {
+                for &receiver in &receivers {
                     self.argument(plan, (receiver, 0), Site::Result(receiver.0), value);
                 }
             }

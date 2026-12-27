@@ -149,6 +149,10 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     let entry = entries[id] ?? Carriers()
     if entry.paint?.wire != wire {
       guard let decoded = ShadowWire.decode(wire) else { return retire(id) }
+      // The canonical renderer draws those of a box that are all outside it.
+      if macosIsCanonical, decoded.allSatisfy({ !($0.inset || $0.drop || $0.glyph) }) {
+        return retire(id)
+      }
       entry.specs = decoded.reversed().filter { !$0.drop }
       entries[id] = entry
     }

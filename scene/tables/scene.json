@@ -6783,6 +6783,10 @@
     [
       "rate-change",
       74
+    ],
+    [
+      "seeked",
+      75
     ]
   ],
   "geometry_events": [

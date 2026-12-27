@@ -65,14 +65,13 @@ internal class LineBoxes(
             below = maxOf(below, (glyphs.descent / density).roundToInt())
         }
         val shown = minOf(end, this.end)
-        val runs = if (INLINE_PARAGRAPHS) (text as Spanned).getSpans(start, shown, InlineStyle::class.java) else null
-        if (runs.isNullOrEmpty()) fit(strut, start, shown)
-        else for (run in runs) {
-            val box = run.style.lineBox(density)
+        val hasRuns = text.visitInlinePaints(start, shown) { paint, from, to ->
+            val box = paint.lineBox(density)
             above = maxOf(above, box.above)
             below = maxOf(below, box.below)
-            fit(run.style, maxOf(start, (text as Spanned).getSpanStart(run)), minOf(shown, text.getSpanEnd(run)))
+            fit(paint, from, to)
         }
+        if (!hasRuns) fit(strut, start, shown)
         val top = if (start == 0) 0 else bottom
         if (start == 0) baseline = above
         bottom = top + above + below
@@ -89,10 +88,7 @@ internal fun Layout.placedLines(): LineBoxes? =
 
 /** Gives the lines of a text the height of their fonts, if one of these has a line gap. */
 internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {
-    if (!paint.hasLineGap) {
-        if (!INLINE_PARAGRAPHS) return
-        if (text.getSpans(0, text.length, InlineStyle::class.java).none { it.style.hasLineGap }) return
-    }
+    if (!paint.hasLineGap && !text.hasInlineGap()) return
     text.setSpan(LineBoxes(paint, density, end()), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
 }
 

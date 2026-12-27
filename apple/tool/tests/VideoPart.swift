@@ -2,7 +2,7 @@ import AVFoundation
 import UIKit
 
 enum SceneNativeEvent {
-  case play, pause, ended, mediaerror, timeupdate, durationchange, ratechange
+  case play, pause, ended, mediaerror, timeupdate, durationchange, ratechange, seeked
 }
 let videoReturns: Notification.Name? = nil
 @MainActor func pausedByLeaving(_: AVPlayer?) -> Bool { false }
