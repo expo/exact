@@ -772,10 +772,15 @@ pub(crate) fn service_types(
 pub(crate) fn programs(
     file: &File,
     manifest: Option<&serde_json::Value>,
+    target: Option<&str>,
 ) -> Result<(), Vec<CompileError>> {
-    let granted: Vec<_> = manifest.into_iter().flat_map(local::programs).collect();
-    if granted.is_empty() {
-        // The check of the package's grants says so.
+    let Some(manifest) = manifest else {
+        return Ok(());
+    };
+    let hosts = crate::preflight::selected_targets(manifest, target);
+    let granted: Vec<_> = local::programs(manifest).collect();
+    // The check of the package reports a missing grant and hosts that run no program.
+    if granted.is_empty() || !(hosts.is_empty() || hosts.contains(&"linux")) {
         return Ok(());
     }
     let mut errors = Vec::new();
@@ -899,15 +904,7 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
             let Expr::NamedArg(option, value, at) = arg else {
                 continue;
             };
-            // Target admission needs the presence of a destination, a time or a clipboard
-            // option even when the application computes it at run time.
-            let clipboard = m.package == local::clipboard::PACKAGE_ID
-                && local::CLIPBOARD_OPTIONS.contains(&option.as_str());
-            if clipboard
-                || m.package == local::NOTIFICATIONS
-                    && (option == local::REMINDER_PATH
-                        || local::REMINDER_TIMES.contains(&option.as_str()))
-            {
+            if local::records_presence(&m.package, option) {
                 found
                     .entry(m.name.clone())
                     .or_default()

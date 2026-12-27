@@ -297,6 +297,33 @@ fn android_locates_each_input_type_it_cannot_draw() {
 }
 
 #[test]
+fn android_locates_each_date_step_its_calendar_cannot_keep() {
+    let source = r#"component App:
+  state gap = "1"
+  action widen:
+    gap = "7"
+  view:
+    column:
+      input type="date" min="2026-12-07" step="7" aria-label="Week starting"
+      input type="date" step=gap aria-label="Day"
+      input type="date" min="2026-12-07" aria-label="Any day"
+      input type="time" min="09:00" step="900" aria-label="Time"
+      button "Widen" press=widen
+"#;
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        assert_eq!(
+            finding_sites(&out, "host.android.date-step"),
+            [("app.contract", 7), ("app.contract", 8)]
+        );
+    }
+}
+
+#[test]
 fn android_takes_both_refresh_attributes() {
     let source = r#"component App:
   state loading = false
@@ -392,6 +419,9 @@ fn check_and_build_locate_unplayed_transitions() {
       view:
         view id="photo" transition="translate 1s, scale 1s, rotate 1s, opacity 1s":
           view transformDragFor="photo" transformgeometry=fit transformrelease=place
+      view:
+        view id="shifted" translate=(on ? "50% 0px" : "0px 0px") transition="translate 1s":
+          view transformDragFor="shifted" transformgeometry=fit transformrelease=place
 "##;
     let files = [("app.contract", source.as_bytes())];
     for command in [
@@ -414,9 +444,9 @@ fn check_and_build_locate_unplayed_transitions() {
         };
         check(
             "host.android.transition.translate",
-            &[17, 18],
+            &[17, 18, 23],
             "transition",
-            "translate",
+            "in px, not as a percentage",
         );
         check(
             "host.android.transition.opacity",
@@ -436,6 +466,29 @@ fn check_and_build_locate_unplayed_transitions() {
 }
 
 #[test]
+fn an_easing_that_android_lacks_is_named_for_scale() {
+    let source = r#"component App:
+  state on = false
+  view:
+    column:
+      view scale=(on ? 2 : 1) transition="scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="translate 1s linear, scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="translate 1s linear, scale 1s linear"
+"#;
+    let (out, _) = run(
+        "exact check android",
+        &[("app.contract", source.as_bytes())],
+    );
+    assert_eq!(out.exit_code, 1);
+    let key = "host.android.transition.scale";
+    let lines: Vec<_> = finding_sites(&out, key).iter().map(|s| s.1).collect();
+    assert_eq!(lines, [5, 6, 7]);
+    let fix = finding(&out, key).unwrap().expected.as_deref().unwrap();
+    assert!(fix.contains("a keyword such as `linear`"), "{fix}");
+}
+
+#[test]
 fn immediate_changes_and_played_timings_pass() {
     let source = br##"component App:
   state on = false
@@ -446,6 +499,9 @@ fn immediate_changes_and_played_timings_pass() {
       view scale=1.25 transition="scale 150ms ease" -exact-layout-transition="200ms linear"
       view transition="opacity 1s, opacity 0s, translate 0s"
       view gesture="pan" translate=(on ? "9px 0px" : "0px 0px") scale=(on ? 2 : 1) rotate=(on ? "9deg" : "0deg") transition="translate 1s, scale 1s, rotate 1s, opacity 0s"
+      view gesture="pan" translate=(on ? "50% 3px" : "0px 0px") transition="translate 1s linear"
+      view scale=(on ? 2 : 1) transition="scale 1s linear"
+      view gesture="pan" scale=(on ? 2 : 1) transition="scale 1s linear"
       text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       text "Spin" rotate=(on ? "360deg" : "0deg") scale=(on ? 1.2 : 1) transition="scale 1s, rotate -exact-spring()"
       view transition="none" border-style=(on ? "solid" : "none") border-color="#ffffff"
@@ -759,43 +815,20 @@ fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
     let error = finding(&out, "host.ios.backgroundModes").unwrap();
     assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
-    let (out, _) = run("exact check macos", &[app]);
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    for host in ["android", "linux"] {
-        let check = |src: &str| {
-            run(
-                &format!("exact check {host}"),
-                &[("app.contract", src.as_bytes())],
-            )
-            .0
-        };
-        let out = check(source);
-        if host == "linux" {
-            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-            let error = finding(&out, "node.video").unwrap();
-            assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
-            assert!(error.message.contains("requestPictureInPicture"));
-            assert!(!error.message.contains('{'));
-            let fixed = check("component App:\n  view:\n    text \"Film\"\n");
-            assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
-            continue;
-        }
-        for key in [
-            "command.requestPictureInPicture",
-            "command.exitPictureInPicture",
-            "handlers.event.enterpictureinpicture",
-            "handlers.event.leavepictureinpicture",
-            "handlers.event.pictureinpictureerror",
-        ] {
-            let error = finding(&out, key).unwrap();
-            assert!(
-                error.range.is_some() && error.message.contains("inline"),
-                "{host}: {error:?}"
-            );
-        }
-        let fixed = check("component App:\n  view:\n    video \"/clip.mp4\" playsinline=true\n");
-        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+    for host in ["macos", "android"] {
+        let (out, _) = run(&format!("exact check {host}"), &[app]);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    let lone = source.replace("video \"/clip.mp4\" id=\"clip\" playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused", "text \"No film\"");
+    let (out, _) = run("exact check android", &[("app.contract", lone.as_bytes())]);
+    let error = finding(&out, "command.requestPictureInPicture").unwrap();
+    assert!(error.message.contains("needs a `video`"), "{error:?}");
+    let (out, _) = run("exact check linux", &[app]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let error = finding(&out, "node.video").unwrap();
+    assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
+    assert!(error.message.contains("requestPictureInPicture"));
+    assert!(!error.message.contains('{'));
 }
 
 #[test]
@@ -1389,139 +1422,51 @@ fn linux_check_accepts_a_stopped_key_and_no_stopped_press() {
     }
 }
 
-const COPY: &str = include_str!("../../../modules/packages/clipboard/tests/sensitive/app.contract");
-const COPY_CONFIG: &[u8] =
-    include_bytes!("../../../modules/packages/clipboard/tests/sensitive/app.json");
-
-/// Runs a command on the app that copies HTML and a secret. Each finding must hold every part.
-fn copies(op: &str, entry: &str, found: &[&[&str]]) {
-    let files = [
-        ("app.json", COPY_CONFIG),
-        ("app.contract", entry.as_bytes()),
-    ];
-    let (out, _) = run(op, &files);
-    assert_eq!(out.findings.len(), found.len(), "{op}: {:?}", out.findings);
-    for (finding, parts) in out.findings.iter().zip(found) {
-        let text = format!("{finding:?}");
-        assert!(
-            text.contains("contract-module-target-unsupported"),
-            "{text}"
-        );
-        for part in *parts {
-            assert!(text.contains(part), "{op}: {part} is not in {text}");
-        }
-    }
-}
-
+/// Android records with the options and cannot silence the sound. iOS records without them.
 #[test]
-fn each_host_refuses_the_clipboard_writes_that_it_lacks() {
-    for op in [
-        "exact check android",
-        "exact check linux",
-        "exact check web",
-    ] {
-        copies(op, COPY, &[]);
-    }
-    let html = "`writeHtml` from `@exact/clipboard` is not available on";
-    for (host, instead) in [
-        ("ios", "with `writeText`"),
-        ("macos", "with `writeText`"),
-        ("windows", "with `copyText`"),
-    ] {
-        copies(&format!("exact check {host}"), COPY, &[&[html, instead]]);
-    }
-
-    let text = r#"use writeText as put from "@exact/clipboard"
-component App:
-  state hide = true
-  action copy:
-    put(text="314159"OPTION)
-  view:
-    button "Copy" press=copy
-"#;
-    let secret = text.replace("OPTION", ", sensitive=hide");
-    for host in ["android", "linux", "web"] {
-        copies(&format!("exact check {host}"), &secret, &[]);
-    }
-    for host in ["android", "linux", "web"] {
-        let invalid = secret.replace("sensitive=hide", "sensitive=123");
-        let files = [
-            ("app.json", COPY_CONFIG),
-            ("app.contract", invalid.as_bytes()),
-        ];
-        let (out, _) = run(&format!("exact check {host}"), &files);
-        assert_ne!(out.exit_code, 0, "{host} accepted a number for sensitive");
-    }
-    let sensitive = "Remove `sensitive` from `writeText`";
-    for host in ["ios", "macos"] {
-        copies(
-            &format!("exact check {host}"),
-            &secret,
-            &[&[sensitive, "works on Android"]],
-        );
-    }
-    let marked = r#"    if page.platform == "android":
-      put(text="314159", sensitive=true)
-    else:
-      put(text="314159")"#;
-    let arms = text
-        .replace(r#"    put(text="314159"OPTION)"#, marked)
-        .replace("component App:", "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page");
-    for host in ["android", "ios", "macos"] {
-        copies(&format!("exact check {host}"), &arms, &[]);
-    }
-    let expiring = text.replace("OPTION", ", expiresIn=60000");
-    let expiry = "Remove `expiresIn` from `writeText`";
-    for (host, why) in [
-        (
-            "android",
-            "clears the clipboard by itself after about an hour",
-        ),
-        ("ios", "yet"),
-        ("macos", "has no expiry"),
-        ("linux", "has no expiry"),
-        ("web", "has no expiry"),
-    ] {
-        copies(&format!("exact check {host}"), &expiring, &[&[expiry, why]]);
-    }
-    let markup = COPY.replace(r#", text="Total 42")"#, ", expiresIn=60000)");
-    copies(
-        "exact check android",
-        &markup,
-        &[&["Remove `expiresIn` from `writeHtml`"]],
+fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
+    let clip = include_str!("../../../modules/packages/media/tests/clip/app.contract");
+    let config = include_str!("../../../modules/packages/media/tests/clip/app.json").replace(
+        r#""grants""#,
+        r#""apple": {"permissions": {"NSCameraUsageDescription": "Records you.", "NSMicrophoneUsageDescription": "Hears you."}}, "grants""#,
     );
-}
-
-/// The host writes plain text without a linked provider, so its record holds the text alone.
-#[test]
-fn a_plain_copy_keeps_the_hosts_own_writer() {
-    let dir = tempfile::tempdir().unwrap();
-    let entry = dir.path().join("app.contract");
-    std::fs::write(dir.path().join("app.json"), COPY_CONFIG).unwrap();
-    let plan = |options: &str, target: &str| {
-        let source = r#"use writeText from "@exact/clipboard"
-component App:
-  action copy:
-    writeText(text="one"OPTIONS)
-  view:
-    button "Copy" press=copy
-"#;
-        std::fs::write(&entry, source.replace("OPTIONS", options)).unwrap();
-        let contract::PortCompiled::Ordinary(plan, _) =
-            contract::compile_path_ported_for_target(&entry, target).unwrap()
-        else {
-            panic!()
-        };
-        plan
+    let config = config.as_bytes();
+    let check = |host: &str, entry: &str, found: &[&[&str]]| {
+        super::clipboard::refuses(&format!("exact check {host}"), config, entry, found);
     };
-    let package = |plan: &exact_plan::Plan| plan.str(plan.modules[0].package).to_owned();
-    let option = b"expiresIn";
-    for target in ["android", "ios", "linux", "web"] {
-        let plain = plan("", target);
-        assert_eq!(package(&plain), "@exact/clipboard");
-        assert!(!plain.encode().windows(option.len()).any(|w| w == option));
+    check("android", clip, &[]);
+    let options = ["facingMode", "frameRate", "height", "maxDuration", "width"].map(|option| {
+        format!("Remove `{option}` from `startVideoRecording` on `ios`: it works on Android")
+    });
+    let options: Vec<_> = options.iter().map(|text| [text.as_str()]).collect();
+    let options: Vec<_> = options.iter().map(|text| &text[..]).collect();
+    check("ios", clip, &options);
+    let (before, after) = clip.split_once("facingMode").unwrap();
+    let plain = format!("{before}{}", &after[after.find(')').unwrap()..]);
+    for host in ["android", "ios"] {
+        check(host, &plain, &[]);
     }
-    let secret = ", sensitive=true";
-    assert_eq!(package(&plan(secret, "android")), "local/@exact/clipboard");
-    assert_eq!(package(&plan(secret, "linux")), "@exact/clipboard");
+    let muted = plain
+        .replace("use start", "use setVideoRecordingMuted, start")
+        .replace(
+            "    startVideoRecording()",
+            "    startVideoRecording()\n    setVideoRecordingMuted(muted=true)",
+        );
+    check("ios", &muted, &[]);
+    check(
+        "android",
+        &muted,
+        &[&[
+            "`setVideoRecordingMuted`",
+            "not available on `android` yet",
+            "works on iOS",
+        ]],
+    );
+    for host in ["web", "macos"] {
+        check(
+            host,
+            clip,
+            &[&["startVideoRecording and stopVideoRecording only in an iOS or Android app"]],
+        );
+    }
 }

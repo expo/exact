@@ -278,23 +278,16 @@ fn seeded_pointer_events_need_the_standard_program() {
 }
 
 #[test]
-fn seeded_a_part_of_a_paragraph_that_does_something_is_refused() {
+fn seeded_hover_press_and_links_work_inside_a_paragraph() {
     for part in [
         "hover=over",
         "press=go role=\"button\"",
         "href=\"https://example.com\"",
     ] {
-        let page = |outer: &str, inner: &str| {
-            plan(&format!(
-                "component App:\n  state on = false\n  action over(now: bool):\n    on = now\n  action go:\n    on = true\n  view:\n    text {outer}:\n      text \"Outer \"\n      text \"inner\" {inner}\n"
-            ))
-        };
-        admit(&page("hover=over", ""), &App::default()).unwrap();
-        let why = refused(&page("hover=over", part));
-        assert!(
-            why.contains("inside another `text`, and opens no link"),
-            "{why}"
-        );
+        let page = plan(&format!(
+            "component App:\n  state on = false\n  action over(now: bool):\n    on = now\n  action go:\n    on = true\n  view:\n    text hover=over:\n      text \"Outer \"\n      text \"inner\" {part}\n"
+        ));
+        admit(&page, &App::default()).unwrap();
     }
 }
 
@@ -642,7 +635,7 @@ fn seeded_keydown_needs_the_standard_program() {
     };
     for element in [
         "text \"A\" keydown=hear",
-        "text \"A\" href=\"https://example.com\" keydown=hear",
+        "text keydown=hear:\n        text \"Link\" href=\"/link\"",
         "image \"https://example.com/a.png\" alt=\"A\" keydown=hear",
     ] {
         let message = on(element);
@@ -650,10 +643,62 @@ fn seeded_keydown_needs_the_standard_program() {
     }
     for element in [
         "input aria-label=\"A\" keydown=hear",
+        "text \"A\" href=\"\" keydown=hear",
+        "text \"A\" href=\"https://example.com\" keydown=hear",
         "button \"A\" keydown=hear",
     ] {
         assert_eq!(on(element), "");
     }
+    for element in [
+        "text \"A\"",
+        "image \"https://example.com/a.png\" alt=\"A\"",
+    ] {
+        assert_eq!(on(&format!("{element} tabindex=0 keydown=hear")), "");
+    }
+    for part in [
+        "text \"A\" tabindex=0",
+        "text \"A\" href=\"\" tabindex=0 keydown=hear",
+    ] {
+        let message = on(&format!("text:\n        {part}"));
+        assert!(message.contains("no focus to a `text` inside"), "{message}");
+    }
+    for link in ["href=\"/\"", "press=hear(\"\") role=\"button\""] {
+        let part = format!("text:\n        text \"A\" {link} tabindex=-1 keydown=hear");
+        assert_eq!(on(&part), "", "{link}");
+    }
+    // A screen reader reads what is in these as one element.
+    for around in [
+        "button press=hear(\"\")",
+        "link href=\"/\"",
+        "row role=\"option\" press=hear(\"\")",
+    ] {
+        let within = |element| on(&format!("{around}:\n        text \"A\"\n        {element}"));
+        for element in [
+            "box tabindex=0",
+            "text \"B\" tabindex=-1",
+            "progress value=0.5 aria-label=\"P\" tabindex=0",
+        ] {
+            let message = within(element);
+            assert!(
+                message.contains("a part of a button"),
+                "{around} {element}: {message}"
+            );
+        }
+    }
+    let choice = |select, option| {
+        on(&format!(
+            "select aria-label=\"Plan\" {select}:\n        option \"Team\" {option}"
+        ))
+    };
+    let message = choice("", "tabindex=0");
+    assert!(message.contains("own to an `option`"), "{message}");
+    assert_eq!(choice("tabindex=0", ""), "");
+    let row = "row role=\"option\" press=hear(\"\"):\n        text \"A\"\n        ";
+    assert_eq!(on(&format!("{row}button \"B\" tabindex=-1")), "");
+    assert_eq!(
+        on("label:\n        text \"A\" tabindex=0\n        input"),
+        ""
+    );
     for event in ["keyup", "keycapture"] {
         let message = refused(&page(event));
         let expected = format!("deliver `{event}` yet");
@@ -833,9 +878,14 @@ fn seeded_a_hint_is_text_that_a_button_names() {
     }
     for (hint, reason) in [
         (
+            "column id=\"tip\" popover=\"hint\":\n        text \"Save\" tabindex=0",
+            "`tabindex`",
+        ),
+        (
             "column id=\"tip\" popover=\"hint\":\n        button \"More\"",
             "Put only `text`",
         ),
+        (&format!("{text} tabindex=0"), "`tabindex`"),
         (
             &format!("{text}\n      text \"Other\" id=\"other\" popover=\"hint\""),
             "only as the menu of a button",

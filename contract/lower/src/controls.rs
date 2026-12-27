@@ -239,27 +239,31 @@ pub(crate) fn check_link_interactions(
 
 const NEUTRAL_VALUE: &str = "-exact-neutral-value";
 
-pub(crate) fn check_neutral_value(
+pub(crate) fn check_slider_values(
     control: Option<&str>,
     attrs: &[contract_syntax::Attr],
 ) -> Result<(), LowerError> {
-    let Some(a) = attrs.iter().find(|a| a.name == NEUTRAL_VALUE) else {
-        return Ok(());
-    };
-    if control != Some("range") {
-        return err(
-            "lower-attr-tag",
-            "use `-exact-neutral-value` on an `input type=\"range\"`, whose fill starts there",
-            a.span,
-        );
-    }
-    let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
-    if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
-        return err(
-            "lower-attr-value",
-            "`-exact-neutral-value` takes a number between `min` and `max`",
-            a.span,
-        );
+    for a in attrs.iter().filter(|a| {
+        matches!(
+            a.name.as_str(),
+            NEUTRAL_VALUE | "-exact-enabled-min" | "-exact-enabled-max"
+        )
+    }) {
+        if control != Some("range") {
+            return err(
+                "lower-attr-tag",
+                format!("use `{}` on an `input type=\"range\"`", a.name),
+                a.span,
+            );
+        }
+        let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
+        if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
+            return err(
+                "lower-attr-value",
+                format!("`{}` takes a number", a.name),
+                a.span,
+            );
+        }
     }
     Ok(())
 }
@@ -547,7 +551,7 @@ pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.z
 
 const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On the web, use a comma-separated list of extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*`, `files` for any file, `text/plain` and `text/uri-list`.";
 
-fn drop_token(token: &str) -> bool {
+pub(crate) fn drop_token(token: &str) -> bool {
     let token = token.to_ascii_lowercase();
     match token.strip_prefix("x-exact/") {
         Some(name) => {
@@ -749,7 +753,15 @@ pub(crate) fn range_attrs(
     // negative or positive. Its `value` stays its text: the field edits text,
     // and `1.` is on the way to `1.5`.
     let names: &[&str] = match control {
-        Some("range") => &["value", "min", "max", "step", NEUTRAL_VALUE],
+        Some("range") => &[
+            "value",
+            "min",
+            "max",
+            "step",
+            NEUTRAL_VALUE,
+            "-exact-enabled-min",
+            "-exact-enabled-max",
+        ],
         None if tag == "input" => &["min", "max", "step"],
         None if tag == "progress" => &["value", "max"],
         _ => &[],
@@ -1031,7 +1043,8 @@ impl Lowerer<'_> {
                 }
                 "border-radius"
                     if literals(&a.value).is_some_and(|vs| {
-                        vs.iter().any(|v| v.trim().split_whitespace().nth(1).is_some() || v.contains('/'))
+                        use exact_kernel_style::style::sides::{elliptical, values};
+                        vs.iter().any(|v| values(v).len() > 1 || elliptical(v))
                     }) =>
                 {
                     return refuse(
@@ -1109,6 +1122,7 @@ impl Lowerer<'_> {
                             | "blur"
                             | "focusin"
                             | "focusout"
+                            | "accessibilityfocuschange"
                             | "keycapture"
                             | "key"
                             | "keyup"
@@ -1117,7 +1131,7 @@ impl Lowerer<'_> {
                 {
                     return refuse(
                         "lower-button-context",
-                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `keydown`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
+                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `accessibilityfocuschange`, `keydown`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
                     );
                 }
                 _ => {}

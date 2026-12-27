@@ -9,13 +9,14 @@ use std::{
 
 /// Compilation flags that are set only in an app that links the file. `native_session.rs` in the
 /// build names more of them. Add the pair for a new use.
-const FLAGS: [(&str, &str); 23] = [
+const FLAGS: [(&str, &str); 24] = [
     ("ACCESSIBILITY_HIDDEN", "accessibility/Accessibility.swift"),
     ("AUTHORED_INERT", "accessibility/Accessibility.swift"),
     ("CANVAS", "canvas/swift/CanvasView.swift"),
     ("CANVAS", "canvas/swift/ResidentCanvas.swift"),
     ("CANVAS_DEVELOPMENT", "canvas/swift/CanvasView.swift"),
     ("COLOUR_SCOPES", "swift/ColourScopes.swift"),
+    ("FIELD", "keyboard/LeavingField.swift"),
     ("FIELD_CHANGE", "swift/Field.swift"),
     ("HOVER", "swift/Style.swift"),
     ("IMAGES", "swift/ImageLoader.swift"),
@@ -200,12 +201,14 @@ fn unlinked(files: &BTreeMap<String, String>, build: &str) -> Vec<String> {
     found
 }
 
-/// The build's own source, with the files that it copies for an app without test identifiers or
-/// without content that scrolls to the left.
+/// The build's own source, with the files that it copies for an app without test identifiers,
+/// without content that scrolls to the left or without symbol variants.
 fn build_source(root: &Path) -> String {
     let mut out = fs::read_to_string(root.join("tool/src/build.rs")).unwrap();
     out += &fs::read_to_string(root.join("swift/NoTestIdentifiers.swift")).unwrap();
     out += &fs::read_to_string(root.join("swift/NoLeftwardScrolls.swift")).unwrap();
+    out += &fs::read_to_string(root.join("fonts/FaceOptionsStub.swift")).unwrap();
+    out += &fs::read_to_string(root.join("image-pipeline/SymbolVariantStub.swift")).unwrap();
     for entry in fs::read_dir(root.join("tool/src/build")).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();

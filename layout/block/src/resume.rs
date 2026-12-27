@@ -508,7 +508,7 @@ impl Resuming for Resume {
         let block = if cs.display == Display::Block
             && space.needs_orthogonal_fallback(ctx.tree.deps(key))
         {
-            space.available[1]
+            space.orthogonal_fallback()
         } else {
             Available::MaxContent
         };
@@ -608,7 +608,6 @@ impl super::MeasuredBlockFrame {
                 self.has_content = true;
                 self.adjoins = false;
                 self.independent = true;
-                self.measured = true;
                 self.phase = super::Phase::Publish;
                 FrameStep::Continue
             }
@@ -627,7 +626,6 @@ impl super::MeasuredBlockFrame {
                 self.baselines = Baselines::default();
                 self.overflow = LayoutRect::default();
                 self.independent = false;
-                self.measured = true;
                 self.phase = super::Phase::Children;
                 FrameStep::Continue
             }

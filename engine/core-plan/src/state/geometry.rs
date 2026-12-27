@@ -30,6 +30,8 @@ pub(crate) struct Reading {
     scroll: Option<ScrollValues>,
     visible: Option<alloc::rc::Rc<[Value]>>,
     guide: Option<[i32; 4]>,
+    bar_guide: Option<[i32; 4]>,
+    arrangement: u8,
     vertical_bar_edge: u8,
     sidebar_available: u8,
     bar: Option<[i32; 4]>,
@@ -102,17 +104,24 @@ fn view_region(name: &str) -> Option<usize> {
     }
 }
 
+/// The host reads what the system's arrangement of two panes makes of the pane around the view.
+const VIEW_ARRANGEMENT: u8 = 1 << 6;
+/// The host reads the place of a bar at the edge that the system chose.
+const VIEW_BAR: u8 = 1 << 7;
+
 // Only a mounted view knows its own margins and readable layout guide.
 // Keep these observations separate from controller-based layout inputs.
 fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u8 {
     if plan.str(row.source) != "exactGeometry" {
         return 0;
     }
+    let own = |name| family == "observations" && plan.field_index(row.ty, name).is_some();
+    let arranged = u8::from(own("arrangement")) * VIEW_ARRANGEMENT;
     let Some(ty) = named_fields(plan, row.ty)
         .find(|&(name, _)| name == family)
         .and_then(|(_, ty)| plan.type_(ty).elem)
     else {
-        return 0;
+        return arranged;
     };
     let origin = |guide| {
         named_fields(plan, guide).fold(0u8, |axes, (axis, _)| {
@@ -123,10 +132,11 @@ fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u8 {
             }
         })
     };
-    named_fields(plan, ty).fold(0, |mask, (name, ty)| {
+    named_fields(plan, ty).fold(arranged, |mask, (name, ty)| {
         mask | match name {
             "adjustedContentInset" => 1,
             "readableContentGuide" => 2,
+            "barGuide" => VIEW_BAR,
             "frameLayoutGuide" => 2 | (origin(ty) << 3),
             "contentLayoutGuide" => 4 | (origin(ty) << 5),
             _ => view_region(name).map_or(0, |index| 1 | (4 << index)),
@@ -179,6 +189,10 @@ pub fn geometry_auxiliary(plan: &Plan) -> bool {
 
 pub fn geometry_bar(plan: &Plan) -> bool {
     any_wants(plan, "observations", "bar")
+}
+
+pub fn geometry_bar_guide(plan: &Plan) -> bool {
+    any_wants(plan, "observations", "barGuide")
 }
 
 pub fn geometry_keyboard_tracking(plan: &Plan) -> bool {
@@ -362,6 +376,7 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
                     "readableContentGuide" => reading.guide,
                     "keyboardUndocked" => reading.keyboard.and_then(|k| k.followed),
                     "bar" => reading.bar,
+                    "barGuide" => reading.bar_guide,
                     _ => {
                         let index = view_region(family)?;
                         reading.regions.map(|r| r[index])
@@ -370,6 +385,20 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
                 fields.optional(edges, band.is_some(), |ty| {
                     numbers(plan, ty, EDGES, band.unwrap_or_default().map(points))
                 })
+            })
+        }),
+        // Bit zero says that an arrangement holds the box, bit one that its pane lies in front of
+        // the other. The bits above are the axis of a split.
+        "arrangement" => fields.optional(ty, reading.arrangement != 0, |ty| {
+            project_record::<4>(plan, ty, |field, ty| match field {
+                "inFront" => Some(Value::Bool(reading.arrangement & 2 != 0)),
+                "axis" => {
+                    let axis = usize::from(reading.arrangement >> 2);
+                    fields.optional(ty, axis != 0, |_| {
+                        Some(Value::str(["", "horizontal", "vertical"].get(axis)?))
+                    })
+                }
+                _ => None,
             })
         }),
         "keyboard" => keyboard(fields, ty, reading.keyboard),
@@ -451,6 +480,17 @@ struct ViewMeasurement {
     generation: u32,
     regions: Option<[[i32; 4]; 4]>,
     guide: Option<[i32; 4]>,
+    bar: Option<[i32; 4]>,
+    arrangement: u8,
+}
+
+/// What a host measured on one mounted view.
+#[derive(Clone, Copy, Default)]
+pub struct ViewSample {
+    pub regions: Option<[[i32; 4]; 5]>,
+    pub guide: Option<[i32; 4]>,
+    pub bar: Option<[i32; 4]>,
+    pub arrangement: u8,
 }
 
 // One native measurement per literal id across all readers of a family.
@@ -695,7 +735,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // A collection can reuse a slot for a different mounted view.
         if self.window_reader().is_some() {
             for (&slot, view) in views {
-                if view.measured.is_some()
+                if (view.measured.is_some() || view.guide.is_some())
                     && self.mount_stamp(&reader, slot) != Some(view.generation)
                 {
                     pending
@@ -733,6 +773,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             mask
         }
+        let of = |fields, view: &exact_core::layout_seam::driver::ViewRegions| {
+            requested(fields | u8::from(view.reads_guide) << 1, view.edges)
+        };
         let resources = self.geometry_samples();
         let views = self.core.layout_driver().and_then(|d| d.view_regions());
         let count = resources.map_or(0, |s| s.views.len());
@@ -740,48 +783,52 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             while let Some(req) = samples.views.get(*cursor) {
                 *cursor += 1;
                 if let Some(slot) = samples.entry(req.first)?.target {
-                    let edges = views.and_then(|v| v.get(&slot)).map_or(0, |r| r.edges);
-                    return Some((slot, requested(req.fields, edges)));
+                    let view = views.and_then(|v| v.get(&slot));
+                    return Some((slot, view.map_or(req.fields, |v| of(req.fields, v))));
                 }
             }
         }
         let start = SlotId::initial(u32::try_from(*cursor - count).ok()?);
         for (&slot, reader) in views?.range(start..) {
             *cursor = count + slot.slot as usize + 1;
-            if reader.edges != 0 && !resources.is_some_and(|s| s.view_targets.contains_key(&slot)) {
-                return Some((slot, requested(0, reader.edges)));
+            let fields = of(0, reader);
+            if fields != 0 && !resources.is_some_and(|s| s.view_targets.contains_key(&slot)) {
+                return Some((slot, fields));
             }
         }
         None
     }
 
-    pub fn set_view_geometry(
-        &mut self,
-        slot: SlotId,
-        generation: u32,
-        regions: Option<[[i32; 4]; 5]>,
-        guide: Option<[i32; 4]>,
-    ) -> bool {
-        let local = regions.map(|[_, a, b, c, d]| [a, b, c, d]);
+    pub fn set_view_geometry(&mut self, slot: SlotId, generation: u32, sample: ViewSample) -> bool {
+        let local = sample.regions.map(|[_, a, b, c, d]| [a, b, c, d]);
         let mut changed = false;
         if let Some(reader) = self
             .core
             .layout_driver()
             .and_then(|d| d.view_regions())
             .and_then(|views| views.get(&slot))
-            .filter(|r| r.edges != 0)
+            .filter(|r| r.edges != 0 || r.reads_guide)
         {
+            let local = local.filter(|_| reader.edges != 0);
+            let guide = sample.guide.filter(|_| reader.reads_guide);
             let pending = self.pending_views.as_ref().and_then(|p| p.get(&slot));
-            let (stamp, edges, old) = match pending {
-                Some(report) => (report.generation, report.edges, report.bands.as_ref()),
+            let (stamp, edges, old, old_guide) = match pending {
+                Some(report) => (
+                    report.generation,
+                    report.edges,
+                    report.bands.as_ref(),
+                    report.guide,
+                ),
                 None => (
                     reader.generation,
                     reader.measured_edges,
                     reader.measured.as_deref(),
+                    reader.guide,
                 ),
             };
             let missing = reader.edges & !edges != 0;
-            if (stamp != generation && old.is_some())
+            if (stamp != generation && (old.is_some() || old_guide.is_some()))
+                || old_guide != guide
                 || (missing && local.is_some())
                 || reader.changed(old, local.as_ref())
             {
@@ -789,6 +836,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     generation,
                     edges: if local.is_some() { reader.edges } else { 0 },
                     bands: local,
+                    guide,
                 };
                 self.pending_views
                     .get_or_insert_with(Default::default)
@@ -811,12 +859,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             bands
         });
-        let guide = guide.filter(|_| view.fields & 2 != 0);
-        let next = (regions.is_some() || guide.is_some()).then_some(ViewMeasurement {
+        let guide = sample.guide.filter(|_| view.fields & 2 != 0);
+        let bar = sample.bar.filter(|_| view.fields & VIEW_BAR != 0);
+        let arrangement = match view.fields & VIEW_ARRANGEMENT {
+            0 => 0,
+            _ => sample.arrangement,
+        };
+        let measured = regions.is_some() || guide.is_some() || bar.is_some() || arrangement != 0;
+        let next = measured.then_some(ViewMeasurement {
             slot,
             generation,
             regions,
             guide,
+            bar,
+            arrangement,
         });
         (core::mem::replace(&mut view.measured, next) != next) || changed
     }
@@ -1015,6 +1071,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     .filter(|v| target == Some(v.slot) && current(v.generation))
                 {
                     reading.guide = v.guide;
+                    reading.bar_guide = v.bar;
+                    reading.arrangement = v.arrangement;
                     reading.regions = v.regions.or(reading.regions);
                 }
                 reading.scroll = entry

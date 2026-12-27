@@ -168,9 +168,13 @@ pub fn simulator_link_fields(
         ("associatedDomains", "associated_domains_unlinked"),
         ("keychainGroups", "keychain_groups_unlinked"),
         ("appGroups", "app_groups_unlinked"),
+        ("mailClient", "mail_client_unlinked"),
     ]
     .into_iter()
-    .filter(|(key, _)| manifest.json["host"]["ios"][key].get(0).is_some())
+    .filter(|(key, _)| {
+        let value = &manifest.json["host"]["ios"][key];
+        value == true && *key == "mailClient" || value.get(0).is_some()
+    })
 }
 
 pub fn classify(req: &ClassifyRequest<'_>) -> Result<PlanClassification, StampError> {
@@ -349,7 +353,8 @@ pub(crate) fn classify_and_compile(
         req.overrides,
         template.map_or(&manifest.name, |t| &t.executable_name),
         req.development_host.map(|dev| dev.manifest.sdk.clone()),
-    )?;
+    )?
+    .with_languages(req.app_dir, &manifest)?;
     let local = packages.values().any(|id| id.starts_with("local/"));
     let mut entitlements = Entitlements::new(
         &manifest,
@@ -852,6 +857,7 @@ pub fn module_supplies(reason: &NativeReason, local: bool, app_code: bool) -> bo
         | "associated_domains_unlinked"
         | "keychain_groups_unlinked"
         | "app_groups_unlinked"
+        | "mail_client_unlinked"
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,
@@ -928,6 +934,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
@@ -938,6 +945,7 @@ fn classify_plan(
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
+        ("reader_unlinked", unlinked_reader(plan)),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);

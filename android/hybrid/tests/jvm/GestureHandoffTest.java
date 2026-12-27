@@ -156,6 +156,7 @@ public final class GestureHandoffTest {
 
     public static void main(String[] args) throws ReflectiveOperationException {
         WindowBarsTest.run();
+        DisplayCornerTest.run();
         movingCanvas();
         changedCues();
         measuredWidth();
@@ -196,7 +197,9 @@ public final class GestureHandoffTest {
         PullRefreshTest.run();
         TileReorderTest.run();
         ExitMotionTest.run();
+        SlidingPagesTest.run();
         ScrollClipTest.run();
+        ScrollZoomTest.run();
         KeySurfaceTest.run();
         PhotoTimingTest.run();
         System.out.println("GestureHandoffTest passed");
@@ -273,8 +276,10 @@ final class Native {
         }
         return true;
     }
-    static boolean gestureObserveStyle(long handle, long id, int prop, double x, double y, double now) {
-        if (motion != null) motion.add(id + " " + prop + " " + x);
+    static boolean gestureObserveStyle(long handle, long id, int prop, double x, double y, double z, double w,
+            double width, double height, double now) {
+        String share = z == 0 && w == 0 ? "" : " " + z + "% " + w + "% of " + width + " " + height;
+        if (motion != null) motion.add(id + " " + prop + " " + x + share);
         observedStill = still;
         Double last = targets.put(id + ":" + prop, x);
         return last == null || last != x;

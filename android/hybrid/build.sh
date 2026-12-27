@@ -98,6 +98,8 @@ host_tool() (
         exec "$root/bin/android/$name" "$@"
     fi
     export EXACT_ROOT="$root"
+    # `exact` holds the code of these programs and runs it itself.
+    [ -z "${EXACT_ANDROID_TOOLS:-}" ] || exec "$EXACT_ANDROID_TOOLS" --android-tool "$name" "$@"
     exec "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" "$@"
 )
 out_dir=$storage
@@ -105,7 +107,7 @@ if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
 mkdir -p "$out_dir" "$storage"
 
 # Built alone, each tool would select other features of the crates they share and compile them again.
-[ "$installed" = 1 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
+[ "$installed${EXACT_ANDROID_TOOLS:-}" != 0 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
 
 # The package and numeric fields cannot contain colons. The label can.
 format=apk
@@ -389,7 +391,7 @@ if [ "$all_features$profile$installed$has_tier2$world_game$export_kit" = 1host-d
     for feature in $plan_variables; do
         case $feature in
             # These add a permission, a service or a declaration to the manifest, or another activity.
-            has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2) ;;
+            has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2 | has_video_picture) ;;
             has_*) eval "$feature=1" ;;
         esac
     done
@@ -494,6 +496,10 @@ if [ "$has_atoms" = 1 ]; then
     has_paragraphs=1
     rustflags="--cfg exact_inline_atoms --cfg exact_markdown_labels $rustflags"
 fi
+if [ "$has_video_poster" = 1 ]; then
+    has_images=1
+    rustflags="--cfg exact_video_poster $rustflags"
+fi
 if [ "$has_field_decorations" = 1 ]; then
     rustflags="--cfg exact_field_decorations $rustflags"
 fi
@@ -529,6 +535,7 @@ for option in \
     "$has_event_streams:--cfg exact_event_streams" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_display_corner:--cfg exact_display_corner" \
     "$has_resize:--cfg exact_geometry_observers" \
     "$has_video_policy:--cfg exact_video_policy" \
     "$has_video_alpha:--cfg exact_video_alpha" \
@@ -538,6 +545,7 @@ for option in \
     "$has_audio:--cfg exact_audio" \
     "$has_player_events:--cfg exact_audio_reports" \
     "$has_media_seek:--cfg exact_media_seek" \
+    "$has_video_picture:--cfg exact_video_picture" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
@@ -548,11 +556,15 @@ for option in \
     "$has_key_shortcuts:--cfg exact_android_shortcuts" \
     "$has_access_actions:--cfg exact_access_actions" \
     "$has_access_sets:--cfg exact_access_sets" \
+    "$has_button_value:--cfg exact_access_options" \
+    "$has_descriptions:--cfg exact_advisory" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
     "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
+    "$has_pointer_events:--cfg exact_pointer_events" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
+    "$has_scroll_zoom:--cfg exact_scroll_zoom" \
     "$has_select:--cfg exact_select_control" \
     "$has_live_options:--cfg exact_live_options" \
     "$has_option_groups:--cfg exact_option_groups" \
@@ -560,6 +572,7 @@ for option in \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
+    "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
@@ -610,12 +623,14 @@ for option in \
     "$has_drag_timelines:android_drag_timelines" \
     "$has_layout_motion:layout_motion" \
     "$has_open_url:android_open_url" \
+    "$has_delivery:android_delivery" \
     "$has_orientationlock:orientationlock" \
     "$has_share:android_share" \
     "$has_shared_elements:shared_elements" \
     "$has_sounds:sounds" \
     "$has_root_settings:root_settings" \
     "$has_shared_settings:shared_settings" \
+    "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock"
 do
@@ -724,13 +739,16 @@ for option in \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
+    "$has_delivery:delivery:Java_exact_android_ExactDelivery_bindRelease;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
+    "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
+    "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
     "$has_key_routes:keys:Java_exact_android_KeyNative_send;" \
@@ -808,7 +826,7 @@ else
     (
         # Each selection builds its own copy of a tool that runs once per build and writes one file.
         # Keep that copy small and quick to build. An exported kit ships it optimized.
-        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg" CARGO_INCREMENTAL=0
+        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg" CARGO_INCREMENTAL=0 EXACT_ANDROID_TOOLS=
         [ -n "$export_kit" ] || export CARGO_PROFILE_HOST_DEV_OPT_LEVEL=0
         compile_tools -p exact-core-link
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
@@ -938,7 +956,8 @@ if [ -n "$world_game" ]; then
         export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
         export CC_aarch64_linux_android="$clang"
-        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384"
+        # `-z defs` refuses a direct call to a platform function newer than the app's minimum API.
+        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs"
         run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
             cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
             --release --target aarch64-linux-android \
@@ -984,6 +1003,7 @@ for f in "$host_dir"/*.kt; do
         ShortcutsStub.kt) [ "$has_key_shortcuts" = 0 ] || f="$host_dir/keyboard/Shortcuts.kt" ;;
         KeyboardDismissalStub.kt) [ "$has_keyboard_dismissal" = 0 ] || f="$host_dir/keyboard/KeyboardDismissal.kt" ;;
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
+        DisplayCornerStub.kt) [ "$has_display_corner" = 0 ] || f="$host_dir/window/DisplayCorner.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;
         ImageBlurStub.kt) [ "$has_image_blur" = 0 ] || f="$host_dir/paint/ImageBlur.kt" ;;
@@ -993,18 +1013,23 @@ for f in "$host_dir"/*.kt; do
         HoverLookStub.kt) [ "$has_hover_look" = 0 ] || f="$host_dir/hover/HoverLook.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
+        DialPaintsStub.kt) [ "$has_dials" = 0 ] || f="$host_dir/text/DialPaints.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
+        TextGroupsStub.kt) [ "$has_text_groups" = 0 ] || f="$host_dir/text/TextGroups.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
         ShapedSelectionStub.kt) [ "$has_text_selection$has_tier2" != 11 ] || f="$host_dir/text/ShapedSelection.kt" ;;
         WheelScrollStub.kt)
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
         ScrollDragsStub.kt) [ "$has_scroll_drags" = 0 ] || f="$host_dir/scroll/ScrollDrags.kt" ;;
+        SwipeRowsStub.kt) [ "$has_swipe_rows" = 0 ] || f="$host_dir/scroll/SwipeRows.kt" ;;
         TileReorderStub.kt) [ "$has_tile_reorder" = 0 ] || f="$host_dir/gestures/TileReorder.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
+        PointerInputStub.kt) [ "$has_pointer_events" = 0 ] || f="$host_dir/press/PointerInput.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
+        ScrollZoomStub.kt) [ "$has_scroll_zoom" = 0 ] || f="$host_dir/scroll/ScrollZoom.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
@@ -1017,11 +1042,14 @@ for f in "$host_dir"/*.kt; do
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
+        ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;
+        DescriptionStub.kt) [ "$has_descriptions" = 0 ] || f="$host_dir/controls/Description.kt" ;;
         ElementActionsStub.kt) [ "$has_access_actions" = 0 ] || f="$host_dir/press/ElementActions.kt" ;;
         NodeViewsStub.kt) [ "$has_keyboard$has_frames" = 00 ] || f="$host_dir/order/NodeViews.kt" ;;
         LinkRoleStub.kt) [ "$has_link_role" = 0 ] || f="$host_dir/links/LinkRole.kt" ;;
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         ProgressStub.kt) [ "$has_progress" = 0 ] || f="$host_dir/controls/Progress.kt" ;;
+        StateWordsStub.kt) [ "$has_two_states" = 0 ] || f="$host_dir/controls/StateWords.kt" ;;
         TogglesStub.kt) [ "$has_toggles" = 0 ] || f="$host_dir/controls/Toggles.kt" ;;
         SliderStub.kt) [ "$has_slider" = 0 ] || f="$host_dir/controls/Slider.kt" ;;
         SpinbuttonStub.kt) [ "$has_own_spinbutton" = 0 ] || f="$host_dir/controls/Spinbutton.kt" ;;
@@ -1147,6 +1175,8 @@ for f in "$host_dir"/*.kt; do
         "$has_motion_transaction:motion/MotionTransaction.kt" \
         "$has_audio_level:audio/PlaybackLevel.kt" \
         "$has_video_alpha:video/VideoAlpha.kt" \
+        "$has_video_picture:video/VideoPicture.kt" \
+        "$has_video_poster:video/VideoPoster.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -1187,6 +1217,9 @@ if [ "$has_video" = "1" ]; then
     else
         set -- "$@" "$host_dir/video/ExactVideoControlsStub.kt"
     fi
+fi
+if [ "$has_video_picture" = 1 ]; then
+    set -- "$@" "$host_dir/video/PictureInsets.kt"
 fi
 if [ "$has_audio" = "1" ]; then
     set -- "$@" "$host_dir/audio/ExactAudioHost.kt"
@@ -1306,7 +1339,7 @@ compile_host() {
     if [ "$has_native_views$has_local_calls" != "00" ]; then
         mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
         for cls in \
-            ExactActivityResult ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
+            ExactActivityResult ExactCallFailure ExactPermissionDenied ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
             ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels; do
             for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
                 if [ -f "$cf" ]; then

@@ -13,6 +13,8 @@ import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
 import exact.modules.exact_notifications.PushService
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ExecutionException
 import java.util.zip.ZipFile
 import kotlin.coroutines.*
 
@@ -40,6 +42,8 @@ private class Watch(private val answer: Boolean? = null) {
     }
 }
 
+private fun Result<*>.denied() = exceptionOrNull() is ExactPermissionDenied
+
 /** Android makes the service for each message, also in a process that never had an activity. */
 private fun deliver(message: RemoteMessage, service: PushService = PushService().also { it.onCreate() }) =
     service.apply { onMessageReceived(message) }.notifications
@@ -57,20 +61,40 @@ fun main() {
     }
     FirebaseMessaging.current = "second"
     check(open.subscribe().getOrThrow().third == "second") { "a replaced token was not read" }
+    FirebaseMessaging.deletionFailure = IOException("TIMEOUT")
+    val failed = open.call("unsubscribePush").exceptionOrNull() as? ExactCallFailure
+    check(failed?.code == "Unavailable" && failed.reason == "Firebase refused the call with TIMEOUT. Try again later")
+    check(FirebaseMessaging.current == "second" && "TIMEOUT" in Log.warnings.single())
+    FirebaseMessaging.deletionFailure = null
     open.call("unsubscribePush").getOrThrow()
     check(FirebaseMessaging.current == null)
-    check(open.subscribe().isFailure) { "a phone without a token was reported as subscribed" }
-    check(Log.warnings == listOf<String?>("SERVICE_NOT_AVAILABLE")) { "the log has no reason" }
+    // Firebase wraps its errors. The last one has no message.
+    val installation = "dGhpcyBpcyBub3Q"
+    val token = "$installation:" + "APA91b-_".repeat(18)
+    for ((error, reason) in listOf(
+        IOException(ExecutionException(IOException("SERVICE_NOT_AVAILABLE"))) to "Firebase refused the call with SERVICE_NOT_AVAILABLE. Try again later",
+        IOException("FIS_AUTH_ERROR for $token key=short-secret") to "Firebase refused the call with FIS_AUTH_ERROR. Check google-services.json and its API key",
+        IOException("The project is off") to "Firebase refused the call. Check the exception type in the ExactPush log",
+        Exception() to "Firebase refused the call. Check the exception type in the ExactPush log",
+    )) {
+        FirebaseMessaging.refusal = error
+        Log.warnings.clear()
+        val failure = open.subscribe().exceptionOrNull() as? ExactCallFailure
+        check(failure?.code == "Unavailable" && failure.reason == reason) { "$error gives $failure" }
+        val line = Log.warnings.single()
+        check(reason.substringBefore(".") in line && error.javaClass.simpleName in line) { "missing cause in $line" }
+        check(installation !in line && "APA91b" !in line && "short-secret" !in line) { "the log has $line" }
+    }
     FirebaseMessaging.current = "third"
 
     val allowed = Watch(true)
     check(allowed.subscribe().isSuccess && allowed.asked == listOf("android.permission.POST_NOTIFICATIONS"))
     val before = FirebaseMessaging.asked
     val refused = Watch(false)
-    check(refused.subscribe().isFailure && refused.asked.size == 1 && FirebaseMessaging.asked == before) { "subscribed without permission" }
+    check(refused.subscribe().denied() && refused.asked.size == 1 && FirebaseMessaging.asked == before) { "subscribed without permission" }
     Build.VERSION.SDK_INT = 32
     val earlier = Watch(true)
-    check(earlier.subscribe().isFailure && earlier.asked.isEmpty()) { "asked for a permission that Android 12 does not have" }
+    check(earlier.subscribe().denied() && earlier.asked.isEmpty()) { "asked for a permission that Android 12 does not have" }
     Build.VERSION.SDK_INT = 33
 
     val front = deliver(

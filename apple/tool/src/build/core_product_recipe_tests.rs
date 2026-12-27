@@ -1,13 +1,48 @@
 use super::*;
 
 #[test]
+fn open_find_admission_matches_the_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    for frame in [
+        "",
+        r#"      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300"#,
+    ] {
+        let source = format!(
+            r#"component App:
+  state target = "chapter"
+  action search:
+    openFind(target)
+  view:
+    column:
+      button "Find" press=search
+{frame}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let admitted = crate::admit_ios_plan(&plan, dir.path(), false).is_ok();
+        let archive =
+            selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        let linked = args
+            .iter()
+            .any(|arg| arg.contains("exact_document_commands"));
+        assert_eq!(linked, !frame.is_empty());
+        assert_eq!(admitted, linked);
+    }
+}
+
+#[test]
 fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
     let app = root().join("apps/hello");
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
     for (action, resident, linked) in [
         (BuildAction::LinkOwn(Own::Core), false, false),
         (BuildAction::LinkOwn(Own::DynamicCore), false, true),
-        (BuildAction::ModuleHost(&app), false, true),
+        (BuildAction::ModuleHost(&app, false), false, true),
         (BuildAction::LinkOwn(Own::Core), true, true),
     ] {
         let own = Selected::of(&action);
@@ -326,6 +361,7 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
     for (body, text, neutral) in [
         (slider(""), false, false),
         (slider(r#"aria-valuetext="Half""#), true, false),
+        (slider("-exact-enabled-max=75"), false, false),
         (slider("-exact-neutral-value=50"), false, true),
         (group.to_owned(), false, false),
         (group.replace("group", "spinbutton"), true, false),
@@ -358,6 +394,16 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             hooks.emit(&mut swift);
             own.config.slider_text = hooks.slider_text;
             own.config.slider_neutral = hooks.slider_neutral;
+            own.config.slider_limits = hooks.slider_limits;
+            let mut header = String::new();
+            if hooks.slider {
+                crate::build::emit_slider_limits(
+                    hooks.slider_limits,
+                    false,
+                    &mut header,
+                    &mut swift,
+                );
+            }
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
             // Only a slider has Swift code that asks. An own spinbutton needs the engine's part.
@@ -365,10 +411,26 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             for (name, cfg, written) in [
                 ("Text", "exact_slider_text", text),
                 ("Neutral", "exact_slider_neutral", neutral),
+                (
+                    "Limits",
+                    "exact_slider_limits",
+                    body.contains("-exact-enabled-"),
+                ),
             ] {
                 let expected = reload || written;
                 let hook = format!("linksSlider{name}() -> Bool {{ {expected} }}");
-                assert_eq!(swift.contains(&hook), asks, "{body}");
+                if name == "Limits" {
+                    assert_eq!(swift.contains("func sliderLimits("), asks, "{body}");
+                    for code in [&header, &swift] {
+                        assert_eq!(
+                            code.contains("exact_snapshot_slider_limits"),
+                            expected,
+                            "{body}"
+                        );
+                    }
+                } else {
+                    assert_eq!(swift.contains(&hook), asks, "{body}");
+                }
                 assert_eq!(args.iter().any(|a| a.contains(cfg)), expected, "{body}");
             }
         }
@@ -850,7 +912,7 @@ fn position_blocks_require_a_keyed_translation_and_a_release_uikit_reader() {
 fn ios_dynamic_archives_link_gestures_with_and_without_app_modules() {
     for (action, expected) in [
         (
-            BuildAction::ModuleHost(Path::new("kit")),
+            BuildAction::ModuleHost(Path::new("kit"), false),
             "exact-apple-session/gestures,exact-apple-session/app-modules,exact-apple-session/ibex-carrier,clipboard-writer",
         ),
         (

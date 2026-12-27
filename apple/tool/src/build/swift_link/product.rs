@@ -70,7 +70,7 @@ pub(super) fn link_and_finalize(
                     || ctx.hooks.window_host,
             )?
         };
-        if let BuildAction::ModuleHost(dir) = action {
+        if let BuildAction::ModuleHost(dir, _) = action {
             module_pack::export(ctx.out, &archive, dir)?;
             return Ok(None);
         }
@@ -144,11 +144,7 @@ pub(super) fn link_and_finalize(
         // Small selector stubs share that stub's binding.
         args.extend(strings(&["-Xlinker", "-objc_stubs_small"]));
     }
-    // Preserve line tables before the device executable is stripped (LLP 1265.000 D1).
-    let symbols_out = std::env::var_os("EXACT_DEVICE_DSYM").filter(|_| !simulator && !development);
-    if symbols_out.is_some() {
-        args.push("-gline-tables-only".into());
-    }
+    let symbols_out = device_symbols(&mut args, ctx.options);
     // The linker's default UUID hashes the output, so it keeps the bytes reproducible;
     // dyld refuses to launch an executable without LC_UUID, on a phone and in the simulator.
     let staged_order_file =
@@ -173,8 +169,7 @@ pub(super) fn link_and_finalize(
     })?;
     sections.remove()?;
     if let Some(path) = symbols_out {
-        fs::rename(dsym_path(ctx.executable), path)
-            .map_err(|e| format!("preserve device dSYM: {e}"))?;
+        save_dsym(ctx.executable, &path)?;
     }
     if let Some(staged) = staged_order_file {
         staged.verify_link_map(&ctx.out.join("link.map"))?;
@@ -219,6 +214,7 @@ pub(super) fn link_and_finalize(
         hooks.color_well, "color inputs", "ColorWell.swift" => ["SceneColorWell"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
         !ctx.own.config.event_streams.is_empty(), "event_streams", "EventStreams.swift" => ["EventStreams"];
+        super::super::streams::sockets(&ctx.own.config.event_streams), "a WebSocket source", "SocketStream.swift" => ["SocketStream"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
@@ -230,6 +226,7 @@ pub(super) fn link_and_finalize(
         hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
+        hooks.reader.is_some(), "an iframe", "ExactWebView.swift and ReaderHost.swift" => ["ExactWebViewReader", "syncReaderFace"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
@@ -273,7 +270,9 @@ pub(super) fn link_and_finalize(
         ctx.multiple_scenes,
         ctx.hooks.app_fonts.clone(),
         ctx.manifest,
-    )?;
+    )?
+    .with_languages(ctx.app_dir, ctx.manifest)
+    .map_err(|error| Failure::check(error.message))?;
     names.apply(&mut opts);
     opts.app_accent = ctx.hooks.app_accent;
     if let Some((version, build)) = &ctx.versions {
@@ -382,7 +381,8 @@ pub(in crate::build) fn entitle_simulator(
         && (!entitlements.keychain_access_groups.is_empty()
             || !entitlements.associated_domains.is_empty()
             || entitlements.aps_environment.is_some()
-            || !entitlements.application_groups.is_empty())
+            || !entitlements.application_groups.is_empty()
+            || entitlements.mail_client)
     {
         account_origin::entitle(args, bundle, entitlements)?;
         let dir = bundle

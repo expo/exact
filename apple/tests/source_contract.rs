@@ -34,6 +34,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "page",
     "panes",
     "press",
+    "reader",
     "reveal",
     "search",
     "title",
@@ -705,14 +706,19 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(area.contains("contentOffset = .zero"));
     assert!(include_str!("../keyboard/FieldKeys.swift").contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
-    let port = part(apply, "func scrollPort(", "\n      }");
+    let port = part(applier, "func scrollPort(", "\n    }");
     assert!(port.contains(
         "guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }"
     ));
-    for view in ["views[UInt32(at)]", "previousParent", "mountedTarget"] {
+    for (source, view) in [
+        (applier, "views[UInt32(at)]"),
+        (applier, "views[extent.node]"),
+        (apply, "previousParent"),
+        (apply, "mountedTarget"),
+    ] {
         let cast = format!("{view} as? UIScrollView");
-        assert!(!apply.contains(&cast), "{cast}");
-        assert!(apply.contains(&format!("scrollPort({view})")), "{view}");
+        assert!(!source.contains(&cast), "{cast}");
+        assert!(source.contains(&format!("scrollPort({view})")), "{view}");
     }
     assert!(viewport.contains(
         "guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView) else { return }"
@@ -974,4 +980,72 @@ precondition(!supportsWindowRestoration(UIViewController()))
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+#[test]
+fn page_focus_does_not_infer_a_bar_button_from_screen_coordinates() {
+    let focus = include_str!("../accessibility/AccessFocus.swift");
+    let chrome = include_str!("../swift/Chrome.swift");
+    assert!(!focus.contains("projectedBarItems"));
+    assert!(!chrome.contains("element.accessibilityFrame"));
+}
+
+#[test]
+fn activity_observation_follows_the_session() {
+    let applier = include_str!("../swift/Applier.swift");
+    for start in [
+        "(session, committed) = (raw, true)",
+        "let raw = try makeMountedCanvasSession()",
+    ] {
+        assert!(part(applier, start, "attachRangeReader").contains("followActivities(self)"));
+    }
+    assert!(part(applier, "func dispose() {", "\n  }").contains("closeActivities(self)"));
+    let take = include_str!("../swift/ApplierTake.swift");
+    assert!(part(take, "func take(resizingDialog:", "\n  }").contains("sendActivities(self)"));
+    let bridge = include_str!("../activities/Activities.swift");
+    assert!(part(bridge, "func closeActivities(", "\n}").contains("live.dispose()"));
+    let cancel = part(bridge, "func dispose() {", "\n  }");
+    assert!(cancel.contains("for task in following { task.cancel() }"));
+    assert!(cancel.contains("for tasks in followed.values { for task in tasks { task.cancel() } }"));
+    let start = part(bridge, "private func start(", "\n  }");
+    assert!(start.contains("pushed.contains(entry.kind) ? .token : nil"));
+    assert!(start.contains("pushType: pushType"));
+    let follow = part(bridge, "private func follow(", "\n  }");
+    let pushed = part(
+        follow,
+        "if pushed.contains(activity.attributes.kind)",
+        "\n    }",
+    );
+    assert!(pushed.contains("followed[activity.id]?.append("));
+    assert!(pushed.contains("activity.pushTokenUpdates"));
+    let row = part(bridge, "private func row(", "\n  }");
+    assert!(row.contains("!status.finished"));
+    assert!(row.contains("tokens[activity.id] ?? activity.pushToken"));
+}
+
+#[test]
+fn swift_reads_sparse_tables_only_through_accessors() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../scene/tables/scene.json")).unwrap();
+    let names: Vec<_> = schema["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["sparse_extension"] == true)
+        .map(|row| format!(".{}", row["name"].as_str().unwrap().to_lowercase()))
+        .collect();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut paths = Vec::new();
+    sources(root, &mut paths);
+    sources(&root.join("../host/macos"), &mut paths);
+    for path in paths.iter().filter(|p| p.extension().unwrap() == "swift") {
+        let source = fs::read_to_string(path).unwrap();
+        for name in &names {
+            assert!(
+                !source.contains(name),
+                "{} reads {name} by number",
+                path.display()
+            );
+        }
+    }
 }

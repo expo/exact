@@ -8,8 +8,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &self,
         id: exact_core::SlotId,
         value: &str,
-    ) -> Option<(Value, Value)> {
-        let session = self.session.as_ref()?;
+    ) -> Result<(Value, Value), Verdict> {
+        let session = self.session.as_ref().ok_or(Verdict::CommitRefused)?;
         let node_kind = self.view.sites.site(session.core(), id).map(|(k, _)| k);
         crate::input::controls::control_args(node_kind, value, || {
             session.reader().get(id).map(|row| row.properties)
@@ -298,8 +298,9 @@ mod desktop {
     }
     impl CoreEngine {
         /// Import metadata travels through the same Picked decoder as native control events.
-        /// An empty `value` reports a failed copy: `false` means that no action heard of it.
-        pub fn pick_files(&mut self, node: u32, value: &str) -> Result<bool, String> {
+        /// An empty `value` reports a failed copy, and `None` that the person cancelled: `false`
+        /// means that no action heard of it.
+        pub fn pick_files(&mut self, node: u32, value: Option<&str>) -> Result<bool, String> {
             let Some(target) = self.form_target(node) else {
                 return Ok(false);
             };
@@ -309,24 +310,29 @@ mod desktop {
             {
                 return Ok(false);
             }
-            if value.is_empty() {
-                let kind = EventKind::Error;
+            let report = match value {
+                None => Some((EventKind::Cancel, None)),
+                Some("") => Some((EventKind::Error, Some(Value::str(COPY_FAILED)))),
+                Some(_) => None,
+            };
+            if let Some((kind, reason)) = report {
                 let listener = self
                     .live_native_slot(target, true)
                     .filter(|&id| self.session.as_ref().unwrap().handler(id, kind).is_some());
                 let Some(id) = listener else {
                     return Ok(false);
                 };
-                self.dispatch_control(id, kind, &[Value::str(COPY_FAILED)])?;
+                self.dispatch_control(id, kind, reason.as_slice())?;
                 return Ok(true);
             }
+            let value = value.unwrap_or_default();
             if self.change_control(target, value, &COMMITTED)? {
                 return Ok(true);
             }
             // A file button can display its selection without an app handler.
             Ok(self
                 .live_native_slot(target, true)
-                .is_some_and(|slot| self.control_value(slot, value).is_some()))
+                .is_some_and(|slot| self.control_value(slot, value).is_ok()))
         }
     }
 
@@ -359,7 +365,7 @@ mod desktop {
                 {
                     continue;
                 }
-                let Some((payload, record)) = self.control_value(id, value) else {
+                let Ok((payload, record)) = self.control_value(id, value) else {
                     break;
                 };
                 self.dispatch_control(id, kind, &[payload, record])?;

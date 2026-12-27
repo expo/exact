@@ -86,6 +86,7 @@ fn reaches_server(target: Option<Target>) -> bool {
 fn host_call(target: &str, source: &str, args: Vec<Value>) -> Work {
     Work::Call(Call {
         forced: false,
+        refresh: false,
         target: target.into(),
         source: source.into(),
         args: encode_list(&args),
@@ -461,6 +462,19 @@ impl<
             .or_insert_with(|| self.mutations[index].clone())
     }
 
+    /// A message names the connection that is open when the action sends it. If that one ends
+    /// while the message waits in a queue, the message must not reach the next one.
+    #[cfg(any(not(exact_core_product), exact_socket_streams))]
+    fn address(&self, mut request: HttpRequest) -> HttpRequest {
+        if request.method == "socket" {
+            let mut owners = self.resources.iter().filter(|r| r.source == request.url);
+            if let Some(SampleKind::Socket(id)) = owners.next().map(|r| &r.sample) {
+                request.url = alloc::string::ToString::to_string(id);
+            }
+        }
+        request
+    }
+
     fn refresh_count(&self, resource: usize) -> usize {
         #[cfg(all(test, debug_assertions))]
         self.refresh_reads.set(self.refresh_reads.get() + 1);
@@ -577,16 +591,22 @@ impl<
                 let seal = self.account_seal();
                 #[cfg(exact_core_no_std)]
                 let seal = None;
-                (link.request)(plan, decl, &args, seal).map(|request| {
-                    Work::Http(HttpWork {
-                        target: plan.str(row.name).into(),
-                        request,
-                        forced: false,
-                        cacheable: false,
-                        #[cfg(exact_timeouts)]
-                        timeout: plan.request_timeout(decl.source),
+                #[cfg(any(not(exact_core_product), exact_socket_streams))]
+                let address = |request| self.address(request);
+                #[cfg(not(any(not(exact_core_product), exact_socket_streams)))]
+                let address = |request| request;
+                (link.request)(plan, decl, &args, seal)
+                    .map(address)
+                    .map(|request| {
+                        Work::Http(HttpWork {
+                            target: plan.str(row.name).into(),
+                            request,
+                            forced: false,
+                            cacheable: false,
+                            #[cfg(exact_timeouts)]
+                            timeout: plan.request_timeout(decl.source),
+                        })
                     })
-                })
             } else if CALLS {
                 Ok(host_call(plan.str(row.name), plan.str(source), args))
             } else {

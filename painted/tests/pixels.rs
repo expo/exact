@@ -75,6 +75,7 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
             paint,
             patterns,
             text,
+            glyphs: _,
             font,
             heading,
             colour,

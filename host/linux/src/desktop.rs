@@ -46,6 +46,7 @@ mod ground;
 mod heif;
 mod height;
 mod hint;
+pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
@@ -514,7 +515,7 @@ impl WindowState {
             if ordering
                 && c.enabled
                 && !c.hidden
-                && !c.meta.negative_tab_index
+                && !c.meta.negative_tab_index()
                 && (matches!(
                     parts.get(&target.node),
                     Some(exact_core_engine::ReorderPart::Handle {

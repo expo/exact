@@ -93,6 +93,9 @@ pub(super) struct WindowState {
         any(not(exact_core_product), exact_text_ranges)
     ))]
     pub(super) range_commits: Vec<Capability>,
+    /// The sends of Live Activities that a carrier would have taken.
+    #[cfg(exact_activities)]
+    pub(super) activity_sends: Vec<ActivitySend>,
     pub(super) points: Option<[f32; 2]>,
     pub(super) insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.
@@ -194,6 +197,7 @@ impl WindowState {
 pub(super) struct KeptStore {
     pub(super) image: exact_core_plan::kept::KeptImage,
     pub(super) dirty: bool,
+    pub(super) sizes: exact_core_plan::kept::Sizes,
     /// Outbound non-forced launch refresh tickets carrying `If-None-Match` / `If-Modified-Since`
     /// derived from `image`, mapped to `(res_idx, expected_request_key)`.
     pub(super) conditional: BTreeMap<Ticket, (usize, [u8; 32])>,
@@ -342,7 +346,7 @@ impl HostConfig {
         }
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
-            #[cfg(exact_markdown_runs)]
+            #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
             {
                 inputs.markdown_runs = Some(crate::carried::markdown::runs);
             }
@@ -529,6 +533,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     /// Whether the plan transforms or animates a box. The display reads its nodes only then.
     #[cfg(not(exact_core_no_std))]
     pub(super) moves: bool,
+    /// Whether the plan gives any node an opacity.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fades: bool,
     pub(super) sites: publication::Sites<SELECT>,
     pub(super) numbers: NodeNumbers,
     pub(super) last: Option<publication::Projection>,
@@ -593,6 +600,8 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             generation,
             #[cfg(not(exact_core_no_std))]
             moves: crate::terminal_motion::declared(_used),
+            #[cfg(not(exact_core_no_std))]
+            fades: _used.contains_key("style.opacity"),
             sites,
             numbers: Default::default(),
             last: None,

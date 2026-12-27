@@ -47,6 +47,9 @@ const FOCUS_WITHIN: bool = cfg!(any(not(exact_core_product), exact_focus_pairs))
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
     focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
+    /// The listeners around the element that VoiceOver reads, from the outermost.
+    #[cfg(all(exact_native, exact_access_focus))]
+    pub access_focus: Box<[exact_core::SlotId]>,
     #[cfg(exact_geometry_observers)]
     pub readings: input::observations::Readings,
     pub(super) epoch: reply_authority::ReplyEpoch,
@@ -76,6 +79,8 @@ impl Receiver {
             captured: false,
             #[cfg(exact_mac_focus)]
             focus_out: None,
+            #[cfg(all(exact_native, exact_access_focus))]
+            access_focus: Box::default(),
             #[cfg(exact_dispatch_receipt)]
             dispatched: Verdict::Idle,
             #[cfg(all(exact_native, exact_canvas_pans))]
@@ -785,6 +790,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::MarkedInput && request > 1 {
             return Some(Verdict::AppRefused);
         }
+        if kind == NativeEvent::AccessibilityFocus
+            && (!cfg!(exact_access_focus) || request != 0 || !matches!(value, "" | "none"))
+        {
+            return Some(Verdict::AppRefused);
+        }
         if kind == NativeEvent::Key && value.len() > MAX_NATIVE_KEY_BYTES {
             return Some(Verdict::AppRefused);
         }
@@ -831,6 +841,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         && s.handler(id, EventKind::Scrolldragend).is_some())
         });
         if !accepts {
+            return Verdict::Dropped;
+        }
+        // The app can have become busy after the revision that was pulled.
+        if event == EventKind::Refresh
+            && self.session.as_ref().is_some_and(|s| {
+                let row = s.reader().get(id);
+                row.is_some_and(|r| r.properties.flag(PropId::Refreshing as u16) == Some(true))
+            })
+        {
             return Verdict::Dropped;
         }
         #[cfg(exact_scroll_drags)]
@@ -1080,11 +1099,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 // Only handler events require an interactive target. Intrinsic size
                 // validates the displayed native view at delivery. A ticket names the
-                // reveal that ended or the text range that was committed.
+                // reveal that ended or the text range that was committed. VoiceOver also reads a
+                // disabled control.
                 if matches!(
                     *kind,
                     NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit
-                ) {
+                ) || (cfg!(exact_access_focus) && *kind == NativeEvent::AccessibilityFocus)
+                {
                     return Ok(*input);
                 }
                 #[cfg(any(exact_host_appkit, exact_key_routes))]

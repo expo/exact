@@ -23,6 +23,8 @@
 -keep class exact.android.TogglesKt
 -keep class exact.android.SliderKt
 -keep class exact.android.SpinbuttonKt
+-keep class exact.android.StateWordsKt
+-keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost
@@ -54,6 +56,9 @@
     public static native <methods>;
 }
 -keep class exact.android.WallClockNative {
+    public static native <methods>;
+}
+-keep class exact.android.CornerNative {
     public static native <methods>;
 }
 -keep class exact.android.MotionNative {
@@ -92,6 +97,9 @@
     public static native <methods>;
 }
 -keep class exact.android.ExitNative {
+    public static native <methods>;
+}
+-keep class exact.android.KeyNative {
     public static native <methods>;
 }
 -keep class exact.android.KeyframesNative {

@@ -212,7 +212,7 @@ fn a_check_gives_the_warnings_that_only_its_host_has() {
 }
 
 #[test]
-fn only_the_web_supplies_the_keys_of_a_toolbar_and_a_grid() {
+fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
     let id = "[lower-role-keys]";
     let names = "  state heard = \"\"\n  action hear(key: string):\n    heard = key\n";
     let toolbar = "row role=ROLE:\n  button \"Bold\"\n  button \"Italic\"\ntext heard";
@@ -225,19 +225,23 @@ fn only_the_web_supplies_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &source(&written));
             let warned = finding(&out, id);
             match host {
-                "web" => assert_eq!(out.exit_code, 0, "{role}: {:?}", out.findings),
+                "web" | "macos" => {
+                    assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
+                    assert!(warned.is_none(), "{host} {role}: {warned:?}");
+                }
                 // UIKit refuses the role itself.
                 "ios" => assert_eq!(out.exit_code, 1, "{role}: {:?}", out.findings),
                 _ => {
                     // An app that built with a warning before still builds.
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     let message = &warned.expect(host).message;
-                    let named = format!("Only the web gives `role={written}` one Tab stop");
+                    let named =
+                        format!("Only the web and macOS give `role={written}` one Tab stop");
                     assert!(message.contains(&named), "{message}");
                 }
             }
             // The two remedies of the warning.
-            let platform = format!("(page.platform == \"web\" ? {written} : \"group\")");
+            let platform = format!("(page.platform == \"{host}\" ? \"group\" : {written})");
             let out = run_app(&format!("exact check {host}"), &source(&platform));
             assert!(
                 finding(&out, id).is_none(),
@@ -256,7 +260,7 @@ fn only_the_web_supplies_the_keys_of_a_toolbar_and_a_grid() {
             let out = run_app(&format!("exact check {host}"), &placed);
             assert_eq!(
                 finding(&out, id).is_some(),
-                role == "grid" && !matches!(host, "web" | "ios"),
+                role == "grid" && !matches!(host, "web" | "macos" | "ios"),
                 "{host} {role}: {:?}",
                 out.findings
             );
@@ -318,6 +322,32 @@ fn a_check_says_where_a_shared_element_does_not_move() {
                 out.findings
             );
         }
+    }
+    let screens = "routes nav
+  home \"/\"
+  card \"/card\"
+component App:
+  action show:
+    nav = push(nav, path(\"card\"))
+  action close:
+    nav = back(nav)
+  view:
+    main navigationBack=\"back\" width=\"100%\" height=\"100%\":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position=\"absolute\" inset=0:
+          if e.name == \"home\":
+            button \"Open\" press=show sharedElement=\"card\" height=100
+          else:
+            button \"Close\" press=close sharedElement=\"card\" height=200
+";
+    for (host, warned) in [("ios", 0), ("macos", 2)] {
+        let out = run_app(&format!("exact check {host}"), screens);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let about = |f: &&_| format!("{f:?}").contains("sharedElement");
+        let places: usize = (out.findings.iter().filter(about))
+            .map(|f| 1 + f.related.len())
+            .sum();
+        assert_eq!(places, warned, "{host}: {:?}", out.findings);
     }
 }
 

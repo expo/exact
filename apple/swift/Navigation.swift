@@ -1133,6 +1133,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
     let id = ObjectIdentifier(nav)
     let change = nav.transitionCoordinator
+    flySharedElements(self, nav)
     #if ROUTED_PAINT
       change?.animate(alongsideTransition: { [weak self] _ in self?.updateViewportGround() }) {
         [weak self] _ in self?.updateViewportGround()
@@ -1271,6 +1272,7 @@ func searchDetailBase(_: (some UIViewController)?) -> UInt64? { nil }
 @MainActor private func leaveChoices(_: some UINavigationController, _: UIViewController) {}
 @MainActor private func makeRoutePage(_: some UIView) -> UIViewController { UIViewController() }
 private func routeTransition(_: some UIView, _: ExactSceneEntry, _: UIViewController) {}
+private func flySharedElements(_: some UIView, _: UINavigationController) {}
 @MainActor private func makeSystemBarStack<T: UIView>(_: T, _: UInt32) -> UINavigationController? {
   nil
 }

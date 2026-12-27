@@ -17,6 +17,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
+pub mod arrays;
 pub(crate) mod local;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use local::HostlessCarrier;
@@ -60,6 +61,7 @@ pub struct IbexAppCarrier {
     retire_replacements: usize,
     pub(crate) install_http: Option<Box<InstallHttp>>,
     services: Services,
+    arrays: bool,
 }
 
 /// A resource can call the same source as a mutation. Match both operands of each
@@ -197,7 +199,17 @@ impl IbexAppCarrier {
             retire_replacements: 0,
             install_http: None,
             services: Services::default(),
+            arrays: false,
         })
+    }
+
+    /// Bytes of a local call cross beside its plan value, in the encoding of [`arrays`]. The
+    /// host's module providers must read it and answer in it.
+    pub fn with_local_arrays(self) -> Self {
+        Self {
+            arrays: true,
+            ..self
+        }
     }
 
     /// Verify bytecode structure, plan source shapes, and that `ibc_bytes` exports every

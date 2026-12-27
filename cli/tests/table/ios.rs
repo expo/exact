@@ -64,6 +64,36 @@ fn native_targets_shrink_one_line_of_plain_text() {
 }
 
 #[test]
+fn a_timer_that_waits_names_the_hosts_that_run_it() {
+    let source = |timer: &str| {
+        format!("component App:\n  state n = 0\n  task beat when n < 9:\n    {timer}\n  action tick:\n    n = n + 1\n  view:\n    text `${{n}}`\n")
+    };
+    for host in ["ios", "android", "macos", "linux"] {
+        let check = |timer: &str| {
+            let source = source(timer);
+            let command = format!("exact check {host}");
+            run(&command, &[("app.contract", source.as_bytes())]).0
+        };
+        for wait in ["frame", "update", "scrollend", "idle"] {
+            let out = check(&format!("after(1, tick, wait={wait})"));
+            if (host, wait) == ("macos", "update") {
+                assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+                continue;
+            }
+            let repair = out.findings[0].expected.as_deref().unwrap_or_default();
+            assert!(
+                repair.contains(&format!("`wait={wait}`")),
+                "{host}: {repair}"
+            );
+        }
+        for instead in ["after(1, tick)", "every(frame, tick)"] {
+            let out = check(instead);
+            assert_eq!(out.exit_code, 0, "{host} {instead}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn a_host_typesets_a_text_in_its_language_or_names_lang() {
     let source = "component App:\n  view:\n    text \"骨\" lang=\"ja\"\n";
     let manifest = br#"{"app":{"id":"org.example.language","name":"Language"}}"#;
@@ -337,6 +367,85 @@ component Recorder:
         panic!("expected module help in {d:?}");
     };
     assert_eq!(argv, &["exact", "help", "module"]);
+}
+
+#[test]
+fn a_package_beside_a_canvas_drawn_in_rust_is_marked_where_it_is_used() {
+    let source = r#"use Map, MapCenter from "@exact/maps"
+use setAppBadge as count from "@exact/notifications"
+component App:
+  action go:
+    count(count=2)
+  view:
+    column:
+      button "Go" press=go
+      canvas surface=rectangle(2) width=100 height=100
+      map center=MapCenter(latitude=1, longitude=2) zoom=12 width=100 height=100
+"#;
+    let manifest = br#"{
+      "app": {"id": "org.example.beside", "name": "Beside"},
+      "packages": ["@exact/maps", "@exact/notifications"],
+      "grants": ["notifications.deliver"]
+    }"#;
+    let check = |source: &str| {
+        run(
+            "exact check ios",
+            &[
+                ("app.json", manifest),
+                ("app.contract", source.as_bytes()),
+                ("data/Cargo.toml", b""),
+            ],
+        )
+        .0
+    };
+    let plain = check(&source.replace(
+        "      canvas surface=rectangle(2) width=100 height=100\n",
+        "",
+    ));
+    assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
+    let out = check(source);
+    assert_ne!(out.exit_code, 0);
+    for (key, line, what) in [
+        ("modules.send", 5, "`setAppBadge`"),
+        ("host.ios.native-views", 10, "the `map` view"),
+    ] {
+        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
+        let repair = format!("Remove {what} or each `canvas` that `data/` draws.");
+        let found = finding(&out, key).unwrap();
+        assert_eq!(found.expected.as_deref(), Some(&*repair), "{found:?}");
+    }
+    assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
+}
+
+#[test]
+fn a_module_linked_ahead_of_use_names_the_manifest_entry_to_remove() {
+    let manifest = br#"{
+      "app": {"id": "org.example.beside", "name": "Beside"},
+      "packages": ["local/ping"],
+      "link": ["local/ping"],
+      "worlds": {"world": "exact-game-vector-swarm"}
+    }"#;
+    let (out, _) = run(
+        "exact check ios",
+        &[
+            ("app.json", manifest),
+            (
+                "app.contract",
+                b"component App:\n  view:\n    text \"Ready\"\n",
+            ),
+            (
+                "modules/ping/module.contract",
+                b"module:\n  async read() -> string\n",
+            ),
+            ("modules/ping/ios/Ping.swift", b""),
+        ],
+    );
+    let found = finding(&out, "modules.send").unwrap();
+    let advice = found.expected.as_deref().unwrap();
+    assert!(
+        advice.contains("`local/ping` from `link`") && advice.contains("`worlds`"),
+        "{found:?}"
+    );
 }
 
 #[test]

@@ -426,12 +426,24 @@ impl<
         let hit = controls.rposition(|c| c.covers(x, y));
         let hit = hit.map(|at| (at, frame.controls[at].node));
         #[cfg(feature = "toggles")]
-        let hit = hit.or_else(|| {
-            let label = frame.labels.iter().rfind(|c| c.covers(x, y))?;
-            let mut controls = frame.controls.iter();
-            let at =
-                controls.position(|c| !c.pointer_ignored && self.inside(c.node, label.node))?;
-            Some((at, label.node))
+        let hit = hit.filter(|&(_, node)| !self.container(node)).or_else(|| {
+            // A box or a text that only takes the focus leaves a press to the label that is
+            // in it or around it.
+            let near = |label: u32| {
+                hit.is_none_or(|(_, node)| {
+                    label == node || self.inside(label, node) || self.inside(node, label)
+                })
+            };
+            let mut labels = frame.labels.iter();
+            let label = labels.rfind(|c| c.covers(x, y) && near(c.node));
+            let labelled = label.and_then(|label| {
+                let mut controls = frame.controls.iter();
+                let at = controls.position(|c| {
+                    !c.pointer_ignored && !self.container(c.node) && self.inside(c.node, label.node)
+                })?;
+                Some((at, label.node))
+            });
+            labelled.or(hit)
         });
         #[cfg(feature = "pointer-events")]
         let hit = hit.filter(|&(at, node)| {
@@ -475,7 +487,7 @@ impl<
         let before = self.painted_focus();
         self.focus = match target {
             Some(node) if flags(node) & flag::DISABLED != 0 => return,
-            Some(node) if flags(node) & takes != 0 => Some(node),
+            Some(node) if flags(node) & takes != 0 || self.text_action(node) => Some(node),
             _ => None,
         };
         self.ring = false;
@@ -495,9 +507,17 @@ impl<
             };
             let border = self
                 .presented()
-                .into_iter()
-                .flat_map(|f| &f.controls)
-                .find(|c| c.node == node)
+                .and_then(|frame| {
+                    let mut parts = frame.controls.iter().filter(|c| c.node == node);
+                    let first = parts.next()?;
+                    let covers =
+                        |c: &crate::paint::Control| c.covers(x.floor() as i32, y.floor() as i32);
+                    if cfg!(feature = "text-links") && !covers(first) {
+                        // A tap can drift just outside the link without becoming a pan.
+                        return parts.find(|c| covers(c)).or(Some(first));
+                    }
+                    Some(first)
+                })
                 .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
             let release = held.release([x, y], border, clicks.count.max(1));
             return self.press_with(node, release.press(node));

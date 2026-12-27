@@ -313,6 +313,7 @@ fn a_module_failure_keeps_its_code() {
     // What `exact-ts-build` makes of the import above.
     let source = r#"let finish;
 function save(url) {
+    __exact_turn_host("@open", "");
     __exact_turn_host("local/probe#read", JSON.stringify({ label: url }));
     return new Promise((resolve) => { finish = resolve; });
 }
@@ -325,7 +326,7 @@ function __exactLocalPump() {
 }
 export { save, __exactLocalPump };"#;
     let exports = ["save", "__exactLocalPump"];
-    for (failure, code) in [(2, "TooLarge"), (0, "undefined")] {
+    for (failure, code) in [(2, "TooLarge"), (3, "PermissionDenied"), (0, "undefined")] {
         let mut app = boot(&plan, source, &exports, &[], Box::new(|_, _| None));
         let fail = |app: &mut App, label: &str| {
             let (ticket, _) = wire::local_call(

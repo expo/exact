@@ -106,7 +106,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
-| [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
+| [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
@@ -150,7 +150,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
 | macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -1291,8 +1291,9 @@ describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
 
 Keep each `id` unique within its kind. Keep it stable to edit a child in
-place. Children can stand in `if` and `for`. In a loop, the `key` is the
-`id` of a child without one:
+place. An `if`, a `for` or a `match` on an optional value can hold map
+children. In a loop, the `key` supplies a missing `id` for a marker, line or
+polygon.
 
 ```contract
 for shop in shops key=shop.id:
@@ -1337,13 +1338,92 @@ leaves the last valid map in place. On Android, `unavailable` also says once
 that the style did not load, and the map appears by itself when the network
 returns. On a device without OpenGL ES 3 it says so, and no map appears.
 
+On the web, `map-user` draws a dot at a position the app supplies. The map
+never requests location access. Set `accuracy` to a radius in meters to add
+a circle and `heading` to an angle from 0 to 360 degrees clockwise from true
+north to add a cone. Omit either value when it is unknown. The dot sits
+above routes and clustered places and below markers.
+
+On iOS, macOS and Android, `exact check` refuses `map-user`. A shared map
+can show a marker there. Replace `here` with the position your app has.
+
+```contract
+use Map, MapCenter from "@exact/maps"
+type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  derive here = MapCenter(latitude=37.78, longitude=-122.42)
+  view:
+    map center=here zoom=13 width="100%" height=320:
+      if page.platform == "web":
+        map-user center=here accuracy=400 heading=90
+      else:
+        map-marker id="me" coordinate=here label="You"
+```
+
+#### Many places from one file
+
+Each marker is a view of its own, so cap a list of markers at about 200. For a
+directory of thousands of places, put them into one
+[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. On Android and
+the web, `map-points` draws all of its points without a view for each:
+
+```contract
+use Map, MapCenter, MapFilter from "@exact/maps"
+
+component App:
+  state kinds: string[] = []
+  state selected = ""
+  action open(id: string):
+    selected = id
+  action cafes:
+    kinds = ["cafe"]
+  view:
+    column:
+      map center=MapCenter(latitude=47, longitude=8) zoom=5 width="100%" height=480 pointpress=open:
+        map-points src="assets/places.geojson" cluster color="AccentColor" filter=(kinds.length == 0 ? none : some(MapFilter(property="kind", values=kinds)))
+      button "Cafés" press=cafes
+      text selected
+```
+
+- `src` is a file under `assets/` or an `https://` address. On Android, list
+  the file under `assets` in `app.json`. On the web, another origin has to
+  allow the request with
+  [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+- The file is a `FeatureCollection` of `Point` features. Each has its own
+  `id` beside its `geometry`, a text or a whole number. `exact check` reads a
+  file of the app and refuses another shape or a missing ID. The map reports
+  such a file from a server, or one that does not arrive, through
+  `unavailable`. On the web, when you change `src`, the previous points
+  stay on the map until the replacement file passes these checks. A late
+  response from a file you no longer want cannot replace them.
+- `cluster` draws near points as one circle with their number. A press on it
+  moves in until it opens and then sends `onregionchange`, as a pan does.
+- `pointpress` receives the ID of a pressed point. With more than one
+  `map-points`, use IDs that differ between the files.
+- `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
+  `light-dark()` of two of these. The points follow dark mode, and on the web
+  the page does so once the app uses a color with a dark side elsewhere. On
+  Android, `AccentColor` is the device's accent. For a color of the app, write
+  it here.
+- `filter` shows the points whose text property has one of the values. An
+  empty list shows no point, and `none` shows all. A change sends only the name
+  of the property and the values to the map, and leaves the camera alone.
+
+Assistive technology does not find these points, since they are part of the
+picture. Show the places in a list beside the map too, and let a row open the
+same card.
+
+iOS and macOS do not draw `map-points` yet, and `exact check` refuses it there.
+Show `map-marker` for the places within the bounds of `onregionchange`.
+
 ### `@exact/media`
 
 Records audio from the microphone, takes photos with the camera and
 records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
-[where packages run](#where-packages-run). The same iOS apps can use the
-three video operations. All four hosts support the
+[where packages run](#where-packages-run). The same iOS and Android apps
+can record video. All four hosts support the
 [`audioLevel` stream](#show-a-live-recording-level). On the web, iOS and
 Android, [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
@@ -1352,8 +1432,8 @@ playing `audio`.
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
-| `startVideoRecording` | none | none | `media.camera`, `media.microphone` |
-| `setVideoRecordingMuted` | `muted: bool` | none | `media.camera`, `media.microphone` |
+| `startVideoRecording` | on Android: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 
@@ -1368,14 +1448,19 @@ restore sound. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
-Stop before ten minutes and keep the app in the foreground. An interruption,
-a clock failure or reaching the limit discards the take. You can start
+On iOS, stop before ten minutes and keep the app in the foreground. An
+interruption, a clock failure or reaching the limit discards the take. You can start
 again immediately. Muting or stopping a discarded take reports
 `NotRecording`. Only one recording can run at a time.
 
-`RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string? }`.
-On iOS and the web, match `result.path` and pass the string in `some(path)` to a
-`local/` provider. Each finished clip has its own `app:/tmp/` file.
+On Android, [choose the camera, size and frame
+rate](#record-video-on-android).
+
+`RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
+width: number?, height: number?, frameRate: number?, size: number? }`. A video
+recorded on Android fills the last four. They are `none` on iOS and for sound.
+On iOS and the web, and for a video on Android, match `result.path` and pass the
+string in `some(path)` to a `local/` provider. Each finished clip has its own `app:/tmp/` file.
 Cancelling before the microphone opens yields no file.
 
 Declare `requires fs.read` in the provider's `module.contract` and add
@@ -1393,12 +1478,101 @@ deletes any remaining clips when it ends.
   In the Swift provider, use `try await self.context.readFile(path, for: call)`
   for the bytes and `try await self.context.removeFile(path, for: call)`
   to discard them. Pass the operation's `CallContext` as `call`.
+- On Android, explain the microphone use in
+  `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
+  person refuses the microphone, `startAudioRecording` fails with
+  `PermissionDenied`. Any other failure to start has no such code.
 - On the web, use `await storage.fs.readFile(path)` and
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
 `takePhoto` returns a `blob:` URL for the photo. It fails with
 `CameraUnavailable` when the browser refuses camera access or finds no
 camera.
+
+#### Record video on Android
+
+Explain both permissions in `app.json`. The app asks for the camera first
+and then for the microphone, on the first recording.
+
+```json
+{
+  "app": {"name": "Coach", "id": "com.example.coach"},
+  "packages": ["@exact/media"],
+  "grants": ["media.camera", "media.microphone"],
+  "permissions": {
+    "android.permission.CAMERA": "Records your exercise.",
+    "android.permission.RECORD_AUDIO": "Records the sound of your exercise."
+  }
+}
+```
+
+```contract
+use startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
+
+component App:
+  mutation clip as shape RecordingOutput
+  action begin:
+    startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
+  action finish:
+    send clip = stopVideoRecording()
+  view:
+    column:
+      button "Record" press=begin
+      button "Stop" press=finish
+      match clip:
+        case some(take):
+          text `${take.width ?? 0} × ${take.height ?? 0}, ${take.frameRate ?? 0} fps, ${take.size ?? 0} B`
+        case none:
+          text "No clip yet"
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `facingMode` | `"user"` | The front camera. `"environment"` is the back camera. |
+| `width`, `height` | 640 and 480 | Size in pixels with the device on its side. |
+| `frameRate` | 30 | Pictures in a second. |
+| `maxDuration` | 600000 | Milliseconds until the recording ends by itself, at most ten minutes. |
+
+A device without the camera, the size or the rate uses the nearest that it
+has. Size and rate count together: a phone that cannot record 1920 × 1080 at 60
+can give that size at 30. The camera gets the steadiest range that ends at the rate, but it can
+still drop pictures. The result says what the file holds: `width` and
+`height` of the upright picture, the measured `frameRate`, and `size` in
+bytes. A clip that ends after its first picture has no `frameRate`. The file
+is an MP4 with H.264 video and AAC sound that plays upright for the way the
+app was turned at the start.
+
+After `maxDuration` the recording ends, and `stopVideoRecording()` returns the
+finished file. The same holds when the app leaves the screen, a call takes
+the microphone or another app takes the camera. What was recorded until then
+is kept. If the system's recorder itself fails, there is no file and
+`stopVideoRecording()` fails.
+
+A refused permission fails the start with `PermissionDenied`. The start has no
+result to read, so a page learns of it at the end: if nothing was recorded,
+`stopVideoRecording()` fails, and `failure(clip)?.code` is `error`.
+
+Only one recording can run at a time, with or without pictures. A second start
+fails, and the first recording goes on.
+
+`exact check ios` refuses these options, and `exact check android` refuses
+`setVideoRecordingMuted`. In an app for both, choose the call by platform:
+
+```contract
+use startVideoRecording from "@exact/media"
+
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  action begin:
+    if page.platform == "android":
+      startVideoRecording(facingMode="environment", frameRate=60)
+    else:
+      startVideoRecording()
+  view:
+    button "Record" press=begin
+```
 
 #### Offer a recording control on iOS
 
@@ -1508,8 +1682,10 @@ fails, and the sound plays on, if
 - on the web, the file comes from another site that does not allow the page to
   read it with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-After a failure, run `retry level` in an action, for example when it changes
-the `src`. Other hosts refuse `playbackLevel`.
+On Android and the web the failure has the code `Unavailable`. On Android its
+`message` tells a file that cannot be read from a sound that does not end within
+10 minutes. After a failure, run `retry level` in an action, for example when it
+changes the `src`. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 
@@ -1817,7 +1993,14 @@ component Alerts:
     column:
       button "Enable alerts" press=enable
       button "Stop alerts" press=disable
+      if (failure(registered)?.code ?? "") == "PermissionDenied":
+        text "Notifications are off. Allow them in Settings."
 ```
+
+A refused permission fails `subscribePush` with `PermissionDenied` on iOS,
+Android and the web, whether the person refuses now or did so earlier. In
+`exact test`, use
+`fail call "subscribePush" as error "PermissionDenied" times 1` for that case.
 
 Add the origin of your service to `grants`. A token can change, so this app
 registers again at each launch while alerts are on. `provider` is `"apns"` on
@@ -1844,7 +2027,12 @@ Gradle on `PATH` and downloads Firebase once. Only an app that calls
 `subscribePush()` asks for permission if needed and returns the registration
 token of this phone. Firebase can
 [replace it](https://firebase.google.com/docs/cloud-messaging/manage-tokens),
-and the next call returns the new one. `unsubscribePush()` deletes it.
+and the next call returns the new one. `unsubscribePush()` deletes it. If Firebase
+reports a failure while fetching or deleting a token, the call fails with
+`Unavailable`. For a known error, the message suggests what to do, such as
+trying again later or checking `google-services.json`. The `ExactPush` log
+shows the exception types and any recognized error code. It omits Firebase
+messages because they can contain credentials.
 
 Send messages with the [HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api):
 
@@ -2257,6 +2445,20 @@ and display a reply only if its ID matches the current visit.
 
 ### `@exact/webview`
 
+For a chapter that ships with the app, use the built-in `iframe` on macOS or in a
+standalone iOS build. It needs no package import. Put `chapter.html` beside
+`app.contract` and write `iframe "/chapter.html" sandbox="" height=300`. To
+supply HTML from app state, use `iframe src=chapter sandbox=""` where
+`chapter` is a `data:text/html` URL.
+
+With `sandbox=""`, page scripts stay off and the document cannot load network
+resources. A frame with a height scrolls on its own. Omit the height to let
+the page scroll the whole document. On iOS, set text sizes in the HTML.
+Dynamic Type does not resize the document. Use `load=` to hear when the
+document opens, including when iOS reclaims its process and the reader opens
+it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
+and leaves the chapter in place.
+
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The
 [two-page example](packages/webview/tests/panel/app.contract) uses a local
@@ -2333,7 +2535,15 @@ The Exact 2 docs name packages that are not in this list, such as
 `@exact/widgets`. `exact check` refuses an import from one of them with
 `contract-use-standard-unavailable`. To read one foreground position on
 iOS, Android or the web, use the [location package](#exactlocation). For
-push registration on iOS or Web Push, use the
+push registration on iOS or Android, or Web Push, use the
 [notifications package](#exactnotifications). Check each package's
-[native app limits](#where-packages-run). Build an [app-owned
-module](AUTHORING.md) for the other features.
+[native app limits](#where-packages-run).
+
+To put a component in a Home Screen or Lock Screen widget on an iPhone with
+iOS 17 or later, declare
+[`widgets` in `app.json`](../contract/reference/APP-JSON.md#iphone-widgets)
+and build a standalone iOS app from source. This needs no package. The widget
+gallery shows the `preview` values. A placed widget shows the values that
+`refresh` names, which the app saves for it.
+
+Build an [app-owned module](AUTHORING.md) for the other features.
