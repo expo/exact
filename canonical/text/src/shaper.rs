@@ -4,11 +4,24 @@ use exact_layout::{
     ShaperCapabilities,
 };
 use harfrust::{
-    BufferFlags, Direction, Language, ShapeOptions, ShapePlan, ShaperData, ShaperInstance,
-    UnicodeBuffer, script,
+    BufferFlags, Direction, Feature, Language, ShapeOptions, ShapePlan, ShaperData, ShaperInstance,
+    Tag, UnicodeBuffer, script,
 };
 use skrifa::{FontRef, MetadataProvider, instance::Size};
 use std::{collections::HashMap, ops::Range};
+
+/// The letters of the default font (LLP 1172.023.007 D4): Inter's open digits, and its round
+/// quotes and commas.
+const LETTERS: [Feature; 2] = [everywhere(b"ss01"), everywhere(b"ss03")];
+
+const fn everywhere(tag: &[u8; 4]) -> Feature {
+    Feature {
+        tag: Tag::new(tag),
+        value: 1,
+        start: 0,
+        end: u32::MAX,
+    }
+}
 
 /// What a shaping plan depends on besides the face: right-to-left, Latin, and the language.
 type PlanKey = (bool, bool, Lang);
@@ -130,9 +143,18 @@ impl Shaper for InterShaper {
             .plans
             .entry((rtl, latin, req.lang))
             .or_insert_with(|| {
-                ShapePlan::new(&shaper, direction, Some(script), language.as_ref(), &[])
+                ShapePlan::new(
+                    &shaper,
+                    direction,
+                    Some(script),
+                    language.as_ref(),
+                    &LETTERS,
+                )
             });
-        let shaped = shaper.shape(buffer, ShapeOptions::new().plan(Some(plan)));
+        let shaped = shaper.shape(
+            buffer,
+            ShapeOptions::new().features(&LETTERS).plan(Some(plan)),
+        );
 
         let px = |units: i32| units as f32 * font.size() / self.units_per_em;
         let infos = shaped.glyph_infos();

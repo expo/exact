@@ -15,5 +15,6 @@ mod native_views_library_tests;
 mod native_views_tests;
 #[cfg(unix)]
 mod sdk_tests;
+mod surfaces_tests;
 mod tests;
 mod world_table_tests;

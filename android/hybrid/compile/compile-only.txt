@@ -34,6 +34,8 @@ ExactPageStubKt.class
 ExactPickerHostStubKt.class
 ExactProtocolStubKt.class
 ExactWallClockStubKt.class
+ExactWorldHostKt.class
+ExactWorldHostStubKt.class
 ExitMotionStub.class
 ExitMotionStubKt.class
 FieldCommandsStubKt.class

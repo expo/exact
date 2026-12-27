@@ -6,7 +6,7 @@ use super::{entry::INSTALL, keys, modifiers, Display, Message, Port};
 use crate::{
     field::{Control, Face, FieldHost},
     forms::{Active, Shown},
-    labels,
+    labels, Fonts,
 };
 use display::Rect;
 use exact_windows_editor::{
@@ -18,12 +18,13 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
+    sync::Arc,
 };
 use windows::{
     core::{Error, Result},
     Win32::{
         Foundation::*,
-        Graphics::{DirectWrite::*, Gdi::*},
+        Graphics::Gdi::*,
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
@@ -81,6 +82,8 @@ struct Open {
 
 #[derive(Default)]
 pub(super) struct Editor {
+    /// The fonts that the app packs.
+    fonts: Option<Arc<Fonts>>,
     open: RefCell<Option<Rc<Open>>>,
     kept: RefCell<HashMap<Field, Kept>>,
     /// The window has the focus only while the editor changes.
@@ -110,7 +113,7 @@ fn worded(a: &Face, b: &Face) -> bool {
     words(a) == words(b) && a.label == b.label
 }
 
-fn typeface(active: &Active) -> Result<Typeface> {
+fn typeface(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Typeface> {
     let style = &active.style;
     let face = labels::Face {
         size: style.size,
@@ -121,10 +124,15 @@ fn typeface(active: &Active) -> Result<Typeface> {
         tabular: style.tabular,
         decoration: 0,
     };
-    let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-    let (height, baseline) = labels::line_box(&factory, &face, style.line_height)?;
+    let list = fonts
+        .as_ref()
+        .map(|fonts| fonts.list(face.family, face.weight, face.italic, face.size))
+        .transpose()?;
+    let (height, baseline) =
+        labels::line_box(line.factory(), &face, style.line_height, list.as_ref())?;
     Ok(Typeface {
         family: face.family(),
+        list,
         size: face.size,
         weight: face.weight.into(),
         italic: face.italic,
@@ -138,6 +146,13 @@ fn typeface(active: &Active) -> Result<Typeface> {
 }
 
 impl Editor {
+    pub fn new(fonts: Option<Arc<Fonts>>) -> Self {
+        Self {
+            fonts,
+            ..Self::default()
+        }
+    }
+
     /// Hold the editor through its own callback, which can end in its removal.
     fn current(&self) -> Option<Rc<Open>> {
         self.open.borrow().clone()
@@ -367,7 +382,7 @@ impl Editor {
         open.control
             .store()
             .set_text_scale(port.targets.look.text_scale())?;
-        open.place(&active, same)?;
+        open.place(&active, same, &self.fonts)?;
         open.control.set_limit(active.face.max_length);
         open.held.replace(Some(active.published.clone()));
         open.active.replace(active);
@@ -410,7 +425,9 @@ impl Editor {
         };
         let control = Control::new(HWND(port.hwnd), &face, 0, Line::interactive)?;
         control.line.keep_hint_color();
-        control.store().set_typeface(Some(typeface(&active)?))?;
+        control
+            .store()
+            .set_typeface(Some(typeface(&control.line, &active, &self.fonts)?))?;
         let hwnd = control.hwnd;
         let open = Rc::new(Open {
             control,
@@ -593,7 +610,7 @@ impl Open {
         }
     }
 
-    unsafe fn place(&self, next: &Active, placed: bool) -> Result<()> {
+    unsafe fn place(&self, next: &Active, placed: bool, fonts: &Option<Arc<Fonts>>) -> Result<()> {
         let control = &self.control;
         let hwnd = control.hwnd;
         let now = self.active.borrow();
@@ -602,7 +619,9 @@ impl Open {
         let recolor = control.line.contrast() != colors;
         control.line.set_contrast(colors);
         if now.style != next.style {
-            control.store().set_typeface(Some(typeface(next)?))?;
+            control
+                .store()
+                .set_typeface(Some(typeface(&control.line, next, fonts)?))?;
         }
         if !placed || (now.face.area, now.clip, &now.covers) != (area, next.clip, &next.covers) {
             cut(hwnd, area, next.clip, &next.covers)?;

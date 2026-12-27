@@ -1,5 +1,5 @@
 //! One GPU of this machine, and a page drawn on it into bytes.
-use exact_canonical::{CANONICAL_WGSL, Item, Renderer, vertex_layout};
+use exact_canonical::{CANONICAL_WGSL, Page, Renderer, vertex_layout};
 use exact_gpu_device::*;
 
 #[path = "../../../../gpu/measurements/readback.rs"]
@@ -63,8 +63,15 @@ impl Screen {
         }
     }
 
-    /// The page's pixels, as rows of red, green, blue and alpha.
-    pub fn draw(&mut self, width: u32, height: u32, page: [u8; 3], items: &[Item]) -> Vec<u8> {
+    /// The page's pixels over a background, as rows of red, green, blue and alpha, with each
+    /// scroller's content moved by what `scrolled` gives.
+    pub fn draw(
+        &mut self,
+        [width, height]: [u32; 2],
+        background: [u8; 3],
+        page: &Page,
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> Vec<u8> {
         let (texture, view) = (Handle::new(self.next, 1), Handle::new(self.next, 1));
         let size = Size { width, height };
         let mut frame = Frame {
@@ -89,7 +96,8 @@ impl Screen {
             readback::run(&mut self.device, id, frame)
         };
         submit(&frame);
-        frame = self.renderer.draw(view, size, page, items).unwrap();
+        self.renderer.show(page).unwrap();
+        frame = self.renderer.draw(view, size, background, scrolled);
         frame
             .commands
             .push(Command::ReadTexture { texture, into: 1 });
