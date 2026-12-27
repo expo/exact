@@ -145,3 +145,61 @@ fn seeded_a_large_field_holds_its_line_and_the_border_of_the_theme() {
         assert!(text.height() >= line, "{id}: {} of {line}", text.height());
     }
 }
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_text_that_wraps_shrinks_to_its_lines_and_no_further() {
+    const FACT: &str = "The harbour bell rings twice at low tide";
+    let text = |id: &str, styles: &str| {
+        format!("      text \"{FACT}\" testId=\"{id}\" color=\"#000000\" width=200 {styles}\n")
+    };
+    let runs = "      text testId=\"runs\" color=\"#000000\" width=200 font-size=24 line-clamp=2 text-fit=\"shrink 50%\":\n        text \"The harbour bell \"\n        text \"rings twice at low tide\" font-size=36 font-weight=700\n";
+    let shown = Shown::open(
+        &[
+            text("fits", "font-size=24 line-clamp=2 text-fit=\"shrink 50%\""),
+            text("tall", "font-size=24 max-height=60 text-fit=\"shrink 50%\""),
+            text("least", "font-size=24 line-clamp=2 text-fit=\"shrink 95%\""),
+            text("own", "font-size=12 line-clamp=2 text-fit=\"shrink 50%\""),
+            runs.into(),
+        ]
+        .concat(),
+    );
+    let drawn = |id: &str| {
+        let label = shown.widget(id).downcast::<Label>().unwrap();
+        let attributes = label.attributes().unwrap().attributes();
+        let size = |a: &pango::Attribute| Some(a.downcast_ref::<pango::AttrSize>()?.size());
+        let sizes = attributes.iter().filter_map(size).map(|size| size as f32);
+        let sizes: Vec<_> = sizes.map(|size| size / pango::SCALE as f32).collect();
+        (label.layout(), sizes)
+    };
+    for (id, height) in [("fits", i32::MAX), ("tall", 60)] {
+        let (layout, sizes) = drawn(id);
+        let [size] = sizes[..] else {
+            panic!("{id}: {sizes:?}")
+        };
+        assert!((12. ..24.).contains(&size), "{id}: {size}");
+        // The box is 1/64 px wider than a line that has shrunk, and the size is on that grid.
+        let lines = |size: f32| {
+            let layout = layout.copy();
+            let attributes = pango::AttrList::new();
+            attributes.insert(pango::AttrSize::new_size_absolute(text::units(size)));
+            layout.set_attributes(Some(&attributes));
+            layout.set_ellipsize(pango::EllipsizeMode::None);
+            layout.set_width(text::units(200. - 1. / 64.));
+            layout.set_height(-1);
+            layout.line_count() <= 2 && layout.pixel_size().1 <= height
+        };
+        assert!(lines(size) && !lines(size + 1. / 64.), "{id}: {size}");
+        assert!(!layout.is_ellipsized() && layout.line_count() == 2, "{id}");
+    }
+    let (layout, sizes) = drawn("least");
+    assert_eq!(sizes, [22.8125]);
+    assert!(layout.is_ellipsized() && layout.line_count() == 2);
+    let (layout, sizes) = drawn("own");
+    assert_eq!((sizes, layout.is_ellipsized()), (vec![12.], false));
+    // The run inside is half as large again as its paragraph, before and after.
+    let (layout, sizes) = drawn("runs");
+    let share = (sizes[1] - 1.5 * sizes[0]).abs();
+    assert!(sizes[0] < 24. && share <= 1. / 64., "{sizes:?}");
+    assert!(!layout.is_ellipsized() && layout.line_count() == 2);
+}

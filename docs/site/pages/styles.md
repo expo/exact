@@ -222,11 +222,11 @@ component App:
 
 | Host | A line with `white-space="nowrap"` | A text that wraps |
 |---|---|---|
-| iOS, macOS | shrinks | shrinks |
+| iOS, macOS, Linux | shrinks | shrinks |
 | Web | shrinks | keeps its font size and is cut off |
-| Android, Linux, Windows | shrinks | `exact check` refuses `text-fit` |
+| Android, Windows | shrinks | `exact check` refuses `text-fit` |
 
-On iOS and macOS, a text that wraps shrinks until three things hold:
+On iOS, macOS and Linux, a text that wraps shrinks until three things hold:
 
 - It has no more lines than its `line-clamp`.
 - It is no higher than its box, if the box has a `height` or a `max-height`. In a `column` of a fixed height, `min-height=0` on the text lets the column bound it.
