@@ -99,6 +99,39 @@ fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::Ges
     exact_motion::gesture::parse_gesture_dsl(&spec?).ok()
 }
 
+/// Whether a gesture contains swipe and standalone pan clauses, respectively.
+pub fn drag_clauses(spec: &str) -> (bool, bool) {
+    exact_motion::gesture::parse_gesture_dsl(spec)
+        .map(classify_drag)
+        .unwrap_or_default()
+}
+
+/// A computed gesture may gain a pan after launch.
+#[cfg(not(exact_core_product))]
+pub fn may_recognize_pan(plan: &Plan, node: &NodesRow) -> bool {
+    super::has_gesture(plan, node)
+        && known_gesture(plan, node).is_none_or(|dsl| classify_drag(dsl).1)
+}
+
+fn classify_drag(dsl: exact_motion::gesture::GestureDsl) -> (bool, bool) {
+    use exact_motion::gesture::{GestureClause, GestureProgram, GestureSpec, ReleaseRule};
+    let mut swipe = false;
+    let mut pan = false;
+    for clause in dsl.clauses {
+        match clause {
+            GestureClause::Program(GestureProgram::Single(p)) => {
+                swipe |= matches!(p.release, ReleaseRule::CommitThreshold { .. });
+            }
+            GestureClause::Recognizer {
+                spec: GestureSpec::Pan { .. },
+                ..
+            } => pan = true,
+            _ => {}
+        }
+    }
+    (swipe, pan)
+}
+
 /// A computed gesture may acquire a cue after launch.
 #[cfg(not(exact_core_product))]
 pub fn gesture_cues(plan: &Plan) -> bool {

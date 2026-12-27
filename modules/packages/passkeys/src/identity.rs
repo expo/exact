@@ -1,4 +1,6 @@
 pub const PACKAGE_ID: &str = "@exact/passkeys";
+pub const PROBE: &str = "getClientCapabilities";
+pub const CAPABILITIES: &str = "capabilities";
 pub const CORE: &str = "core";
 pub const CREATE: &str = "create";
 pub const GET: &str = "get";

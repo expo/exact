@@ -56,6 +56,8 @@ const HYBRID_VECTORS: &str = "assets/vectors.bin";
 const HYBRID_IBC: &str = "assets/app.ibc";
 const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
 const HYBRID_FONT_STACKS: &str = "assets/font-stacks.json";
+/// The rows of `event_streams` in `app.json`.
+const STREAMS_ASSET: &str = "assets/event-streams";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
 const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
 /// Core entries include the inventory for SDK resources, which are checked individually.
@@ -839,6 +841,7 @@ pub(crate) fn verify_hybrid_with(
     let mut dex_entries = Vec::new();
     let mut resources = native_views::resources::Receipt::default();
     let mut notices = None;
+    let mut stream_rows = None;
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
     let mut library_assets = BTreeMap::new();
@@ -894,6 +897,10 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            STREAMS_ASSET => {
+                stream_rows = Some(item);
+                sizes.plan += len;
+            }
             HYBRID_VECTORS => {
                 item.stored_asset("aapt2 -0 .bin")?;
                 sizes.resources += len;
@@ -1248,6 +1255,15 @@ pub(crate) fn verify_hybrid_with(
         &decoded_plan,
         uses_calls,
         options.all_features,
+        &dex_classes,
+        &android_dynsym,
+    )?;
+    let streams = (expected.manifest.as_ref())
+        .map(|manifest| manifest.android_streams(&decoded_plan, true))
+        .transpose()?;
+    jni::streams(
+        stream_rows.as_ref(),
+        streams.as_deref(),
         &dex_classes,
         &android_dynsym,
     )?;
