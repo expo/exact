@@ -72,6 +72,20 @@ component App:
 }
 
 #[test]
+fn seeded_window_opens_an_app_that_chooses_between_transitions() {
+    let chosen = SOURCE.replace(
+        "transition=\"opacity 200ms linear, translate",
+        "transition=(open ? \"none\" : \"opacity 200ms linear, translate",
+    );
+    let chosen = chosen.replace("0.5 20%, 1)\":", "0.5 20%, 1)\"):");
+    let app = admit(&chosen).unwrap();
+    let plan = contract::compile(&chosen).unwrap();
+    assert_eq!(app.provider(&plan), Provider::Motion);
+    let links = exact_linux_api::desktop_links();
+    exact_linux::Host::<(), ()>::admit(plan, links).unwrap();
+}
+
+#[test]
 fn seeded_unplayed_motion_is_refused_by_its_own_name() {
     for (from, to, name) in [
         (

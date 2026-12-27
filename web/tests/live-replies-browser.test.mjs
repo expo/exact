@@ -861,6 +861,15 @@ component LinkTool:
     await field.fill('| Link | Figure |\n| --- | --- |\n| [a](https://example.org/b\\\\|c) | ![x\\\\|y](c.png) |');
     expect(await reader.locator('td').evaluateAll(cells=>cells.map(cell=>[cell.textContent,cell.querySelector('a')?.href??''])))
       .toEqual([['a','https://example.org/b%7Cc'],['x|y','']]);
+    // A cell that changes keeps the characters that begin a block elsewhere.
+    for(const cells of [['# h','- x','> q','# **b**'],['## h','1. x','>','- *i* [a](https://example.org/)']]){
+      await field.fill('| A | B | C | D |\n| - | - | - | - |\n| '+cells.join(' | ')+' |');
+      const shown=cells.map(cell=>cell.replace(/\*+|\[|\]\(.*\)/g,''));
+      expect(await reader.locator('td').allTextContents()).toEqual(shown);
+      expect(await reader.locator('td :is(h1,h2,ul,ol,blockquote)').count()).toBe(0);
+    }
+    expect(await reader.locator('td a').textContent()).toBe('a');
+    expect(await reader.locator('td').last().locator('span').nth(1).evaluate(node=>node.style.fontStyle)).toBe('italic');
 
     const mixed=readFileSync(join(fixture,'table-and-image.md'),'utf8').trimEnd();
     await field.fill(mixed);

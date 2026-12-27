@@ -296,6 +296,8 @@ fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
             Default::default(),
             host.find(id).unwrap(),
             &mut title,
+            0,
+            &mut inline::Parts::default(),
             false,
         );
         (title, styles)
@@ -399,6 +401,8 @@ fn a_text_has_the_glyphs_that_pango_picks_for_its_language() {
             palette,
             node,
             &mut title,
+            0,
+            &mut inline::Parts::default(),
             false,
         )[..] else {
             panic!("{id} has one run");
@@ -422,5 +426,168 @@ fn a_text_has_the_glyphs_that_pango_picks_for_its_language() {
         let shown = shaped(&measurer().context, &run.attributes());
         assert_eq!(shown, shaped(&native.context, &size), "{id}");
         assert_eq!(shown.2, tag);
+    }
+}
+
+#[test]
+fn selectable_symbol_keeps_its_size_when_the_paragraph_wraps_in_either_direction() {
+    for (prefix, word) in [("A long start", "ready"), ("התחלה ארוכה", "מוכן")] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    text testId="line" user-select="text":
+      text "{prefix} "
+      text:
+        image "symbol:star" width=12 height=10 aria-label="Starred"
+        text "{word}"
+"#
+        ))
+        .unwrap();
+        let font = Font {
+            row: 24.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: None,
+        }
+        .measurer();
+        let context = font.context.clone();
+        let mut host: crate::Host = crate::Host::boot_measured(
+            plan,
+            "/",
+            (),
+            (),
+            (320, 200),
+            api::desktop_links(),
+            Box::new(font),
+        )
+        .unwrap();
+        host.frame().unwrap();
+        let view = host.view();
+        let mut title = String::new();
+        let mut parts = inline::Parts::default();
+        let styles = runs(
+            view.snapshot,
+            view.companion,
+            Default::default(),
+            host.find("line").unwrap(),
+            &mut title,
+            1,
+            &mut parts,
+            false,
+        );
+        let [piece] = parts.spaces.as_slice() else {
+            panic!("one inline symbol")
+        };
+        let space = piece.space;
+        assert_eq!((space.width, space.height), (12., 10.));
+        assert_eq!(
+            inline::copy(&title, 0..title.len(), [space.byte].into_iter()),
+            format!("{prefix} {word}")
+        );
+        let attrs = pango::AttrList::new();
+        space.apply(&attrs, &title);
+        let mut at = 0;
+        for run in styles {
+            run.apply(&attrs, at);
+            at = run.end;
+        }
+        let layout = pango::Layout::new(&context);
+        layout.set_attributes(Some(&attrs));
+        layout.set_text(&title);
+        let byte = space.byte as i32;
+        let first = layout.index_to_pos(byte);
+        assert_eq!(first.width().abs(), units(12.));
+        layout.set_width(layout.size().0 - 1);
+        let wrapped = layout.index_to_pos(byte);
+        assert!(wrapped.y() > first.y());
+        assert_eq!(wrapped.width().abs(), units(12.));
+        assert_eq!(
+            layout.index_to_line_x(byte, false).0,
+            layout.index_to_line_x(byte + JOIN.len() as i32, false).0
+        );
+    }
+}
+
+#[test]
+fn a_padded_run_collapses_the_spaces_around_it_and_fits_its_box() {
+    for (elements, shown) in [
+        (
+            r#"text "one "|text "two " padding="0 4px"|text " three""#,
+            "one two three",
+        ),
+        (
+            r#"text "one "|text " two" padding="0 4px"|text " three""#,
+            "one two three",
+        ),
+        (r#"text "one"|text " two" padding="0 4px""#, "one two"),
+        (r#"text "one "|text "two " padding="0 4px""#, "one two"),
+        (
+            r#"text "one "|text "two " padding="0 4px"|text " ""#,
+            "one two",
+        ),
+    ] {
+        let source_runs: String = elements
+            .split('|')
+            .map(|run| format!("        {run}\n"))
+            .collect();
+        let source = format!(
+            "component App:\n  view:\n    column align-items=\"start\":\n      text testId=\"line\" font-size=16:\n{source_runs}"
+        );
+        let font = Font {
+            row: 24.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: None,
+        }
+        .measurer();
+        let context = font.context.clone();
+        let mut host: crate::Host = crate::Host::boot_measured(
+            contract::compile(&source).unwrap(),
+            "/",
+            (),
+            (),
+            (320, 200),
+            api::desktop_links(),
+            Box::new(font),
+        )
+        .unwrap();
+        host.frame().unwrap();
+        let (view, node) = (host.view(), host.find("line").unwrap());
+        let (mut title, mut parts) = (String::new(), inline::Parts::default());
+        let palette = Default::default();
+        let styles = super::runs(
+            view.snapshot,
+            view.companion,
+            palette,
+            node,
+            &mut title,
+            1,
+            &mut parts,
+            false,
+        );
+        let signs = parts.spaces.iter().map(|p| p.space.byte);
+        assert_eq!(
+            inline::copy(&title, 0..title.len(), signs),
+            shown,
+            "{elements}"
+        );
+        let attrs = pango::AttrList::new();
+        parts
+            .spaces
+            .iter()
+            .for_each(|p| p.space.apply(&attrs, &title));
+        let mut at = 0;
+        for run in styles {
+            run.apply(&attrs, at);
+            at = run.end;
+        }
+        let layout = pango::Layout::new(&context);
+        layout.set_text(&title);
+        layout.set_attributes(Some(&attrs));
+        let width = (layout.size().0 as f32 / pango::SCALE as f32).ceil();
+        let measured = view.snapshot.item(node).unwrap().node.width;
+        assert!(width <= measured, "{elements}: {width} in {measured}");
     }
 }

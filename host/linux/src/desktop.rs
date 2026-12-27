@@ -48,6 +48,7 @@ mod ground;
 mod heif;
 mod height;
 mod hint;
+mod inline;
 pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
@@ -104,7 +105,6 @@ use gtk4::{
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
 use native::Native;
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -778,6 +778,9 @@ pub use start::{present, run};
 struct Options {
     #[cfg(feature = "notifications")]
     reminders: Option<reminders::Receiver>,
+    /// The numbers of `setAppBadge`, for the status item.
+    #[cfg(all(feature = "notifications", feature = "tray"))]
+    badges: Option<futures_channel::mpsc::UnboundedReceiver<u32>>,
     #[cfg(feature = "wayland-desktop")]
     first: Option<direct::First>,
     #[cfg(feature = "wayland-desktop")]
@@ -911,7 +914,7 @@ impl Options {
 
 fn window(
     name: String,
-    options: Options,
+    #[cfg_attr(not(feature = "tray"), allow(unused_mut))] mut options: Options,
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     #[cfg(feature = "wayland-desktop")]
@@ -924,6 +927,10 @@ fn window(
         }
     }
     gtk4::init().map_err(|e| e.to_string())?;
+    #[cfg(feature = "tray")]
+    if let Some(spec) = &mut options.tray {
+        spec.launches = options.entry.launches();
+    }
     glib::MainContext::default().block_on(session(name, options, launch))
 }
 
@@ -1084,7 +1091,12 @@ async fn session(
         let quit = port.as_ref().map_or(quit, |port| Box::new(port.quit()));
         #[cfg(not(feature = "commands"))]
         let kept = Rc::default();
-        tray::Tray::new(&window, &ground, input.clone(), spec, kept, quit)
+        let tray = tray::Tray::new(&window, &ground, input.clone(), spec, kept, quit);
+        #[cfg(feature = "notifications")]
+        if let Some(counts) = options.badges {
+            tray.follow_badge(counts);
+        }
+        tray
     });
     // A pending kinetic scroll can still ask for its frame clock in the
     // same main-loop iteration. Keep the window mapped until the loop exits.
@@ -1406,6 +1418,9 @@ async fn session(
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
     };
+    // The app no longer answers its icon or a later launch.
+    #[cfg(feature = "tray")]
+    drop(state.tray.take());
     #[cfg(feature = "notifications")]
     if let Some(task) = listener {
         task.abort();

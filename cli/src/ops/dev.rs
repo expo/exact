@@ -480,10 +480,7 @@ impl IosRunner {
             _ => None,
         };
         if let Some(why) = whole.as_ref().filter(|_| whole != self.whole) {
-            writeln!(
-                warnings,
-                "exact dev (iOS): {why}\nexact dev (iOS): The Exact checkout links the whole app instead."
-            )?;
+            writeln!(warnings, "exact dev (iOS): Linking a standalone app. {why}")?;
         }
         self.whole = whole;
         Ok(preview.host)

@@ -328,7 +328,7 @@ pub fn run_probe(
         path_str(&runtime),
     ]);
     args.push("-lExactModules".into());
-    if probe.name == "media-video" {
+    if matches!(probe.name, "media-video" | "notifications") {
         args.push("-lExactAppModules".into());
     }
     args.extend(include_args(probe.dir));

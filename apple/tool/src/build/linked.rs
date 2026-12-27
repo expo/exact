@@ -188,6 +188,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
     } = ctx;
     let further = Further {
         canvas: canvas_product.is_some(),
+        queries: own.config.queries.is_some(),
         served: origin.is_some() || auth.is_some() || !own.is_core(),
         share: share_code.is_some(),
         delivery: delivery_json.is_some(),
@@ -250,6 +251,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
 #[derive(Default)]
 struct Further {
     canvas: bool,
+    queries: bool,
     served: bool,
     share: bool,
     delivery: bool,
@@ -267,6 +269,7 @@ impl Further {
         let native = "a Swift package, a Rust module, a Metal shader or Swift outside a module";
         let parts = [
             ("a canvas", self.canvas),
+            ("a Rust query crate", self.queries),
             ("a watch app", own.watch.is_some()),
             ("a share target", self.share || declared("share_target")),
             ("a control", declared("controls")),

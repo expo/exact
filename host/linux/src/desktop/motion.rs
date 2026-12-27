@@ -328,10 +328,7 @@ impl State {
             self.drag(source, rest);
         }
         if self.still && follows.is_none() {
-            list.0.retain(|a| a.end_time().is_finite());
-            for animation in &mut list.0 {
-                (animation.duration, animation.delay) = (0., 0.);
-            }
+            crate::end_at_once(&mut list);
         }
         // `exact check` admits only the lists that the engine reads.
         let _ = self.engine.set_animations(key, &list);
