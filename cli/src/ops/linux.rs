@@ -304,7 +304,8 @@ fn described(
         if package.is_some() {
             return Err("Linux module calls cannot be combined with a Rust query worker".into());
         }
-        return Ok((providers::describe(root, plan, dev)?, None));
+        let app = providers::describe(map, plan, dev, release.is_some())?;
+        return Ok((app, None));
     }
     if let Some(package) = package {
         if root.join("logic").exists() {

@@ -121,41 +121,33 @@ fn submit(
     body: Option<&str>,
     url: Option<&str>,
 ) -> impl FnOnce() -> Result<(), String> {
-    let args = Value::record(vec![
-        body.map_or(Value::Option(None), |text| Value::some(Value::str(text))),
-        Value::str(id),
-        Value::Option(None),
-        url.map_or(Value::Option(None), |text| Value::some(Value::str(text))),
-        Value::str(title),
-    ]);
-    call(services, key, "scheduleLocal", args)
+    let some = |text| Value::some(Value::str(text));
+    let mut args = vec![("id", Value::str(id)), ("title", Value::str(title))];
+    args.extend(body.map(|text| ("body", some(text))));
+    args.extend(url.map(|text| ("tapUrl", some(text))));
+    call(services, key, "scheduleLocal", &args)
 }
 
 fn cancel(services: &mut Services, key: u64, id: &str) -> impl FnOnce() -> Result<(), String> {
-    call(
-        services,
-        key,
-        "cancelLocal",
-        Value::record(vec![Value::str(id)]),
-    )
+    call(services, key, "cancelLocal", &[("id", Value::str(id))])
 }
 
 fn call(
     services: &mut Services,
     key: u64,
     operation: &str,
-    args: Value,
+    args: &[(&str, Value)],
 ) -> impl FnOnce() -> Result<(), String> {
     let mail = Arc::new(Mailbox::default());
     let (wake, ready) = mpsc::channel();
     mail.wake_with(Box::new(move || wake.send(()).unwrap()));
-    let source = services
-        .exports
-        .iter()
-        .find(|(_, export)| export.operation == operation)
-        .unwrap()
-        .0
-        .clone();
+    let mut exports = services.gate.exports.iter();
+    let (source, export) = exports.find(|(_, e)| e.operation == operation).unwrap();
+    // An option that the caller leaves out is empty, as in a plan.
+    let value = |name: &String| args.iter().find(|(given, _)| given == name);
+    let fields = export.fields.iter().map(value);
+    let fields = fields.map(|given| given.map_or(Value::Option(None), |(_, value)| value.clone()));
+    let (source, args) = (source.clone(), Value::record(fields.collect()));
     services.call(&source, &[args], Answer::to(key, mail.clone()));
     move || {
         ready.recv_timeout(LIMIT).unwrap();

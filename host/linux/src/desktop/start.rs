@@ -132,13 +132,14 @@ pub fn run_providers(
     ))]
     let commands =
         api::providers::ReminderLinks::for_app(&app, &plan).is_some_and(|row| row.commands());
-    #[cfg(all(feature = "notifications", any(feature = "origin", feature = "script")))]
+    #[cfg(feature = "script")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
-        #[cfg(feature = "script")]
-        if let Some(code) = &data.module {
-            calls.application = Some(script::Worker::open(plan.clone(), code.clone(), None, ())?);
+        if let Some(module) = &data.module {
+            calls.run_script(&plan, module.clone())?;
         }
-        #[cfg(feature = "origin")]
+    }
+    #[cfg(all(feature = "notifications", feature = "origin"))]
+    if let Some(api::Payload::Providers(data)) = &app.payload {
         if let Some(envelope) = data.envelope()? {
             let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;

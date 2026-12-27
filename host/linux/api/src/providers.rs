@@ -153,8 +153,8 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         );
     }
     if data.collection.is_some() || data.module.is_some() {
-        if !reminders(plan) {
-            return Err("Use only local reminders with Linux collections or app.ts.".into());
+        if data.collection.is_some() && !reminders(plan) {
+            return Err("Use only local reminders with Linux collections.".into());
         }
         #[cfg(not(feature = "script"))]
         if data.module.is_some() {

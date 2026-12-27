@@ -1930,7 +1930,7 @@ as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
 its own arrays, such as a photo of 3 MB and the module's answer of the same
 size. Keep a larger file under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
-a module, because `app.ts` cannot call a module there.
+a module.
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android,
 Linux and Windows. On iOS and macOS, streams need Swift. Views, published values and

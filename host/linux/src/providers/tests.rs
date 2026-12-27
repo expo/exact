@@ -3,7 +3,7 @@ use crate::answer::{Mail, Mailbox};
 use exact_module_schema::local;
 use std::{fs, sync::mpsc, time::Duration};
 
-const LIMIT: Duration = Duration::from_secs(5);
+pub(super) const LIMIT: Duration = Duration::from_secs(5);
 
 fn fixture() -> (Plan, ModuleSchema) {
     answering("string", "", "value")
@@ -402,7 +402,7 @@ component App:
     }
 
     pub fn press(&self, calls: &mut Services, key: u64, operation: &str, mail: &Arc<Mailbox>) {
-        let mut exports = calls.exports.iter();
+        let mut exports = calls.gate.exports.iter();
         let (source, _) = exports.find(|(_, e)| e.operation == operation).unwrap();
         let args = Value::record(vec![Value::Number(2.), Value::str("sample")]);
         let args = if operation == "read" {
@@ -641,7 +641,7 @@ impl Driver {
             open: Box::new(move || Box::new(Held { entered, release })),
         };
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
-        let source = services.exports.keys().next().unwrap().clone();
+        let source = services.gate.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
         let (notify, ready) = mpsc::channel();
         mail.wake_with(Box::new(move || {
@@ -714,7 +714,13 @@ fn any_number_of_calls_wait_in_order_and_retired_ones_do_not_run() {
         .try_iter()
         .eq(rows.into_iter().map(|(_, row)| row)));
     assert_eq!(
-        d.services.shared.lock().unwrap().door.pending_call_count(),
+        d.services
+            .gate
+            .shared
+            .lock()
+            .unwrap()
+            .door
+            .pending_call_count(),
         0
     );
 }
@@ -725,7 +731,13 @@ fn seeded_wrong_reply_is_refused_and_a_panicking_owner_is_retired() {
     d.send(1, "invalid");
     assert!(d.reply(1).unwrap_err().contains("reply refused"));
     assert_eq!(
-        d.services.shared.lock().unwrap().door.pending_call_count(),
+        d.services
+            .gate
+            .shared
+            .lock()
+            .unwrap()
+            .door
+            .pending_call_count(),
         0
     );
     d.send(2, "panic");

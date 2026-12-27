@@ -186,11 +186,42 @@ pub fn package()->Result<Package,String>{
 }
 "#;
 
-pub(super) fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<api::App, String> {
-    if root.join("app.ts").exists() || root.join("app.ibc").exists() {
-        return Err("Linux module packages cannot yet be combined with an app worker".into());
+pub(super) fn describe(
+    map: &contract::SourceMap,
+    plan: &Plan,
+    dev: bool,
+    release: bool,
+) -> Result<api::App, String> {
+    let root = map.compiled_app_root();
+    if root.join("app.ibc").exists() {
+        return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());
     }
-    api::providers::describe(root, plan, dev, Sources::collect(root, plan)?.identity())
+    let sources = Sources::collect(root, plan)?;
+    let script = root.join("app.ts").exists();
+    if script {
+        let omit = if sources.camera {
+            "a module that uses the camera"
+        } else if sources.clipboard || sources.stage.files.contains_key(READER) {
+            "copyText and @exact/clipboard"
+        } else if !contract::kept_secret_names(root).is_empty() {
+            "kept secrets"
+        } else {
+            ""
+        };
+        if !omit.is_empty() {
+            return Err(format!(
+                "To call native modules beside app.ts on Linux, omit {omit}."
+            ));
+        }
+    }
+    let linked = api::providers::Linked {
+        input: sources.identity(),
+        collection: None,
+        module: script
+            .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
+            .transpose()?,
+    };
+    linked.describe(root, plan, dev)
 }
 
 pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
@@ -398,6 +429,10 @@ pub(super) fn link(
             features.push_str(&format!(r#"", "{name}"#));
         }
         lock = row.lock.to_owned();
+    } else if data.module.is_some() {
+        // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
+        features.push_str(r#"", "script"#);
+        lock = "script-Provider.lock".into();
     }
     if sources.stage.files.contains_key(READER) {
         features.push_str(r#"", "clipboard-read"#);

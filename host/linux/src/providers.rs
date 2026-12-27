@@ -87,6 +87,8 @@ mod library;
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
 pub(crate) mod portal_tests;
+#[cfg(all(feature = "script", feature = "providers"))]
+mod script;
 mod stream;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -386,28 +388,44 @@ impl Presentation {
     }
 }
 
+/// The one way in for a module call, from Contract or from app.ts.
+struct Gate {
+    foreground: Arc<Foreground>,
+    present: Mutex<Option<Present>>,
+    shared: Arc<Mutex<Session>>,
+    exports: BTreeMap<String, Export>,
+    workers: Mutex<BTreeMap<String, Worker>>,
+    #[cfg(feature = "notifications")]
+    destinations: Option<Box<Plan>>,
+}
+
+type Present = Box<dyn Fn(Notice) -> bool + Send>;
+
 pub struct Services {
-    #[cfg(all(feature = "script", feature = "notifications"))]
-    pub(crate) application: Option<crate::worker::Worker<false>>,
+    #[cfg(all(feature = "script", feature = "providers"))]
+    script: Option<script::Script>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     methods: BTreeMap<String, Method>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     pub(crate) mounts: Mounts,
     pub foreground: Arc<Foreground>,
-    present: Option<Box<dyn Fn(Notice) -> bool + Send>>,
-    shared: Arc<Mutex<Session>>,
-    exports: BTreeMap<String, Export>,
-    workers: BTreeMap<String, Worker>,
+    gate: Arc<Gate>,
     #[cfg(feature = "notifications")]
     reminders: Vec<Job>,
-    #[cfg(feature = "notifications")]
-    destinations: Option<Box<Plan>>,
 }
 
 impl Services {
     /// Whether a linked package answers `source`.
     pub fn answers(&self, source: &str) -> bool {
-        self.exports.contains_key(source)
+        self.gate.exports.contains_key(source)
+    }
+
+    /// Answer the plan's other sources with app.ts, which can call the linked packages.
+    #[cfg(all(feature = "script", feature = "providers"))]
+    pub(crate) fn run_script(&mut self, plan: &Plan, module: Vec<u8>) -> Result<(), String> {
+        let script = script::Script::open(plan.clone(), module, self.gate.clone())?;
+        self.script = Some(script);
+        Ok(())
     }
 
     #[cfg(feature = "providers")]
@@ -416,13 +434,14 @@ impl Services {
     }
 
     /// Give the window what it presents. Without one, a presentation is refused.
-    pub fn connect(&mut self, send: Box<dyn Fn(Notice) -> bool + Send>) {
-        self.present = Some(send);
+    pub fn connect(&mut self, send: Present) {
+        *self.gate.present.lock().unwrap() = Some(send);
     }
 
     #[cfg(feature = "providers")]
     pub(crate) fn retirement(&self, package: &str) -> Result<Arc<AtomicBool>, String> {
-        self.workers
+        let workers = self.gate.workers.lock().unwrap();
+        workers
             .get(package)
             .map(|worker| worker.retired.clone())
             .ok_or_else(|| format!("missing Linux owner {package}"))
@@ -551,88 +570,66 @@ impl Services {
             leases: Default::default(),
             pending: BTreeMap::new(),
         }));
+        let foreground = Arc::<Foreground>::default();
         Ok(Self {
-            #[cfg(all(feature = "script", feature = "notifications"))]
-            application: None,
-            foreground: Arc::default(),
+            #[cfg(all(feature = "script", feature = "providers"))]
+            script: None,
+            foreground: foreground.clone(),
             #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
             mounts: Mounts::default(),
             #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
             methods,
-            present: None,
-            shared,
-            exports,
-            workers,
+            gate: Arc::new(Gate {
+                foreground,
+                present: Mutex::default(),
+                shared,
+                exports,
+                workers: Mutex::new(workers),
+                #[cfg(feature = "notifications")]
+                destinations: exact_module_schema::local::routed_reminders(plan)
+                    .then(|| Box::new(plan.clone())),
+            }),
             #[cfg(feature = "notifications")]
             reminders: Vec::new(),
-            #[cfg(feature = "notifications")]
-            destinations: exact_module_schema::local::routed_reminders(plan)
-                .then(|| Box::new(plan.clone())),
         })
     }
 }
 
-/// A panic that unwinds out of a call ends the session. What a worker shares is behind a
-/// mutex, which remembers it.
-impl std::panic::UnwindSafe for Services {}
-
-impl Calls for Services {
-    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
-    fn view_command(&self, name: &str, args: &[Value]) -> Option<ViewCommand> {
-        let method = self.methods.get(name)?;
-        let owner = self.foreground.interval()?;
-        let mut fields = arguments(&method.fields, args).ok()?;
-        let target = fields.remove("target")?;
-        let address = self.mounts.unique(&method.tag, target.as_str()?)?;
-        Some(ViewCommand {
-            owner,
-            address,
-            name: method.name.clone(),
-            fields,
-            result: method.result.clone(),
-            answer: None,
-        })
+impl Gate {
+    fn notify(&self, notice: Notice) -> bool {
+        let present = self.present.lock().unwrap();
+        present.as_ref().is_some_and(|send| send(notice))
     }
 
-    #[cfg(feature = "clipboard")]
-    fn write_text(&self, text: &str) {
-        let owner = self.foreground.interval();
-        if let (Some(send), Some(owner)) = (&self.present, owner) {
-            send(Notice::Write(owner, text.to_owned()));
-        }
-    }
-
-    fn cancellable() -> bool {
-        true
-    }
-
-    fn cancel(&mut self, key: u64) {
+    fn cancel(&self, key: u64) {
         let (presented, line) = self.shared.lock().unwrap().retire(key);
         if let Some(line) = line {
             line.close();
         }
         if presented {
-            if let Some(send) = &self.present {
-                send(Notice::Cancel(key));
-            }
+            self.notify(Notice::Cancel(key));
         }
     }
 
-    fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
-        // `view_command` found no view for it.
-        #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
-        if self.methods.contains_key(source) {
-            return answer.complete(Err(target_gone()));
-        }
-        #[cfg(all(feature = "script", feature = "notifications"))]
-        if !self.exports.contains_key(source) {
-            if let Some(worker) = &mut self.application {
-                return worker.call(source, args, answer);
-            }
-        }
+    fn dispatch(&self, package: &str, job: Job) {
+        let mut workers = self.workers.lock().unwrap();
+        workers
+            .get_mut(package)
+            .unwrap()
+            .dispatch(&self.shared, job);
+    }
+
+    /// Admit a call. A service's job comes back for the caller to dispatch. The window and a
+    /// refusal need nothing more.
+    fn admit<'a>(
+        &self,
+        export: Option<&'a Export>,
+        args: &[Value],
+        answer: Answer,
+    ) -> Option<(&'a str, Job)> {
         let key = answer.key();
         let prepare = || {
-            let export = self.exports.get(source).ok_or("unknown module operation")?;
+            let export = export.ok_or("unknown module operation")?;
             let fields = export.arguments(args)?;
             #[cfg(feature = "notifications")]
             if export.package == NOTIFICATIONS {
@@ -652,7 +649,10 @@ impl Calls for Services {
         };
         let (export, mut job) = match prepare() {
             Ok(request) => request,
-            Err(e) => return answer.give(Err(e)),
+            Err(e) => {
+                answer.give(Err(e));
+                return None;
+            }
         };
         let line = export
             .stream
@@ -685,7 +685,9 @@ impl Calls for Services {
                 arguments: job.arguments,
                 key,
                 cancelled: job.context.cancelled,
-                retired: self.workers[&export.package].retired.clone(),
+                retired: self.workers.lock().unwrap()[&export.package]
+                    .retired
+                    .clone(),
                 #[cfg(feature = "clipboard-read")]
                 output: job.context.output,
             };
@@ -694,13 +696,73 @@ impl Calls for Services {
             } else {
                 Notice::Open(request)
             };
-            if !self.present.as_ref().is_some_and(|send| send(notice)) {
+            if !self.notify(notice) {
                 complete(&self.shared, key, Err("editor unavailable".into()));
             }
-            return;
+            return None;
         }
+        Some((&export.package, job))
+    }
+}
+
+/// A panic that unwinds out of a call ends the session. What a worker shares is behind a
+/// mutex, which remembers it.
+impl std::panic::UnwindSafe for Services {}
+
+impl Calls for Services {
+    #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+    fn view_command(&self, name: &str, args: &[Value]) -> Option<ViewCommand> {
+        let method = self.methods.get(name)?;
+        let owner = self.foreground.interval()?;
+        let mut fields = arguments(&method.fields, args).ok()?;
+        let target = fields.remove("target")?;
+        let address = self.mounts.unique(&method.tag, target.as_str()?)?;
+        Some(ViewCommand {
+            owner,
+            address,
+            name: method.name.clone(),
+            fields,
+            result: method.result.clone(),
+            answer: None,
+        })
+    }
+
+    #[cfg(feature = "clipboard")]
+    fn write_text(&self, text: &str) {
+        let owner = self.foreground.interval();
+        if let Some(owner) = owner {
+            self.gate.notify(Notice::Write(owner, text.to_owned()));
+        }
+    }
+
+    fn cancellable() -> bool {
+        true
+    }
+
+    fn cancel(&mut self, key: u64) {
+        #[cfg(all(feature = "script", feature = "providers"))]
+        if let Some(script) = &self.script {
+            script.cancel(key);
+        }
+        self.gate.cancel(key);
+    }
+
+    fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
+        // `view_command` found no view for it.
+        #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
+        if self.methods.contains_key(source) {
+            return answer.complete(Err(target_gone()));
+        }
+        #[cfg(all(feature = "script", feature = "providers"))]
+        if let Some(script) = self.script.as_ref().filter(|_| !self.answers(source)) {
+            return script.call(source, args, answer);
+        }
+        let export = self.gate.exports.get(source);
+        let Some((package, job)) = self.gate.admit(export, args, answer) else {
+            return;
+        };
         #[cfg(feature = "notifications")]
-        if export.package == NOTIFICATIONS {
+        if package == NOTIFICATIONS {
             // The portal may acknowledge a post before the desktop assigns it
             // an id. Send only the last valid post or cancellation per id this turn.
             for prior in &mut self.reminders {
@@ -711,26 +773,20 @@ impl Calls for Services {
             self.reminders.push(job);
             return;
         }
-        self.workers
-            .get_mut(&export.package)
-            .unwrap()
-            .dispatch(&self.shared, job);
+        self.gate.dispatch(package, job);
     }
 
     #[cfg(feature = "notifications")]
     fn flush_reminders(&mut self) {
         for job in self.reminders.drain(..) {
-            self.workers
-                .get_mut(NOTIFICATIONS)
-                .unwrap()
-                .dispatch(&self.shared, job);
+            self.gate.dispatch(NOTIFICATIONS, job);
         }
     }
 }
 
 impl Drop for Services {
     fn drop(&mut self) {
-        let mut session = self.shared.lock().unwrap();
+        let mut session = self.gate.shared.lock().unwrap();
         let keys: Vec<_> = session.pending.keys().copied().collect();
         let lines: Vec<_> = keys
             .into_iter()

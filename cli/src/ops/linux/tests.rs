@@ -243,6 +243,57 @@ fn seeded_a_package_that_sends_from_typescript_needs_certificates() {
 }
 
 #[test]
+fn seeded_app_ts_calls_the_modules_of_a_linux_app() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+    let write = |name, text: &str| std::fs::write(root.join(name), text).unwrap();
+    let app = "component App:\n  mutation read as shape string\n  action go:\n    send read = label(\"a\")\n  view:\n    button \"Read\" press=go\n";
+    let manifest =
+        r#"{"app":{"id":"org.example.meter","name":"Meter"},"packages":["local/meter"]}"#;
+    write("app.json", manifest);
+    write("app.contract", app);
+    write("modules/meter/linux/lib.rs", "// The build compiles it.");
+    let module = "type Reading = { name: string, count: number }\nmodule:\n  async read(name: string) -> Reading\n";
+    write("modules/meter/module.contract", module);
+    let calls = r#"import { read } from "local/meter";
+export async function label(name: string): Promise<string> { return (await read({ name })).name; }"#;
+    write("app.ts", calls);
+    let build = || super::compile(root, false, None);
+    let (app, plan, _) = build().unwrap();
+    assert_eq!(app.provider(&plan), super::api::Provider::Providers);
+    let bytes = super::api::encode(&app, &plan).unwrap();
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(&bytes).into();
+    let (opened, _) = super::api::providers::decode(&bytes, digest).unwrap();
+    let Some(super::api::Payload::Providers(data)) = opened.payload else {
+        panic!("expected linked modules")
+    };
+    assert!(data.module.is_some() && data.collection.is_none());
+
+    // The build names what cannot be beside a module.
+    let refused = |reason: &str| {
+        let error = build().err().expect(reason);
+        assert!(error.contains(reason), "{error}");
+    };
+    write("app.ts", &calls.replace("read({", "erase({"));
+    refused("erase");
+    let sends = format!("import {{ fetch }} from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\n{calls}")
+        .replace(").name;", ").name + fetch(\"https://a.test\");");
+    write("app.ts", &sends);
+    refused("native modules");
+    write("app.ts", calls);
+    let copies = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    write(
+        "app.contract",
+        &copies.replace("    send", "    copyText(\"a\")\n    send"),
+    );
+    refused("copyText");
+}
+
+#[test]
 fn a_link_drags_only_the_app_files_that_app_ts_can_read() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
