@@ -320,7 +320,7 @@ extension SessionView {
     defer { clearDepartingLayers() }
     var touched = Set(withLanguages(revision.presented, revision))
     #if APPEARANCE
-      for id in revision.raising + movedChildren {
+      for id in raisedNodes(self, revision, revision.raising) + movedChildren {
         let view = views[id]
         let mounted: SceneTier = view != nil ? .view : layers[id] != nil ? .layer : .nothing
         let next = snapshot.node(id).map { presentationTier($0, snapshot) } ?? .nothing
@@ -879,6 +879,7 @@ extension SessionView {
       recordMountedScrollOrigins(scrolls)
     #endif
     refreshButtonMenus(self)
+    flyAppliedElements(self)
     return autofocus
   }
   #if !APPEARANCE
@@ -989,7 +990,7 @@ extension SessionView {
     }
   }
   private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
-    if contextView(self, n) || keySurfaceView(self, n) { return SceneTier.view }
+    if contextView(self, n) || keySurfaceView(self, n) || sharesElement(self, n) { return .view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
@@ -1417,6 +1418,9 @@ private func bindPressFeedback(_: some UIView, _: UInt32) {}
 private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64, _: Bool) -> Bool {
   false
 }
+private func raisedNodes<T>(_: some UIView, _: SceneRevision, _ ids: T) -> T { ids }
+private func sharesElement(_: some UIView, _: ExactSceneNode) -> Bool { false }
+private func flyAppliedElements(_: some UIView) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {
