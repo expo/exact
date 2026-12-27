@@ -53,6 +53,12 @@ const NAMES: [&str; 16] = [
 
 pub(super) const GROUP: &str = "$group:";
 
+/// Whether the page keeps what waits for a view in `turn.waits` (`blur-retry.js`), which needs the
+/// router's `split-blur` hooks. `departs` says that a field can write as the person leaves it.
+pub(crate) fn holds_waits(plan: &Plan, departs: bool) -> bool {
+    departs || !plan.route_guards.is_empty() || crate::admission::auth::declared(plan)
+}
+
 /// Direct comparisons need no evaluation. A stack row must refer to the entry
 /// at its own lexical depth, even inside the implicit not-found conditional.
 fn direct<'p>(plan: &'p Plan, id: usize) -> Option<&'p str> {
@@ -492,7 +498,7 @@ pub(super) fn split(
             if login {
                 out.push_str(&crate::events::compact_script(include_str!("view-late.js")));
             }
-            if blur || guards || login {
+            if holds_waits(plan, blur) {
                 // A guarded visit can outlive a session change even without a field.
                 // Capture clears the old wait before the entry listener installs the new one.
                 let retry = include_str!("blur-retry.js");

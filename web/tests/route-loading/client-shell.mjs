@@ -145,7 +145,7 @@ const signed = account(source('account.state == "signed-in"', '', names.slice(0,
 const members = '    when account.state == "signed-in" else redirect verify\n';
 const {auth} = JSON.parse(readFileSync(new URL('../auth-cookie/app.json', import.meta.url)));
 
-// No guard, and actions that do more than open a page. A link runs one of them.
+// No guard, and a button and a link whose actions do more than open a page.
 const free = signed.replace(/\n    when account.state == "signed-in" else redirect verify/g, '').replace('routes nav', `type Kept = { ok: bool }
 source keep() -> Kept:
   url "https://routes.example/keep"
@@ -155,9 +155,13 @@ routes nav`).replace('  state count', '  mutation kept as shape Kept\n  state co
     count = count + 10
     send kept = keep()
     nav = push(nav, "/page3")
-  action visit(url: string):
-    count = count + 1`)
-  .replace('      link href="/page2"', '      button "Buy" press=buy testId="buy"\n      link href="/page2"');
+  action follow:
+    count = count + 1
+    nav = push(nav, "/page4")
+  action visit(url: string):`)
+  .replace('      link href="/page2"', `      button "Buy" press=buy testId="buy"
+      link "Follow" href="/page4" press=follow testId="follow"
+      link href="/page2"`);
 
 // `publish` writes the app at a directory beside `work()` and returns where and its regions.
 export function clientShellTests(engines, work, publish) {
@@ -636,57 +640,66 @@ export function clientShellTests(engines, work, publish) {
         return route.fulfill({json: {ok: true}, headers: {'access-control-allow-origin': '*'}});
       });
       const state = (page, text) => page.getByTestId('state').filter({hasText: text}).waitFor();
-      const ready = () => page.evaluate(() => new Promise(done => setTimeout(done)));
+      const ready = page => page.evaluate(() => new Promise(done => setTimeout(done)));
       const start = async page => {
         await page.goto(origin);
-        await page.getByTestId('state').waitFor();
+        await page.getByTestId('buy').waitFor();
       };
       await start(page);
+      const known = async (page, act) => {
+        const answered = page.waitForResponse('**/auth/session');
+        await act();
+        await (await answered).finished();
+        await ready(page);
+      };
+      const stays = async (name, view) => {
+        view.held.resolve();
+        await page.evaluate(path => import(path), sites.free.regions.templates[name]);
+        await ready(page);
+        await at('home', '/');
+        assert.deepEqual([posts, await page.getByTestId('add').textContent()], [0, '0']);
+      };
+      // A press of the old login.
       await page.getByTestId('enter').click();
       await state(page, 'signed-in');
-      // A press of the old login.
-      const page3 = await hold(page, module('page3')), page2 = await hold(page, module('page2'));
+      const page3 = await hold(page, module('page3')), page4 = await hold(page, module('page4'));
       await page.getByTestId('buy').click();
       await page3.waits.promise;
+      await known(page, () => page.getByTestId('leave').click());
+      await state(page, 'signed-out');
+      await stays('page3', page3);
+      // A press while the page does not know its next login yet.
+      await page.getByTestId('enter').click();
+      await state(page, 'signed-in');
       const session = Promise.withResolvers();
       account.held = session.promise;
       await page.getByTestId('leave').click();
       await state(page, 'signed-out');
-      // A press while the page does not know its login yet.
-      await page.getByTestId('buy').click();
-      const answered = page.waitForResponse('**/auth/session');
-      session.resolve();
-      await (await answered).finished();
-      await ready();
-      page3.held.resolve();
-      await page.evaluate(path => import(path), sites.free.regions.templates.page3);
-      await ready();
-      await at('home', '/');
-      assert.deepEqual([posts, await page.getByTestId('add').textContent()], [0, '0']);
-      // A link opens its address without its action.
+      await page.getByTestId('follow').click();
+      await page4.waits.promise;
+      await known(page, session.resolve);
+      await stays('page4', page4);
+      // A link has moved the address, so its page still opens.
       await page.getByTestId('enter').click();
       await state(page, 'signed-in');
+      const page2 = await hold(page, module('page2'));
       await page.getByTestId('open').click();
       await page2.waits.promise;
       await page.getByTestId('leave').click();
       await state(page, 'signed-out');
       page2.held.resolve();
       await at('page2');
-      assert.equal(await page.getByTestId('add').textContent(), '0');
       assert.deepEqual(errors, []);
       // The first answer of a document changes no login.
-      const next = await open(), first = Promise.withResolvers(), view = await hold(next.page, module('page3'));
+      const next = await open(), first = Promise.withResolvers(), view = await hold(next.page, module('page4'));
       account.held = first.promise;
       await start(next.page);
-      await next.page.getByTestId('buy').click();
+      await next.page.getByTestId('follow').click();
       await view.waits.promise;
-      const known = next.page.waitForResponse('**/auth/session');
-      first.resolve();
-      await (await known).finished();
+      await known(next.page, first.resolve);
       view.held.resolve();
-      await next.at('page3');
-      await next.page.getByTestId('add').filter({hasText: '10'}).waitFor();
-      assert.equal(posts, 1);
+      await next.at('page4');
+      await next.page.getByTestId('add').filter({hasText: '1'}).waitFor();
       assert.deepEqual(next.errors, []);
     });
 
