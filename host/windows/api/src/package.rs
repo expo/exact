@@ -105,6 +105,10 @@ pub struct App {
     /// Sample rows that the installed copy can edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<exact_linux_api::Binding>,
+    /// The streams that `event_streams` declares, as `contract::Manifest::native_streams` gives
+    /// them (LLP 1016.000 D11).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub streams: String,
     /// How long the pointer and the focus rest on a button before its hint opens.
     #[serde(default, skip_serializing_if = "unset")]
     pub hints: exact_linux_api::hints::Delays,
@@ -176,7 +180,7 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         .as_object()
         .is_some_and(|rows| !rows.is_empty())
     {
-        return Err("Windows does not draw app surfaces yet. Build this app for iOS, macOS or Linux, or leave the canvas out.".into());
+        return Err("Windows does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.".into());
     }
     let name = json["app"]["name"].as_str().unwrap_or("Exact").trim();
     if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
@@ -205,6 +209,7 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         dev,
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
+        streams: String::new(),
         #[cfg(feature = "modules")]
         providers: None,
     })

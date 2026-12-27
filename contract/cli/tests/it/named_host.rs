@@ -53,38 +53,79 @@ fn said(source: &str, ships: &str, host: Option<&str>) -> Vec<String> {
     ids
 }
 
-/// The hosts that play a file themselves refuse a player with several, but not in a file or an arm
-/// that they never load.
+/// A browser chooses among the files of a player. An app keeps the first that it can play, and only
+/// an Android app a stacked one. Linux and Windows take one `src`.
 #[test]
-fn only_the_web_takes_several_files_for_one_player() {
-    const CLIP: &str = "component Clip:\n  view:\n    video:\n      source \"assets/a.webm\"\n";
+fn a_host_that_plays_one_file_keeps_the_first_that_it_can() {
+    let clip = |files: &str| format!("component Clip:\n  view:\n    video muted=true:\n{files}");
+    let webm = "      source \"assets/a.webm\" type=\"video/webm; codecs=vp9\"\n";
+    let mov = "      source src=\"assets/a.mov\" type=\"video/quicktime; codecs=hvc1\"\n";
+    let mp4 = "      source \"assets/a.mp4\" type=\"video/mp4\"\n";
+    let stacked = "      source \"assets/s.mp4\" type=\"video/mp4\" alpha=\"stacked\"\n";
     let dir = std::env::temp_dir().join(format!("exact-clip-sources-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let app = dir.join("app.contract");
-    let check = |host| {
+    let files = |host| {
         let mut session = contract::CompileSession::new();
-        let refused = session.check_target(&app, Some(host), &mut Default::default());
-        refused.err().map(|errors| errors[0].message.clone())
+        match session.check_target(&app, Some(host), &mut Default::default()) {
+            Ok(contract::PortCompiled::Ordinary(plan, _)) => Ok(plan
+                .strings
+                .iter()
+                .filter(|text| text.starts_with("assets/") || *text == "stacked")
+                .map(str::to_owned)
+                .collect::<Vec<_>>()),
+            Ok(_) => panic!("no plan"),
+            Err(errors) => Err(errors[0].message.clone()),
+        }
     };
     let manifest = r#"{"app":{"id":"org.example.clip","name":"Clip"},"host":{"web":{},"ios":{}}}"#;
     std::fs::write(dir.join("app.json"), manifest).unwrap();
-    std::fs::write(&app, CLIP).unwrap();
-    assert_eq!(check("web"), None);
-    for host in ["ios", "macos", "android", "linux", "windows"] {
-        let message = check(host).unwrap();
+    std::fs::write(&app, clip(&format!("{webm}{mov}"))).unwrap();
+    assert_eq!(files("web").unwrap(), ["assets/a.webm", "assets/a.mov"]);
+    for host in ["ios", "macos"] {
+        assert_eq!(files(host).unwrap(), ["assets/a.mov"], "{host}");
+    }
+    for host in ["linux", "windows"] {
+        let message = files(host).unwrap_err();
         let want = format!("For {host}, give the `video` one `src`");
         assert!(message.contains(&want), "{message}");
     }
+    let message = files("android").unwrap_err();
+    assert!(message.contains("android plays none"), "{message}");
+    std::fs::write(&app, clip(&format!("{webm}{mov}{mp4}"))).unwrap();
+    assert_eq!(files("android").unwrap(), ["assets/a.mp4"]);
+    // Every other host leaves the stacked file out, wherever it stands.
+    std::fs::write(&app, clip(&format!("{stacked}{webm}{mp4}"))).unwrap();
+    assert_eq!(files("web").unwrap(), ["assets/a.webm", "assets/a.mp4"]);
+    assert_eq!(files("ios").unwrap(), ["assets/a.mp4"]);
+    std::fs::write(&app, clip(&format!("{webm}{mp4}{stacked}"))).unwrap();
+    assert_eq!(files("android").unwrap(), ["assets/s.mp4", "stacked"]);
+    std::fs::write(&app, clip(stacked)).unwrap();
+    for (host, want) in [("web", "Only Android"), ("ios", "ios plays none")] {
+        let message = files(host).unwrap_err();
+        assert!(message.contains(want), "{message}");
+    }
+    // A MIME type may be written in capitals, and without one the file's ending decides.
+    let open =
+        "      source \"assets/a.webm\" type=\"video/WebM\"\n      source \"assets/b.OGV\"\n";
+    std::fs::write(&app, clip(&format!("{open}{mov}{mp4}"))).unwrap();
+    assert_eq!(files("ios").unwrap(), ["assets/a.mov"]);
+    assert_eq!(files("android").unwrap(), ["assets/a.mp4"]);
+    std::fs::write(&app, clip(webm)).unwrap();
+    let message = files("ios").unwrap_err();
+    assert!(
+        message.contains("ios plays none of these files"),
+        "{message}"
+    );
+    // A host reads no `source` in a file that it never loads.
     let whole =
         "use Clip from \"./clip.contract\" by platform\ncomponent App:\n  view:\n    Clip()\n";
     std::fs::write(&app, whole).unwrap();
-    std::fs::write(dir.join("clip.contract"), CLIP).unwrap();
-    std::fs::write(
-        dir.join("clip.ios.contract"),
-        "component Clip:\n  view:\n    video \"assets/a.mov\"\n",
-    )
-    .unwrap();
-    assert_eq!((check("web"), check("ios")), (None, None));
+    std::fs::write(dir.join("clip.contract"), clip(webm)).unwrap();
+    let own = "component Clip:\n  view:\n    video \"assets/a.mp4\"\n";
+    std::fs::write(dir.join("clip.android.contract"), own).unwrap();
+    assert_eq!(files("web").unwrap(), ["assets/a.webm"]);
+    assert_eq!(files("android").unwrap(), ["assets/a.mp4"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -31,7 +31,7 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
 }
 
 #[test]
-fn compositionstart_needs_the_web_or_android() {
+fn linux_and_windows_refuse_compositionstart() {
     let app = include_str!("../../../../apple/tool/tests/fields/composition.contract")
         .replace("compositionend=", "compositionstart=");
     for host in ["web", "android", "ios", "macos", "linux", "windows"] {
@@ -45,7 +45,7 @@ fn compositionstart_needs_the_web_or_android() {
                 ),
             ],
         );
-        let admitted = matches!(host, "web" | "android");
+        let admitted = matches!(host, "web" | "android" | "ios" | "macos");
         assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
         assert_eq!(
             report
@@ -59,7 +59,7 @@ fn compositionstart_needs_the_web_or_android() {
 }
 
 #[test]
-fn pointercancel_needs_the_web_android_or_a_range_on_linux() {
+fn pointercancel_needs_the_web_android_windows_or_a_range_on_linux() {
     let app = |handles: &str, around: &str| {
         format!(
             r#"component App:
@@ -93,8 +93,11 @@ fn pointercancel_needs_the_web_android_or_a_range_on_linux() {
     };
     for host in ["web", "linux", "macos", "ios", "android", "windows"] {
         let (admitted, text) = check(host, &app(press, "gap=0"));
-        let hears = matches!(host, "web" | "linux" | "android");
-        assert_eq!(admitted, hears, "{host} {text}");
+        assert_eq!(
+            admitted,
+            matches!(host, "web" | "linux" | "android" | "windows"),
+            "{host} {text}"
+        );
         for part in ["pointercancel", "the value from its last `change`"] {
             assert_eq!(text.contains(part), !admitted, "{host} {text}");
         }
@@ -106,7 +109,7 @@ fn pointercancel_needs_the_web_android_or_a_range_on_linux() {
 }
 
 #[test]
-fn writingsuggestions_needs_the_web() {
+fn writingsuggestions_needs_the_web_or_an_apple_host() {
     let app = br#"component App:
   state answer = ""
   action edit(value: string):
@@ -126,18 +129,15 @@ fn writingsuggestions_needs_the_web() {
                 ),
             ],
         );
-        assert_eq!(
-            report.exit_code,
-            i32::from(host != "web"),
-            "{host} {report:?}"
-        );
+        let admitted = matches!(host, "web" | "ios" | "macos");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
         assert_eq!(
             report
                 .findings
                 .iter()
                 .any(|d| d.message.contains("`writingsuggestions`")
                     && d.message.contains("`spellcheck`")),
-            host != "web",
+            !admitted,
             "{host} {report:?}"
         );
     }

@@ -10,6 +10,7 @@ const TALKS: &str = r#"component App:
   state locked = false
   state gone = false
   state covered = false
+  state hidden = false
   action down(e: PointerEvent):
     log = `${log}down ${e.pointerType} ${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY} ${e.buttons} ${e.pressure} ${e.pointerId} ${e.isPrimary} ${e.shiftKey};`
   action move(e: PointerEvent):
@@ -24,13 +25,16 @@ const TALKS: &str = r#"component App:
     gone = true
   action cover:
     covered = true
+  action hide:
+    hidden = true
   view:
     main width=390 height="100%":
       text log testId="log"
       button "Lock" press=lock testId="lock"
       button "Remove" press=remove testId="remove"
       button "Cover" press=cover testId="cover"
-      column inert=covered:
+      button "Hide" press=hide testId="hide"
+      column inert=covered display=(hidden ? "none" : "flex"):
         if !gone:
           button "Talk" pointerdown=down pointermove=move pointerup=up pointercancel=cancel disabled=locked testId="talk"
         button "Plain" pointerdown=down pointerup=up disabled=locked testId="plain"
@@ -143,6 +147,7 @@ fn a_hold_ends_once_on_an_element_that_the_app_disabled_or_covered() {
         ("lock", CANCEL),
         ("cover", CANCEL),
         ("cover", UP),
+        ("hide", CANCEL),
     ] {
         let mut app = App::open();
         let (talk, plain, tap) = (app.node("talk"), app.node("plain"), app.node("tap"));

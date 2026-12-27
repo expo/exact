@@ -73,7 +73,7 @@ component App:
 }
 
 #[test]
-fn only_the_web_and_apple_targets_read_an_event_stream() {
+fn a_target_without_a_stream_reader_refuses_the_declaration() {
     let app = App::new("event-stream-target");
     let source = r#"source updates() -> string:
   url "https://example.test/updates"
@@ -93,8 +93,8 @@ component App:
         ("ios", true),
         ("macos", true),
         ("android", false),
-        ("linux", false),
-        ("windows", false),
+        ("linux", true),
+        ("windows", true),
     ] {
         let mut args = PLAIN.to_vec();
         args.extend(["--target", target]);
@@ -115,6 +115,42 @@ component App:
     let errors = diagnostics(&app.run(&args), 1);
     let message = errors[0]["message"].as_str().unwrap();
     assert!(message.contains("must select one declared root resource"));
+}
+
+#[test]
+fn the_accept_header_of_a_stream_selects_ndjson_and_nothing_else() {
+    let app = App::new("event-stream-accept");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},
+          "event_streams":{"value":{"on_event":"record"}}}"#,
+    );
+    let rows = |header: &str| {
+        let source = format!(
+            r#"source updates(kind: string) -> string:
+  url "https://example.test/updates"
+{header}component App:
+  resource value = updates("application/x-ndjson") as shape string else empty()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    text `${{count}} ${{value}}`
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        contract::Manifest::read(&app.0)
+            .unwrap()
+            .native_streams(&plan, true)
+    };
+    assert_eq!(rows("").unwrap(), "value record - - 60000 0 0");
+    let ndjson = rows("  header \"accept\" \"Application/X-NDJSON\"\n");
+    assert_eq!(ndjson.unwrap(), "value record - - 60000 0 1");
+    // The build chooses the reader, so an argument cannot name the format.
+    for value in ["application/json", "{kind}"] {
+        let refusal = rows(&format!("  header \"Accept\" \"{value}\"\n")).unwrap_err();
+        assert!(refusal.contains("`application/x-ndjson`"), "{refusal}");
+    }
 }
 
 #[test]
