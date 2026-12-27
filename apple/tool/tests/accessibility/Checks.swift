@@ -207,6 +207,14 @@ final class AccessibilityChecks {
     guard step < moves.count else { return finish() }
     waitingFor = snapshot.header.revision
     step += 1
+    if step == 2 {
+      // Notifications between disposal and the next session must not leave the reader.
+      disposeAccess(host)
+      NotificationCenter.default.post(
+        name: UIAccessibility.elementFocusedNotification, object: nil,
+        userInfo: [UIAccessibility.focusedElementUserInfoKey: field])
+      MainActor.assumeIsolated { watchAccessFocus(host) }
+    }
     for name in moves[step - 1] {
       guard let id = node(name), let element = host.views[id] ?? host.accessObject(id) else {
         failures.append("no element for \(name)")
@@ -795,3 +803,5 @@ final class AccessibilityChecks {
     } catch { NSLog("accessibility report refused: %@", String(describing: error)) }
   }
 }
+
+private func watchAccessFocus(_: some UIView) {}

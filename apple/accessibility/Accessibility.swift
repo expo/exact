@@ -702,6 +702,7 @@ import UIKit
       }
     #endif
     func clearAccessibilityState() {
+      stopAccessFocus(self)
       accessObjects.removeAll()
       presentedStates.removeAll()
       liveRegionCadence.removeAll()
@@ -712,6 +713,7 @@ import UIKit
       openModal = nil
     }
   }
+  private func stopAccessFocus(_: some UIView) {}
   func disposeAccess(_ view: SessionView) { view.clearAccessibilityState() }
 #endif
 

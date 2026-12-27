@@ -5,7 +5,6 @@ import UIKit
 @MainActor private final class AccessFocus: NSObject {
   static let key = unsafeBitCast(AccessFocus.self, to: UnsafeRawPointer.self)
   private weak var host: SessionView?
-  private var told: (node: UInt32, generation: UInt32)?
 
   init(_ host: SessionView) {
     self.host = host
@@ -34,14 +33,10 @@ import UIKit
   private func report(_ element: Any?) {
     guard let host, let scene = host.snapshot else { return }
     let next = node(element, host).flatMap(scene.node)
-    guard next?.node != told?.node || next?.generation != told?.generation,
-      let target = (next?.node ?? scene.order.first).flatMap(scene.nativeTarget)
-    else { return }
-    if host.nativeInput(
+    guard let target = (next?.node ?? scene.order.first).flatMap(scene.nativeTarget) else { return }
+    // A queued report can still be dropped. Only the engine knows which listeners heard it.
+    _ = host.nativeInput(
       target, .accessibilityfocus, value: next == nil ? "none" : "", reportError: false)
-    {
-      told = next.map { ($0.node, $0.generation) }
-    }
   }
 
   /// The scene node that the element speaks for, or the nearest one around it.
@@ -57,17 +52,19 @@ import UIKit
     var view = current as? UIView
     while let shown = view {
       if let id = UInt32(exactly: shown.tag), host.views[id] === shown { return id }
-      if shown is UINavigationBar || shown is UIToolbar {
-        return shown.window === host.window ? barNode(host, element) : nil
-      }
       view = shown.superview
     }
     return nil
   }
 }
 
-// An app with native bars links the concrete overload.
-@MainActor @inline(__always) private func barNode<T: UIView>(_: T, _: Any?) -> UInt32? { nil }
+@MainActor func stopAccessFocus(_ host: SessionView) {
+  guard let observer = objc_getAssociatedObject(host, AccessFocus.key) as? AccessFocus else {
+    return
+  }
+  NotificationCenter.default.removeObserver(observer)
+  objc_setAssociatedObject(host, AccessFocus.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
 
 /// Runs after each accepted scene, so the first one starts the reports.
 @MainActor func watchAccessFocus(_ host: SessionView) {

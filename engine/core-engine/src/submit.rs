@@ -30,7 +30,7 @@ type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
     focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
-    /// The listeners around the element that VoiceOver reads, from the innermost.
+    /// The listeners around the element that VoiceOver reads, from the outermost.
     #[cfg(all(exact_native, exact_access_focus))]
     pub access_focus: Box<[exact_core::SlotId]>,
     #[cfg(exact_geometry_observers)]
@@ -750,9 +750,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::MarkedInput && request > 1 {
             return Some(Verdict::AppRefused);
         }
-        #[cfg(exact_access_focus)]
         if kind == NativeEvent::AccessibilityFocus
-            && (request != 0 || !matches!(value, "" | "none"))
+            && (!cfg!(exact_access_focus) || request != 0 || !matches!(value, "" | "none"))
         {
             return Some(Verdict::AppRefused);
         }
@@ -1055,11 +1054,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 // disabled control.
                 if matches!(
                     *kind,
-                    NativeEvent::IntrinsicSize
-                        | NativeEvent::RevealEnd
-                        | NativeEvent::RangeCommit
-                        | NativeEvent::AccessibilityFocus
-                ) {
+                    NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit
+                ) || (cfg!(exact_access_focus) && *kind == NativeEvent::AccessibilityFocus)
+                {
                     return Ok(*input);
                 }
                 #[cfg(any(exact_host_appkit, exact_key_routes))]

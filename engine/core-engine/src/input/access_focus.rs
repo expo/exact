@@ -26,23 +26,39 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 false
             });
         }
-        let before = core::mem::take(&mut self.receiver.access_focus);
-        let left = before.iter().filter(|slot| !now.contains(slot));
-        let entered = now.iter().rev().filter(|slot| !before.contains(slot));
-        let told = left
-            .map(|&slot| (slot, false))
-            .chain(entered.map(|&slot| (slot, true)));
+        let mut held = core::mem::take(&mut self.receiver.access_focus).into_vec();
+        let common = held
+            .iter()
+            .zip(now.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
         let mut verdict = Verdict::Dropped;
-        for (slot, within) in told {
-            // An earlier action can have removed this listener.
+        // Only advance past a change once the action succeeds. The next report can retry it.
+        while held.len() > common {
+            let slot = *held.last().unwrap();
             if self.focus_listener_live(slot) {
-                verdict = self.deliver_action(slot, kind, Some(Value::Bool(within)), writes);
+                verdict = self.deliver_action(slot, kind, Some(Value::Bool(false)), writes);
                 if verdict != Verdict::Accepted {
                     break;
                 }
             }
+            held.pop();
         }
-        self.receiver.access_focus = now.into_boxed_slice();
+        if held.len() == common {
+            for slot in now.into_iter().rev().skip(common) {
+                // An earlier action may have unmounted the target or its listener.
+                if !self.focus_listener_live(id) || !self.focus_listener_live(slot) {
+                    break;
+                }
+                verdict = self.deliver_action(slot, kind, Some(Value::Bool(true)), writes);
+                if verdict != Verdict::Accepted {
+                    break;
+                }
+                held.push(slot);
+            }
+        }
+        held.retain(|&slot| self.focus_listener_live(slot));
+        self.receiver.access_focus = held.into_boxed_slice();
         verdict
     }
 }

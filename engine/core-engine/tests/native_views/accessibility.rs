@@ -380,3 +380,49 @@ fn slider_value_text_follows_the_page_and_clears_without_moving_the_thumb() {
         assert_eq!(scene.row::<FormControl>(page.node).unwrap().0.value, 3.);
     }
 }
+
+#[cfg(exact_access_focus)]
+#[test]
+fn a_refused_focus_change_retries_only_the_listeners_still_waiting() {
+    let plan = contract::compile(
+        r#"component App:
+  state n = 0.5
+  state log = ""
+  action toggle:
+    n = n == 1 ? 0.5 : 1
+  action visit(place: string, within: bool):
+    log = `${log}${place}${within ? "+" : "-"}`
+  view:
+    column:
+      column accessibilityfocuschange=visit("outer"):
+        button "Toggle" press=toggle testId="inside" accessibilityfocuschange=visit(range(n).join(","))
+      text log testId="outside"
+"#,
+    ).unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["inside", "outside"]);
+    for (at, verdict, heard) in [
+        (0, Verdict::CommitRefused, "outer+"),
+        (0, Verdict::Accepted, "outer+0+"),
+        (1, Verdict::CommitRefused, "outer+0+"),
+        (1, Verdict::Accepted, "outer+0+0-outer-"),
+    ] {
+        let node = scene.item(ids[at]).unwrap().node;
+        assert_eq!(
+            engine.post(Event::Native {
+                target: Target::new(scene.header.revision, node.node, node.generation),
+                kind: NativeEvent::AccessibilityFocus,
+                request: 0,
+                value: "".into(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), verdict);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.row::<exact_scene::Text>(ids[1]).unwrap().1, heard);
+        if at == 0 || verdict == Verdict::CommitRefused {
+            assert_eq!(engine.post(Event::Press { node: ids[0] }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+    }
+}

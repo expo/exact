@@ -298,7 +298,7 @@ component App:
 
 ### Know when VoiceOver is in a group
 
-On iOS, use `accessibilityfocuschange` to keep a navigation bar visible while VoiceOver is on one of its buttons. Here, turning a page hides the buttons as soon as VoiceOver leaves the row.
+On iOS, use `accessibilityfocuschange` to keep a row of page controls visible while VoiceOver is on one of its buttons. The event covers controls in the page. Buttons in the system navigation bar and toolbar are outside its scope.
 
 ```contract
 component App:
@@ -323,7 +323,7 @@ component App:
       text `Page ${page}`
 ```
 
-- The action gets `true` when VoiceOver or Switch Control comes to the element or to one inside it, and `false` when it leaves them all or is turned off. Moving from Previous to Next sends nothing.
+- The action gets `true` when the accessibility cursor enters the element or one of its descendants. It gets `false` when the cursor leaves the group or both VoiceOver and Switch Control are off. Moving from Previous to Next sends nothing.
 - A single button can listen too. When groups nest, each gets a call only when the cursor crosses its boundary.
 - Keyboard focus and text selection stay where they are. To follow keyboard focus, use `focusin` and `focusout`.
 - A listener that leaves the page hears nothing more. If you remove it while VoiceOver may be in it, set your own state back in that action.
