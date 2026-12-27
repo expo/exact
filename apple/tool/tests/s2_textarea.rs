@@ -378,6 +378,14 @@ fn seeded_sources(
     editor(
         "Links.swift",
         "input",
+        "oldView !== inputView",
+        "!$active && oldView !== inputView",
+        ("input-mode", "textarea missed the switch to keyboard 1"),
+        ("field-input-mode", "input missed the switch to keyboard 1"),
+    );
+    editor(
+        "Links.swift",
+        "input",
         "field_returnkey(r.returnkey)",
         "($active ? .default : field_returnkey(r.returnkey))",
         ("hints", "textarea missed the Done return key"),
@@ -726,6 +734,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("../keyboard/LeavingField.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
     sources.push(manifest.join("../controls/FieldPaste.swift"));
+    sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
     sources.push(manifest.join("tests/s2_textarea/Length.swift"));
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));

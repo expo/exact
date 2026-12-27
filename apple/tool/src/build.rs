@@ -455,6 +455,7 @@ fn build_at(
         own.config.file_cancel = hooks.file_cancel;
         own.config.slider_text = hooks.slider_text;
         own.config.slider_neutral = hooks.slider_neutral;
+        own.config.uikit.slider_thumbless = hooks.slider_thumbless;
         own.config.slider_limits = hooks.slider_limits;
         own.config.bound_path = plan
             .nodes

@@ -85,6 +85,34 @@ fn wide_gamut_paint_bakes_both_appearances_on_apple_hosts() {
 }
 
 #[test]
+fn a_pressed_system_colour_keeps_its_role_on_linux() {
+    let src = r#"component App:
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    button "Toggle" press=toggle appearance="none":
+      :active:
+        background-color="GrayText"
+"#;
+    let plan = contract::compile(src).unwrap();
+    for (host, op) in [
+        (AdmissionHost::Gtk, "PaintOp::press_background_role("),
+        (
+            AdmissionHost::AndroidCanvas,
+            "PaintOp::press_background_color(",
+        ),
+    ] {
+        let target = NativeTarget {
+            host,
+            scene_admission: None,
+        };
+        let links = emit_for(&plan, false, false, false, Some(target), false, false);
+        assert!(links.unwrap().0.contains(op), "{op}");
+    }
+}
+
+#[test]
 fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     let mut code = exact_plan::asm::Asm::new();
     let start = code.label();
