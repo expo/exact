@@ -14,6 +14,7 @@ fn each_entry_becomes_a_widget_of_the_bundle() {
     };
     let widgets = manifest.widgets().unwrap();
     let swift = bundle(&widgets.iter().collect::<Vec<_>>(), "");
+    assert!(!swift.contains("AppIntents"));
     for part in [
         r#"StaticConfiguration(kind: "card-1", provider: WidgetProvider(kind: "card-1"))"#,
         r#".declared("Say \"hi\" \\(now)", "Card 1", [.systemSmall, .accessoryRectangular])"#,
@@ -25,8 +26,108 @@ fn each_entry_becomes_a_widget_of_the_bundle() {
     }
 }
 
+fn plan_widget() -> Value {
+    json!({"kind": "plan-card", "title": "Daily plan", "component": "Card", "props": "Props",
+    "refresh": "card", "families": ["systemSmall"], "preview": {"title": "Preview"},
+    "configuration": {"title": "Plan", "parameters": [{
+        "name": "categories", "type": "enum", "title": "Categories", "default": "three",
+        "values": [{"value":"automatic","title":"Automatic"}, {"value":"one","title":"1"},
+                   {"value":"three","title":"3"}, {"value":"seven","title":"7"}]
+    }]}})
+}
+
+#[test]
+fn a_configured_widget_offers_its_choices_alongside_static_widgets() {
+    let mut plain = plan_widget();
+    plain["kind"] = "plain".into();
+    plain.as_object_mut().unwrap().remove("configuration");
+    let mut other = plan_widget();
+    other["kind"] = "plan_card".into();
+    other["configuration"]["parameters"][0]["values"] = json!([
+        {"value": "three", "title": "3"}, {"value": "é", "title": "É"},
+        {"value": "e\u{301}", "title": r#"Say "hi" \(now)"#}
+    ]);
+    let manifest = contract::Manifest {
+        json: json!({"widgets": [plan_widget(), other, plain]}),
+        ..Default::default()
+    };
+    let mut widgets = manifest.widgets().unwrap();
+    for _ in 0..2 {
+        let swift = bundle(&widgets.iter().collect::<Vec<_>>(), "");
+        for part in [
+            r#"AppIntentConfiguration(kind: "plan-card", intent: Choices_plan_2dcard.self"#,
+            r#"AppIntentConfiguration(kind: "plan_card", intent: Choices_plan_5fcard.self"#,
+            r#"StaticConfiguration(kind: "plain""#,
+            "default: .vthree) var choice_categories: Choice_plan_2dcard_categories?",
+            ".vseven: \"7\"",
+            "case .v_c3_a9: \"é\"",
+            r#".ve_cc_81: "Say \"hi\" \\(now)""#,
+        ] {
+            assert!(swift.contains(part), "{part}\n{swift}");
+        }
+        widgets.reverse();
+        for widget in &mut widgets {
+            if let Some(config) = &mut widget.configuration {
+                config.parameters[0].values.reverse();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds an iOS simulator app and extracts its widget intent"]
+fn edit_widget_has_the_declared_parameter() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"type Props = { title: string }
+type Entry = { date: number, props: Props }
+type Options = { categories: string }
+component App:
+  state title = "Plan"
+  derive card = [Entry(date=0, props=Props(title=title))]
+  view:
+    text title
+component Card:
+  inject:
+    snapshot_configuration: Options
+  props:
+    title: string
+  view:
+    column:
+      text title
+      text snapshot_configuration.categories
+"#,
+    )?;
+    let manifest = json!({"app": {"id": "org.example.dailyplan", "name": "Daily Plan"},
+        "widgets": [plan_widget()]});
+    fs::write(app.path().join("app.json"), manifest.to_string())?;
+    let product = build_path(Options::development(true), "daily-plan", &source, true)?;
+    let extension = product.bundle.join(EXTENSION);
+    let data = fs::read(extension.join("Metadata.appintents/extract.actionsdata"))?;
+    let intents: Value = serde_json::from_slice(&data)?;
+    let row = &intents["actions"]["Choices_plan_2dcard"]["parameters"][0];
+    assert_eq!(row["name"], "choice_categories", "{intents}");
+    assert_eq!(row["title"]["key"], "Categories");
+    let cases = intents["enums"][0]["cases"].as_array().unwrap();
+    let titles: Vec<_> = cases
+        .iter()
+        .map(|item| {
+            item["displayRepresentation"]["title"]["key"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(titles, ["Automatic", "1", "3", "7"]);
+    Ok(())
+}
+
 /// Each view that the check admits, with what the extension draws of it.
 const CARD: &str = r##"component Card
+  inject
+    snapshot_configuration: Choices
   props
     title: string
   view
@@ -45,6 +146,9 @@ const CARD: &str = r##"component Card
           image "symbol:sf/train" width=20 height=10 color="#ff0000"
           image "assets/kettle.png" width=20 height=10 object-fit="cover" alt="A kettle"
           progress value=3 max=4 width=40
+        if snapshot_configuration.note != "off"
+          text snapshot_configuration.note font-size=10 line-height=12px
+type Choices = { note: enum<"off", "°C"> }
 type CardProps = { title: string }
 type Fast = { left: number, note: string? }
 component FastActivity
@@ -82,7 +186,10 @@ fn card() -> (tempfile::TempDir, Entries) {
         "app": {"id": "example.card", "name": "Card"},
         "data": ["privacy"],
         "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
-            "props": "CardProps", "refresh": "card", "preview": {"title": "Kettle"}}],
+            "props": "CardProps", "refresh": "card", "preview": {"title": "Kettle"},
+            "configuration": {"title": "Card", "parameters": [{"name": "note", "type": "enum",
+                "title": "Note", "values": [{"value": "off", "title": "None"},
+                    {"value": "°C", "title": "Unit"}]}]}}],
         "live_activities": [{"kind": "fast", "component": "FastActivity", "state": "Fast",
             "preview": {"left": 3, "note": null}}]
     });
@@ -206,16 +313,21 @@ import UIKit
     }
     precondition(drawing.items(CGSize(width: 190, height: 200))![0].frame.width == 190)
     draw("card", nil, nil)
+    var intent = Choices_card()
+    intent.choice_note = .v_c2_b0C
+    draw("card", nil, nil, WidgetSelection(intent.choices))
     for place in [0, 1, 2, 7] { draw("fast", #"{"note":"Eat","left":1}"#, place) }
     draw("fast", #"{"left":1}"#, 0)
   }
-  static func draw(_ kind: String, _ props: String?, _ place: Int?) {
+  static func draw(
+    _ kind: String, _ props: String?, _ place: Int?, _ choices: WidgetSelection = WidgetSelection()
+  ) {
     do {
       let plan = try Data(contentsOf: URL(fileURLWithPath: "\(plans)/\(kind).plan"))
       let size = CGSize(width: 140, height: 200)
       print("\(kind) \(place ?? 0)")
       for item in try widgetFrame(
-        plan: plan, props: props, size: size, body: 17, date: Date(), place: place)
+        plan: plan, props: props, choices: choices, size: size, body: 17, date: Date(), place: place)
       {
         let frame = item.frame
         var line = "\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height))"
@@ -255,7 +367,7 @@ fn the_extension_lays_out_what_the_check_admits() {
     )
     .unwrap();
     let triple = "arm64-apple-ios17.0-simulator";
-    let mut args = module(&work, &entries, "iphonesimulator", sdk.trim(), triple).unwrap();
+    let (mut args, _) = module(&work, &entries, "iphonesimulator", sdk.trim(), triple).unwrap();
     // The probe starts instead of the extension.
     let declared = work.join("Declared.swift");
     let swift = fs::read_to_string(&declared).unwrap();
@@ -274,7 +386,9 @@ fn the_extension_lays_out_what_the_check_admits() {
     let simulator = crate::simulator::Simulator::named_for_automation("widgets").unwrap();
     let output = simulator.run_probe(&probe).unwrap();
     let drawn = String::from_utf8_lossy(&output.stdout);
-    let expected = "\
+    let card = |note: &str| {
+        format!(
+            "\
 card 0
 0,0 160x220 ground ffffffff border 2.0
 10,10 140x28 Kettle 22/400 112233ff heading
@@ -285,11 +399,15 @@ card 0
 10,117 20x24 One two 10/0 112233ff
 10,143 140x12 opens exact3:///kettles/1?from=widget
 10,143 140x12 Open 10/0 112233ff
-148,2 10x10 ground ffff border 0.0
+{note}148,2 10x10 ground ffff border 0.0
 10,157 140x17
 34,157 20x10 picture assets/kettle.png 0 fit 3 'A kettle'
 58,157 40x17 done 0.75
 10,157 20x10 symbol train ff0000ff fit 0 ''
+"
+        )
+    };
+    let activities = "\
 fast 0
 0,0 140x17 ground 102030ff border 0.0
 0,0 140x17
@@ -308,7 +426,12 @@ fast 7
 fast 0
 error: the state has another shape
 ";
-    assert_eq!(drawn, expected, "{output:?}");
+    let chosen = card("10,176 140x12 °C 10/0 112233ff\n");
+    assert_eq!(
+        drawn,
+        format!("{}{chosen}{activities}", card("")),
+        "{output:?}"
+    );
 }
 
 #[test]

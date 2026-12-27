@@ -28,7 +28,7 @@ class ExactCanvasView(
     onScrollReport: (Int, Float) -> Unit,
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
-    private val onLocalScroll: () -> Unit,
+    internal val onLocalScroll: () -> Unit,
 ) : KeyCanvas(context) {
     internal val density = resources.displayMetrics.density
     @JvmField internal val symbols = ExactSymbolRenderer()
@@ -150,6 +150,7 @@ class ExactCanvasView(
 
     private val scroller = OverScroller(context)
     private val drags = if (SCROLL_DRAGS) scrollDrags(this, scene) else null
+    internal val swipes = if (SWIPE_ROWS) swipeRows(this, scene) else null
     internal val edges = ScrollEdges(context)
     private var velocityTracker: VelocityTracker? = null
 
@@ -170,7 +171,7 @@ class ExactCanvasView(
     internal val inMotion: Boolean
         get() = flinging || gestures.isAnimating() || scene.layoutMotion.running ||
             (ExactPredictiveBack.ENABLED && predictiveBack?.isActive == true) || EXIT_MOTION && scene.exits.running ||
-            BOUND_DASHES && vectors.moves
+            BOUND_DASHES && vectors.moves || SWIPE_ROWS && swipes?.rowCloses == true
     private var lastGesturesVersion: Int = -1
     internal inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
     internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling()
@@ -322,16 +323,6 @@ class ExactCanvasView(
         reports.end()
     }
 
-    internal fun currentPredictiveBackFrame(): ExactPredictiveBack.StackFrame? {
-        if (!ExactPredictiveBack.ENABLED) return null
-        val pb = predictiveBack ?: return null
-        if (!pb.isActive) return null
-        val outNode = if (pb.outgoingNodeId != 0) scene.nodes[pb.outgoingNodeId] else null
-        val wPx = if (outNode != null && outNode.width > 0f) outNode.width * density else width.toFloat()
-        val hPx = if (outNode != null && outNode.height > 0f) outNode.height * density else height.toFloat()
-        return pb.currentFrame(wPx, hPx, density)
-    }
-
     internal var commitSafetyRunnable: Runnable? = null
     internal var commitSafetyToken: Long = 0L
 
@@ -389,6 +380,7 @@ class ExactCanvasView(
         if (flinging || wheeling) scene.interruptScroll(
             activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null,
         ) { stopScroll(it, held = true) }
+        if (SWIPE_ROWS) swipes?.rowsWritten()
         reports.queueWrites(renderRootOverride)
         if (reports.owesEnd) post { if (!isScrolling) reports.end() }
     }
@@ -449,6 +441,7 @@ class ExactCanvasView(
         if (node.id == activeScrollId && wheeling) stopScroll()
         else if (!LIST_PLACEMENT || node.id == activeScrollId) stopFling()
         if (SCROLL_SNAP) scene.cancelSnapSettle(node, step.nextX != node.scrollX, step.nextY != node.scrollY)
+        if (SWIPE_ROWS && step.nextX != node.scrollX) swipes?.rowMoves(node)
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node, syncOverlays)
         if (report) reports.offer(node, force = true)
@@ -489,6 +482,7 @@ class ExactCanvasView(
                 activeScrollId = node.id
                 activeScrollAxis = axis
                 scene.holdForWheel(node, axis, hit)
+                if (SWIPE_ROWS && axis == SCROLL_AXIS_X) swipes?.rowMoves(node)
                 if (SCROLL_SNAP) scene.beginSnap(node, axis == SCROLL_AXIS_X, scroller, density)
                 wheelEnd = Runnable {
                     wheelEnd = null
@@ -1110,6 +1104,7 @@ class ExactCanvasView(
                 }
             }
         }
+        if (SWIPE_ROWS && action == MotionEvent.ACTION_UP && !dragging) swipes?.rowLift(event.x - downX, event.y - downY)
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         if (SCROLL_ZOOM && action != MotionEvent.ACTION_DOWN && scene.touchZoom(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
@@ -1168,6 +1163,8 @@ class ExactCanvasView(
                 activeScrollAxis = SCROLL_AXIS_NONE
                 val hits = handoffHit ?: hitTest(event.x / density, event.y / density)
                 if ((WEB_FRAMES || nativeViewsEnabled || EXACT_VIDEO_CONTROLS_ENABLED) && handoffHit == null && hits.nativeViewId != 0) {
+                    // The canvas does not see the end of this touch.
+                    if (SWIPE_ROWS) swipes?.closeRows()
                     downTargetId = 0
                     downTargetGen = 0
                     activeScrollId = 0
@@ -1247,6 +1244,7 @@ class ExactCanvasView(
                             scene.keyboardDismissal.dragBegan(this, it, lock.axis == SCROLL_AXIS_X)
                         }
                         if (SCROLL_DRAGS) scene.nodes[lock.nodeId]?.let { drags?.began(it) }
+                        if (SWIPE_ROWS && lock.axis == SCROLL_AXIS_X) scene.nodes[lock.nodeId]?.let { swipes?.rowMoves(it) }
                         if (LIST_PLACEMENT && lock.axis == SCROLL_AXIS_Y) {
                             downHit?.let { scene.placements.begin(scene, activeScrollId, it) }
                         }
@@ -1341,7 +1339,7 @@ class ExactCanvasView(
 
     internal val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
     private val capturedScroll get() = if (draggingScroll) activeScrollId else 0
-    private val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
+    internal val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
 
     /** A control takes the rest of this touch from the page and its gestures. */
     internal fun yieldTouch(event: MotionEvent) {
@@ -1457,6 +1455,7 @@ class ExactCanvasView(
     override fun onDetachedFromWindow() {
         touchOwner = -1
         if (TEXT_SELECTION) scene.endSelection(this)
+        if (SWIPE_ROWS) swipes?.finishRows()
         cancelActiveInteractionForPredictiveBack()
         if (ExactPredictiveBack.ENABLED) cancelPredictiveBackImmediate(clearGestureFence = true)
         if (PRESS_FEEDBACK) press?.clear()

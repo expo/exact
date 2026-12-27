@@ -1020,6 +1020,7 @@ echo "$f"
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
         ),
+        ("SwipeRowsStub.kt", "has_swipe_rows", "scroll/SwipeRows.kt"),
         (
             "TileReorderStub.kt",
             "has_tile_reorder",

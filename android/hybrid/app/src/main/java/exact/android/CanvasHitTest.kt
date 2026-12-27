@@ -23,6 +23,8 @@ internal class CanvasHitResult(
     var pressableBoxX = 0f
     var pressableBoxY = 0f
     var scrollId = 0
+    /** The innermost element at the point, also when it is disabled. */
+    var topId = 0
     val scrollables = ArrayList<Int>(4)
     val gestures = ArrayList<Int>(4)
     var fieldId: Int = 0
@@ -65,6 +67,7 @@ internal class CanvasHitResult(
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
         if (HOVER_LOOK) over?.add(node.id)
+        if (SWIPE_ROWS && topId == 0) topId = node.id
         if (TOGGLES) meet(node)
         if (KEY_SURFACES) meetKeys(node)
         if (CONTEXT_MENUS && contextId == 0 && node.asksContext) contextId = node.id

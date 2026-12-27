@@ -685,13 +685,13 @@ pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item =
 }
 
 /// UIKit's own interaction sends `contextmenu` for a link that opens a menu, without the event's
-/// record.
+/// record. A tab's menu asks whether the tab has such an action.
 pub(crate) fn context_events(plan: &Plan) -> bool {
     plan.takes_event_record(EventKind::Contextmenu, 0)
         || plan.nodes.iter().any(|node| {
             exact_core_plan::handles(plan, &node, EventKind::Contextmenu)
-                && !exact_core_plan::node_bindings(plan, &node)
-                    .any(|binding| binding.is_prop(PropId::ContextPopover))
+                && !(has_prop(plan, &node, PropId::ContextPopover)
+                    && has_prop(plan, &node, PropId::Href))
         })
 }
 
@@ -1317,11 +1317,12 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    clear_bars, leading_titles, prominent_header_button, uikit_navigation_chrome,
+    clear_bars, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
+    uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    search_controls, uikit_search,
+    search_controls, tab_contexts, tab_drops, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
 

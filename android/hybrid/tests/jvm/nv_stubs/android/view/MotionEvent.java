@@ -33,6 +33,7 @@ public final class MotionEvent {
     private int source = InputDevice.SOURCE_TOUCHSCREEN;
     public boolean recycled = false;
     public float wheelForTest;
+    public float sidewaysWheelForTest;
 
     private MotionEvent(long downTime, long eventTime, int action, float x, float y, float rawX, float rawY, int source) {
         this.downTime = downTime;
@@ -71,7 +72,9 @@ public final class MotionEvent {
     }
     public void setAction(int action) { this.action = action; }
     public int getMetaState() { return metaState; }
-    public float getAxisValue(int axis) { return axis == 9 /* AXIS_VSCROLL */ ? wheelForTest : 0; }
+    public float getAxisValue(int axis) {
+        return axis == 9 /* AXIS_VSCROLL */ ? wheelForTest : axis == 10 /* AXIS_HSCROLL */ ? sidewaysWheelForTest : 0;
+    }
     public int getAction() { return action; }
     public int getFlags() { return flags; }
     public void setFlagsForTest(int flags) { this.flags = flags; }

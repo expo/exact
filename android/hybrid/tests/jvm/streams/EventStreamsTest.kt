@@ -9,7 +9,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -17,6 +17,8 @@ import java.util.concurrent.TimeUnit
 internal interface ExactActivity {
     val owner: Executor
     val sessionHandle: Long
+
+    fun <T> getSystemService(type: Class<T>): T?
 
     fun nowMs(): Long
 
@@ -37,12 +39,13 @@ object EventStreamsTest {
     private class Host(pkg: String) {
         private val timers = Executors.newScheduledThreadPool(1) { Thread(it).apply { isDaemon = true } }
         private val owner = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
-        private val waiting = ConcurrentHashMap<Runnable, Future<*>>()
+        private val waiting = ConcurrentHashMap<Runnable, ScheduledFuture<*>>()
         private val type = Class.forName("$pkg.EventStreams")
         private val inputs = LinkedBlockingQueue<Input>()
 
         /** Whether the engine takes each read at once. */
         @Volatile var reads = true
+        var retryOnIdle: ByteArray? = null
 
         private val streams: Any = type.constructors.single().newInstance(
             owner,
@@ -53,6 +56,7 @@ object EventStreamsTest {
                 inputs.add(Input(kind, status, String(data)))
                 if (kind == BYTES && reads) run(command(1, id))
                 if (kind >= CLOSED || kind == OPEN && status != 200) run(command(2, id))
+                if (kind == IDLE) retryOnIdle?.let(::run)
             },
         )
 
@@ -65,11 +69,15 @@ object EventStreamsTest {
         private fun frame(kind: Int, id: Long, more: Int = 0) =
             ByteBuffer.allocate(9 + more).order(ByteOrder.LITTLE_ENDIAN).put(kind.toByte()).putLong(id)
 
-        fun start(server: ServerSocket, idle: Int, wait: Int = 0) {
+        fun open(server: ServerSocket, idle: Int, wait: Int, id: Long): ByteArray {
             val request = "http://127.0.0.1:${server.localPort}/feed\u0000Accept\u0000text/event-stream\u0000X-Token\u0000a b"
-            val frame = frame(0, 1, 12 + request.length)
+            val frame = frame(0, id, 12 + request.length)
             frame.putInt(idle).putInt(wait).putInt(request.length).put(request.toByteArray())
-            owner.submit { run(frame.array()) }.get()
+            return frame.array()
+        }
+
+        fun start(server: ServerSocket, idle: Int, wait: Int = 0) {
+            owner.submit { run(open(server, idle, wait, 1)) }.get()
         }
 
         fun take() = owner.submit { run(command(1, 1)) }.get()
@@ -77,6 +85,8 @@ object EventStreamsTest {
         fun stop() = owner.submit { run(command(2, 1)) }.get()
 
         fun wake() = owner.submit { type.getMethod("wake").invoke(streams) }.get()
+
+        fun remaining() = waiting.values.single().getDelay(TimeUnit.MILLISECONDS)
 
         fun next(within: Long = 3_000): Input? = inputs.poll(within, TimeUnit.MILLISECONDS)
 
@@ -214,6 +224,43 @@ object EventStreamsTest {
                 SystemClock.slept += 30_000
                 host.wake()
                 server.accept().close()
+            }
+        },
+        "a wake ends the current wait and leaves the next wait alone" to { host ->
+            serving { server ->
+                host.start(server, 60_000, 30_000)
+                host.wake()
+                server.accept().use {
+                    it.head()
+                    host.wake()
+                    it.say(HEAD)
+                    host.expect(OPEN, 200)
+                }
+                host.expect(CLOSED)
+                host.start(server, 60_000, 30_000)
+                check(host.remaining() in 1..30_000) { "the next wait must still apply" }
+                host.stop()
+            }
+        },
+        "a wake opens the retry of a stream that went silent in its sleep" to { host ->
+            serving { server ->
+                host.retryOnIdle = host.open(server, 60_000, 30_000, 2)
+                host.start(server, 60_000)
+                server.accept().use {
+                    it.head()
+                    it.say(HEAD)
+                    host.expect(OPEN, 200)
+                    SystemClock.slept += 60_000
+                    host.wake()
+                    host.expect(IDLE)
+                    it.isLeft()
+                }
+                server.accept().use {
+                    it.head()
+                    it.say(HEAD)
+                    host.expect(OPEN, 200)
+                }
+                host.expect(CLOSED)
             }
         },
         "an app that slept hears once that the stream was silent" to { host ->
