@@ -730,13 +730,14 @@ final class AppearanceChecks {
           "nested link ink at \(offset)")
       }
       let guide = host.views.values.first { $0.accessibilityIdentifier == "guide" }
-      let title = (guide as? TextControl)?.label.attributedText
+      let title = (guide as? UIControl)?.subviews.compactMap { $0 as? UILabel }.first?
+        .attributedText
       let base =
         title?.string == "Park guide"
         ? title?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor : nil
       check(
         colour(base, host.traitCollection) == colour(.link, host.traitCollection),
-        "missing default link colour")
+        "missing default link colour in \(title?.string ?? "")")
       let ink =
         title?.string == "Park guide"
         ? title?.attribute(.foregroundColor, at: 5, effectiveRange: nil) as? UIColor : nil
