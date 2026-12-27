@@ -52,6 +52,7 @@ func updateMacDialogBackdrop(
   guard let row: ExactSceneDialog = snapshot.row(id, .dialog), row.backdrop_flags != 0 else {
     if let held {
       held.removeFromSuperview()
+      scrim.appearance = nil
       scrim.layer?.backgroundColor = NSColor(white: 0, alpha: 0.36).cgColor
     }
     return
@@ -63,6 +64,6 @@ func updateMacDialogBackdrop(
     view.dialogs = dialogs
   }
   view.row = row
-  view.appearance = macDialogAppearance(snapshot, id)
+  scrim.appearance = macDialogAppearance(snapshot, id)
   view.refresh()
 }

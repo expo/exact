@@ -49,18 +49,26 @@ extension ExactMacAppDelegate {
     }
     check(153)
     press("change")
-    until("dark editor") { macViewIsDark(view("editor")!) }
+    until("dark backdrop") { macViewIsDark(scrim.subviews.first!) }
     check(102)
+    guard macViewIsDark(view("editor")!) else { fatalError("dark backdrop over a light editor") }
     press("change")
-    until("light editor") { !macViewIsDark(view("editor")!) }
+    until("light backdrop") { !macViewIsDark(scrim.subviews.first!) }
     check(153)
+    precondition(!macViewIsDark(view("editor")!))
     dismiss(scrim)
     press("blur")
     let preview = panel("preview")
     let material = preview.subviews.first!.subviews.first as! NSVisualEffectView
     precondition(material.material == .popover && material.blendingMode == .withinWindow)
-    precondition(
-      material.isHidden == NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
+    let workspace = NSWorkspace.shared
+    precondition(material.isHidden == workspace.accessibilityDisplayShouldReduceTransparency)
+    material.isHidden.toggle()
+    workspace.notificationCenter.post(
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    guard material.isHidden == workspace.accessibilityDisplayShouldReduceTransparency else {
+      fatalError("display options changed but the material did not refresh")
+    }
     dismiss(preview)
   }
 }
