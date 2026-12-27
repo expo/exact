@@ -1378,7 +1378,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. `poster` on the web and Android. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, Android, and in a `video` on macOS. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. iOS and Android accept `preload` and do not act on it. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
-| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows refuses `surfaces` and `canvas`. |
+| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL, on iOS with `sandbox=""` only. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
@@ -1821,7 +1821,8 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. Web, iOS and macOS also take [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
-| `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS and macOS need `pan` or a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. The record needs a matching `gesture`. |
+| `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS and macOS need `pan` or a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`, or `pan(x)` with `pan(y)`. The record needs a matching `gesture`. |
+| `pinch`, `pinchrelease` | Any element | `scale: number`, `x: number`, `y: number` | | Web, Android, with a [`pinch(...)`](motion.md#pinch-a-grid-or-a-map) in the `gesture` |
 
 On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
 
@@ -1868,7 +1869,7 @@ These events end a drag that resizes or moves an element:
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. |
 | `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer, `surfaces` or `worlds`, Android. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
-| `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, and iOS without a `canvas` drawer, `surfaces` or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
+| `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer, `surfaces` or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
 | `keyboardgeometrychange` | The root `main` | | `KeyboardGeometryEvent` | iOS, macOS, Android, Linux |
 
 ### Drag, drop and reorder
@@ -1892,6 +1893,8 @@ On macOS and standalone iOS without Canvas, put `dropAccept="files"` and a `drop
 During a drag, macOS checks up to 200 items for folders and file types. An unknown type can show a preview. On release, every file must match before any copy starts. A file that is gone by then fails the copy, unless its name already shows a wrong type. Neither leaving the target nor dropping a file of the wrong type sends `error`.
 
 A folder, symbolic link or unreadable file prevents the entire import. If copying fails, the preview ends with `dragleave`. Then the target’s `error` action receives `"copy-failed"` once, and `drop` never runs. Removing or replacing the row during the copy discards the result.
+
+On iOS, omit the `error` action. If any file cannot be copied, the target receives `dragleave` and no `drop`. If the app calls no module that requires `fs.read` or `fs.write`, Exact deletes the copies after the drop action runs.
 
 ### Clipboard
 
@@ -1944,7 +1947,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS on an `audio`. |
 | `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, standalone iOS, Android. Standalone macOS on a `video`. |
@@ -1963,9 +1966,9 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android and Linux raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows with a web page. iOS and macOS with `sandbox=""` |
-| `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows with a web page |
+| `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android, Linux and Windows raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
+| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. iOS and macOS with `sandbox=""` |
+| `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `canvas`, `iframe` | | `FrameCapture` | Android on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
@@ -1993,7 +1996,7 @@ On Android, `frame-sizing="content-height"` needs no permission from the documen
 
 On Windows and Linux, omit both `frame-sizing` and `height`. The frame takes the height of the app's document. On the web, `frame-sizing="content-height"` works with a `data:text/html` document, or with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes). For a bound document such as `message` above, set [`web_previews`](../../@main/contract/reference/APP-JSON.md) to `{"origin": "data:"}`.
 
-On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
+On Android, Windows and Linux, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 
 ```contract
 component App
@@ -2027,10 +2030,10 @@ component App
 | --- | --- |
 | `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
 | `navigatesuccess` | When the document has loaded. |
-| `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
+| `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
 | `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page goes there without waiting for the action, and `exact check` refuses `preventDefault()` in the action. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On Windows, `exact check` refuses these events on a document of the app. Both platforms leave the other fields empty.
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On Windows and Linux, `exact check` refuses these events on a document of the app. All three platforms leave the other fields empty.
 
 #### Give a tab its own storage
 
@@ -2282,14 +2285,14 @@ Three records have more fields. An app that reads none of them sends no more tha
 
 | Field | On | Meaning | Hosts |
 | --- | --- | --- | --- |
-| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has none. | Web, Android, Linux |
-| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. | `MouseEvent`: web, Android, Linux. `PointerEvent`: web |
-| `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. Only the nearest `press` action runs, so for a press it is true only if other code in the web page prevented the click. | Web, Android, Linux |
-| `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, Android, Linux |
-| `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. | Web |
-| `movementX: number`, `movementY: number` | `PointerEvent` | The distance from the last event of the pointer, in CSS pixels. | Web |
+| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS and iOS, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux |
+| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. | `MouseEvent`: web, macOS, iOS, Android, Linux. `PointerEvent`: web, macOS |
+| `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. Only the nearest `press` action runs, so for a press it is true only if other code in the web page prevented the click. | Web, macOS, iOS, Android, Linux |
+| `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, macOS, iOS, Android, Linux |
+| `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. | Web, macOS |
+| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. With no button down, an element gets no `pointermove` after the pointer leaves it. | Web, macOS |
 
-`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, Android and Linux, and on `PointerEvent` on the web. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
+`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, macOS, iOS, Android and Linux, and on `PointerEvent` on the web and macOS. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
 `exact check` refuses a field on a host that does not send it, and names what works there. Not every element sends keys. On Android, the focused element must be a `canvas` or `view` with both `tabindex` and `keydown`, and an ordinary Linux window sends no `keydown`. [Keyboard](interactions.md#keyboard) describes each host.
 
@@ -2346,7 +2349,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | All five |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux. iOS refuses the direction. On iOS and Android the field must have the focus: call `focus(id)` first. |
-| `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS |
+| `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
 
@@ -2383,7 +2386,9 @@ The action runs once for each call. Pass values of your own first, as in `then=s
 | `"composing"` | An input method has marked text in the field, and that text stays. Ask again in the field's `compositionend`. | -1 and -1 |
 | `"unavailable"` | The field is missing, hidden, disabled or behind a dialog, or its text or selection changed before the action could run. On iOS the field also needs the focus. | -1 and -1 |
 
-An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`. Linux refuses `then=`.
+An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`.
+
+On Linux an offset inside an emoji is no place in the text, and the answer is `"unavailable"`. It is `"unavailable"` too while an input method has marked text in another field. A Linux window that shows a `collection` refuses `then=`.
 
 #### Replace a range later
 
@@ -2492,7 +2497,7 @@ and returns immediately.
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
 | `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS and macOS accept only `"#id"` element pictures, the web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file), and Android accepts nothing. |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
-| `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with `app.ts` sources or [a module that picks or shares files](../../@main/web/DATA.md) |
+| `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |
 | `showOpenFilePicker(id[, multiple])`, `showDirectoryPicker(id)`, `showSaveFilePicker(id, name)` | Asks for a file, a folder or a place to save. | None yet. On Android, [install the documents module](../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android). |
 | `requestPermission(id, path, mode)` | Asks to read (`"read"`) or change (`"readwrite"`) a picked file. | None yet |
@@ -2515,11 +2520,11 @@ and returns immediately.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` because the document runs no scripts. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS and Linux also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
+| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` because the document runs no scripts. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows and Linux. iOS and macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
-| `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows moves only an `iframe` whose `src` is a web page. | Android, Windows |
+| `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows and Linux move only an `iframe` whose `src` is a web page. | Android, Windows, Linux |
 | `clearStorageData(id)` | Deletes the cookies and storage of the [`partition`](#give-a-tab-its-own-storage) of an `iframe`, and then loads its page again. | Android |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
 | `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, for a `canvas` |
@@ -2535,7 +2540,7 @@ and returns immediately.
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
 | `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
-| `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |
+| `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. For notes from a keyboard, [install the MIDI module](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard). | None yet |
 
 ### The app and its updates
 

@@ -300,7 +300,11 @@ pub fn check_calls(
             None => compiled.as_ref().map(test_plan).map_err(Clone::clone),
         }
     };
-    for step in tests.iter().flat_map(|test| &test.steps) {
+    let steps = tests.iter().flat_map(|test| &test.steps);
+    for step in steps.flat_map(|step| match step {
+        Step::Burst { steps, .. } => steps,
+        step => std::slice::from_ref(step),
+    }) {
         if let Step::Emit {
             target,
             event,
@@ -498,7 +502,7 @@ pub fn run<T>(
 
 // One store per authored test. A fresh engine reads it before dependent initializers run.
 #[derive(Default)]
-pub(super) struct Settings(Mutex<std::collections::HashMap<String, String>>);
+pub struct Settings(Mutex<std::collections::HashMap<String, String>>);
 
 impl exact_core_plan::RootSettings for Settings {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
@@ -1249,6 +1253,15 @@ fn drive(
                 text.clone()
             };
             Event::Text { node, text }
+        }
+        Step::Emit {
+            target,
+            event,
+            payload,
+            ..
+        } => {
+            let node = require(target, "view")?;
+            Event::View(emit::mounted(client, node, target, event, payload)??)
         }
         Step::Back { .. } => Event::Back,
         Step::Clock { arg, .. } if arg == "data" => return settle(client),

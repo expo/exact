@@ -501,10 +501,11 @@ fn compile_loaded_once(
         host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
-    let other = native && host != Some("macos") || sources.allow_web_options;
+    let draws = matches!(host, Some("ios" | "macos"));
+    let other = native && !draws || sources.allow_web_options;
     if manifest.json["renderer"] == "canonical" && other {
         return Err(invalid_manifest(
-            "Only the Mac host draws with the canonical renderer yet. Remove `renderer` from app.json."
+            "Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -1297,7 +1298,7 @@ fn compile_file_as_shared<'a>(
         observe_icon_paths: cx.observed_paths.is_some() || cache_key.is_some(),
         capture_framing_census: false,
         record_reads: cache_key.is_some(),
-        in_canvas: Default::default(),
+        in_box: Default::default(),
     };
     let mut captured = contract_lower::LowerCapture::default();
     let result = match analysis {

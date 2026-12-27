@@ -12,7 +12,12 @@ import os
   weak var host: SessionView?
 
   static func transfer(_ session: UIDropSession) -> FileDrop? {
-    guard session.localDragSession == nil else { return nil }
+    guard
+      session.localDragSession == nil
+        || session.items.allSatisfy({
+          $0.itemProvider.preferredPresentationStyle == .attachment && $0.localObject == nil
+        })
+    else { return nil }
     let previous = objc_getAssociatedObject(session, address) as? FileDrop
     // UIKit ends the interaction before providers finish. The copy owns the preview now.
     if let previous, !previous.parts.isEmpty || previous.item.ended { return nil }
