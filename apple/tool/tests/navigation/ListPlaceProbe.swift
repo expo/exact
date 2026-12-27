@@ -156,31 +156,35 @@ struct ListPlaceProbe {
       other.addSubview(column)
       bar.frame = CGRect(x: 333, y: 0, width: 69, height: tabs.view.bounds.height)
       bar.layoutIfNeeded()
-      // Only the first tab can lead to the column. A tab under More has no hit target.
-      let cover = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+      // Queue the buttons just before the retry. Read the result just after it, before a
+      // later UIKit layout can place the column on its own.
+      DispatchQueue.main.async {
+        barParent.addSubview(other)
+        if let last = tabs.tabs.last?.frame(in: other) {
+          // Only the first tab can lead to the column.
+          let cover = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+          cover.center = CGPoint(x: last.midX, y: last.midY)
+          other.addSubview(cover)
+        }
+      }
       for gap: CGFloat in [60, 90, 0] {
         session.frames[20] = CGRect(x: 0, y: root.bounds.height - gap, width: 402, height: 0)
         session.layoutTabBarHost()
         tabs.view.layoutIfNeeded()
+        var height: CGFloat?
         if other.superview == nil {
-          // The first pass can finish before UIKit mounts the buttons.
-          barParent.addSubview(other)
-          if let last = tabs.tabs.last?.frame(in: tabs.view) {
-            cover.center = CGPoint(x: last.midX, y: last.midY)
-          }
-          tabs.view.addSubview(cover)
-          var finished = false
-          DispatchQueue.main.async { finished = true }
+          DispatchQueue.main.async { height = column.frame.height }
           let limit = Date().addingTimeInterval(5)
-          while !finished && Date() < limit {
+          while height == nil && Date() < limit {
             RunLoop.main.run(mode: .default, before: limit)
           }
-          check(finished, "the main queue did not drain")
+          check(height != nil, "the main queue did not drain")
         }
-        check(column.frame.height == root.bounds.height - gap, "the column ignores the list bottom")
+        check(
+          (height ?? column.frame.height) == root.bounds.height - gap,
+          "the column ignores the list bottom")
       }
       check(tabs.view.bounds == root.bounds, "the column shortened the page")
-      cover.removeFromSuperview()
       other.removeFromSuperview()
       bar.frame = original
     } else {
