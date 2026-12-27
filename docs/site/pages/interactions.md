@@ -1402,6 +1402,42 @@ component Stats:
 
 iOS refuses `compact`, `readable` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
 
+### Lines between rows
+
+The platform draws the line between two rows of a grouped list. When a picture or a drawn box comes first in a row, the line starts at the title after it. The title is a `text`, or a `column` with a `text` in it. To hide one line, write `border-bottom-width=0` on the row above it or `border-top-width=0` on the row below:
+
+```contract
+component Decks:
+  state editing = false
+  action edit:
+    editing = !editing
+  view:
+    list listStyle="inset-grouped":
+      section:
+        button press=edit border-bottom-width=(editing ? 0 : none):
+          view width=36 height=36 border-radius=8 background-color="AccentColor"
+          text "Vocabulary"
+        if editing:
+          row:
+            text "New cards per day"
+            text "20"
+        row:
+          view width=36 height=36 border-radius=8 background-color="AccentColor"
+          column:
+            text "Grammar"
+            text "12 cards"
+```
+
+While the editor is open, no line stands between it and its deck. The other lines stay, and no row moves.
+
+- The line follows the title when the picture changes its width, and in right-to-left layouts. You write no inset.
+- A box with both a `width` and a `height` counts as a picture, so the line does not start at the initials in an avatar. A box that holds a control does not.
+- `none` leaves the line to the platform, as if you had not written the border.
+- With a `button`, an `input` or another control before the title, the line starts where the row's content does.
+- On the web, a row with a `position` of its own keeps its line at the start of the row's content. So does a row whose absolutely positioned child belongs to a box around the row.
+- On macOS, the line starts at the title in a `"plain"` list. In an `"inset-grouped"` or `"grouped"` list it has the same space at both ends, as in the system's own forms.
+- Android, Linux and Windows draw no lines between rows.
+
 ## Drag and drop
 
 A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).

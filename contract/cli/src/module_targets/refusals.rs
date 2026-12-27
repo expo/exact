@@ -190,10 +190,11 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
     };
     let (hosts, instead) = match (operation, target) {
         (WRITE_HTML | WRITE_URL, "web" | "linux") | (CHANGES, "linux") => return None,
-        (HAS_WEB_URL, "ios" | "macos") => return None,
+        (WRITE_HTML, "android") | (HAS_WEB_URL, "ios" | "macos") => return None,
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML | WRITE_URL, _) => ("Linux and the web", copy),
+        (WRITE_HTML, _) => ("Android, Linux and the web", copy),
+        (WRITE_URL, _) => ("Linux and the web", copy),
         (CHANGES, _) => ("Linux", paste),
         _ => return None,
     };
@@ -205,6 +206,35 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
     Some(format!(
         "`{operation}` from `@exact/clipboard` is not available on `{target}`{yet}. It works on {hosts}. On `{target}`, {instead}."
     ))
+}
+
+/// The options of the clipboard's writes that `target` cannot honor, with the name of the source
+/// whose call passes each.
+pub(crate) fn clipboard_option_refusals<'a>(
+    plan: &'a Plan,
+    target: &'a str,
+) -> impl Iterator<Item = (&'a str, String)> {
+    use local::clipboard::{EXPIRES_IN, PACKAGE_ID, SENSITIVE};
+    let writes = plan
+        .modules
+        .iter()
+        .filter(|row| local::provider_interface(plan.str(row.package)) == PACKAGE_ID);
+    writes.flat_map(move |row| {
+        let call = plan.str(row.declared);
+        let options = local::CLIPBOARD_OPTIONS.into_iter();
+        let passed = options.filter(|option| local::passes(plan.str(row.substitute), option));
+        passed.filter_map(move |option| {
+            let why = match (option, target) {
+                (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
+                (EXPIRES_IN, "ios") => "Exact cannot set an expiry on iOS yet".into(),
+                (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),
+                (SENSITIVE, "ios" | "macos") => format!("Exact cannot mark a copy as sensitive on `{target}` yet. It works on Android. It has no effect on Linux, Windows and the web"),
+                _ => return None,
+            };
+            let name = plan.str(plan.source(row.source).name);
+            Some((name, format!("Remove `{option}` from `{call}` on `{target}`: {why}.")))
+        })
+    })
 }
 
 pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<CompileError> {

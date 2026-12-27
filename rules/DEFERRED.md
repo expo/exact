@@ -123,12 +123,11 @@ than the beta still needs that reason answered.
   names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
-- **Compile-time selection of `page.platform` outside views and derives** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
-  value in a view or a derive: a named target leaves out what it never shows. Target
-  admission still covers both arms of an `if` in an action, a comparison passed as a
-  prop, and the images and packages of an arm that is left out. Web, Android,
-  iOS and macOS admission pass over a `share` that only another host reaches.
+- **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
+  The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
+  value, and the images and packages that only those arms use: a named target leaves
+  out what it never shows or runs. A comparison passed as a prop, a widget, a live
+  activity and a watch app keep both arms.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
