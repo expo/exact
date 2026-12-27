@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "notifications.swift",
         support: &[],
         rust_core: None,
-        checks: 33,
+        checks: 42,
     },
     Probe {
         name: "background",
@@ -421,7 +421,10 @@ pub const SEEDS: &[Seed] = &[
         probe: "notifications",
         dir: "notifications",
         file: "ExactNotifications.swift",
-        edits: &[("if owned, reminder.time == nil {", "if owned {")],
+        edits: &[(
+            "if reminder.time == nil { scheduledIdentifiers.insert(ids.added) }",
+            "scheduledIdentifiers.insert(ids.added)",
+        )],
         message: "a reminder with a time left with its session",
     },
     // A window cancels only what it scheduled itself.
@@ -431,8 +434,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "targetCenter?.withdraw([own, exactAppReminder(id)])",
-            "targetCenter?.withdraw([own])",
+            "center.withdraw([own, app])",
+            "center.withdraw([own])",
         )],
         message: "another window could not cancel the reminder",
     },
@@ -443,8 +446,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "claimed.map { newest[reminder.id]?.call != $0 } ?? false",
-            "false",
+            "guard !destroyed, router.newest[id] == call else {",
+            "guard !destroyed else {",
         )],
         message: "a reminder came back after the question",
     },
