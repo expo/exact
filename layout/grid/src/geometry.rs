@@ -341,17 +341,23 @@ impl BoxGeometry {
     }
 
     /// Whether the grid is laid out the same once its content height `inner` is given. At its
-    /// maximum the rows would share that height, and lanes align in it at their minimum too.
+    /// maximum the rows would share that height, unless they `fill` it by themselves, and lanes
+    /// align in it at their minimum too. A height that a column gives without a definite one of
+    /// its own is both limits.
     pub(super) fn height_proof(
         &self,
         inner: LayoutUnit,
+        fill: bool,
         measured: bool,
         lanes: bool,
     ) -> HeightProof {
         let [min, max] = self.limits[1];
         if self.definite_block && self.basis[1] == Some(inner) {
             HeightProof::Definite
-        } else if measured && inner < max && !(lanes && LayoutUnit::ZERO < min && inner == min) {
+        } else if measured
+            && (fill || inner < max)
+            && !(lanes && LayoutUnit::ZERO < min && inner == min)
+        {
             HeightProof::Measured
         } else {
             HeightProof::Unproved

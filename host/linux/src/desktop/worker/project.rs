@@ -751,7 +751,7 @@ pub(super) fn project<const MOTION: bool>(
                 owners.contains(&node),
             ),
             // What moves in a box, or leaves it, is cut off only where the app asks for that.
-            spills,
+            spills: if kind == Kind::Text { !clips } else { spills },
             fades,
         });
         true

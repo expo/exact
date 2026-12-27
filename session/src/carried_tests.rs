@@ -447,7 +447,7 @@ export { load };"#;
             .unwrap()
             .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
 
-        let script = script(&contract::compile(app).unwrap(), module.bytes, None).unwrap();
+        let script = script(&contract::compile(app).unwrap(), module.bytes, None, None).unwrap();
         let run = |hear| Running::Script(crate::scripts::Scripts::new(script, vec![], hear));
         let engine = crate::calling(dir.path()).unwrap();
         let make = Box::new(|| unreachable!("the test never reopens"));

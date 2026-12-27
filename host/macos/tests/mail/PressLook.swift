@@ -1,26 +1,12 @@
 import Metal
 import ObjectiveC.runtime
 
-/// Stands in for the trackpad, which feels a cue only below a finger.
-final class PressRecorder: NSObject, NSHapticFeedbackPerformer {
-  var patterns: [NSHapticFeedbackManager.FeedbackPattern] = []
-  func perform(
-    _ pattern: NSHapticFeedbackManager.FeedbackPattern,
-    performanceTime _: NSHapticFeedbackManager.PerformanceTime
-  ) { patterns.append(pattern) }
-}
-
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker
     else { fatalError("missing window or wrong owner") }
-    let recorder = PressRecorder()
-    let performer = #selector(getter: NSHapticFeedbackManager.defaultPerformer)
-    let answer: @convention(block) (AnyObject) -> AnyObject = { _ in recorder }
-    method_setImplementation(
-      class_getClassMethod(NSHapticFeedbackManager.self, performer)!,
-      imp_implementationWithBlock(answer))
+    let recorder = PressRecorder.install()
     window.alphaValue = 0
     window.appearance = NSAppearance(named: .aqua)
     window.makeKeyAndOrderFront(nil)

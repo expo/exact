@@ -396,6 +396,28 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_suggestions))]
+        {
+            let text = |key| {
+                carried_ref
+                    .and_then(|set| carried::column_text(set, key))
+                    .map(|s| s.try_string())
+                    .transpose()
+            };
+            let value = if kind == exact_scene::Kind::Field {
+                text(PropId::List)
+            } else {
+                match row.properties.string(StringProperty::SemanticTag) {
+                    Some(tag) if tag == "datalist" => row.properties.owned(StringProperty::Id),
+                    Some(tag) if tag == "option" => text(PropId::Title),
+                    _ => Ok(None),
+                }
+            }
+            .map_err(fault)?;
+            if let Some(value) = value {
+                insert(sides, exact_scene::Suggestion::new(node), value);
+            }
+        }
         let carried_flag = |id: PropId| {
             use exact_core::scene_delta::columns::Value;
             matches!(

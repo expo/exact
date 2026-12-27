@@ -350,6 +350,45 @@ fn the_sources_of_an_app_in_exacts_checkout_have_its_data_crate() {
     assert_ne!(sources(), first);
 }
 
+#[cfg(unix)]
+#[test]
+fn seeded_crates_that_share_only_the_root_bring_none_of_the_computers_files() {
+    let f = Fixture::new("root");
+    let mut inputs = f.inputs(BTreeMap::new()).unwrap();
+    let paths = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<BTreeSet<_>>();
+    inputs.data = "/app/data".into();
+    inputs.crates = paths(&["/app/data", "/common"]);
+    inputs.files = paths(&[
+        "/.cargo/config.toml",
+        "/Cargo.toml",
+        "/app/.cargo/config.toml",
+        "/common/Cargo.toml",
+        "/srv/me/.cargo/config.toml",
+    ]);
+    let below_root = |inputs: &Inputs| -> Vec<String> {
+        assert_eq!(inputs.home(), Ok(Path::new("/")));
+        let brought = inputs.own_crates().chain(inputs.own_files().unwrap());
+        let brought = brought.map(|path| path.strip_prefix("/").unwrap());
+        brought.map(|path| path.display().to_string()).collect()
+    };
+    let own = [
+        "app/data",
+        "common",
+        "app/.cargo/config.toml",
+        "common/Cargo.toml",
+    ];
+    inputs.lock_folder = "/app/data".into();
+    assert_eq!(below_root(&inputs), own);
+
+    inputs.lock_folder = "/".into();
+    let workspace = ["app/data", "common", "Cargo.toml", own[2], own[3]];
+    assert_eq!(below_root(&inputs), workspace);
+
+    inputs.crates = paths(&["/app/data", "/app/common"]);
+    inputs.lock_folder = "/app/data".into();
+    assert_eq!(inputs.home(), Ok(Path::new("/app")));
+}
+
 #[test]
 fn a_file_that_can_change_while_the_sources_stay_the_same_is_uncovered() {
     let f = Fixture::new("uncovered");

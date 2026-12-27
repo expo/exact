@@ -900,6 +900,7 @@ impl Native {
             if let Some(size) = c.font.filter(|&size| size > 0.) {
                 write!(properties, "font-size: {size}px;").unwrap();
             }
+            text::from_meta(&c.meta, 0, None, c.language).push_face(&mut properties);
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }

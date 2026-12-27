@@ -541,7 +541,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return self.hide_pane(route, width == 0).unwrap_or(Verdict::Idle);
         }
         let Some((index, width)) = self.drag_width(route, width) else {
-            return Verdict::AppRefused;
+            // The turns drained above, or an earlier one, can retire the divider that was dragged.
+            let mut splits = self.plan.route_splits.iter();
+            return if splits.any(|split| split.route.0 + 1 == route && split.max_pane > 0) {
+                Verdict::StaleGeneration
+            } else {
+                Verdict::AppRefused
+            };
         };
         self.layout_report(|s| s.set_split_width(index, width))
     }
