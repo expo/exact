@@ -483,6 +483,10 @@ pub(super) fn select_opt_in_hosts(
     hooks.slider_thumbless =
         hooks.slider && (reloadable || exact_core_plan::slider_thumbless(plan));
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
+    hooks.suggestions = !canvas
+        && (reloadable || exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text));
+    sources.swift(hooks.suggestions, "search/FieldSuggestions");
+    sources.swift(hooks.suggestions, "scene/Suggestions");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(

@@ -139,6 +139,9 @@ pub(super) fn linux_findings(
             &sites,
             |key, _, _| {
                 let remove = || format!("Remove `{key}` from the Linux entry.");
+                if key == "value.style.fit" {
+                    return Some(exact_apple_tool::admit::TEXT_FIT_HINT.into());
+                }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
                 }
@@ -171,7 +174,7 @@ fn picture_in_picture(key: &str) -> bool {
     )
 }
 
-/// iOS and macOS also shrink a text that wraps, and say so themselves.
+/// iOS, macOS and Linux also shrink a text that wraps, and have a repair of their own.
 const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 const GRID_REPAIR: &str = r#"Write one literal track list, which can fit its columns to the width: `repeat(auto-fill, minmax(160px, 1fr))`. For other tracks in a wide window, put a grid for each width under an `if` that reads `exactViewport()`, not in `@media`. A `state` of type `bool` can choose between two literals, as in `(open ? "1fr 1fr" : "1fr")`, in an app that sets no `grid-column` or `grid-row`."#;
