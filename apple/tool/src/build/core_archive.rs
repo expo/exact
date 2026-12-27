@@ -215,6 +215,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             ),
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.picture, "exact_video_picture"),
+            (plan.playback.part, "exact_video_part"),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.sounds, "exact_sounds"),

@@ -7,6 +7,9 @@ internal const val HEIGHT_HANDLE = 12
 internal const val TRANSFORM_RELEASE = 13
 internal const val PHOTO_HANDLE = 24
 
+/** `touch-action="manipulation"` in the policy: a scroller that zooms has no double tap. */
+internal const val MANIPULATION = 32
+
 internal data class CanvasMotion(
     val kind: Int, val depth: Int, val policy: Int,
     val tx: Float, val ty: Float, val scale: Float,
@@ -109,7 +112,8 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val policy = buf.int
         check((kind == 0 && depth == 0) ||
             ((kind == HEIGHT_HANDLE || kind == PHOTO_HANDLE) && depth in 1..MAX_SCENE_DEPTH))
-        check(policy in 0..3 || (kind == 0 && policy in 4..31 && policy and 4 != 0)) {
+        val pans = if (node.zooms) policy and MANIPULATION.inv() else policy
+        check(pans in 0..3 || (kind == 0 && pans in 4..31 && pans and 4 != 0)) {
             "Invalid touch policy $policy for motion kind $kind"
         }
         val tx = buf.float

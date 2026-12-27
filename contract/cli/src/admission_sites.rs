@@ -848,6 +848,12 @@ impl SourceMap {
             errors.push(error);
         }
         errors.extend(crate::module_targets::drag_file_refusals(target, sites));
+        if let Some(error) = sites
+            .max_zoom
+            .and_then(|span| crate::module_targets::max_zoom_refusal(target, span))
+        {
+            errors.push(error);
+        }
         // A browser moves its own keyboard, so a shared editor needs no change there.
         if let Some(span) = sites
             .textarea_dismissal

@@ -656,6 +656,11 @@ pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
 }
 
+/// Whether a `scroll` lets a person zoom its child.
+pub fn max_zoom(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::MaxZoom)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()

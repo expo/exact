@@ -228,7 +228,9 @@ class GestureController(
         (LAYOUT_PANS && hasActivePan) || registrations.isNotEmpty() || handoffMode != HandoffMode.NONE ||
             hasReorderLists() || reorderActive || liftedActive
 
-    fun transformFor(nodeId: Int): TransformState? {
+    fun transformFor(nodeId: Int): TransformState? = scene.zoomed(nodeId, ownTransform(nodeId))
+
+    private fun ownTransform(nodeId: Int): TransformState? {
         if (transforms.isEmpty() && styles.isEmpty() && reorderSiblingOffsets.isEmpty()) {
             return scene.transforms.visual(nodeId, null)
         }

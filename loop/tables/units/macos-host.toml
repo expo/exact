@@ -27,6 +27,7 @@ gate = true
 package = "exact-macos"
 paths = [
     "host/macos",
+    "web/tests/fixtures/video-part/assets/numbers.mp4",
     "apple/haptics/HapticCommands.swift",
     "apple/reader/ReaderLinkGate.swift",
     "apple/reader/ReaderPlace.swift",
