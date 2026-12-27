@@ -12,7 +12,7 @@ commands = []
 # With `commands` or `providers`, admit menus in a window that shows a collection.
 collections = []
 tray = ["exact-core-plan/kept-window"]
-reader = []
+reader = ["exact-core-plan/frame-moves"]
 event-streams = []
 socket-streams = ["event-streams"]
 surfaces = []

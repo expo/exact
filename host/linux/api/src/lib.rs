@@ -381,7 +381,12 @@ pub fn symbol(source: &str) -> Option<&'static str> {
 }
 
 use exact_core_plan::native_tables::NativeTables;
-const WINDOW: NativeTables = NativeTables::GTK.with_full_screen().with_intersections();
+const WINDOW: NativeTables = {
+    let window = NativeTables::GTK.with_full_screen().with_intersections();
+    #[cfg(feature = "reader")]
+    let window = window.with_frame_moves();
+    window
+};
 
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
@@ -693,6 +698,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(p, &missing));
     }
+    frames::check_moves(p)?;
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
     }
@@ -711,6 +717,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "wall-clock")]
     let timed = services::check(app, p)?;
     let mut roots = 0;
+    let mut documents = 0;
     let sheets = sheet_transitions(p)?;
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
@@ -945,6 +952,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             if !page && cfg!(not(feature = "reader")) {
                 return Err(READER_REPAIR.into());
             }
+            if !page && exact_core_link::reader::names_file(p, &n) {
+                if !app.images.documents.contains_key(&(site as u32 + 1)) {
+                    return Err("missing Linux document".into());
+                }
+                documents += 1;
+            }
             checked_bindings.extend(metadata::page_bindings(p, n));
             continue;
         }
@@ -971,6 +984,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     if roots != app.vectors.len() {
         return Err("unexpected Linux vector record".into());
+    }
+    if documents != app.images.documents.len() {
+        return Err("unexpected Linux document".into());
     }
     // The compiler marks an option with two texts by its rows. A `textarea` is refused them.
     checked_bindings.extend(
