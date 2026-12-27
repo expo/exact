@@ -149,7 +149,11 @@ impl Canvases {
         }
     }
 
-    pub fn drain<C: Sources>(&mut self, host: &mut Host<C>) -> Result<(), String> {
+    pub fn drain<C: Sources>(
+        &mut self,
+        host: &mut Host<C>,
+        mut log: impl std::io::Write,
+    ) -> Result<(), String> {
         for live in &mut self.live {
             let (node, generation) = (live.node, live.generation);
             if host
@@ -159,15 +163,17 @@ impl Canvases {
             {
                 continue;
             }
-            for said in live.replies.try_iter() {
+            while let Ok(said) = live.replies.try_recv() {
                 match said {
                     Reply::Picture(picture) => {
                         host.surface_picture(node, generation, Some(picture));
                         live.pending = true;
                     }
                     Reply::Words(Said::Record(json)) => {
-                        host.surface_engine()
+                        let set = host
+                            .surface_engine()
                             .set_surface_record(&live.name, Some(&json));
+                        thread::report_record(&live.name, set, &mut log);
                     }
                     Reply::Words(Said::Message(message)) => host.surface_engine().surface_event(
                         node,
@@ -178,7 +184,15 @@ impl Canvases {
                     Reply::Words(Said::Failed(why)) => {
                         live.ended = true;
                         live.inbox.close();
-                        eprintln!("exact: surface {}: {why}", live.name);
+                        live.focus(false);
+                        if host.focus() == Some(node) {
+                            host.set_focus(None);
+                        }
+                        if live.captured {
+                            host.pointer_cancel()?;
+                        }
+                        live.leave(true);
+                        let _ = writeln!(log, "exact: surface {}: {why}", live.name);
                         host.surface_engine()
                             .surface_event(node, generation, true, &why)?;
                     }
@@ -249,6 +263,12 @@ impl Canvases {
                 self.live.push(live);
                 self.live.last_mut().unwrap()
             };
+            if live.ended {
+                if host.focus() == Some(node) {
+                    host.set_focus(None);
+                }
+                continue;
+            }
             let visible = place.filter(|c| !self.minimized && !c.rect.intersect(c.clip).is_empty());
             if live.shown && visible.is_none() {
                 live.leave(live.captured);
@@ -281,6 +301,37 @@ impl Canvases {
                 live.inbox.push(Pass::Message(message.text.clone()));
             }
         }
+    }
+
+    /// An ended canvas can still have an authored tabindex. Stop after one circuit
+    /// even when all the stops on the page are ended canvases.
+    pub fn skip_ended<C: Sources>(&self, host: &mut Host<C>, back: bool) {
+        for _ in &self.live {
+            if !self
+                .live
+                .iter()
+                .any(|l| l.ended && host.focus() == Some(l.node))
+            {
+                return;
+            }
+            host.tab(back);
+        }
+    }
+
+    fn hit<C: Sources>(host: &Host<C>, x: f32, y: f32) -> Option<u32> {
+        host.presented()?
+            .controls
+            .iter()
+            .rev()
+            .find(|c| c.covers(x.floor() as i32, y.floor() as i32))
+            .map(|c| c.node)
+    }
+
+    pub fn takes_wheel<C: Sources>(&self, host: &Host<C>, x: f32, y: f32) -> bool {
+        let target = Self::hit(host, x, y);
+        self.live
+            .iter()
+            .any(|l| !l.ended && Some(l.node) == target && l.pans & 2 == 0)
     }
 
     pub fn input<C: Sources>(
@@ -316,40 +367,28 @@ impl Canvases {
                 }
                 return false;
             }
-            _ => {
+            Input::Physical(code, down) => {
                 if let Some(live) = self.live.iter_mut().find(|l| l.focused) {
-                    match input {
-                        Input::Physical(code, down) => {
-                            live.keys.retain(|&key| key != code);
-                            if down {
-                                live.keys.push(code);
-                            }
-                            live.inbox.push(Pass::Key { code, down });
-                        }
-                        Input::Stroke(_, h, _) => return !h.control && !h.alt && !h.meta,
-                        #[cfg(feature = "tray")]
-                        Input::Typed(..) => return true,
-                        _ => {}
+                    live.keys.retain(|&key| key != code);
+                    if down {
+                        live.keys.push(code);
                     }
+                    live.inbox.push(Pass::Key { code, down });
                 }
                 return false;
             }
+            _ => return false,
         };
         let (x, y) = position(x, y);
         let Some(painted) = host.presented() else {
             return false;
         };
-        let hit = painted
-            .controls
-            .iter()
-            .rev()
-            .find(|c| c.covers(x.floor() as i32, y.floor() as i32));
         let target = self
             .live
             .iter()
             .find(|l| l.captured && delta.is_none())
             .map(|l| l.node)
-            .or_else(|| hit.map(|c| c.node));
+            .or_else(|| Self::hit(host, x, y));
         for live in &mut self.live {
             if target != Some(live.node) && phase == 1 && !live.captured {
                 live.leave(false);
@@ -358,6 +397,9 @@ impl Canvases {
         let Some(live) = self.live.iter_mut().find(|l| Some(l.node) == target) else {
             return false;
         };
+        if live.ended {
+            return delta.is_none();
+        }
         let Some(area) = painted.controls.iter().find(|c| c.node == live.node) else {
             return false;
         };
@@ -383,7 +425,6 @@ impl Canvases {
             ..Default::default()
         };
         if phase == 0 {
-            host.set_focus(Some(live.node));
             live.focus(true);
             live.captured = true;
         }
@@ -397,7 +438,8 @@ impl Canvases {
             live.last = Some(point);
         }
         live.inbox.push(Pass::Point(point));
-        true
+        // A pointer also goes to the page's handlers. A scroll has just one owner.
+        delta.is_some()
     }
 }
 
@@ -438,6 +480,205 @@ mod tests {
     use super::*;
     use crate::Display;
 
+    fn mount(source: &str) -> (Display, Vec<Out>) {
+        let plan = contract::compile(source).unwrap();
+        let mut page = Display::boot(plan, (100, 100), 96).unwrap();
+        let mut outputs = Vec::new();
+        for (node, generation, name, args) in page
+            .host
+            .surface_engine()
+            .shown_surfaces()
+            .into_iter()
+            .take(4)
+        {
+            let pans = page
+                .host
+                .surface_engine()
+                .surface_pans(node, generation)
+                .unwrap_or(0);
+            let (live, out) = Live::mount(node, generation, name, args, pans, Arc::new(|| {}));
+            page.view.surfaces.live.push(live);
+            outputs.push(out);
+        }
+        send(&mut page, Input::Expose);
+        (page, outputs)
+    }
+
+    fn send(page: &mut Display, input: Input) {
+        page.dispatch(input, |frame, _| Ok(frame)).unwrap();
+    }
+
+    #[test]
+    fn sampled_wheel_goes_to_the_surface_or_scrolls_the_page() {
+        let (mut page, _) = mount(
+            r#"component App:
+  view:
+    scroll height=80:
+      canvas surface=first() aria-label="First" touch-action="pan-x" width=60 height=20
+      canvas surface=second() aria-label="Second" touch-action="pan-y" width=60 height=20
+      box height=200
+"#,
+        );
+        for live in &page.view.surfaces.live {
+            live.inbox.inputs();
+        }
+        for (y, offset) in [(5, 0.), (25, 12.)] {
+            let turn = page.targets().capture(Input::Wheel(5, y, 12.));
+            let event = page.sample(turn, &mut None, || None).unwrap();
+            page.composed(event, None, |frame, batch, _| Ok((frame, batch)))
+                .unwrap();
+            assert_eq!(page.host.presented().unwrap().scrollers[0].offset, offset);
+        }
+        let lives = &page.view.surfaces.live;
+        assert!(
+            matches!(lives[0].inbox.inputs().as_slice(), [Pass::Point(p)] if p.kind == 1 && p.delta == [0., 12.])
+        );
+        assert!(lives[1].inbox.inputs().is_empty());
+    }
+
+    #[test]
+    fn records_update_the_page_and_a_refusal_keeps_the_last_value() {
+        let (mut page, outputs) = mount(
+            r#"type Seen = { level: number }
+component App:
+  resource seen = exactSurface("meter") as shape Seen
+  view:
+    column:
+      canvas surface=meter() width=60 height=20
+      text `Level ${seen.level}` testId="seen"
+"#,
+        );
+        outputs[0].say(Said::Record(r#"{"level":42}"#.into()));
+        send(&mut page, Input::Tick);
+        assert_eq!(page.host.text("seen").as_deref(), Some("Level 42"));
+        outputs[0].say(Said::Record(r#"{"level":"wrong"}"#.into()));
+        let mut log = Vec::new();
+        page.view.surfaces.drain(&mut page.host, &mut log).unwrap();
+        assert_eq!(page.host.text("seen").as_deref(), Some("Level 42"));
+        assert_eq!(
+            String::from_utf8(log).unwrap().trim(),
+            "exact: surface meter: The record does not have the shape that exactSurface reads."
+        );
+    }
+
+    #[test]
+    fn control_tab_leaves_the_terminal_in_either_direction() {
+        let (mut page, _) = mount(
+            r#"component App:
+  view:
+    column:
+      button "Before" height=20 testId="before"
+      canvas surface=term() width=60 height=20
+      button "After" height=20 testId="after"
+"#,
+        );
+        let node = page.view.surfaces.live[0].node;
+        for (shift, target) in [(false, "after"), (true, "before")] {
+            send(&mut page, Input::Down(5, 25));
+            send(&mut page, Input::Up(5, 25));
+            let mut held = crate::Held {
+                shift,
+                ..Default::default()
+            };
+            send(&mut page, Input::Physical("Tab", true));
+            send(&mut page, Input::Stroke("Tab", held, false));
+            assert_eq!(page.host.focus(), Some(node));
+            held.control = true;
+            send(&mut page, Input::Stroke("Tab", held, false));
+            assert_eq!(page.host.focus(), Some(page.host.find(target).unwrap()));
+            let live = &page.view.surfaces.live[0];
+            assert!(!live.focused);
+            assert!(matches!(
+                live.inbox.inputs().as_slice(),
+                [
+                    ..,
+                    Pass::Key {
+                        code: "Tab",
+                        down: true
+                    },
+                    Pass::Key {
+                        code: "Tab",
+                        down: false
+                    },
+                    Pass::Focus(false)
+                ]
+            ));
+        }
+    }
+
+    #[test]
+    fn a_failed_canvas_releases_the_press_and_cannot_take_focus_again() {
+        let (mut page, outputs) = mount(
+            r#"component App:
+  view:
+    column:
+      canvas surface=term() width=60 height=20 tabindex=0
+      button "Next" testId="next"
+"#,
+        );
+        send(&mut page, Input::Down(5, 5));
+        let node = page.view.surfaces.live[0].node;
+        assert_eq!(page.host.focus(), Some(node));
+        send(&mut page, Input::Physical("KeyA", true));
+        outputs[0].say(Said::Failed("device lost".into()));
+        for input in [
+            Input::Tick,
+            Input::Down(5, 5),
+            Input::Stroke("Tab", Default::default(), false),
+            Input::Physical("KeyB", true),
+        ] {
+            send(&mut page, input);
+            let live = &page.view.surfaces.live[0];
+            assert_ne!(page.host.focus(), Some(node));
+            assert!(!live.focused && !live.captured && live.keys.is_empty() && live.last.is_none());
+            assert!(live.inbox.inputs().is_empty());
+        }
+        assert_eq!(page.host.focus(), Some(page.host.find("next").unwrap()));
+    }
+
+    #[test]
+    fn the_drawer_and_page_hear_the_same_press_and_key() {
+        let (mut page, _) = mount(
+            r#"component App:
+  state log = ""
+  action hear(key: string):
+    log = `${log}${key}`
+  action down(e: PointerEvent):
+    log = `${log}d`
+  action moved(e: PointerEvent):
+    log = `${log}m`
+  action up(e: PointerEvent):
+    log = `${log}u`
+  view:
+    column:
+      canvas surface=term() width=60 height=20 aria-label="Surface" keydown=hear pointerdown=down pointermove=moved pointerup=up
+      text log testId="log"
+"#,
+        );
+        let held = crate::Held::default();
+        for input in [
+            Input::MouseDown(5, 5, held),
+            Input::MouseMove(6, 6, held, crate::Button::Down),
+            Input::MouseUp(6, 6, held),
+            Input::Physical("KeyA", true),
+            #[cfg(feature = "tray")]
+            Input::Typed('a', held, false),
+            #[cfg(not(feature = "tray"))]
+            Input::Stroke("a", held, false),
+            Input::Physical("KeyA", false),
+        ] {
+            send(&mut page, input);
+        }
+        let inputs = page.view.surfaces.live[0].inbox.inputs();
+        let [.., Pass::Point(down), Pass::Point(moved), Pass::Point(up), Pass::Key { down: true, .. }, Pass::Key { down: false, .. }] =
+            inputs.as_slice()
+        else {
+            panic!("expected the drawer's pointer and key events, got {inputs:?}");
+        };
+        assert_eq!((down.phase, moved.phase, up.phase), (0, 1, 2));
+        assert_eq!(page.host.text("log").as_deref(), Some("dmua"));
+    }
+
     #[test]
     fn a_fifth_canvas_reports_the_limit_without_opening_a_device() {
         let row =
@@ -453,27 +694,18 @@ mod tests {
 "#,
             row.repeat(5)
         );
-        let mut page = Display::boot(contract::compile(&source).unwrap(), (100, 100), 96).unwrap();
-        for (node, generation, name, args) in page
-            .host
-            .surface_engine()
-            .shown_surfaces()
-            .into_iter()
-            .take(4)
-        {
-            let (live, _) = Live::mount(node, generation, name, args, 0, Arc::new(|| {}));
-            page.view.surfaces.live.push(live);
-        }
-        for input in [Input::Expose, Input::Tick] {
-            page.dispatch(input, |frame, _| Ok(frame)).unwrap();
-        }
+        let (mut page, _) = mount(&source);
+        send(&mut page, Input::Tick);
         assert!(page.host.text("reason").unwrap().contains("At most 4"));
         assert!(page.view.surfaces.live[4].ended);
+        send(&mut page, Input::Down(5, 45));
+        assert_eq!(page.host.focus(), None);
+        assert!(!page.view.surfaces.live[4].captured);
     }
 
     #[test]
     fn two_canvases_keep_their_pixels_and_input_apart() {
-        let plan = contract::compile(
+        let (mut page, outputs) = mount(
             r#"component App:
   state level = 1
   action heard(text: string):
@@ -484,18 +716,9 @@ mod tests {
       canvas surface=first(level=level) message=heard width=32 height=20 aria-label="First"
       canvas surface=second(level=2) width=32 height=20 aria-label="Second"
 "#,
-        )
-        .unwrap();
-        let mut page = Display::boot(plan, (100, 100), 96).unwrap();
-        let mut outputs = Vec::new();
-        for (node, generation, name, args) in page.host.surface_engine().shown_surfaces() {
-            let (live, out) = Live::mount(node, generation, name, args, 0, Arc::new(|| {}));
-            page.view.surfaces.live.push(live);
-            outputs.push(out);
-        }
+        );
         assert_eq!(outputs.len(), 2);
         let draw = |frame, _| Ok(frame);
-        page.dispatch(Input::Expose, draw).unwrap();
         outputs[0].picture(1, 1, &[5, 10, 15, 255]);
         outputs[1].picture(1, 1, &[10, 20, 30, 255]);
         page.dispatch(Input::Tick, draw).unwrap();

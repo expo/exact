@@ -38,21 +38,31 @@ fn found(address: *mut c_void) -> Result<*mut c_void, String> {
 
 macro_rules! library {
     ($($name:ident = $symbol:literal($($arg:ty),*) $(-> $ret:ty)?;)*) => {
+        /// The library stays loaded because threads the app started can still run its code.
         struct Library {
             $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
         }
         impl Library {
-            /// The library stays loaded, as a thread that the app started can still run its code.
             #[cfg(windows)]
             fn open(file: &Path) -> Result<Self, String> {
+                use std::{ffi::c_char, io::Error, os::windows::ffi::OsStrExt};
+                #[link(name = "kernel32")]
+                unsafe extern "system" {
+                    fn LoadLibraryExW(file: *const u16, reserved: Handle, flags: u32) -> Handle;
+                    fn GetProcAddress(library: Handle, name: *const c_char) -> Handle;
+                }
+                const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+                let path: Vec<_> = file.as_os_str().encode_wide().chain([0]).collect();
+                let found = |p: Handle| (!p.is_null()).then_some(p).ok_or_else(|| Error::last_os_error().to_string());
                 // SAFETY: The program verified the DLL against the digest of its own build.
+                // Only system DLLs can supply its dependencies.
                 unsafe {
-                    let library = libloading::Library::new(file).map_err(|e| e.to_string())?;
-                    let loaded = Self {
-                        $($name: *library.get($symbol.to_bytes_with_nul()).map_err(|e| e.to_string())?,)*
-                    };
-                    std::mem::forget(library);
-                    Ok(loaded)
+                    let library = found(LoadLibraryExW(path.as_ptr(), ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32))?;
+                    Ok(Self {
+                        $($name: std::mem::transmute::<Handle, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(
+                            found(GetProcAddress(library, $symbol.as_ptr()))?,
+                        ),)*
+                    })
                 }
             }
 

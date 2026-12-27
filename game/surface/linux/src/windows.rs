@@ -4,81 +4,128 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Graphics::Gdi::*;
 
 pub(super) fn glyphs() -> Box<dyn Glyphs> {
-    Box::new(System)
+    // SAFETY: A private memory DC belongs to the surface's thread.
+    let dc = unsafe { CreateCompatibleDC(null_mut()) };
+    Box::new(System { dc, selected: None })
 }
 
-struct System;
-struct Face {
+struct System {
     dc: HDC,
-    font: HFONT,
-    metrics: TEXTMETRICW,
+    selected: Option<Face>,
+}
+
+struct Face {
+    name: String,
+    size: i32,
+    weight: u16,
+    italic: bool,
+    handle: HFONT,
+}
+
+impl Drop for System {
+    fn drop(&mut self) {
+        if !self.dc.is_null() {
+            // SAFETY: Releasing the private DC deselects the last font before its drop.
+            unsafe { DeleteDC(self.dc) };
+        }
+    }
 }
 
 impl Drop for Face {
     fn drop(&mut self) {
-        // SAFETY: Releasing the private DC deselects its font.
-        unsafe {
-            DeleteDC(self.dc);
-            DeleteObject(self.font);
-        }
+        // SAFETY: Only a deselected font is dropped.
+        unsafe { DeleteObject(self.handle) };
     }
 }
 
-impl Face {
-    fn new(font: &Font<'_>) -> Self {
-        let family = match font.family {
-            "ui-monospace" | "monospace" => "Consolas",
-            "system-ui" | "sans-serif" => "Segoe UI",
-            name => name,
-        };
-        let name: Vec<_> = family.encode_utf16().chain([0]).collect();
-        // SAFETY: The name is terminated. The DC and selected font belong to this face.
+fn family(name: &str) -> &str {
+    match name {
+        "ui-monospace" | "monospace" => "Consolas",
+        "serif" | "ui-serif" => "Georgia",
+        "system-ui" | "sans-serif" | "ui-sans-serif" | "ui-rounded" => "Segoe UI",
+        name => name,
+    }
+}
+
+impl System {
+    fn select(&mut self, font: &Font<'_>) -> Option<TEXTMETRICW> {
+        if self.dc.is_null() {
+            return None;
+        }
+        let name = family(font.family);
+        let size = font.size.round().clamp(1., 1024.) as i32;
+        let same = self.selected.as_ref().is_some_and(|face| {
+            face.name == name
+                && face.size == size
+                && face.weight == font.weight
+                && face.italic == font.italic
+        });
+        // SAFETY: The name is terminated. The private DC keeps the font selected until
+        // the next successful selection or the surface's drop.
         unsafe {
-            let dc = CreateCompatibleDC(null_mut());
-            assert!(!dc.is_null(), "cannot create a glyph context");
-            let handle = CreateFontW(
-                -(font.size.round().clamp(1., 1024.) as i32),
-                0,
-                0,
-                0,
-                font.weight.into(),
-                font.italic.into(),
-                0,
-                0,
-                DEFAULT_CHARSET.into(),
-                0,
-                0,
-                ANTIALIASED_QUALITY.into(),
-                0,
-                name.as_ptr(),
-            );
-            let mut face = Self {
-                dc,
-                font: handle,
-                metrics: TEXTMETRICW::default(),
-            };
-            assert!(!handle.is_null() && !SelectObject(dc, handle).is_null());
-            assert_ne!(GetTextMetricsW(dc, &mut face.metrics), 0);
-            face
+            if !same {
+                let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
+                let handle = CreateFontW(
+                    -size,
+                    0,
+                    0,
+                    0,
+                    font.weight.into(),
+                    font.italic.into(),
+                    0,
+                    0,
+                    DEFAULT_CHARSET.into(),
+                    0,
+                    0,
+                    ANTIALIASED_QUALITY.into(),
+                    0,
+                    wide.as_ptr(),
+                );
+                if handle.is_null() {
+                    return None;
+                }
+                let next = Face {
+                    name: name.into(),
+                    size,
+                    weight: font.weight,
+                    italic: font.italic,
+                    handle,
+                };
+                if SelectObject(self.dc, handle).is_null() {
+                    return None;
+                }
+                self.selected = Some(next);
+            }
+            let mut metrics = TEXTMETRICW::default();
+            (GetTextMetricsW(self.dc, &mut metrics) != 0).then_some(metrics)
         }
     }
 
-    fn width(&self, text: &[u16]) -> i32 {
+    fn width(&self, text: &[u16]) -> Option<i32> {
         let mut size = Default::default();
         // SAFETY: The slice lives through the call, which writes one SIZE.
-        unsafe { GetTextExtentPoint32W(self.dc, text.as_ptr(), text.len() as i32, &mut size) };
-        size.cx
+        let ok = unsafe {
+            GetTextExtentPoint32W(
+                self.dc,
+                text.as_ptr(),
+                text.len().try_into().ok()?,
+                &mut size,
+            )
+        };
+        (ok != 0).then_some(size.cx)
     }
 }
 
 impl Glyphs for System {
     fn metrics(&mut self, font: &Font<'_>) -> Metrics {
-        let face = Face::new(font);
-        Metrics {
-            advance: face.width(&[48]) as f32,
-            ascent: face.metrics.tmAscent as f32,
-            descent: face.metrics.tmDescent as f32,
-        }
+        let measured = self.select(font).and_then(|metrics| {
+            Some(Metrics {
+                advance: self.width(&[48])? as f32,
+                ascent: metrics.tmAscent as f32,
+                descent: metrics.tmDescent as f32,
+            })
+        });
+        measured.unwrap_or_else(|| exact_gpu_surface::Boxes.metrics(font))
     }
 
     fn rasterize(&mut self, cluster: &str, font: &Font<'_>) -> Option<Bitmap> {
@@ -90,11 +137,11 @@ impl Glyphs for System {
                 pixels: Pixels::Alpha(Vec::new()),
             });
         }
-        let face = Face::new(font);
+        let metrics = self.select(font)?;
         let text: Vec<_> = cluster.encode_utf16().collect();
-        let h = face.metrics.tmHeight;
+        let h = metrics.tmHeight;
         let pad = h / 2;
-        let w = face.width(&text).checked_add(2 * pad)?;
+        let w = self.width(&text)?.checked_add(2 * pad)?;
         if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
             return None;
         }
@@ -105,7 +152,7 @@ impl Glyphs for System {
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         let mut bits = null_mut();
-        let dc = face.dc;
+        let dc = self.dc;
         // SAFETY: The 32-bit rows have no padding. Flush before reading and release the
         // bitmap only after copying the coverage and restoring the previous selection.
         let pixels = unsafe {
@@ -122,21 +169,39 @@ impl Glyphs for System {
             SetTextColor(dc, 0xffffff);
             SetBkColor(dc, 0);
             let drawn = TextOutW(dc, pad, 0, text.as_ptr(), text.len() as i32);
-            GdiFlush();
-            let rows = std::slice::from_raw_parts(bits.cast::<u32>(), (w * h) as usize);
-            let pixels = rows.iter().map(|&p| p as u8).collect();
+            let flushed = GdiFlush();
+            let pixels = (drawn != 0 && flushed != 0).then(|| {
+                let rows = std::slice::from_raw_parts(bits.cast::<u32>(), (w * h) as usize);
+                rows.iter().map(|&p| p as u8).collect()
+            });
             SelectObject(dc, old);
             DeleteObject(bitmap);
-            if drawn == 0 {
-                return None;
-            }
             pixels
-        };
+        }?;
         Some(Bitmap {
             size: [w as u32, h as u32],
             left: -pad,
-            top: face.metrics.tmAscent,
+            top: metrics.tmAscent,
             pixels: Pixels::Alpha(pixels),
         })
+    }
+}
+
+#[test]
+fn a_missing_context_leaves_the_glyph_blank() {
+    let mut glyphs = System {
+        dc: null_mut(),
+        selected: None,
+    };
+    for name in ["serif", "ui-serif"] {
+        assert_eq!(family(name), "Georgia");
+        let font = Font {
+            family: name,
+            weight: 400,
+            italic: false,
+            size: 16.,
+        };
+        assert!(glyphs.metrics(&font).advance > 0.);
+        assert!(glyphs.rasterize("A", &font).is_none());
     }
 }

@@ -12,7 +12,8 @@ On Windows x64, build from an Exact checkout with Cargo, the Windows SDK and the
 C++ build tools. Put `spirv-val` from SPIRV-Tools 2025.1 on the path and run
 `exact build windows`. Distribute `surface.dll` beside the program and `app.exact`.
 Each canvas needs a Vulkan driver even when the window paints in software.
-Use `error=` to tell the person when the device cannot open.
+Use `error=` to tell the person when the device cannot open. Windows draws glyphs from
+installed fonts in a single colour, including emoji.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
 
@@ -378,6 +379,11 @@ contact ends with `Up` or `Cancel`.
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
 sides, and `auto` both.
+
+On Windows, click the canvas to give it the keyboard. Tab and Shift+Tab go to the drawer,
+so a terminal can complete a command. Ctrl+Tab moves to the next control and Ctrl+Shift+Tab
+to the previous one. The canvas's `keydown` and pointer handlers also run. A canvas that
+fails releases the keyboard and stops taking input.
 
 In a browser the canvas hears keys while it has the focus, which a tap or Tab gives it. Tab also
 leaves it, and the browser keeps its own shortcuts, so do not count on a key with Control or Command.

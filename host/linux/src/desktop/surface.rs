@@ -200,12 +200,7 @@ impl Event {
             }
             Said::Record(json) => {
                 let set = engine.surface_record(&self.name, &json);
-                if set != exact_engine_api::Verdict::Accepted {
-                    eprintln!(
-                        "exact: surface {}: The record does not have the shape that exactSurface reads.",
-                        self.name
-                    );
-                }
+                thread::report_record(&self.name, set, std::io::stderr());
                 Ok(())
             }
         }

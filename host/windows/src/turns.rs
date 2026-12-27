@@ -163,9 +163,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     }
     #[cfg(feature = "surfaces")]
     let input = if let Some(v) = view.as_deref_mut() {
+        v.surfaces.drain(host, std::io::stderr())?;
         let grid = display::frame::Grid::new(host.size(), v.shown);
         let consumed = v.surfaces.input(host, input, |x, y| grid.logical(x, y));
-        v.surfaces.drain(host)?;
         if consumed {
             Input::Tick
         } else {
@@ -274,6 +274,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Stroke(key, held, repeat) => {
             if host.stroke(key, held, repeat)? != display::After::Stay {
                 return Ok(false);
+            }
+            #[cfg(feature = "surfaces")]
+            if let ("Tab", Some(v)) = (key, view.as_deref()) {
+                v.surfaces.skip_ended(host, held.shift);
             }
         }
         #[cfg(feature = "tray")]

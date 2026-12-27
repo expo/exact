@@ -68,11 +68,8 @@ pub fn foreground(_: u32) -> bool {
 
 /// Check the app library against the digest the build put in this program.
 #[cfg(feature = "surfaces")]
-fn verify_surface(digest: [u8; 32]) -> Result<std::fs::File, String> {
+fn verify_surface(file: &std::path::Path, digest: [u8; 32]) -> Result<std::fs::File, String> {
     use sha2::{Digest, Sha256};
-    let file = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("surface.dll");
     let mut options = std::fs::File::options();
     options.read(true);
     // Keep the verified file open without sharing writes or deletion until the last worker exits.
@@ -107,8 +104,29 @@ pub fn main(
     crate::start(runner, move |app, plan, page| {
         #[cfg(feature = "surfaces")]
         {
-            page.surface = Some(verify_surface(digest)?.into());
+            let file = std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name("surface.dll");
+            page.surface = Some(verify_surface(&file, digest)?.into());
         }
         load(app, plan, page)
     });
+}
+
+#[cfg(feature = "surfaces")]
+#[test]
+fn verify_surface_requires_the_library_of_this_build() {
+    use sha2::{Digest, Sha256};
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("surface.dll");
+    let digest = Sha256::digest(b"this build").into();
+    assert!(verify_surface(&file, digest)
+        .unwrap_err()
+        .contains("surface.dll"));
+    std::fs::write(&file, b"this build").unwrap();
+    drop(verify_surface(&file, digest).unwrap());
+    std::fs::write(&file, b"that build").unwrap();
+    assert!(verify_surface(&file, digest)
+        .unwrap_err()
+        .contains("another build"));
 }

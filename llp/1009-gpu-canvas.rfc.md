@@ -212,6 +212,12 @@ canvas has its own thread and device. In both the software and Direct3D paths th
 its latest picture in document order, clipped as an image. The program of an app without these
 canvases links neither the worker nor the library.
 
+A press focuses the canvas. The drawer hears physical keys, including Tab. Ctrl+Tab and
+Ctrl+Shift+Tab leave the canvas in either direction. A failed canvas takes no input or focus.
+The page's pointer and `keydown` handlers still run. A wheel step goes only to the drawer unless
+`touch-action` leaves that axis to the page. GDI keeps the last font selected on the surface
+thread and supplies coverage masks. If a font or bitmap cannot be created, the glyph stays blank.
+
 **D16. On Linux the surfaces are a library beside the app.** The window's program comes from the
 toolchain and cannot link the app's crate. `exact build linux` therefore compiles the crate and its
 SPIR-V to `surface.so` and writes the digest of that file into the app, which the window checks before

@@ -31,6 +31,11 @@ including when the window uses software painting. Use `error=` to show the reaso
 device cannot open. A press puts the keyboard on that canvas. Wheel turns go to it unless
 its `touch-action` leaves that direction to the page.
 
+Tab and Shift+Tab stay with the canvas. Use Ctrl+Tab to move to the next control and
+Ctrl+Shift+Tab to move to the previous one. The page can listen for `keydown` and pointer
+events on the canvas while the drawer handles the same input. A failed canvas releases
+focus and takes no further input. Surface text uses installed fonts and single-colour glyphs.
+
 ## Open one compiled plan
 
 The checkout's own Hello builds differently, into one executable. From `apps/hello`

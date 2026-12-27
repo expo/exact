@@ -18,6 +18,16 @@ pub enum Said {
     Failed(String),
 }
 
+/// Both desktop hosts keep the previous record when the page refuses a replacement.
+pub fn report_record(name: &str, verdict: exact_engine_api::Verdict, mut log: impl std::io::Write) {
+    if verdict != exact_engine_api::Verdict::Accepted {
+        let _ = writeln!(
+            log,
+            "exact: surface {name}: The record does not have the shape that exactSurface reads."
+        );
+    }
+}
+
 pub trait Output {
     fn name(&self) -> &str;
     fn say(&self, said: Said);

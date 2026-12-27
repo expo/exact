@@ -9,7 +9,6 @@ publish = false
 autobins = false
 
 [lib]
-test = false
 bench = false
 
 # Build each program alone. Cargo joins the features of targets it builds together.
