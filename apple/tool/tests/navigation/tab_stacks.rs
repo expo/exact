@@ -558,6 +558,12 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
             "above the keyboard the page ends at",
         ),
         (
+            "animates-hidden-tabs",
+            "if page.window != nil {",
+            "if true {",
+            "animations that move a hidden tab",
+        ),
+        (
             "covers-columns",
             "whole.size.height -= underKeyboard",
             "whole.size.height -= 0",

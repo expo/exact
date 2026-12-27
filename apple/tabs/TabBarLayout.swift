@@ -131,3 +131,18 @@ extension SessionView {
     return bar.accessibilityHitTest(convert(point, to: bar), event: event) ?? found
   }
 }
+
+extension TabBarHost {
+  func fitPage(_ page: UIView, in container: UIView) {
+    var frame = container.bounds
+    frame.size.height = max(0, frame.height - underKeyboard)
+    guard page.frame != frame else { return }
+    // Core Animation can start an animation outside the window twice and end it once. A UI test
+    // then waits for it before every step.
+    if page.window != nil {
+      page.frame = frame
+      return
+    }
+    UIView.performWithoutAnimation { page.frame = frame }
+  }
+}

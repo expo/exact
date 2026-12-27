@@ -44,6 +44,13 @@ extension CALayer {
 private func sharePagePan(_: some UIScrollView, _: CGPoint, _ hit: UIView?, _: UIEvent?) -> UIView?
 { hit }
 
+#if FIELD
+  private func endAnimations(_ layer: CALayer) {
+    layer.removeAllAnimations()
+    layer.sublayers?.forEach(endAnimations)
+  }
+#endif
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
@@ -97,6 +104,17 @@ final class SceneScroll: SceneScrollBase {
     super.layoutSubviews()
     if hasClipMask { host?.clip(UInt32(tag), self) }
   }
+  #if FIELD
+    // UIKit can move an edge effect and then remove it in one keyboard animation. Core Animation
+    // sometimes reports two starts and one end for a layer that left the window. A UI test then
+    // waits a minute for the other end before each step.
+    override func willRemoveSubview(_ view: UIView) {
+      super.willRemoveSubview(view)
+      if UIView.areAnimationsEnabled, UIView.inheritedAnimationDuration > 0 {
+        endAnimations(view.layer)
+      }
+    }
+  #endif
   // Include wrapper backgrounds and shadows, leaving UIKit's own layers in place.
   func sceneContentLayers() -> Set<CALayer> {
     guard let host, let snapshot = host.snapshot else { return [] }
