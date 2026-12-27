@@ -369,6 +369,10 @@ extension SessionView {
       try snapshot.apply(revision)
     #endif
     pointerGates(revision, snapshot, &gates)
+    #if CANONICAL
+      CanonicalPages.of(self)?.apply(revision, snapshot)
+      defer { CanonicalPages.of(self)?.show() }
+    #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
     syncSharedElements(self, applying: true)
     defer { syncSharedElements(self, applying: false) }
