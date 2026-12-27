@@ -594,6 +594,7 @@ fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
   state offset = 0
   state other = 0
   state rows: number[] = []
+  state words = ""
   state count = 0
   action page:
     count = rows.slice(offset, offset + 50).length
@@ -605,6 +606,10 @@ fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
     count = rows.slice(offset, offset + other).length
   action tail:
     count = rows.slice(offset, offset + -1).length
+  action fraction:
+    count = rows.slice(offset, offset + 1.5).length
+  action characters:
+    count = words.slice(offset, offset + 50).split("").length
   view:
     text `${count}`
 "#,
@@ -618,7 +623,10 @@ fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
             .steps
             .clone()
     };
-    assert_eq!(steps(0), Bound::AtMost(51));
+    assert_eq!(
+        [steps(0), steps(5), steps(6)],
+        [Bound::AtMost(51), Bound::AtMost(3), Bound::AtMost(51)]
+    );
     for i in 1..5 {
         assert!(
             matches!(steps(i), Bound::FromInput(_)),

@@ -93,8 +93,8 @@ impl State {
     }
 }
 
-// A contiguous pair of reads of one slot in the same basic block gives
-// slice(offset, offset + width) the same offset on every path.
+/// How much of `offset, offset + width` the last instructions pushed. They read
+/// one slot twice in a row with no jump between, so both offsets are equal.
 #[derive(Clone, Copy)]
 enum Page {
     None,
@@ -751,15 +751,12 @@ impl Pass<'_> {
                     .map(f64::trunc);
                 let mut size = first.size;
                 if let Page::End(width) = page {
-                    if matches!(first.form, Form::List(_))
-                        || self.kind(first) == Some(exact_plan::TypeKind::List)
-                    {
-                        // List indices fit in u32. Allow one extra row when floating
-                        // addition rounds a fractional end up to the next integer.
-                        // Crossing from negative to positive can only shorten a slice.
-                        let cap = self.graph.number(width + 1);
-                        size = self.graph.pair(Op::Minimum, size, cap);
-                    }
+                    // One more than the width: adding it to a fractional offset
+                    // can round up to the next integer. An offset below zero
+                    // counts from the tail, so an end at or above zero only
+                    // shortens the slice.
+                    let cap = self.graph.number(width + 1);
+                    size = self.graph.pair(Op::Minimum, size, cap);
                 }
                 // The end is absolute if nonnegative. A negative start
                 // leaves at most its distance from the tail.
