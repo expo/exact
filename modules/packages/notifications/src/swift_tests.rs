@@ -255,7 +255,7 @@ fn the_dock_tile_shows_and_clears_the_number() {
 }
 
 #[test]
-#[ignore = "compiles the settings provider with swiftc"]
+#[ignore = "hourly: compiles SettingsProvider.swift with swiftc"]
 fn settings_read_each_choice_again_without_writing() {
     // The double exposes only a read. A request for authorization or a write cannot compile.
     let adapter = include_str!("../swift/SettingsProvider.swift")
@@ -265,14 +265,12 @@ fn settings_read_each_choice_again_without_writing() {
 import ExactModules
 import UserNotifications
 
-enum Status { case notDetermined, denied, authorized, provisional, ephemeral }
-
 @MainActor final class ExactNotificationsModule {
   let center = Center()
 }
 
 @MainActor final class Center {
-  var authorizationStatus = Status.notDetermined
+  var authorizationStatus = UNAuthorizationStatus.notDetermined
   var alertSetting = UNNotificationSetting.notSupported
   var badgeSetting = UNNotificationSetting.disabled
   func notificationSettings() async -> Center { self }

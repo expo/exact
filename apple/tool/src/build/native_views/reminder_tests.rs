@@ -88,9 +88,6 @@ component App:
     })
     .to_string();
     for host in ["ios", "macos"] {
-        if host == "macos" && settings {
-            continue;
-        }
         fs::write(&manifest, &granted).unwrap();
         let contract::PortCompiled::Ordinary(plan, _) =
             contract::compile_path_ported_for_target(&entry, host).unwrap()

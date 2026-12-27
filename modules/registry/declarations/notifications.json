@@ -340,8 +340,8 @@
       ],
       "linkUnit": "exact_pkg_notifications_badge",
       "targetRefusals": {
-        "android": "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications. Remove notificationSettings() outside iOS.",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS."
+        "android": "Android has no call that sets the number on an icon. A launcher counts the notifications.",
+        "linux": "Use iOS, macOS or the web to set the number on an icon."
       }
     },
     "dismiss": {
@@ -353,7 +353,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_dismiss",
       "targetRefusals": {
-        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it. Remove notificationSettings() outside iOS."
+        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it."
       }
     },
     "events": {
@@ -365,9 +365,9 @@
       ],
       "linkUnit": "exact_pkg_notifications_events",
       "targetRefusals": {
-        "ios": "Remove pushEvents() on iOS. Use it on Android and the web.",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS.",
-        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents(). Remove notificationSettings() outside iOS."
+        "ios": "Remove pushEvents() or use Android or the web.",
+        "linux": "Remove pushEvents() or use Android or the web.",
+        "macos": "Remove pushEvents() or use Android or the web."
       }
     },
     "local": {
@@ -400,8 +400,8 @@
         "web.vapidPublicKey"
       ],
       "targetRefusals": {
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS.",
-        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents(). Remove notificationSettings() outside iOS."
+        "linux": "Use iOS, Android or the web for push registration.",
+        "macos": "Use iOS, Android or the web for push registration."
       }
     },
     "settings": {
@@ -413,10 +413,9 @@
       ],
       "linkUnit": "exact_pkg_notifications_settings",
       "targetRefusals": {
-        "android": "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications. Remove notificationSettings() outside iOS.",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS.",
-        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents(). Remove notificationSettings() outside iOS.",
-        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it. Remove notificationSettings() outside iOS."
+        "android": "Remove notificationSettings() or use iOS or macOS.",
+        "linux": "Remove notificationSettings() or use iOS or macOS.",
+        "web": "Remove notificationSettings() or use iOS or macOS."
       }
     }
   },
@@ -480,8 +479,8 @@
     }
   },
   "targetRefusals": {
-    "tvos": "tvOS does not show interactive notification banners. Remove notificationSettings() outside iOS.",
-    "windows": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on Android and the web. Remove notificationSettings() outside iOS."
+    "tvos": "tvOS does not show interactive notification banners.",
+    "windows": "This host has no notification provider."
   },
   "version": "0.1.0",
   "views": {}

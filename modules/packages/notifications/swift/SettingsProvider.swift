@@ -13,7 +13,9 @@ extension ExactNotificationsModule {
       case .denied: "denied"
       case .authorized: "authorized"
       case .provisional: "provisional"
+      #if os(iOS)
       case .ephemeral: "ephemeral"
+      #endif
       @unknown default: "unknown"
       }
     return NotificationSettings(

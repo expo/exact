@@ -791,8 +791,8 @@ pub fn apple_provider(
             vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL]), BADGE];
         if target == Target::Ios {
             allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
-            allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
         }
+        allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
         let schema = linked_slice(
             plan,
             id,
