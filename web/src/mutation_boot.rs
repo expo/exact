@@ -99,6 +99,7 @@ pub(super) fn activate(
             !crate::route_scroll::scroll_kinds(plan).is_empty(),
             restore_controls,
             page.cold.actions(),
+            crate::control::large_presses::forget(page.cold),
             data_module && page.cold.shared,
             &opening,
             first,

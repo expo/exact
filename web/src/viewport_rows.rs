@@ -709,7 +709,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
             "restoringWindow=true;try{prepared=publishedView(patch);}finally{restoringWindow=false;}"
         }
         Some(_) => "patch(r,prepared=publishedView());",
-        None => "patch(r,prepared=view());",
+        // `before_scenes` inserts statements before the assignment. Without a semicolon at its
+        // end, the patch is not the one that later steps look for to add the page's commit work.
+        None => "prepared=view();patch(r,prepared)",
     };
     // Rebuilding a committed view here would retire the mounted owners before the blur rollback
     // restores its rows. A refused first paint has no rows yet.

@@ -1443,3 +1443,52 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
 mod ellipsis;
 #[path = "inline_language_tests.rs"]
 mod language;
+
+/// A bold face half as tall gives its label half the height: the strut that the driver asks for
+/// is the bold one too.
+#[test]
+fn a_label_is_as_tall_as_the_face_of_its_weight() {
+    struct Weighed(DeterministicShaper);
+    impl Shaper for Weighed {
+        fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+            self.0.shape(req)
+        }
+        fn metrics(&mut self, font: FontId) -> FontMetrics {
+            let em = if font.0 == 9 { 8. } else { 16. };
+            DeterministicShaper { em }.metrics(font)
+        }
+        fn primary(&mut self, style: &FontStyle) -> FontId {
+            let bold = style.weight == 700;
+            FontId(if bold { 9 } else { 0 }).at_size(style.size)
+        }
+        fn fallback(
+            &mut self,
+            text: &str,
+            style: &FontStyle,
+            _: Lang,
+        ) -> Vec<(Range<usize>, FontId)> {
+            vec![(0..text.len(), self.primary(style))]
+        }
+        fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {
+            None
+        }
+        fn capabilities(&self) -> ShaperCapabilities {
+            self.0.capabilities()
+        }
+    }
+    let (mut session, root) = label_session_with(Weighed(DeterministicShaper::default()));
+    let heights = [400, 700].map(|weight| {
+        let rules = [(StylePropId::WEIGHT, StyleValue::Keyword(weight))];
+        let id = label(&mut session, root, "One", rules);
+        let reader = session.reader();
+        let mut nodes = (0..).map_while(|at| reader.node_at(at));
+        nodes
+            .find(|n| n.id == id)
+            .unwrap()
+            .layout
+            .unwrap()
+            .rect
+            .height
+    });
+    assert_eq!(heights.map(|units| units / 64), [16, 8]);
+}

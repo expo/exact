@@ -20,6 +20,8 @@ use exact_plan::{ActionsId, DerivesId, EventKind, Opcode, Plan, SlotsId, StrId, 
 use support::Field;
 
 mod append;
+mod event_facts;
+pub use event_facts::{with_facts, CAPS_LOCK, NUM_LOCK};
 mod host_reads;
 mod list;
 use list::forest::Payload;

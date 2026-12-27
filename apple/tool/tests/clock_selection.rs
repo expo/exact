@@ -356,6 +356,47 @@ fn frame_health_counts_updates_at_the_last_commit() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_frame_settles_the_revision_before_it_runs_the_next_turn() -> Result<()> {
+    use exact_apple_tool::{run, strings};
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let support = format!("{}/System/iOSSupport", sdk.trim());
+    let arch = std::env::consts::ARCH.replace("aarch64", "arm64");
+    let out = tempfile::tempdir().unwrap();
+    let (frames, bin) = (
+        out.path().join("FrameWake.swift"),
+        out.path().join("frames"),
+    );
+    let source = include_str!("../../swift/FrameWake.swift");
+    let seed = source.replacen("    settle?()\n", "", 1);
+    assert_ne!(seed, source);
+    for (swift, expected) in [(source, 0), (seed.as_str(), 3)] {
+        fs::write(&frames, swift)?;
+        run(
+            "xcrun",
+            &strings(&[
+                "swiftc",
+                "-parse-as-library",
+                "-sdk",
+                sdk.trim(),
+                "-target",
+                &format!("{arch}-apple-ios26.0-macabi"),
+                "-Fsystem",
+                &format!("{support}/System/Library/Frameworks"),
+                "-L",
+                &format!("{support}/usr/lib"),
+                frames.to_str().unwrap(),
+                "apple/tool/tests/clock/FrameSettles.swift",
+                "-o",
+                bin.to_str().unwrap(),
+            ]),
+        )?;
+        assert_eq!(Command::new(&bin).status()?.code(), Some(expected));
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "opens and clears the report on an iOS simulator"]
 fn frame_health_runs_without_a_visible_card() -> Result<()> {

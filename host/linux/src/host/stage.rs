@@ -838,11 +838,14 @@ impl<
             typed: &self.typed,
             #[cfg(feature = "slider")]
             slider: self.slider_position(),
+            #[cfg(feature = "slider")]
+            suggestions: Some(&self.engine),
             pictures: &self.given,
             #[cfg(feature = "artwork")]
             artwork: self.artwork.as_deref(),
             #[cfg(feature = "dialogs")]
             actions: self.dialogs.actions,
+            plan: self.engine.plan(),
             #[cfg(feature = "places")]
             places: self.places,
             size: self.size,

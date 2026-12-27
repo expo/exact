@@ -26,6 +26,7 @@ fn boxed(paint: Paint) -> Drawing {
         colour: None,
         picture: None,
         drawn_by_role: None,
+        unread: None,
         clip: Clip::Unclipped,
         within: None,
     }
@@ -250,6 +251,7 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         flags: 0,
     };
     refused(&|d| d.drawn_by_role = Some(control), "control");
+    refused(&|d| d.unread = Some("a shadow"), "a shadow");
     let style = |font: FontId, size| FontStyle {
         font,
         size,
@@ -457,6 +459,62 @@ fn only_what_reaches_the_screen_is_drawn() {
         );
     }
     assert_eq!(drawn(&host.draw(100)), []);
+}
+
+#[test]
+fn a_box_that_covers_the_screen_becomes_the_clear_colour() {
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    let small = one(boxed(filled()), Scheme::Light);
+    let cover = Quad {
+        outer: Shape {
+            edges: [0., -1., 64., 65.],
+            ..Shape::default()
+        },
+        hole: Shape::default(),
+        group: 1,
+        colour: BLUE,
+    };
+    let changed = |change: fn(&mut Quad)| {
+        let mut quad = cover;
+        change(&mut quad);
+        quad
+    };
+    let hidden = (vec![(2, 3)], [0., 0., 1.]);
+    let shown = (vec![(0, 3)], [1.; 3]);
+    for (cover, scrolled, expected) in [
+        (cover, 0, &hidden),
+        (cover, 1, &hidden),
+        (cover, 2, &shown),
+        (changed(|quad| quad.colour[3] = 254), 0, &shown),
+        (changed(|quad| quad.outer.edges[2] = 63.5), 0, &shown),
+        (changed(|quad| quad.outer.corners.x[2] = 1.), 0, &shown),
+        (
+            changed(|quad| quad.hole.edges = [9., 9., 10., 10.]),
+            0,
+            &shown,
+        ),
+    ] {
+        let mut host = Host::new();
+        let page = Page {
+            items: [small, cover, small].map(Item::Quad).to_vec(),
+            ..list(2)
+        };
+        let frame = host.show(&page, scrolled);
+        let clear = frame.commands.iter().find_map(|command| match command {
+            Command::BeginRenderPass(pass) => match pass.colors[0].load {
+                ColorLoad::Clear([red, green, blue, _]) => {
+                    Some([red, green, blue].map(|channel| channel.value()))
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(
+            (drawn(&frame), clear.unwrap()),
+            *expected,
+            "{cover:?} {scrolled}"
+        );
+    }
 }
 
 #[test]

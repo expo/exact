@@ -1353,7 +1353,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple`: web |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | All five, Windows |
-| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. Linux marks a slider |
+| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. Linux and Windows mark a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
@@ -1604,7 +1604,7 @@ Linux refuses the `::slider-track` in this example. iOS, macOS and Android accep
 | --- | --- | --- | --- |
 | `::placeholder` | `input`, `textarea` | `color` | All five |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
-| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web |
+| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, Android, Linux (Linux draws the colour without the blur) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
@@ -1689,7 +1689,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
-| `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | iOS, macOS |
+| `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
@@ -2221,6 +2221,42 @@ The fields of each record, in order, with each field's Contract type.
 | `FrameCapture` | `path: string`, `width: number`, `height: number`, `error: string`, `message: string` |
 | `FrameUserPrompt` | `type: string`, `message: string`, `defaultValue: string` |
 
+Three records have more fields. An app that reads none of them sends no more than before.
+
+| Field | On | Meaning | Hosts |
+| --- | --- | --- | --- |
+| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has none. | Web, Android, Linux |
+| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. | `MouseEvent`: web, Android, Linux. `PointerEvent`: web |
+| `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. Only the nearest `press` action runs, so for a press it is true only if other code in the web page prevented the click. | Web, Android, Linux |
+| `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, Android, Linux |
+| `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. | Web |
+| `movementX: number`, `movementY: number` | `PointerEvent` | The distance from the last event of the pointer, in CSS pixels. | Web |
+
+`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, Android and Linux, and on `PointerEvent` on the web. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
+
+`exact check` refuses a field on a host that does not send it, and names what works there. Not every element sends keys. On Android, the focused element must be a `canvas` or `view` with both `tabindex` and `keydown`, and an ordinary Linux window sends no `keydown`. [Keyboard](interactions.md#keyboard) describes each host.
+
+On the web, Escape closes this popup unless an action inside it used the key:
+
+```contract
+component Picker:
+  state open = true
+  state where = ""
+  action keys(key: string, e: KeyboardEvent):
+    where = e.target
+    if key == "Escape" && !e.defaultPrevented:
+      open = false
+  action clear(key: string, e: KeyboardEvent):
+    if key == "Escape":
+      preventDefault()
+  view:
+    column keydown=keys:
+      if open:
+        input id="search" keydown=clear aria-label="Search"
+        input id="city" aria-label="City"
+      text where
+```
+
 ## Host commands
 
 A host command is a statement in an action that asks the host to do something, such as move focus or open a page.
@@ -2294,7 +2330,7 @@ An edit after the answer arrives as `input`, so set `ready` to false there if th
 
 #### Replace a range later
 
-`setRangeText` replaces whatever the field holds when the command runs. A transcript or a translation arrives later, when the person can have changed the text. On iOS and macOS, take the selection as a `TextRange` and send it back with the answer:
+`setRangeText` replaces whatever the field holds when the command runs. A transcript or a translation arrives later, when the person can have changed the text. On the web, iOS and macOS, take the selection as a `TextRange` and send it back with the answer:
 
 ```contract
 component App:
@@ -2326,15 +2362,15 @@ component App:
 | `applied` | The text replaced the range, as one step of the system's Undo. | The inserted text. `none` if the app's own `input` handler has already changed it. |
 | `current` | `replacement=none` asked only for a check, and the range is unchanged. | The same range |
 | `stale` | The range has ended. Nothing changed. | `none` |
-| `composing` | An input method has marked text. Nothing changed. | `none` |
-| `readonly` | The field is read-only, disabled or inert. Nothing changed. | `none` |
+| `composing` | An input method has marked text in the field, or in the field with the focus where the insertion would take the focus from it. Nothing changed. | `none` |
+| `readonly` | The field is read-only, disabled or inert. On the web also when it is hidden or behind a modal dialog. Nothing changed. | `none` |
 | `invalid` | An offset is past the text or inside a character. Nothing changed. | `none` |
 
 A range ends with any edit, with a composition, with Undo, with a write by the app that changes the text and when the field is removed. An edit that puts the same text back ends it too. Losing the focus, moving the selection and changing other state leave it valid.
 
 A field cannot see that another record with the same text took its place. Draw the field in a keyed row, also when there is only one: `for card in [current] key=card.id:`. The other record then has a field of its own, and the range ends.
 
-The field’s `maxlength` limits the person, not this text. An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. A password field gives no range.
+The field’s `maxlength` limits the person, not this text. An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. On the web the field has the focus for the moment of the insertion, so its `focus` and `blur` run. A password field gives no range.
 
 ### Text and the clipboard
 

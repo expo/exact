@@ -314,12 +314,17 @@ pub fn check_calls(
         }
         if named_call(step).is_some() {
             let plan = plan()?;
-            if let Some((span, json)) = activities_answer(step) {
-                if (plan.resources.iter()).any(|row| plan.str(row.source) == ACTIVITIES) {
-                    if exact_core_plan::host_facts::admits_activities(plan, json) {
+            if let Some((span, source, json)) = host_answer(step) {
+                if (plan.resources.iter()).any(|row| plan.str(row.source) == source) {
+                    if exact_core_plan::host_facts::admits_answer(plan, source, json) {
                         continue;
                     }
-                    return Err(format!("{span}: answer source {ACTIVITIES:?} needs every field that the app declares except `linked`, with its type"));
+                    let but = if source == ACTIVITIES {
+                        " except `linked`"
+                    } else {
+                        ""
+                    };
+                    return Err(format!("{span}: answer source {source:?} needs every field that the app declares{but}, with its type"));
                 }
             }
             let modules = crate::test_faults::module_calls(plan);
@@ -333,10 +338,15 @@ pub fn check_calls(
 
 const ACTIVITIES: &str = "exactActivities";
 
-/// The JSON of a step that gives what the host knows of the app's Live Activities.
-pub(crate) fn activities_answer(step: &Step) -> Option<(Span, &str)> {
+/// The source and the JSON of a step that gives what the host knows of the app's Live Activities
+/// or placed widgets.
+pub(crate) fn host_answer(step: &Step) -> Option<(Span, &str, &str)> {
     match step {
-        Step::AnswerCall { source, body, span } if source == ACTIVITIES => Some((*span, body)),
+        Step::AnswerCall { source, body, span }
+            if [ACTIVITIES, exact_plan::PLACED_WIDGETS].contains(&source.as_str()) =>
+        {
+            Some((*span, source, body))
+        }
         _ => None,
     }
 }
