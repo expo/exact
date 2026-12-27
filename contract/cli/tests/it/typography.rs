@@ -110,6 +110,7 @@ fn multicol_rows_lower_with_their_keywords() {
         "      view columns=\"2\" column-rule-width=\"thick\" break-after=\"avoid-column\" testId=\"two\"\n",
         "      view columns=\"100.5PX\" testId=\"wide\"\n",
         "      view column-count=\"\t2 \" testId=\"padded\"\n",
+        "      view columns=\"0.0\" testId=\"zero\"\n",
     ));
     let k = r.kernel();
     let node = |t: &str| k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
@@ -147,6 +148,8 @@ fn multicol_rows_lower_with_their_keywords() {
     let wide = node("wide").style.rare.column_width.clone();
     assert_eq!(wide, Dimension::Points(100.5));
     assert_eq!(node("padded").style.column_count, 2);
+    let zero = node("zero").style.rare.column_width.clone();
+    assert_eq!(zero, Dimension::Points(0.0));
 }
 
 #[test]

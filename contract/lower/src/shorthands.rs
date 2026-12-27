@@ -394,7 +394,11 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
                     span,
                 );
             }
-        } else if !word.ends_with('%') && exact_num::css_f64(word).is_none() && width.is_none() {
+        } else if !word.ends_with('%')
+            // Only a length of zero needs no unit (CSS Values 4 §6).
+            && exact_num::css_f64(word).is_none_or(|n| n == 0.0)
+            && width.is_none()
+        {
             width = Some(
                 match exact_num::css_f64(lower.strip_suffix("px").unwrap_or(&lower)) {
                     Some(n) if n >= 0.0 => Expr::Number(n, span),

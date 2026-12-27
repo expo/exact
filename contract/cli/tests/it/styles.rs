@@ -418,7 +418,12 @@ fn an_atoms_borders_and_lengths_read_any_case() {
         tables("border=\"1px solid red\""),
         tables("border=\"none\"")
     );
-    for rows in ["border=\"1QX SOLID red\"", "outline=\"1qx solid red\""] {
+    for rows in [
+        "border=\"1QX SOLID red\"",
+        "outline=\"1qx solid red\"",
+        "border=\"-2PX SOLID red\"",
+        "border=\"-2px solid red\"",
+    ] {
         let e = contract::compile(&source(rows)).unwrap_err();
         assert_eq!(e.id, "lower-atom-style", "{rows}: {e}");
     }

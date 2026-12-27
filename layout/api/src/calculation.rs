@@ -82,6 +82,9 @@ impl CalcValue {
     /// This calculation, or zero where its result is negative. The limit is no part of what an
     /// author wrote, so a calculation of the most nodes still takes it.
     pub fn at_least_zero(self) -> Self {
+        if matches!(&self, Self::Compare(c) if c.operation == Operation::AtLeastZero) {
+            return self;
+        }
         Self::Compare(CalcComparison {
             operation: Operation::AtLeastZero,
             length_power: self.length_power(),
@@ -536,6 +539,9 @@ mod tests {
             CalcValue::binary(CalcOperator::Add, limited, px(1.)),
             Err("calc")
         );
+        // A second limit adds nothing, so a fixed calculation of the most nodes still fits.
+        let fixed = full(px_expression(0.)).at_least_zero();
+        assert_eq!(used(fixed, 64), (0., true));
     }
 
     #[test]

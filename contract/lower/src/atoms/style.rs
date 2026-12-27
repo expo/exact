@@ -322,6 +322,9 @@ impl Lowerer<'_> {
                         "draws only with `solid` (CSS's initial `border-style` is `none`)",
                     );
                 }
+                if width.is_some_and(|w| w < 0.0) {
+                    return refuse(name, &row, "takes a width of 0 or more");
+                }
                 style.border_style = Some((solid == Some(true), attr.span));
                 style.border_width = width.map(|w| (w, attr.span));
                 if let Some(ink) = ink {
