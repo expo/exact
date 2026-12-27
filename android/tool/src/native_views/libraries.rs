@@ -288,7 +288,7 @@ impl Runtime {
                     ) =>
                 {
                     // The class of a module's own component is compiled later, with the release class.
-                    let own = approvals::module_class(c);
+                    let own = approvals::module_type(c).is_some();
                     retain(if own { "module class" } else { &c.element }, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
@@ -324,32 +324,30 @@ impl Runtime {
     }
 }
 
-/// The release class. It creates each service and receiver of a module, so the compiler checks their
-/// classes.
+/// The release class. It creates each component of a module, so the compiler checks their classes.
 pub(super) fn release_source(marker: &str, selected: &[BundleContribution]) -> String {
-    let mut members = String::new();
-    for (element, class) in [
-        ("service", "android.app.Service"),
-        ("receiver", "android.content.BroadcastReceiver"),
-    ] {
-        let own = selected.iter().filter_map(|item| match item {
-            BundleContribution::AndroidComponent(c)
-                if c.element == element && approvals::module_class(c) =>
-            {
-                Some(format!("`{}`()", c.name.replace(['.', '$'], "`.`")))
+    let mut types = BTreeMap::<_, Vec<_>>::new();
+    for item in selected {
+        if let BundleContribution::AndroidComponent(c) = item {
+            if let Some(kind) = approvals::module_type(c) {
+                let create = format!("`{}`()", c.name.replace(['.', '$'], "`.`"));
+                types.entry((&c.element, kind)).or_default().push(create);
             }
-            _ => None,
-        });
-        let own = own.collect::<Vec<_>>().join(", ");
-        if !own.is_empty() {
-            members.push_str(&format!("    fun {element}s() = listOf<{class}>({own})\n"));
         }
     }
-    let source = format!("package exact.android.app\n\ninternal class {marker}");
-    if members.is_empty() {
-        return source + "\n";
+    let mut source = format!("package exact.android.app\n\ninternal class {marker}");
+    if !types.is_empty() {
+        source.push_str(" {\n");
+        for ((element, kind), created) in types {
+            let created = created.join(", ");
+            source.push_str(&format!(
+                "    fun {element}s() = listOf<{kind}>({created})\n"
+            ));
+        }
+        source.push('}');
     }
-    format!("{source} {{\n{members}}}\n")
+    source.push('\n');
+    source
 }
 
 // JVMS 4.1, 4.4 and 4.6. Only a method declared on this concrete class
@@ -518,6 +516,12 @@ impl Libraries {
             }
         }
         Ok(libs)
+    }
+
+    /// Adds a component whose class is in the Kotlin of a standard package.
+    pub(super) fn declare(&mut self, component: exact_module_schema::android::Component) {
+        let component = BundleContribution::AndroidComponent(component);
+        self.approvals.selected.insert(component);
     }
 
     pub(super) fn publish(

@@ -74,6 +74,16 @@ fn android_selects_the_presenters_its_actions_use() {
     );
     let error = exact_core_link::emit(&contract::compile(&relative).unwrap()).unwrap_err();
     assert!(error.contains("command.scrollBy"), "{error}");
+    let answered = SEARCH.replace(
+        r#"setSelectionRange("query", 2, 5)"#,
+        r#"setSelectionRange("query", 2, 5, then=moved)"#,
+    );
+    let answered = answered.replace(
+        "  action select:",
+        "  action moved(outcome: string, start: number, end: number):\n    query = outcome\n  action select:",
+    );
+    let error = exact_core_link::emit(&contract::compile(&answered).unwrap()).unwrap_err();
+    assert!(error.contains("setSelectionRange.then"), "{error}");
 }
 
 fn boot_app(source: &str) -> Result<Session, String> {
@@ -301,8 +311,16 @@ const SEARCH: &str = r#"component App:
     blur("missing")
     blur("query")
     focus("query")
+  action select:
+    focus("query")
+    setSelectionRange("query", 2, 5)
+    setSelectionRange("query", 9, 4)
+    setSelectionRange("query", 1, 3, "backward")
+    setSelectionRange("query", -1, 99999999999)
+    setSelectionRange("missing", 0, 1)
   view:
     column:
+      button "Select" press=select testId="select"
       button "Search" press=search testId="search"
       button "Reset" press=reset testId="reset"
       input id="query" testId="field" value=query input=edit aria-label="Search" height=48
@@ -361,6 +379,20 @@ fn field_commands_deliver_only_live_editors_in_order() {
     refuse_delivery(&mut session);
     let frame = scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert!(frame.whole && scene.reveals.is_empty());
+
+    press(&mut session, &scene, "select");
+    scene.apply(session.take_delta().unwrap());
+    let range = |anchor, edge| [editor, 5, anchor, edge, 0, 0];
+    assert_eq!(
+        scene.reveals,
+        [
+            focus,
+            range(2, 5),
+            range(4, 4),
+            range(3, 1),
+            range(0, i32::MAX as u32)
+        ]
+    );
 }
 
 #[cfg(all(exact_list_reveals, exact_field_commands))]

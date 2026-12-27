@@ -319,7 +319,7 @@ internal fun syncGrowingField(
     } else {
         node.lineHeight
     }
-    val fSize = if (node.fontSize > 0f) node.fontSize else 14f
+    val fSize = node.fieldFontSize
     val face = typefaceKey(node.fontFamily, if (node.fontWeight > 0) node.fontWeight else 400, node.italic)
     if (!wasContentSized ||
         growing.appliedDensity != density ||

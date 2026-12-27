@@ -55,13 +55,15 @@ fn location_service(c: &Component) -> bool {
     c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
 }
 
-/// Whether the build compiles the component's class: a service in the Kotlin of a local module, or a
-/// service or a receiver in that of a standard package.
-pub(super) fn module_class(c: &Component) -> bool {
+/// The Android type of a component whose class is in the Kotlin of a local module or a standard
+/// package. Only a standard package can have a provider or a receiver of its own.
+pub(super) fn module_type(c: &Component) -> Option<&'static str> {
+    let standard = c.name.starts_with("exact.modules.");
     match c.element.as_str() {
-        "service" => c.name.starts_with("exact.local.") || c.name.starts_with("exact.modules."),
-        "receiver" => c.name.starts_with("exact.modules."),
-        _ => false,
+        "service" if standard || c.name.starts_with("exact.local.") => Some("android.app.Service"),
+        "provider" if standard => Some("android.content.ContentProvider"),
+        "receiver" if standard => Some("android.content.BroadcastReceiver"),
+        _ => None,
     }
 }
 
