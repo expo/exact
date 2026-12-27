@@ -756,12 +756,14 @@ fn kotlin_header(schema: &ModuleSchema, label: &str) -> String {
     out
 }
 
+/// An optional field defaults to null, so adding one keeps the callers of the class compiling.
 fn emit_kotlin_fields(out: &mut String, fields: &[FieldDecl]) {
     for (i, f) in fields.iter().enumerate() {
+        let default = if f.optional { " = null" } else { "" };
         let comma = if i + 1 == fields.len() { "" } else { "," };
         writeln!(
             out,
-            "    val {}: {}{comma}",
+            "    val {}: {}{default}{comma}",
             kotlin(&f.name),
             KotlinType(&f.ty, f.optional)
         )

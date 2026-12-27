@@ -389,7 +389,6 @@ reason = "Inline flex support stores item flex factors from computed style, test
 ["layout/flex/src/simple_inline/grower.rs"]
 class = "distribution"
 reason = "The flex factors are tested against zero and one to find the one growing item of a column; no share is computed from a float."
-"adds_up" = "comparison 1, constant 1, field 1"
 "content_height" = "comparison 2, constant 2, field 2"
 "lays_out_once" = "comparison 1, constant 1, field 1"
 

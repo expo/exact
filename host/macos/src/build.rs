@@ -1124,6 +1124,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "clipboard/ClipboardCommands.swift",
         "../modules/apple-runtime/ExactModules.swift",
         "../modules/packages/clipboard/swift/ExactClipboard.swift",
+        "../modules/packages/clipboard/swift/Sanitizer.swift",
     ] {
         let path = apple.join(source);
         let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;

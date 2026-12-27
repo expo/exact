@@ -272,7 +272,7 @@ fn a_hint_of_whole_characters_passes_its_driven_test() {
 fn check_pairs_unsupported_bindings_with_their_own_repairs() {
     let button = br#"component App:
   view:
-    button "Save" -exact-control-size="small"
+    button "Save" id="save" -exact-control-size="small"
 "#;
     let source = r#"component App:
   state size = "small"
