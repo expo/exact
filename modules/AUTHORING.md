@@ -3820,7 +3820,7 @@ component App:
   derive keys = match selected { case some(ids) => ids, case none => [] }
   view:
     column position="relative":
-      list virtualized=true bind=selected height=290 estimated-item-height=48:
+      list virtualized=true bind=selected height=290:
         for article in articles key=article:
           button article height=48
       article-selection keys=keys position="absolute" inset=0 pointer-events="none"

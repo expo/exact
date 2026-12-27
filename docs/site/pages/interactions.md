@@ -948,7 +948,7 @@ For a screen shared with Linux or Windows, omit both attributes and use a button
 
 ## Long and grouped lists
 
-A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. An optional `estimated-item-height` tells the list how much space to reserve for each item before measuring it. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
+A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. A list needs a height for each item before it measures it. It takes the numeric `height`, `min-height` and `max-height` of the element under the `for`, combined as CSS combines them. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
 ```contract
 type Item = {
@@ -962,7 +962,7 @@ component Feed:
   action more:
     asked = asked + 1
   view:
-    list virtualized=true height=400 estimated-item-height=48 reachend=more:
+    list virtualized=true height=400 reachend=more:
       for i in items key=i.id:
         row height=48:
           text i.title
@@ -997,7 +997,7 @@ component Cards:
     column:
       button "Select" press=choose
       button "Done" press=finish
-      list virtualized=true bind=selected height=200 estimated-item-height=48:
+      list virtualized=true bind=selected height=200:
         for card in cards key=card:
           button card press=open(card) height=48
 ```
@@ -1031,7 +1031,7 @@ component Notes:
     notes = notes.filter(note => !selected.includes(note))
   view:
     column:
-      list virtualized=true bind=selected delete=ask height=200 estimated-item-height=48:
+      list virtualized=true bind=selected delete=ask height=200:
         for note in notes key=note:
           button note height=48
       dialog id="confirm" role="alertdialog" aria-label="Delete the selected notes?":
@@ -1050,7 +1050,7 @@ component Move:
   state destination: string? = none
   view:
     column:
-      list virtualized=true bind=destination height=200 estimated-item-height=48:
+      list virtualized=true bind=destination height=200:
         for deck in decks key=deck:
           button deck height=48 background-color=(destination == some(deck) ? "-exact-fill" : "transparent")
       button "Move" disabled=(destination == none)
