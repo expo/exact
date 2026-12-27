@@ -165,7 +165,8 @@ fn android_moves_the_offset_of_dashes_alone() {
         assert_eq!(bake_android(&plan).unwrap(), bake_uikit(&plan).unwrap());
     }
     // The reader takes no other motion, so a colour of the `svg` changes at once.
-    let moving = format!("{RING} stroke-dashoffset=n transition=\"stroke-dashoffset 1s\"").replace(" stroke=\"red\"", "");
+    let moving =
+        format!("{RING} stroke-dashoffset=n transition=\"stroke-dashoffset 1s\"").replace(" stroke=\"red\"", "");
     for shape in ["circle r=4", &moving] {
         let still = app(&format!("fill={RED} stroke={RED}"), shape);
         for list in ["fill 1s", "stroke 1s", "all 1s"] {
