@@ -38,7 +38,7 @@ The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to wr
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-The first build from a source checkout compiles the build tools and the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
 
 ## Diagnose a style refusal
 

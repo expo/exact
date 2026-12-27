@@ -411,6 +411,8 @@ pub(super) struct SwiftHooks {
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
+    pub face_options: bool,
+    pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,

@@ -93,6 +93,9 @@ pub(super) struct WindowState {
         any(not(exact_core_product), exact_text_ranges)
     ))]
     pub(super) range_commits: Vec<Capability>,
+    /// The sends of Live Activities that a carrier would have taken.
+    #[cfg(exact_activities)]
+    pub(super) activity_sends: Vec<ActivitySend>,
     pub(super) points: Option<[f32; 2]>,
     pub(super) insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.
@@ -343,7 +346,7 @@ impl HostConfig {
         }
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
-            #[cfg(exact_markdown_runs)]
+            #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
             {
                 inputs.markdown_runs = Some(crate::carried::markdown::runs);
             }

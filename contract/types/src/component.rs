@@ -1246,7 +1246,7 @@ pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<
     if let Some(input) = shapes.defaulted_inputs.get(&declared.span()) {
         return Ok(without_inferred_maxima(input.clone()));
     }
-    let declared = shapes.resolve_value_with(declared, || format!("state `{}`", s.name))?;
+    let declared = shapes.resolve_value_with(declared, || format!("state `{}`", shown(&s.name)))?;
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| {
         TypeError::new(

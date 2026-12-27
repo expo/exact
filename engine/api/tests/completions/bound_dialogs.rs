@@ -270,6 +270,31 @@ fn seeded_an_item_assigned_while_the_last_dialog_leaves_keeps_its_question() {
 }
 
 #[test]
+fn seeded_the_value_of_a_button_ends_with_its_opening() {
+    for order in ORDERS {
+        let mut host = Host::new(order);
+        host.act("follow");
+        host.act("ask-a");
+        host.press("always");
+        host.close();
+        host.is(true, "B34", "A12+;", "2");
+        host.cancel(1);
+        host.is(false, "", "A12+;B34;", "2");
+
+        // The close of A never runs the action, because B or an action took its place first.
+        for between in ["ask-b", "dismiss"] {
+            let mut host = Host::new(order);
+            host.act("ask-a");
+            host.press("always");
+            host.act(between);
+            host.act("ask-b");
+            host.cancel(1);
+            host.is(false, "", "B34;", "2");
+        }
+    }
+}
+
+#[test]
 fn a_close_queued_before_the_next_opening_cannot_finish_it() {
     for captured in [false, true] {
         let mut host = Host::new(Order::Apart);
