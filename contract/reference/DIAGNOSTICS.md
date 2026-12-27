@@ -2346,7 +2346,7 @@ component A:
 ```
 
 ```text
-3:18 [type-class-name] Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`
+3:18 [type-class-name] Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`. A style with parameters goes in `style`, as in `style=[Chip(active)]`
 ```
 
 ### `type-close`
@@ -6614,7 +6614,7 @@ this target cannot open the origin collection `…`
 ### `lower-collection-reorder`
 
 ```text
-a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on the web
+a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on Android or web
 reordering is not built for a virtualized list in another's row
 ```
 
@@ -8128,7 +8128,9 @@ Read the full message for this ID in the compiler output for your program.
 ### `lower-option-parent`
 
 ```text
-`…` belongs in a `select`
+`optgroup` belongs in a `select`
+`option` belongs in a `select` or a `datalist`
+a `datalist` holds `option`s, not `…`
 a `select` holds `option`s and `optgroup`s, not `…`
 an `optgroup` holds `option`s, not `…`
 an `optgroup` holds no other `optgroup`: put both directly in the `select`
@@ -8332,7 +8334,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-reorder-group`
@@ -8684,6 +8686,23 @@ mutation `…` has no enclosing arm
 ```
 
 ## Lowering S to Z
+
+### `lower-saved-size`
+
+```contract
+type Entry = {
+  id: string,
+  text: string,
+}
+component App:
+  state journal: Entry[] = [] persist
+  view:
+    text "Journal"
+```
+
+```text
+6:31 warning [lower-saved-size] nothing limits how many records `journal` holds. A device saves at most 256 KiB of a `persist` state, counted as JSON, and a browser 65,536 characters. A longer value is not saved, the app is not told, and the next launch reads the last value that fitted. Give the list a maximum that fits, as in `Row[200]`, and add to it only while it has room. Keep more than that in a `collection`
+```
 
 ### `lower-scheme-color`
 
@@ -9851,7 +9870,7 @@ Remove `…` from scheduleLocal on …, or make the call under `if page.platform
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
-Remove … for `…` or choose a supported target. …
+Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -10205,7 +10224,7 @@ No `…` has id `…`
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
 Use map-marker, map-polyline or map-polygon under map. An if or a for can hold them, and nothing can be inside them.
-`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.
+`mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
 ```
@@ -10597,6 +10616,8 @@ Remove duplicate ….
 ```text
 Add `… app:/tmp` to grants.
 Add `… …` to `grants` in app.json.
+Add `…` and the programs that the app runs to grants, as in `… git node`.
+Add `…` to `… …` in grants of app.json.
 Add `…` to grants.
 Add one of … to grants.
 ```
@@ -10782,7 +10803,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-stream-target`
 
 ```text
-Only web, iOS, macOS, Linux and Windows builds read event_streams. For Android or a terminal, remove the declaration and read a separate source that answers once.
+This target does not read event_streams. Remove the declaration and read a separate source that answers once.
 ```
 
 ### `focus-within-target`
@@ -10846,7 +10867,7 @@ component App:
 ### `page-platform-target`
 
 ```text
-Rebuild the plan for … to read exactPage().platform
+This plan is for another platform. Rebuild it for ….
 ```
 
 ### `screenshot-target`

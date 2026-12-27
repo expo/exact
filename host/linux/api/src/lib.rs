@@ -881,6 +881,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 .then_some(id.0)
             }));
         }
+        if control == Some("range") {
+            let list = |id: &exact_plan::BindingsId| {
+                let b = p.binding(*id);
+                b.kind == BindingKind::Prop && b.id == PropId::List as u16
+            };
+            checked_bindings.extend(n.bindings.iter().filter(list).map(|id| id.0));
+        }
         let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(app, kind, &p.binding(*id));
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
@@ -940,6 +947,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if roots != app.vectors.len() {
         return Err("unexpected Linux vector record".into());
     }
+    // The compiler marks an option with two texts by its rows. A `textarea` is refused them.
+    checked_bindings.extend(
+        exact_core_plan::option_lines(p)
+            .flat_map(|id| p.node(id).bindings.iter())
+            .filter(|&id| exact_core_plan::BindingKey::is_prop(&p.binding(id), PropId::Rows))
+            .map(|id| id.0),
+    );
     for (index, b) in p.bindings.iter().enumerate() {
         if checked_bindings.contains(&(index as u32)) {
             continue;

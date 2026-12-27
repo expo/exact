@@ -3,7 +3,7 @@
 //! carousel (LLP 1070 H2).
 use super::scroll_bounds::{flex_bounds, is_keyword, limits_height};
 use super::{err, tags, values::numeric_literal, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, IdCarrier, Node, Span, TemplatePart};
+use contract_syntax::{Attr, BinOp, Expr, IdCarrier, Node, Span, TemplatePart};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::style::{
     calc, metrics::Column, relative, scale, theme, Dimension, StyleValue,
@@ -721,6 +721,47 @@ impl Lowerer<'_> {
         ))
     }
 
+    /// Whether the list's `bind` names a row, which its `delete` needs.
+    pub(super) fn holds_selection(
+        &self,
+        delete: &Attr,
+        attrs: &[Attr],
+        scope: &Scope,
+    ) -> Result<Expr, LowerError> {
+        let Some(bind) = literal(attrs, "bind") else {
+            return err(
+                "lower-attr-tag",
+                "On a `list`, `delete` runs for the rows that a person selected, and this list has no `bind` for them. Add `bind=` with a state for their keys, or write `delete=` on the row that a swipe deletes.",
+                delete.span,
+            );
+        };
+        let at = delete.span;
+        let some = |keys: Expr| {
+            let length = Expr::Call("length".into(), vec![keys], at);
+            Expr::Binary(
+                BinOp::Gt,
+                Box::new(length),
+                Box::new(Expr::Number(0.0, at)),
+                at,
+            )
+        };
+        let state = Box::new(bind.value.clone());
+        Ok(match scope.probe(&bind.value, &self.types.shapes) {
+            Ok(Ty::Option(held)) if matches!(*held, Ty::List(_) | Ty::BoundedList(..)) => {
+                let keys = "selectedKeys".to_owned();
+                Expr::Match {
+                    subject: state,
+                    some: Box::new(some(Expr::Ident(keys.clone(), at))),
+                    var: keys,
+                    none: Box::new(Expr::Bool(false, at)),
+                    span: at,
+                }
+            }
+            Ok(Ty::Option(_)) => Expr::Binary(BinOp::Ne, state, Box::new(Expr::None(at)), at),
+            _ => some(bind.value.clone()),
+        })
+    }
+
     pub(super) fn check_collection(
         &mut self,
         tag: &str,
@@ -766,7 +807,7 @@ impl Lowerer<'_> {
         if let Some(reorder) = reorder.filter(|_| !virtualized && !grouped) {
             if tag != "list" || !tile_grid(self, attrs, children) {
                 return err("lower-reorder-collection",
-                    "Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. \
+                    "Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. \
                      Give the list an `id` and one direct `for` keyed by a string. \
                      Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. \
                      Put borders with varying widths or styles on a child. \
@@ -1058,7 +1099,7 @@ impl Lowerer<'_> {
             }
         }
         if let Some(reorder) = literal(attrs, "reorderdrop").filter(|_| row) {
-            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on the web", reorder.span);
+            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on Android or web", reorder.span);
         }
         for gap in attrs
             .iter()
