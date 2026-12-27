@@ -486,18 +486,24 @@ dialog id="d" role="alertdialog" aria-label="Test":
         assert_eq!(out.exit_code, 0, "{condition}: {:?}", out.findings);
         assert!(page(&source) == direct, "{condition}");
     }
-    // With `busy` first, the page has to hold both buttons.
-    let both = alert("busy && page.platform == \"ios\"");
-    let both = page(&both.replace(" -exact-return-presses=\"default\"", ""));
+    // The page still evaluates the left operand, but the iOS arm is empty on the web.
+    let guarded = alert("busy && page.platform == \"ios\"");
+    let out = run_app("exact check web", &guarded);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let kept = page(&guarded);
+    let without = guarded.replace(
+        " -exact-return-presses=\"default\"",
+        " testId=\"unreachable\"",
+    );
+    assert!(kept == page(&without));
     let bytes = |site: &BTreeMap<_, Vec<u8>>| site.values().map(Vec::len).sum::<usize>();
-    let (one, both) = (bytes(&direct), bytes(&both));
-    assert!(one < both, "{one} {both}");
+    assert!(bytes(&direct) < bytes(&kept));
 
     // The button is refused where the page can show it.
     let refusal = "`web` does not support `-exact-return-presses=\"default\"`. Remove it or use an explicit confirmation control.";
     for condition in [
         "page.platform == \"web\"",
-        "busy && page.platform == \"ios\"",
+        "busy && page.platform == \"web\"",
     ] {
         let source = alert(condition);
         let out = run_app("exact check web", &source);

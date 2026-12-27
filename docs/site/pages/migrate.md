@@ -122,7 +122,7 @@ For a dismissible source link, add [`@exact/in-app-browser`](../../@main/modules
 | --- | --- |
 | `tap "@browser" dismissed` | Put `answer call "openBrowser" with {"dismissed":true}` before the tap that opens the link. |
 | `answer source` | For a declared URL, use [`answer fetch`](testing.md#answer-requests). For a named app source, use [`answer source "load" with "Ready"`](testing.md#answer-a-source-or-module) or run the export in `app.ts`. Use `fail call "load" as unavailable times 1` to exercise a failure. |
-| `scroll` | Trigger the app's `scrollIntoView` action with `tap` and assert `expect layout "row" top == 80`. A wheel or touch gesture needs a host. |
+| `scroll` | Trigger the app's `scrollIntoView` action with `tap` and assert `expect layout "row" top == 80`. A drag along a scroll box moves it: `tap "port" drag 0 -80`. A wheel or another gesture [needs a host](testing.md#steps). |
 | `hold fetch` | In `exact test`, omit the reply and check `expect request` to leave a read pending. A later `answer fetch` applies only to future requests. For a late success, use the session commands below. |
 | `request POST` | Drive the action that sends the write and check its method, URL and body with `expect request POST`. For a direct setup write, [set the loopback server](testing.md#set-up-a-test-server) and keep the `request POST` step. |
 

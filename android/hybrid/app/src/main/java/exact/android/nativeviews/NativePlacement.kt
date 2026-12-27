@@ -196,6 +196,11 @@ internal class NativeBinding(
         }
     }
 
+    val isOverlay get() = instance is ExactNativeInstance.WindowOverlay
+
+    /** Whether the view lies behind the canvas, which leaves a hole for it. */
+    val showsThroughCanvas get() = !isHidden && instance != null && !isOverlay
+
     /**
      * Move [canvas] from the fractional box of the node to the whole pixels of this view, so that its
      * hole shows neither the window beside the view nor the canvas over it, and cut out the boxes in
