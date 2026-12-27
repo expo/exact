@@ -107,12 +107,14 @@ async function endEach(seed) {
   assert.equal((await end({id: String(Number(waiting.id) + 1)})).error, "synthesis-failed");
   for (const rate of [0, 0.09, 10.1, NaN]) assert.throws(() => say(rate), /0\.1 to 10/);
   assert.throws(() => reader.speechSynthesisEnd({utterance: "unknown"}), /last utterances/);
-  const last = say(10);
-  for (let i = 0; i < 32; i++) say(1);
-  assert.equal((await end(last)).error, "canceled");
-  say(1);
-  assert.throws(() => end(last), /last utterances/);
-  const open = end({id: String(Number(last.id) + 33)});
+
+  const [oldest, next] = Array.from({length: 32}, () => say(10));
+  const current = say(1);
+  assert.equal((await end(oldest)).error, "canceled");
+  current.u.onend();
+  assert.throws(() => end(oldest), /last utterances/);
+  assert.equal((await end(next)).error, "canceled");
+  const open = end(say(1));
   reader.destroy();
   assert.equal((await open).error, "canceled");
 }

@@ -350,8 +350,9 @@ than the beta still needs that reason answered.
   retry and discard a finished `@exact/media` recording through the
   session's temporary app files. Speech recognition and persistent storage
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
-  iOS providers that read or remove a file input’s temporary copy, including
-  read-only access for the duration of one async operation.
+  iOS and macOS providers that borrow a read-only URL for one async
+  operation and release a picked file passed to the call. This includes
+  Finder drops on macOS. General temporary writes stay unavailable on macOS.
 
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an

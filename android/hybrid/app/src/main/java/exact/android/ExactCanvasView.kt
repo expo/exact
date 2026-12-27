@@ -1010,7 +1010,7 @@ class ExactCanvasView(
         if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
     }
 
-    private fun drawChildren(
+    internal fun drawChildren(
         canvas: Canvas,
         children: IntArray,
         canCache: Boolean,

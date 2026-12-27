@@ -377,6 +377,7 @@ fn list(count: usize) -> Page {
         node: 5,
         within: None,
         clip: (0., 0., 64., 64.),
+        content: Some((64., count as f32 * 40.)),
     };
     lower(&rows, &[scroller], &Pictures::default(), Scheme::Light, 1.).unwrap()
 }
@@ -460,7 +461,12 @@ fn only_what_reaches_the_screen_is_drawn() {
 
 #[test]
 fn a_nested_scroller_moves_and_is_clipped_with_the_one_around_it() {
-    let clipper = |node, within, clip| Clipper { node, within, clip };
+    let clipper = |node, within, clip| Clipper {
+        node,
+        within,
+        clip,
+        content: None,
+    };
     let around = clipper(5, None, (0., 10., 100., 50.));
     let nested = clipper(6, Some(5), (20., 40., 200., 40.));
     let page = lower(
@@ -487,22 +493,40 @@ fn a_nested_scroller_moves_and_is_clipped_with_the_one_around_it() {
     );
 }
 
-#[test]
-fn seeded_page_of_too_many_clips_is_refused() {
+/// `count` boxes 100 wide, each in a clip of this width.
+fn clipped(count: u32, width: f32) -> Page {
     let clipper = |node| Clipper {
         node,
         within: None,
-        clip: (0., 0., 64., 64.),
+        clip: (0., 0., width, 100.),
+        content: None,
     };
-    let page = |count| {
-        let clippers: Vec<_> = (1..=count).map(clipper).collect();
-        lower(&[], &clippers, &Pictures::default(), Scheme::Light, 1.).unwrap()
+    let row = |node| Drawing {
+        rectangle: (0., 0., 100., 40.),
+        within: Some(node),
+        ..boxed(filled())
     };
+    let clippers: Vec<_> = (1..=count).map(clipper).collect();
+    let rows: Vec<_> = (1..=count).map(row).collect();
+    lower(&rows, &clippers, &Pictures::default(), Scheme::Light, 1.).unwrap()
+}
+
+#[test]
+fn a_clip_that_cuts_nothing_takes_no_group() {
     let mut host = Host::new();
-    host.show(&page(254), 0);
-    let why = host.renderer.show(&page(255)).unwrap_err();
+    let frame = host.show(&clipped(1000, 100.), 0);
+    // The viewport, and the page's own group.
+    assert_eq!(writes(&frame), [48, 1000 * 108]);
+    assert_eq!(drawn(&frame), [(0, 1000)]);
+}
+
+#[test]
+fn seeded_page_of_too_many_clips_is_refused() {
+    let mut host = Host::new();
+    host.show(&clipped(255, 99.), 0);
+    let why = host.renderer.show(&clipped(256, 99.)).unwrap_err();
     assert!(
-        why.contains("256 boxes that clip") && why.contains("fix: "),
+        why.contains("256 boxes that scroll or cut") && why.contains("fix: "),
         "{why}"
     );
 }
