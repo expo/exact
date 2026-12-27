@@ -1,4 +1,4 @@
-//! Rewrite list projections and move parsed press attributes into their owner's active part, where the
+//! Rewrite text fitting and list projections and move parsed press attributes into their owner's active part, where the
 //! first of them stood, and rename one already there. A retired
 //! `-exact-press-scale` was a factor over the owner's own `scale`; `:active`'s
 //! `scale` is the scale held, so over a known resting scale other than 1 the
@@ -390,6 +390,35 @@ impl Paints<'_> {
 
     fn owner(&mut self, owner: Owner) -> Result<(), Vec<SyntaxError>> {
         let attrs = owner.attrs;
+        for fit in attrs.iter().filter(|a| a.name == "-exact-fit") {
+            if attrs.iter().any(|a| a.name == "text-fit") {
+                return Err(vec![SyntaxError {
+                    id: "syntax-duplicate-attr",
+                    message: "Keep one `text-fit` and remove `-exact-fit`.".into(),
+                    span: fit.span,
+                }]);
+            }
+            match &fit.value {
+                Expr::Str(value, span) if value.trim().eq_ignore_ascii_case("shrink") => {
+                    self.edits.push((
+                        self.offset(*span, false),
+                        self.offset(*span, true),
+                        r#""shrink 50%""#.into(),
+                    ));
+                }
+                Expr::Str(value, _) if value.trim().eq_ignore_ascii_case("none") => {}
+                _ => return Err(vec![SyntaxError {
+                    id: "syntax-migrate-fit",
+                    message: "Replace `-exact-fit` with `text-fit` and make each value `none` or `shrink` with a minimum size such as `shrink 50%`.".into(),
+                    span: fit.span,
+                }]),
+            }
+            self.edits.push((
+                self.offset(fit.span, false),
+                self.offset(fit.span, true),
+                "text-fit".into(),
+            ));
+        }
         let mut paints: Vec<_> = attrs
             .iter()
             .filter_map(|a| Some((a, property(&a.name)?)))
