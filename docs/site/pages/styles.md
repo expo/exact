@@ -189,6 +189,8 @@ component App:
 
 The first label is as high as without the gap, and the second is 8 px higher, at every text size. Lines that wrap get the same room. The elements inside inherit the gap. As with any `line-height`, an element with its own `font` or `line-height` starts anew. `1lh` is then the height of a line and the gap after it. `exact check` refuses the value for the other targets, where `line-height=1.5` gives every line a height.
 
+Android rounds the gap down to whole device pixels and keeps the remainder in the box. If you trim the end to the alphabetic baseline, the box ends at the last drawn baseline and drops that remainder.
+
 ### Reserve room for lines of text
 
 In a size, padding, margin or inset, `lh` is the line height of the element that has the property. A label with `min-height="2lh"` keeps two lines of room in its own font, so a control under it stays in place when the text is empty, short or wrapped.

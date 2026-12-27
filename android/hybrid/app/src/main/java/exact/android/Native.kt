@@ -358,7 +358,7 @@ open class TextMeasurer(
         val entry = measuredPaint(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val paint = entry.paint
         val line = lineOf(lineHeight)
-        val grows = line == 0f && paint.growsFor(text)
+        val grows = line == 0f && paint.growsFor(text, fontFamily)
         val pitch = if (FONT_LINES && line == 0f && !grows) paint.normalLine(density) else line
         val width = offerPx(maxWidth, text, paint)
         if (text.indexOf('\n') < 0) {
@@ -470,12 +470,13 @@ open class TextMeasurer(
             out[1] = it.bottom.toFloat()
             out[2] = it.baseline.toFloat()
         }
-        if (LINE_ROOM) out[1] += rooms * room
         if (TEXT_BOX && maxLines < 0 && layout.lineCount > 0) {
             // A paragraph of several runs draws without the shift.
             val shift = if (content is android.text.Spanned) 0f else lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
             out[1] = (layout.getLineBaseline(layout.lineCount - 1) + shift) / density
             out[2] = clampBaseline((firstBaseline + shift) / density, out[1])
+        } else if (LINE_ROOM) {
+            out[1] += rooms * room
         }
     }
 }
@@ -491,11 +492,14 @@ internal fun roomPx(room: Float, density: Float): Int = (room * density).toInt()
 
 /**
  * Whether a line of [text] is higher than the font of this paint, because another font has some of its glyphs.
- * Before Android 13 only a layout knows, so a text with more than ASCII letters answers yes.
+ * Before Android 13 only a layout knows. The system sans face covers Latin-1 and common punctuation,
+ * and a font with its own line gap keeps its own height on those releases.
  */
-internal fun Paint.growsFor(text: String): Boolean {
+internal fun LabelPaint.growsFor(text: String, family: Int): Boolean {
     if (text.all { it <= '~' }) return false
-    return Build.VERSION.SDK_INT < 33 || tallGlyphs(text, 0, text.length) != null
+    if (Build.VERSION.SDK_INT >= 33) return tallGlyphs(text, 0, text.length) != null
+    if (FONT_LINES && hasLineGap) return false
+    return family != 0 || text.any { it > '\u00ff' && it !in '\u2010'..'\u201f' }
 }
 
 /** The ascent and descent that glyphs of other fonts need in a range of [text], if one is taller than the font's own. */

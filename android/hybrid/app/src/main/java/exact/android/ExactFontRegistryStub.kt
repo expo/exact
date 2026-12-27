@@ -18,7 +18,10 @@ internal class LineBoxes(val baseline: Int, val bottom: Int)
 internal fun Layout.placedLines(): LineBoxes? = null
 internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {}
 internal inline val TextView.linePitchPx: Int get() = lineHeight
-internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float): Int = 0
+internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room: Int): Int {
+    if (!node.growsWithContent && edit.lineSpacingExtra != room.toFloat()) edit.setLineSpacing(room.toFloat(), 1f)
+    return 0
+}
 
 /**
  * Zero-cost stub linked when an Android APK uses no `font-family` or bundled fonts (`P9`).

@@ -542,8 +542,7 @@ internal class ExactFieldHost(
             syncTraitsAndPolicy(binding, node, forceApply = isNewBinding)
             if (EXACT_FIELD_SIZING_ENABLED) syncGrowingField(node, binding.view, density)
             if (SINGLE_LINE_INPUTS || binding.isMultiline) {
-                val above = if (FONT_LINES) syncFontLines(node, binding.view, density) else 0
-                syncFieldInsets(binding, node.fieldHints, density, above)
+                syncFieldInsets(binding, node, density)
             }
             reconcileEngineText(binding, node.fieldText)
 
@@ -1129,8 +1128,11 @@ internal class ExactFieldHost(
         }
     }
 
-    private fun syncFieldInsets(binding: FieldBinding, field: FieldHints?, density: Float, above: Int) {
+    private fun syncFieldInsets(binding: FieldBinding, node: SceneNode, density: Float) {
         val edit = binding.view
+        val field = node.fieldHints
+        val room = if (LINE_ROOM && binding.isMultiline) roomPx(lineRoom(node.lineHeight), density) else 0
+        val above = if (FONT_LINES || LINE_ROOM) syncFontLines(node, edit, density, room) else 0
         if (SINGLE_LINE_INPUTS && !binding.isMultiline) edit.syncOutline(binding)
         val left = ((field?.left ?: 0f) * density).roundToInt()
         val top = ((field?.top ?: 0f) * density).roundToInt()
@@ -1145,8 +1147,12 @@ internal class ExactFieldHost(
             edit.setPadding(left, top + above, right, bottom)
         }
         if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
-        // Let EditText use extended padding to hide a partial second line.
-        val limit = textareaLineLimit(edit, binding.bounds.height - top - inset)
+        // Two pitches count the gap twice. A fixed editor also omits the lower half
+        // of the font leading after its last line.
+        val trailing = if (LINE_ROOM && room > 0 && !node.growsWithContent) {
+            edit.lineSpacingExtra.roundToInt() - above
+        } else room
+        val limit = textareaLineLimit(edit, binding.bounds.height - top - inset + trailing)
         if (edit.maxLines != limit) edit.maxLines = limit
     }
 

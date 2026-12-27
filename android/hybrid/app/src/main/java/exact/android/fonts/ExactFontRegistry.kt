@@ -104,7 +104,7 @@ internal val TextView.linePitchPx: Int get() = lineHeight - paint.fontMetricsInt
  * above them. Room between the lines leaves the caret and the selection the editor's own. A glyph
  * from another font leaves its line as high as the others.
  */
-internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float): Int {
+internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room: Int): Int {
     val grows = node.growsWithContent
     val line = lineOf(node.lineHeight)
     if (if (grows) line > 0f else !node.isFieldMultiline) return 0
@@ -113,7 +113,6 @@ internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float): Int
     val box = if (line == 0f && paint.hasLineGap) paint.lineBox(density) else null
     val pitch = if (box == null) 0 else ((box.above + box.below) * density).roundToInt()
     val add = (pitch - (natural.descent - natural.ascent)).coerceAtLeast(0).toFloat()
-    val room = if (LINE_ROOM && grows) roomPx(lineRoom(node.lineHeight), density) else 0
     if (edit.lineSpacingExtra != add + room) edit.setLineSpacing(add + room, 1f)
     if (!grows && edit.isFallbackLineSpacing != (box == null)) edit.isFallbackLineSpacing = box == null
     return if (box == null) 0 else ((box.above * density).roundToInt() + natural.ascent).coerceIn(0, add.toInt())
