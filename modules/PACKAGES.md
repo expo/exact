@@ -1413,9 +1413,11 @@ component App:
   the file under `assets` in `app.json`. On the web, another origin has to
   allow the request with
   [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
-  An Android build names each unlisted file that the app can choose with a
-  condition or join from texts of its own. The map reports any other missing
-  file through `unavailable`.
+  Use `/` between path segments and omit empty segments, `.` and `..`.
+  For `src=("assets/" + (east ? "east.geojson" : "west.geojson"))`, the
+  Android build checks both files even if the map starts in the east.
+  When the build cannot tell which files the map can use, the map reports
+  a missing file through `unavailable`.
 - The file is a `FeatureCollection` of `Point` features. Each has its own
   `id` beside its `geometry`, a text or a whole number. `exact check` reads a
   file of the app and refuses another shape or a missing ID. The map reports

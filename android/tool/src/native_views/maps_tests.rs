@@ -149,6 +149,26 @@ fn each_file_that_a_map_can_choose_has_to_be_in_the_app() {
     for (src, assets, missing) in [
         (choice, EAST, WEST),
         (choice, BOTH, None),
+        (
+            r#"("assets/" + (kind == "" ? "east.geojson" : "../app.json"))"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../app.json\""),
+        ),
+        (
+            r#"("assets/" + "../missing.json")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../missing.json\""),
+        ),
+        (
+            r#"("assets/" + "./west.geojson")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/./west.geojson\""),
+        ),
+        (
+            r#"("assets/" + "/west.geojson")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets//west.geojson\""),
+        ),
         (part, EAST, WEST),
         (part, BOTH, None),
         ("(\"assets/\" + file)", EAST, WEST),

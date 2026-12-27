@@ -103,13 +103,11 @@ pub(super) fn points(
         name.starts_with("assets/") && matches!(file, Some("geojson" | "json"))
     };
     for node in maps {
-        for name in strings(node, PropId::NativeViewProps).filter(|name| is_data(name)) {
-            packed(config, name)?;
-        }
         let props = node.bindings.iter();
         let props = props.filter(|&id| plan.binding(id).is_prop(PropId::NativeViewProps));
         let paths = props.flat_map(|id| exact_core_link::record_texts(plan, id, "src"));
         for (name, certain) in paths.filter(|(name, _)| is_data(name)) {
+            reject_if!(!plain_path(&name) => "Invalid map-points path {name:?}. Write `src` under assets/ with no empty, `.` or `..` segments and use `/` between them.");
             let exists = app.join(&name).is_file();
             // A condition can rule the others out.
             if certain || exists {
@@ -117,8 +115,15 @@ pub(super) fn points(
                 reject_if!(!exists => "The app has no file {name:?}, which a map-points can name. Add it, or change the `src`.");
             }
         }
+        for name in strings(node, PropId::NativeViewProps).filter(|name| is_data(name)) {
+            packed(config, name)?;
+        }
     }
     Ok(())
+}
+
+fn plain_path(name: &str) -> bool {
+    !name.contains('\\') && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 /// The address that MapLibre reads. An installed app has no page that a relative one starts from.
@@ -130,8 +135,7 @@ pub(super) fn style(config: &serde_json::Value, app: &Path) -> Result<String> {
     {
         return Ok(url.into());
     }
-    let plain = url.split('/').all(|part| !matches!(part, "" | "." | ".."));
-    let bundled = plain && url.starts_with("assets/") && app.join(url).is_file();
+    let bundled = url.starts_with("assets/") && plain_path(url) && app.join(url).is_file();
     reject_if!(!bundled => "`styleUrl` of {ID} is {url:?}. On Android, write the whole https:// address of the style, or a file under assets/ without `..` in its path.");
     packed(config, url)?;
     // The host names the app's `assets` folder `app_assets`.
