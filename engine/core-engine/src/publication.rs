@@ -1170,7 +1170,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if let Some(carried) = carried_ref {
-            crate::carried::keyboard_hints(carried, node, sides).map_err(fault)?;
+            crate::carried::keyboard_hints(carried, node, role, sides).map_err(fault)?;
         }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {

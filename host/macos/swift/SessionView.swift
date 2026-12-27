@@ -45,6 +45,7 @@ final class SessionView: SessionViewBase {
   var identifierCursor: OpaquePointer?
   var keyViewLoopDirty = true
   var nativeKeyViews = MacNativeKeyViews()
+  var keyGroups = MacKeyGroups()
   weak var firstContentStop: NSView?
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?

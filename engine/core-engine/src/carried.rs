@@ -1022,6 +1022,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
 pub(super) fn keyboard_hints(
     carried: &dyn Set,
     node: u32,
+    role: u32,
     sides: &mut exact_scene::Sides,
 ) -> Result<(), exact_core::CoreFault> {
     let get = |id: PropId| carried.get(id as u16);
@@ -1040,6 +1041,15 @@ pub(super) fn keyboard_hints(
     };
     let search = crate::native::search_control(Some(carried));
     let flags = explicit | (u32::from(search) << 5) | (u32::from(retain) << 1) | (activation << 2);
+    #[cfg(exact_mac_key_groups)]
+    let flags = {
+        let vertical = matches!(get(PropId::AccessibilityOrientation), Some(Value::Str(way))
+            if way.with_str(|way| way.eq_ignore_ascii_case("vertical")));
+        let toolbar = role == exact_scene::Role::Toolbar as u32;
+        flags | (u32::from(vertical && toolbar) << 6)
+    };
+    #[cfg(not(exact_mac_key_groups))]
+    let _ = role;
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
     if let Some(reading) =
