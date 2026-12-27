@@ -169,7 +169,7 @@ source album(id: number) -> Album
   view
     column
       text about.name testId="about"
-${'      text "row"\n'.repeat(1200)}`)});
+`)+'      text "row"\n'.repeat(1200)});
   expect(routed.html).toContain('data-exact-route-requests');
   const album={headers:{...cors,'Content-Type':'application/json'},body:'{"name":"Lakes"}'};
   await visit(id=>id===2000?album:picture,async(page,asked)=>{
