@@ -43,7 +43,7 @@ fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
 fn native_targets_shrink_one_line_of_plain_text() {
     let source = |view: &str| format!("component App:\n  view:\n    {view}\n");
     let line = source(r#"text "A" white-space="nowrap" text-fit="shrink 90%""#);
-    let title = source(r#"button "A" white-space="nowrap" text-fit="shrink 90%""#);
+    let title = source(r#"button "A" id="a" white-space="nowrap" text-fit="shrink 90%""#);
     for host in ["ios", "android", "macos", "linux", "windows"] {
         let check = |source: &str| {
             run(
@@ -172,7 +172,7 @@ fn a_line_is_cut_in_its_middle_where_the_target_can_draw_it() {
     };
     let line = source(r#"text "lesson-01.pdf" white-space="nowrap""#);
     let paragraph = source(r#"text "lesson-01.pdf" line-clamp=1"#);
-    let title = source(r#"button "lesson-01.pdf" white-space="nowrap""#);
+    let title = source(r#"button "lesson-01.pdf" id="lesson" white-space="nowrap""#);
     let nowrap = r#"`white-space="nowrap"`"#;
     let other = "a `text` of its own";
     for (host, line_repair, repair) in [
@@ -347,6 +347,38 @@ fn ios_accepts_the_measured_size_of_a_container_and_a_label() {
 "#;
     let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
     assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
+}
+
+#[test]
+fn a_text_says_that_it_is_cut_where_the_host_can_tell() {
+    let app = br#"component App:
+  state cut = false
+  action check(truncated: bool):
+    cut = truncated
+  view:
+    column:
+      text "A definition of several lines" line-clamp=2 truncationchange=check
+      if cut:
+        text "Show full meaning"
+"#;
+    let files: super::Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.cards","name":"Cards"}}"#,
+        ),
+    ];
+    for host in ["ios", "android", "macos", "web", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        let tells = !matches!(host, "linux" | "windows");
+        assert_eq!(out.exit_code == 0, tells, "{host}: {:?}", out.findings);
+        let remedy = out.findings.iter().any(|f| {
+            let hint = f.expected.as_deref().unwrap_or_default();
+            let diagnostic = format!("{} {hint}", f.message).to_lowercase();
+            diagnostic.contains("always offer the full text")
+        });
+        assert_eq!(remedy, !tells, "{host}: {:?}", out.findings);
+    }
 }
 
 #[test]

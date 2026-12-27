@@ -272,6 +272,7 @@ impl Selected {
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
+        self.config.clipboard_html = super::native_views::local::writes_clipboard_html(plan);
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks = tasks.is_some_and(|entries| !entries.is_empty());
         self.module_tasks =
@@ -315,7 +316,8 @@ impl Selected {
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.uikit.orientationlock;
-        if !self.config.uikit.remote_tab_icons
+        if self.config.queries.is_none()
+            && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
             && self.config.event_streams.is_empty()
@@ -621,6 +623,7 @@ impl Selected {
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
+            self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);
             self.config.uikit.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);

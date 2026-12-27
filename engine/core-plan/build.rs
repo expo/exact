@@ -176,7 +176,7 @@ macro_rules! admission {
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
                 && (results || $key != "table.route_results")
                 && (dates || $key != "table.date_styles")
-                && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
+                && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect" | "handlers.event.truncationchange"))
                 && (grid_rows || $key != "style.grid_template_rows")
                 && (order || $key != "style.order")
                 && (text_fit || $key != "style.fit")
@@ -316,7 +316,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
-    println!("cargo:rustc-check-cfg=cfg(exact_file_input)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");

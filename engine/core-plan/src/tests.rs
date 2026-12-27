@@ -554,8 +554,11 @@ component App:
     count = w + h
   action observe(e: IntersectionObserverEntry):
     count = e.intersectionRatio
+  action cut(truncated: bool):
+    count = 0
   view:
     column resize=measure intersect=observe:
+      text "Meaning" line-clamp=2 truncationchange=cut
       button id="anchor" press=show:
         text "Open"
       column id="options" popover="auto" toggle=changed:
@@ -586,6 +589,7 @@ component App:
         "handlers.event.toggle",
         "handlers.event.resize",
         "handlers.event.intersect",
+        "handlers.event.truncationchange",
     ];
     for key in apple_keys {
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
@@ -815,7 +819,12 @@ component App:
             let reads = |key: &str| match host {
                 AdmissionHost::UIKit => true,
                 AdmissionHost::AndroidCanvas => {
-                    matches!(key, "handlers.event.resize" | "handlers.event.toggle")
+                    matches!(
+                        key,
+                        "handlers.event.resize"
+                            | "handlers.event.toggle"
+                            | "handlers.event.truncationchange"
+                    )
                 }
                 _ => false,
             };
@@ -940,7 +949,10 @@ fn image_errors_require_a_provider_and_an_image_target() {
         let refused = inspect(&file).missing;
         assert_eq!(
             refused.contains_key("handlers.file-error"),
-            !matches!(host, AdmissionHost::Gtk | AdmissionHost::AppKit)
+            !matches!(
+                host,
+                AdmissionHost::Gtk | AdmissionHost::AppKit | AdmissionHost::UIKit
+            )
         );
         assert!(!refused.contains_key("handlers.error-target"));
         let draws = host != AdmissionHost::Portable;

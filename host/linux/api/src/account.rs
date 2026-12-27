@@ -1,9 +1,10 @@
 //! Account packages bind one application, login configuration and origin (LLP 1231.000 D24).
 use super::*;
-pub use exact_auth_oauth::{AuthConfig, Grant};
 use exact_auth_oauth::{
-    AuthError, HttpsTokenTransport, LoopbackHttpTransport, TokenResponse, TokenTransport,
+    parse_endpoint, AuthError, HttpsTokenTransport, LoopbackHttpTransport, TokenResponse,
+    TokenTransport,
 };
+pub use exact_auth_oauth::{AuthConfig, Grant};
 use exact_plan::collection::{Admission, CollectionPlan, ORIGIN};
 use url::Url;
 
@@ -42,6 +43,16 @@ impl TokenTransport for Transport {
             Self::Https => HttpsTokenTransport.exchange(endpoint, form),
         }
     }
+}
+
+/// Whether an address that the app declares belongs to the issuer. It holds no secret: only a
+/// header carries the token.
+pub fn at_issuer(issuer: &str, address: &str) -> bool {
+    address
+        .strip_prefix(issuer)
+        .is_some_and(|path| path.starts_with('/'))
+        && !address.contains("{secret:")
+        && parse_endpoint(address).is_some_and(|url| url.origin().ascii_serialization() == issuer)
 }
 
 pub fn profile_matches(body: &[u8], expected: &str) -> bool {
@@ -129,21 +140,21 @@ impl Account {
         }
         let issuer = &auth.issuer;
         Transport::for_issuer(issuer)?;
-        if auth.token_endpoint != format!("{issuer}/oauth/token") {
-            return Err("Set auth.tokenEndpoint to /oauth/token at the issuer.".into());
+        if !at_issuer(issuer, &auth.token_endpoint) {
+            return Err("Set auth.tokenEndpoint to an address at the issuer.".into());
         }
-        if code
-            && (auth.authorization_endpoint != format!("{issuer}/oauth/authorize")
-                || auth.scopes.is_empty())
-        {
-            return Err("Set auth.authorizationEndpoint to /oauth/authorize at the issuer and declare scopes.".into());
+        if code && (!at_issuer(issuer, &auth.authorization_endpoint) || auth.scopes.is_empty()) {
+            return Err(
+                "Set auth.authorizationEndpoint to an address at the issuer and declare scopes."
+                    .into(),
+            );
         }
         if let Some(name) = super::streams::socket_names(streams).next() {
             return Err(format!(
                 "Linux account apps cannot open WebSocket stream `{name}`. Use an HTTP stream with server-sent events or NDJSON."
             ));
         }
-        let profile = format!("{issuer}/api/me");
+        let mut profile = None;
         let bearer = format!("Bearer {{secret:{}}}", auth.access_secret);
         for request in &plan.fetches {
             if super::read_url(plan.str(request.url))
@@ -158,15 +169,17 @@ impl Account {
                 }
                 continue;
             }
+            let url = plan.str(request.url);
             if plan.str(request.method) != "GET"
-                || plan.str(request.url) != profile
+                || !at_issuer(issuer, url)
+                || *profile.get_or_insert(url) != url
                 || !plan.str(request.body).is_empty()
                 || !request.params.is_empty()
                 || !plan
                     .fetch_parts(request.headers)
                     .eq([("Authorization", bearer.as_str())])
             {
-                return Err("Linux account requests must read /api/me at the declared issuer with auth.secret".into());
+                return Err("Linux account requests must GET one address at the declared issuer, which answers the signed-in subject, with auth.secret".into());
             }
         }
         #[cfg(feature = "script")]
