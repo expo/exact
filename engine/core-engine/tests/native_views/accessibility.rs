@@ -500,11 +500,15 @@ fn slider_appearance_changes_without_moving_the_playhead() {
   view:
     column:
       input type="range" max=120 bind=seconds aria-label="Playback" testId="seek" appearance=(compact ? "-exact-thumbless" : "auto")
+      Seek(look=(compact ? some("-exact-thumbless") : none))
       button "Toggle" press=toggle testId="toggle"
+component Seek(look: string?):
+  view:
+    input type="range" max=120 value=30 aria-label="Preview" testId="preview" appearance=(look ?? "auto")
 "#,
     )
     .unwrap();
-    let (mut engine, mut scene, ids) = mount(plan, &["seek", "toggle"]);
+    let (mut engine, mut scene, ids) = mount(plan, &["seek", "toggle", "preview"]);
     let plain = scene.row::<FormControl>(ids[0]).unwrap().0;
     assert_eq!((plain.flags, plain.value), (4, 30.));
     for flags in [4 | (1 << 3), 4] {
@@ -512,6 +516,8 @@ fn slider_appearance_changes_without_moving_the_playhead() {
         assert_eq!(engine.run(), Verdict::Accepted);
         apply_next(&mut engine, &mut scene);
         let row = scene.row::<FormControl>(ids[0]).unwrap().0;
+        let preview = scene.row::<FormControl>(ids[2]).unwrap().0;
+        assert_eq!((preview.flags, preview.value), (flags, 30.));
         assert_eq!(
             (row.flags, row.value, row.max, row.step),
             (flags, 30., 120., 1.)

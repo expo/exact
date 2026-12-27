@@ -105,9 +105,16 @@ fn only_ios_draws_a_thumbless_slider() {
 
 #[test]
 fn a_thumbless_slider_needs_a_range() {
-    for tag in ["text", "button"] {
+    for (tag, appearance) in [
+        ("text", r#""-exact-thumbless""#),
+        ("button", r#""-exact-thumbless""#),
+        (
+            "text",
+            r#"((compact ? some("-exact-thumbless") : none) ?? "auto")"#,
+        ),
+    ] {
         let bad = format!(
-            "component App:\n  view:\n    {tag} \"Level\" appearance=\"-exact-thumbless\"\n"
+            "component App:\n  state compact = true\n  view:\n    {tag} \"Level\" appearance={appearance}\n"
         );
         let error = contract::compile(&bad).unwrap_err().to_string();
         assert!(
@@ -123,6 +130,12 @@ fn a_slider_takes_its_appearance_from_a_component_prop() {
     let ty = r#"enum<"-exact-thumbless", "auto">"#;
     for (prop, argument, appearance, hidden) in [
         (ty, choice, "look", true),
+        (
+            "string?",
+            r#"(compact ? some("-exact-thumbless") : none)"#,
+            r#"(look ?? "auto")"#,
+            true,
+        ),
         (ty, choice, r#"(look == "auto" ? "auto" : look)"#, true),
         (
             "string?",
@@ -155,4 +168,41 @@ component Seek(look: {prop}):
                 && b.id == exact_kernel_style::StyleId::Appearance as u16
         }));
     }
+}
+
+#[test]
+fn a_slider_checks_the_supplied_appearance_against_its_fallback() {
+    for argument in [r#"some("none")"#, r#"(compact ? some("none") : none)"#] {
+        let source = format!(
+            r#"component App:
+  state compact = true
+  view:
+    Seek(look={argument})
+component Seek(look: string?):
+  view:
+    input type="range" appearance=(look ?? "-exact-thumbless") aria-label="Playback"
+"#
+        );
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(
+            error.contains("Choose between")
+                && error.contains("-exact-thumbless")
+                && error.contains("auto"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_slider_reads_two_shared_props() {
+    let source = r#"component App:
+  state compact = true
+  view:
+    Seek(flag=(!compact), look=(compact ? "-exact-thumbless" : "auto"))
+component Seek(flag: bool, look: string):
+  view:
+    input type="range" appearance=(flag ? (look == "auto" ? "auto" : look) : (flag ? look : "auto")) aria-label="Playback"
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert!(exact_core_plan::slider_thumbless(&plan));
 }
