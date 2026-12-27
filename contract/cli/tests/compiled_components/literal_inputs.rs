@@ -196,6 +196,50 @@ fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
     }
 }
 
+/// The whole row takes the press, in the link's colour, whether a component or a direct text
+/// names it. The author's `display` and `align-self` still apply.
+#[test]
+fn a_link_named_by_a_component_looks_and_measures_as_one_named_by_text() {
+    use exact_kernel_style::{style::roles::role, ColorValue};
+    let label = "component Label(name: string):\n  view:\n    text name\n";
+    let held = "component Label(name: string):\n  state shown = name\n  view:\n    text shown\n";
+    for (attrs, width) in [
+        ("", Some(320.)),
+        (" display=\"flex\"", Some(320.)),
+        (" display=\"grid\"", Some(320.)),
+        (" align-self=\"flex-start\"", None),
+    ] {
+        let link = |name: &str| {
+            let page = format!(
+                "component App:\n  view:\n    column width=320:\n      link href=\"https://a.test/\" testId=\"link\"{attrs}:\n        {name}\n"
+            );
+            let runner = boot(contract::compile(&page).unwrap_or_else(|e| panic!("{page}\n{e}")));
+            let mut runner = runner.unwrap();
+            let offer = super::super::exact_runner::Offer::definite(800.0, 600.0);
+            let root = runner.roots()[0];
+            runner.kernel_mut().compute_layout(root, offer).unwrap();
+            let key = runner.kernel().find_by_test_id("link")[0];
+            let node = runner.kernel().node_by_key(key).unwrap();
+            assert_eq!(
+                node.style.text_color,
+                ColorValue::Role(role("LinkText").unwrap())
+            );
+            (node.frame.width, snap_tree(&runner))
+        };
+        let direct = link("text \"Some words\"");
+        match width {
+            Some(width) => assert_eq!(direct.0, width, "{attrs}"),
+            None => assert!(direct.0 < 320., "{attrs}"),
+        }
+        for component in [label, held] {
+            for key in ["", " key=1"] {
+                let call = format!("Label(name=\"Some words\"){key}\n{component}");
+                assert_eq!(link(&call), direct, "{attrs} {call}");
+            }
+        }
+    }
+}
+
 /// Where each call with a key keeps its frame, the other calls pass the same checks as in a page
 /// without a key.
 #[test]
