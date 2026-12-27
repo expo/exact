@@ -466,7 +466,7 @@ component App:
     nav = go(nav, url)
   action all:
     if page.platform != \"android\":
-      selectText(\"field\")
+      setRangeText(\"field\", \"Hello\")
   view:
     main navigationKey=top(nav).id.toString() navigate=follow:
       for screen in stack(nav) key=screen.id:
