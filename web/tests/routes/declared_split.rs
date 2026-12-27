@@ -197,6 +197,7 @@ fn declared_split_regression_publication() {
             .replace("  home \"/\" split Home width=320 minWidth=600 minPane=200 maxPane=600 empty=Nothing", "  home \"/\" split Home width=240 minWidth=600 minPane=200 maxPane=600")
             .replace("    detail \"/detail\" Detail render=build", "    detail \"/detail\" split Detail width=300 minWidth=600 minPane=220 maxPane=420 render=build:\n      note \"/note\" Nothing render=build")
             .replace("push(nav, \"/\")", "push(nav, \"/note\")"),
+        "split-hide-first" => HIDE_FIRST.to_owned(),
         "split-embed" => {
             let app = Path::new(&directory).join(&name);
             app_at(&app, READER);
@@ -357,6 +358,29 @@ component Missing:
     url: string
   view:
     text url
+"#;
+
+const HIDE_FIRST: &str = r#"routes nav:
+  home "/" split width=320 minWidth=600 minPane=200 maxPane=600 render=build:
+    detail "/detail" render=build
+component App:
+  state hidden: bool = false
+  action follow(url: string):
+    nav = push(nav, url)
+  action restart:
+    nav = reset(nav, "/detail")
+  action hide:
+    hidden = !hidden
+  view:
+    main navigationKey=`${top(nav).id}` position="relative" height=400:
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}` navigationSplit=(hidden && visit.id == 0 ? "collapsed" : "none") position="absolute" inset=0:
+          if visit.name == "home":
+            button "Detail" press=follow("/detail")
+          else:
+            button "Home" press=follow("/")
+            button "Hide" press=hide
+            button "Restart" press=restart
 "#;
 
 const LIST_PRESS: &str = r#"routes nav:

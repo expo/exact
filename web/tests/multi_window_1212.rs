@@ -845,6 +845,11 @@ component NotFound
               this.children.push(child);
               return child;
             }},
+            insertBefore(child, next) {{
+              this.appendChild(child);
+              if (next) this.children.splice(this.children.indexOf(next), 0, this.children.pop());
+              return child;
+            }},
             remove() {{
               if (!this.parentElement) return;
               const idx = this.parentElement.children.indexOf(this);

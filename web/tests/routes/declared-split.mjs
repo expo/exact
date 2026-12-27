@@ -396,6 +396,42 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(errors, []);
   }, engines);
 
+  regressionTest('split-hide-first', 1024, 'keeps the divider in use when another list closes', async (page, url, errors) => {
+    // A press from script leaves the focus and the pointer where they are, as a timer or shortcut does.
+    const press = async name => {
+      await page.getByRole('button', { name, exact: true }).last().evaluate(button => button.click());
+      await frames(page);
+    };
+    const divider = page.getByRole('separator').last();
+    const width = () => divider.getAttribute('aria-valuenow').then(Number);
+    const focused = () => divider.evaluate(node => document.activeElement === node);
+    await page.goto(url.href);
+    await page.getByRole('button', { name: 'Detail' }).click();
+    await divider.focus();
+    await press('Restart');
+    assert.ok(await focused(), 'a new visit takes over the divider of the one it replaces');
+    await page.goto(url.href);
+    for (const name of ['Detail', 'Home', 'Detail']) await page.getByRole('button', { name }).last().click();
+    await frames(page);
+    assert.equal(await page.getByRole('separator').count(), 2);
+    await divider.focus();
+    await press('Hide');
+    assert.deepEqual(await columns(page), [[0, 320], [320, 704]]);
+    assert.ok(await focused(), 'the second list keeps its divider');
+    await press('Hide');
+    assert.equal(await page.getByRole('separator').count(), 2);
+    assert.ok(await focused(), 'the first list gets another divider before it');
+    const { x, y } = await divider.boundingBox();
+    await page.mouse.move(x + 4, y + 200);
+    await page.mouse.down();
+    await press('Hide');
+    await page.mouse.move(x + 44, y + 200);
+    await frames(page);
+    assert.equal(await width(), 360, 'the drag goes on');
+    await page.mouse.up();
+    assert.deepEqual(errors, []);
+  }, engines);
+
   regressionTest('split-empty-reader', 699, 'reads splitCollapsed from the empty pane', async (page, url, errors) => {
     await page.goto(url.href);
     const nothing = page.getByTestId('nothing');

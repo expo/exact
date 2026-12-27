@@ -1140,6 +1140,8 @@ pub(crate) fn runtime_for(
     // `routeSplitColumns` counts columns as `exact_route::project_stacks_with_presentation_requests`
     // does. As in `active_split_layout`, a list can grow until the one after it has its minimum, which
     // `others` keeps for the separators. Two visits to one route have a separator each.
+    // Each stays with its visit, so it keeps focus and a drag when the other closes. A visit that
+    // replaces its owner takes it over.
     let asks = any_asks(plan);
     let mut source = include_str!("route-split.js").to_owned();
     // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.
