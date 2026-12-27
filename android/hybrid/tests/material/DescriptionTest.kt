@@ -124,8 +124,33 @@ class DescriptionTest {
         field.description = "Needs an @"
         assertEquals(1, told())
         assertEquals(0, told())
+        field.language = "de"
+        assertEquals(1, told())
         field.description = ""
         assertEquals(1, told())
+    }
+
+    /** The words come from the platform's own controls, which the stubs of the JVM tests only imitate. */
+    @Test
+    @Config(sdk = [36])
+    fun aStateHasThePlatformsWords() {
+        val control = node(2, 1, KIND_BUTTON) { label = "One"; flags = FLAG_PRESSABLE }
+        val words = listOf(ROLE_CHECKBOX, ROLE_SWITCH, ROLE_RADIO).associateWith { role ->
+            control.role = role
+            listOf(0, FLAG_AX_CHECKED).map {
+                control.flags = FLAG_PRESSABLE or it
+                update()
+                info(2).stateDescription?.toString()
+            }
+        }
+        assertEquals(
+            mapOf(
+                ROLE_CHECKBOX to listOf("not checked", "checked"),
+                ROLE_SWITCH to listOf("OFF", "ON"),
+                ROLE_RADIO to listOf("not selected", "selected"),
+            ),
+            words,
+        )
     }
 
     /** The parts of a text that have a language, which TalkBack reads with its voice. */

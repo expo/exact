@@ -596,11 +596,13 @@ pub fn two_states(plan: &Plan) -> bool {
         || plan.bindings.iter().any(|b| {
             let mut found = false;
             b.is_prop(crate::vocab::PropId::AccessibilityRole)
-                && (!closed_words(plan, &b, |role| {
-                    found |= matches!(
-                        role,
-                        "checkbox" | "switch" | "radio" | "menuitemcheckbox" | "menuitemradio"
-                    );
+                && (!closed_words(plan, &b, |words| {
+                    found |= words.split_ascii_whitespace().any(|word| {
+                        matches!(
+                            word.to_ascii_lowercase().as_str(),
+                            "checkbox" | "switch" | "radio" | "menuitemcheckbox" | "menuitemradio"
+                        )
+                    });
                 }) || found)
         })
 }

@@ -1,6 +1,8 @@
 package exact.android
 
 import android.content.Context
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
@@ -77,7 +79,7 @@ internal fun testToggleLabels() {
     fun add(id: Int, parent: Int, kind: Int, x: Float, y: Float, w: Float, flags: Int, vararg children: Int) =
         NativeViewHostTest.addNode(scene, id, parent, kind, x = x, y = y, w = w, h = 40f, flags = flags, children = children)
     add(1, 0, KIND_BOX, 0f, 0f, 200f, 0, 2, 6, 7).height = 200f
-    add(2, 1, KIND_BOX, 0f, 0f, 200f, FLAG_TOGGLE_LABEL, 3, 4, 5)
+    val label = add(2, 1, KIND_BOX, 0f, 0f, 200f, FLAG_TOGGLE_LABEL, 3, 4, 5)
     add(3, 2, KIND_TEXT, 0f, 0f, 80f, FLAG_AX_HIDDEN).text = "Wi-Fi"
     add(4, 2, KIND_TEXT, 80f, 0f, 60f, FLAG_PRESSABLE).apply { text = "Learn more"; role = ROLE_LINK }
     val switch = add(5, 2, KIND_SWITCH, 140f, 4f, 52f, FLAG_PRESSABLE)
@@ -100,4 +102,26 @@ internal fun testToggleLabels() {
     switch.flags = FLAG_PRESSABLE or FLAG_AX_HIDDEN
     ax.stale = true
     expect(View.NO_ID, 40f, 20f, "the label of a hidden switch")
+
+    val logo = add(8, 2, KIND_IMAGE, 0f, 0f, 30f, 0)
+    logo.role = ROLE_IMAGE
+    logo.label = "Visa"
+    label.children = intArrayOf(3, 4, 5, 8)
+    switch.flags = FLAG_PRESSABLE
+    label.testId = "label"
+    ax.stale = true
+    expect(8, 20f, 20f, "an image with a name in the label")
+    expect(5, 40f, 20f, "the words of a label with a test id")
+
+    scene.trackNativeViews = true
+    label.children += add(9, 2, KIND_NATIVE_VIEW, 30f, 0f, 20f, FLAG_DISABLED).id
+    ax.stale = true
+    view.context.getAccessibilityManagerForTest().run {
+        setEnabledForTest(true)
+        setTouchExplorationEnabledForTest(true)
+    }
+    val density = view.resources.displayMetrics.density
+    val enter = MotionEvent.obtain(10L, 10L, MotionEvent.ACTION_HOVER_ENTER, 40f * density, 20f * density, 0)
+    enter.setSource(InputDevice.SOURCE_TOUCHSCREEN)
+    check(!ax.dispatchHoverEvent(enter) && ax.lastHoverWasNativePassthrough) { "a disabled native view in the label" }
 }

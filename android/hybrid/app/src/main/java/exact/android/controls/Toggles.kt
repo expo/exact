@@ -188,16 +188,21 @@ internal fun CanvasHitResult.pressToggle(
 
 /**
  * The toggle whose label a screen reader's finger is on, or [found]. The words of a label are no stop,
- * because the toggle has them as its name. A control inside the label stays one.
+ * because the toggle has them as its name. Anything else that speaks inside the label stays one.
  */
 internal fun CanvasAccessibility.labelledToggle(found: Int, x: Float, y: Float): Int {
-    if (scene.toggles.isEmpty() || scene.nodes[found]?.isPressable == true) return found
+    val stop = scene.nodes[found]
+    if (scene.toggles.isEmpty() || stop?.isPressable == true ||
+        found == CanvasAccessibility.NATIVE_VIEW_PASSTHROUGH_SENTINEL
+    ) return found
     val hit = hitTestScene(
         scene, view.renderRootOverride, gestures::transformFor, x, y, hiddenReorderRowId = gestures.hiddenReorderRowId,
     )
     val taken = hit.fieldId != 0 || hit.nativeViewId != 0 || hit.videoTap != null ||
         hit.pressableId != 0 && scene.nodes[hit.pressableId]?.isToggle != true
-    if (hit.label == 0 || taken) return found
+    // A box can be a stop for its test id alone, and then has no words.
+    val speaks = stop != null && (stop.kind != KIND_BOX || stop.role != ROLE_NONE || stop.label.isNotEmpty())
+    if (hit.label == 0 || taken || speaks && scene.isWithin(found, hit.label)) return found
     return scene.toggles.keys.firstOrNull { it.id in absRects && scene.isWithin(it.id, hit.label) }?.id ?: found
 }
 

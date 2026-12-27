@@ -862,6 +862,8 @@ fn only_an_app_with_two_states_ships_their_words() {
         (r#"button "One" role="tab""#, false),
         (r#"button "One" role="checkbox" aria-checked=on"#, true),
         (r#"button "One" role="radio" aria-checked=on"#, true),
+        (r#"button "One" role="custom checkbox" aria-checked=on"#, true),
+        (r#"button "One" role="Switch" aria-checked=on"#, true),
         (r#"button "One" role=(on ? "switch" : "button")"#, true),
         (r#"input type="radio" value="a" aria-label="One""#, true),
     ] {

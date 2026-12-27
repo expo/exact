@@ -13,7 +13,7 @@ open class DescribedNode : DecoratedNode() {
     /** The text of `aria-description`, or of the elements that `aria-describedby` names. */
     internal var description = ""
 
-    /** The description that the view of a field last gave notice of. */
+    /** The description that the view of a field last gave notice of, after its language. */
     internal var toldDescription = ""
 }
 
@@ -39,7 +39,8 @@ internal fun SceneNode.describe(info: AccessibilityNodeInfo) {
 
 /** A field is a view of its own, so the event of the canvas does not make a screen reader ask it again. */
 internal fun SceneNode.tellDescription(field: View) {
-    if (toldDescription == description) return
-    toldDescription = description
+    val now = if (TEXT_LANGUAGE && description.isNotEmpty()) "$language\n$description" else description
+    if (toldDescription == now) return
+    toldDescription = now
     field.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
 }
