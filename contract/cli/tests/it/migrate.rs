@@ -112,6 +112,13 @@ component App
     let invalid = after.replace("Entry(label=\"old\")", "Entry(42, label=\"old\")");
     assert!(refused(&app, &invalid).contains("type-record-base"));
 
+    let invalid = "component App:\n  state count = 42\n  derive next = count with { label: \"a\" }\n  view:\n    text \"Hi\"\n";
+    let refusal = refused(&app, invalid);
+    assert!(
+        refusal.contains("app.contract:3:17 [type-record-base]"),
+        "{refusal}"
+    );
+
     let row = before.replace("component App", "component Row");
     let imported = app.write("row.contract", &row);
     let root = "use Row from \"./row.contract\"\ncomponent App:\n  view:\n    Row()\n";

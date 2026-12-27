@@ -737,6 +737,7 @@ fn imported(
         });
         let mut local = Vec::new();
         for (spec, bindings, at) in imports {
+            let site = (file.clone(), line_span(&text, at));
             if spec == "exact:http" || spec == "exact:fetch" {
                 *grants = None;
             } else if spec.starts_with('.') {
@@ -745,14 +746,13 @@ fn imported(
                 };
                 local.push((spec.clone(), target.clone()));
                 let read = bindings.names.into_iter().chain(bindings.members);
-                asked.extend(read.map(|name| (target.clone(), name)));
+                asked.extend(read.map(|name| (target.clone(), name, Some(site.clone()))));
                 if bindings.star {
                     own.files.push(target.clone());
                 }
                 next.push(target);
             } else if !spec.starts_with("exact:") && !spec.starts_with("node:") {
                 let key = (dir.to_path_buf(), spec);
-                let site = (file.clone(), line_span(&text, at));
                 if bindings.star {
                     own.packages.push((key.clone(), site.clone()));
                 }
@@ -797,15 +797,18 @@ fn imported(
             loader
                 .data_calls()
                 .into_iter()
-                .map(|name| (module.to_path_buf(), name)),
+                .map(|name| (module.to_path_buf(), name, None)),
         );
     }
-    for (file, name) in asked {
+    for (file, name, by) in asked {
         let mut packages = Vec::new();
         if !exported(&exports, &file, &name, &mut BTreeSet::new(), &mut packages) {
-            for (key, site) in packages {
+            for (key, export) in packages {
                 let package = names.entry(key).or_default();
-                package.sites.entry(name.clone()).or_insert(site);
+                package
+                    .sites
+                    .entry(name.clone())
+                    .or_insert_with(|| by.clone().unwrap_or(export));
                 package.members.insert(name.clone());
             }
         }

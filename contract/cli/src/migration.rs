@@ -171,7 +171,7 @@ impl crate::CompileSession {
         source: &str,
     ) -> Result<String, Vec<SyntaxError>> {
         let mut after = migrate(source)?;
-        if !after.contains('(') {
+        if !after.contains('(') && !after.contains("with") {
             return Ok(after);
         }
         let Ok(mut root) = crate::app_root(path) else {

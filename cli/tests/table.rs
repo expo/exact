@@ -124,7 +124,7 @@ fn migration_refuses_a_computed_fit_without_writing() {
         &[("app.contract", source)],
     );
     assert_eq!(out.exit_code, 1);
-    assert!(out.findings[0].message.contains("text-fit"));
+    assert!(out.findings[0].message.contains("[syntax-migrate-fit]"));
     assert_eq!(std::fs::read(dir.0.join("app.contract")).unwrap(), source);
 }
 
@@ -158,11 +158,11 @@ fn typescript_press_refusal_locates_the_import_that_reads_the_operation() {
 }
 
 #[test]
-fn host_refusal_locates_the_typescript_reexport() {
+fn host_refusal_locates_the_typescript_that_asks_through_a_reexport() {
     let (out, _) = run("exact check ios app.contract", &[
         ("app.json", br#"{"app":{"id":"example.clip","name":"Clip"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#),
         ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
-        ("app.ts", b"import { writeText } from './paste';\n"),
+        ("app.ts", b"// app\nimport { writeText } from './paste';\n"),
         ("paste.ts", b"// export\n\n  export * from '@exact/clipboard';\n"),
     ]);
     let error = &out.findings[0];
@@ -173,7 +173,7 @@ fn host_refusal_locates_the_typescript_reexport() {
     let range = error.range.as_ref().unwrap();
     assert_eq!(
         (range.file.as_str(), range.line, range.column),
-        ("paste.ts", 3, 3)
+        ("app.ts", 2, 1)
     );
 }
 
