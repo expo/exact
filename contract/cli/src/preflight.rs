@@ -114,7 +114,7 @@ impl PreflightDiagnostic {
                 format!("{}: {}", self.pointer, self.remedy)
             },
             file: Some(self.file.into_boxed_path()),
-            span: Default::default(),
+            span: self.span.unwrap_or_default(),
             related: Box::new([]),
         }
     }
