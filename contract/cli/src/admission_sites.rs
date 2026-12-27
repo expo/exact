@@ -771,9 +771,9 @@ fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Opt
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
-    (target != "web").then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "linux")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("{drawn} is drawn on the web only. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name, or target web."),
+        message: format!("{drawn} is not drawn on `{target}`, only on the web and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
         span,
     }.into())
 }

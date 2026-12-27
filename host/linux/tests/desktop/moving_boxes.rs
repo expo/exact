@@ -144,14 +144,35 @@ fn seeded_unplayed_motion_is_refused_by_its_own_name() {
 }
 
 #[test]
-fn seeded_package_with_a_transform_list_in_its_keyframes_is_refused() {
+fn a_transform_list_needs_the_player_and_scales_for_no_state() {
+    let sheared = |attrs: &str| {
+        let button = format!("button \"Hang\" press=toggle appearance=\"none\" {attrs}");
+        format!("component App:\n  state open = false\n  action toggle:\n    open = !open\n  view:\n    {button}\n")
+    };
+    let list = "transform=(open ? \"skewX(3deg)\" : \"none\")";
+    for drawn in [list, "transform=\"skewX(3deg)\" transform-origin=\"50% 0\""] {
+        let source = sheared(drawn);
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(admit(&source).unwrap().provider(&plan), Provider::Motion);
+    }
     let listed = SOURCE.replacen(
         "from rotate=\"0deg\" ",
         "from transform=\"skewX(3deg)\" ",
         1,
     );
-    let why = admit(&listed).unwrap_err();
-    assert!(why.contains("keyframes of transform"), "{why}");
+    assert!(admit(&listed).is_ok());
+    let shape = "component App:\n  view:\n    svg width=9 height=9 viewBox=\"0 0 9 9\":\n      rect width=9 height=9 transform=\"skewX(5)\"\n";
+    let plan = contract::compile(shape).unwrap();
+    assert_ne!(admit(shape).unwrap().provider(&plan), Provider::Motion);
+    // The style sheet would scale the box inside its shear, about its center.
+    for (own, name) in [
+        (list, "transform"),
+        ("transform-origin=\"50% 0\"", "transform-origin"),
+    ] {
+        let source = sheared(&format!("{own}:\n      :hover:\n        scale=1.1"));
+        let why = admit(&source).unwrap_err();
+        assert!(why.contains(&format!("that has a {name}.")), "{why}");
+    }
 }
 
 #[test]
@@ -172,7 +193,7 @@ fn seeded_last_matching_entry_decides_whether_a_property_is_refused() {
         (border, "border-color 1s, border-color 0s", None),
         ("", "filter 1s", Some("filter")),
         ("", "filter 1s, all 0s", None),
-        ("", "transform 1s", Some("transform")),
+        ("", "transform 1s", None),
         ("", "-exact-tint-color 1s", Some("-exact-tint-color")),
     ] {
         let source = SOURCE

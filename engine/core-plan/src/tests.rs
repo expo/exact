@@ -672,7 +672,11 @@ component App:
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if cfg!(any(not(exact_core_product), exact_vectors)) {
-            assert!(matches!(lookup("style.transform"), Some(Lower::Metadata)));
+            let drawn = matches!(lookup("style.transform"), Some(Lower::Paint(_)));
+            assert_eq!(
+                drawn,
+                host == AdmissionHost::Gtk && cfg!(not(exact_core_product))
+            );
         } else {
             expected.remove("style.transform");
             assert!(lookup("style.transform").is_none());

@@ -12,6 +12,10 @@ pub struct MotionStyle {
     /// Pixels across and down, then percentages of the box.
     pub translate: [f32; 4],
     pub degrees: f32,
+    /// The text of its `transform` list, `None` when the node declares none.
+    pub list: Option<String>,
+    /// From the center to the `transform-origin`: pixels across and down, then percentages.
+    pub origin: [f32; 4],
     /// `None` when the node declares none.
     pub transition: Option<String>,
     pub animation: Option<String>,
@@ -28,6 +32,7 @@ pub(super) fn declared(uses: &exact_core_plan::Counts) -> bool {
             "exit_animation",
             "rotate",
             "rotate_axis",
+            "transform",
         ];
         known.contains(&style) || style.starts_with("scale") || style.starts_with("translate")
     };
@@ -65,15 +70,24 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
     let [x, y] = paint.and_then(|p| p.translate).unwrap_or_default();
     let [across, down] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
     let turn = paint.and_then(|p| p.rotation).map(|r| r.transform());
+    let origin = paint.and_then(|p| p.scale_origin).unwrap_or_default();
+    let ([ox, oy], [ow, oh]) = (origin.length, origin.percent);
     let style = MotionStyle {
         scale: paint.and_then(|p| p.scale).unwrap_or([1.; 2]),
         translate: [x, y, across, down],
         degrees: turn.and_then(presentation::planar_degrees).unwrap_or(0.),
+        list: paint.and_then(|p| p.transform_list).map(Into::into),
+        origin: [ox, oy, ow, oh],
         transition: text(StyleId::Transition),
         animation: text(StyleId::Animation),
         exit: text(StyleId::ExitAnimation),
     };
     let moves = style.scale != [1.; 2] || style.translate != [0.; 4] || style.degrees != 0.;
-    let played = [&style.transition, &style.animation, &style.exit];
+    let played = [
+        &style.list,
+        &style.transition,
+        &style.animation,
+        &style.exit,
+    ];
     (moves || played.iter().any(|text| text.is_some())).then(|| Box::new(style))
 }
