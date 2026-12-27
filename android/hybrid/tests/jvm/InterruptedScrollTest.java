@@ -54,8 +54,7 @@ final class InterruptedScrollTest {
         scene.setTrackNativeViews(true);
         rail.setContentWidth(1500);
         list.setContentHeight(1000);
-        scene.readSnap$main(RAIL, 32, ByteBuffer.allocate(18).put((byte) 1).put((byte) 1).putFloat(0).putFloat(0)
-                .putFloat(0).putFloat(0).flip());
+        snapRail(true);
         for (int i = 0; i < 5; i++) card(10 + i, i * 300);
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
@@ -80,6 +79,11 @@ final class InterruptedScrollTest {
         node.setContentHeight(height);
         node.scrollFlags = (byte) flags;
         return node;
+    }
+
+    private void snapRail(boolean mandatory) {
+        scene.readSnap$main(RAIL, 32, ByteBuffer.allocate(18).put((byte) 1).put((byte) (mandatory ? 1 : 0)).putFloat(0)
+                .putFloat(0).putFloat(0).putFloat(0).flip());
     }
 
     private void card(int id, float x) {
@@ -201,6 +205,46 @@ final class InterruptedScrollTest {
                 app.ended("3 at 300.0/1200.0");
             }
         }
+
+        // A rail that only prefers its stops can rest anywhere, so it ends where the touch stops it.
+        for (var touch : List.of(Touch.NATIVE, Touch.PAGE, Touch.LIST)) {
+            var loose = new InterruptedScrollTest();
+            loose.snapRail(false);
+            loose.send(ACTION_DOWN, 290, ON_RAIL);
+            loose.send(ACTION_MOVE, 54, ON_RAIL);
+            loose.send(ACTION_UP, 54, ON_RAIL);
+            loose.frames(true);
+            loose.expect(loose.rail.getScrollX() == 260, "the loose rail is not on its way");
+            loose.send(ACTION_DOWN, 80, touch.y);
+            loose.ended("3 at 260.0/1200.0");
+            loose.send(ACTION_UP, 80, touch.y);
+            loose.settle();
+            loose.ended();
+        }
+
+        // So does a list that moves down and has its stops across.
+        for (var touch : List.of(Touch.NATIVE, Touch.PAGE, Touch.RAIL)) {
+            var crossed = new InterruptedScrollTest();
+            crossed.list.setContentWidth(900);
+            crossed.scene.readSnap$main(LIST, 32, ByteBuffer.allocate(18).put((byte) 1).put((byte) 1).putFloat(0)
+                    .putFloat(0).putFloat(0).putFloat(0).flip());
+            crossed.flingList();
+            crossed.send(ACTION_DOWN, 80, touch.y);
+            crossed.ended("4 at 140.0/800.0");
+            crossed.send(ACTION_UP, 80, touch.y);
+            crossed.settle();
+            crossed.ended();
+            crossed.expect(crossed.list.getScrollX() == 0 && crossed.list.getScrollY() == 140, "the list goes on");
+        }
+
+        // A touch that catches the rail before its next frame does not add another step to each frame.
+        var caught = new InterruptedScrollTest();
+        caught.flickRail();
+        caught.tap(Touch.PAGE);
+        caught.tap(Touch.RAIL);
+        caught.expect(caught.canvas.framesForTest.size() == 1, "steps that wait: " + caught.canvas.framesForTest.size());
+        caught.settle();
+        caught.ended("3 at 300.0/1200.0");
 
         // A list that keeps its rows in place reports its own end.
         for (var touch : List.of(Touch.PAGE, Touch.LIST)) {

@@ -350,7 +350,7 @@ class ExactCanvasView(
         settles?.hold(scene.nodes[activeScrollId], activeScrollAxis == SCROLL_AXIS_X, gesture)
     }
 
-    /** Ends the scroll because something else takes the canvas. A scroller with stops goes on to one beside it. */
+    /** Ends the scroll because something else takes the canvas. A scroller that has to rest at a stop goes on to one. */
     private fun letGo() {
         val moving = flinging || wheeling
         if (SCROLL_SNAP && flinging && !(LIST_REVEALS && downHit?.landing != null) &&

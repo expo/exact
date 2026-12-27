@@ -317,21 +317,23 @@ internal class SnapSettles(private val view: ExactCanvasView, private val scene:
     private val settles = LinkedHashMap<Int, Settle>()
     private val frame = Runnable(::step)
 
+    /** Null where the scroller can rest anywhere along the axis that moved. A reveal, without a [gesture], moves both. */
     private fun settle(node: SceneNode?, across: Boolean, gesture: Any?): Settle? {
-        val axes = scene.snapPorts[node?.id]?.axes ?: return null
-        // A reveal moves both axes.
+        val port = scene.snapPorts[node?.id]?.takeIf { it.mandatory } ?: return null
+        val axes = port.axes
+        if (gesture != null && axes and (if (across) 1 else 2) == 0) return null
         return Settle(ScrollOwner(node!!), across && axes != 2 || axes == 1, gesture).also {
             settles[node.id] = it
             scene.unrested.add(node.id)
         }
     }
 
-    /** Takes over a fling as it runs. Returns whether the scroller has stops. */
+    /** Takes over a fling as it runs. Returns whether the scroller has to reach a stop. */
     fun carry(node: SceneNode?, across: Boolean, fling: OverScroller, gesture: Any?): Boolean {
         val settle = settle(node, across, gesture) ?: return false
         settle.scroller = fling
         settle.shift = scene.glideY
-        view.postOnAnimation(frame)
+        stepNext()
         return true
     }
 
@@ -373,7 +375,7 @@ internal class SnapSettles(private val view: ExactCanvasView, private val scene:
                 settle.gesture = settle
                 scene.placements.begin(scene, node.id, settle)
             }
-            view.postOnAnimation(frame)
+            stepNext()
         }
     }
 
@@ -404,6 +406,12 @@ internal class SnapSettles(private val view: ExactCanvasView, private val scene:
         return true
     }
 
+    /** One step a frame moves every scroller. */
+    private fun stepNext() {
+        view.removeCallbacks(frame)
+        view.postOnAnimation(frame)
+    }
+
     private fun step() {
         for (settle in settles.values.toList()) {
             val scroller = settle.scroller ?: continue
@@ -416,7 +424,7 @@ internal class SnapSettles(private val view: ExactCanvasView, private val scene:
             view.moveAlong(node, settle.across, place(settle, node, scroller.currX, scroller.currY))
             if (scroller.isFinished && !aim(settle, node)) finish(settle, node)
         }
-        if (settles.values.any { it.scroller != null }) view.postOnAnimation(frame)
+        if (settles.values.any { it.scroller != null }) stepNext()
         view.invalidate()
     }
 
