@@ -180,12 +180,18 @@ pub fn decode(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
     ))
 }
 
+/// The plan of a collection whose app.ts has been checked.
+#[cfg(feature = "script")]
+pub fn scripted_plan(bytes: &[u8]) -> Result<CollectionPlan, String> {
+    validated(bytes, true, false)
+}
+
 #[cfg(feature = "script")]
 type Check = fn(&Plan, &[u8], &[String]) -> Result<(), String>;
 
 #[cfg(feature = "script")]
 fn script_plan(bytes: &[u8], module: &[u8], check: Check) -> Result<CollectionPlan, String> {
-    let envelope = validated(bytes, true, false)?;
+    let envelope = scripted_plan(bytes)?;
     check(envelope.plan(), module, &[])?;
     Ok(envelope)
 }

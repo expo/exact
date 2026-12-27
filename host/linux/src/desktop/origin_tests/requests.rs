@@ -160,3 +160,22 @@ fn seeded_a_collection_fetches_while_a_saved_row_changes_and_drops_a_late_reply(
         assert!(target(&shown, "no answer").is_some());
     });
 }
+
+#[test]
+fn seeded_a_scripted_collection_opens_once_another_copy_closes() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let root = project(&server);
+    let source = source();
+    let mut copy = None;
+    device(root.path(), &source, LaunchUrl::default(), |_, pages| {
+        page(pages);
+        let (input, mut pages, handle) = launch(root.path(), &source, LaunchUrl::default());
+        let refused = page(&mut pages).refusal.expect("the folder is in use");
+        copy = Some((input, pages, handle, refused.id));
+    });
+    let (input, mut pages, handle, prompt) = copy.unwrap();
+    input.send(Action::Retry(prompt)).unwrap();
+    wait_for(&input, &mut pages, |f| target(f, "read failed").is_some());
+    input.send(Action::End).unwrap();
+    handle.join().unwrap().unwrap();
+}
