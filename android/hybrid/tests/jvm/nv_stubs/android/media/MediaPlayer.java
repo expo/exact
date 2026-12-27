@@ -16,6 +16,7 @@ public class MediaPlayer {
     public interface OnPreparedListener { void onPrepared(MediaPlayer mp); }
     public interface OnCompletionListener { void onCompletion(MediaPlayer mp); }
     public interface OnSeekCompleteListener { void onSeekComplete(MediaPlayer mp); }
+    public interface OnMediaTimeDiscontinuityListener { void onMediaTimeDiscontinuity(MediaPlayer mp, MediaTimestamp at); }
     public interface OnErrorListener { boolean onError(MediaPlayer mp, int what, int extra); }
     public interface OnVideoSizeChangedListener { void onVideoSizeChanged(MediaPlayer mp, int width, int height); }
 
@@ -33,6 +34,10 @@ public class MediaPlayer {
     private OnCompletionListener completion;
     private OnErrorListener error;
     private OnSeekCompleteListener seek;
+    private OnMediaTimeDiscontinuityListener clock;
+    public void setOnMediaTimeDiscontinuityListener(OnMediaTimeDiscontinuityListener l) { clock = l; }
+    /** The playhead starts to run, or stops with a rate of 0. */
+    public void runs(float rate) { clock.onMediaTimeDiscontinuity(this, new MediaTimestamp(rate)); }
     public void setOnSeekCompleteListener(OnSeekCompleteListener l) { seek = l; }
     public void finishSeek(int landed) {
         position = landed;

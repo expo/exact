@@ -1,6 +1,6 @@
 #[test]
-#[ignore = "builds the AppKit editor and reader on both session owners"]
-fn selection_commands_on_appkit() {
+#[ignore = "checks multiline input records on both session owners"]
+fn multiline_input_on_appkit() {
     for worker in [false, true] {
         super::exercise_list_fixture(
             worker,
@@ -8,6 +8,13 @@ fn selection_commands_on_appkit() {
             include_str!("multiline-input.contract"),
             include_str!("MultilineInput.swift"),
         );
+    }
+}
+
+#[test]
+#[ignore = "builds the AppKit editor and reader on both session owners"]
+fn selection_commands_on_appkit() {
+    for worker in [false, true] {
         super::exercise_list_fixture(
             worker,
             "Replacement",
@@ -319,5 +326,29 @@ fn a_shaped_paragraph_keeps_the_button_among_its_words() {
         "ShapedLinks",
         include_str!("shaped-links.contract"),
         include_str!("ShapedLinksWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "edits a grouped list without moving the field when its footer disappears"]
+fn marked_input_updates_the_group_footer() {
+    super::exercise_list_fixture(
+        true,
+        "MarkedFooter",
+        r#"component App:
+  state name = ""
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          input bind=name aria-label="Deck name" testId="deck"
+        footer:
+          if name == "":
+            text "Enter a deck name" testId="hint"
+      section:
+        row:
+          text "Review settings" testId="settings"
+"#,
+        include_str!("MarkedFooter.swift"),
     );
 }

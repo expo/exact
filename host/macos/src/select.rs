@@ -162,11 +162,12 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
-                    // The Mac has no shared text session: a fixed text compiles its own record.
+                    // The shared text session is a build choice. Development hosts
+                    // and releases with signed updates keep the general readers.
                     text_root: _, uikit: _, quick: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
-                    mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
+                    queries, mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
@@ -180,6 +181,7 @@ macro_rules! selection_flags {
                 add("image_error", self.image_events.error);
                 add("captured_clock", self.captured.is_some_and(|c| c.clock));
                 add("captured_shown", self.captured.is_some_and(|c| c.shown));
+                add("queries", queries.is_some());
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
                 add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
@@ -218,8 +220,7 @@ selection_flags! {
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
-        mac_paragraph_menus: true derived(base.text_selection
-            && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
+        mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
         paste: true [shown] derived(base.field && handles(plan, &[Paste])),
@@ -269,6 +270,7 @@ selection_flags! {
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         copy_image: true from exact_core_plan::copy_image_required(plan),
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
+        clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
@@ -279,6 +281,8 @@ selection_flags! {
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
+        file_error: true [hint] from exact_core_plan::file_inputs(plan)
+            .any(|id| exact_core_plan::handles(plan, &plan.node(id), Error)),
         slider_text: true from exact_core_plan::own_spinbutton(plan)
             || exact_core_plan::needs_slider_text(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
@@ -472,6 +476,7 @@ selection_flags! {
         select_text: true,
         field_selection: true,
         textarea_input: true,
+        marked_input: true,
         composition_start: true from handles(plan, &[Compositionstart]),
         document_selection: true,
         label_selection: false,
@@ -604,10 +609,8 @@ selection_flags! {
 }
 
 impl SelectedPlan {
-    pub(crate) fn core_links(
-        &mut self,
-        plan: &Plan,
-    ) -> Result<String, crate::MacosAdmissionRefusal> {
+    /// Finish archive selection and return the generated links for this plan.
+    pub fn core_links(&mut self, plan: &Plan) -> Result<String, crate::MacosAdmissionRefusal> {
         if let Some(links) = self.release_links.take() {
             return links;
         }
@@ -736,6 +739,22 @@ fn double_clicks_unpressed(plan: &Plan) -> bool {
     })
 }
 
+fn paragraph_menus(plan: &Plan) -> bool {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        let id = exact_plan::NodesId(i as u32);
+        exact_core_plan::selectable_text::<{ u32::MAX }>(plan, id, AdmissionHost::AppKit)
+            && (exact_core_plan::text_context_menu(plan, &node)
+                || mounts.ancestors(&node).into_iter().any(|id| {
+                    let parent = plan.node(id);
+                    exact_core_plan::handles(plan, &parent, EventKind::Contextmenu)
+                        || exact_core_plan::node_bindings(plan, &parent)
+                            .any(|b| b.is_prop(PropId::ContextPopover))
+                }))
+    })
+}
+
 fn has_style(plan: &Plan, id: StyleId) -> bool {
     plan.bindings.iter().any(|b| b.is_style(id))
 }
@@ -784,6 +803,8 @@ pub(crate) fn select_with_modules(
     let context_popover = has_prop(PropId::ContextPopover);
     use exact_plan::EventKind::*;
     s.context_menus = context_popover || handles(plan, &[Contextmenu]);
+    s.archive_plan.mac_paragraph_menus =
+        s.text_selection && s.context_menus && paragraph_menus(plan);
     s.dialogs = selection::alerts(plan)
         || s.dialog_commands
         || s.toggle_events
@@ -810,7 +831,10 @@ pub(crate) fn select_with_modules(
         || s.swipes
         || s.wheel
         || s.history_swipe
-        || handles(plan, &[Pan, Pointerdown, Pointermove, Pointerup])
+        || handles(
+            plan,
+            &[Pan, Pointerdown, Pointermove, Pointerup, Pointercancel],
+        )
         || s.double_clicks && double_clicks_unpressed(plan)
         || has_style(plan, StyleId::Cursor);
     s.image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
@@ -831,6 +855,21 @@ pub(crate) fn select_with_modules(
         s.text_selection && (command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
     s.label_selection = s.tier2 && command("removeAllRanges");
+    if s.field {
+        let mut inputs = plan
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.node_type == NodeType::TextInput as u8
+                    && selection::control_kind(plan, node) != Some(exact_schema::ControlKind::Color)
+            })
+            .flat_map(|node| node.handlers.iter())
+            .map(|id| plan.handler(id))
+            .filter(|handler| handler.event == Input)
+            .peekable();
+        s.marked_input = inputs.peek().is_some();
+        s.archive_plan.composition |= s.marked_input && plan.takes_record(inputs, 1, |_| true);
+    }
     let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
@@ -918,6 +957,8 @@ pub(crate) fn select_with_modules(
         s.release_links = Some(s.core_links(plan));
     }
     s.no_std = s.archive_plan.uses_no_std();
+    s.archive_plan.text_root =
+        s.no_std && !config.any_expression && CoreArchivePlan::fixed_text_root(plan);
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine

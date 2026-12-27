@@ -240,12 +240,12 @@ pub(super) fn describe(
 pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
     if drawing {
         return Err(
-            "To use scheduleLocal or cancelLocal on Linux, omit host.linux.drawing from app.json."
+            "To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit host.linux.drawing from app.json."
                 .into(),
         );
     }
     if api::services::sends(plan) {
-        return Err("To use scheduleLocal or cancelLocal on Linux, remove startActivity, updateActivity and endActivity.".into());
+        return Err("To use scheduleLocal, cancelLocal or setAppBadge on Linux, remove startActivity, updateActivity and endActivity.".into());
     }
     Ok(())
 }
@@ -263,10 +263,12 @@ pub(super) fn reminders(
             .map_err(|e| e.detail)?
             .is_some()
     {
-        return Err("To use scheduleLocal or cancelLocal on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.".into());
+        return Err("To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.".into());
     }
     if !contract::kept_secret_names(root).is_empty() {
-        return Err("Use scheduleLocal or cancelLocal without kept secrets on Linux.".into());
+        return Err(
+            "Use scheduleLocal, cancelLocal or setAppBadge without kept secrets on Linux.".into(),
+        );
     }
     let script = root.join("app.ts").exists();
     api::providers::ReminderLinks::select(collection.is_some(), script).check(plan, false)?;

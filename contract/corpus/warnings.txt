@@ -74,6 +74,11 @@ component App:
         column delete=remove(n.id):
           text n.title
 ---
+== lower-idle-button
+component App:
+  view:
+    button "Save"
+---
 == lower-dialog-role
 component App:
   view:

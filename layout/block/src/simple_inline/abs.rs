@@ -75,11 +75,7 @@ pub(super) fn place_simple_abs_children(
             }
             // An automatic width with an automatic inset shrinks to fit the content.
             if abs.shrinks {
-                // A minimum within the room does not show (CSS 2 §10.3.7).
-                let (input, room) = (abs.space.intrinsic_input(cinfo.epoch), abs.room[0]);
-                let child = ctx.cold_child(ch);
-                let sizes = cold.try_widths(cs.display, input, room, &child, depth, budget)?;
-                abs.space.available[0] = Available::Definite(sizes.fit(abs.space.available[0]));
+                cold.shrink_absolute(ctx, (ch, &cinfo), abs, depth, budget)?;
             }
             let prev_slot = prev.map(|pf| (pf, slot));
             let asked = (ch, &cinfo);

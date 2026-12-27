@@ -547,6 +547,7 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 }
 "#);
     swift_sources!(swift; selected.file_drops => [
+        include_str!("../../../apple/motion/FileDropFilter.swift"),
         include_str!("../swift/FinderDrop.swift")
     ] else r#"struct MacFileDrops {
   @inline(__always) func close() {}

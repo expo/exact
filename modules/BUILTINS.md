@@ -194,7 +194,9 @@ instead of reading it. Standalone iOS, macOS and Android apps without
 collections can also follow the network with `networkChanges()` from
 [`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
 reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
-also omit Canvas drawers, `surfaces` and `worlds`.
+also omit Canvas drawers in `data/`. For iOS and macOS, build an app with
+`surfaces` or `worlds` [from an Exact
+checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 
 On iOS, `visibilityState` is `"hidden"` while the window's
 [scene](https://developer.apple.com/documentation/uikit/uiscene/activationstate-swift.enum)
@@ -757,7 +759,7 @@ and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
 On the web, in a standalone iOS or Mac app and on Android, a `video`
-reports `play`, `pause`, `ended`, `error`, `timeupdate` and
+reports `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and
 `durationchange`. They also fire when the viewer uses the playback
 controls:
 
@@ -776,6 +778,9 @@ component App:
       video src="https://example.com/movie.mp4" controls=true paused=paused play=ran pause=halted ended=halted timeupdate=tick
       text `${seconds} s`
 ```
+
+`playing` fires each time the picture begins to run: after a start, a wait
+for data and a move. Its action can take the position in seconds.
 
 The system's controls on iOS and macOS have a speed menu, as some browsers
 do. `ratechange` gives the action the speed that the viewer chose, also
@@ -860,9 +865,13 @@ other apps on the web, iOS and macOS.
 
 The `audio` element plays sound on the web, in standalone iOS apps and on
 Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
-`volume`, `playbackRate` and `currentTime`, and handle `play`, `pause`,
-`ended`, `error`, `timeupdate` and `durationchange`. On iOS and Android,
-either omit `controls` or set it to the literal `false`.
+`volume`, `playbackRate` and `currentTime`, and handle `play`, `playing`,
+`pause`, `ended`, `error`, `timeupdate` and `durationchange`. On iOS and
+Android, either omit `controls` or set it to the literal `false`.
+
+`playing` fires each time the sound begins to run: after a start, a wait
+for data and a move. Its action can take the position in seconds. `play`
+can fire earlier, while the sound still loads.
 
 In a standalone iOS app, give `audio` a `startTime` and an exclusive
 `endTime` in seconds. The player stops there and sends `ended`, even at
@@ -958,7 +967,7 @@ changes and when a new `src` is ready. Keep it apart from the state that
 player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `metadata`. Omit `waiting` and `playing` there. `exact check`
+`playbackRate` and `metadata`. Omit `waiting` there. `exact check`
 refuses `currentTime` there. Call `fastSeek` instead, also before the
 sound has loaded. Playback pauses while another page covers the element,
 and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
