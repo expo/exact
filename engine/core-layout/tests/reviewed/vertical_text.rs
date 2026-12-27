@@ -15,9 +15,11 @@ fn css(declarations: &str) -> StyleSite {
         .map(|(name, of)| {
             let property = match name.trim() {
                 "align-items" => StylePropId::ALIGN,
+                "align-self" => StylePropId::ALIGN_SELF,
                 "display" => StylePropId::DISPLAY,
                 "flex-direction" => StylePropId::FLEX_DIRECTION,
                 "flex-grow" => StylePropId::FLEX_GROW,
+                "flex-wrap" => StylePropId::WRAP,
                 "height" => StylePropId::HEIGHT,
                 "max-height" => StylePropId::MAX_HEIGHT,
                 "max-width" => StylePropId::MAX_WIDTH,
@@ -88,6 +90,37 @@ fn an_edit_below_vertical_text_in_a_grid_keeps_its_row() {
         boxes(&s, &ids),
         [&[in_px(0, 0, 320, 88)], &rows[..]].concat()
     );
+}
+
+/// The first line of a list, which vertical text is not, gives the baseline for the text beside it,
+/// also after an edit further down: Chromium's boxes. Firefox takes the upper edge of the
+/// vertical text.
+#[test]
+fn a_text_beside_a_list_stays_on_its_first_horizontal_line() {
+    let row = "display: flex; align-items: baseline";
+    let mut page: Page = vec![(None, "", ""), (Some(0), "", row)];
+    page.extend([(Some(1), "", "width: 80px"), (Some(1), "one", "")]);
+    page.push((Some(2), "", "height: 10px"));
+    page.push((Some(2), "one", "writing-mode: vertical-rl"));
+    page.extend([(Some(2), "one", ""); 14]);
+    let boxes = edited(page, &[(19, "one two six ten", "")]);
+    assert_eq!(boxes[3], in_px(80, 34, 24, 16));
+}
+
+/// Vertical text that starts a wrapping row gives it its lower edge for a baseline, also after an
+/// edit beside it: Chromium's boxes.
+#[test]
+fn a_text_beside_a_wrapping_row_stays_on_the_edge_of_its_vertical_text() {
+    let row = "display: flex; align-items: baseline";
+    let wraps = "display: flex; flex-wrap: wrap; width: 100px";
+    let vertical = "writing-mode: vertical-rl; align-self: flex-start";
+    let mut page: Page = vec![(None, "", ""), (Some(0), "", row)];
+    page.extend([(Some(1), "", wraps), (Some(1), "one", "")]);
+    page.push((Some(2), "one", vertical));
+    page.extend([(Some(2), "", "width: 40px"); 15]);
+    page.extend((5..20).map(|item| (Some(item), "one", "")));
+    let boxes = edited(page, &[(20, "one two", "")]);
+    assert_eq!(boxes[3], in_px(100, 12, 24, 16));
 }
 
 /// The boxes of the page after `edits`, each a turn, which are those of a fresh layout.

@@ -367,6 +367,8 @@ The inbox holds up to 32 shares. On each foreground entry the app opens the olde
 "share_target": { "action": "/inbox", "params": { "url": "article" }, "claim": "acknowledged" }
 ```
 
+`exact check web` and web builds refuse `"claim": "acknowledged"`, because the browser opens the route without an inbox. If the same `app.json` also builds for the web, leave `claim` out. The iOS app then uses the default, `"delivered"`, and removes each share after its route opens.
+
 Read `searchParam(top(nav), "shareId")` on the receiving route. Exact reserves this name for the UUID of the share. Pass it and the article to an app-owned Swift provider.
 
 ```contract

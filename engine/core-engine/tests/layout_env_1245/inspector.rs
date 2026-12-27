@@ -1310,7 +1310,7 @@ component Empty:
     showPane("library")
   view:
     column position="absolute" inset=0 testId="empty":
-      text (paneHidden(nav, "library") ? "hidden" : "shown") testId="library-is"
+      text `${paneHidden(nav, "library")} ${splitCollapsed(nav, "library")}` testId="library-is"
       button "Show the library" press=offer testId="offer"
 "#;
 
@@ -1386,9 +1386,10 @@ fn a_hidden_pane_leaves_the_route_and_both_scroll_positions() {
     check(&mut engine, &mut scene, "false false", 320., 880.);
 }
 
-/// With nothing open, the placeholder tells that the library is hidden, and shows it again.
+/// With nothing open, the placeholder tells that the library is hidden, and shows it again. It
+/// keeps up with the window while a narrow one covers it.
 #[test]
-fn a_placeholder_reads_the_choice() {
+fn a_placeholder_reads_the_choice_and_the_room() {
     let plan = compile(HIDING);
     let mut engine = split_reader(&plan, sample_at(1200., 800.));
     engine.open("/").unwrap();
@@ -1398,11 +1399,16 @@ fn a_placeholder_reads_the_choice() {
         assert_eq!(node_text(engine, scene, "library-is"), library);
         assert_eq!(node_frame(engine, scene, "empty").2, width);
     };
-    check(&mut engine, &mut scene, "shown", 880.);
+    check(&mut engine, &mut scene, "false false", 880.);
     assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
-    check(&mut engine, &mut scene, "hidden", 1200.);
+    check(&mut engine, &mut scene, "true false", 1200.);
+    engine.resize_with_sample(sample_at(600., 800.));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "library-is"), "true true");
+    engine.resize_with_sample(sample_at(1200., 800.));
+    check(&mut engine, &mut scene, "true false", 1200.);
     press(&mut engine, &mut scene, "offer");
-    check(&mut engine, &mut scene, "shown", 880.);
+    check(&mut engine, &mut scene, "false false", 880.);
 }
 
 /// The page of a list and the person each hide it, and neither answers for the other. An app that

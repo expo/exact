@@ -1,14 +1,23 @@
 import ExactAppModules
 import ExactModules
 import HealthKit
+import UIKit
 
 final class SleepModule: ExactModule {
   private let health = HKHealthStore()
   private let sleep = HKCategoryType(.sleepAnalysis)
+  private let launchesKey = "backgroundLaunches"
   private var observer: HKObserverQuery?
 
-  /// Runs in every launch, also when HealthKit starts the app without a window.
-  func launch() { observe() }
+  /// Runs at every launch, even when HealthKit starts the app without a window.
+  func launch() {
+    // UIKit can report .background for `simctl launch` without a HealthKit delivery.
+    if UIApplication.shared.applicationState == .background {
+      let defaults = UserDefaults.standard
+      defaults.set(defaults.integer(forKey: launchesKey) + 1, forKey: launchesKey)
+    }
+    observe()
+  }
 
   func allow(context: CallContext, args: LocalSleep_AllowArgs) async throws -> Bool {
     try await health.requestAuthorization(toShare: [], read: [sleep])
@@ -26,7 +35,9 @@ final class SleepModule: ExactModule {
   }
 
   func shown(context: CallContext, args: LocalSleep_ShownArgs) async throws -> String {
-    UserDefaults.standard.string(forKey: "shown") ?? "No samples yet"
+    let defaults = UserDefaults.standard
+    let latest = defaults.string(forKey: "shown") ?? "No samples yet"
+    return "\(latest)\nBackground launches: \(defaults.integer(forKey: launchesKey))"
   }
 
   private func observe() {
