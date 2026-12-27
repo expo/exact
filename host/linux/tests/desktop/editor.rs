@@ -320,6 +320,60 @@ fn seeded_text_commands_require_the_command_presenter() {
     }
 }
 
+/// The bytes name a presenter that answers. No window that shows a collection does.
+#[test]
+fn seeded_selection_answers_need_a_presenter_that_gives_them() {
+    use exact_linux_api::{describe, encode, origin, Provider};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let actions = |then: &str| {
+        format!(
+            r#"  action selected(outcome: string, start: number, end: number):
+    said = outcome
+  action choose:
+    setSelectionRange("note", 1, 3{then})
+"#
+        )
+    };
+    let field = r#"input id="note" aria-label="Note" value="tea" submit=choose"#;
+    let answers = |then: &str| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state said = \"\"\n{}  view:\n    column:\n      {field}\n      text said\n",
+            actions(then)
+        ))
+        .unwrap();
+        let app = describe(dir, &plan, false).unwrap();
+        assert_eq!(app.provider(&plan), Provider::Commands);
+        let bytes = encode(&app, &plan).unwrap();
+        String::from_utf8_lossy(&bytes).contains("-answers")
+    };
+    assert!(!answers(""));
+    assert!(answers(", then=selected"));
+
+    let root =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
+    std::fs::copy(root.join("app.json"), dir.join("app.json")).unwrap();
+    let collection = |then: &str| {
+        let path = dir.join("app.contract");
+        let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
+            .replacen(
+                "  view:\n",
+                &format!("  state said = \"\"\n{}  view:\n", actions(then)),
+                1,
+            )
+            .replace(
+                "    column gap=8:",
+                &format!("    column gap=8:\n      {field}\n      text said"),
+            );
+        std::fs::write(&path, source).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        origin::describe(dir, compiled.envelope, false).map(drop)
+    };
+    collection("").unwrap();
+    let refusal = collection(", then=selected").unwrap_err();
+    assert!(refusal.contains("Remove `then=`"), "{refusal}");
+}
+
 /// A native editor reads `maxlength` from the companion, applies it and supplies the result.
 #[test]
 fn seeded_maxlength_reaches_the_native_editor() {

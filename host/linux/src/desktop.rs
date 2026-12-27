@@ -421,7 +421,7 @@ impl WindowState {
         } else {
             controls
         };
-        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some());
+        let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
         while let Some(mut c) = controls.next() {
@@ -737,6 +737,7 @@ impl WindowState {
             &self.editors,
             aim,
             frame.edit,
+            &self.input,
         ));
         if let Some(update) = &self.reorder {
             update(mounts, order, frame.receipt);

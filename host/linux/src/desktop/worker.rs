@@ -1028,6 +1028,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 #[cfg(feature = "commands")]
+                Action::Selected(..) => {}
+                #[cfg(feature = "commands")]
                 Action::Choose(t, frame, _) => {
                     changed = true;
                     if *frame != receipt.id || shown(*t) != Some(Kind::Select) {
