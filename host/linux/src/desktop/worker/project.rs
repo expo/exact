@@ -387,7 +387,7 @@ pub(super) fn project<const MOTION: bool>(
                 .test_id
                 .as_ref()
                 .is_some_and(|name| panes.contains(name));
-        // The scene gives a language to texts alone. A control draws its caption's.
+        // The scene gives a language to texts and fields. A control draws its caption's.
         let spoken = match kind {
             Kind::Button | Kind::Pressable => {
                 let mut children = item.children.iter().copied();
@@ -751,7 +751,7 @@ pub(super) fn project<const MOTION: bool>(
                 owners.contains(&node),
             ),
             // What moves in a box, or leaves it, is cut off only where the app asks for that.
-            spills,
+            spills: if kind == Kind::Text { !clips } else { spills },
             fades,
         });
         true

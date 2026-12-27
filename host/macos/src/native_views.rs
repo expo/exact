@@ -65,15 +65,7 @@ struct MacImageOriginal {
   finish: @escaping (NSMenuItem?) -> Void
 ) -> Bool { false }
 "#];
-        controls && offers => [include_str!("../swift/SelectButton.swift")];
-        controls && !offers => [if selected.keyboard_navigation {
-            r#"final class MacSelectButton: NSPopUpButton {
-  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
-}
-"#
-        } else {
-            "typealias MacSelectButton = NSPopUpButton\n"
-        }];
+        controls => [include_str!("../swift/SelectButton.swift")];
         modules => [notice(selected.archive_plan.development)];
         !modules => ["@inline(__always) func activateNativeModules(_ view: SessionView) {}\n",
             if selected.native_views { VIEW_ONLY_ACK } else { "@inline(__always) func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {}\n" }];

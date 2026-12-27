@@ -205,10 +205,7 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
         [("app.contract", 6)]
     );
     assert!(finding(&android, "handlers.event.pointerdown").is_none());
-    assert_eq!(
-        finding_sites(&ios, "style.caret_color"),
-        [("app.contract", 7)]
-    );
+    assert!(finding(&ios, "style.caret_color").is_none());
     assert!(finding(&android, "style.caret_color").is_none());
 }
 
@@ -216,6 +213,16 @@ fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnosti
     out.findings
         .iter()
         .find(|f| f.actual.as_deref() == Some(key))
+}
+
+/// `out` as on a machine with the Android build's own TypeScript driver.
+fn with_android_driver(mut out: Envelope) -> Envelope {
+    out.findings.retain(|found| {
+        !found
+            .message
+            .starts_with("An Android build of this app will stop.")
+    });
+    out
 }
 
 fn finding_sites<'a>(out: &'a Envelope, key: &str) -> Vec<(&'a str, usize)> {

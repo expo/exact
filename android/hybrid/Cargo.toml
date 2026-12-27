@@ -16,7 +16,8 @@ hit-slop = []
 image-blur = []
 press = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
-clipboard-html = ["dep:exact-pkg-clipboard"]
+clipboard-html = ["dep:exact-pkg-clipboard", "exact-pkg-clipboard/html"]
+clipboard-png = ["dep:exact-pkg-clipboard", "exact-pkg-clipboard/png"]
 inline-text = []
 select = ["exact-core-engine/form-controls"]
 toggles = ["exact-core-engine/form-controls"]
@@ -56,6 +57,9 @@ exact-schema = { path = "../../kernel/schema" }
 [target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
 exact-stdlib = { path = "../../engine/stdlib" }
 
+[target.'cfg(exact_inline_atoms)'.dependencies]
+exact-markdown = { path = "../../markdown" }
+
 [target.'cfg(exact_canvas_images)'.dependencies]
 exact-svg-parse = { path = "../../svg-parse" }
 
@@ -65,11 +69,15 @@ exact-origin-state = { path = "../../engine/origin-state" }
 [target.'cfg(exact_app_download)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
 
+[target.'cfg(exact_app_secrets)'.dependencies]
+exact-grants = { path = "../../grants" }
+
 [target.'cfg(exact_root_settings)'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
 base64 = "0.23"
+exact-grants = { path = "../../grants" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
@@ -108,6 +116,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_image_sizes)',
   'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_app_secrets)',
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
   'cfg(exact_root_settings)',
@@ -156,6 +165,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_scroll_zoom)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',
+  'cfg(exact_selection_events)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',
@@ -165,6 +175,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_scene_colours)',
   'cfg(exact_transforms)',
   'cfg(exact_gradients)',
+  'cfg(exact_background_layers)',
   'cfg(exact_inline_atoms)',
   'cfg(exact_atom_press)',
   'cfg(exact_markdown_labels)',

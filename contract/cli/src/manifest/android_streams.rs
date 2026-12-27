@@ -7,7 +7,11 @@ impl Manifest {
     /// only the subject of the account, so each stream names the subject in its request and
     /// waits for a sign-in. A new account then replaces the connection (D7).
     pub fn android_streams(&self, plan: &Plan, standalone: bool) -> Result<String, String> {
-        let rows = self.stream_rows(plan, standalone, false)?;
+        let streams = self.json["event_streams"].is_object();
+        if streams && (!standalone || self.draws_in_rust()) {
+            return Err(super::NO_STREAMS.into());
+        }
+        let rows = self.stream_rows(plan, false)?;
         if self.json.get("auth").is_none() {
             return Ok(rows);
         }

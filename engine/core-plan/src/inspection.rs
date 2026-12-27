@@ -29,6 +29,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let native_tables = links.native.map_or(0, |unit| unit.mask());
     let host = target.presenter();
     let preview = links.preview(host);
+    let finder = host == AppKit
+        && cfg!(any(
+            not(exact_core_product),
+            exact_core_dynamic,
+            exact_mac_file_drops
+        ));
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let styled = SELECT & STYLE_MASK != 0;
     let (styles, clips) = (links.styles.filter(|_| styled), links.clips);
@@ -298,9 +304,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
-        // Only the Apple hosts paint a radial gradient or a second layer.
+        // Only the Apple and Android hosts paint a radial gradient or a second layer.
         if paint::LAYERS
-            && !apple
+            && !(apple || host == AdmissionHost::AndroidCanvas)
             && b.is_style(StyleId::BackgroundImage)
             && styles.is_some_and(|s| paint::paints_layers(p, &b, s.parse))
         {
@@ -456,6 +462,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         has_block = true;
                         c.block_choice = Some(none);
                     }
+                    #[cfg(not(exact_core_no_std))]
+                    let canvas_transition = host == AndroidCanvas
+                        && b.is_style(StyleId::Transition)
+                        && presentation::carries(p, &b);
+                    #[cfg(exact_core_no_std)]
+                    let canvas_transition = false;
                     let dynamic_field_type = matches!(rule, Lower::ControlType)
                         && words
                         && links.selected_columns::<SELECT>().is_some()
@@ -476,6 +488,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
+                                || canvas_transition
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
                                 || theme::contextual(links)
@@ -829,10 +842,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
                 E::Drop => match node_bindings(p, &n).find(|b| b.is_prop(PropId::DropAccept)) {
                     None => Some("handlers.drop-target"),
-                    // Only the web takes a list, or a type that the app did not name.
-                    Some(b) => (!b
-                        .direct_text(p)
-                        .is_some_and(|t| t.starts_with("x-exact/") && !t.contains([',', ' '])))
+                    Some(b) => (!b.direct_text(p).is_some_and(|t| {
+                        t.starts_with("x-exact/") && !t.contains([',', ' '])
+                            || finder && file_drop_filter(t)
+                    }))
                     .then_some("value.prop.dropAccept"),
                 },
                 #[cfg(not(exact_core_no_std))]
@@ -840,6 +853,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     Some("handlers.pan-target")
                 }
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
+                    Some("handlers.selectionchange-target")
+                }
+                E::Selectionchange
+                    if host == AndroidCanvas && !selectable_text::<SELECT>(p, node_id, host) =>
+                {
                     Some("handlers.selectionchange-target")
                 }
                 #[cfg(not(exact_core_no_std))]
@@ -864,10 +882,20 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.submit-target")
                 }
-                // Only GTK reports a failed import. A session without a presenter takes any plan.
-                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                #[cfg(any(
+                    not(exact_core_product),
+                    target_os = "linux",
+                    all(exact_host_appkit, exact_file_input)
+                ))]
                 E::Error if sites::file_input(p, &n) => {
-                    (host != AdmissionHost::Gtk && !preview).then_some("handlers.file-error")
+                    (!matches!(host, AdmissionHost::Gtk | AppKit) && !preview)
+                        .then_some("handlers.file-error")
+                }
+                #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops))]
+                E::Error if handles(p, &n, E::Drop) => {
+                    let files = finder
+                        && literal_text(p, &n, PropId::DropAccept).is_some_and(file_drop_filter);
+                    (!files && !preview).then_some("handlers.drop-error")
                 }
                 #[cfg(feature = "desktop-audio")]
                 E::Error
@@ -1073,9 +1101,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let refused = match b.style_id() {
                 Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) if apple => {
+                Some(StyleId::Fit) if apple || host == AdmissionHost::Gtk => {
                     let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
                     !sites::shrinks_lines(p, node_id, &b, runs)
+                        && !(apple && sites::shrinks_title(p, node_id))
                 }
                 #[cfg(exact_text_fit)]
                 Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
@@ -1281,19 +1310,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // The web and Android play every cue. A portable engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     {
-        use presentation::{swipe_cue, swipe_haptic, SWIPE_HAPTIC};
-        use AdmissionHost::{AppKit, Gtk, UIKit};
-        let refused: Option<fn(&str) -> bool> = match host {
-            UIKit => Some(swipe_haptic),
-            // A swipe plays no cue here, which is what `haptic=none` asks for.
-            AppKit | Gtk => Some(swipe_cue),
-            _ => None,
-        };
-        if let Some(has) = refused {
-            presentation::gesture_option_sites(p, has, |at| {
+        use presentation::{swipe_cue, SWIPE_HAPTIC};
+        if host == AdmissionHost::Gtk {
+            presentation::gesture_option_sites(p, swipe_cue, |at| {
                 if let Some(at) = at {
                     site(at, SWIPE_HAPTIC);
                 }

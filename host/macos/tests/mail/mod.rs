@@ -794,7 +794,10 @@ fn exercise_swipes(worker: bool) {
         worker,
         "Swipe",
         include_str!("swipe.contract"),
-        include_str!("SwipeWindow.swift"),
+        concat!(
+            include_str!("PressRecorder.swift"),
+            include_str!("SwipeWindow.swift")
+        ),
     );
 }
 

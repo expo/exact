@@ -44,7 +44,8 @@ pub(crate) fn build_for_java(plan: &exact_plan::Plan, app: &Path, dir: &Path) {
     let host = rustc.args(["--print", "host-tuple"]).output().unwrap();
     let host = String::from_utf8(host.stdout).unwrap();
     build_modules(plan, app, &dir.join("cache"), host.trim(), &libraries).unwrap();
-    if exact_module_schema::local::writes_clipboard_html(plan) {
+    let sanitizes = |call| exact_module_schema::local::sanitizes_clipboard(plan, call);
+    if sanitizes(exact_pkg_clipboard::WRITE_HTML) || sanitizes(exact_pkg_clipboard::WRITE_PNG) {
         let library = artifact::reported_artifact(
             Command::new(env!("CARGO"))
                 .args(["rustc", "--locked", "--lib", "-p", "exact-pkg-clipboard"])

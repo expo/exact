@@ -29,6 +29,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_later_rows)");
+    println!("cargo:rustc-check-cfg=cfg(exact_layout_pan)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
@@ -61,12 +62,15 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_slider)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_own_spinbutton)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");
+    println!("cargo:rustc-check-cfg=cfg(exact_select_push)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
+    println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
@@ -132,6 +136,9 @@ fn main() {
         println!("cargo:rustc-cfg=exact_markdown_runs");
     }
     if !product || enabled("CORE_DYNAMIC") {
+        if env::var_os("EXACT_ORIGIN_CODE").is_none() {
+            println!("cargo:rustc-cfg=exact_layout_pan");
+        }
         println!("cargo:rustc-cfg=exact_invokers");
         if enabled("NATIVE") && !enabled("HOST_APPKIT") {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");
@@ -159,6 +166,7 @@ fn main() {
     if general {
         if enabled("NATIVE") && !uikit && !enabled("NO_SCENE_COLOURS") {
             println!("cargo:rustc-cfg=exact_slider_limits");
+            println!("cargo:rustc-cfg=exact_suggestions");
         }
         println!("cargo:rustc-cfg=exact_dynamic_host");
         if enabled("HOST_APPKIT") && enabled("NATIVE") {
@@ -215,6 +223,7 @@ fn sides_visit() -> String {
             match t["feature"].as_str() {
                 None => "#[cfg(not(any(target_os = \"ios\", exact_no_scene_colours)))] ".into(),
                 Some("native") if name == "SliderLimits" => "#[cfg(all(exact_native, any(exact_slider_limits, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
+                Some("native") if name == "Suggestion" => "#[cfg(all(exact_native, any(exact_suggestions, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("sdui") => {
                     "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
                 }
@@ -248,7 +257,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(all(exact_native, exact_slider_limits), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

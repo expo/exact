@@ -31,7 +31,8 @@ extension SessionView {
   }
 
   func resetRecycledColourScope(_ id: UInt32, _ view: UIView) {
-    guard installedColourScopes.remove(id) != nil else { return }
+    // An inherited caret sets a local tint without installing a scope on the field.
+    guard installedColourScopes.remove(id) != nil || canInheritCaret(self, view) else { return }
     view.overrideUserInterfaceStyle = .unspecified
     view.tintColor = nil
   }
@@ -124,6 +125,7 @@ extension SessionView {
         if changed { routeScopeRoot(self, entry.visit)?.tintColor = accent(inherited) }
       }
     }
+    refreshCarets(self, ids, accent)
     // UIKit resolves dynamic colours on views. A CALayer stores resolved CGColors.
     for id in snapshot.subtree(appearanceChanges) {
       worked("scope-visit", id)
@@ -149,5 +151,9 @@ extension SessionView {
   content.traitCollection
 }
 
+@inline(__always) private func canInheritCaret(_: some UIView, _: UIView) -> Bool { false }
+@inline(__always) private func refreshCarets<T: UIView>(
+  _: T, _: Set<UInt32>, _: (ExactSceneColourScope?) -> UIColor?
+) {}
 @inline(__always) private func refreshScopedShadow<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func refreshScopedHatches<T: UIView>(_: T, _: Set<UInt32>) {}

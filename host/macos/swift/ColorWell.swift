@@ -48,7 +48,7 @@ final class SceneColorWellView: MacFormView {
     _ testId: String?
   ) {
     super.configure(host, id, snapshot, disabled, label, testId)
-    if disabled { abandon() }
+    if disabled || snapshot.inert(id) { abandon() }
     show(choice.take(snapshot.text(id)))
   }
 
@@ -78,7 +78,9 @@ final class SceneColorWellView: MacFormView {
   }
 
   @objc private func picked() {
-    guard control.isEnabled, let text = choice.pick(well.color.cgColor) else { return }
+    guard control.isEnabled, !control.refusesFirstResponder,
+      let text = choice.pick(well.color.cgColor)
+    else { return }
     send(text, commit: false)
     // AppKit can set a colour without opening the panel, as a drop of a colour does.
     if !well.isActive { closed() }

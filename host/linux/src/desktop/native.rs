@@ -233,7 +233,7 @@ pub(super) struct Native {
     pub link: Option<std::sync::Arc<origin::links::Link>>,
     handle: Option<Box<height::Mount>>,
     dataset: Option<String>,
-    kind: Kind,
+    pub kind: Kind,
     role: Role,
     mouse_press: bool,
     asks_context: bool,
@@ -503,7 +503,7 @@ mod sets;
 pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-pub(super) use fields::{editor, Editors};
+pub(super) use fields::{editor, keep_language, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
@@ -661,6 +661,7 @@ impl Native {
                     b.insert(at, &text[..fits]);
                 });
                 field.buffer().connect_changed(move |b| {
+                    fields::keep_language(b);
                     let (start, end) = b.bounds();
                     changed(b.text(&start, &end, true).into());
                 });
@@ -900,6 +901,7 @@ impl Native {
             if let Some(size) = c.font.filter(|&size| size > 0.) {
                 write!(properties, "font-size: {size}px;").unwrap();
             }
+            text::from_meta(&c.meta, 0, None, c.language).push_face(&mut properties);
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }
@@ -1091,6 +1093,7 @@ impl Native {
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
+            fields::speak_entry(field, c.language);
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
@@ -1143,6 +1146,7 @@ impl Native {
             edit.limit.set(c.meta.maxlength());
             hints::apply(field, c, edit);
             let buffer = field.buffer();
+            fields::speak_area(field, c.language);
             let differs = || {
                 let (a, b) = buffer.bounds();
                 buffer.text(&a, &b, true).as_str() != c.title

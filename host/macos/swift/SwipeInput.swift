@@ -5,6 +5,7 @@
 @MainActor final class MacSwipeInput: GestureSessionHost {
   private struct Card {
     let generation: UInt32
+    var spec: String
     var authored: CGFloat
     /// The authored place that the runtime knows. It takes no new one during a contact.
     var observed: CGFloat
@@ -60,10 +61,20 @@
     var spec = scene.sideText(id, .gesture)
     let place = CGFloat(row.tx)
     cards[id] = Card(
-      generation: node.generation, authored: place, observed: place,
+      generation: node.generation, spec: spec, authored: place, observed: place,
       keepsPress: spec.contains("cancel-press"))
     exact_gesture_observe_style(raw, UInt64(id), 0, place, 0, 0)
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
+  }
+
+  /// A switch to `none` can finish a return even when the target stays put.
+  @discardableResult
+  private func timing(_ id: UInt32, _ scene: Snapshot) -> Bool {
+    guard var row: ExactSceneTransform = scene.row(id, .transform),
+      row.transitions & (1 | 4 | 128) != 0
+    else { return false }
+    precondition(exact_gesture_set_transitions(raw, UInt64(id), &row))
+    return row.translate_timing.curve == .max
   }
 
   private func step(_ phase: UInt32, _ point: CGPoint, _ now: Double) {
@@ -72,7 +83,7 @@
       raw, 1, phase, point.x, point.y, now, .infinity, .infinity, nodes, nodes.count)
     // BRIDGE_TAKES_PRESS in apple/src/gestures.rs.
     if state & 8 != 0 { took = true }
-    drainHaptics()
+    drainHaptics(swipe: true)
   }
 
   override fileprivate func track(_ c: Contact, _ phase: UInt32) -> Bool {
@@ -83,6 +94,7 @@
       took = false
       for id in chain {
         begin(id, scene)
+        timing(id, scene)
         exact_gesture_measure(raw, UInt64(id), Double(host.views[id]?.bounds.width ?? 0))
       }
     }
@@ -149,8 +161,19 @@
         place(id, host, scene)
         continue
       }
+      if changesSwipeCues {
+        let next = scene.sideText(id, .gesture)
+        if next != card.spec {
+          guard retune(UInt64(id), from: card.spec, to: next) else {
+            forget(id)
+            place(id, host, scene)
+            continue
+          }
+          cards[id]?.spec = next
+        }
+      }
+      if timing(id, scene) { moved = true }
       guard CGFloat(row.tx) != card.authored else { continue }
-      // The spring takes the box from where it is to its new place.
       cards[id]?.authored = CGFloat(row.tx)
       host.views[id]?.layer?.removeAnimation(forKey: "exact.transform.translation.x")
       moved = true

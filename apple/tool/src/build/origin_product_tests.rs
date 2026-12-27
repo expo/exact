@@ -21,7 +21,7 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 11] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 12] = [
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
         (|p| p.mac_key_groups = true, "exact_mac_key_groups"),
@@ -31,6 +31,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.mac_characters = true, "exact_mac_characters"),
         (|p| p.select_control = true, "exact_select_control"),
         (|p| p.slider_limits = true, "exact_slider_limits"),
+        (|p| p.suggestions = true, "exact_suggestions"),
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
@@ -103,7 +104,9 @@ fn origin_archive_matches_the_swift_readers() {
             root_settings: false,
             system_spacing: false,
             text_language: false,
+            conditional_pan: false,
             slider_limits: false,
+            suggestions: false,
         };
         let native = press_detail || context_events || access_focus;
         let catalogue = if native { "rust-native" } else { "rust" };

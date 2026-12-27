@@ -72,6 +72,20 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
             "MacPointerInput",
         ),
         (swipe, "", true, false, "MacSwipeInput"),
+        (
+            r#"gesture="swipe(left, haptic=none)" swipeleft=done"#,
+            "",
+            true,
+            false,
+            "MacSwipeInput",
+        ),
+        (
+            r#"gesture="swipe(left, haptic=both)" swipeleft=done"#,
+            "",
+            true,
+            false,
+            "MacSwipeInput",
+        ),
         ("", grip, false, true, "GestureSessionHost"),
         (swipe, grip, true, true, "MacSwipeInput"),
     ] {
@@ -98,6 +112,10 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
         assert_eq!(selected.archive_plan.gestures, swipes || reorders);
         assert_eq!(selected.archive_plan.mac_swipes, swipes);
         assert_eq!(swift.contains("class MacSwipeInput"), swipes);
+        assert_eq!(
+            swift.contains("NSHapticFeedbackManager.defaultPerformer"),
+            row.contains("haptic=both")
+        );
         assert_eq!(swift.contains("class ReorderPreview"), reorders);
         assert_eq!(
             swift.contains("macSwipes(snapshot"),
@@ -241,7 +259,13 @@ component App:
     assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
 
     // The engine reads the list of files only for an app with a file target.
-    for (accepted, linked) in [("x-exact/file", true), ("x-exact/landmark", false)] {
+    for (accepted, linked) in [
+        ("x-exact/file", true),
+        ("text/csv,.csv", true),
+        ("image/*", true),
+        ("files", true),
+        ("x-exact/landmark", false),
+    ] {
         let source = format!(
             r#"
 component App:

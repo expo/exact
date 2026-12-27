@@ -92,7 +92,7 @@ impl<C> AccountCalls<C> {
             };
             (generation, CollectionCalls::attach(worker, input.clone()))
         });
-        current.dispatch(calls);
+        current.dispatch(calls, |_| None);
     }
 
     pub(in crate::desktop) fn drain(&mut self, deliver: impl FnMut(C, Reply)) {

@@ -252,6 +252,47 @@ fn a_page_zooms_out_of_its_source_and_a_drag_down_closes_it() -> Result<()> {
 }
 
 #[test]
+#[ignore = "opens the options of a select as a page on an owned simulator"]
+fn a_select_opens_its_options_as_a_page_and_back_closes_it() -> Result<()> {
+    prepare_native()?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = fixture("pushed-select", include_str!("pushed_select.contract"));
+    let product = build::build_app_from(options, "pushed-select", &source)?;
+    let source = fixture(
+        "pushed-select-tabs",
+        include_str!("pushed_select_tabs.contract"),
+    );
+    let tabs = build::build_app_from(options, "pushed-select-tabs", &source)?;
+    let steps = include_str!("PushedSelect.swift");
+    let test = steps.replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let mut device =
+        Simulator::named_for_automation(&format!("pushed-select-{}", std::process::id()))?;
+    let outcome = device
+        .install(&product)
+        .and_then(|()| ui::run_xctest(&device, "testPushedSelect", &test))
+        .and_then(|()| device.install(&tabs))
+        .and_then(|()| {
+            let test = steps.replace("PRODUCT_IDENTIFIER", &tabs.identifier);
+            ui::run_xctest(&device, "testPushedSelectInATab", &test)
+        })
+        .and_then(|()| {
+            let domain = "com.apple.Accessibility";
+            let setting = [domain, "ReduceMotionEnabled", "-bool", "YES"];
+            exact_apple_tool::simulator::simctl(
+                &[&["spawn", &device.id, "defaults", "write"], &setting[..]].concat(),
+            )?;
+            ui::run_xctest(&device, "testPushedSelectWithoutMotion", &test)
+        });
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
 #[ignore = "opens and closes photos that fly between two pages on an owned simulator"]
 fn a_photo_flies_between_its_two_places_with_the_page() -> Result<()> {
     let options = Options {

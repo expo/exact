@@ -95,6 +95,11 @@ fn development_reads_every_named_value_as_a_release_does() {
         .collect();
     for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
         let mac = host == AdmissionHost::AppKit;
+        let column = if mac {
+            StyleColumn::Web
+        } else {
+            StyleColumn::Ios
+        };
         let release = product_styles(false, true, host).styles.unwrap();
         let development = [
             ("archive", apple_development(mac, false)),
@@ -115,7 +120,7 @@ fn development_reads_every_named_value_as_a_release_does() {
                 // `metric` reads a fixed value first, `parse` alone a chosen one.
                 let of = |styles: &StyleUnit| {
                     let metric = styles.metric.unwrap();
-                    let fixed = metric(&plan, &row, &value, StyleColumn::Web);
+                    let fixed = metric(&plan, &row, &value, column);
                     (fixed, (styles.parse)(&plan, &row, &value))
                 };
                 let (fixed, chosen) = of(release);
@@ -124,7 +129,10 @@ fn development_reads_every_named_value_as_a_release_does() {
                     let Some(Declaration::Set(width)) = chosen else {
                         panic!("missing calculated width");
                     };
-                    assert_eq!(width.length(0).unwrap(), Some(33 * 64));
+                    assert_eq!(
+                        width.length(0).unwrap(),
+                        Some(if mac { 33 } else { 36 } * 64)
+                    );
                 }
                 read += usize::from(fixed.is_some());
                 // For authored scale names the general reader can also report an
@@ -133,7 +141,7 @@ fn development_reads_every_named_value_as_a_release_does() {
                     if !row.written {
                         return None;
                     }
-                    let text = style::in_column(&plan, &row, &value, StyleColumn::Web)?;
+                    let text = style::in_column(&plan, &row, &value, column)?;
                     style::parse_with_roles(&plan, &row, &text, style::Roles::Accent { macos: mac })
                 });
                 for (kind, links) in &development {
@@ -222,7 +230,8 @@ fn fixed_and_chosen_lengths_use_the_session_scale() {
                 let mut counts = [0; 2];
                 for b in plan.bindings.iter().filter(|b| b.written) {
                     let Some(id) = b.style_id() else { continue };
-                    let expected = (styles.parse)(&plan, &b, &Value::Number(base + extra)).unwrap();
+                    let expected = (styles.parse)(&plan, &b, &Value::Number(base + extra))
+                        .unwrap_or_else(|| panic!("{host} {id:?} {word} {base}"));
                     let actual = if let Some(value) = crate::literal_value(&plan, &b) {
                         counts[0] += 1;
                         styles.metric.unwrap()(&plan, &b, &value, column)

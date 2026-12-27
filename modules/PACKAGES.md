@@ -43,7 +43,7 @@ Where this page excludes `worlds`, leave out
   Face ID, a fingerprint or the device passcode with
   [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
   Canvas drawers and `worlds`.
-- Standalone iOS, macOS and Android apps without collections can find
+- Standalone iOS, macOS, Android and Linux apps without collections can find
   devices on the network with [`@exact/local-network`](#exactlocal-network).
   On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
@@ -132,7 +132,7 @@ Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
-`@exact/local-network` and, on the web, the `pushEvents`
+`@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress` or
 `Viewfinder`, `exact check` reports
@@ -158,7 +158,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
 | macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -460,7 +460,8 @@ receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
 shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 camera, as in the iOS simulator) or `failed` (the camera did not start, it
 stopped, or it can read none of the `formats`). The camera is then off. Change
-`active` or `facing` to try again. After `denied`, iOS does not ask again.
+`active` or `facing` to try again. On the web, returning to the tab or to the
+view does not ask again. After `denied`, iOS does not ask again.
 Android asks again when `active` next becomes `true`, unless the person has
 refused for good. The person can then allow the camera in Settings. Offer a
 text field for the code in these cases.
@@ -590,8 +591,26 @@ The host takes the picture and writes the PNG.
 
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
-On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
-`Uint8Array`.
+On Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
+with a `Uint8Array`:
+
+```ts
+import { writePng } from "@exact/clipboard";
+
+export const grants = `clipboard.write`;
+
+export async function copyPicture(png: Uint8Array): Promise<boolean> {
+  await writePng({ png });
+  return true;
+}
+```
+
+The other app gets the pixels without the comments, dates and place that a PNG
+can hold. On Android it reads the picture from a file in your app's cache,
+which stays until the next `writePng`. It can read that file only after a
+person pastes, and cannot change it. A call with bytes that are no PNG fails
+with the `code` `INVALID_PNG`, and one with more than 64 MiB with
+`PAYLOAD_TOO_LARGE`. The clipboard then keeps what it had.
 
 #### Copy HTML or an address
 
@@ -739,24 +758,33 @@ Call `selectContacts` directly from a press.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `selectContacts` | `properties: ("name" \| "email" \| "tel")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
+| `selectContacts` | `properties: ("name" \| "email" \| "tel" \| "address")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
 
 The names follow the
 [Contact Picker API](https://developer.mozilla.org/en-US/docs/Web/API/ContactsManager/select).
 List at least one of the `properties`. `multiple` is `false` by default.
-`ContactInfo` is `{ name: string[], email: string[], tel: string[] }`. A
-property is empty if you did not request it or the contact does not have it.
+`ContactInfo` is `{ name: string[], email: string[], tel: string[], address:
+ContactAddress[] }`. A property is empty if you did not request it or the
+contact does not have it.
 Closing the picker returns an empty list. Numbers arrive as the person wrote
 them, so `555-0100` has no country code.
 
+`ContactAddress` is `{ addressLine: string[], dependentLocality: string, city:
+string, region: string, postalCode: string, country: string }`, with the names
+of the [Contact Picker API](https://w3c.github.io/contact-picker/#contact-address).
+`addressLine` is the street, `dependentLocality` a district of the city and
+`region` the state or province. A part that the contact does not have is `""`.
+`country` is a code such as `US` where the system knows it, and otherwise what
+the person wrote.
+
 | Host | What the person can choose |
 |---|---|
-| iOS | One or several contacts, each with all its addresses and numbers |
-| Android 17 or later | One contact, or up to 50, each with its addresses and numbers. If you request only `tel` or only `email`, the person can leave some out |
-| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
-| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
+| iOS | One or several contacts, each with everything you requested |
+| Android 17 or later | One contact, or up to 50, each with everything you requested. If you request only `tel` or only `email`, the person can leave some out |
+| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one email address if you request `email`, otherwise one postal address if you request `address` |
+| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android. A browser can lack a property: the call then fails, and the message names it |
 
-If you request `email` or `tel`, iOS and Android 17 offer only contacts that
+If you request `email`, `tel` or `address`, iOS and Android 17 offer only contacts that
 have at least one of the requested kinds, also when you request `name`. In
 other browsers the call fails, and so does an empty `properties` list on
 every host. Offer a text field as well, as here:
@@ -781,7 +809,7 @@ In `app.test.contract`, supply the reply before the press.
 
 ```contract
 test "Choose a friend":
-  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"]}]
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"],"address":[]}]
   tap "choose"
   expect text "chosen" == "555-0100"
 ```
@@ -1066,7 +1094,7 @@ Keystore under a rule that asks for the person on every read, from an
 
 ### `@exact/local-network`
 
-On iOS, macOS and Android, finds the devices that announce a service on the
+On iOS, macOS, Android and Linux, finds the devices that announce a service on the
 local network, such as a speaker or a sensor. This is the search that Apple
 calls Bonjour and Android calls network service discovery
 ([RFC 6763](https://www.rfc-editor.org/rfc/rfc6763.html)). Other hosts refuse
@@ -1114,7 +1142,7 @@ component App:
 |---|---|
 | `"searching"` | The search runs. An empty list means that nothing has answered yet. |
 | `"denied"` | The app may not use the local network. While iOS or macOS asks the person, the answer is this or `"searching"` with an empty list. |
-| `"unavailable"` | The device has neither Wi-Fi nor a wired network, and nothing is found. |
+| `"unavailable"` | The device has neither Wi-Fi nor a wired network, and nothing is found. On Linux, also when Avahi does not run. |
 
 Each entry of `services` has these fields. The list is sorted by name.
 
@@ -1133,12 +1161,19 @@ seconds there.
 iOS and macOS ask the person when the search starts. Android asks nothing. On
 Android 17 a person can take the access away in Settings.
 
+On Linux the search uses [Avahi](https://avahi.org/), which most desktops
+install, and it asks nothing. The Debian package recommends `avahi-daemon`. The
+status is `"unavailable"` while Avahi does not run, and `"denied"` where the
+system's policy keeps the app from it. An app that posts local reminders on
+Linux cannot search too.
+
 To talk to a device that you found, call a function in `app.ts` that requests
 `http://${host}:${port}`, with the grant `net.fetch local-network`. See [Talk to
 a device on the local
 network](../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network).
 A device that speaks something other than HTTP needs an [app-owned
-module](AUTHORING.md).
+module](AUTHORING.md). On Linux every device does, because an app there cannot
+use `exact:http` beside a package.
 
 In `app.test.contract`, send the services with `answer events`.
 
@@ -1510,12 +1545,15 @@ deletes any remaining clips when it ends.
   `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
   person refuses the microphone, `startAudioRecording` fails with
   `PermissionDenied`. Any other failure to start has no such code.
-- On the web, use `await storage.fs.readFile(path)` and
+- On the web, `startAudioRecording` fails with `PermissionDenied` when the
+  person or the browser refuses the microphone, and with `Unavailable` when
+  there is none or it does not open. Read a clip with
+  `await storage.fs.readFile(path)` and discard it with
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
 `takePhoto` returns a `blob:` URL for the photo. It fails with
-`CameraUnavailable` when the browser refuses camera access or finds no
-camera.
+`PermissionDenied` when the person or the browser refuses the camera, and with
+`CameraUnavailable` when there is none or it gives no picture.
 
 #### Record video on Android
 
@@ -1732,7 +1770,7 @@ and registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS and macOS), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -1766,7 +1804,7 @@ replaces it.
 
 #### Remind at a set time
 
-On iOS and macOS, pass `at` to show a reminder once, as epoch milliseconds, or
+On iOS, macOS and Android, pass `at` to show a reminder once, as epoch milliseconds, or
 `daily` to show it every day at a local time.
 
 ```contract
@@ -1797,11 +1835,18 @@ also shows while the app is in front.
   reminder stays at 08:30 when the time zone or daylight saving time changes.
 - iOS keeps [the 64 reminders](https://developer.apple.com/documentation/uikit/uilocalnotification)
   of an app that are due first. One with `daily` counts once.
+- Android 12 and later can show a reminder
+  [up to an hour late](https://developer.android.com/develop/background-work/services/alarms#inexact),
+  or later while the phone saves battery. No reminder shows early.
+- A reminder that came due while an Android phone was off shows when the phone
+  starts. For this the build adds the permission `RECEIVE_BOOT_COMPLETED`, which
+  shows no request. After a person force-stops the app in Settings, its
+  reminders wait until the app next calls `scheduleLocal` or `cancelLocal`.
 
-`exact check` refuses `at` and `daily` for Android, Linux and the web, where a
-reminder shows when the call runs. Windows has no `scheduleLocal`. An app that
-also ships for one of them makes the call under
-`if page.platform == "ios" || page.platform == "macos":`, as
+`exact check` refuses `at` and `daily` for Linux and the web, where a reminder
+shows when the call runs. Windows has no `scheduleLocal`. An app that also ships
+for one of them makes the call under
+`if page.platform == "ios" || page.platform == "android":`, as
 [Call a package on some platforms only](#call-a-package-on-some-platforms-only)
 shows.
 
@@ -1810,8 +1855,8 @@ under `permissions` in `app.json`. Android 13 and later show the
 [system request](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
 after a press that passes `requestPermission=true`. Earlier versions allow
 notifications from installation. The call fails while notifications are
-off for the app or for the channel. A reminder shows at once. Reuse an id
-to replace a reminder.
+off for the app or for the channel. Without `at` or `daily`, a reminder shows
+at once. Reuse an id to replace a reminder.
 
 A reminder shows on an Android channel with the app's name. To give some
 reminders their own importance and sound, declare a channel in `app.json`
@@ -1840,6 +1885,11 @@ Settings. To change them in an update, declare a channel with a new id.
 You can replace the contents of the sound file. To change the channel with
 the app's name, declare one with the id `default`. Other hosts ignore
 `channelId`.
+
+A reminder shows a bell beside its title. To show your own icon, set
+`host.android.notificationIcon` to a file such as `assets/notification.png`.
+[Use a white shape on a transparent background](../contract/reference/APP-JSON.md#identity-and-install),
+because Android draws the opaque parts in one color.
 
 Pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
@@ -2079,16 +2129,48 @@ The message shows whether the app is open, in the background or closed.
 `channel_id` names a channel that `app.json` declares. Without one, or with one
 that `app.json` lacks, the message shows on the channel `default`. A tap opens
 the route in `navigate`, as `tapUrl` does for a reminder. A message replaces an
-earlier one with the same `tag`. While the app is not open, the small icon is
-your app icon, drawn in one color. Android delivers nothing to an app that the
+earlier one with the same `tag`. Its small icon is
+`host.android.notificationIcon`. Without that setting it is your app icon, drawn
+in one color, or a bell while the app is open. Android delivers nothing to an app that the
 person stopped in Settings, until they open it.
 
 A message without `notification` can also show: put `title`, `body`,
 `channelId`, `tag` and `navigate` in `data`. Without a title and a body it
-shows nothing and does not run the app's code.
+shows nothing.
 
-The app gets no event for a message. Read the new data in the route that the
-tap opens, and when `page.visibilityState` becomes `"visible"`.
+An open app hears of each message through `pushEvents`, so it can read the new
+data at once:
+
+```contract
+use PushEvent, pushEvents from "@exact/notifications"
+
+type Alarm = { id: string, house: string }
+
+source openAlarms() -> Alarm[]:
+  url "https://api.example.com/alarms"
+
+component Alarms:
+  resource alarms = openAlarms() as shape Alarm[] else empty()
+  resource arrived = pushEvents() as shape PushEvent
+  task heard when current(arrived) key=arrived.data:
+    after(1, reload)
+  action reload:
+    refresh alarms
+  view:
+    scroll width="100%" height="100%":
+      column:
+        for alarm in alarms key=alarm.id:
+          text alarm.house
+```
+
+The event has the fields that [Web Push](#web-push) lists. `kind` is always
+`push`, `navigate` is a path, and `data` is the message's `data` as JSON text.
+The task runs when `data` changes, so give each message something of its own
+there, such as an id or the time. A message that shows nothing also gives an
+event. A tap gives none: it opens its route. Android shows a message with a
+`notification` by itself while the app is in the background and tells the app
+nothing, so also read the new data when `page.visibilityState` becomes
+`"visible"`.
 
 #### Web Push
 

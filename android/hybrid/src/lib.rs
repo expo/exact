@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub mod app_http;
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
-#[cfg(all(exact_native, exact_inline_atoms))]
+#[cfg(all(exact_native, exact_markdown_labels))]
 mod atoms;
 #[cfg(all(exact_native, exact_audio))]
 pub mod audio;
@@ -58,6 +58,8 @@ pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
 mod jni;
 mod jni_measure;
+#[cfg(any(test, exact_app_secrets))]
+mod kept_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
@@ -78,7 +80,7 @@ mod placement;
 pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
-#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+#[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
 mod schemed_rows;
 #[cfg(exact_media_seek)]
 mod seeks;
@@ -245,8 +247,11 @@ pub const AX_VALUE_MAX: u32 = 1_000_000;
 #[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
 mod clipboard;
 
-/// The linked `writeHtml` calls the package's sanitizer through JNI.
-#[cfg(all(target_os = "android", feature = "clipboard-html"))]
+/// The linked `writeHtml` or `writePng` calls the package's sanitizer through JNI.
+#[cfg(all(
+    target_os = "android",
+    any(feature = "clipboard-html", feature = "clipboard-png")
+))]
 use exact_pkg_clipboard as _;
 
 type ActiveEngine = core_engine::CoreEngine;
@@ -335,7 +340,7 @@ pub struct Session {
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
-    #[cfg(all(exact_native, exact_inline_atoms))]
+    #[cfg(all(exact_native, exact_markdown_labels))]
     pub(crate) atom_schemes: schemed_rows::Schemes,
     #[cfg(all(exact_native, exact_field_decorations))]
     pub(crate) decoration_schemes: schemed_rows::Schemes,
@@ -700,7 +705,7 @@ impl Session {
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
             gradient_schemes: BTreeMap::new(),
-            #[cfg(all(exact_native, exact_inline_atoms))]
+            #[cfg(all(exact_native, exact_markdown_labels))]
             atom_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_field_decorations))]
             decoration_schemes: BTreeMap::new(),

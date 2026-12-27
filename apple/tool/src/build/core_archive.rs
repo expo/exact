@@ -199,6 +199,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
             (plan.slider_neutral, "exact_slider_neutral"),
+            (plan.select_push, "exact_select_push"),
             (plan.uikit.slider_thumbless, "exact_slider_thumbless"),
             (plan.bound_path, "exact_bound_path"),
             (plan.uikit.vector_clips, "exact_vector_clips"),
@@ -302,8 +303,10 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
+        (true, "exact_select_push"),
         (true, "exact_slider_thumbless"),
         (true, "exact_slider_limits"),
+        (true, "exact_suggestions"),
         (true, "exact_composition"),
         (true, "exact_paste"),
         (true, "exact_paste_html"),
@@ -507,12 +510,15 @@ pub struct CoreArchivePlan {
     pub header_default: bool,
     pub title_segments: bool,
     pub invokers: bool,
+    pub layout_pan: bool,
     pub interest: bool,
     pub file_picker: bool,
     pub file_cancel: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub select_push: bool,
     pub slider_limits: bool,
+    pub suggestions: bool,
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
@@ -605,6 +611,7 @@ impl CoreArchivePlan {
             reach,
             gaps,
         )?;
+        self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
@@ -695,9 +702,11 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.layout_pan, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.slider_limits, "exact_slider_limits"),
+        (plan.suggestions, "exact_suggestions"),
     ])
 }
 

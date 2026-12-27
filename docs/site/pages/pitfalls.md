@@ -225,7 +225,46 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### `replace` leaves the first screen open
 
-The first screen in a stack stays its root route, so `replace` with another route changes nothing there. Use `reset(nav, "/done")` to start a new stack after sign-in or onboarding. The compiler warns with `lower-replace-root`.
+The first screen in a stack stays its root route, so `replace` with another route changes nothing there. The compiler warns with `lower-replace-root`. [Give the first route a guard](#reset-still-shows-back) that opens the other route.
+
+### `reset` still shows Back
+
+In an app without `tab` lines, the first route in the table is the bottom of every stack. `reset(nav, "/done")` opens `done` on top of it, so `depth(nav)` is 2 and iOS shows a Back button, in an empty bar if the screen has no header. For a sign-in or onboarding screen with no way back, give the first route a guard that refuses it for now:
+
+```contract
+routes nav:
+  home "/" Home:
+    when welcomed else redirect welcome
+  welcome "/welcome" Welcome
+  notfound render=build
+
+component App:
+  state welcomed = false persist
+  provide:
+    finish
+  action finish:
+    welcomed = true
+    nav = reset(nav, "/")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Home:
+  view:
+    h1 "Home"
+
+component Welcome:
+  inject:
+    finish: action()
+  view:
+    column gap=8 padding=16:
+      h1 "Welcome"
+      button "Start" press=finish testId="start"
+```
+
+While `welcomed` is false, `welcome` has no Back button and `home` draws nothing. [A sign-in](sign-in.md#show-screens-only-to-signed-in-people) works the same way.
 
 ## Actions
 

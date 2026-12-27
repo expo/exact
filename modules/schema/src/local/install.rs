@@ -184,6 +184,7 @@ pub fn starter(name: &str) -> Vec<(String, String)> {
     let swift = format!(
         r#"import ExactAppModules
 import struct ExactModules.CallContext
+import enum ExactModules.ModuleCallError
 
 final class {class}Module: ExactModule {{
     func read(context: CallContext, args: Local{class}_ReadArgs) async throws -> String {{

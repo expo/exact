@@ -47,10 +47,15 @@ class ExactCanvasView(
 
     private var showsLooks = false
 
-    /** Put the paint of the pointer, and that of a press over it, on the scene. False where it is there already. */
+    /**
+     * Put the fills of keyframes, the paint of the pointer and that of a press on the scene, each over the last.
+     * False where they are there already.
+     */
     private fun beginLooks(): Boolean {
-        if (showsLooks || gestures.hiddenReorderRowId != 0) return false
+        if (showsLooks) return false
         showsLooks = true
+        if (KEYFRAMES) gestures.swapFills()
+        if (gestures.hiddenReorderRowId != 0) return true
         if (HOVER_LOOK) hover?.beginDraw()
         if (PRESS_FEEDBACK) press?.beginDraw()
         return true
@@ -59,6 +64,7 @@ class ExactCanvasView(
     private fun endLooks() {
         if (PRESS_FEEDBACK) press?.endDraw()
         if (HOVER_LOOK) hover?.endDraw()
+        if (KEYFRAMES) gestures.swapFills()
         showsLooks = false
     }
 
@@ -173,7 +179,8 @@ class ExactCanvasView(
             BOUND_DASHES && vectors.moves || SWIPE_ROWS && swipes?.rowCloses == true
     private var lastGesturesVersion: Int = -1
     internal inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
-    internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling()
+    internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling() ||
+        TEXT_SELECTION && scene.selectionScrolls
 
     // Give the ripple its own display list so its frames can reuse the recorded scene.
     private val rippleLayer = object : View(context) {
@@ -204,9 +211,11 @@ class ExactCanvasView(
     init {
         if (FIELD_MOTION || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED || WEB_FRAMES) {
             gestures.onTransformUpdated = {
-                nativeTransformListener?.invoke()
-                videoTransformListener?.invoke()
-                if (FIELD_MOTION && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+                withLooks {
+                    nativeTransformListener?.invoke()
+                    videoTransformListener?.invoke()
+                    if (FIELD_MOTION && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+                }
             }
         }
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
@@ -464,13 +473,6 @@ class ExactCanvasView(
         reports.flush(renderRootOverride, !isScrolling, capturedScroll)
     }
 
-    private fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
-        val report = if (across) node.moveScroll(offset, node.scrollY) else node.moveScroll(node.scrollX, offset)
-        scrolledLocally(node)
-        if (report) reports.moved(node)
-        if (report) reports.offer(node, force = false)
-    }
-
     internal fun scrollRows(node: SceneNode, y: Float) {
         moveAlong(node, false, y.coerceAtMost(scene.scrollLimit(node, false)))
         reports.flush(renderRootOverride, captured = capturedScroll)
@@ -590,7 +592,7 @@ class ExactCanvasView(
         }
         if (HOVER_LOOK) hover?.follow()
         followRipple()
-        val looks = (HOVER_LOOK || PRESS_FEEDBACK) && beginLooks()
+        val looks = (HOVER_LOOK || PRESS_FEEDBACK || KEYFRAMES) && beginLooks()
         try {
             if (onlyRoot != 0) {
                 val root = scene.nodeById(onlyRoot)
@@ -947,9 +949,11 @@ class ExactCanvasView(
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink(), this)
                     node.text.isNotEmpty() -> {
-                        if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node, shaped = false)
                         if (INLINE_ATOMS) layAtoms(node, textWidth)
-                        primitives.drawTextFast(canvas, node, textWidth, ink())
+                        if (!TEXT_SELECTION || !INLINE_ATOMS || !drawSelectedPills(canvas, node)) {
+                            if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node, shaped = false)
+                            primitives.drawTextFast(canvas, node, textWidth, ink())
+                        }
                     }
                 }
             }

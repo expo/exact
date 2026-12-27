@@ -1061,9 +1061,9 @@ fn check_sheet(
     };
     use crate::AdmissionHost::{Portable, UIKit};
     // A portable document keeps its popover and validates the optional sheet metadata.
-    let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
-    let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
-        || panel && adaptive_panel(plan, node);
+    let panel = (sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable))
+        && adaptive_panel(plan, node);
+    let dialog = panel || supports_sheets(sheet_host) && sheet_dialog(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
@@ -1072,7 +1072,9 @@ fn check_sheet(
         let key = crate::binding_name(binding);
         *admission.missing.entry(key).or_default() += 1;
     } else if crate::code::binding_closed_values(plan, binding, |v| {
-        valid(v.as_str()?).then_some(())
+        let word = v.as_str()?;
+        (valid(word) || panel && binding.is_prop(PropId::NavigationDetent) && word == "auto")
+            .then_some(())
     })
     .is_none()
     {

@@ -203,7 +203,7 @@ pub(super) fn product_styles(
             column_links::<BOUND_ROWS, true>(exact_kernel_style::style::metrics::column())
         }
         (_, true, AdmissionHost::AppKit) => APPKIT_LITERAL_COLOURS,
-        (_, true, AdmissionHost::UIKit) => DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Web),
+        (_, true, AdmissionHost::UIKit) => DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios),
         _ => DYNAMIC_LITERAL_COLOURS,
     }
 }
@@ -719,6 +719,7 @@ pub(super) fn supports_open_paint(
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
         || host == AdmissionHost::AppKit && id == StyleId::PlaceholderColor
+        || host == AdmissionHost::UIKit && field == Some(F::CaretColor)
         || matches!(host, AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
             && matches!(
                 field,
@@ -865,7 +866,8 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 .flatten();
             for (v, _) in known.map(|(values, _)| values).unwrap_or_default() {
                 let decl =
-                    super::style::metric(p, &b, &v, StyleColumn::Web).or_else(|| parse(p, &b, &v));
+                    super::style::metric(p, &b, &v, links.style_column.unwrap_or(StyleColumn::Web))
+                        .or_else(|| parse(p, &b, &v));
                 if let (Some(text), true) = (v.as_str(), decl.as_ref().is_some_and(lowers)) {
                     words.push((key, text.into(), String::new()));
                 }

@@ -3,6 +3,8 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "cold_and_general/asked_again.rs"]
+mod asked_again;
 #[path = "cold_and_general/baseline_rows.rs"]
 mod baseline_rows;
 #[path = "cold_and_general/block_items.rs"]
@@ -13,6 +15,8 @@ mod calculations;
 mod captions;
 #[path = "cold_and_general/column_items.rs"]
 mod column_items;
+#[path = "cold_and_general/fitted_boxes.rs"]
+mod fitted_boxes;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
 #[path = "cold_and_general/flex_order.rs"]

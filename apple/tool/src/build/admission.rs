@@ -92,11 +92,13 @@ pub(super) fn admit(
         if origin.is_some() {
             own.leave_core(manifest)?;
         }
-        let standalone = !shared_host
-            && origin.is_none()
+        let shares = !shared_host
             && selected_canvas.is_none()
             && app_worlds.is_empty()
             && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
+        let standalone = shares && origin.is_none();
+        // Only the scene of an account origin opens the inbox.
+        let shares = shares && origin.as_ref().is_none_or(|o| o.account.is_some());
         manifest
             .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
@@ -119,7 +121,7 @@ pub(super) fn admit(
         }
         widgets::check(manifest, &compiled.0, standalone && development).map_err(Failure::check)?;
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
-            publication::check_extensions(app_dir, manifest, &compiled.0, standalone)?;
+            publication::check_extensions(app_dir, manifest, &compiled.0, shares)?;
             share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }
@@ -183,7 +185,7 @@ pub(super) fn admit(
             &check,
         )?;
         own.packages
-            .select_share_claim(&compiled.0, &manifest.json)
+            .select_share_claim(&compiled.0, &manifest.json, origin.is_some())
             .map_err(Failure::check)?;
         if origin.as_ref().is_some_and(|o| o.account_files) {
             own.account_files = true;

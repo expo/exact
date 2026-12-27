@@ -235,7 +235,16 @@ impl Lowerer<'_> {
         }
         let class = expanded.as_deref().unwrap_or(&[]);
         crate::attrs::check_slider_appearance(tag, class, attrs)?;
-        let button = self.button_appearance(tag, class, attrs, children, button_context, *span)?;
+        let mut button =
+            self.button_appearance(tag, class, attrs, children, button_context, *span)?;
+        // The platform presents an alert, so its buttons are the platform's.
+        let alert = self.menu_parent == Some(menu_rows::Parent::Alert);
+        let ours = |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !alert;
+        let drawn = button
+            .as_mut()
+            .filter(ours)
+            .map(|b| b.native = false)
+            .is_some();
         let native_button = button.as_ref().is_some_and(|b| b.native);
         let painted_group = if tag == "list" {
             None
@@ -252,6 +261,19 @@ impl Lowerer<'_> {
                 || expanded.as_deref().is_some_and(grouped::margins_said);
             grouped::native_rows(&mut sheet, margins);
         }
+        let undrawn;
+        let attrs = if drawn {
+            let said: Vec<_> = class.iter().chain(attrs).collect();
+            sheet.splice(0..0, crate::drawn::button(&said, *span));
+            let face = |a: &Attr| crate::drawn::FACE.contains(&&*a.name);
+            expanded
+                .iter_mut()
+                .for_each(|rows| rows.retain(|a| !face(a)));
+            undrawn = attrs.iter().filter(|a| !face(a)).cloned().collect();
+            &undrawn
+        } else {
+            attrs
+        };
         // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
         // native button row is the platform's control, under none.
         let separated = separated.filter(|_| !native_button);
@@ -358,7 +380,9 @@ impl Lowerer<'_> {
                 if !expanded.iter().any(|a| a.name == "atomFaces") {
                     sites.undrawn_atoms.get_or_insert(atoms);
                 }
-                if in_text || tag == "textarea" {
+                let has = |name| expanded.iter().any(|a| a.name == name);
+                let styled = atoms::is_markdown(expanded) || has("atompress");
+                if tag == "textarea" && styled {
                     sites.apple_atoms.get_or_insert(atoms);
                 }
             }
@@ -538,6 +562,8 @@ impl Lowerer<'_> {
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;
         crate::overflow::check_clip_margin(tag, expanded)?;
+        let popup = controls::pushed_select(tag, expanded, self.cx.ios_target)?;
+        let expanded = popup.as_deref().unwrap_or(expanded);
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
