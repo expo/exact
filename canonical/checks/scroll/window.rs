@@ -343,6 +343,7 @@ pub fn main() {
     let pixels = WINDOW.map(|side| side * scale as u32);
     host.set_pixel_size(pixels, main).unwrap();
     std::thread::spawn(move || {
+        exact_gpu_metal::raise_frame_thread();
         let run = std::panic::AssertUnwindSafe(|| frames(host, scale as u32, rate, seconds, rows));
         if std::panic::catch_unwind(run).is_err() {
             std::process::exit(1);

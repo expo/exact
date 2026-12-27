@@ -98,7 +98,10 @@ pub(crate) fn open_lengths<'a>(
         let mut read = std::collections::BTreeSet::new();
         let mut missed = Vec::new();
         let mut function = false;
-        for Text { head, tails, form } in texts {
+        for text in texts {
+            let Text {
+                head, tails, form, ..
+            } = text;
             let pieces = |head| -> Vec<&str> {
                 std::iter::once(head)
                     .chain(tails.iter().map(String::as_str))

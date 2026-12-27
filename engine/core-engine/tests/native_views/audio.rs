@@ -13,6 +13,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
   state busy = false
   action ran:
     log = `${log} play`
+  action waitForData:
+    log = `${log} waiting`
+  action resume:
+    log = `${log} playing`
   action halted:
     log = `${log} pause`
   action finished:
@@ -34,7 +38,7 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
   view:
     column:
       column inert=busy:
-        audio chapter id="player" testId="player" play=ran pause=halted ended=finished error=failed timeupdate=tick durationchange=length
+        audio chapter id="player" testId="player" play=ran waiting=waitForData playing=resume pause=halted ended=finished error=failed timeupdate=tick durationchange=length
       video "assets/clip.mp4" testId="clip"
       video "assets/film.mp4" testId="film" pause=halted error=failed timeupdate=tick
       button "Next" press=next testId="next"
@@ -90,15 +94,17 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     };
     let text = |snapshot: &Snapshot| snapshot.row::<exact_scene::Text>(log).unwrap().1.to_owned();
 
-    use NativeEvent::{DurationChange, Ended, MediaError, Pause, Play, TimeUpdate};
-    for kind in [Play, Pause, Ended, MediaError] {
+    use NativeEvent::{
+        DurationChange, Ended, MediaError, Pause, Play, Playing, TimeUpdate, Waiting,
+    };
+    for kind in [Play, Waiting, Playing, Pause, Ended, MediaError] {
         report(&mut engine, &snapshot, player, kind, "one.mp3");
         assert_eq!(engine.run(), Verdict::Accepted);
         report(&mut engine, &snapshot, clip, kind, "assets/clip.mp4");
         assert_eq!(engine.run(), Verdict::Dropped);
     }
     apply_next(&mut engine, &mut snapshot);
-    assert_eq!(text(&snapshot), " play pause ended error");
+    assert_eq!(text(&snapshot), " play waiting playing pause ended error");
 
     time(
         &mut engine,
@@ -123,7 +129,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         assert_eq!(engine.run(), Verdict::AppRefused);
     }
     apply_next(&mut engine, &mut snapshot);
-    assert_eq!(text(&snapshot), " play pause ended error of 120.25 at 60.5");
+    assert_eq!(
+        text(&snapshot),
+        " play waiting playing pause ended error of 120.25 at 60.5"
+    );
 
     assert_eq!(engine.post(Event::Press { node: back }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
@@ -140,7 +149,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.run(), Verdict::Dropped);
     apply_next(&mut engine, &mut snapshot);
-    assert_eq!(text(&snapshot), " play pause ended error of 120.25 at 60.5");
+    assert_eq!(
+        text(&snapshot),
+        " play waiting playing pause ended error of 120.25 at 60.5"
+    );
 
     assert_eq!(engine.post(Event::Press { node: cover }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
@@ -151,7 +163,7 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     apply_next(&mut engine, &mut snapshot);
     assert_eq!(
         text(&snapshot),
-        " play pause ended error of 120.25 at 60.5 pause"
+        " play waiting playing pause ended error of 120.25 at 60.5 pause"
     );
 
     let film_time = |engine: &mut CoreEngine, snapshot: &Snapshot, source: &str| {

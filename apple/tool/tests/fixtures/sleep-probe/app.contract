@@ -9,5 +9,7 @@ component App:
     send asked = allow()
   view:
     column gap=12 padding=24:
-      text latest
+      text latest white-space="pre-wrap"
       button "Allow" press=ask
+      if asked is Ok:
+        text "Access requested" testId="requested"

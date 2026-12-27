@@ -862,6 +862,7 @@ final class SessionView: UIView {
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    disposeSuggestions(self)
     closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()
@@ -1383,3 +1384,5 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
 @MainActor private func closeActivities(_: some UIView) {}
 private func moveIntersections(_: some UIView, _: UInt32?) {}
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
+
+@inline(__always) private func disposeSuggestions<T>(_: T) {}
