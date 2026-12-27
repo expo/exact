@@ -1,0 +1,33 @@
+answer fetch "https://example.org/challenge" with 200 { "challenge": "AQID" }
+
+test "TypeScript prepares the request and reads the assertion":
+  answer call "get" with { "status": "completed", "credential": "{\"id\":\"BAUG\"}", "prf": null, "message": null }
+  answer fetch "https://example.org/verify" method POST with 200 { "accepted": true }
+  clock settle
+  tap "sign"
+  clock settle
+  expect text "key" == "BAUG"
+  expect fetch "https://example.org/verify" method POST times == 1
+  expect text "result" == "Verified"
+
+test "A dismissed sheet never submits an assertion":
+  answer call "get" with { "status": "cancelled", "credential": null, "prf": null, "message": null }
+  clock settle
+  tap "sign"
+  clock settle
+  expect text "ending" == "cancelled"
+  expect fetch "https://example.org/verify" method POST times == 0
+  expect disabled "sign"
+
+test "A fresh challenge waits for another press":
+  answer call "get" with { "status": "completed", "credential": "{\"id\":\"BAUG\"}", "prf": null, "message": null }
+  answer fetch "https://example.org/verify" method POST with 200 { "accepted": true }
+  clock settle
+  answer fetch "https://example.org/challenge" with 200 { "challenge": "BwgJ" }
+  tap "sign"
+  clock settle
+  expect fetch "https://example.org/verify" method POST times == 1
+  tap "sign"
+  clock settle
+  expect fetch "https://example.org/verify" method POST times == 2
+  expect disabled "sign"
