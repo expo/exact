@@ -1308,10 +1308,29 @@ pub(crate) fn gesture_option_sites(
     }
 }
 
-/// Whether a clause of a checked gesture is a swipe.
-pub fn swipes(spec: &str) -> bool {
-    spec.split(';')
-        .any(|clause| clause.trim_start().starts_with("swipe"))
+/// Whether a gesture contains swipe and standalone pan clauses, respectively.
+pub fn drag_clauses(spec: &str) -> (bool, bool) {
+    use exact_motion::gesture::{
+        parse_gesture_dsl, GestureClause, GestureProgram, GestureSpec, ReleaseRule,
+    };
+    let Ok(dsl) = parse_gesture_dsl(spec) else {
+        return (false, false);
+    };
+    let mut swipe = false;
+    let mut pan = false;
+    for clause in dsl.clauses {
+        match clause {
+            GestureClause::Program(GestureProgram::Single(p)) => {
+                swipe |= matches!(p.release, ReleaseRule::CommitThreshold { .. });
+            }
+            GestureClause::Recognizer {
+                spec: GestureSpec::Pan { .. },
+                ..
+            } => pan = true,
+            _ => {}
+        }
+    }
+    (swipe, pan)
 }
 
 pub fn markdown_links(dataset: &str) -> bool {

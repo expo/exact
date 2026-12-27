@@ -52,6 +52,21 @@ extension ExactMacAppDelegate {
     until("divider") { find("divider") != nil }
     if !window.isKeyWindow { window.becomeKey() }
     guard let strip = host.views[find("divider")!] else { fatalError("divider has no hit surface") }
+    do {
+      let guide = host.views[find("guide")!]!
+      let down = NSEvent.mouseEvent(
+        with: .leftMouseDown, location: guide.convert(NSPoint(x: 10, y: 8), to: nil),
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      guard let link = host.contentHit(at: down.locationInWindow) as? MacLinkControl,
+        !host.routePointer(down, from: window)
+      else { fatalError("the link lost its drag to a pointer listener") }
+      link.mouseDown(with: down)
+      let lift = NSPoint(x: down.locationInWindow.x + 5, y: down.locationInWindow.y)
+      guard let item = link.takeLinkDrag(at: lift)?.item as? NSPasteboardItem,
+        item.string(forType: .URL) == "https://example.org/guide"
+      else { fatalError("missing link drag item") }
+    }
     func point(_ x: CGFloat, _ y: CGFloat = 25) -> NSPoint {
       host.convert(NSPoint(x: x, y: y), to: nil)
     }

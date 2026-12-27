@@ -137,7 +137,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     guard let box = hit as? SceneBoxView, let scene = host.snapshot else { return [] }
     return sequence(first: box, next: \.enclosingBox).compactMap { view in
       let target = view.pointerTarget
-      guard up ? target.up : target.down, !view.isDisabled,
+      guard target.up || (!up && target.down), !view.isDisabled,
         !view.pointerEventsNone, !scene.inert(view.nodeId), let node = scene.node(view.nodeId)
       else { return nil }
       return Listener(view, node)
@@ -317,12 +317,20 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       if pending != nil || held != nil { end(host) }
       guard held == nil, activeWindow() != nil else { return false }
       guard let hit = host.contentHit(at: event.locationInWindow) as? SceneBoxView,
-        !hit.isDisabled, let c = contact(host, hit, event)
+        !hit.isDisabled
       else { return false }
-      c.observers = listeners(host, hit)
-      if let button = sequence(first: hit, next: \.enclosingBox).first(where: \.isPressable),
-        let node = host.snapshot?.node(button.nodeId)
+      let button = sequence(first: hit, next: \.enclosingBox).first {
+        $0.isPressable && !$0.isDisabled && !$0.pointerEventsNone && !$0.isInert
+      }
+      // AppKit must receive mouseDown to start the link's native drag.
+      if let button, button.axRole == .link,
+        button.accessibilityURL() != nil || !button.gestureRecognizers.isEmpty
       {
+        return false
+      }
+      guard let c = contact(host, hit, event) else { return false }
+      c.observers = listeners(host, hit)
+      if let button, let node = host.snapshot?.node(button.nodeId) {
         c.button = Listener(button, node)
       }
       host.flushPendingFocusOut()

@@ -175,7 +175,7 @@ extension ExactMacAppDelegate {
     let shadow = appOuterShadowCarriers(host, find("flip")!).first!
     let gap = shadow.frame.minX - flip.frame.minX
     let flipStart = point(flip, 150)
-    drag(flipStart, 90)
+    drag(flipStart, 90, events: 1)
     check(
       flip.frame.minX > home + 60 && abs(shadow.frame.minX - flip.frame.minX - gap) < 1,
       "the shadow stayed at \(shadow.frame) for \(flip.frame)")

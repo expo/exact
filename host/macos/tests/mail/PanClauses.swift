@@ -42,8 +42,8 @@ extension ExactMacAppDelegate {
       else { return false }
       return abs(dx - x) < 0.001 && abs(dy - y) < 0.001
     }
-    guard releases.count == 2, matches(releases[0], "0", -4, 180),
-      matches(releases[1], "1", 40, 146)
+    guard releases.count == 2, matches(releases[0], "1", -4, 180),
+      matches(releases[1], "2", 40, 146)
     else { fatalError("unexpected releases \(log)") }
   }
 }

@@ -1377,7 +1377,7 @@ fn pan_clauses() {
     log = log + `${e.clause}/${e.dx}/${e.dy} `
   view:
     column:
-      box width=320 height=240 testId="photo" gesture="pan(x, slop=12); pan(y, slop=30)" panrelease=lifted
+      box width=320 height=240 testId="photo" gesture="tap(taps=2), pan(x, slop=12), pan(y, slop=30)" panrelease=lifted
       text log testId="log"
 "#,
         include_str!("PanClauses.swift"),

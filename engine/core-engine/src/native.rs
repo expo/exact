@@ -885,15 +885,17 @@ fn record_gesture(
         };
         spec
     };
-    if cfg!(exact_mac_swipes)
-        && !exact_core_plan::presentation::swipes(&spec)
-        && !spec
-            .split(';')
-            .any(|clause| clause.trim_start().starts_with("pan"))
-    {
-        return;
-    }
     let mut mask = 0u32;
+    if cfg!(exact_mac_swipes) {
+        let (swipe, pan) = exact_core_plan::presentation::drag_clauses(&spec);
+        if !swipe && !pan {
+            return;
+        }
+        // AppKit anchors fast swipes at the slop boundary, even beside a pan.
+        if swipe {
+            mask |= 1 << 5;
+        }
+    }
     let (tx, ty) = match paint.and_then(|p| p.translate) {
         Some([x, y]) => {
             mask |= 1 << 0;

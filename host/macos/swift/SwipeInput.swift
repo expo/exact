@@ -12,6 +12,7 @@
     var distance: CGPoint = .zero
     /// Whether the press under the drag lasts until the knee.
     let keepsPress: Bool
+    let swipes: Bool
   }
   private var cards: [UInt32: Card] = [:]
   /// The swipes under the contact, from the inside out.
@@ -62,7 +63,7 @@
     let place = CGPoint(x: CGFloat(row.tx), y: CGFloat(row.ty))
     cards[id] = Card(
       generation: node.generation, spec: spec, authored: place, observed: place,
-      keepsPress: spec.contains("cancel-press"))
+      keepsPress: spec.contains("cancel-press"), swipes: row.style_mask & 32 != 0)
     exact_gesture_observe_style(raw, UInt64(id), 0, place.x, place.y, 0)
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
   }
@@ -92,7 +93,7 @@
     let point = parent.convert(c.last.locationInWindow, from: nil)
     if phase == 0 {
       // Pan travel begins at the actual sample that activated the recognizer.
-      start = chain.contains { cards[$0]?.spec.contains("pan") == true } ? nil : point
+      start = chain.contains { cards[$0]?.swipes == true } ? point : nil
     } else if let from = start {
       // The runtime counts from the first sample beyond its slop of 4 points. A fast mouse is
       // far from there by its first event.
