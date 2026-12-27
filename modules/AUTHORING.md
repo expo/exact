@@ -1409,7 +1409,8 @@ platform's `host` key instead: `web`, `ios`, `macos` or `android`.
 
 The iOS, macOS and Android apps then leave the file out unless they list it
 too. `exact check` and `exact build` refuse such an app when its Contract source
-names the file.
+names the file. Only the app that needs the file has to find it, so the others
+build without it.
 
 Read `assets/words/en.wav` on each platform like this:
 
