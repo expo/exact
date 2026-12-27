@@ -1425,3 +1425,43 @@ fn a_refused_turn_dropped_at_any_poll_is_undone() {
         }
     }
 }
+
+/// A step asks only the boxes whose paint can read a dial that changed, and a refused turn
+/// leaves each box with the dials it had.
+#[cfg(exact_dials)]
+#[test]
+fn a_step_asks_the_readers_of_its_own_dial() {
+    let mut s = CoreSession::new(4);
+    s.set_layout_driver(Some(Box::new(MockDriver::default())));
+    s.link_dial_paint(Some(Box::new(|slot, _| Some((slot, 0)))));
+    let space = Constraints::new(6400, 6400);
+    let ids: Vec<_> = s
+        .turn(|t| {
+            let mount = |_| t.layout_node("a", None, LayoutKind::Text, space, StyleSite::default());
+            (0..100).map(mount).collect()
+        })
+        .unwrap();
+    let last = *ids.last().unwrap();
+    // The first dial paints the last box, and the second one all the others.
+    s.turn(|t| {
+        let mut boxes = ids.iter();
+        boxes.try_for_each(|&id| t.set_dial_paint(id, if id == last { 1 } else { 2 }))
+    })
+    .unwrap();
+    s.limits().committed_effects = 0;
+    s.turn(|t| {
+        t.propose_effect(99)?;
+        t.set_dial_paint(last, 2)
+    })
+    .unwrap_err();
+    let asked = core::cell::RefCell::new(Vec::new());
+    s.turn(|t| {
+        let paints = |slot, _: &_, _| {
+            asked.borrow_mut().push(slot);
+            true
+        };
+        t.set_dials(Modes::default(), dial_set(0), |_| false, paints)
+    })
+    .unwrap();
+    assert_eq!(asked.into_inner(), [last.slot]);
+}
