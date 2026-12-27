@@ -185,6 +185,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         FrameCommand(String),
         Decorations(String),
         Seek,
+        Picture,
+        PictureOptions,
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -202,6 +204,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         && !exact_core_plan::native_tables::uses_audio(p)
     {
         gaps.entry(Gap::Seek).or_default();
+    }
+    let commands = |wrong: fn(&str, u64) -> bool| exact_core_plan::any_command(p, wrong);
+    if commands(|name, n| name == "requestPictureInPicture" && n != 1) {
+        gaps.entry(Gap::PictureOptions).or_default();
+    }
+    if !crate::plan_uses_video(p) && commands(|name, _| name.ends_with("PictureInPicture")) {
+        gaps.entry(Gap::Picture).or_default();
     }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for (i, node) in p.nodes.iter().enumerate() {
@@ -367,6 +376,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "command.fastSeek".into(),
                 "`fastSeek` needs a `video` or an `audio`, and this app has none.".into(),
                 "Add a player with that `id`, or remove the command.".into(),
+            ),
+            Gap::Picture => (
+                "command.requestPictureInPicture".into(),
+                "Picture in picture needs a `video`, and this app has none.".into(),
+                "Give `requestPictureInPicture` the `id` of a video, or remove the command.".into(),
+            ),
+            Gap::PictureOptions => (
+                "command.requestPictureInPicture".into(),
+                "Android shows only a video in its small window.".into(),
+                "Pass `requestPictureInPicture` the `id` of a video alone. Remove the image window options.".into(),
             ),
             Gap::Frame(message) => (
                 "host.android.iframe".into(),

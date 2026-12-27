@@ -556,7 +556,7 @@ object VideoCanvasTest {
     // Z-order assignment keeps all videos strictly behind ExactCanvasView (z < 0) in paint
     // order without detaching TextureViews, and error logs redact URLs and exception messages.
     private fun testVideoStackZOrderAndPrivacySafeErrorLogs() {
-        val zPlan = ExactVideoHost.computeVideoStackZ(listOf(10, 20, 30))
+        val zPlan = computeVideoStackZ(listOf(10, 20, 30))
         requireEquals(3, zPlan.size, "z-plan covers all 3 videos")
         val z10 = zPlan.getValue(10)
         val z20 = zPlan.getValue(20)
@@ -564,7 +564,7 @@ object VideoCanvasTest {
         requireTrue(z10 < z20 && z20 < z30 && z30 < 0f) {
             "expected z10 < z20 < z30 < 0f (behind canvasView z=0f), got $zPlan"
         }
-        val reordered = ExactVideoHost.computeVideoStackZ(listOf(30, 10, 20))
+        val reordered = computeVideoStackZ(listOf(30, 10, 20))
         requireTrue(reordered.getValue(30) < reordered.getValue(10) && reordered.getValue(10) < reordered.getValue(20) && reordered.getValue(20) < 0f) {
             "reordered z-plan preserves paint order behind canvasView: $reordered"
         }

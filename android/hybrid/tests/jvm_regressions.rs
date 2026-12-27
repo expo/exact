@@ -1084,6 +1084,7 @@ object PlainStubParityTest {
         .unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/VideoAlphaStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/VideoPictureStubKt.class")).unwrap();
     let plain_video = run_checked(
         jdk.command("javap")
             .args(["-p", "-c"])
@@ -1091,6 +1092,7 @@ object PlainStubParityTest {
         "javap ExactVideoHost",
     );
     assert!(!plain_video.contains("VideoAlphaStubKt."));
+    assert!(!plain_video.contains("VideoPictureStubKt."));
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
