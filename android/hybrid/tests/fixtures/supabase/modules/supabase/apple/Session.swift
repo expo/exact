@@ -147,11 +147,11 @@ struct Project: Sendable {
     struct Grant: Decodable {
       struct User: Decodable {
         let id: UUID
-        let is_anonymous: Bool
+        let isAnonymous: Bool
       }
       let user: User
-      let access_token, refresh_token: String
-      let expires_at, expires_in: TimeInterval?
+      let accessToken, refreshToken: String
+      let expiresAt, expiresIn: TimeInterval?
     }
     let started = Date().timeIntervalSince1970
     let data: Data
@@ -167,16 +167,18 @@ struct Project: Sendable {
     } else {
       data = try await send("POST", "/auth/v1/signup", body: ["data": [String: String]()])
     }
-    let grant = try JSONDecoder().decode(Grant.self, from: data)
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let grant = try decoder.decode(Grant.self, from: data)
     let user = grant.user.id.uuidString.lowercased()
-    let expires = grant.expires_at ?? started + (grant.expires_in ?? 0)
-    guard previous.map({ user == $0.userID }) ?? grant.user.is_anonymous,
-      apple == nil || !grant.user.is_anonymous, expires > started,
-      grant.access_token.wholeMatch(of: /[A-Za-z0-9._~\-]+/) != nil, !grant.refresh_token.isEmpty
+    let expires = grant.expiresAt ?? started + (grant.expiresIn ?? 0)
+    guard previous.map({ user == $0.userID }) ?? grant.user.isAnonymous,
+      apple == nil || !grant.user.isAnonymous, expires > started,
+      grant.accessToken.wholeMatch(of: /[A-Za-z0-9._~\-]+/) != nil, !grant.refreshToken.isEmpty
     else { throw Failure.invalid }
     return Login(
-      id: previous?.id ?? UUID().uuidString, userID: user, access: grant.access_token,
-      refresh: grant.refresh_token, expires: expires)
+      id: previous?.id ?? UUID().uuidString, userID: user, access: grant.accessToken,
+      refresh: grant.refreshToken, expires: expires)
   }
 
   private func save(_ login: Login?) throws {
