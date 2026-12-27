@@ -24,6 +24,7 @@ import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit.SECONDS
@@ -305,6 +306,74 @@ class DocumentsTest {
         shelf.size = (16L shl 20) + 1
         shelf.send = { it.writeText("x") }
         assertEquals("The document is longer than 16 MiB", refused { readBytes(it, chosen.id) }.message)
+    }
+
+    @Test
+    fun `a long document is copied into the app and out again`() {
+        val long = ByteArray(20 shl 20) { (it * 31 shr 7).toByte() }
+        val chosen = pick(file("film.bin").apply { writeBytes(long) }.name)
+        refused { readBytes(it, chosen.id) }
+        assertTrue(call { importDocument(it, chosen.id, "app:/data/films/one.bin") })
+        val copy = File(activity.filesDir, "data/films/one.bin")
+        assertArrayEquals(long, copy.readBytes())
+        val target = file("copy.bin", "old")
+        val other = pick("copy.bin")
+        assertTrue(call { exportDocument(it, other.id, "app:/data/films/one.bin") })
+        assertArrayEquals(long, target.readBytes())
+        // A file that is not there must not empty the document.
+        refused { exportDocument(it, other.id, "app:/data/films/two.bin") }
+        assertArrayEquals(long, target.readBytes())
+    }
+
+    @Test
+    fun `a copy that breaks off keeps the file that was there`() {
+        val kept = File(activity.filesDir, "data/cloud.md").apply { parentFile!!.mkdirs(); writeText("kept") }
+        val chosen = pick(file("cloud.md").name)
+        shelf.piped = "cloud.md"
+        shelf.send = { it.writeText("x".repeat(300_000)) }
+        shelf.failure = "offline"
+        fun copies() = activity.cacheDir.listFiles()!!.filter { it.name.startsWith("document") }
+        assertEquals("offline", refused { importDocument(it, chosen.id, "app:/data/cloud.md") }.message)
+        assertEquals("offline", refused { exportDocument(it, chosen.id, "app:/data/cloud.md") }.message)
+        assertEquals("kept", kept.readText())
+        assertEquals(emptyList<File>(), copies())
+
+        // Nobody waits for the rest of a copy once its page has closed.
+        shelf.failure = null
+        val begun = CountDownLatch(1)
+        shelf.send = {
+            FileOutputStream(it).use { out ->
+                runCatching { while (true) { out.write(65); begun.countDown(); Thread.sleep(20) } }
+            }
+        }
+        val page = lease()
+        val copied = start(page) { importDocument(it, chosen.id, "app:/data/cloud.md") }
+        assertTrue(begun.await(20, SECONDS))
+        page.retire()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(copied().isFailure)
+        assertEquals("kept", kept.readText())
+        assertEquals(emptyList<File>(), copies())
+    }
+
+    @Test
+    fun `a copy stays in the app's data folder`() {
+        val chosen = pick(file("note.md", "text").name)
+        val data = File(activity.filesDir, "data").apply { mkdirs() }
+        val outside = File(activity.filesDir, "secret").apply { writeText("secret") }
+        Files.createSymbolicLink(File(data, "link").toPath(), outside.toPath())
+        Files.createSymbolicLink(File(data, "up").toPath(), activity.filesDir.toPath())
+        val paths = listOf("", "app:/data/", "app:/data/../secret", "app:/data//a", "app:/data/./a", "app:/data/link",
+            "app:/data/up/secret", "app:/data/a%2fb", "app:/tmp/a", "app:/database/a", outside.path, "secret")
+        for (path in paths) {
+            assertTrue(path, refused { importDocument(it, chosen.id, path) } is SecurityException)
+            assertTrue(path, refused { exportDocument(it, chosen.id, path) } is SecurityException)
+        }
+        assertEquals("secret", outside.readText())
+        assertEquals("text", File(shelf.root, "note.md").readText())
+        val secret = single(file("secret.md").name).toString()
+        assertTrue(refused { importDocument(it, secret, "app:/data/a") } is SecurityException)
+        assertFalse(File(data, "a").exists())
     }
 
     @Test

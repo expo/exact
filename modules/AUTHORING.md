@@ -1073,6 +1073,13 @@ component App:
   `readBytes` and `writeBytes` for other files. A read fails above 16 MiB.
   `readText` fails for text in another encoding, since saving it again would
   damage the file. Calls for one document run in order.
+- **Copy long files.** `importDocument(id=, path="app:/data/films/one.mp4")`
+  copies a document of any length into the app's own files, and
+  `exportDocument(id=, path=)` replaces a document with such a file. Neither
+  holds the file in memory. The path starts with `app:/data/`, and
+  `importDocument` makes its folders. If an import fails or the page closes,
+  the app's earlier file stays. To upload the copy, pass its path to
+  [`exactBodyFrom`](../docs/site/pages/typescript.md#send-an-app-file).
 - **Work in a folder.** `listFolder` answers the `documents`, sorted by name.
   While `loading` is true, the provider still fetches more. `addDocument`,
   `addFolder`, `renameDocument` and `removeDocument` change the folder.
@@ -1102,7 +1109,8 @@ session or that the app kept.
 
 A write replaces the whole file and is not atomic. If the app or the
 provider ends in the middle, part of the text can be lost. Keep the draft in
-the app until `writeText` answers `true`. A cloud service may upload it later.
+the app until `writeText` answers `true`, and the app's file until
+`exportDocument` does. A cloud service may upload it later.
 
 ## Send a batch to Supabase on Android
 

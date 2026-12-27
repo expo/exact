@@ -20,7 +20,10 @@ import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import exact.android.ExactModuleContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
@@ -29,6 +32,7 @@ import kotlin.coroutines.suspendCoroutine
 
 /** The longest document that one call reads into memory. */
 private const val MAX_READ = 16 shl 20
+private const val DATA = "app:/data/"
 private const val MAX_LISTED = 10_000
 private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
 private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -72,38 +76,86 @@ suspend fun readText(context: ExactModuleContext, id: String): String =
 suspend fun writeText(context: ExactModuleContext, id: String, text: String): Boolean =
     writeBytes(context, id, text.encodeToByteArray())
 
-suspend fun readBytes(context: ExactModuleContext, id: String): ByteArray {
-    val stop = CancellationSignal()
-    context.onStop(stop::cancel)
-    return context.work(id) {
-        val file = checkNotNull(resolver.openFileDescriptor(allowed(id), "r", stop))
-        // A cloud provider can hold a pipe open without sending anything.
-        stop.setOnCancelListener { runCatching(file::close) }
-        // This stream reports a provider that ends its pipe with an error.
-        ParcelFileDescriptor.AutoCloseInputStream(file).use { input ->
-            // A pipe has no size.
-            val size = file.statSize.coerceAtLeast(0)
-            checkLength(size)
-            val out = ByteArrayOutputStream(size.toInt())
-            val part = ByteArray(64 shl 10)
-            while (true) {
-                val count = input.read(part)
-                if (count < 0) break
-                checkLength(out.size() + count.toLong())
-                out.write(part, 0, count)
-            }
-            out.toByteArray()
-        }
+suspend fun readBytes(context: ExactModuleContext, id: String): ByteArray = context.read(id) { input, known ->
+    // A pipe has no size.
+    val size = known.coerceAtLeast(0)
+    checkLength(size)
+    val out = ByteArrayOutputStream(size.toInt())
+    val part = ByteArray(64 shl 10)
+    while (true) {
+        val count = input.read(part)
+        if (count < 0) break
+        checkLength(out.size() + count.toLong())
+        out.write(part, 0, count)
     }
+    out.toByteArray()
 }
 
 private fun checkLength(length: Long) = check(length <= MAX_READ) { "The document is longer than 16 MiB" }
 
+suspend fun writeBytes(context: ExactModuleContext, id: String, data: ByteArray): Boolean =
+    context.write(id) { it.write(data) }
+
+/**
+ * Copies a document of any length to the app's file `path`, such as "app:/data/import.mp4". The file changes
+ * only once the whole document is there.
+ */
+suspend fun importDocument(context: ExactModuleContext, id: String, path: String): Boolean {
+    val app = checkNotNull(context.androidContext)
+    val file = app.dataFile(path)
+    return context.read(id) { input, _ ->
+        check(file.parentFile!!.run { mkdirs() || isDirectory } && !file.isDirectory) { "Cannot save a file at $path" }
+        // Android clears the cache of a copy that the end of the app interrupts.
+        val copy = File.createTempFile("document", null, app.cacheDir)
+        try {
+            copy.outputStream().use { output ->
+                input.copyTo(output)
+                output.fd.sync()
+            }
+            check(copy.renameTo(file)) { "Cannot save a file at $path" }
+        } finally {
+            copy.delete()
+        }
+        true
+    }
+}
+
+/** Replaces a document with the app's file `path`, of any length. */
+suspend fun exportDocument(context: ExactModuleContext, id: String, path: String): Boolean {
+    // Opened first, because opening the document empties it.
+    return checkNotNull(context.androidContext).dataFile(path).inputStream().use { input ->
+        context.write(id) { input.copyTo(it) }
+    }
+}
+
+/** Refuses a name that would lead out of `app:/data/`, or that a request could not send. */
+private fun Context.dataFile(path: String): File {
+    val names = path.removePrefix(DATA).split('/')
+    val file = names.fold(File(filesDir, "data").canonicalFile, ::File)
+    val plain = path.startsWith(DATA) && names.none { it in setOf("", ".", "..") } && path.none { it in "%\\\u0000" }
+    // A link has another canonical path.
+    if (!plain || file.canonicalFile != file) throw SecurityException("The path is not a file in $DATA")
+    return file
+}
+
+/** `use` gets the length that the provider knows, or a negative number. */
+private suspend fun <T> ExactModuleContext.read(id: String, use: (InputStream, Long) -> T): T {
+    val stop = CancellationSignal()
+    onStop(stop::cancel)
+    return work(id) {
+        val file = checkNotNull(resolver.openFileDescriptor(allowed(id), "r", stop))
+        // A cloud provider can hold a pipe open without sending anything.
+        stop.setOnCancelListener { runCatching(file::close) }
+        // This stream reports a provider that ends its pipe with an error.
+        ParcelFileDescriptor.AutoCloseInputStream(file).use { use(it, file.statSize) }
+    }
+}
+
 /** A write that has started goes on when the page that asked for it closes. */
-suspend fun writeBytes(context: ExactModuleContext, id: String, data: ByteArray): Boolean = context.work(id) {
+private suspend fun ExactModuleContext.write(id: String, fill: (OutputStream) -> Unit): Boolean = work(id) {
     val file = checkNotNull(resolver.openFileDescriptor(allowed(id), "wt"))
     file.use {
-        FileOutputStream(file.fileDescriptor).write(data)
+        fill(FileOutputStream(file.fileDescriptor))
         try {
             Os.fsync(file.fileDescriptor)
         } catch (error: ErrnoException) {
