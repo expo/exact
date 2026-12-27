@@ -187,7 +187,7 @@ internal class SharedElements {
                 if (above != 0) land(scene, above)
             }
             hide(scene, if (above != 0) pairs.keys + pairs.values else if (flying) covered(scene, hidden) else emptySet())
-            if (pairs.isNotEmpty() && layer == null) layer = raise(scene, canvas)
+            if (pairs.isNotEmpty() && layer == null) layer = canvas.raise { canvas.drawFlights(scene, it) }
         }
         if (interrupted.isNotEmpty() && returningFrom == 0f && pb.phase == ExactPredictiveBack.Phase.SETTLING_CANCEL) {
             returningFrom = part

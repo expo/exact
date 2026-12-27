@@ -455,6 +455,7 @@ struct MacShare {
 }
 "#);
     swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
   @inline(__always) func refresh(_ host: SessionView) {}

@@ -90,16 +90,21 @@ fn message(value: &str) -> Option<(EventKind, &str, Value)> {
     Some((EventKind::Message, source?, Value::record(record)))
 }
 
-/// Eight lines: the row of `FRAME_EVENTS`, the state bits, the address, the destination, the
+/// Eight lines: the row of `FRAME_EVENTS`, or the one after them for a new window, the state bits, the address, the destination, the
 /// title, the error, its message and the declared source, which can hold line breaks.
 #[cfg(all(exact_native, exact_android_frames))]
 fn report(value: &str) -> Option<(EventKind, &str, Value)> {
     let mut lines = value.splitn(8, '\n');
     let mut line = || lines.next();
-    let event = *exact_core_plan::FRAME_EVENTS.get(line()?.parse::<usize>().ok()?)?;
+    let row = line()?.parse::<usize>().ok()?;
     let state: u8 = line()?.parse().ok()?;
     let [url, destination, title, error, message] = [line()?, line()?, line()?, line()?, line()?];
     let source = line()?;
+    if row == exact_core_plan::FRAME_EVENTS.len() {
+        let record = [destination, message].map(Value::str).to_vec();
+        return Some((EventKind::Newwindow, source, Value::record(record)));
+    }
+    let event = *exact_core_plan::FRAME_EVENTS.get(row)?;
     let state = [1, 2, 4].map(|bit| state & bit != 0);
     let record = navigation(state, [url, destination, title, error, message]);
     Some((event, source, record))

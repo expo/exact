@@ -78,11 +78,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     "centerX" => x + w / 2.,
                     "centerY" => y + h / 2.,
                     "baseline" => {
-                        y + f64::from(
-                            scene.text_baseline(node).ok_or_else(|| {
-                                format!("{target:?} has no reported text baseline")
-                            })?,
-                        )
+                        // The scene of a build without typography has no baseline.
+                        let measured = || {
+                            scene.row::<exact_scene::Text>(node)?;
+                            self.engine.read_engine().measured_baseline(node)
+                        };
+                        let baseline = (scene.text_baseline(node).or_else(measured))
+                            .ok_or_else(|| format!("{target:?} has no reported text baseline"))?;
+                        y + f64::from(baseline)
                     }
                     _ => return Err(format!("unknown layout measurement {dimension:?}")),
                 })
@@ -103,8 +106,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     /// What a finger in the middle of this box does: scroll it, or land on a node outside it.
     /// `None` if the box does not scroll, or if a node that the finger touches answers the drag
     /// itself.
-    pub(super) fn scroll_drag(&mut self, node: u32) -> Option<Answer> {
-        let horizontal = self.engine.read_engine().test_scroll_horizontal(node)?;
+    pub(super) fn scroll_drag(&mut self, node: u32, by: [f64; 2]) -> Option<Answer> {
+        let engine = self.engine.read_engine();
+        let horizontal = engine.test_scroll_horizontal(node)?;
+        let by = engine.test_scroll_by(node, by)?;
         let (scene, scrolled) = self.scrolled_scene().ok()?;
         let engine = self.engine.read_engine();
         let frame = |at| scrolled_frame(&scene, &scrolled, at);
@@ -136,8 +141,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let answered = path
             .iter()
             .enumerate()
-            .any(|(i, &at)| engine.test_answers_drag(at, horizontal, port.cmp(&i)));
-        (!answered).then_some(Answer::TestScrollPort { horizontal })
+            .any(|(i, &at)| engine.test_answers_drag(at, by, port.cmp(&i)));
+        (!answered).then_some(Answer::TestScrollPort { horizontal, by })
     }
 }
 

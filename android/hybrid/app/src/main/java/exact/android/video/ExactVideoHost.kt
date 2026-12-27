@@ -87,10 +87,10 @@ internal class ExactVideoHost(
         var appliedPaused: Boolean = true
         var appliedLifecyclePaused: Boolean = false
         var hasAppliedPlayback: Boolean = false
-        var leftPx: Int = Int.MIN_VALUE
-        var topPx: Int = Int.MIN_VALUE
-        var widthPx: Int = -1
-        var heightPx: Int = -1
+        var place: MediaPlace? = null
+        val widthPx get() = place?.width ?: -1
+        val heightPx get() = place?.height ?: -1
+        val clipRect get() = place?.clip
         var radiusPx: Float = -1f
         var alpha: Float = 1f
         /** A stretched list draws the video, so its view behind the canvas stays out of sight. */
@@ -106,7 +106,6 @@ internal class ExactVideoHost(
         var scale: Float = 1f
         var scaleY: Float = 1f
         var rotation: Float = 0f
-        var clipRect: Rect? = null
         var surfaceReady: Boolean = false
         /** Its small window was closed, so it has no player until the person comes back. */
         var closed: Boolean = false
@@ -139,7 +138,7 @@ internal class ExactVideoHost(
     private var hardwareLayerInstalled = false
 
     init {
-        canvasView.videoPaint = VideoPaint(::drawInRow, ::endFrame, if (VIDEO_ALPHA) ::drawStacked else null)
+        canvasView.videoPaint = VideoPaint(::drawInRow, ::endFrame, if (VIDEO_ALPHA) ::drawStacked else null) { bindings[it]?.place }
         // The bar of the controls lies above the canvas. A world under the canvas keeps a video beside it in sight.
         canvasView.edges.behind += { scroller ->
             bindings.values.any {
@@ -430,6 +429,7 @@ internal class ExactVideoHost(
                 scene = scene,
                 node = node,
                 hiddenReorderRowId = hiddenReorderRowId,
+                density = density,
                 transformFor = canvasView::gestureTransform,
             ) ?: continue
 
@@ -443,6 +443,7 @@ internal class ExactVideoHost(
                     viewHeightDp,
                     strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED,
                     hiddenReorderRowId = hiddenReorderRowId,
+                    density = density,
                 )
             ) {
                 continue
@@ -741,48 +742,22 @@ internal class ExactVideoHost(
         node: SceneNode,
         density: Float,
     ) {
-        val lPx = (projection.leftDp * density).roundToInt()
-        val tPx = (projection.topDp * density).roundToInt()
-        val wPx = (projection.widthDp * density).roundToInt().coerceAtLeast(1)
-        val hPx = (projection.heightDp * density).roundToInt().coerceAtLeast(1)
-
-        if (binding.leftPx != lPx || binding.topPx != tPx || binding.widthPx != wPx || binding.heightPx != hPx) {
-            val sizeChanged = binding.widthPx != wPx || binding.heightPx != hPx
-            binding.leftPx = lPx
-            binding.topPx = tPx
-            binding.widthPx = wPx
-            binding.heightPx = hPx
-            val lp = FrameLayout.LayoutParams(wPx, hPx)
+        val place = projection.place(density)
+        val was = binding.place
+        binding.place = place
+        val resized = was == null || was.width != place.width || was.height != place.height
+        if (resized || was?.left != place.left || was.top != place.top) {
+            val lp = FrameLayout.LayoutParams(place.width, place.height)
             lp.gravity = Gravity.LEFT or Gravity.TOP
-            lp.leftMargin = lPx
-            lp.topMargin = tPx
+            lp.leftMargin = place.left
+            lp.topMargin = place.top
             binding.view.layoutParams = lp
-            if (sizeChanged) {
-                updateTransform(binding)
-            }
+            if (resized) updateTransform(binding)
         }
 
         // Clip TextureView in its own local coordinates so it never bleeds past enclosing
         // scroll/clip containers even while an ancestor applies scale or rotation.
-        val needsClip = projection.localClipLeftDp > 0.5f ||
-            projection.localClipTopDp > 0.5f ||
-            projection.localClipRightDp < projection.widthDp - 0.5f ||
-            projection.localClipBottomDp < projection.heightDp - 0.5f
-        if (needsClip) {
-            val cl = (projection.localClipLeftDp * density).roundToInt().coerceIn(0, wPx)
-            val ct = (projection.localClipTopDp * density).roundToInt().coerceIn(0, hPx)
-            val cr = (projection.localClipRightDp * density).roundToInt().coerceIn(cl, wPx)
-            val cb = (projection.localClipBottomDp * density).roundToInt().coerceIn(ct, hPx)
-            val prev = binding.clipRect
-            if (prev == null || prev.left != cl || prev.top != ct || prev.right != cr || prev.bottom != cb) {
-                val rect = Rect(cl, ct, cr, cb)
-                binding.clipRect = rect
-                binding.view.clipBounds = rect
-            }
-        } else if (binding.clipRect != null) {
-            binding.clipRect = null
-            binding.view.clipBounds = null
-        }
+        if (was?.clip != place.clip) binding.view.clipBounds = place.clip
 
         val radiusPx = node.videoRadius(density)
         if (binding.radiusPx != radiusPx) {
@@ -1451,10 +1426,11 @@ internal class ExactVideoHost(
             scene: SceneState,
             node: SceneNode,
             hiddenReorderRowId: Int = 0,
+            density: Float = 0f,
             transformFor: (Int) -> GestureController.TransformState? = { null },
         ): VideoProjection? {
             if (node.kind != KIND_VIDEO) return null
-            return projectMediaGeometry(scene, node, hiddenReorderRowId, transformFor)
+            return projectMediaGeometry(scene, node, hiddenReorderRowId, density, transformFor)
         }
 
         fun planPreparedPlayback(

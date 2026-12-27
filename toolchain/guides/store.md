@@ -326,6 +326,21 @@ If `host.ios.mailClient` is `true`, the profile must set
 on request. Register `mailto` in every build. The publisher checks both
 the scheme and the entitlement in the archive and the exported app.
 
+Two settings under `host.ios` request memory entitlements. For each one
+that is `true`, enable its capability for the App ID and regenerate the
+profile, which must set the matching entitlement to `true`:
+
+- `extendedVirtualAddressing` requests a larger virtual address space.
+  Enable Extended Virtual Addressing. The entitlement is
+  `com.apple.developer.kernel.extended-virtual-addressing`.
+- `increasedMemoryLimit` requests a higher memory limit. Enable Increased
+  Memory Limit. The entitlement is
+  `com.apple.developer.kernel.increased-memory-limit`.
+
+An app prepared with `ios` is signed with each requested entitlement. An
+imported `ios-archive` must already carry them. The publisher checks them
+in the signed archive and the exported app.
+
 If you prepare the input with `ios` and the app's `grants` include
 `notifications.push`, the profile must set `aps-environment` to
 `production`. If an `ios` input links an app-owned provider that

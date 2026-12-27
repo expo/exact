@@ -103,7 +103,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let pressable = flags & exact_scene::flag::PRESSABLE != 0
                 || session.handler(id, EventKind::Press).is_some()
                 || self.view_binding(id, EventKind::Press).is_some();
-            (pressable && self.shown_mount(&reader, &shown, id).is_some()).then_some(node)
+            let shows = || self.shown_mount(&reader, &shown, id).is_some();
+            (pressable && shows() && !self.beyond_inner_list(id)).then_some(node)
         });
         Ok(named.collect())
     }

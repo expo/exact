@@ -27,6 +27,7 @@ pub(super) struct Origin {
     pub(super) account_sources: bool,
     pub(super) account_secrets: bool,
     pub(super) account_gestures: bool,
+    pub(super) account_modal_panels: bool,
     pub(super) account_clipboard: bool,
     pub(super) account_files: bool,
     /// The app can open a second window, so its scenes share one origin (LLP 1172.009.001).
@@ -188,6 +189,7 @@ pub(super) fn select_collection(
             origin.account_files = true;
         }
         origin.account_gestures = super::swift_hooks::needs_gesture_bridge(&plan.0);
+        origin.account_modal_panels = crate::selection::modal_panels(&plan.0);
         origin.account_clipboard = exact_core_plan::clipboard_writer_required(&plan.0);
         origin.account_images = crate::selection::native(&plan.0, "Image");
         origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
@@ -280,6 +282,7 @@ impl Origin {
                             account_files: false,
                             account_windows: false,
                             account_gestures: false,
+                            account_modal_panels: false,
                             account_clipboard: false,
                         },
                     ));

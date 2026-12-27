@@ -448,6 +448,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             focus,
             "}",
             include_str!("../swift/Router.swift"),
+            include_str!("../swift/ScaleFactors.swift"),
             include_str!("../swift/Transform.swift"),
             include_str!("../swift/BitmapCache.swift"),
             include_str!("../swift/BoxShadow.swift"),

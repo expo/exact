@@ -255,13 +255,12 @@ fn dialog_products_select_their_constructor_and_acknowledgement_together() {
         assert_eq!(create, format!("{prefix}create_styled_inputs_dialogs"));
         assert!(header.contains(&format!("{prefix}acknowledge_dialogs")));
         assert!(header.contains(&format!("{prefix}set_presented_dialogs")));
-        assert_eq!(
-            swift,
-            format!(
-                "let takeDialogCommands = {prefix}acknowledge_dialogs\n\
-                     let publishDialogStack = {prefix}set_presented_dialogs\n"
-            )
-        );
+        assert!(swift.contains(&format!(
+            "let takeDialogCommands = {prefix}acknowledge_dialogs"
+        )));
+        assert!(swift.contains(&format!(
+            "{prefix}set_presented_dialogs(session, open, count, host?.snapshot?.raw)"
+        )));
     }
 }
 
