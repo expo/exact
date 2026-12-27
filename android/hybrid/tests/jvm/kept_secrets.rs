@@ -30,22 +30,35 @@ fn kept_secrets_seal_with_a_device_key_and_refuse_each_seed() {
     let fixed = "GCMParameterSpec(TAG_BITS, ByteArray(IV_BYTES))";
     let fixed_iv = format!("cipher.init(Cipher.ENCRYPT_MODE, key, {fixed})");
     let seeds = [
+        ("utf16", "utf8-name", "Charsets.UTF_8", "Charsets.UTF_16"),
         (
             "unbound",
+            "bound-name",
             "cipher.updateAAD(name.toByteArray(Charsets.UTF_8))",
             "Unit",
         ),
         (
             "fixediv",
+            "fresh-iv",
             "cipher.init(Cipher.ENCRYPT_MODE, key)",
             fixed_iv.as_str(),
         ),
-        ("keepnames", retire, ""),
-        ("everyfile", retire, "check(file.delete())"),
-        ("lostthrows", "else return null", "else error(\"lost\")"),
-        ("refusednull", open, swallow),
+        ("keepnames", "lost-retires-names", retire, ""),
+        (
+            "everyfile",
+            "lost-keeps-lease",
+            retire,
+            "check(file.delete())",
+        ),
+        (
+            "lostthrows",
+            "lost-reads-absent",
+            "else return null",
+            "else error(\"lost\")",
+        ),
+        ("refusednull", "bound-name", open, swallow),
     ];
-    for (name, from, to) in seeds {
+    for (name, _, from, to) in seeds {
         assert_eq!(source.matches(from).count(), 1, "{name} seed");
         let seeded = source
             .replacen(
@@ -71,7 +84,7 @@ fn kept_secrets_seal_with_a_device_key_and_refuse_each_seed() {
             .arg("-cp")
             .arg(std::env::join_paths([&jar, &stdlib, &sdk]).unwrap())
             .arg("exact.android.KeptSecretsTest")
-            .args(seeds.map(|(name, ..)| name)),
+            .args(seeds.into_iter().flat_map(|(name, case, ..)| [name, case])),
         "java KeptSecretsTest",
     );
     let receipt = format!("KeptSecretsTest passed; refused {} seeds", seeds.len());
