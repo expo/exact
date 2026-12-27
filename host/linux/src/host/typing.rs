@@ -3,7 +3,8 @@
 //! exact2's keyboard does (`host/painted/src/presenter/shortcuts.rs` and
 //! `keyboard_tests.rs`), which is what the web does.
 
-use super::{After, Calls, Editing, Editor, Host, Http};
+use super::{field_value, After, Calls, Editing, Editor, Host, Http};
+use crate::answer::Typed;
 use crate::font;
 use crate::keymap;
 use crate::keys::{Held, Keys};
@@ -27,6 +28,26 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
+    /// Ok on the field `field`: put the system's keyboard up for it, titled with the
+    /// field's name. The keys are the keyboard's until it gives its text.
+    pub(super) fn ask_keyboard(&mut self, field: u32) {
+        let Some(keyboard) = self.keyboard.as_mut().filter(|_| self.typing.is_none()) else {
+            return;
+        };
+        let Some(item) = self.snapshot.item(field) else {
+            return;
+        };
+        let title = self.snapshot.name(field).unwrap_or_default();
+        let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
+        self.typing = Some(Box::new(Asked {
+            field,
+            generation: item.node.generation,
+            text: text.to_string(),
+            reply: None,
+        }));
+        keyboard(&title, text, Typed::into(self.mailbox.clone()));
+    }
+
     /// Focus events share the input queue with text changes. A blur
     /// belongs to the edit that started it, even if the field survives.
     /// `other` is the node and generation of the other element of the move.

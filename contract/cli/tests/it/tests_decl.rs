@@ -468,6 +468,28 @@ fn a_test_resizes_the_window_mid_test() {
 }
 
 #[test]
+fn a_test_names_the_bytes_of_a_file_that_a_request_sends() {
+    let line = |rest: &str| {
+        contract::tests(&format!(
+            "test \"t\"\n  expect request PUT \"/up\" {rest}\n"
+        ))
+    };
+    let json = |rest| contract::tests_json(&line(rest).unwrap());
+    let sent = r#""method":"PUT","url":"/up","body":null,"file":"a.jpg""#;
+    assert!(json(r#"file "a.jpg""#).contains(&format!("{sent},\"line\"")));
+    assert!(json(r#"file "a.jpg" bytes 2 6"#).contains(&format!("{sent},\"bytes\":[2,6],\"line\"")));
+    for rest in [
+        r#"file"#,
+        r#"file "a.jpg" bytes 2"#,
+        r#"file "a.jpg" bytes 6 2"#,
+        r#"file "a.jpg" bytes 0.5 2"#,
+        r#"file "a.jpg" {"a":1}"#,
+    ] {
+        assert!(line(rest).is_err(), "{rest}");
+    }
+}
+
+#[test]
 fn a_test_closes_the_window_as_its_close_button_does() {
     // `beforeunload` and "Save changes?" are driven.
     let tests = contract::tests("test \"t\"\n  type \"note\" \"x\"\n  close\n").unwrap();
@@ -507,6 +529,12 @@ fn a_test_answers_a_held_picker_by_its_node() {
     );
     assert!(
         json.contains("{\"op\":\"pick\",\"target\":\"open-directory\",\"paths\":[],\"line\":5}"),
+        "{json}"
+    );
+    let failed = contract::tests("test \"t\"\n  pick \"files\" error\n").unwrap();
+    let json = contract::tests_json(&failed);
+    assert!(
+        json.contains(r#""target":"files","paths":[],"error":true,"line":2}"#),
         "{json}"
     );
     let e = contract::tests("test \"t\"\n  pick \"folder-input\"\n").unwrap_err();

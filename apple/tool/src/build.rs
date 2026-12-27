@@ -432,7 +432,8 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
-        sources.swift(own.config.canonical, "swift/Canonical");
+        sources.swift(own.config.canonical, "canonical/UIKitPages");
+        sources.swift(own.config.canonical, "canonical/Pages");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -446,7 +447,8 @@ fn build_at(
         let mut owner = swift_hooks::owner_policy(&plan);
         paths::admit_hatches(&owner, &sdk)?;
         let fold_env = owner.select_geometry(&plan, is_resident, dynamic_core, canvas);
-        owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
+        owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
+        owner.scroll_drag_start |= owner.scroll_drag_end;
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
         hooks.viewport =
             is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;

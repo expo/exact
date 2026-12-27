@@ -2,15 +2,6 @@
 use super::*;
 use exact_core::SmallSort;
 
-/// The only import failure a handler receives. Keep provider URLs and system errors private.
-#[cfg(any(
-    feature = "form-controls",
-    not(exact_core_product),
-    exact_file_error,
-    all(exact_host_appkit, exact_mac_file_drops)
-))]
-pub(crate) const COPY_FAILED: &str = "copy-failed";
-
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -30,6 +21,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
 mod desktop {
     use super::*;
+    use crate::input::controls::COPY_FAILED;
     use exact_plan::EventKind;
     use exact_scene::Snapshot;
 

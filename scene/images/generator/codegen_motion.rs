@@ -26,6 +26,7 @@ struct MotionSpec {
     view_x: u32,
     view_y: u32,
     max_linear_stops: u8,
+    max_steps: u16,
     prop_opacity: u8,
     prop_translate: u8,
     prop_scale: u8,
@@ -84,7 +85,8 @@ fn parse_spec(table: &Value) -> MotionSpec {
             "ease_out",
             "ease_in_out",
             "cubic_bezier",
-            "piecewise_linear"
+            "piecewise_linear",
+            "steps"
         ]
     );
     let timeline = table["timeline"].as_array().unwrap();
@@ -113,6 +115,7 @@ fn parse_spec(table: &Value) -> MotionSpec {
         view_x: table["view_consumers"]["x"].as_u64().unwrap() as u32,
         view_y: table["view_consumers"]["y"].as_u64().unwrap() as u32,
         axis_drag: table["timeline_axis_flags"]["drag"].as_u64().unwrap() as u8,
+        max_steps: table["max_steps"].as_u64().unwrap().try_into().unwrap(),
         max_linear_stops: table["max_linear_stops"].as_u64().unwrap() as u8,
         prop_opacity: table["prop_mask"]["opacity"].as_u64().unwrap() as u8,
         prop_translate: table["prop_mask"]["translate"].as_u64().unwrap() as u8,
@@ -171,6 +174,7 @@ pub const ENTRY_PAUSED: u8 = {entry_paused};
 pub const TIMELINE_VERSION: u8 = {timeline_version};
 pub const AXIS_HORIZONTAL: u8 = {axis_horizontal};
 pub const AXIS_DRAG: u8 = {axis_drag};
+pub const MAX_STEPS: u16 = {max_steps};
 /// Reserved consumer IDs keep the view axis independent of any named source on the same node.
 pub const VIEW_Y: u32 = {view_y};
 pub const VIEW_X: u32 = {view_x};
@@ -196,6 +200,7 @@ pub enum WireEasing {{
     CubicBezier {{ x1: f32, y1: f32, x2: f32, y2: f32 }},
     /// Piecewise-linear `linear(...)` stops `(input, output)` with inputs sorted in `0..=1`.
     PiecewiseLinear(Vec<(f32, f32)>),
+    Steps {{ count: u16, position: u8 }},
 }}
 
 #[derive(Clone, Debug, PartialEq)]
@@ -256,6 +261,11 @@ fn validate_easing(e: &WireEasing) -> Result<(), &'static str> {{
             }}
             if !(0.0..=1.0).contains(x1) || !(0.0..=1.0).contains(x2) {{
                 return Err("cubic-bezier x control point outside 0..=1");
+            }}
+        }}
+        WireEasing::Steps {{ count, position }} => {{
+            if !(1..=MAX_STEPS).contains(count) || *position > 3 || (*count == 1 && *position == 2) {{
+                return Err("invalid step count or position");
             }}
         }}
         WireEasing::PiecewiseLinear(stops) => {{
@@ -344,6 +354,11 @@ fn push_u32(out: &mut Vec<u8>, v: u32) {{
 
 fn push_easing(out: &mut Vec<u8>, e: &WireEasing) {{
     match e {{
+        WireEasing::Steps {{ count, position }} => {{
+            out.push(7);
+            out.extend_from_slice(&count.to_le_bytes());
+            out.push(*position);
+        }}
         WireEasing::Linear => out.push(0),
         WireEasing::Ease => out.push(1),
         WireEasing::EaseIn => out.push(2),
@@ -579,6 +594,7 @@ impl<'a> WireCursor<'a> {{
                 }}
                 WireEasing::PiecewiseLinear(stops)
             }},
+            7 => WireEasing::Steps {{ count: self.u16()?, position: self.u8()? }},
             _ => return Err("unknown easing kind"),
         }};
         validate_easing(&e)?;
@@ -749,6 +765,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
         view_x = s.view_x,
         view_y = s.view_y,
         max_linear_stops = s.max_linear_stops,
+        max_steps = s.max_steps,
         entry_valid = entry_valid,
         prop_opacity = s.prop_opacity,
         prop_translate = s.prop_translate,
@@ -793,6 +810,7 @@ enum MotionEasingSpec: Equatable {{
   case easeInOut
   case cubicBezier(Float, Float, Float, Float)
   case piecewiseLinear([MotionLinearStop])
+  case steps(Int, UInt8)
 }}
 
 struct MotionLinearStop: Equatable {{
@@ -932,6 +950,11 @@ enum MotionWire {{
           stops.append(MotionLinearStop(input: inp, output: outp))
         }}
         return .piecewiseLinear(stops)
+      case 7:
+        guard let count = u16(), count >= 1, count <= {max_steps},
+          let position = u8(), position < 4, count > 1 || position != 2
+        else {{ return nil }}
+        return .steps(Int(count), position)
       default: return nil
       }}
     }}
@@ -1090,6 +1113,7 @@ enum MotionWire {{
         view_x = s.view_x,
         view_y = s.view_y,
         max_linear_stops = s.max_linear_stops,
+        max_steps = s.max_steps,
         entry_valid = entry_valid,
         prop_opacity = s.prop_opacity,
         prop_translate = s.prop_translate,

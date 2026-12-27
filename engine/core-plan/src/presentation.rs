@@ -54,12 +54,14 @@ pub fn hears_pan(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Pan)
 }
 
-/// Only a pan whose dataset can switch it off needs the condition reader.
+/// A native pan reads its dataset when a condition or a start band governs recognition.
 pub fn conditional_pan(plan: &Plan) -> bool {
-    plan.strings.iter().any(|key| key == "exact-pan")
-        && crate::native_tables::listeners(plan, EventKind::Pan).any(|(_, node)| {
-            dataset_key::<false>(plan, &node, "exact-pan", None) != Some(DatasetKey::Absent)
-        })
+    ["exact-pan", "exact-pan-start"].into_iter().any(|key| {
+        plan.strings.iter().any(|s| s == key)
+            && crate::native_tables::listeners(plan, EventKind::Pan).any(|(_, node)| {
+                dataset_key::<false>(plan, &node, key, None) != Some(DatasetKey::Absent)
+            })
+    })
 }
 
 pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
@@ -1157,6 +1159,38 @@ pub fn gesture_spec(dataset: &str) -> Option<String> {
     exact_core_eval::native_props::string_property(dataset, GESTURE)
 }
 
+/// Bits 6 and 7 of the transform's touch policy name the physical side. The high
+/// 24 bits carry a positive length rounded to 16 fraction bits. Zero means auto.
+pub fn pan_start(dataset: &str, rtl: bool) -> u32 {
+    let Some(value) = exact_core_eval::native_props::string_property(dataset, "exact-pan-start")
+    else {
+        return 0;
+    };
+    let Some((side, length)) = value.split_once(' ') else {
+        return 0;
+    };
+    let edge = match side {
+        "left" => 0,
+        "right" => 1,
+        "top" => 2,
+        "bottom" => 3,
+        "inline-start" => u32::from(rtl),
+        "inline-end" => u32::from(!rtl),
+        _ => return 0,
+    };
+    let Some(px) = length
+        .strip_suffix("px")
+        .and_then(|n| n.parse::<f32>().ok())
+    else {
+        return 0;
+    };
+    if !px.is_finite() || px <= 0.0 {
+        return 0;
+    }
+    let width = ((px.to_bits() + 64) >> 7).clamp(1, f32::MAX.to_bits() >> 7);
+    (width << 8) | (edge << 6)
+}
+
 /// Whether the condition of `pan=(off ? none : action)` has its pan off.
 pub fn pan_off(dataset: &str) -> bool {
     exact_core_eval::native_props::string_property(dataset, "exact-pan").as_deref() == Some("none")
@@ -1326,5 +1360,13 @@ pub fn append_caption(text: &mut String, raw: &str, space: u8) {
         } else if !text.is_empty() && !text.ends_with([' ', '\n']) {
             text.push(' ');
         }
+    }
+}
+
+#[test]
+fn pan_start_requires_a_positive_finite_distance() {
+    for length in ["0", "-5", "NaN", "inf"] {
+        let data = alloc::format!(r#"{{"exact-pan-start":"right {length}px"}}"#);
+        assert_eq!(pan_start(&data, false), 0, "{length}");
     }
 }

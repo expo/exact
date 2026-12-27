@@ -343,8 +343,9 @@ extension ExactMacAppDelegate {
     send(.leftMouseDown, origin.x, y: origin.y, at: t)
     send(.leftMouseDragged, origin.x + 2, y: origin.y, at: t + 0.03125)
     send(.leftMouseDragged, origin.x + 12, y: origin.y + 4, at: t + 0.0625)
-    until("pan from down") {
+    until("the first move narrows the band without ending the pan") {
       text("pan-state") == "12/4/M/" && midpoint(thumb).x == origin.x + 12
+        && thumb.pointerTarget.touch >> 8 != 0
     }
     send(.leftMouseDragged, origin.x + 15, y: origin.y + 6, at: t + 0.09375)
     send(.leftMouseDragged, origin.x + 20, y: origin.y + 8, at: t + 0.125)
@@ -378,7 +379,8 @@ extension ExactMacAppDelegate {
 
     let card = host.views[find("card")!]! as! SceneBoxView
     let mode = host.views[find("mode")!]!
-    let start = card.convert(NSPoint(x: card.bounds.maxX - 32, y: 10), to: host)
+    // The point is 42 local points from the right and 31.5 after scaling.
+    let start = card.convert(NSPoint(x: card.bounds.maxX - 42, y: 10), to: host)
     precondition(host.contentHit(at: point(start.x, start.y)) === card)
     func grade(_ type: NSEvent.EventType, _ offset: CGFloat = 0) {
       send(type, start.x + offset, y: start.y)
@@ -429,6 +431,14 @@ extension ExactMacAppDelegate {
     until("pointer survives cancellation") {
       text("pointer") == "MMU" && text("log") == "MKBBBMKOBBBMK"
     }
+
+    toggle("MKBBBMKOBBBMKB")
+    let outside = card.convert(NSPoint(x: card.bounds.maxX - 52, y: 10), to: host)
+    precondition(host.contentHit(at: point(outside.x, outside.y)) === card)
+    send(.leftMouseDown, outside.x, y: outside.y)
+    send(.leftMouseDragged, outside.x + 12, y: outside.y)
+    send(.leftMouseUp, outside.x + 12, y: outside.y)
+    until("outside the card band the parent pans") { text("log") == "MKBBBMKOBBBMKBO" }
 
     host.updatePointerTarget(windowPoint: point(283))
     guard host.currentCursor == .resizeLeftRight else { fatalError("missing divider cursor") }
