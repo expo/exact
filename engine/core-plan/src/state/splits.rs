@@ -21,6 +21,7 @@ use exact_core_eval::routes::{
 };
 use exact_plan::{Plan, SlotsId, Value};
 
+use exact_core::layout_seam::Constraints;
 pub use exact_core::layout_seam::OwnerBlock;
 
 #[derive(Clone, Copy)]
@@ -28,6 +29,8 @@ struct PaneBounds {
     left: i32,
     width: i32,
     height: Option<i32>,
+    /// A sheet whose window ends at the bars.
+    clear: bool,
 }
 
 fn detents(plan: &Plan, route_one_based: u32) -> impl Iterator<Item = &str> {
@@ -110,6 +113,21 @@ impl SavedPane {
             next.ignored = bits as u8;
         }
         (next != self.policy).then_some(next)
+    }
+
+    /// The mounted controller, or a sheet that no bar reaches.
+    fn holder(&self) -> Option<OwnerBlock> {
+        let clear = || {
+            let sheet = self.bounds.filter(|b| b.clear)?;
+            Some(OwnerBlock {
+                size: Constraints {
+                    width: sheet.width,
+                    height: sheet.height.unwrap_or_default(),
+                },
+                ..Default::default()
+            })
+        };
+        self.owner.or_else(clear)
     }
 
     /// A mounted controller supersedes the route projection until it withdraws its report.
@@ -485,7 +503,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             self.core.turn(|turn| {
                 pane.apply(turn, slot, previous)?;
                 pane.stand(turn, slot)?;
-                turn.set_owner(slot, pane.owner, pane.container())
+                turn.set_owner(slot, pane.holder(), pane.container())
             })?;
         } else if !policy_changed {
             return Ok(false);
@@ -572,7 +590,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         loop {
             x += i64::from(bounds.x);
             y += i64::from(bounds.y);
-            let reported = saved.get(&id).and_then(|pane| pane.owner);
+            let reported = saved.get(&id).and_then(SavedPane::holder);
             if reported.is_some() || parent.is_none() {
                 let owner = reported.or(document);
                 let rect = [x, y, width, height];
@@ -696,6 +714,7 @@ fn projected_bounds(column: &ColumnRect) -> Option<PaneBounds> {
         },
         width: units(column.width_px),
         height: None,
+        clear: false,
     })
 }
 
@@ -720,7 +739,7 @@ fn set_pane_bounds(
     pane.compact_width = compact_width;
     pane.covered = covered;
     if pane.container() != previous_size {
-        turn.set_owner(slot, None, pane.container())?;
+        turn.set_owner(slot, pane.holder(), pane.container())?;
     }
     pane.apply(turn, slot, previous)?;
     pane.stand(turn, slot)?;
@@ -928,6 +947,8 @@ pub(super) fn route_columns(
                     left: 0,
                     width: w,
                     height: (!fit_content).then_some(h),
+                    // UIKit reports the insets of each controller instead.
+                    clear: cfg!(exact_android_canvas),
                 });
             visit_bounds.push((item.visit_id, modal_size));
         }
@@ -1070,6 +1091,7 @@ macro_rules! column_layout {
                     left: 0,
                     width: 0,
                     height: None,
+                    clear: false,
                 }))
             }
 

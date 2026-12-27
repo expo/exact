@@ -2977,21 +2977,20 @@ around it a height, such as `height="100%"` on the app's outermost `column`.
 `exact check` warns about a `flex=1` with no space to fill
 (`lower-view-no-height`).
 
-If an Android widget draws text, add the distance in dp from its top to the
-baseline of its first line, as in
-`events.intrinsicSize(width, height, firstBaseline)`. A row with
-`align-items="baseline"` then lines that text up with the text beside the
-widget.
+If a widget draws text, add the distance from its top to the baseline of its
+first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
+Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
+macOS. A row with `align-items="baseline"` then lines that text up with the text
+beside the widget. [The recipe](../contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+shows how to measure it.
 
-- The baseline must lie between 0 and the height, or the call throws an
-  `IllegalArgumentException`.
+- The baseline must lie between 0 and the height. Otherwise the call throws an
+  `IllegalArgumentException` on Android, and iOS and macOS ignore the report
+  and log why.
 - Report again when only the baseline changes, for example after a font
   change.
 - A call without a baseline clears the last one, and the row then uses the
   bottom edge of the widget.
-
-On iOS and macOS, `events.intrinsicSize` takes a size only, so such a row uses
-the bottom edge there.
 
 On Android, a widget is a view behind the page, seen through an opening cut
 in it. The opening also removes text, images and borders that come before the
