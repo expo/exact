@@ -215,6 +215,10 @@ exact build macos --release --profile direct --dmg \
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 
+Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
+
+For [iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), require `device.icloud-documents` in the Swift module and grant the container in `app.json`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+
 ### Include a signed helper
 
 A direct release can carry one command-line tool that your Swift module runs. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.

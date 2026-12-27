@@ -810,6 +810,7 @@ fn refresh_checks_distinguish_pending_sources_and_result_mismatches() {
         "next-trains".into(),
         Entry {
             admission: None,
+            public: [false; 8],
             declaration: Declaration::Widget(widget()),
             plan,
         },
