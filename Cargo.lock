@@ -2094,6 +2094,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-filesystem",
  "exact-governs",
+ "exact-grants",
  "exact-js-ts-build",
  "exact-linux-api",
  "exact-location",
