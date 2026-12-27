@@ -25,7 +25,7 @@ component Card:
 - **Properties:** `translate`, `scale`, `rotate`, `opacity`, `color`, `background-color`, `border-color` and each side, `-exact-tint-color`, `box-shadow`, a numeric `height`, and the SVG properties `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and `d`. Layout properties such as `width`, `margin` and `gap` are refused with `lower-attr-value`: use `-exact-layout-transition` for them.
 - **Easings:** `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `cubic-bezier()`, `steps()`, `linear()` and `-exact-spring()`.
 - A node takes at most 8 transitions, each with its own duration, easing and delay. Interrupting and reversing one follow the CSS Transitions rules.
-- A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off. If `exact check android` reports `style-binding.computed`, use a literal transition list.
+- A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off.
 - Duration and easing tokens from `app.forma` can stand in for durations and easings here and in `animation` (see [Design tokens with Forma](forma.md)).
 
 | Transition | Web | iOS | macOS | Android | Linux |
@@ -48,7 +48,9 @@ component Card:
 - macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center, also while the box moves, scales or changes size. Each property keeps its own timing, and any of them can be a spring.
 - During a `height` transition on macOS, the boxes and texts around the box move with it, and a box around it grows with it. On iOS only the box itself changes over time, and what stands below takes its new place at once.
-- Android plays `opacity`, `rotate`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. On a box with a `gesture`, `translate`, `scale` and `rotate` take the timing that their `transition` gives, both when the app writes a value and when the finger lets go. So do `translate` and `scale` of a photo moved by `transformDragFor`. A property that the list does not name moves on the gesture's spring, and a bound `"none"` moves all three at once if another choice times one of them.
+- Android plays `opacity`, `rotate`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing.
+- On iOS and Android, a box with a `gesture` uses the timing that `transition` gives `translate`, `scale` and `rotate`, both when the app writes a value and when the finger lets go. The same rule applies to `translate` and `scale` on a photo moved by `transformDragFor`. A property that the list does not name moves on the gesture's spring, and a bound `"none"` moves all three at once if another choice times one of them.
+- On macOS a swipe uses the box’s `translate` transition on release. The same timing applies if the app moves the card while it is still displaced. At its authored position the card follows the usual rules for a box.
 - Android moves native text fields with a sliding or scaling panel. You can keep typing during the transition.
 - On Android, a box fading to zero stops accepting new touches at once. Video and native views take their final opacity immediately, even inside a fading box. They appear or disappear as soon as the value changes, including during a delay. A separate panel fading in over a video hides it only when the panel becomes opaque.
 - `exact check android` refuses a transition that names `opacity`, `rotate`, `scale` or `translate` but cannot play (`host.android.transition.<property>`). The last entry that matches each property wins, including `all`. On a box with a `gesture` it refuses `opacity`, and on a photo moved by `transformDragFor` also `rotate`. For example, `transition="opacity 1s, opacity 0s"` passes there because the change is immediate. On such a photo it also refuses `translate` when the value has a percentage.
@@ -373,6 +375,7 @@ component Banner:
 | `-exact-exit-animation` | Yes | Yes | Yes | Yes | Yes |
 | `-exact-layout-transition` | Yes | Yes | Yes | Yes | Refused |
 
+- A row of a [`list virtualized=true`](interactions.md#long-and-grouped-lists) does not slide on any platform. When the rows change order, each stands in its new place at once, and `exact check` warns `lower-row-motion`. To slide the rows, put the `for` in a `column` inside a `scroll`, which keeps every row mounted. For many rows, let the `for` read only the rows near the screen. A box inside a row plays its own `-exact-layout-transition`.
 - On the web, a box also plays a size that its content gives it, such as a `textarea` with `field-sizing="content"` that gains a line. Put the style on each box that should move, including the ones below or beside the box that grows. A box moves at once when the window changes size, when an image inside it loads, with reduced motion on, and when it is a row of a virtualized list. For a `dialog` or a popover, put the style on a box inside it. On the element itself, `exact check web` warns with `web.motion-ignored`.
 - macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
 - On Linux, the departing box stays in its container, over its siblings, until the animation ends. It plays the keyframe properties that `animation` plays there, and `exact check linux` refuses the others by name. The box leaves at once with GTK animations off, when its page changes, when a box around it leaves, and when it is scrolled out of view.
@@ -888,7 +891,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate`, `scale` or `translate` but cannot play. |
 | `prop.gesture.haptic` | Linux | Omit `haptic` or use `haptic=none`. |
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
-| `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, a bound `transition` on Android, or a computed `touch-action` on macOS, Android or Linux. |
+| `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
 

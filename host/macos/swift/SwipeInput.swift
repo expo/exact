@@ -67,6 +67,16 @@
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
   }
 
+  /// A switch to `none` can finish a return even when the target stays put.
+  @discardableResult
+  private func timing(_ id: UInt32, _ scene: Snapshot) -> Bool {
+    guard var row: ExactSceneTransform = scene.row(id, .transform),
+      row.transitions & (1 | 4 | 128) != 0
+    else { return false }
+    precondition(exact_gesture_set_transitions(raw, UInt64(id), &row))
+    return row.translate_timing.curve == .max
+  }
+
   private func step(_ phase: UInt32, _ point: CGPoint, _ now: Double) {
     let nodes = phase == 0 ? chain.map(UInt64.init) : []
     let state = exact_gesture_step_pointer(
@@ -84,6 +94,7 @@
       took = false
       for id in chain {
         begin(id, scene)
+        timing(id, scene)
         exact_gesture_measure(raw, UInt64(id), Double(host.views[id]?.bounds.width ?? 0))
       }
     }
@@ -161,8 +172,8 @@
           cards[id]?.spec = next
         }
       }
+      if timing(id, scene) { moved = true }
       guard CGFloat(row.tx) != card.authored else { continue }
-      // The spring takes the box from where it is to its new place.
       cards[id]?.authored = CGFloat(row.tx)
       host.views[id]?.layer?.removeAnimation(forKey: "exact.transform.translation.x")
       moved = true

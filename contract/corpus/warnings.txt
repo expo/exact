@@ -629,6 +629,14 @@ component App:
     column width=120 padding=8:
       text "Hello"
 ---
+== lower-row-motion
+component App:
+  state order = ["b", "a"]
+  view:
+    list virtualized=true height=300 estimated-item-height=40:
+      for name in order key=name:
+        text name height=40 -exact-layout-transition="300ms ease"
+---
 == lower-saved-size
 type Entry = {
   id: string,
