@@ -104,7 +104,8 @@ pub(crate) fn boot_with_plan(
 #[cfg(all(exact_vectors, not(exact_core_product)))]
 fn binds_unlinked_shapes(plan: &Plan) -> bool {
     !cfg!(exact_bound_shapes) && exact_vector::lower::binds_shapes(plan)
-        || !cfg!(exact_bound_dashes) && exact_vector::has_live_dashes(plan)
+        || !cfg!(exact_bound_dashes)
+            && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Android)
 }
 
 #[cfg(not(any(exact_vectors, exact_core_product)))]
