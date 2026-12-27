@@ -39,11 +39,15 @@ class StreamingDecoder {
       bytes = joined
     }
     const end = stream ? complete(bytes) : bytes.length
-    this.tail = stream && end < bytes.length ? bytes.slice(end) : undefined
     const decoder = this.next || this.native
-    if (!stream) this.next = undefined
-    else if (end && !this.next) this.next = new TextDecoder("utf-8", { fatal: this.fatal, ignoreBOM: true })
-    return decoder.decode(bytes.subarray(0, end))
+    this.tail = this.next = undefined
+    const text = decoder.decode(bytes.subarray(0, end))
+    if (stream) {
+      if (end < bytes.length) this.tail = bytes.slice(end)
+      if (decoder !== this.native) this.next = decoder
+      else if (end) this.next = new TextDecoder("utf-8", { fatal: this.fatal, ignoreBOM: true })
+    }
+    return text
   }
 }
 export { StreamingDecoder as TextDecoder }

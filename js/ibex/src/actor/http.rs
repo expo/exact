@@ -84,7 +84,7 @@ struct Reader {
 
 #[derive(Default)]
 pub(super) struct Exchanges {
-    /// The first of `LIMIT` roots, which hold the promises.
+    /// The first block roots the promises. The second holds the response objects that identify readers.
     roots: Option<usize>,
     /// What each request that is out uploads, by the number of its promise.
     out: BTreeMap<usize, Option<Arc<Progress>>>,
@@ -96,7 +96,7 @@ pub(super) struct Exchanges {
 impl Exchanges {
     pub(super) fn open(&mut self, vm: &mut Vm) {
         self.roots = Some(vm.push_root(Value::UNDEFINED));
-        for _ in 1..LIMIT {
+        for _ in 1..2 * LIMIT {
             vm.push_root(Value::UNDEFINED);
         }
     }
@@ -105,18 +105,29 @@ impl Exchanges {
         self.out.len() > self.readers.len() || self.readers.values().any(|r| r.reading)
     }
 
+    fn close(&mut self, vm: &mut Vm, id: u64) {
+        let reader = self.readers.remove(&id).unwrap();
+        self.out.remove(&reader.slot);
+        vm.roots.handles[self.roots.unwrap() + LIMIT + reader.slot] = Value::UNDEFINED;
+        if reader.reading {
+            self.resolve(vm, reader.slot, Ok(Value::UNDEFINED));
+        }
+    }
+
     fn read(&mut self, vm: &mut Vm, args: &[Value]) -> Result<Value, Value> {
-        let id = args.first().and_then(|v| v.as_f64()).unwrap_or_default() as u64;
-        if args.get(1) == Some(&Value::TRUE) {
-            if let Some(reader) = self.readers.remove(&id) {
-                self.out.remove(&reader.slot);
-                if reader.reading {
-                    self.resolve(vm, reader.slot, Ok(Value::UNDEFINED));
-                }
+        // Only the holder of this response may pull or cancel it. The worker's id stays native.
+        let cancel = args.get(1) == Some(&Value::TRUE);
+        let reader = self
+            .readers
+            .iter_mut()
+            .find(|(_, r)| args.first() == Some(&vm.root_at(self.roots.unwrap() + LIMIT + r.slot)));
+        if cancel {
+            if let Some((&id, _)) = reader {
+                self.close(vm, id);
             }
             return Ok(Value::UNDEFINED);
         }
-        let Some(reader) = self.readers.get_mut(&id) else {
+        let Some((&id, reader)) = reader else {
             return Err(vm.make_type_error("This response body is closed"));
         };
         let slot = reader.slot;
@@ -147,14 +158,10 @@ impl Exchanges {
                 let id = self.next_id;
                 let result = fitting(vm, head)
                     .map_err(|e| e.into_js_error(vm))
-                    .and_then(|head| http_response_js(vm, head, None))
-                    .and_then(|head| {
-                        wrap_frozen_binding(
-                            vm,
-                            &[("head", head), ("id", Value::from_f64(id as f64))],
-                        )
-                    });
-                if result.is_ok() {
+                    .and_then(|head| http_response_js(vm, head, None));
+                if let Ok(key) = result {
+                    vm.roots.handles[self.roots.unwrap() + LIMIT + number] = key;
+                    self.out.insert(number, None);
                     self.readers.insert(
                         id,
                         Reader {
@@ -190,8 +197,7 @@ impl Exchanges {
                     Err(error) => Err(error.into_js_error(vm)),
                 };
                 if !matches!(value, Ok(v) if v.is_object()) {
-                    self.readers.remove(&id);
-                    self.out.remove(&number);
+                    self.close(vm, id);
                 }
                 value
             }

@@ -20,6 +20,7 @@ void exact_http_download_install(void *, const uint8_t *, size_t, void *(*)(cons
 
 // Stores what the sender installs in the six words `worker` points to.
 const HARNESS: &str = r#"import Foundation
+func ibexReadsBody(_ head: [String]) -> Bool { head.first == "stream" }
 @_cdecl("exact_http_sender_install")
 public func capture(
   _ worker: UnsafeMutableRawPointer?,
@@ -405,14 +406,20 @@ fn streamed_replies_use_the_long_transfer_when_installed() {
         std::ptr::null_mut()
     }
     unsafe extern "C" fn long(
-        _: *const u8,
-        _: usize,
+        head: *const u8,
+        len: usize,
         _: *const u8,
         _: usize,
         out: *const c_void,
         event: Event,
     ) -> *mut c_void {
-        event(out, 3, 0, b"long".as_ptr(), 4);
+        let bytes = std::slice::from_raw_parts(head, len);
+        let name = if bytes.starts_with(b"http://") {
+            "long"
+        } else {
+            "unexpected prefix"
+        };
+        event(out, 3, 0, name.as_ptr(), name.len());
         std::ptr::null_mut()
     }
     unsafe extern "C" fn control(_: *mut c_void, _: bool) {}

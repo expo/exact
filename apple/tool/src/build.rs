@@ -114,8 +114,8 @@ pub mod actor;
 
 mod http_links;
 pub use http_links::{
-    app_download, app_http, app_upload, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER,
-    APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+    app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
+    APP_HTTP_HEADER, APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 
 /// Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
@@ -1153,6 +1153,9 @@ fn build_at(
             hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
             "swift/GestureScroll",
         );
+        if app_http {
+            registry += http_reader_link(!own.config.data_actor.is_empty());
+        }
         hooks.attach_optional_bridges(
             app_dir,
             simulator,

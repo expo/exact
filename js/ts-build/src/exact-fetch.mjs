@@ -2,7 +2,7 @@ import { fetch as request, readBody } from "exact:http"
 
 export async function fetch(url, options = {}) {
   if (typeof readBody !== "function") throw new TypeError("Call exact:fetch in a dataActor source")
-  const { head, id } = await request(url, options, true)
+  const head = await request(url, options, true)
   let locked = false
   let closed = false
   let pending
@@ -10,14 +10,14 @@ export async function fetch(url, options = {}) {
   async function cancel() {
     if (!closed) {
       closed = true
-      readBody(id, true)
+      readBody(head, true)
     }
   }
 
   async function pull() {
     if (!closed) {
       try {
-        const bytes = await readBody(id)
+        const bytes = await readBody(head)
         if (!closed && bytes) return { done: false, value: new Uint8Array(bytes) }
         closed = true
       } catch (e) {

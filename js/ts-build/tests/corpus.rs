@@ -630,6 +630,11 @@ fn data_actor_requires_a_fetch_grant() {
     let bytes = compile(&both, &actor).unwrap();
     assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
     assert!(!bytes.windows(14).any(|part| part == b"net.fetch self"));
+    let types = r#"import type {fetch} from "exact:fetch"
+import {type Body} from "exact:fetch"
+type Result = Awaited<ReturnType<typeof fetch>>
+export async function session() { return 1 }"#;
+    compile(types, &[]).unwrap();
     let stream = r#"import {fetch} from "exact:fetch"
 export const grants = "net.fetch https://api.example.test"
 export async function session() {
