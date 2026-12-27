@@ -273,7 +273,10 @@ fn silhouette(role: &str, pixels: usize) -> Vec<String> {
     let mut edges = Vec::new();
     let (mut start, mut at) = ([0f32; 2], [0f32; 2]);
     for part in path.split(';').filter(|part| !part.is_empty()) {
-        let n: Vec<f32> = part[1..].split(',').filter_map(|n| n.parse().ok()).collect();
+        let n: Vec<f32> = part[1..]
+            .split(',')
+            .filter_map(|n| n.parse().ok())
+            .collect();
         match &part[..1] {
             "M" => (start, at) = ([n[0], n[1]], [n[0], n[1]]),
             "C" => {
