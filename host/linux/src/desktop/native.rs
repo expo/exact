@@ -503,7 +503,7 @@ mod sets;
 pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-pub(super) use fields::{editor, Editors};
+pub(super) use fields::{editor, keep_language, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
@@ -661,6 +661,7 @@ impl Native {
                     b.insert(at, &text[..fits]);
                 });
                 field.buffer().connect_changed(move |b| {
+                    fields::keep_language(b);
                     let (start, end) = b.bounds();
                     changed(b.text(&start, &end, true).into());
                 });
@@ -1092,6 +1093,7 @@ impl Native {
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
+            fields::speak_entry(field, c.language);
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
@@ -1144,6 +1146,7 @@ impl Native {
             edit.limit.set(c.meta.maxlength());
             hints::apply(field, c, edit);
             let buffer = field.buffer();
+            fields::speak_area(field, c.language);
             let differs = || {
                 let (a, b) = buffer.bounds();
                 buffer.text(&a, &b, true).as_str() != c.title
