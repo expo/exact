@@ -97,7 +97,7 @@ class DescriptionTest {
         val words = "Größe".toByteArray()
         val next = 0x26.toByte()
         val sent = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
-        sent.put(0x2a).putInt(words.size).put(words).put(next).flip()
+        sent.put(0x2c).putInt(words.size).put(words).put(next).flip()
         scene.readDescription(button, sent)
         assertEquals("Größe", button.description)
         assertEquals(next, sent.get(sent.position()))

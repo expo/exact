@@ -521,7 +521,7 @@ impl Mirror {
                     set
                 });
                 node.description = String::new();
-                if has_hints == 0x2a {
+                if has_hints == 0x2c {
                     node.description = r.string();
                     has_hints = r.u8();
                 }

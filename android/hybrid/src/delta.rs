@@ -1251,7 +1251,7 @@ impl Session {
                     // The other settings of the element follow, each after U+0001.
                     let text = row.split('\u{1}').next().unwrap_or_default();
                     if !text.is_empty() {
-                        buf.push(0x2a);
+                        buf.push(0x2c);
                         push_str(&mut buf, text);
                     }
                 }

@@ -7,7 +7,7 @@ import java.nio.ByteBuffer
 
 internal const val DESCRIPTIONS = true
 
-private const val TAG = 0x2a
+private const val TAG = 0x2c
 
 open class DescribedNode : DecoratedNode() {
     /** The text of `aria-description`, or of the elements that `aria-describedby` names. */
