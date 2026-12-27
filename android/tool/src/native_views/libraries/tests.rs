@@ -1145,6 +1145,31 @@ fn refusals(library: &std::path::Path, r8: &std::path::Path) -> Vec<String> {
 }
 
 #[test]
+fn seeded_a_library_with_resources_needs_a_package_that_javac_accepts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("lib.aar");
+    for (attribute, found) in [
+        ("", Some("no package")),
+        (r#" package="widgets""#, Some("package 'widgets'")),
+        (r#" package="example.new""#, Some("package 'example.new'")),
+        (r#" package="example.newer""#, None),
+    ] {
+        let manifest = format!("<manifest{attribute}/>");
+        let entries: [(&str, &[u8], u16); 2] = [
+            ("AndroidManifest.xml", manifest.as_bytes(), 0),
+            ("res/values/strings.xml", b"<resources/>", 0),
+        ];
+        let aar = crate::hybrid_fixture::zip(&entries, false, None);
+        std::fs::write(&path, aar).unwrap();
+        let errors = refusals(&path, &tmp.path().join("absent.jar"));
+        let expected = found.map(|found| {
+            format!("lib.aar!/AndroidManifest.xml: expected an Android library package, found {found}. Set a qualified package name without Java keywords.")
+        });
+        assert_eq!(errors, Vec::from_iter(expected), "{attribute}");
+    }
+}
+
+#[test]
 fn seeded_rule_folders_name_a_strict_version_and_need_no_installed_r8() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("lib.jar");

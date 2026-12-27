@@ -1117,6 +1117,12 @@ def notice(source, text):
         with entry.open('xb') as f:
             f.writelines((source.encode(), b'\n', text, b'\n'))
 
+# javac compiles this library's R class in its package (JLS 3.9).
+reserved = '''abstract assert boolean break byte case catch char class const continue default do double else enum
+extends final finally float for goto if implements import instanceof int interface long native new package private
+protected public return short static strictfp super switch synchronized this throw throws transient try void volatile
+while true false null _'''.split()
+
 def resources(z, source, digest, xml, jars):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
     if not entries:
@@ -1125,8 +1131,11 @@ def resources(z, source, digest, xml, jars):
         namespace = ET.fromstring(xml).get('package', '')
     except (ET.ParseError, ValueError, LookupError):
         return
-    if not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*(?:[.][a-zA-Z_][a-zA-Z0-9_]*)+',namespace):
-        refuse(source + '!/AndroidManifest.xml', 'expected an Android library package', 'Set a qualified package name')
+    if (not re.fullmatch(r'[a-zA-Z_][a-zA-Z0-9_]*(?:[.][a-zA-Z_][a-zA-Z0-9_]*)+',namespace)
+            or not set(reserved).isdisjoint(namespace.split('.'))):
+        found = f'package {namespace!r}' if namespace else 'no package'
+        refuse(source + '!/AndroidManifest.xml', 'expected an Android library package, found ' + found,
+               'Set a qualified package name without Java keywords')
     pins.append(dict(key=namespace, digest=digest, via=source))
     # AAPT2 generates this library's R classes after staging.
     jars['res'] = digest
