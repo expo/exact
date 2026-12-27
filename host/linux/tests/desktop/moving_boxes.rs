@@ -144,6 +144,32 @@ fn seeded_unplayed_motion_is_refused_by_its_own_name() {
 }
 
 #[test]
+fn seeded_color_moves_on_a_text_and_only_there() {
+    let text = "        text \"Inside\"";
+    for (style, on_text) in [
+        ("transition=\"color 1s\"", true),
+        ("transition=\"all 1s\"", true),
+        ("animation=\"tint 1s\"", true),
+        ("transition=\"color 1s\"", false),
+        ("animation=\"tint 1s\"", false),
+    ] {
+        let color = r##"color=(open ? "#ff0000" : "#00ff00")"##;
+        let moved = if on_text {
+            format!("{text} {color} {style}")
+        } else {
+            format!("        box {color} {style}")
+        };
+        let answer = admit(&SOURCE.replace(text, &moved));
+        if on_text {
+            assert!(answer.is_ok(), "{style}: {:?}", answer.err());
+        } else {
+            let why = answer.err().unwrap();
+            assert!(why.contains("on a text"), "{style}: {why}");
+        }
+    }
+}
+
+#[test]
 fn seeded_package_with_a_transform_list_in_its_keyframes_is_refused() {
     let listed = SOURCE.replacen(
         "from rotate=\"0deg\" ",

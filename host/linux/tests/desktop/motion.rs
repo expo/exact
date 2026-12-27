@@ -80,6 +80,21 @@ impl Stage {
         snapshot.to_node()
     }
 
+    /// The color of the most opaque pixel that the widget draws.
+    fn ink(&self) -> u32 {
+        let w = self.widget();
+        let (wide, high) = (w.width() as usize, w.height() as usize);
+        let snapshot = gtk4::Snapshot::new();
+        gtk4::WidgetPaintable::new(Some(&w)).snapshot(&snapshot, wide as f64, high as f64);
+        let area = gtk4::graphene::Rect::new(0., 0., wide as f32, high as f32);
+        let renderer = self.state.window.renderer().unwrap();
+        let texture = renderer.render_texture(snapshot.to_node().unwrap(), Some(&area));
+        let mut pixels = vec![0; wide * high * 4];
+        gdk::prelude::TextureExtManual::download(&texture, &mut pixels, wide * 4);
+        let solid = pixels.chunks_exact(4).max_by_key(|p| p[3]).unwrap();
+        u32::from_be_bytes([solid[2], solid[1], solid[0], solid[3]])
+    }
+
     /// The opacity, the center in the page, the drawn length of the top edge and the fill.
     fn seen(&self) -> (f64, [f32; 2], f32, u32) {
         let w = self.widget();
@@ -659,6 +674,90 @@ fn seeded_box_scaled_to_nothing_takes_no_press() {
     stage.at(10.);
     stage.at(11.);
     assert!(!stage.hits(150., 40.) && !stage.hits(5., 5.));
+}
+
+const INK: &str = r##"keyframes glow:
+  from color="#0000ff"
+  to color="#ff0000"
+
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column width=400 height=300:
+      button "Go" testId="go" press=toggle
+      text testId="label" font-size=60 color=(open ? "#ffffff" : "#000000") transition="color 1s linear":
+        text "MMM"
+"##;
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_text_color_passes_through_the_colors_between() {
+    let settings = gtk4::Settings::default().unwrap();
+    let mut stage = Stage::open(INK, "label", 1, true);
+    assert_eq!(stage.ink(), 0x000000ff);
+    stage.next();
+    for (now, ink) in [
+        (10., 0x000000ff),
+        (10.25, 0x404040ff),
+        (10.5, 0x808080ff),
+        (11., 0xffffffff),
+    ] {
+        stage.at(now);
+        assert_eq!(stage.ink(), ink, "{now}");
+    }
+    assert_eq!(stage.player.step(11.), None);
+    drop(stage);
+
+    // A text without a color starts from the one that it takes from the box around it.
+    let bare = INK
+        .replace("  from color=\"#0000ff\"\n", "")
+        .replace("color=(open ? \"#ffffff\" : \"#000000\") ", "")
+        .replace("transition=\"color 1s", "animation=\"glow 1s");
+    let stage = Stage::open(&bare, "label", 0, true);
+    let rest = stage.ink().to_be_bytes();
+    stage.at(5.);
+    assert_eq!(stage.ink().to_be_bytes(), rest);
+    stage.at(5.5);
+    let [red, green, ..] = stage.ink().to_be_bytes();
+    assert!(
+        red > rest[0] && red < 0xff && green < rest[1],
+        "{red:x} {green:x}"
+    );
+    drop(stage);
+
+    let glow = INK.replace(
+        "transition=\"color 1s linear\"",
+        "animation=\"glow 1s linear both\"",
+    );
+    let stage = Stage::open(&glow, "label", 0, true);
+    for (now, ink) in [(5., 0x0000ffff), (5.5, 0x800080ff), (6., 0xff0000ff)] {
+        stage.at(now);
+        assert_eq!(stage.ink(), ink, "{now}");
+    }
+    drop(stage);
+
+    settings.set_gtk_enable_animations(false);
+    let mut stage = Stage::open(INK, "label", 1, true);
+    stage.next();
+    stage.wait();
+    assert_eq!(stage.ink(), 0xffffffff);
+    settings.set_gtk_enable_animations(true);
+}
+
+#[test]
+fn seeded_run_with_its_own_color_keeps_it_while_the_text_changes() {
+    let source = INK.replace(
+        "text \"MMM\"",
+        "text \"M\"\n        text \"M\" color=\"#ff0000\"",
+    );
+    let host = boot(&source);
+    let label = target(&host, "label");
+    let frames = replies_with::<true>(host, [Action::End], Options::default());
+    let c = frames[0].controls.iter().find(|c| c.target == label);
+    let inks: Vec<_> = c.unwrap().runs.iter().map(|run| run.ink).collect();
+    assert_eq!(inks, [None, Some(0xff0000ff)]);
 }
 
 #[test]

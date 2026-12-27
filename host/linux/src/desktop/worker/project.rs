@@ -400,7 +400,7 @@ pub(super) fn project<const MOTION: bool>(
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
             if let Some(&child) = shown.next() {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, child, &mut text);
+                runs = text::runs(scene, companion, palette, child, &mut text, false);
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
@@ -426,7 +426,7 @@ pub(super) fn project<const MOTION: bool>(
             Kind::NativeView => String::new(),
             Kind::Text => {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, node, &mut text);
+                runs = text::runs(scene, companion, palette, node, &mut text, motion.is_some());
                 if scene.row::<exact_scene::Label>(node).is_none() {
                     name = scene
                         .row::<Text>(node)

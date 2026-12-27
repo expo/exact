@@ -17,7 +17,8 @@ const PLAYED: [Property; 5] = [
     Property::BackgroundColor,
 ];
 
-/// Styles that `transition: all` would animate elsewhere, and this host changes at once.
+/// Styles that `transition: all` would animate elsewhere, and this host changes at once. A text
+/// plays its color.
 const AT_ONCE: [(StyleId, Property); 8] = [
     (StyleId::TextColor, Property::Color),
     (StyleId::Height, Property::Height),
@@ -164,6 +165,11 @@ fn lists(
     })
 }
 
+/// The element's own text takes a moving color. Text inside another box only inherits it.
+fn plays(property: Property, text: bool) -> bool {
+    PLAYED.contains(&property) || text && property == Property::Color
+}
+
 pub(super) fn check(p: &Plan) -> Result<(), String> {
     for n in p.nodes.iter().filter(|n| gestured(p, n)) {
         let played = |b: exact_plan::BindingsRow| {
@@ -184,15 +190,17 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
         if let Some(kind) = never_moves(p, &n) {
             return Err(format!("{kind} takes no transition, animation or transform on Linux. Put them on a box inside or around it"));
         }
+        let text = NodeType::from_wire(n.node_type) == Some(NodeType::Text);
         if b.is_style(StyleId::Transition) {
-            lists(p, &b, "transition", |text| {
+            lists(p, &b, "transition", |list| {
                 transitions(
-                    &Transitions::parse(text).map_err(|e| e.to_string())?,
+                    &Transitions::parse(list).map_err(|e| e.to_string())?,
                     changes,
+                    text,
                 )
             })?;
         } else if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
-            lists(p, &b, "animation", |text| animations(p, text))?;
+            lists(p, &b, "animation", |list| animations(p, list, text))?;
         } else if b.is_style(StyleId::Rotate) && !exact_core_plan::presentation::turns_flat(p, &b) {
             return Err(
                 "Linux turns a box about the z axis only. Remove the other axis from rotate".into(),
@@ -202,16 +210,20 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-fn transitions(list: &Transitions, changes: impl Fn(StyleId) -> bool) -> Result<(), String> {
+fn transitions(
+    list: &Transitions,
+    changes: impl Fn(StyleId) -> bool,
+    text: bool,
+) -> Result<(), String> {
     let refuse = |name: &str| {
-        Err(format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate or background-color"))
+        Err(format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate, background-color, or color on a text"))
     };
     let starts = |property| list.matching(property).is_some_and(|t| t.starts());
     for entry in &list.0 {
         let named = entry.property;
         let (name, unplayed) = match named {
             TransitionProperty::All => continue,
-            TransitionProperty::Property(p) => (p.name(), !PLAYED.contains(&p) && starts(p)),
+            TransitionProperty::Property(p) => (p.name(), !plays(p, text) && starts(p)),
             TransitionProperty::BorderColor => {
                 let mut sides = AT_ONCE.iter().filter(|(_, p)| named.covers(*p));
                 ("border-color", sides.any(|(_, p)| starts(*p)))
@@ -229,22 +241,27 @@ fn transitions(list: &Transitions, changes: impl Fn(StyleId) -> bool) -> Result<
         }
     }
     let mut kept = AT_ONCE.iter().filter(|(style, _)| changes(*style));
-    match kept.find(|(_, property)| starts(*property)) {
+    match kept.find(|(_, property)| !plays(*property, text) && starts(*property)) {
         Some((_, property)) => refuse(property.name()),
         None => Ok(()),
     }
 }
 
-fn animations(p: &Plan, text: &str) -> Result<(), String> {
-    let list = exact_core_plan::named_animations(p, text)
-        .ok_or_else(|| format!("Linux cannot read the animation {text:?}"))?;
+fn animations(p: &Plan, list: &str, text: bool) -> Result<(), String> {
+    let list = exact_core_plan::named_animations(p, list)
+        .ok_or_else(|| format!("Linux cannot read the animation {list:?}"))?;
     for animation in &list.0 {
         let mut named = animation.keyframes.properties().into_iter();
-        let unplayed = named.find(|p| !PLAYED.contains(p)).map(Property::name);
+        let unplayed = named.find(|p| !plays(*p, text)).map(Property::name);
         let listed = animation.keyframes.0.iter().any(|f| f.transform.is_some());
         if let Some(name) = unplayed.or(listed.then_some("transform")) {
+            let color = if name == Property::Color.name() {
+                ", or play them on a text"
+            } else {
+                ""
+            };
             return Err(format!(
-                "Linux plays no keyframes of {name}. Remove it from the keyframes {:?}",
+                "Linux plays no keyframes of {name}. Remove it from the keyframes {:?}{color}",
                 animation.name
             ));
         }

@@ -72,7 +72,9 @@ struct Moved {
     size: (i32, i32),
     animations: Animations,
     paint: exact_scene::Paint,
-    shown: [Value; 5],
+    shown: [Value; 6],
+    /// The color at rest of the text that the widget shows.
+    ink: Option<Value>,
     /// The opacity and the scale at rest that the style sheet draws, because they change under
     /// the pointer.
     styled: [Option<Value>; 2],
@@ -96,13 +98,30 @@ fn key(target: Target) -> u64 {
     u64::from(target.generation) << 32 | u64::from(target.node)
 }
 
-const SLOTS: [Slot; 5] = [
+const SLOTS: [Slot; 6] = [
     Slot::Opacity,
     Slot::Translate,
     Slot::Scale,
     Slot::Rotate,
     Slot::BackgroundColor,
+    Slot::Color,
 ];
+
+fn colour(rgba: u32) -> Value {
+    let [r, g, b, a] = rgba.to_be_bytes();
+    Value::rgba8(r, g, b, a)
+}
+
+/// The color that a text without one of its own takes from the box around it.
+#[allow(deprecated)]
+fn inherited(c: &Control, widget: &Widget) -> u32 {
+    let Some(around) = widget.parent() else {
+        return c.palette.canvas_text();
+    };
+    let ink = around.style_context().color();
+    let parts = [ink.red(), ink.green(), ink.blue(), ink.alpha()];
+    u32::from_be_bytes(parts.map(|part| (part * 255.).round() as u8))
+}
 
 impl Moved {
     fn within(&self, boxes: &[Widget]) -> bool {
@@ -123,7 +142,7 @@ impl Moved {
                 self.widget.set_opacity(shown.clamp(0., 1.));
                 self.recover();
             }
-            Slot::BackgroundColor => self.recover(),
+            Slot::BackgroundColor | Slot::Color => self.recover(),
             // GTK still picks a box that a zero factor leaves no area.
             Slot::Scale => {
                 let seen = value.x != 0. && value.y != 0.;
@@ -137,13 +156,20 @@ impl Moved {
 
     /// Draw over the widget's style sheet what is on the way to it.
     fn recover(&mut self) {
-        let [opacity, _, scale, _, colour] = self.shown;
+        let [opacity, _, scale, _, colour, ink] = self.shown;
         let fill = u32::from_be_bytes(colour.to_rgba8());
         let mut cover = String::new();
         if fill != self.paint.background_light {
             write!(cover, "background: #{fill:08x};").unwrap();
             // A box at rest without a fill has no corners of its own.
             native::push_radii(&mut cover, &self.paint);
+        }
+        if self
+            .ink
+            .is_some_and(|rest| rest.to_rgba8() != ink.to_rgba8())
+        {
+            let ink = u32::from_be_bytes(ink.to_rgba8());
+            write!(cover, "color: #{ink:08x};").unwrap();
         }
         let [faded, scaled] = self.styled;
         if faded.is_some_and(|rest| rest != opacity) {
@@ -184,7 +210,7 @@ impl Moved {
         let Some(parent) = w.parent().and_downcast::<Fixed>() else {
             return;
         };
-        let [_, by, _, turn, _] = self.shown;
+        let [_, by, _, turn, ..] = self.shown;
         let scale = self.scale();
         let (wide, high) = (self.size.0 as f32, self.size.1 as f32);
         let part = |pixels: f64, percent: f64, side: f32| {
@@ -497,6 +523,8 @@ impl Play for Rc<Player> {
                 h.scales().then_some(motion.scale),
             ]
         });
+        let ink =
+            (c.kind == Kind::Text).then(|| colour(c.ink.unwrap_or_else(|| inherited(c, widget))));
         let before = state.boxes.remove(&key).filter(|m| m.widget == *widget);
         state.boxes.insert(
             key,
@@ -508,12 +536,14 @@ impl Play for Rc<Player> {
                 leaving: None,
                 paint,
                 styled,
+                ink,
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
                 cover: before.map(|m| m.cover).unwrap_or_default(),
                 shown: [
                     Value::scalar(1.),
                     Value::ZERO,
                     Value::new(1., 1.),
+                    Value::ZERO,
                     Value::ZERO,
                     Value::ZERO,
                 ],
@@ -525,13 +555,13 @@ impl Play for Rc<Player> {
             .set_transitions(key, motion.transitions.clone());
         let sides = (f64::from(size.0), f64::from(size.1));
         state.engine.set_translate_box(key, Some(sides));
-        let [r, g, b, a] = paint.background_light.to_be_bytes();
         for (property, value) in SLOTS.into_iter().zip([
             opacity,
             motion.translate,
             motion.scale,
             motion.rotate,
-            Value::rgba8(r, g, b, a),
+            colour(paint.background_light),
+            ink.unwrap_or(Value::ZERO),
         ]) {
             let _ = state.engine.observe(Change {
                 node: key,
