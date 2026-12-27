@@ -50,6 +50,8 @@ Set `host.android.minSdkVersion` to the oldest Android API level the app support
 
 `host.android.notificationChannels` lists the channels on which [`scheduleLocal`](../../modules/PACKAGES.md#exactnotifications) can post. Each has an `id` and the `name` that Settings shows. `importance` is `min`, `low`, `default` or `high`. `sound` names a `.wav`, `.ogg` or `.mp3` file under `assets/` that plays at `default` and `high`.
 
+`host.android.notificationIcon` is the small icon of the app's notifications: a `.png` or `.webp` picture, best at 96 by 96 pixels, or a [vector drawable](https://developer.android.com/develop/ui/views/graphics/vector-drawable-resources) in `.xml`, under `assets/`. Android draws its opaque parts in one color, so use a white shape on a transparent background. Without it, a reminder shows a bell.
+
 For a direct Android APK, set `app.version` to the display version, such as `"1.2.3"`. Set `host.android.buildNumber` to the Android version code, such as `"23"`. The code must be a decimal string from `"1"` through `"2100000000"` without leading zeros. If you omit it, the builder uses `app.buildNumber` under the same rules.
 
 In CI, `EXACT_VERSION` overrides the name and `EXACT_BUILD_NUMBER` overrides the code independently. A name alone selects code 1. A code alone leaves the name unset. If you supply neither, the APK omits both attributes. `exact check android` and `exact build android --plan` check the resolved values, including CI overrides. Play uses the version and code approved for the release.

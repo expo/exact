@@ -890,6 +890,9 @@ pub(crate) fn stage_or_check(
     if plain_http {
         manifest = network::stage(&dir.join(channels::RESOURCES), &manifest)?;
     }
+    if pushes {
+        manifest = channels::name_icon(&root, &manifest)?;
+    }
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {
@@ -1055,4 +1058,4 @@ mod scanner;
 mod webkit;
 
 #[cfg(test)]
-mod sdk_tests;
+pub(crate) mod sdk_tests;

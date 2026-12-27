@@ -38,10 +38,15 @@ private fun ReminderChannel.build(context: Context) = NotificationChannel(id, na
     }
 }
 
+/** The app's `host.android.notificationIcon`, or else a bell. */
+private fun icon(context: Context) =
+    context.resources.getIdentifier("exact_notification_icon", "drawable", context.packageName)
+        .takeIf { it != 0 } ?: android.R.drawable.ic_popup_reminder
+
 /** A post that its tap removes. */
 internal fun note(context: Context, channel: String, tag: String, title: CharSequence, body: String?, path: String?) =
     Notification.Builder(context, channel)
-        .setSmallIcon(android.R.drawable.ic_popup_reminder)
+        .setSmallIcon(icon(context))
         .setContentTitle(title)
         .setContentText(body)
         .setStyle(Notification.BigTextStyle().bigText(body))

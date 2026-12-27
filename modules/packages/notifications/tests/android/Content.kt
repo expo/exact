@@ -25,6 +25,13 @@ abstract class BroadcastReceiver {
 
 class IntentFilter(val action: String)
 
+class Resources {
+    /** The app's own drawables. */
+    val drawables = mutableMapOf<String, Int>()
+    fun getIdentifier(name: String, type: String, packageName: String) =
+        drawables[name].takeIf { type == "drawable" && packageName == "dev.exact.ring" } ?: 0
+}
+
 /** One preference file, which holds strings. */
 class SharedPreferences {
     val all = mutableMapOf<String, Any?>()
@@ -63,6 +70,7 @@ open class Context {
     val applicationInfo = ApplicationInfo()
     val notifications = NotificationManager()
     val alarms = AlarmManager()
+    val resources = Resources()
     private val preferences = mutableMapOf<String, SharedPreferences>()
     fun getSharedPreferences(name: String, mode: Int) = preferences.getOrPut(name, ::SharedPreferences)
     fun <T> getSystemService(type: Class<T>): T = listOf(notifications, alarms).firstNotNullOf { if (type.isInstance(it)) type.cast(it) else null }

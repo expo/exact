@@ -101,6 +101,10 @@ fun main() {
     first.opens("/alarms/12?from=post")
     check(first.title == "Police" && first.body == "House 12" && first.large == "House 12" && first.icon != 0)
     check(open.asked.isEmpty()) { "asked for a permission that the app has" }
+    val branded = Session()
+    branded.android.resources.drawables["exact_notification_icon"] = 77
+    branded.send("a").getOrThrow()
+    check(branded.post("a").icon == 77 && first.icon == android.R.drawable.ic_popup_reminder) { "shows ${branded.post("a").icon}" }
     check(open.post("a").channel == "default" && open.manager.channels.getValue("default").name == "Ring")
     open.send("loud", channel = "alarms").getOrThrow()
     check(open.post("loud").channel == "alarms")

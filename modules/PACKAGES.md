@@ -1843,6 +1843,11 @@ You can replace the contents of the sound file. To change the channel with
 the app's name, declare one with the id `default`. Other hosts ignore
 `channelId`.
 
+A reminder shows a bell beside its title. To show your own icon, set
+`host.android.notificationIcon` to a file such as `assets/notification.png`.
+[Use a white shape on a transparent background](../contract/reference/APP-JSON.md#identity-and-install),
+because Android draws the opaque parts in one color.
+
 Pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
@@ -2081,8 +2086,9 @@ The message shows whether the app is open, in the background or closed.
 `channel_id` names a channel that `app.json` declares. Without one, or with one
 that `app.json` lacks, the message shows on the channel `default`. A tap opens
 the route in `navigate`, as `tapUrl` does for a reminder. A message replaces an
-earlier one with the same `tag`. While the app is not open, the small icon is
-your app icon, drawn in one color. Android delivers nothing to an app that the
+earlier one with the same `tag`. Its small icon is
+`host.android.notificationIcon`. Without that setting it is your app icon, drawn
+in one color, or a bell while the app is open. Android delivers nothing to an app that the
 person stopped in Settings, until they open it.
 
 A message without `notification` can also show: put `title`, `body`,
