@@ -23,8 +23,12 @@ class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
   func start(head: [String], body: Data) -> URLSessionDataTask? {
     let config = URLSessionConfiguration.ephemeral
-    config.timeoutIntervalForRequest = 30
-    config.timeoutIntervalForResource = 35
+    if head.first == "stream" {
+      config.timeoutIntervalForRequest = 60
+    } else {
+      config.timeoutIntervalForRequest = 30
+      config.timeoutIntervalForResource = 35
+    }
     return start(head: head, body: body, config)
   }
 
@@ -40,6 +44,7 @@ class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     _ head: [String], _ config: URLSessionConfiguration, queue: OperationQueue?,
     _ body: (URLSession, URLRequest) -> URLSessionDataTask
   ) -> URLSessionDataTask? {
+    let head = head.first == "stream" ? Array(head.dropFirst()) : head
     guard head.count >= 3, head.count % 2 == 1, let url = URL(string: head[0]),
       let port = Int(head[2])
     else {

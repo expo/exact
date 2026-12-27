@@ -152,7 +152,7 @@ pub(super) fn request(url: &str, host: &str, port: u16) -> HttpRequest {
         headers: vec![],
         body: vec![],
         file: None,
-        saves: false,
+        streaming: false,
     }
 }
 
@@ -392,7 +392,7 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
 }
 
 #[test]
-fn only_a_reply_that_goes_to_a_file_may_take_as_long_as_it_needs() {
+fn streamed_replies_use_the_long_transfer_when_installed() {
     unsafe extern "C" fn ordinary(
         _: *const u8,
         _: usize,
@@ -429,8 +429,8 @@ fn only_a_reply_that_goes_to_a_file_may_take_as_long_as_it_needs() {
         }),
     };
     let mut hop = request("http://127.0.0.1/", "127.0.0.1", 80);
-    for (saves, expected) in [(false, "ordinary"), (true, "long")] {
-        hop.saves = saves;
+    for (streaming, expected) in [(false, "ordinary"), (true, "long")] {
+        hop.streaming = streaming;
         let sent = sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()));
         let Err(CarrierError::Transport(started)) = sent else {
             panic!("each start answers with its name")

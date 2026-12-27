@@ -28,6 +28,7 @@ pub(super) struct CheckerWork {
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
     pub(super) http: bool,
+    pub(super) reader: bool,
     pub(super) secrets: bool,
     /// Whether a file imports more than types from `exact:secrets`.
     pub(super) keeps: bool,
@@ -432,7 +433,8 @@ impl Stager<'_> {
             let secrets = secrets.filter(|spec| *spec == exact_js_admit::secrets::IMPORT);
             self.work.keeps |= secrets.count() > refs.secret_types;
             for spec in refs.specifiers {
-                self.work.http |= spec == crate::HTTP_CAPABILITY;
+                self.work.reader |= spec == "exact:fetch";
+                self.work.http |= self.work.reader || spec == crate::HTTP_CAPABILITY;
                 self.work.secrets |= spec == exact_js_admit::secrets::IMPORT;
                 if spec.is_empty()
                     || spec.starts_with("node:")

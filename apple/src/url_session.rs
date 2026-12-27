@@ -266,12 +266,15 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
             use std::fmt::Write;
             write!(head, "\n{name}\n{value}").unwrap();
         }
+        if req.streaming {
+            head.insert_str(0, "stream\n");
+        }
         let (events, received) = sync_channel(4);
         let (data, len) = (req.body.as_ptr(), req.body.len());
         let start = self.start;
         #[cfg(any(exact_app_download, test))]
         let start = match &self.download {
-            Some(to) if req.saves => to.start,
+            Some(to) if req.streaming => to.start,
             _ => start,
         };
         // The host reads through a descriptor of its own, which can outlive this call.
