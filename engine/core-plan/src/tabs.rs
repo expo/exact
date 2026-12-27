@@ -120,6 +120,10 @@ const FNS: rows::Fns = rows::Fns {
 /// The site of the regions' parent when it is itself a panel: its contents are the region.
 const ROOT: &str = "";
 
+/// A frame outside the numbered site paths. Partial renders keep it. When a panel
+/// starts waiting, the complete pass replaces the frames and drops this one.
+const ALL_MADE: &str = "all-panels-made";
+
 /// The forest a region's program renders, with the panels or without.
 #[inline]
 pub(crate) fn forest(program: &dyn Any) -> Result<&Forest, Trap> {
@@ -498,7 +502,7 @@ fn render(
     };
     let forest = forest(program)?;
     let (mut asked, mut seen) = (BTreeSet::new(), BTreeSet::new());
-    let mut selects = scope.siblings().is_some_and(|(parts, _)| parts.waits());
+    let mut selects = !previous.made(ALL_MADE);
     loop {
         if let Some(hook) = hook.as_deref_mut() {
             hook.begin();
@@ -510,7 +514,7 @@ fn render(
             selects,
             nested: None,
         };
-        let (rows, live) = if tabbed.root && !(previous.made(ROOT) || now.contains_key(ROOT)) {
+        let (rows, mut live) = if tabbed.root && !(previous.made(ROOT) || now.contains_key(ROOT)) {
             gate.sites.push(ROOT.to_owned());
             (Vec::new(), Instances::default())
         } else {
@@ -540,11 +544,13 @@ fn render(
             (rows, live)
         };
         let keep = hook.as_deref().is_some_and(Sole::collects_panel_facts);
-        let waits = keep || !gate.sites.is_empty();
-        if let Some((parts, _)) = scope.siblings() {
-            parts.set_waits(waits);
-        }
-        if !waits {
+        if !keep && gate.sites.is_empty() {
+            if scope
+                .siblings()
+                .is_some_and(|(parts, _)| !parts.is_empty() && (selects || !parts.is_partial()))
+            {
+                live.make(ALL_MADE.to_owned());
+            }
             return Ok((rows, live));
         }
         // The selection reads across sites. When no panel waited before, a site that it

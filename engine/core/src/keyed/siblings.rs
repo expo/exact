@@ -7,15 +7,14 @@ use alloc::{boxed::Box, collections::BTreeSet};
 use core::cell::OnceCell;
 
 pub struct Subscriptions<V> {
-    /// The cells read, and whether the render left a tab panel waiting.
-    cells: Box<(BTreeSet<usize>, bool)>,
+    cells: Box<BTreeSet<usize>>,
     parts: Box<[Part<V>]>,
 }
 
 impl<V: Clone + Default> Subscriptions<V> {
     pub fn new(cells: BTreeSet<usize>, siblings: Option<Box<Siblings<V>>>) -> Self {
         Self {
-            cells: Box::new((cells, siblings.as_ref().is_some_and(|s| s.waits))),
+            cells: Box::new(cells),
             parts: siblings
                 .map_or_else(Vec::new, |s| s.parts)
                 .into_boxed_slice(),
@@ -23,7 +22,7 @@ impl<V: Clone + Default> Subscriptions<V> {
     }
 
     pub fn reads_any(&self, changed: &BTreeSet<usize>) -> bool {
-        !changed.is_disjoint(&self.cells.0)
+        !changed.is_disjoint(&self.cells)
     }
 
     /// Even an unread local must reach its owner for the next event.
@@ -36,7 +35,6 @@ impl<V: Clone + Default> Subscriptions<V> {
             parts: self.parts.to_vec(),
             changed: changed.clone(),
             writes: writes.keys().cloned().collect(),
-            waits: self.cells.1,
             ..Siblings::default()
         })
     }
@@ -49,7 +47,7 @@ impl<V: Clone + Default> Subscriptions<V> {
 
 impl<V> core::fmt::Debug for Subscriptions<V> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        self.cells.0.fmt(f)
+        self.cells.fmt(f)
     }
 }
 
@@ -159,8 +157,6 @@ pub struct Siblings<V> {
     writes: Vec<String>,
     disabled: bool,
     reused: usize,
-    /// The last render left a tab panel waiting.
-    waits: bool,
 }
 
 struct Frame<V> {
@@ -349,15 +345,6 @@ impl<V: Clone + Default> Siblings<V> {
             parts = parts[at].child_slice();
         }
         before
-    }
-
-    /// Whether the last render left a tab panel waiting.
-    pub fn waits(&self) -> bool {
-        self.waits
-    }
-
-    pub fn set_waits(&mut self, waits: bool) {
-        self.waits = waits;
     }
 
     /// Render every part in the next pass. `false` when this one already did.
@@ -552,8 +539,14 @@ impl<V> Siblings<V> {
             .collect()
     }
 
+    /// A partial render carries the previous region's frames outside replaced sites.
+    #[inline]
+    pub fn is_partial(&self) -> bool {
+        self.reused != 0
+    }
+
     pub(super) fn retained(&self) -> &[Part<V>] {
-        if self.reused != 0 {
+        if self.is_partial() {
             &self.parts
         } else {
             &[]
