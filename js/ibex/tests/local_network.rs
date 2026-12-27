@@ -69,7 +69,11 @@ fn send(grants: &str, network: Network, url: &str) -> (Result<Vec<IpAddr>, Strin
     let body = b"volume=3".to_vec();
     let reply = carrier.fetch("app", url, "POST", headers, body, 4096);
     let reply = reply.map_err(|error| match error {
-        CarrierError::Denied(_) => "outside the grants".to_owned(),
+        CarrierError::Denied(denial) => denial
+            .suggested_minimal_grant
+            .map_or("outside the grants".to_owned(), |grant| {
+                format!("add {grant}")
+            }),
         CarrierError::Transport(why) => why,
         other => panic!("{other:?}"),
     });
@@ -109,10 +113,26 @@ fn plain_http_needs_the_grant_a_local_name_and_a_local_address() {
 
     // A name alone does not grant the address that it leads to.
     let name = "net.fetch http://speaker.local:1400";
-    for grants in ["net.fetch https:", "net.fetch http:", name] {
+    for (grants, why) in [
+        (
+            "net.fetch https:",
+            "add net.fetch origin=http://speaker.local:1400 methods=[POST]",
+        ),
+        ("net.fetch http:", "add net.fetch local-network"),
+        (name, "add net.fetch local-network"),
+    ] {
         let (refused, network) = send(grants, home(), at_home);
-        assert_eq!(refused.unwrap_err(), "outside the grants", "{grants}");
+        assert_eq!(refused.unwrap_err(), why, "{grants}");
         assert!(network.sent.lock().unwrap().is_empty());
+    }
+    // The grant would not be enough for these.
+    for (network, url) in [
+        (home(), "http://example.com/"),
+        (names(&[("speaker.local", &["::1"])]), at_home),
+        (names(&[("speaker.local", &["169.254.169.254"])]), at_home),
+    ] {
+        let refused = send("net.fetch http:", network, url).0;
+        assert_eq!(refused.unwrap_err(), "outside the grants", "{url}");
     }
     let both = format!("{LOCAL} development\nnet.fetch http:");
     for here in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {

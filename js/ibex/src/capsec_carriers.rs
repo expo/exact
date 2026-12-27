@@ -9,10 +9,11 @@
 
 use crate::capsec::{
     cap_denied_js, sanitize_summary, BudgetDebit, BudgetLease, CapSecSession, DenialReason,
-    DenialRecord,
+    DenialRecord, LOCAL_NETWORK_GRANT,
 };
 use crate::download::{self, Download, StagedFile, Written};
 use crate::upload::{self, FilePart, RequestBody, Upload};
+use exact_grants::policy::APP_PRINCIPAL;
 use exact_grants::{
     is_cloud_metadata, is_local_network, origin_of, Grant, HttpMethod, Operation, Origin,
 };
@@ -460,7 +461,9 @@ impl ExactHttpCarrier {
                         )),
                         reason: DenialReason::OutsideGrant,
                         untrusted: true,
-                        suggested_minimal_grant: None,
+                        suggested_minimal_grant: (principal == APP_PRINCIPAL
+                            && needs_local_network(&current_origin, ip))
+                        .then(|| LOCAL_NETWORK_GRANT.into()),
                     };
                     self.session.emit_denial(&denial);
                     return Err(CarrierError::Denied(denial));
@@ -695,6 +698,13 @@ fn choose_address(origin: &Origin, ips: &[IpAddr]) -> Result<IpAddr, CarrierErro
             origin.host, ips[0]
         ))
     })
+}
+
+/// Whether [`LOCAL_NETWORK_GRANT`] would let a request for `origin` go to `ip`. [`choose_address`]
+/// refuses a public name in plain HTTP with the grant too.
+fn needs_local_network(origin: &Origin, ip: IpAddr) -> bool {
+    is_local_network(&host_of(ip), false)
+        && (origin.scheme != "http" || is_local_network(&origin.host, false))
 }
 
 /// Whether a redirect leaves a device that answers in plain HTTP for anything outside the local
