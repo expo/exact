@@ -129,6 +129,7 @@ typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
+let macosIsCanonical = false
 let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
 let macosHasScroll = false
