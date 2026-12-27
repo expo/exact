@@ -27,9 +27,9 @@ pub(super) fn listened(lowered: &Plan, node: &exact_plan::NodesRow) -> bool {
 impl Inert {
     pub(crate) fn for_plan(plan: &Plan) -> Self {
         let hosted = plan.facts.route_options.hosted;
-        let authored = crate::plan::has_prop(plan.bindings.iter(), PropId::Inert);
-        let inert = |id| hosted || props::has_prop(plan, id, PropId::Inert);
-        if (hosted || authored) && holds_dialog(plan, inert) {
+        let can_block = hosted || crate::plan::has_prop(plan.bindings.iter(), PropId::Inert);
+        let inert = |id| props::has_prop(plan, id, PropId::Inert);
+        if can_block && holds_dialog(plan, hosted, inert) {
             Self::Modal(crate::focus::pages(plan).map(|pages| pages.covered))
         } else {
             Self::Ancestors
@@ -37,12 +37,13 @@ impl Inert {
     }
 }
 
-/// Whether a dialog can stand in an element that `within` accepts.
-pub(crate) fn holds_dialog(plan: &Plan, within: impl Fn(usize) -> bool) -> bool {
+/// The host surrounds even a dialog at the root of the plan.
+pub(crate) fn holds_dialog(plan: &Plan, host: bool, within: impl Fn(usize) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog")
-            && (crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
-                .any(|id| within(id.0 as usize))
+            && (host
+                || crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                    .any(|id| within(id.0 as usize))
                 || moves(plan, node.arm))
     })
 }

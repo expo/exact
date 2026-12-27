@@ -457,7 +457,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let grid = supplied.iter().any(|id| lists[id].contains("grid"));
     let own_grid = widgets && !grid && keyed.iter().any(|id| lists[id].contains("grid"));
     let mut own_groups = false;
-    let dialogs = crate::control::holds_dialog(plan, |id| lists.contains_key(&(id as u32)));
+    let dialogs = crate::control::holds_dialog(plan, false, |id| lists.contains_key(&(id as u32)));
     let (mut keys, mut menu_ends) = (None, false);
     let menu = !automatic.is_disjoint(&held);
     for (id, groups) in lists {

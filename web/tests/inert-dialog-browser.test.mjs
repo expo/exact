@@ -295,6 +295,7 @@ function tone() {
   return wave;
 }
 // Tabs of an open dialog that stands in a tab list, and a popover that keeps Tab, with a dialog in it.
+// WebKit on macOS skips buttons without an explicit tab stop by default.
 const nested = `component App:
   action open:
     showModal("panel")
@@ -315,10 +316,10 @@ const nested = `component App:
           button "Reveal" id="reveal" testId="reveal" press=reveal
           column id="menu" popover="auto" data-ui-focus-cycle="true":
             input aria-label="First" testId="first"
-            button "Last" testId="last" press=ask
+            button "Last" testId="last" tabindex=0 press=ask
             dialog id="inner" aria-label="Inner":
               input aria-label="Only" testId="only"
-              button "Done" testId="done"
+              button "Done" testId="done" tabindex=0
       button "Outer" testId="open-outer" commandfor="outer" command="show-modal"
 `;
 // A part of the script that waits, in each of these pages.
