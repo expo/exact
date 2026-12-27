@@ -259,12 +259,12 @@ impl Plan {
         self.takes_record(inputs, 1, |id| self.reads_field(id, |field| field == 8))
     }
 
-    /// Whether a focus handler uses `within` or forwards the whole record.
-    pub fn reads_focus_within(&self) -> bool {
+    /// Whether a focus handler uses `relatedTarget` or `within`, or forwards the whole record.
+    pub fn reads_focus_pairs(&self) -> bool {
         use super::EventKind::{Blur, Focus, Focusin, Focusout};
         let focus = |h: &&super::HandlersRow| matches!(h.event, Focus | Blur | Focusin | Focusout);
         self.takes_record(self.handlers.iter().filter(focus), 0, |id| {
-            self.reads_field(id, |field| field == 2)
+            self.reads_field(id, |field| field >= 1)
         })
     }
 

@@ -207,17 +207,32 @@ fn seeded_a_group_hears_whether_the_focus_stays_inside_it() {
 }
 
 #[test]
-fn seeded_within_requires_a_presenter_that_answers_it() {
-    use exact_linux_api::{describe, encode};
-    let marked = |source: &str| {
+fn seeded_the_other_element_requires_a_presenter_that_names_it() {
+    use exact_linux_api::{decode, describe, encode};
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let package = |source: &str| {
         let plan = contract::compile(source).unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let bytes = encode(&describe(root.path(), &plan, false).unwrap(), &plan).unwrap();
-        let header = bytes[32..].split(|b| *b == b'\n').next().unwrap();
-        String::from_utf8_lossy(header).contains(r#""focus_within":true"#)
+        encode(&describe(root.path(), &plan, false).unwrap(), &plan).unwrap()
     };
-    assert!(marked(PAIRS));
-    assert!(!marked(&PAIRS.replace("e.within", r#"e.target == "a""#)));
+    let marker = br#""focus_pairs":true,"#;
+    let marked = |bytes: &[u8]| bytes.windows(marker.len()).position(|w| w == marker);
+    let related = PAIRS.replace("e.within", "false");
+    let within = PAIRS.replace(r#"(e.relatedTarget ?? "none")"#, r#""""#);
+    for source in [PAIRS, &related, &within] {
+        let mut bytes = package(source);
+        decode(&bytes).unwrap();
+        let at = marked(&bytes).expect(source);
+        bytes.drain(at..at + marker.len());
+        let digest = Sha256::digest(&bytes[32..]);
+        bytes[..32].copy_from_slice(&digest);
+        assert_eq!(
+            decode(&bytes).err().unwrap(),
+            "incompatible Linux application"
+        );
+    }
+    let neither = related.replace(r#"(e.relatedTarget ?? "none")"#, r#""""#);
+    assert_eq!(marked(&package(&neither)), None);
 }
 
 #[test]

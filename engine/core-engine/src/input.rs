@@ -942,7 +942,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return verdict;
                     }
                 }
-                let related = self.focus_other(submit::focus_wire(value));
+                let related = self.focus_other(submit::focus_wire(value), check);
                 self.dispatch_focus(id, check, related, writes, Verdict::Accepted)
             }
             NativeEvent::LocalDrop

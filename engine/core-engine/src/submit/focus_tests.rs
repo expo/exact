@@ -320,6 +320,38 @@ fn each_listener_learns_whether_the_other_element_is_inside_it() {
 }
 
 #[test]
+fn a_loss_names_no_element_that_can_no_longer_take_the_focus() {
+    let plan = contract::compile(
+        r#"component App
+  state log = ""
+  action visit(tag: string, e: FocusEvent)
+    log = log + tag + (e.within ? "1" : "0") + match e.relatedTarget { case some(id) => id, case none => "-" } + " "
+  view
+    column focusin=visit("+") focusout=visit("-")
+      input id="a" testId="a" aria-label="A"
+      input id="b" testId="b" aria-label="B" disabled=true
+      column inert=true
+        input id="c" testId="c" aria-label="C"
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    for other in ["b", "c"] {
+        moves(&mut host, "a", false, Some(other), false);
+        // It can still have had the focus before.
+        moves(&mut host, "a", true, Some(other), false);
+    }
+    let node = host.node("log");
+    assert_eq!(
+        host.engine.sync(Question::Text { node }).unwrap(),
+        Answered::Texts(vec!["-0- +1b -0- +1c ".into()])
+    );
+}
+
+#[test]
 fn fieldset_composes_with_validation_at_each_component_use() {
     let source = r#"component Edit:
   state saving = false

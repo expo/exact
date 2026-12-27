@@ -815,6 +815,7 @@ object PlainStubParityTest {
             "SelectionOwner.class",
             "ScrollDrags.class",
             "SnapChanges.class",
+            "FocusPairs.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }

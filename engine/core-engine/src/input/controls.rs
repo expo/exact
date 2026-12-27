@@ -477,7 +477,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return self.dispatch_focus(
                 id,
                 matches!(action, Focus(_)),
-                self.focus_other(*other),
+                self.focus_other(*other, matches!(action, Focus(_))),
                 writes,
                 Verdict::Dropped,
             );

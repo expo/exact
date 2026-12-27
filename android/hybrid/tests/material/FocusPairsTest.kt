@@ -111,6 +111,8 @@ class FocusPairsTest {
         heard.clear()
         page.isFocusable = false
         expect("-3.13:") { field(3).isEnabled = false; field(3).clearFocus() }
+        field(3).isEnabled = true
+        expect("+3.13:") { field(3).requestFocus() }
     }
 
     @Test fun aFieldKeepsTheFocusWhileItsWindowIsInTheBackground() {

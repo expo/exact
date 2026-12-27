@@ -41,6 +41,9 @@ const FOCUS_PAIRS: bool = cfg!(any(
     exact_focus_pairs
 ));
 
+/// Whether an app can read `within`, which AppKit refuses.
+const FOCUS_WITHIN: bool = cfg!(any(not(exact_core_product), exact_focus_pairs));
+
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
     focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
@@ -569,10 +572,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
-    /// The other element of a focus move, or none if it is gone.
-    pub(super) fn focus_other(&self, other: Option<(u32, u32)>) -> Option<SlotId> {
+    /// The other element of a focus move, or none if it is gone. A loss names no element that
+    /// is now disabled or inert, because its gain would be dropped.
+    pub(super) fn focus_other(&self, other: Option<(u32, u32)>, entering: bool) -> Option<SlotId> {
         let (node, generation) = other.filter(|_| FOCUS_PAIRS)?;
-        Some(self.shown_node(node, generation)?.1)
+        let (session, id) = self.shown_node(node, generation)?;
+        let reader = session.reader();
+        let takes =
+            entering || !(self.view.slot_disabled(&reader, id) || self.slot_inert(&reader, id));
+        takes.then_some(id)
     }
 
     pub(super) fn focus_listener_live(&self, slot: exact_core::SlotId) -> bool {
@@ -626,7 +634,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .filter(|id| !id.is_empty())
                 .map_or(Value::NONE, |id| Value::some(Value::str(&id)));
             names = Some((target, other));
-            if let Some(other) = related {
+            if let Some(other) = related.filter(|_| FOCUS_WITHIN) {
                 session.reader().ancestor(other, |slot| {
                     around.push(slot);
                     false
