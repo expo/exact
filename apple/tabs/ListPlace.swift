@@ -22,14 +22,8 @@ import UIKit
     // A box around the list alone does not fade or clip the pages.
     list = id
   }
-  guard let parent = session.placement(list)?.0, parent.isDescendant(of: target)
+  guard let parent = session.placement(list)?.0, canPlaceTabs(in: parent, over: target)
   else { return false }
-  var at = parent
-  while at !== target {
-    guard !(at is UIScrollView), !cuts(at, target), let next = at.superview else { return false }
-    at = next
-  }
-
   let view: UIView = tbc.view
   view.layer.zPosition = session.mountedRank(list, scene)
   let siblings = holder.map(scene.children) ?? session.mountedRoots
@@ -73,13 +67,4 @@ import UIKit
   }
   _ = siblings.contains(where: reaches)
   return last
-}
-
-/// Whether `view` clips a part of what fills `target`.
-@MainActor private func cuts(_ view: UIView, _ target: UIView) -> Bool {
-  let whole = view.convert(target.bounds, from: target)
-  if view.clipsToBounds, !view.bounds.contains(whole) { return true }
-  guard let mask = view.layer.mask else { return false }
-  let shape = (mask as? CAShapeLayer)?.path?.boundingBoxOfPath ?? mask.bounds
-  return !shape.contains(mask.convert(whole, from: view.layer))
 }

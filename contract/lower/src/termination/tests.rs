@@ -47,6 +47,41 @@ fn accepts(seed: Seed) -> Result<(), String> {
 }
 
 #[test]
+fn joining_lists_with_different_limits_preserves_the_element_type() {
+    let plan = compile(
+        r#"
+type Row = {
+  name: string,
+  tags: string[],
+}
+type Page = {
+  rows: Row[],
+}
+
+component Reader:
+  state short: Row[5] = []
+  state full: Row[] = []
+  state expanded = false
+  derive page = expanded ? Page(rows=full) : Page(rows=short)
+  derive named = match page.rows.at(0) { case some(row) => row.name.includes("a"), case none => false }
+  derive tagged = match page.rows.at(0) { case some(row) => row.tags.includes("a"), case none => false }
+  derive matching = page.rows.filter(row => row.name == "a").length
+  view:
+    text (named && tagged && matching > 0 ? "Both" : "Other")
+"#,
+    );
+    let unsafe_sites: Vec<_> = termination_bounds(&plan)
+        .iter()
+        .filter(|site| !site.holds_for_all_admitted_values())
+        .map(|site| site.site)
+        .collect();
+    assert_eq!(
+        unsafe_sites,
+        [Site::Derive(DerivesId(2)), Site::Derive(DerivesId(3))]
+    );
+}
+
+#[test]
 fn seeded_callback_addition_and_assumed_reply_limit_fail_the_same_plan_check() {
     accepts(Seed::None).unwrap();
     let addition = accepts(Seed::AddCallback).unwrap_err();

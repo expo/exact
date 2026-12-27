@@ -1,5 +1,7 @@
+//! Dates, colours, choices and files that a collection takes from a picker.
 use super::*;
 
+#[cfg(feature = "commands")]
 #[test]
 fn seeded_collection_pickers_validate_ranges_and_consume_each_selection_once() {
     let saved = saved_by_controls(
@@ -27,6 +29,7 @@ fn seeded_collection_pickers_validate_ranges_and_consume_each_selection_once() {
     assert_eq!(saved, ["01:30", "2028-02-29"]);
 }
 
+#[cfg(feature = "commands")]
 #[test]
 fn seeded_collection_pickers_write_only_the_choices_on_a_step() {
     let choices = [
@@ -59,4 +62,93 @@ fn seeded_collection_pickers_write_only_the_choices_on_a_step() {
         },
     );
     assert_eq!(saved, ["#cc3366", "09:20", "2026-12-14"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_files_publish_only_accepted_selections() {
+    let folder = tempfile::tempdir().unwrap();
+    let one = folder.path().join("one.txt");
+    let two = folder.path().join("two.txt");
+    std::fs::write(&one, "1").unwrap();
+    std::fs::write(&two, "22").unwrap();
+    let extra = "    write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
+    let saved = saved_by_controls(
+        &format!(
+            r#"  action record(files: Picked[]):
+    write notes.add(Note(title=files.slice(0, 2).map(f => f.name).join("+"), updatedAt=2))
+  action overflow(files: Picked[]):
+{extra}"#
+        ),
+        r#"input type="file" multiple input=record change=overflow aria-label="Save""#,
+        |frame, input| {
+            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
+            let chosen = forms::files::tests::pick(input, save, vec![two, one], None);
+            assert_eq!(chosen.unwrap().unwrap(), "2 files selected");
+        },
+    );
+    assert_eq!(saved, ["two.txt+one.txt"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_files_report_a_dismissal_to_the_cancel_action_alone() {
+    let saved = saved_by_controls(
+        r#"  action record(files: Picked[]):
+    write notes.add(Note(title="picked", updatedAt=1))
+  action failedImport(message: string):
+    write notes.add(Note(title=message, updatedAt=1))
+  action dismissed:
+    write notes.add(Note(title="dismissed", updatedAt=1))"#,
+        r#"input type="file" input=record change=record error=failedImport cancel=dismissed aria-label="Save""#,
+        |frame, input| {
+            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
+            forms::files::tests::dismiss(input, save);
+        },
+    );
+    assert_eq!(saved, ["dismissed"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_files_report_a_failed_copy_to_the_error_action_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let one = folder.path().join("one.txt");
+    std::fs::write(&one, "1").unwrap();
+    let saved = saved_by_controls(
+        r#"  action record(files: Picked[]):
+    write notes.add(Note(title="picked", updatedAt=1))
+  action failedImport(message: string):
+    write notes.add(Note(title=message, updatedAt=1))"#,
+        r#"input type="file" multiple input=record change=record error=failedImport aria-label="Save""#,
+        |frame, input| {
+            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
+            let chosen = vec![one, folder.path().join("missing.txt")];
+            let answer = forms::files::tests::pick(input, save, chosen, None);
+            assert_eq!(answer, Ok(None));
+        },
+    );
+    assert_eq!(saved, ["copy-failed"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_files_allow_a_caption_without_writing_a_row() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let saved = saved_by_controls(
+        "",
+        r#"input type="file" aria-label="Display only""#,
+        |frame, input| {
+            let control = frame
+                .controls
+                .iter()
+                .find(|c| c.name == "Display only")
+                .unwrap();
+            let name =
+                forms::files::tests::pick(input, control, vec![file.path().into()], None).unwrap();
+            let name = name.unwrap();
+            assert_eq!(name, file.path().file_name().unwrap().to_str().unwrap());
+        },
+    );
+    assert!(saved.is_empty());
 }
