@@ -179,7 +179,10 @@ fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
     let keyed = |view: &str| -> usize {
         let src = format!(
             "style moving\n  transition=\"opacity 0.2s\"\nstyle pane\n  overflow-y=\"auto\"\n{}",
-            app(view)
+            app(view).replace(
+                "  view\n",
+                "  state mode: enum<\"auto\", \"hidden\"> = \"auto\"\n  view\n"
+            )
         );
         let (result, warnings) = contract::compile_warned(&src);
         assert!(result.is_ok(), "a warning never fails a build: {result:?}");
@@ -211,6 +214,11 @@ fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
         ("class=(i > 1 ? pane : none)", 1),
         // Beside a hidden axis, a visible one scrolls (CSS Overflow 3 §3.1).
         ("overflow-x=\"hidden\"", 1),
+        // A value that the compiler cannot read may scroll.
+        ("overflow=mode", 1),
+        ("overflow-x=mode", 1),
+        ("overflow-y=mode", 1),
+        ("overflow-y=mode overflow=\"hidden\"", 0),
         // A box that only cuts its content off keeps no offset.
         ("overflow=\"hidden\"", 0),
         ("overflow=\"clip\"", 0),

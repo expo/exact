@@ -36,6 +36,7 @@
 
 use super::width::{last, rows};
 use super::BOXES;
+use crate::overflow::Overflow;
 use crate::scroll_bounds::{has_height_limit, is_keyword};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
@@ -338,23 +339,10 @@ fn word<'a>(rows: &[&'a Attr], name: &str) -> Option<Option<&'a str>> {
     }
 }
 
-/// Whether the element scrolls on y: `Some(true)` certainly, `Some(false)`
-/// certainly not (no `overflow` row of any kind), `None` unknown.
+/// Whether the element scrolls on y, or `None` if that is unknown.
 fn scroll_container(tag: &str, rows: &[&Attr]) -> Option<bool> {
-    let y = match (word(rows, "overflow-y")?, word(rows, "overflow")?) {
-        (Some(_), Some(_)) => return None,
-        // `overflow: <x> <y>`.
-        (y, both) => y.or(both.and_then(|v| v.split_whitespace().last())),
-    };
-    let x_visible = matches!(word(rows, "overflow-x")?, None | Some("visible"));
-    match y {
-        Some("auto" | "scroll") => Some(true),
-        Some("hidden" | "clip") => Some(false),
-        None if tag == "scroll" => Some(true),
-        // A visible y beside a scrolling x computes to `auto` (CSS Overflow 3 §3).
-        None | Some("visible") if tag != "scroll" && x_visible => Some(false),
-        _ => None,
-    }
+    let y = if tag == "scroll" { "scroll" } else { "visible" };
+    Overflow::of(rows.iter().copied(), y).scrolls_y()
 }
 
 /// Whether the element is certainly a plain box laid out as a flex column.
@@ -383,11 +371,10 @@ fn passes_content(rows: &[&Attr]) -> bool {
     let sets = |name: &str, initial: &str| {
         last(rows, name).is_some_and(|a| !is_keyword(&a.value, initial))
     };
-    let overflows = ["overflow", "overflow-x", "overflow-y"];
     in_flow(rows)
         && !has_height_limit(rows.iter().copied())
         && !sets("aspect-ratio", "auto")
-        && !overflows.iter().any(|name| sets(name, "visible"))
+        && Overflow::of(rows.iter().copied(), "visible").stays_visible()
         && !["navigationKey", "popover"]
             .iter()
             .any(|name| last(rows, name).is_some())

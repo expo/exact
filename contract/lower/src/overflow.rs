@@ -30,10 +30,14 @@ pub(crate) fn record_scroll_box(
     }
 }
 
+/// Whether an element of this tag scrolls on a native host when its `overflow` asks for it.
+pub(crate) fn can_scroll(tag: &crate::tags::Tag) -> bool {
+    tag.node_type == NodeType::View && tag.fixed_props.is_empty()
+}
+
 fn requests_scroll(tag: &crate::tags::Tag, attrs: &[Attr]) -> bool {
     let scrolls = |value| matches!(value, Some("auto" | "scroll"));
-    tag.node_type == NodeType::View
-        && tag.fixed_props.is_empty()
+    can_scroll(tag)
         && attrs.iter().any(|a| a.name.starts_with("overflow"))
         && Overflow::declared(attrs, ("visible", "visible"), style_input)
             .into_iter()
@@ -138,6 +142,17 @@ impl<'a> Overflow<'a> {
             (Some(k), None) | (None, Some(k)) => !matches!(k, "visible" | "clip"),
             (None, None) => false,
         })
+    }
+
+    /// Whether some case scrolls on either axis or has a computed axis.
+    pub(crate) fn may_scroll_or_is_computed(&self) -> bool {
+        let computed = |case: &Case| case.0.is_none() || case.1.is_none();
+        self.may_scroll() || self.0.iter().any(computed)
+    }
+
+    /// Whether both axes are `visible` in every case.
+    pub(crate) fn stays_visible(&self) -> bool {
+        (self.0.iter()).all(|case| *case == (Some("visible"), Some("visible")))
     }
 
     /// Whether y scrolls in every case (`Some(true)`), in none

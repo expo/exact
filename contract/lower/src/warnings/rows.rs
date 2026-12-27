@@ -438,12 +438,15 @@ impl<'c> Held<'c> {
     }
 
     /// Whether the last `overflow` rows of an element let it scroll, under some class it can have.
-    /// A box that only hides or clips what overflows keeps no scroll offset.
+    /// A computed value may scroll. A box that only hides or clips what overflows keeps no
+    /// scroll offset.
     fn scrolls(&self, attrs: &[Attr]) -> bool {
         let classes = attrs.iter().filter(|a| a.name == "class");
         crate::control_roles::Rows::classes(classes.map(|a| &a.value), self.declared)
             .into_iter()
-            .any(|class| Overflow::of(class.into_iter().chain(attrs), "visible").may_scroll())
+            .any(|class| {
+                Overflow::of(class.into_iter().chain(attrs), "visible").may_scroll_or_is_computed()
+            })
     }
 
     /// Whether any of `nodes` holds something.

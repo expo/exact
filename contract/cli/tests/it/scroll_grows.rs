@@ -101,7 +101,7 @@ fn a_wrapper_that_grows_with_its_scroller_is_named_and_one_that_scrolls_is_not()
 /// The last row of a property is the one laid out, in a class or on the element.
 #[test]
 fn a_bound_that_a_later_row_replaces_is_no_bound() {
-    const STYLES: &str = "style Tall\n  height=200\nstyle Capped\n  max-height=200\nstyle Ratio\n  aspect-ratio=2\nstyle Clipped\n  overflow=\"hidden\"\nstyle Placed\n  position=\"absolute\"\nstyle Least\n  min-height=\"min-content\"\nstyle Loose\n  height=\"auto\"\n";
+    const STYLES: &str = "style Tall\n  height=200\nstyle Capped\n  max-height=200\nstyle Ratio\n  aspect-ratio=2\nstyle Clipped\n  overflow=\"hidden\"\nstyle ClipX\n  overflow-x=\"hidden\"\nstyle Placed\n  position=\"absolute\"\nstyle Least\n  min-height=\"min-content\"\nstyle Loose\n  height=\"auto\"\n";
     let named = |body: &str| -> Vec<u32> {
         let src = STYLES.to_owned() + &app(body);
         let lines = warned(&src).into_iter().filter(|(id, _)| id == ID);
@@ -127,6 +127,10 @@ fn a_bound_that_a_later_row_replaces_is_no_bound() {
         ),
         (
             "column flex=1 class=Clipped overflow=\"visible\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=ClipX overflow=\"visible\"\n  scroll id=\"s\" flex=1",
             vec![1],
         ),
         (

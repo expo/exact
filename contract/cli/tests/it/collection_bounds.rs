@@ -124,6 +124,7 @@ fn a_list_that_scrolls_with_the_page_is_refused_by_name_off_the_web() {
         for (target, name) in [
             ("ios", "iOS"),
             ("macos", "macOS"),
+            ("tvos", "tvOS"),
             ("android", "Android"),
             ("linux", "Linux"),
             ("windows", "Windows"),

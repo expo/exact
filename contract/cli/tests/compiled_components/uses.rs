@@ -215,6 +215,14 @@ fn a_body_and_its_fill_are_read_where_they_stand() {
             BUTTON,
             Fill,
         ),
+        // One finding for each outer button: the first button in it.
+        (
+            button,
+            "column",
+            &format!("{BARE}\n  button \"first\" press=tap\n  children"),
+            BUTTON,
+            Body(8),
+        ),
         (
             button,
             "column",

@@ -71,17 +71,31 @@ component Panel(policy: enum<"auto", "hidden">):
 #[test]
 fn a_popover_keeps_the_height_of_its_ratio_and_scrolls_to_its_last_child() {
     use exact_scene::{Kind, ScrollExtent};
-    for (attrs, height, scrolls) in [
-        ("aspect-ratio=\"2\"", 120., true),
+    for (tag, attrs, height, scrolls) in [
+        ("column", "aspect-ratio=\"2\"", 120., true),
         (
+            "column",
             "aspect-ratio=\"2\" height=\"auto\" overflow-wrap=\"anywhere\"",
             120.,
             true,
         ),
-        ("aspect-ratio=\"2\" overflow=\"visible\"", 200., false),
-        ("aspect-ratio=\"auto\"", 200., false),
-        ("aspect-ratio=\"2\" height=160", 160., false),
-        ("", 200., false),
+        (
+            "column",
+            "aspect-ratio=\"2\" overflow=\"visible\"",
+            200.,
+            false,
+        ),
+        ("column", "aspect-ratio=\"auto\"", 200., false),
+        ("column", "aspect-ratio=\"2\" height=160", 160., false),
+        ("column", "", 200., false),
+        // Hosts do not scroll these, so the popover grows and its last child is still in it.
+        ("section", "aspect-ratio=\"2\"", 200., false),
+        (
+            "dialog",
+            "aria-label=\"Panel\" aspect-ratio=\"2\"",
+            200.,
+            false,
+        ),
     ] {
         for host in ["ios", "macos", "android"] {
             let plan = native(
@@ -90,7 +104,7 @@ fn a_popover_keeps_the_height_of_its_ratio_and_scrolls_to_its_last_child() {
   view:
     column:
       button \"Show\" popovertarget=\"panel\"
-      column id=\"panel\" popover=\"manual\" width=240 testId=\"panel\" {attrs}:
+      {tag} id=\"panel\" popover=\"manual\" width=240 testId=\"panel\" {attrs}:
         for i in range(5) key=i:
           view height=40 flex-shrink=0 testId=`row-${{i}}`
 "
@@ -103,19 +117,19 @@ fn a_popover_keeps_the_height_of_its_ratio_and_scrolls_to_its_last_child() {
             assert_eq!(
                 (panel.width, panel.height),
                 (240., height),
-                "{host}: {attrs}"
+                "{host}: {tag} {attrs}"
             );
             assert_eq!(
                 panel.kind == Kind::Scroll as u32,
                 scrolls,
-                "{host}: {attrs}"
+                "{host}: {tag} {attrs}"
             );
             let last = snapshot.find_by_test_id("row-4").unwrap();
             let last = scene.item(last).unwrap().node;
-            assert_eq!(last.y + last.height, 200., "{host}: {attrs}");
+            assert_eq!(last.y + last.height, 200., "{host}: {tag} {attrs}");
             if scrolls {
                 let extent = scene.row::<ScrollExtent>(id).unwrap().0;
-                assert_eq!(extent.height, 200., "{host}: {attrs}");
+                assert_eq!(extent.height, 200., "{host}: {tag} {attrs}");
             }
         }
     }
