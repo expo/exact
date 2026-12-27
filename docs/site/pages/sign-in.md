@@ -304,7 +304,7 @@ separately.
 
 On iOS and macOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
 
-On iOS, export the grants in `app.ts` as one plain string literal or one template without `${…}`, with one grant per line. The compiler also reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant, or if it has a `clock` or `crypto.random` line.
+On iOS, export the grants in `app.ts` as one plain string literal or one template without `${…}`, with one grant per line. The compiler also reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant.
 
 ```ts app.ts
 export const grants = "secret.keep device.key";
@@ -429,8 +429,8 @@ open the first account's files. Signing out retains the files for the next
 login to that account. Delete them before sign-out if required.
 
 The standalone iOS account host supports SVG, alerts, dialogs, gestures,
-drag handles, reorder lists and `share`. For `copyText`, declare
-`@exact/clipboard` in `packages` and `clipboard.write` in `grants`.
+drag handles, reorder lists and `share`. For `copyText`, add
+`clipboard.write` to `grants` in `app.json`.
 With `share_target`, the iOS share sheet can [post a share with the
 login's token](../../@main/contract/reference/APP-JSON.md#posting-the-text-from-the-sheet).
 For a sign-out confirmation, call `showModal("confirm")` from the first

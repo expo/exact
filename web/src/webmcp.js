@@ -16,7 +16,6 @@ if (document.modelContext?.registerTool) {
   const end = (...result) => {
     const call = running;
     running = null;
-    /*views{*/held = null;/*}else{*//*}views*/
     answer(call, ...result);
     queueMicrotask(next);
   };
@@ -24,7 +23,6 @@ if (document.modelContext?.registerTool) {
   // `returns` and `fails` read the page's caches, which belong to a turn.
   const finish = call => turn(() => {
     if (running !== call) return;
-    /*views{*/held = null;/*}else{*//*}views*/
     const {returns, fails} = call.tool;
     let value = null, failed = false;
     settle = verdict => verdict !== 'Accepted'
@@ -47,6 +45,62 @@ if (document.modelContext?.registerTool) {
       return value;
     });
   };
+  /*confirms{*/
+  // Ask the person before a tool that destroys. Only a press on the button that names the tool
+  // lets the call go on. `decide` with a refusal ends the call, and without one runs it.
+  const ask = call => {
+    const {title, confirm, inputSchema: {properties, required}} = call.tool;
+    let dialog, asked;
+    const decide = call.decide = (...refusal) => {
+      if (!call.decide) return;
+      call.decide = null;
+      if (dialog) {
+        // Closing gives the focus back.
+        if (dialog.open) dialog.close();
+        dialog.parentElement.remove();
+      }
+      asked?.();
+      if (refusal.length) return refuse(...refusal);
+      running = null;
+      waiting.unshift(call);
+      next();
+    };
+    const decline = () => decide('declined', 'The person did not approve it');
+    const show = () => new Promise(resolve => {
+      if (!call.decide) return resolve();
+      asked = resolve;
+      const add = (parent, tag, text = '') => {
+        const node = parent.appendChild(document.createElement(tag));
+        node.textContent = text;
+        return node;
+      };
+      // A patch removes what it does not know from the body, so the dialog stands beside it.
+      const host = add(document.documentElement, 'div');
+      host.style.font = getComputedStyle(r).font;
+      dialog = add(host, 'dialog');
+      dialog.setAttribute('role', 'alertdialog');
+      dialog.setAttribute('aria-label', title);
+      dialog.setAttribute('aria-describedby', 'exact-confirm');
+      const said = add(dialog, 'div');
+      said.id = 'exact-confirm';
+      said.style.overflowWrap = 'anywhere';
+      add(said, 'div', confirm.message);
+      required.forEach((name, i) => add(said, 'div', (properties[name].title ?? name) + ': ' + call.args[i]));
+      const keep = add(dialog, 'button', confirm.cancel ?? 'Cancel');
+      keep.autofocus = true;
+      keep.onclick = dialog.onclose = decline;
+      add(dialog, 'button', title).onclick = () => decide();
+      dialog.showModal();
+    });
+    const unasked = () => decide('person-required', 'The page could not ask the person');
+    // The dialog moves the focus, which can start a turn, so it waits for this one to end.
+    // What the browser answers is no approval.
+    (async () => {
+      await null;
+      await (call.client?.requestUserInteraction ? call.client.requestUserInteraction(show) : show());
+    })().then(unasked, unasked);
+  };
+  /*}else{*//*}confirms*/
   /*work{*/
   // What the page waits for, each with the row or send that names its source: the reads and sends
   // that are out, and the replies whose action is due. A read that `app.ts` serves is known by its
@@ -84,58 +138,26 @@ if (document.modelContext?.registerTool) {
     }
   };
   /*}else{*//*}work*/
-  /*views{*/
-  // The turn of the running call while it waits for the view of the page it opens. The page runs that
-  // turn again once the view has loaded, unless `stands` says that another visit has replaced the
-  // wait. A turn that does not run again is refused here, and `end` forgets it.
-  let held = null;
-  const drop = error => {
-    turn.error = error;
-    held.own('CommitRefused');
-  };
-  const lapse = () => {
-    if (held && !held.missing.stands?.()) drop(Error('Another page opened before this one had loaded'));
-  };
-  const wait = (own, missing) => {
-    held = {own, missing};
-    // The page's own reaction to the view comes after this one.
-    missing.then(() => queueMicrotask(lapse), error => {
-      if (held?.missing === missing) drop(error);
-    });
-  };
-  /*}else{*//*}views*/
   // Each turn of the page ends with this call (`webmcp.rs`).
   turn.settled = verdict => {
     const own = settle;
     settle = null;
-    /*views{*/
-    const missing = verdict !== 'Accepted' && turn.error?.regionPending;
-    if (held) queueMicrotask(lapse);
-    if (missing) return own && wait(own, missing);
-    /*}else{*//*}views*/
     own?.(verdict);
     /*work{*/follow();
     // A refused reply can be marked failed without a turn.
     if (verdict !== 'Accepted') queueMicrotask(follow);/*}else{*//*}work*/
   };
-  // A turn can put its body off, so the body takes the call. A body that runs again keeps its call,
-  // and does nothing once that call has ended.
+  // A turn can put its body off, so the body takes the call.
   const next = () => {
-    if (!running && waiting.length) start();
-  };
-  const start = () => {
-    /*views{*/let call;/*}else{*//*}views*/
-    turn((...mode) => {
-      /*views{*/if (call ? running !== call : running || !waiting.length) return;
-      held = null;
-      call = running ??= waiting.shift();/*}else{*/if (running || !waiting.length) return;
-      const call = running = waiting.shift();/*}views*/
-      const {tool} = call;
-      let refusal;
+    if (!running && waiting.length) turn((...mode) => {
+      if (running || !waiting.length) return;
+      const call = running = waiting.shift(), {tool} = call;
+      let refusal/*confirms{*/, asking = false/*}else{*//*}confirms*/;
       settle = verdict => {
         // A refused turn has put back everything it changed.
         if (verdict !== 'Accepted') refuse('refused-commit', turn.error.message);
         else if (refusal) refuse(...refusal);
+        /*confirms{*/else if (asking) ask(call);/*}else{*//*}confirms*/
         /*work{*/else {
           call.work = new Map([...open()].filter(([item]) => !before.has(item)));
           call.timer = setTimeout(() => end('timeout', 'uncertain', '', null, uncertain), 10000);
@@ -152,17 +174,27 @@ if (document.modelContext?.registerTool) {
         refusal = ['arguments', error.message];
         return;
       }
+      /*confirms{*/
+      // An approved call comes back with the arguments that the person saw.
+      if (tool.confirm && !call.args) {
+        call.args = args;
+        call.input = Object.fromEntries(tool.inputSchema.required.map((name, i) => [name, args[i]]));
+        asking = true;
+        return;
+      }
+      /*}else{*//*}confirms*/
       $skipped = call.skipped;
       tool.run(...args)(...mode);
     });
   };
   const closed = call => answer(call, 'refused', 'none', 'unavailable', null, 'The page has closed');
-  const execute = (tool, input, signal) => new Promise(resolve => {
-    const call = {tool, input: input ?? {}, resolve, skipped: [], cancelled: false};
+  const execute = (tool, input, signal/*confirms{*/, client/*}else{*//*}confirms*/) => new Promise(resolve => {
+    const call = {tool, input: input ?? {}, resolve, skipped: [], cancelled: false/*confirms{*/, client/*}else{*//*}confirms*/};
     if (registered.signal.aborted) return closed(call);
     const cancel = () => {
       call.cancelled = true;
       const at = waiting.indexOf(call);
+      /*confirms{*/if (call.decide) return call.decide('cancelled', 'The caller cancelled it before it ran');/*}else{*//*}confirms*/
       if (at < 0) return;
       waiting.splice(at, 1);
       answer(call, 'refused', 'none', 'cancelled', null, 'The caller cancelled it before it ran');
@@ -177,16 +209,16 @@ if (document.modelContext?.registerTool) {
     if (event.persisted) return;
     registered.abort();
     waiting.splice(0).forEach(closed);
-    /*views{*/if (held) return drop(Error('The page has closed'));/*}else{*//*}views*/
+    /*confirms{*/running?.decide?.('unavailable', 'The page has closed');/*}else{*//*}confirms*/
     if (running) end('interrupted', 'uncertain', '', null, uncertain);
   };
   r.addEventListener('exact-retire', retire, {signal: registered.signal});
   addEventListener('pagehide', retire, {signal: registered.signal});
   for (const tool of [/*tools*/]) {
-    const {run, returns, fails, available, ...described} = tool;
+    const {run, returns, fails, available, /*confirms{*/confirm, /*}else{*//*}confirms*/...described} = tool;
     // Without `exposedTo`, no frame of another origin sees the tool.
     (async () => document.modelContext.registerTool({
-      ...described, execute: (input, options) => execute(tool, input, options?.signal),
+      ...described, execute: (input, options) => execute(tool, input, options?.signal/*confirms{*/, options/*}else{*//*}confirms*/),
     }, {signal: registered.signal}))().catch(error => {
       // The permissions policy keeps tools out of a page inside another origin's frame.
       if (!registered.signal.aborted && error?.name !== 'NotAllowedError')

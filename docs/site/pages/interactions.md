@@ -763,9 +763,9 @@ On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both
 
 ## Scrolling
 
-On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
-`scrollLeft` and `scrollTop`. The initial position, `"auto"` and Reduce
-Motion apply the offset immediately. To reveal a mounted date by its id,
+On iOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
+`scrollLeft` and `scrollTop`. The initial position and `"auto"` apply the offset
+immediately, as Reduce Motion does on iOS. To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
 In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.
@@ -799,7 +799,7 @@ component Chapters:
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
-- `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
+- `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
 - On the web, iOS and macOS, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
@@ -948,7 +948,7 @@ The action runs once for each call. Its last parameter is one of these words:
 
 To tell calls apart, pass values: `then=finished(ticket)` calls `action finished(ticket: number, outcome: string)` with the `ticket` of that call, even if the state has changed since. The action has to declare the types of its parameters. If a component passes `then=` an action from its props, a text value written where the prop is set, as in `Card(done=finished("intro"))`, counts as a `string`, so declare that parameter `string` and not an enum. When an element is inside several scrollers, the action runs after the last one stops. An action that uses the state of its component does not run if the component is gone by then.
 
-This works on iOS and macOS. The other hosts refuse `then=`.
+This works on the web, iOS, macOS and Android. Linux and Windows refuse `then=`. On the web, an action cannot name itself with `then=`: start the next `scrollIntoView` from a `task` whose `key` the action changes.
 
 ### Keep a gesture inside a nested scroll
 
@@ -1990,7 +1990,7 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 On the web and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart.
 
-An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, Windows and Android, only the innermost element with a pointer handler hears a press.
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On Windows and Android, only the innermost element with a pointer handler hears a press.
 
 To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 

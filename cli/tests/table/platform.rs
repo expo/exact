@@ -5,6 +5,9 @@ use super::{finding, finding_sites, run, Files};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 
+#[path = "listed_assets.rs"]
+mod listed_assets;
+
 const HOSTS: [&str; 4] = ["android", "ios", "macos", "web"];
 
 /// The page's declaration and an app with `body` in its column.
@@ -129,9 +132,14 @@ column opacity=(shown ? 1 : 0.5) transition=(page.platform == "ios" ? "opacity 4
         let out = run_app(&format!("exact check {host}"), &moving);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    // A transition that Android would have to take is refused, and so is a value no host reads.
-    let both = moving.replace("== \"ios\"", "== \"ios\" || shown");
-    let out = run_app("exact check android", &both);
+    // A transition that Android would have to compute is refused, and so is a value no host reads.
+    let computed = moving
+        .replace(
+            "state shown = false\n",
+            "state shown = false\n  state time = 400\n",
+        )
+        .replace(": \"none\"):", ": `opacity ${time}ms`):");
+    let out = run_app("exact check android", &computed);
     assert!(finding(&out, motion).is_some(), "{:?}", out.findings);
     let faulty = moving.replace("400ms", "400mm");
     let places = HOSTS.map(|host| {
@@ -451,6 +459,42 @@ component App:
     }
 }
 
+/// Android cannot leave out the iOS arm, whose scroller the route names. Its other refusal would be
+/// of a line that it never runs.
+#[test]
+fn a_host_that_needs_an_arm_of_another_names_the_reason_first() {
+    let source = "routes nav:
+  home \"/\"
+
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  action follow(url: string):
+    nav = go(nav, url)
+  action all:
+    if page.platform != \"android\":
+      setRangeText(\"field\", \"Hello\")
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      for screen in stack(nav) key=screen.id:
+        column navigationKey=screen.id.toString() navigationScroll=\"body\" height=\"100%\":
+          input id=\"field\" aria-label=\"Name\" placeholder=\"Name\"
+          button \"All\" press=all
+          if page.platform == \"ios\":
+            scroll id=\"body\" flex=1 min-height=0:
+              text \"Rows\"
+          else:
+            text \"Rows\"
+";
+    let out = run_app("exact check android", source);
+    let [finding] = &out.findings[..] else {
+        panic!("{:?}", out.findings);
+    };
+    assert!(finding.message.contains("body"), "{finding:?}");
+    assert_eq!(finding.range.as_ref().unwrap().line, 16, "{finding:?}");
+}
+
 #[test]
 fn the_declared_platforms_include_the_target_even_if_no_read_is_left() {
     let source = app("", "if page.platform == \"web\":\n  text \"Web\"")
@@ -458,6 +502,32 @@ fn the_declared_platforms_include_the_target_even_if_no_read_is_left() {
     for (host, code) in [("web", 0), ("ios", 0), ("android", 1)] {
         let out = run_app(&format!("exact check {host}"), &source);
         assert_eq!(out.exit_code, code, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn a_native_host_tells_how_to_repair_a_timer_with_a_tolerance() {
+    let source = "component App:
+  state n = 0
+  action tick:
+    n = n + 1
+  task clock mount:
+    every(1000ms, tick, tolerance=400)
+  view:
+    text `${n}`
+";
+    for host in ["ios", "macos", "android"] {
+        let out = run_app(&format!("exact check {host}"), source);
+        let [finding] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings);
+        };
+        assert!(
+            finding.message.contains("Remove `tolerance=`"),
+            "{finding:?}"
+        );
+        let source = source.replace(", tolerance=400", "");
+        let out = run_app(&format!("exact check {host}"), &source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 
@@ -970,4 +1040,37 @@ component App:
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let out = app(r#"    selectText("note")"#);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
+    let source = br#"use scheduleLocal as post from "@exact/notifications"
+component Notes:
+  action remind:
+    post(id="one", title="Review", tapUrl="/")
+  view:
+    button "Remind" press=remind
+"#;
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+        "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
+    })
+    .to_string();
+    for host in HOSTS {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source), ("app.json", manifest.as_bytes())],
+        );
+        if matches!(host, "android" | "ios") {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            continue;
+        }
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            out.findings.iter().any(|e| e.message.contains("tapUrl")),
+            "{host} {:?}",
+            out.findings
+        );
+    }
 }

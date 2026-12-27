@@ -333,6 +333,13 @@ impl Modules {
                         let source = select_template(source, "levels", live(media::LEVEL));
                         select_template(&source, "playback", live(media::PLAYBACK_LEVEL))
                             .into_bytes()
+                    } else if pkg == exact_module_schema::local::passkeys::PACKAGE_ID {
+                        use exact_module_schema::local::passkeys;
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let core = passkeys::CALLS.iter().any(|name| calls(name));
+                        let source = select_template(source, passkeys::CORE, core);
+                        select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
+                            .into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
                         let source = std::str::from_utf8(bytes).unwrap();

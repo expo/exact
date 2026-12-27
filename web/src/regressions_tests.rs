@@ -899,6 +899,7 @@ fn authored_notfound_with_unsupported_view_is_refused() {
 fn existing_output_fix_names_only_the_output_problem() {
     let (_temp, request) = fixture("component App\n  view\n    text \"Hello\"\n");
     std::fs::create_dir(&request.out).unwrap();
+    std::fs::write(request.out.join("notes.txt"), "keep").unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Environment);
     let fix = &result.findings[0].fixes[0].title;

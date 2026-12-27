@@ -93,7 +93,7 @@ Check each package's entry for browser requirements.
 | Package | Declared purpose | On the web |
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
-| [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
+| [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
@@ -109,7 +109,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
-| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -148,9 +148,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -337,10 +337,29 @@ One window is open at a time, and other calls of the page go on meanwhile.
 
 ### `@exact/background`
 
-All six targets refuse these Contract calls. Separately, a standalone
-iOS build can register [background tasks](../contract/reference/APP-JSON.md#system-integration)
-from `background_tasks` in `app.json`. Registration does not make
-`registerSync` or `requestSync` callable.
+A standalone iOS app schedules the tasks that it declares in
+[`background_tasks`](../contract/reference/APP-JSON.md#background-tasks-on-ios).
+The other targets refuse these calls by name. The recipe
+[work that runs while the app is unseen](../contract/reference/docs/recipes/background-work.md)
+has a switch that turns a refresh on and off.
+
+- `queryAvailability()` describes what the host supports. On iOS it returns
+  `{ supported: true, lifetime: "system-relaunch" }` even in the Simulator or
+  with Background App Refresh off. Check the result of the scheduling call
+  to learn whether iOS accepted the request.
+- `registerSync` runs the task again and again, at least `minIntervalMs` apart. iOS
+  chooses the time, and the first run is no sooner than one interval from the call.
+  A repeated call with the same interval keeps the date, also after a new launch.
+- `requestSync` runs the task once, no sooner than `minDelayMs` from the call.
+- `unregisterSync` withdraws both. It answers `false` when nothing was scheduled.
+- `taskId` is the `id` of a task of kind `refresh` or `processing`. `exact check ios`
+  refuses any other id written in the call. One computed at run time fails with
+  `invalidArgument`.
+- A schedule belongs to the app, so it outlives the page that made it.
+- `registerSync` and `requestSync` fail with `PermissionDenied` when iOS schedules no
+  background work for the app: the person turned
+  [Background App Refresh](https://developer.apple.com/documentation/uikit/uiapplication/backgroundrefreshstatus)
+  off, or the app runs in the Simulator.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1414,8 +1433,8 @@ component App:
 
 Each marker is a view of its own, so cap a list of markers at about 200. For a
 directory of thousands of places, put them into one
-[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. On Android and
-the web, `map-points` draws all of its points without a view for each:
+[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. Use `map-points` with
+`cluster` to group nearby places on iOS, macOS, Android and the web:
 
 ```contract
 use Map, MapCenter, MapFilter from "@exact/maps"
@@ -1448,11 +1467,13 @@ component App:
   `id` beside its `geometry`, a text or a whole number. `exact check` reads a
   file of the app and refuses another shape or a missing ID. The map reports
   such a file from a server, or one that does not arrive, through
-  `unavailable`. On the web, when you change `src`, the previous points
+  `unavailable`. On iOS, macOS and the web, when you change `src`, the previous points
   stay on the map until the replacement file passes these checks. A late
   response from a file you no longer want cannot replace them.
-- `cluster` draws near points as one circle with their number. A press on it
-  moves in until it opens and then sends `onregionchange`, as a pan does.
+- `cluster` draws near points as one circle with their number. Pressing it
+  zooms in to separate the places. The map sends `onregionchange` when
+  the camera settles. At zoom 22 on iOS and macOS, only places at the same
+  map position stay grouped. Use a list to let people choose among them.
 - `pointpress` receives the ID of a pressed point. With more than one
   `map-points`, use IDs that differ between the files.
 - `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
@@ -1464,12 +1485,10 @@ component App:
   empty list shows no point, and `none` shows all. A change sends only the name
   of the property and the values to the map, and leaves the camera alone.
 
-Assistive technology does not find these points, since they are part of the
-picture. Show the places in a list beside the map too, and let a row open the
-same card.
-
-iOS and macOS do not draw `map-points` yet, and `exact check` refuses it there.
-Show `map-marker` for the places within the bounds of `onregionchange`.
+On iOS and macOS, VoiceOver reads the number of places in a cluster and
+the ID of an individual point. On Android and the web, the points are part of
+the picture. Show the places in a list beside the map too, and let a row open
+the same card.
 
 ### `@exact/media`
 
@@ -1762,7 +1781,7 @@ collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string` (iOS, Android and Linux), and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -1907,11 +1926,22 @@ A reminder shows a bell beside its title. To show your own icon, set
 [Use a white shape on a transparent background](../contract/reference/APP-JSON.md#identity-and-install),
 because Android draws the opaque parts in one color.
 
-Pass `tapUrl=path("note", note.id)` to open a declared route when the
+On iOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap only
-opens the app.
+opens the app. On iOS, Android and Linux the path can end in a section of
+the page, as in `tapUrl="/notes/1#tasks"`.
+
+On iOS the [Imports example](packages/notifications/tests/route/app.contract)
+uses `tapUrl=path("batch", id)` to open the same page on launch and while
+the app is running. A path identifies a page. It grants no access to its
+data. Look up the import under the current account and show an unavailable
+state if the account cannot read it. Cancel outstanding reminders on sign-out
+with `cancelLocal(id=id)`. Contract cannot subscribe to the `actions` stream.
+The prebuilt iOS hosts cannot open a reminder's page. With a CLI installed
+from an Exact checkout, `exact dev ios` [links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
+or [build a standalone app](../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app).
 
 Android 16 shows two or more reminders of an app as one bundle, and a tap on
 the closed bundle also opens only the app. To open a route from the closed
@@ -2273,6 +2303,22 @@ setting.
 | `create` | `options: string` | `PasskeyResult` | `passkeys` |
 | `get` | `options: string` | `PasskeyResult` | `passkeys` |
 | `isSupported` | none | `bool` | `passkeys` |
+| `getClientCapabilities` | `options?: string` | `PasskeyCapabilities` | `passkeys` |
+
+Call `getClientCapabilities()` without a press. Each absent field means
+unknown. Keep sign-in available when a fact is unknown.
+
+- On the web, `userVerifyingPlatformAuthenticator` says whether a built-in
+  authenticator can verify the user.
+- On Android, `deviceSecure` reports a secure screen lock. On iOS and
+  macOS it reports whether the system can authenticate the device owner.
+  Neither tells you whether the account has a passkey.
+- Pass the server's request options to let Android 14 or later prepare a
+  request without a sheet. In the [account example](packages/passkeys/tests/account/app.contract),
+  `send capabilities = getClientCapabilities(options=known.options)`
+  does this. Android does not report whether a provider is configured, so
+  `providerConfigured` stays unknown. `preparationError` carries the recognized
+  error type, such as `android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL`.
 
 A WebAuthn library on your server makes the `options` and checks the
 answer. Both travel as the JSON text that
@@ -2341,6 +2387,25 @@ Here the server answers `{"options": "…"}` with the library's options as
 JSON text in the string. It receives `{"credential": "…"}` and parses that
 string before it calls the library.
 
+To run TypeScript on both sides of the press, see the
+[signing example](packages/passkeys/tests/signing/app.contract) and its
+[app.ts](packages/passkeys/tests/signing/app.ts).
+
+1. Load a fresh challenge from the server. A resource calls `prepare` in
+   TypeScript to build the request options. Enable the button when the
+   options are ready.
+2. Call `get` directly in the button's Contract action. For registration,
+   use `create` with creation options. A TypeScript callback cannot carry
+   the press into either operation.
+3. In the mutation's `then` action, check for `completed` and pass
+   `credential` to TypeScript. The example reads the credential ID and
+   sends the original response to the server for verification. Keep
+   `prf` on the device.
+4. For another assertion, prepare the next challenge and wait for another
+   press. If signing, reading the assertion or verification fails, the
+   example requests a fresh challenge. Signing stays disabled until a
+   different challenge is ready.
+
 In an app, options need `rp.id` for `create` and `rpId` for `get`, because an
 app has no page address to take them from. Apple's passkeys use ES256 (`-7`).
 The package does not use security keys on iOS and macOS, so `create` answers
@@ -2399,8 +2464,8 @@ by its team, which a Simulator build does not have, so the Simulator answers
 A Mac app needs a provisioning profile for this entitlement. Run
 `exact build macos --unsigned`, embed the profile and sign with the
 entitlements file that the build writes beside the app. Without the
-entitlement, as in `exact dev macos`, `isSupported` answers false and the
-other operations answer `"unsupported"`.
+entitlement, as in `exact dev macos`, `isSupported` answers false and
+`create` and `get` answer `"unsupported"`.
 
 For Android, serve this file at
 `https://example.com/.well-known/assetlinks.json` with your app ID and the
@@ -2427,7 +2492,7 @@ server also accept `android:apk-key-hash:` followed by
 [the 32 bytes of the same fingerprint in base64url, without padding](https://developer.android.com/identity/passkeys/create-passkeys#verify).
 
 Android needs version 14 or later and a password manager that keeps passkeys.
-Before Android 14, `isSupported` answers false and the other operations answer
+Before Android 14, `isSupported` answers false and `create` and `get` answer
 `"unsupported"`. `create` also answers that without a password manager.
 
 ### `@exact/photos`

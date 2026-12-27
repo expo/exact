@@ -26,6 +26,8 @@ mod lengths;
 mod macos;
 #[path = "table/macos_build.rs"]
 mod macos_build;
+#[path = "table/migration.rs"]
+mod migration;
 #[path = "support/mobile.rs"]
 mod mobile;
 #[path = "table/modes.rs"]
@@ -64,7 +66,6 @@ mod windows;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
-use sha2::{Digest, Sha256};
 use support::{validate, Scratch, GOVERNED_DOC};
 
 type Files<'a> = &'a [(&'a str, &'a [u8])];
@@ -91,95 +92,51 @@ fn android_check_accepts_image_error_handlers() {
 }
 
 #[test]
-fn migration_checklist_inspects_the_named_project_without_writing() {
-    let old = b"shape Entry\n  id: string\n\ncomponent App\n  view\n    text \"Hello\"\n";
-    let copy = b"type Entry = { id: string }\ncomponent App:\n  state entry = Entry(id=\"a\")\n  derive next = Entry(entry, id=\"b\")\n  view:\n    text next.id\n";
-    let manifest = br#"{
-        "app": {"id": "example.diary", "name": "Diary"},
-        "intents": {"tools": {"log": {
-            "title": "Log",
-            "apple": {"systemImage": "pencil", "openOnFailure": true, "tool": "log"},
-            "parameters": {"meal": {"title": "Meal", "prompt": "Which meal?"}}
-        }}}
-    }"#;
-    let digest = format!("{:x}", Sha256::digest(manifest));
-    let (out, dir) = run(
-        "exact migrate port --from-exact2",
-        &[
-            ("port/app.json", manifest),
-            ("port/.shells/app-source.sha256", digest.as_bytes()),
-            (
-                "port/.shells/app.json",
-                br#"{"app":{"id":"example.diary","name":"Diary"}}"#,
-            ),
-            ("port/views/welcome.contract", old),
-            ("port/copy.contract", copy),
-            ("port/broken.contract", b"component :\n"),
-            (
-                "port/current.contract",
-                b"component App:\n  view:\n    text \"Hi\"\n",
-            ),
-            ("port/node_modules/old.contract", old),
-            ("outside.contract", old),
-        ],
-    );
-    let steps = out.result["checklist"].as_array().unwrap();
-    let steps = steps
-        .iter()
-        .map(|s| s.as_str().unwrap())
-        .collect::<Vec<_>>()
-        .join("\n");
-    for keyword in [
-        "hold",
-        "expect request",
-        "scrollIntoView",
-        "expect layout",
-        "auth.web.origin",
-        "auth.web.additionalClients",
-        "auth.apple.additionalClients",
+fn typescript_press_refusal_locates_the_import_that_reads_the_operation() {
+    let import = b"// clipboard\n\n  import { readText } from '@exact/clipboard';\n";
+    for (file, entry) in [
+        ("app.ts", import.as_slice()),
+        (
+            "clip.ts",
+            b"import { writeText } from '@exact/clipboard';\nimport './clip';\n",
+        ),
     ] {
-        assert!(steps.contains(keyword), "{keyword}: {steps}");
-    }
-    let manifest_steps: Vec<_> = steps
-        .lines()
-        .filter(|s| s.starts_with("app.json"))
-        .collect();
-    assert_eq!(manifest_steps.len(), 4, "{steps}");
-    assert!(
-        manifest_steps.iter().all(|step| !step.contains("Replace")),
-        "{steps}"
-    );
-    for pointer in [
-        "apple/openOnFailure",
-        "apple/systemImage",
-        "apple/tool",
-        "parameters/meal/prompt",
-    ] {
-        assert!(
-            manifest_steps
-                .iter()
-                .any(|s| s.starts_with(&format!("app.json#/intents/tools/log/{pointer}: "))),
-            "{steps}"
+        let (out, _) = run("exact check app.contract", &[
+            ("app.json", br#"{"app":{"id":"example.clip","name":"Clip"},"packages":["@exact/clipboard"],"grants":["clipboard.read","clipboard.write"]}"#),
+            ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
+            ("app.ts", entry),
+            ("clip.ts", import),
+        ]);
+        let error = out
+            .findings
+            .iter()
+            .find(|f| f.message.contains("contract-ts-press"))
+            .unwrap_or_else(|| panic!("{:?}", out.findings));
+        let range = error.range.as_ref().unwrap();
+        assert_eq!(
+            (range.file.as_str(), range.line, range.column),
+            (file, 3, 3)
         );
     }
-    assert_eq!(
-        std::fs::read(dir.0.join("port/app.json")).unwrap(),
-        manifest
+}
+
+#[test]
+fn host_refusal_locates_the_typescript_that_asks_through_a_reexport() {
+    let (out, _) = run("exact check ios app.contract", &[
+        ("app.json", br#"{"app":{"id":"example.clip","name":"Clip"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#),
+        ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
+        ("app.ts", b"// app\nimport { writeText } from './paste';\n"),
+        ("paste.ts", b"// export\n\n  export * from '@exact/clipboard';\n"),
+    ]);
+    let error = &out.findings[0];
+    assert!(
+        error.message.contains("contract-module-target-unsupported"),
+        "{error:?}"
     );
-    assert!(steps.contains("views/welcome.contract: ready"), "{steps}");
-    assert!(steps.contains("broken.contract:1:"), "{steps}");
-    assert!(steps.contains("copy.contract: ready"), "{steps}");
+    let range = error.range.as_ref().unwrap();
     assert_eq!(
-        std::fs::read(dir.0.join("port/copy.contract")).unwrap(),
-        copy
-    );
-    assert!(steps.contains("current.contract: unchanged"), "{steps}");
-    for absent in ["outside.contract", "node_modules"] {
-        assert!(!steps.contains(absent), "{steps}");
-    }
-    assert_eq!(
-        std::fs::read(dir.0.join("port/views/welcome.contract")).unwrap(),
-        old
+        (range.file.as_str(), range.line, range.column),
+        ("app.ts", 2, 1)
     );
 }
 

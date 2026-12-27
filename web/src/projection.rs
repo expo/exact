@@ -589,6 +589,9 @@ pub(crate) fn project_plan<'p>(
         }
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
+    if crate::webmcp::confirms(plan) {
+        styles::add_alert_rules(plan);
+    }
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     page.part_style.push_if(swipes, crate::swipes::RULE);
     // Only the finished page tells us whether a hint can need ::after for a shortcut.

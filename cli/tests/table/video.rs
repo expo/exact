@@ -314,6 +314,38 @@ component Episode:
 }
 
 #[test]
+fn an_audio_preloads_everywhere_and_android_names_what_it_refuses() {
+    let check = |host: &str, options: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action f:\n    n = 1\n  view:\n    column:\n      audio \"assets/a.mp3\" {options}\n"
+        );
+        let manifest = br#"{"app":{"id":"org.example.player","name":"Player"}}"#;
+        let files: &[(&str, &[u8])] = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", manifest),
+            ("assets/a.mp3", b"sound"),
+        ];
+        run(&format!("exact check {host}"), files).0
+    };
+    for preload in ["none", "metadata", "auto"] {
+        for host in ["ios", "android"] {
+            let out = check(host, &format!("paused=true preload={preload:?}"));
+            assert_eq!(out.exit_code, 0, "{host} {preload}: {:?}", out.findings);
+        }
+    }
+    let out = check("android", "preload=\"none\" currentTime=3 controls=true");
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let finding = &out.findings[0];
+    let repair = "Remove `controls`, `currentTime` from the audio.";
+    assert!(finding.message.contains(repair), "{}", finding.message);
+    assert!(finding.range.is_some());
+    let out = check("android", "volumechange=f");
+    let mut repairs = out.findings.iter().filter_map(|f| f.expected.as_deref());
+    let handlers = "On Android, omit the event handlers that this check refuses.";
+    assert!(repairs.any(|repair| repair.ends_with(handlers)));
+}
+
+#[test]
 fn only_standalone_ios_admits_an_audio_range() {
     let source = r#"component App:
   view:

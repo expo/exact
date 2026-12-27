@@ -373,7 +373,10 @@ fn documents_per_route_split_with_a_provider_that_their_policy_admits() {
         ("'rung'", false),
         ("new Function('return `rung`')()", true),
         ("eval('`rung`')", true),
-        ("String(await WebAssembly.compile(new Uint8Array(8)))", true),
+        (
+            "String(await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])))",
+            true,
+        ),
         ("String(new Worker('data:,'))", true),
     ] {
         let app = local_routes(false, 48);

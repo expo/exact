@@ -324,7 +324,7 @@ export function staticPublication(dist) {
       maps.pop();
     }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
-    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && scripts.some(s => s.inHead))) {
+    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && all.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {

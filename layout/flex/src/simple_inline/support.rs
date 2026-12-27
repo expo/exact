@@ -1358,8 +1358,7 @@ const READER_LEVELS: u8 = 16;
 /// Whether making `node`'s cross axis `axis` definite can be observed by its own gap or by any
 /// unshielded descendant percentage/calc length on `axis`. With `same_height`, `node` was laid
 /// out at its automatic height, no maximum held it below its content, and it keeps that height.
-/// Resizes ask the same of a height one after another, so they keep the answer. Elsewhere
-/// keeping it costs more than most searches.
+/// Only resizes keep the answer, as they ask again: elsewhere that costs more than most searches.
 pub(super) fn reads_incoming_percent(
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
@@ -1372,10 +1371,7 @@ pub(super) fn reads_incoming_percent(
     if !info_may_read_basis(&info, axis) {
         return false;
     }
-    let search = || {
-        info.style.gap[axis].reads_basis(tree.calc_table())
-            || reads_percent_inside(tree, &info, axis, same_height, READER_LEVELS)
-    };
+    let search = || reads_percent_inside(tree, &info, axis, same_height, READER_LEVELS);
     if axis == 0 || !cold.resizes() {
         return search();
     }
@@ -1397,6 +1393,10 @@ fn reads_percent_inside(
     let calc = tree.calc_table();
     if node_s.gap[axis].reads_basis(calc) {
         return true;
+    }
+    // A percentage in a grid refers to a row, and the grid fitted its rows to the height it has.
+    if axis == 1 && node_s.display == Display::Grid {
+        return false;
     }
     let col_flex = axis == 1
         && matches!(node_s.display, Display::Flex | Display::InlineFlex)

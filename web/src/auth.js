@@ -140,6 +140,16 @@ function accountReaders(raw){
   }
 }
 /*views{*/
+// A change of login draws the page without waiting for a view. What waits for one belongs to the old
+// login: a press is dropped, and a link or a traversal opens its address again without its action.
+// The first answer of a document changes no login.
+function accountViews(){
+  turn.bare=true;
+  if(!accountGen||!turn.waits)return;
+  const arrived=turn.waits.arrival;
+  turn.waits=null;
+  if(arrived)queueMicrotask(()=>turn.receive({navigationType:'traverse'}));
+}
 // A row drawn without its view keeps its inputs when the view arrives.
 function accountRedraw(){
   if(typeof bindingCache!=='undefined')for(const row of bindingCache.values())row.inputs=[Symbol()];
@@ -155,9 +165,9 @@ function accountFence(error=''){
       for(const [key,local] of routeLocals)if(local.mutation===undefined)routeLocals.delete(key);
     }/*}else{*/routeLocals.clear();/*}observers*/
     if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
-  }/*views{*/
-  turn.bare=true;/*}else{*//*}views*/
-  accountGen++;/*esm{*/
+  }
+  accountGen++;/*views{*/
+  accountViews();/*}else{*//*}views*//*esm{*/
   $appMod=$appModP=null;/*}else{*//*}esm*/
   accountAsked++;
   if(accountLease)accountLease.logout=null;
@@ -233,7 +243,7 @@ function accountConfirm(request,raw,error){
 }
 function accountSeen(raw,login/*settings{*/,partition/*}else{*//*}settings*/){
   const moved=accountLogin!==login;/*views{*/
-  if(moved)turn.bare=true;/*}else{*//*}views*/
+  if(moved)accountViews();/*}else{*//*}views*/
   if(moved&&!accountHold){accountFence();accountTell=!accountVerify;}
   accountReaders(raw);
   accountLogin=login;

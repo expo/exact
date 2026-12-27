@@ -8,7 +8,6 @@ function turn(...a){
   const slot=traversing?'arrival':'action',token=Symbol();
   turn.waits={...turn.waits,[slot]:{token,a,/*field-retry{*/again:turn.error.again??routeBlur.retry,/*}else{*//*}field-retry*/href:location.href,tr:traversing,to:turn.error.to}};
   /*field-retry{*/delete turn.error.again;/*}else{*//*}field-retry*/
-  /*tools{*/p.stands=()=>turn.waits?.[slot]?.token===token;/*}else{*//*}tools*/
   regionWait(p,slot,token);
   return 'Deferred';
 }

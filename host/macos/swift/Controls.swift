@@ -214,7 +214,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func updateLayer() {
-    guard let layer else { return }
+    guard !macosIsCanonical, let layer else { return }
     let dark = macViewIsDark(self)
     let scale = macRasterScale(
       self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
@@ -592,7 +592,7 @@ func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
 /// tracking areas or cursor rects; hover/cursor come from `SessionView`'s single root tracker.
 class SceneControlView: MacInterestControl {
   var onPress: ((NSEvent?) -> Void)?
-  private var pressed = false
+  private(set) var pressed = false
   private var face: MacButtonFace?
   var showsSpinner: Bool { hasMacButtonSpinner(face) }
   private(set) var choiceSelected = false

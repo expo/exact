@@ -162,7 +162,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(name) = name.as_ref().filter(|_| reads.langs) {
                 geometry.langs.push((name.clone(), lang(&reader, row.id)));
             }
-            let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
+            let scrolls = node.flags & exact_scene::flag::SCROLLS != 0;
+            // A test's drag also scrolls a box by its `overflow`.
+            #[cfg(exact_engine_development)]
+            let scrolls = scrolls || view.numbers.moved(row.id);
+            let travel = if scrolls {
                 Self::travel(session, &view.numbers, row.id)
             } else {
                 [0.; 2]
@@ -341,6 +345,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
+        session: &Session<DATA, SELECT>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        id: exact_core::SlotId,
+    ) -> [f64; 2] {
+        #[allow(unused_mut)]
+        let mut travelled = Self::travel_along(session, numbers, id);
+        #[cfg(not(exact_core_product))]
+        if let Some(style) = session.core().computed_style(id) {
+            travelled[usize::from(style.horizontal_scroll())] += numbers.crossed(id);
+        }
+        travelled
+    }
+
+    fn travel_along(
         session: &Session<DATA, SELECT>,
         numbers: &exact_core::scene_names::NodeNumbers,
         id: exact_core::SlotId,

@@ -52,7 +52,7 @@ With an `app.json` that sets `app.id` and `app.name`, this app passes `exact che
 
 To keep an SF Symbol on Apple devices and choose portable artwork for other hosts, add an `icons` block to the design.
 
-```forma
+```text
 icons
   icon.gestures = icon(sf "hand.tap", role "pencil")
 ```

@@ -355,8 +355,12 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.apple_backdrop =
+            super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
+        self.config.modal_panels =
+            resident || self.is_dynamic_core() || selection::modal_panels(plan);
         self.config.text_popover =
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
@@ -450,6 +454,9 @@ impl Selected {
             sources.push(root().join("apple/selection/GlyphLayout.swift"));
             sources.push(root().join("apple/selection/GlyphInks.swift"));
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
+            let holds = |file: &PathBuf| file.ends_with("selection/InlineControls.swift");
+            let controls = sources.iter().any(holds);
+            sources.swift(controls, "selection/GlyphControls");
             sources.swift(self.has_tier2_stress_lab(), "tests/swift/Tier2StressLab");
         }
     }

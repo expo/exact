@@ -380,8 +380,14 @@ internal class ExactNativeViewHost private constructor(
         }
     }
 
-    /** Parse optional trailing `EXNV` native-view delta block emitted by `native_views.rs`. */
+    /** Parse the optional `EXNC` and `EXNV` blocks that `native_views.rs` writes at the end of a delta. */
     fun applyTail(buf: ByteBuffer, deltaWhole: Boolean) {
+        if (deltaWhole) shared.colours.clear()
+        val colours = parseNativeColours(buf)
+        if (colours.isNotEmpty()) {
+            shared.colours.putAll(colours)
+            shared.specsVersion++
+        }
         val parsed = parseNativeViewTail(buf) ?: return
         check(parsed.whole == deltaWhole) {
             "EXNV whole flag ${parsed.whole} disagrees with enclosing delta whole=$deltaWhole"
@@ -392,6 +398,7 @@ internal class ExactNativeViewHost private constructor(
         }
         for (removedId in parsed.removals) {
             shared.specs.remove(removedId)
+            if (removedId !in colours) shared.colours.remove(removedId)
             shared.validatedSpecs.remove(removedId)
         }
         for ((nodeId, spec) in parsed.upserts) {
@@ -630,6 +637,7 @@ internal class ExactNativeViewHost private constructor(
             }
         }
 
+        updateColours()
         updateVisibleAncestors(visibleIds, rootOverride)
         syncStackOrder(visibleIds, rootOverride)
         if (visibleIds.any(::showsThroughCanvas)) {
@@ -807,6 +815,25 @@ internal class ExactNativeViewHost private constructor(
             android.util.Log.e("Exact", formatNativeViewErrorLog(spec.tag, "setProps", t))
             throw sanitizedFailure(spec.tag, "setProps", t)
         }
+    }
+
+    private fun updateColours() {
+        val changed = bindings.values.filter { it.instance != null && it.colours != shared.colours[it.nodeId] }
+        if (changed.isEmpty()) return
+        val wasDeferring = shared.deferringEvents
+        shared.deferringEvents = true
+        for (binding in changed) {
+            val colours = shared.colours[binding.nodeId] ?: continue
+            try {
+                shared.moduleContext.captureTicketsOnFailure { binding.instance?.setColors(colours.dark, colours.accent) }
+                binding.colours = colours
+            } catch (t: Throwable) {
+                if (!wasDeferring) shared.discardPendingEvents()
+                android.util.Log.e("Exact", formatNativeViewErrorLog(binding.tag, "setColors", t))
+                throw sanitizedFailure(binding.tag, "setColors", t)
+            }
+        }
+        if (!wasDeferring) shared.flushPendingEvents()
     }
 
     private fun configureInstance(binding: NativeBinding, spec: NativeViewSpec) {
@@ -1274,10 +1301,8 @@ internal class ExactNativeViewHost private constructor(
 
     private fun traversalAnchorFor(nodeId: Int): NativeViewProjection.TraversalAnchor {
         if (lastVisibleOrder.isEmpty()) return NativeViewProjection.TraversalAnchor()
-        val exposedNativeOrder = ArrayList<Int>(lastVisibleOrder.size)
-        for (id in lastVisibleOrder) {
-            val b = bindings[id]
-            if (b != null && !b.isHidden && !b.isInert && !b.isAxHidden) exposedNativeOrder.add(id)
+        val exposedNativeOrder = lastVisibleOrder.filter { id ->
+            bindings[id]?.run { !isHidden && !isInert && !isAxHidden } == true
         }
         if (exposedNativeOrder.isEmpty()) return NativeViewProjection.TraversalAnchor()
         return traversalCache.lookup(
@@ -1314,18 +1339,7 @@ internal class ExactNativeViewHost private constructor(
             }
             cachedZPlan
         }
-        // Assign strictly increasing negative z-order behind ExactCanvasView (z == 0f) using the
-        // unified video + native-view scene paint order so overlapping underlays stack consistently
-        // without detaching surfaces or lifting above Contract overlays or floating EditText fields.
-        // Window overlays keep the same order above all of these.
-        for (id in visibleIds) {
-            val binding = bindings[id] ?: continue
-            val underlayZ = zPlan[id] ?: continue
-            val targetZ = if (binding.isOverlay) underlayZ + zPlan.size + 1f else underlayZ
-            if (binding.viewport.z != targetZ) {
-                binding.viewport.z = targetZ
-            }
-        }
+        zPlan.stack(visibleIds, bindings)
     }
 
     private fun cleanupMountedView(

@@ -775,7 +775,7 @@ pub(crate) fn script(
     }
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
-    let tools = crate::webmcp::runtime(plan, data_module)?;
+    let tools = crate::webmcp::runtime(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
             plan,
@@ -964,6 +964,15 @@ pub(crate) fn script(
     let unbound = !cold_patch && !deferred_local && !sheet && !retire;
     if unbound && !census.list_windows.enabled() {
         dom = crate::resource::range_rows::unbound_dom(plan, dom)?;
+    }
+    // A route continuation can mount a whole template at once (LLP 1177.022 §4.3).
+    // Index the keys without allocating pairs. Only a reused element needs to leave the map.
+    if census.split_regions && !cold && dom.contains(crate::control_emission::CLAIM_ROWS) {
+        dom.patch(
+            "new Map(rows.map(row=>[row.key,0]));",
+            "new Map;for(const row of rows)old.set(row.key,0);",
+        )?;
+        dom.before("old.delete(row.key);", "if(node)")?;
     }
     if plan.facts.binding_graph.get() && crate::leaf_updates::text_preview(plan) {
         js.extend(include_str!("preview-text.js").lines().map(str::trim_start));

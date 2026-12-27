@@ -1,8 +1,40 @@
-//! The knee of a swipe as a percentage of its element's layout width.
+//! Swipe distances from the mouse and the layout width of the element.
 use super::{GestureRuntime, RegisteredProgram};
 use crate::gesture::program::{GestureProgram, ReleaseRule, SingleProgram, TransferBounds};
 
 impl GestureRuntime {
+    // A mouse can cross the whole card in one event. Count the part beyond
+    // slop for the winning swipe without feeding another sample to the arena.
+    #[cfg(exact_mac_swipes)]
+    pub(super) fn begin_mouse_swipe(
+        &mut self,
+        mut event: super::GestureEvent,
+        engine: &mut super::Engine,
+        out: &mut Vec<super::GestureProgramEvent>,
+    ) -> Result<(), super::GestureError> {
+        use super::GestureEventKind;
+        if event.kind != GestureEventKind::Began {
+            return Ok(());
+        }
+        let Some(RegisteredProgram::Single {
+            program,
+            active: Some(hold),
+            ..
+        }) = self
+            .by_gesture
+            .get(&event.gesture_id)
+            .and_then(|pid| self.programs.get_mut(pid))
+        else {
+            return Ok(());
+        };
+        if program.is_swipe() {
+            hold.began_input[0] -= self.arena.swipe_overflow(event.gesture_id);
+            event.kind = GestureEventKind::Changed;
+            self.apply_arena_event(event, engine, out)?;
+        }
+        Ok(())
+    }
+
     /// Give the layout width of `node`, before a contact begins on it. A knee in percent keeps
     /// the distance of that width while a contact belongs to its recognizer.
     pub fn measure(&mut self, node: u64, width: f64) {

@@ -34,7 +34,8 @@ use exact_module_schema::{local, GrantSpec, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, rtl_locale, rtl_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, PLAYBACK_PERMISSIONS,
+    TV_BANNER, WINDOW_EXTENSIONS,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -67,6 +68,8 @@ const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
+/// The most MiB that one video can take, and all of them.
+const VIDEO_MIB: [u64; 2] = [10, 32];
 const BUNDLED_AUDIO_EXTS: [&str; 6] = [".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"];
 const BUNDLED_FONT_EXTS: [&str; 2] = [".ttf", ".otf"];
 const MIB: u64 = 1024 * 1024;
@@ -710,10 +713,10 @@ pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64;
         return Ok(());
     }
     let len = item.data.len() as u64;
-    let any = u64::MAX / MIB;
+    let (any, [clip, clips]) = (u64::MAX / MIB, VIDEO_MIB);
     let (kind, unit, extensions, per_file, combined, total): (_, _, &[&str], _, _, _) =
         if is_bundled_asset(name, &BUNDLED_VIDEO_EXTS) {
-            ("video", "clip", &BUNDLED_VIDEO_EXTS, 10, 32, video)
+            ("video", "clip", &BUNDLED_VIDEO_EXTS, clip, clips, video)
         } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
             ("audio", "clip", &BUNDLED_AUDIO_EXTS, any, any, audio)
         } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
@@ -821,7 +824,7 @@ pub(crate) fn verify_hybrid_with(
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
 
     let mut listed = match (&expected.manifest, &options.app_dir) {
-        (Some(manifest), Some(app)) => manifest.assets(app)?,
+        (Some(manifest), Some(app)) => manifest.assets(app, "android")?,
         _ => Default::default(),
     };
     let mut entries = HashMap::with_capacity(dir.count);
@@ -1306,6 +1309,7 @@ pub(crate) fn verify_hybrid_with(
                 | "exact.android.SharedNativeModuleState"
                 | "exact.android.NativeViewProjection"
                 | "exact.android.ParsedNativeViewTail"
+                | "exact.android.NativeColours"
                 | "exact.android.NativeAffine2D"
                 | "exact.android.NativeContainerAxMode"
                 | "exact.android.BackdropClipOutScratch"
@@ -1408,6 +1412,11 @@ pub(crate) fn verify_hybrid_with(
         sounds::check(&decoded_plan, &entries, tools)?;
     }
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
+    let tree = television_tree(
+        &tree,
+        &badge,
+        expected.manifest.as_ref().map(|m| m.television()),
+    )?;
     let service = dex_classes.contains("exact.android.PlaybackService");
     let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);
     let playback = background(match &expected.manifest {

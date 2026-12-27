@@ -59,6 +59,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             dev.scroll_requests = Some(requests);
             moved |= scrolled;
         }
+        moved |= Self::settle_drags(session, &mut self.view);
         if moved {
             self.view.forget_frames();
         }
@@ -236,6 +237,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         (requests, moved)
     }
 
+    /// Keep each offset that a drag left inside its range on its own axis, as a platform does
+    /// when content shrinks. A scroller that is not laid out keeps its offsets.
+    fn settle_drags(session: &Session<DATA, SELECT>, view: &mut PublicationState<SELECT>) -> bool {
+        let core = session.core();
+        let mut moved = false;
+        for id in view.numbers.scrolled() {
+            let bounds = core.layout_extended(id).and_then(|e| e.scroll());
+            let laid = bounds.is_some() || !core.is_scroller(id);
+            let Some(style) = core.computed_style(id).filter(|_| laid) else {
+                continue;
+            };
+            if session.observed_window_position(id).is_some() {
+                continue;
+            }
+            let (x, y) = bounds.map_or((0., 0.), |bounds| bounds.travel());
+            let (along, across) = if style.horizontal_scroll() {
+                (x, y)
+            } else {
+                (y, x)
+            };
+            if view.numbers.scroll_offset(id) > along {
+                view.numbers.remember_offset(id, along);
+                moved = true;
+            }
+            if view.numbers.crossed(id) > across {
+                view.numbers.cross(id, across);
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// How far each scrolled container's content has travelled across and down, by host
     /// node. An action's geometry read moves its frames by the same offsets
     /// (`sync_geometry_frames`).
@@ -244,12 +277,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Vec::new();
         };
         let reader = session.reader();
-        let scrolled = |node: u32| {
-            let id = self.view.numbers.resolve(&reader, node)?;
-            let travelled = Self::travel(session, &self.view.numbers, id);
-            (travelled != [0.; 2]).then_some((node, travelled))
-        };
-        self.scrollable().into_iter().filter_map(scrolled).collect()
+        let numbers = &self.view.numbers;
+        let lists = self.scrollable().into_iter();
+        let lists = lists.filter_map(|node| Some((node, numbers.resolve(&reader, node)?)));
+        // A drag also scrolls a box by its `overflow`.
+        let boxes = numbers.scrolled().into_iter();
+        let boxes = boxes.filter(|&id| !session.core().is_scroller(id));
+        let boxes = boxes.filter_map(|id| Some((reader.number(id)?, id)));
+        lists
+            .chain(boxes)
+            .map(|(node, id)| (node, Self::travel(session, numbers, id)))
+            .filter(|(_, travelled)| *travelled != [0.; 2])
+            .collect()
     }
 }
 

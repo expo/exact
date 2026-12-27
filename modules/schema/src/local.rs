@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "../../packages/background/src/identity.rs"]
+pub mod background;
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
 #[path = "../../packages/clipboard/src/identity.rs"]
@@ -803,6 +805,7 @@ pub fn provider_interface(id: &str) -> &str {
             | NOTIFICATIONS
             | MAPS
             | webview::PACKAGE_ID
+            | background::PACKAGE_ID
             | browser::PACKAGE_ID
             | clipboard::PACKAGE_ID
             | contacts::PACKAGE_ID
@@ -830,7 +833,8 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let id = plan.str(m.package);
         let name = plan.str(m.declared);
         match provider_interface(id) {
-            browser::PACKAGE_ID
+            background::PACKAGE_ID
+            | browser::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
@@ -908,6 +912,7 @@ pub fn reads_level(package: &str, declared: &str) -> bool {
 /// Whether the target's host links a provider for this call of a standard package.
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
+        (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
         (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
@@ -981,6 +986,20 @@ fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>)
             }
         })
         .collect();
+}
+
+pub fn background_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(background::SYNC, background::CALLS)],
+        include_bytes!("../../registry/declarations/background.json"),
+    )
 }
 
 pub fn browser_provider(
@@ -1153,7 +1172,10 @@ pub fn passkeys_provider(
         plan,
         id,
         schema,
-        &[(passkeys::CORE, passkeys::CALLS)],
+        &[
+            (passkeys::CORE, passkeys::CALLS),
+            (passkeys::CAPABILITIES, &[passkeys::PROBE]),
+        ],
         include_bytes!("../../registry/declarations/passkeys.json"),
     )
 }

@@ -1131,7 +1131,9 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
     let source = source.replace("/*own-hash*/", pick(embed, &own));
     let source = select_template(&source, "embed", embed);
-    let waits = options.data_module && (redirects || guarded);
+    // The same apps wait for a view with `blur-retry.js` (`regions::data_arms`).
+    let login = crate::admission::auth::declared(plan);
+    let waits = options.data_module && (redirects || guarded || login);
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
     // A guard or an action can answer a link with another page than its address names.
@@ -1142,7 +1144,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let after_history = defers_until_stamp(plan, options.data_module);
     let timed = after_history && !plan.timers.is_empty();
     let source = select_template(&source, "timed-commit", timed);
-    let native = ops.shorten || plan.facts.development;
+    // `navigate(url)` of an embedded app can return to a page below without any action.
+    let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
     let source = select_template(&source, "field-blur", !blur.is_empty());

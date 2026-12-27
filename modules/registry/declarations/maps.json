@@ -377,11 +377,13 @@
         ],
         "ios": [
           "swift/MapProvider.swift",
-          "swift/MapLayers.swift"
+          "swift/MapLayers.swift",
+          "swift/MapPoints.swift"
         ],
         "macos": [
           "swift/MapProvider.swift",
-          "swift/MapLayers.swift"
+          "swift/MapLayers.swift",
+          "swift/MapPoints.swift"
         ]
       },
       "grants": [],
@@ -538,7 +540,7 @@
           }
         },
         {
-          "doc": "Files of points, on Android and the web.",
+          "doc": "Files of points.",
           "name": "points",
           "optional": true,
           "type": {
