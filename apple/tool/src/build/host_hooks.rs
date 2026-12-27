@@ -55,7 +55,8 @@ impl SwiftHooks {
                 else "@MainActor @inline(__always) func hasMenuInteraction(_ view: UIView) -> Bool { false }\n";
             self.colour_scopes => [
                 "@MainActor @inline(__always) func routeScopeRoot(_ host: SessionView, _ visit: UInt64) -> UIView? { ",
-                swift(self.window_host, "host.controllers[visit]?.viewIfLoaded", "nil"), " }\n"
+                swift(self.window_host, "host.controllers[visit]?.viewIfLoaded", "nil"), " }\n",
+                swift(self.window_host, include_str!("../../../system-bars/BarScheme.swift"), "")
             ];
             self.scene_content => [
                 "typealias SceneContentBase = ",

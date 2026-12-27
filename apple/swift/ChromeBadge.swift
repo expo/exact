@@ -31,8 +31,8 @@ private struct BarFace: Equatable {
       r == paint.bottom_left_x, r == paint.bottom_left_y,
       r == paint.bottom_right_x, r == paint.bottom_right_y
     else { return nil }
-    let traits = host.traitCollection
-    fill = host.packedColour(paint.background_light, paint.background_dark)
+    let traits = badgeTraits(host, box)
+    fill = host.packedColour(paint.background_light, paint.background_dark, in: traits)
     guard fill.cgColor.alpha > 0 else { return nil }
     radius = min(Self.edge / 2, CGFloat(max(0, r)))
     scale = max(1, traits.displayScale)
@@ -111,6 +111,9 @@ private final class BarBadge {
 
 // A plan without materials omits GlassHost and the material table.
 @inline(__always) private func barHasGlass<T: UIView>(_: T, _: UInt32) -> Bool { false }
+@MainActor private func badgeTraits(_ host: some UIView, _: UInt32) -> UITraitCollection {
+  host.traitCollection
+}
 
 @MainActor
 func projectChromeBadge(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) {
