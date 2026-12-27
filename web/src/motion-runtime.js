@@ -931,13 +931,14 @@ export async function mountMotion(root, options = {}) {
     if (name) { updatePhoto(el, name, key, record); return; }
     /*}else{*//*}photo*/
     /*haptic{*/if (record && dsl !== record.dsl && key === record.key && mo.retune(el, dsl)) record.dsl = dsl;
-    /*}else{*//*}haptic*/if (record && (dsl !== record.dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
+    /*}else{*//*}haptic*/if (record && (!dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
       retire(el);
       record = undefined;
     }
     if (!dsl) return;
     const known = record;
     if (!record) record = register(el, el, dsl, key);
+    else record.dsl = dsl;
     const h = parseFloat(el.style?.height);
     if (Number.isFinite(h)) mo.height(record.id, [h, el.style?.transition || null]);
     /*surface{*/if (known) mo.restyle(el);

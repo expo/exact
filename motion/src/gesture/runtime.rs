@@ -444,6 +444,27 @@ impl GestureRuntime {
         }
     }
 
+    /// A native host replays the authored style when it replaces a gesture. Only a
+    /// new translation supersedes the swipe, even if it matches the open position.
+    pub fn needs_style_update(
+        &mut self,
+        engine: &Engine,
+        node: u64,
+        property: Property,
+        value: Value,
+    ) -> bool {
+        let target = engine.target(node, property);
+        if property == Property::Translate {
+            if let Some(&[left, origin]) = self.swiped.get(&node) {
+                if value.x == origin && target == Some(Value { x: left, ..value }) {
+                    return false;
+                }
+                self.swiped.remove(&node);
+            }
+        }
+        target != Some(value)
+    }
+
     /// Cancels and removes every program registered on `node` (`E6`), and forgets where a swipe
     /// left the element. For a node that goes.
     pub fn detach_node(&mut self, node: u64, engine: &mut Engine) -> Vec<GestureProgramEvent> {
@@ -913,7 +934,12 @@ fn apply_single_event(
                         } else {
                             None
                         };
-                        (signed_target, true, commit)
+                        // A swipe without an offset also closes a card left open by an earlier swipe.
+                        let target = signed_target.or_else(|| {
+                            (commit.is_some() && place.swiped.contains_key(&program.node))
+                                .then_some(0.0)
+                        });
+                        (target, true, commit)
                     } else {
                         (*rest_target, false, None)
                     }
@@ -944,7 +970,7 @@ fn apply_single_event(
                         value: target_val,
                         velocity: None,
                     })?;
-                    if program.is_swipe() && committed {
+                    if program.is_swipe() && committed && distance != 0.0 {
                         place.swiped.insert(program.node, [target_scalar, authored]);
                     } else {
                         place.swiped.remove(&program.node);

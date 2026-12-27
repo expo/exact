@@ -147,6 +147,32 @@ fn a_swipe_drags_from_the_authored_place_and_returns_to_it() {
 }
 
 #[test]
+fn a_replacement_swipe_keeps_the_open_card_and_its_authored_place() {
+    let mut s = HybridGestureSession::new(8.);
+    let drag = |s: &mut HybridGestureSession, start: f64, dx| {
+        for (time, phase, x) in [
+            (0., 0, 0.),
+            (0.1, 1, 12.),
+            (0.2, 1, 12. + dx),
+            (0.4, 2, 12. + dx),
+        ] {
+            s.step_pointer(1, phase, x, 0., start + time, 100., 100., &[9]);
+        }
+        s.sample_transform(9, start + 4.).0[0]
+    };
+    s.register_dsl(9, "swipe(both, commit=110)");
+    s.observe_style(9, 0, 40., 0., 0.);
+    s.sample_transform(9, 4.);
+    assert_eq!(drag(&mut s, 4., 100.), 150.);
+    s.unregister(9, true);
+    s.register_dsl(9, "swipe(both, commit=120)");
+    s.observe_style(9, 0, 40., 0., 8.);
+    assert_eq!(s.sample_transform(9, 12.).0[0], 150.);
+    assert_eq!(drag(&mut s, 12., -90.), 40.);
+    assert_eq!(drag(&mut s, 16., 100.), 160.);
+}
+
+#[test]
 fn android_style_codes_select_transform_channels() {
     let mut s = HybridGestureSession::new(8.);
     for (code, x) in [12., 1.5, 30., 0.5].into_iter().enumerate() {

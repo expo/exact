@@ -1270,7 +1270,31 @@ fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
         hold(&mut rt, &mut eng, 100.0);
         assert!(release(&mut rt, &mut eng, 112.0));
         assert_eq!(settle(&mut eng), authored(origin + 110.0));
+        // Committing without a new offset closes a card left open by the old swipe.
+        rt.unregister_node(41, &mut eng);
+        rt.register_dsl(41, "swipe(both, knee=64)").unwrap();
+        hold(&mut rt, &mut eng, 20.0);
+        assert!(release(&mut rt, &mut eng, 32.0));
+        assert_eq!(settle(&mut eng), authored(origin));
+        // The old offset can now be the app's own new place.
+        let now = eng.now();
+        observe_val(
+            &mut eng,
+            41,
+            Property::Translate,
+            authored(origin + 110.0),
+            now,
+        );
+        settle(&mut eng);
+        hold(&mut rt, &mut eng, 20.0);
+        assert!(!release(&mut rt, &mut eng, 32.0));
+        assert_eq!(settle(&mut eng), authored(origin + 110.0));
+
         // The web registers a knee in percent again before each contact.
+        let (mut rt, mut eng) = session(swipe);
+        hold(&mut rt, &mut eng, 100.0);
+        assert!(release(&mut rt, &mut eng, 112.0));
+        settle(&mut eng);
         rt.unregister_node(41, &mut eng);
         rt.register_dsl(41, swipe).unwrap();
         hold(&mut rt, &mut eng, -90.0);
