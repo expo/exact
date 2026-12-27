@@ -27,7 +27,7 @@ extension SessionView: AppWorkerOwner {
   view.queries = nil
 }
 
-@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {
+@MainActor func pumpQueries(_ view: SessionView) -> Bool {
   guard let session = view.session else { return false }
   guard let worker = view.queries, exact_mac_calls_pump(worker.raw, session) else {
     view.refuse("The Rust query worker stopped. Reopen this screen.")

@@ -1214,6 +1214,34 @@ fn only_an_app_with_a_latest_value_stream_links_the_sharing_of_its_calls() {
 }
 
 #[test]
+fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
+    for (piece, package) in [
+        ("session", "exact-apple-session"),
+        ("inputs", "exact-apple-inputs"),
+        ("shown", "exact-apple-shown"),
+    ] {
+        let target = ("rust-native", "aarch64-apple-ios", piece);
+        let mut core =
+            Selected::of(&BuildAction::LinkOwn(Own::Core)).ios_plan(false, target, false);
+        core.clipboard_writer = true;
+        core.queries = Some(Box::new(queries::Selection {
+            sdk: "sdk".into(),
+            data: "data".into(),
+            package: "sample-data".into(),
+            constructor: "sample_data::Queries".into(),
+            stateful: false,
+            drawing: false,
+            supply: exact_engine_carrier::Supply::Sdk,
+        }));
+        let args = core_archive_recipe("rust-core", &core, Some("links.rs")).unwrap();
+        assert!(
+            args.contains(&format!("{package}/clipboard-writer")),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
 fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
     use crate::build::swift_hooks::{owner_policy, SwiftHooks};
     let source = include_str!("../../../../contract/tests/fixtures/section-reorder.contract");

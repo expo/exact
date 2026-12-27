@@ -679,6 +679,38 @@ fn live_rust_queries_require_a_linked_provider() {
             assert_eq!(answer.result["build_mode"], "local-xcode");
         }
     }
+    let (store, _) = run(
+        "exact build ios --release --profile app-store --plan",
+        &files,
+    );
+    assert!(store.findings.iter().any(|d| {
+        d.message.contains("rust.module.package need a") && d.message.contains("`--release`")
+    }));
+    let without = |folder: &str| -> Vec<_> {
+        let kept = files.iter().filter(|(name, _)| !name.starts_with(folder));
+        kept.copied().collect()
+    };
+    let (mac, _) = run("exact check macos", &without("logic/"));
+    assert_ne!(mac.exit_code, 0);
+    assert!(
+        mac.findings.iter().all(|d| d.message.contains("/logic")),
+        "{:?}",
+        mac.findings
+    );
+    let mut fixed = files.clone();
+    fixed.push(("rust/Cargo.toml", b""));
+    let (android, _) = run("exact check android", &fixed);
+    assert_ne!(android.exit_code, 0);
+    assert!(android.findings.iter().all(|d| !d.message.contains("live")));
+    // An app without queries still builds on the host pack that the command names.
+    let mut still = files.clone();
+    still[0].1 = b"component App:\n  view:\n    text \"hello\"\n";
+    let (host, _) = run("exact build ios --host-pack missing --plan", &still);
+    assert!(
+        host.findings.iter().any(|d| d.message.contains("missing")),
+        "{:?}",
+        host.findings
+    );
     files.last_mut().unwrap().1 = b"exact_logic_abi::export!(other::Queries,other::Queries);";
     for command in ["exact check ios", "exact check macos"] {
         let (answer, _) = run(command, &files);

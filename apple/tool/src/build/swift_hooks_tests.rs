@@ -194,6 +194,24 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
 }
 
 #[test]
+fn rust_queries_and_module_views_share_one_pump() {
+    let queries = include_str!("../../../queries/Queries.swift");
+    for app_modules in [true, false] {
+        let mut hooks = String::new();
+        SwiftHooks {
+            rust_queries: true,
+            app_modules,
+            ..SwiftHooks::default()
+        }
+        .emit(&mut hooks);
+        let linked = format!("{hooks}{queries}");
+        assert_eq!(linked.matches("func pumpIbexCarrier(").count(), 1);
+        assert_eq!(linked.contains("view.pumpAppModules()"), app_modules);
+        assert!(hooks.contains("return pumpQueries(view)"));
+    }
+}
+
+#[test]
 fn delivery_hooks_are_emitted_only_when_opted_in() {
     let mut plain = String::new();
     SwiftHooks::default().emit(&mut plain);

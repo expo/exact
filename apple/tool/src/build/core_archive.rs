@@ -102,13 +102,13 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (streams, "event-streams"),
     ])
     .map(|name| {
-        if !query
-            && (piece == "session"
-                || (name == "clipboard-writer" && matches!(piece, "inputs" | "shown")))
-        {
-            name.to_owned()
-        } else {
-            format!("exact-apple-session/{name}")
+        // The captured archive exports its own clipboard entry.
+        let captured = name == "clipboard-writer" && matches!(piece, "inputs" | "shown");
+        match (query, captured) {
+            (true, true) => format!("exact-apple-{piece}/{name}"),
+            (false, true) => name.to_owned(),
+            (false, false) if piece == "session" => name.to_owned(),
+            _ => format!("exact-apple-session/{name}"),
         }
     })
     .collect::<Vec<_>>();

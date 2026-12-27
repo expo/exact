@@ -66,8 +66,7 @@ pub(crate) fn live_queries(plan: &Plan, dir: &Path, config: &MacosAppConfig) -> 
     config.rust_package.is_some()
         && !config.store
         && exact_core_plan::has_app_sources(plan)
-        && !dir.join("app.ts").is_file()
-        && dir.join("logic").exists()
+        && queries::unanswered(dir)
 }
 
 #[derive(Default)]

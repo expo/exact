@@ -88,7 +88,7 @@ fn check_standalone(
             .filter(|(m, _)| exact_apple_tool::build::queries::package(root, m).is_some())
         {
             if host == "ios" && !source_ios {
-                return Err(prebuilt("Live queries from rust.module.package"));
+                return Err(exact_apple_tool::build::queries::IOS_STANDALONE.into());
             }
             if host == "macos" && !standalone && manifest.json["host"]["macos"]["store"] != true {
                 return Err(exact_apple_tool::build::queries::MAC_STANDALONE.into());

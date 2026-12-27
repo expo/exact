@@ -7,10 +7,17 @@ pub use live::Selection;
 
 pub const MAC_STANDALONE: &str = "Live queries from rust.module.package need a standalone macOS build. Run `exact build macos` from source without a host pack.";
 
+pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release. Sign device bundles separately.";
+
+/// The crate that answers live queries. One in `rust/` has fixed answers instead.
 pub fn package<'a>(app: &Path, manifest: &'a contract::Manifest) -> Option<&'a str> {
     let package = manifest.json.pointer("/rust/module/package")?.as_str()?;
-    (!app.join("rust").is_dir() && !app.join("app.ts").is_file() && !app.join("app.ibc").is_file())
-        .then_some(package)
+    unanswered(app).then_some(package)
+}
+
+/// Whether no other provider answers the app's sources.
+pub fn unanswered(app: &Path) -> bool {
+    !app.join("rust").is_dir() && !app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
 }
 
 pub fn ios(

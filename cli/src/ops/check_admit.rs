@@ -43,7 +43,7 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
             let package = manifest.json.pointer("/rust/module/package")?.as_str()?;
             let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
             return Some(Diagnostic::new(ids::CHECK_FINDING, format!(
-                "Android cannot run live Rust queries from rust.module.package `{package}`. Export {sources} from app.ts or call Rust through a local module."
+                "Android cannot answer app sources from rust.module.package `{package}`. Export {sources} from app.ts or call Rust through a local module."
             )).actual("rust.module.package"));
         }
         return None;

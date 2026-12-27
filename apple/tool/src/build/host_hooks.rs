@@ -324,7 +324,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         );
         crate::build::native_views::calls::pump(
             self.app_modules,
-            self.ibex_carrier,
+            (self.ibex_carrier, self.rust_queries),
             self.native_views,
             self.hatches,
             out,

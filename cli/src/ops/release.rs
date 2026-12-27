@@ -537,9 +537,21 @@ fn draws_with_providers(request: &Request, manifest: &contract::Manifest) -> boo
     {
         return false;
     }
+    ios_plan(request).is_some_and(|plan| super::check::uses_swift_provider(&plan))
+}
+
+fn ios_plan(request: &Request) -> Option<exact_plan::Plan> {
     let path = request.cwd.join("app.contract");
-    matches!(contract::compile_path_ported_for_target(&path, "ios"),
-        Ok(contract::PortCompiled::Ordinary(plan, _)) if super::check::uses_swift_provider(&plan))
+    match contract::compile_path_ported_for_target(&path, "ios") {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => Some(plan),
+        _ => None,
+    }
+}
+
+/// Only the standalone linker includes the crate that answers the app's live queries.
+fn links_queries(request: &Request, manifest: &contract::Manifest) -> bool {
+    exact_apple_tool::build::queries::package(&request.cwd, manifest).is_some()
+        && ios_plan(request).is_some_and(|plan| exact_core_plan::has_app_sources(&plan))
 }
 
 fn build_admitted(request: &Request) -> Outcome {
@@ -566,10 +578,9 @@ fn build_admitted(request: &Request) -> Outcome {
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
         || host_str == "ios"
             && (!release && exact_apple_tool::build::keeps_secrets(&request.cwd)
-                || manifest.as_ref().is_ok_and(|m| {
-                    exact_apple_tool::build::queries::package(&request.cwd, m).is_some()
-                        || draws_with_providers(request, m)
-                }));
+                || manifest
+                    .as_ref()
+                    .is_ok_and(|m| links_queries(request, m) || draws_with_providers(request, m)));
     if standalone {
         let mut target = request.clone();
         target.host = Some(host_str);
