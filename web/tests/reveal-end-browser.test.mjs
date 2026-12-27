@@ -160,26 +160,32 @@ const top = (page, id, port) => page.evaluate(([id, port]) => {
 }, [id, port]);
 const moving = (page, port) => page.waitForFunction(port => document.querySelector(`[data-testid="${port}"]`).scrollTop > 0, port);
 
-test('a reveal says how it ended, once', async () => {
-  const page = await open();
-  let said = '';
-  for (const [name, outcome] of [
+for (const [target, cases] of [
+  ['a row', [
     ['far', 'arrived'], ['far', 'unchanged'], ['near', 'arrived'], ['jump', 'arrived'], ['jump', 'unchanged'],
-    ['offset', 'arrived'], ['nobody', 'removed'], ['nowhere', 'removed'],
-    ['mark', 'arrived'], ['mark', 'unchanged'], ['inner', 'unchanged'], ['center', 'arrived'],
-  ]) {
-    const during = await page.evaluate(name => {
-      document.querySelector(`[data-testid="${name}"]`).click();
-      return document.querySelector('[data-testid="log"]').textContent;
-    }, name);
-    expect(during).toBe(said);
-    await answers(page, said += `${name} ${outcome}, `);
-    if (name === 'far') expect(await top(page, 'r60', 'rows')).toBe(0);
-    if (name === 'jump') expect(await top(page, 'r40', 'rows')).toBe(0);
-    if (name === 'mark') expect(await top(page, 'target', 'box')).toBe(15);
-  }
-  await page.close();
-});
+    ['offset', 'arrived'], ['nobody', 'removed'],
+  ]],
+  ['an element', [
+    ['nowhere', 'removed'], ['mark', 'arrived'], ['mark', 'unchanged'], ['inner', 'unchanged'], ['center', 'arrived'],
+  ]],
+]) {
+  test(`a reveal of ${target} says how it ended, once`, async () => {
+    const page = await open();
+    let said = '';
+    for (const [name, outcome] of cases) {
+      const during = await page.evaluate(name => {
+        document.querySelector(`[data-testid="${name}"]`).click();
+        return document.querySelector('[data-testid="log"]').textContent;
+      }, name);
+      expect(during).toBe(said);
+      await answers(page, said += `${name} ${outcome}, `);
+      if (name === 'far') expect(await top(page, 'r60', 'rows')).toBe(0);
+      if (name === 'jump') expect(await top(page, 'r40', 'rows')).toBe(0);
+      if (name === 'mark') expect(await top(page, 'target', 'box')).toBe(15);
+    }
+    await page.close();
+  });
+}
 
 test('an answer can start the next reveal, and two scrollers answer for themselves', async () => {
   const page = await open();
