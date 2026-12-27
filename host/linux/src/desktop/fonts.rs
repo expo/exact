@@ -44,7 +44,7 @@ pub(super) fn register(plan: &Plan, folder: &Path) -> Result<(), String> {
         // A stack is replaced by its families before the system's rules look for aliases of them.
         let added = !config.is_null()
             && FcConfigParseAndLoadFromMemory(config, rules.as_ptr(), 1) != 0
-            && FcConfigParseAndLoad(config, ptr::null(), 1) != 0
+            && FcConfigParseAndLoad(config, ptr::null(), 0) != 0
             && FcConfigBuildFonts(config) != 0;
         if added {
             for face in &faces {
