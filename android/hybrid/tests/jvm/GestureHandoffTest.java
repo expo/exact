@@ -286,6 +286,8 @@ final class Native {
     }
 
     static double[] style;
+    /** Without animations, an element that a finger lets go is at rest in the next sample. */
+    static boolean landsOnLift;
     static boolean gestureSetBoxStyle(long handle, long id, int prop, double x, double y, double z,
             double w, double width, double height, int curve, double duration, double delay,
             double p1, double p2, double p3, double p4, double now) {
@@ -312,12 +314,15 @@ final class Native {
     }
 
     static double liftY;
+    /** What the next samples report. */
+    static final java.util.ArrayDeque<Integer> steps = new java.util.ArrayDeque<>();
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
             double time, double leading, double trailing, long[] hits, boolean still) {
         Native.still = still;
+        if (phase == 2 && still && landsOnLift) style[0] = 0;
         if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
-        return 0;
+        return steps.isEmpty() ? 0 : steps.remove();
     }
 
     /** The quiet interval that core answers, if it has one. */

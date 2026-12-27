@@ -88,6 +88,7 @@ exact-js-ibex = { path = "../js/ibex", features = ["reply-files"] }
 
 # Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
 [target.'cfg(exact_app_secrets)'.dependencies]
+exact-js-ibex = { path = "../js/ibex" }
 core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 exact-apple-keychain = { path = "keychain" }

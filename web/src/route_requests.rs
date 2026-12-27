@@ -590,10 +590,15 @@ pub(crate) const EARLY_TRAVERSAL: (&str, &str) = (
 /// Other visits go through the keyed patch directly. Positional adoption
 /// would give a new pane attributes from unrelated elements of the same tag.
 pub(crate) fn adopt(plan: &crate::plan::Plan) -> &'static str {
-    if plan.facts.route_options.client_shell {
+    if !plan.facts.route_options.client_shell {
+        return "adopt(r,view());";
+    }
+    let slots = crate::resource::slots(plan);
+    // The script holds the router only for a view or an action that reads it.
+    if plan.router.is_some_and(|nav| slots.contains(&nav.0)) {
         "if(location.pathname==='/'&&!location.search&&!location.hash&&nav.stack.length===1)adopt(r,view());"
     } else {
-        "adopt(r,view());"
+        "if(location.pathname==='/'&&!location.search&&!location.hash)adopt(r,view());"
     }
 }
 

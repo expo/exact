@@ -1648,6 +1648,8 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "contract",
+ "core-foundation",
+ "core-foundation-sys",
  "exact-apple-auth",
  "exact-apple-session",
  "exact-auth-door",
