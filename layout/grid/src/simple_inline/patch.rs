@@ -149,7 +149,7 @@ fn verify_columns(
 
     let ncols = cols.len();
     if !any_auto_col {
-        let inner_x = finalize_simple_tracks(cols, col_gap, geom, 0);
+        let (inner_x, _) = finalize_simple_tracks(cols, col_gap, geom, 0);
         if old_width != inner_x + geom.edges[0] {
             return None;
         }
@@ -200,7 +200,7 @@ fn verify_columns(
             cols[c].limit = Some(w);
         }
     }
-    let inner_x = finalize_simple_tracks(cols, col_gap, geom, 0);
+    let (inner_x, _) = finalize_simple_tracks(cols, col_gap, geom, 0);
     for c in 0..ncols {
         if (was_auto_mask & (1u32 << c)) != 0 {
             cols[c].min = saved_min[c];
