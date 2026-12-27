@@ -1,4 +1,5 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
+use super::calls::{at_class, swift_errors};
 use super::library::Library;
 use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
@@ -56,7 +57,7 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
-    /// A tap on a reminder can open a page.
+    /// A notification tap can open a page.
     pub reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
@@ -104,6 +105,11 @@ pub fn shows_definitions(plan: &Plan) -> bool {
     plan.modules
         .iter()
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
+}
+
+/// Whether a linked provider calls the HTML sanitizer of the engine archive.
+pub fn writes_clipboard_html(plan: &Plan) -> bool {
+    local::sanitizes_clipboard(plan, local::clipboard::WRITE_HTML)
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
@@ -410,7 +416,12 @@ fn resolve_packages(
                 if level == local::maps::Level::Camera {
                     bindings.push_str("typealias MapSurface = MapCamera\n");
                 } else if !level.has_points() {
-                    bindings.push_str("typealias MapSurface = MapLayers\n");
+                    let name = if level.has_user() {
+                        "MapContent"
+                    } else {
+                        "MapSurface"
+                    };
+                    writeln!(bindings, "typealias {name} = MapLayers").unwrap();
                 }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
@@ -555,6 +566,7 @@ fn resolve_packages(
         }
         result.receipt = Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
     }
+    result.reminder_paths |= result.push_notifications();
     Ok(result)
 }
 
@@ -593,34 +605,6 @@ fn development_flags(sdk: &str, cache: &Path, help: &str) -> Vec<String> {
     let mut flags = strings(&["-Osize"]);
     flags.extend(super::reuse::swift_cache_options(cache, help));
     flags
-}
-
-/// The compiler's errors with their notes, by path in the app. `text` itself when it has none.
-fn swift_errors(text: String, lock: &Path) -> String {
-    let app = lock.ancestors().nth(2).unwrap_or(lock);
-    // The compiler drops the current directory from a path, and SwiftPM resolves links.
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let real = app.canonicalize().unwrap_or(app.into());
-    let roots = [app, app.strip_prefix(cwd).unwrap_or(app), &real];
-    let mut errors = Vec::new();
-    for line in text.lines() {
-        // An indented or numbered line belongs to the excerpt below an error.
-        let excerpt = line.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit());
-        // Swift Build writes `error: path:1:8 message`.
-        let bare = line.strip_prefix("error: ").unwrap_or(line);
-        let place = roots
-            .iter()
-            .find_map(|root| bare.strip_prefix(&format!("{}/", root.display())));
-        let found = line.contains(": error: ") || line.contains(": note: ");
-        let shown = place.unwrap_or(line);
-        if (found || (place.is_some() && bare != line)) && !excerpt && !errors.contains(&shown) {
-            errors.push(shown);
-        }
-    }
-    if errors.is_empty() {
-        return text;
-    }
-    errors.join("\n")
 }
 
 fn swift_archive(out: &Path, name: &str) -> PathBuf {
@@ -761,21 +745,32 @@ impl Packages {
     pub(in crate::build) fn link_notifications(
         &self,
         sandbox: bool,
+        plan: &Plan,
+        quiet: bool,
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
         let folder = root().join("modules/packages/notifications/swift");
+        if self.push_notifications() {
+            let environment = if sandbox { "sandbox" } else { "production" };
+            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
+            sources.push(folder.join("PushDelegate.swift"));
+            sources.push(folder.join("PushPresentation.swift"));
+            writeln!(registry, "let exactQuietPushWhenShown = {quiet}").unwrap();
+            let fallback = plan
+                .routes
+                .iter()
+                .position(|r| r.notfound)
+                .map_or_else(|| "nil".into(), |i| (i + 1).to_string());
+            writeln!(registry, "let exactPushRoutes = {}", plan.router.is_some()).unwrap();
+            writeln!(registry, "let exactPushNotFound: UInt32? = {fallback}").unwrap();
+        }
         if self.reminder_paths {
             sources.push(folder.join("ReminderTap.swift"));
             // `ModuleLaunch.swift` has the one launch method of the app delegate.
             if !self.launches() {
                 sources.push(folder.join("ReminderLaunch.swift"));
             }
-        }
-        if self.push_notifications() {
-            let environment = if sandbox { "sandbox" } else { "production" };
-            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
-            sources.push(folder.join("PushDelegate.swift"));
         }
     }
 
@@ -804,13 +799,14 @@ impl Packages {
     ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
         let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
+        let place = |path: &Path| super::reuse::place(app, path);
         // A reused link restores nothing that a module itself adds to the app.
         if self.providers.is_empty() {
             return Ok(Err("the app has no Swift module".into()));
         }
         if !self.can_register() {
             let uses =
-                "app.launch, a reminder with tapUrl, background tasks, temporary files or the playback level";
+                "app.launch, notifications that open a page, background tasks, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -823,7 +819,7 @@ impl Packages {
                 return Ok(Err(format!("{} is written in Rust", provider.package)));
             }
             let mut files = provider.sources.iter().chain([&provider.directory]);
-            if files.any(|path| !path.starts_with(app)) {
+            if files.any(|path| place(path).is_err()) {
                 let package = &provider.package;
                 return Ok(Err(format!("the files of {package} are outside the app")));
             }
@@ -839,12 +835,12 @@ impl Packages {
         let mut inputs = Vec::new();
         let snapshot = work.join("inputs");
         let stage = |path: &Path, inputs: &mut Vec<_>| -> crate::Result<PathBuf> {
-            let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+            let relative = place(path).map_err(|e| e.to_string())?;
             let bytes =
                 exact_apple_stamp::fs_confined::read_no_follow(path).map_err(|e| e.to_string())?;
             inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
             // Compile the bytes we compared even if the author saves again.
-            let copy = snapshot.join(relative);
+            let copy = snapshot.join(&relative);
             fs::create_dir_all(copy.parent().unwrap())?;
             fs::write(&copy, bytes)?;
             Ok(copy)
@@ -879,12 +875,8 @@ impl Packages {
             for path in &mut provider.sources {
                 *path = stage(path, &mut inputs)?;
             }
-            provider.directory = snapshot.join(
-                provider
-                    .directory
-                    .strip_prefix(app)
-                    .map_err(|e| e.to_string())?,
-            );
+            provider.directory =
+                snapshot.join(place(&provider.directory).map_err(|e| e.to_string())?);
             inputs.push((
                 format!("{} bindings", provider.module),
                 sha256_hex(provider.bindings.as_bytes()),
@@ -1098,7 +1090,7 @@ impl Packages {
     fn can_register(&self) -> bool {
         !self.temporary_files
             && !self.playback_level
-            // The host reaches the provider itself for the path of a tap.
+            // The host imports the provider for the path of a tap.
             && !self.reminder_paths
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
@@ -1204,6 +1196,11 @@ impl Packages {
             registry.push_str("@_exported import ExactAppModules\n");
         }
         for provider in &self.providers {
+            // The C interface of the package's Rust, which the app's engine archive links.
+            let headers = provider.directory.with_file_name("swift/include");
+            if !local::app_owned(&provider.package) && headers.is_dir() {
+                search.extend(["-I".into(), headers.display().to_string()]);
+            }
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];
@@ -1233,9 +1230,19 @@ impl Packages {
             let glue = ctx.out.join(format!("{name}Bindings.swift"));
             fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
             let mut files = provider.sources.clone();
+            if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
+            {
+                for file in &mut files {
+                    let name = file.file_name().unwrap().to_string_lossy();
+                    if let Some(source) = local::maps::under_user(&name) {
+                        *file = ctx.out.join(&*name);
+                        fs::write(file, source).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)
-                .map_err(|error| readable(super::calls::at_class(error, provider)))
+                .map_err(|error| readable(at_class(error, provider)))
         };
         let parallel = matches!(mode, Composition::Development)
             && ctx.sdk_name == "macosx"

@@ -45,6 +45,82 @@ class SurfaceHostTest {
 
     private fun heard() = SurfaceNative.heard.toList().also { SurfaceNative.heard.clear() }
 
+    fun theSurfaceTracksTheCanvasAndItsClip() {
+        shows(row(4, "meter", ""))
+        check(page.invalidations > 0)
+        page.scene.dirty = 0
+        val child = android.view.View(page.context)
+        page.surface!!.onDescendantInvalidated(child, child)
+        expect(4, page.scene.dirty)
+        check(page.hasSurface(SceneNode(4, 1)))
+        check(!page.hasSurface(SceneNode(4, 2)))
+        fun draw(width: Float, outside: Boolean = false, corner: Boolean = false): List<Int> {
+            val canvas = android.graphics.Canvas()
+            canvas.empty = outside
+            page.drawSurface(canvas, width, 80f, if (corner) android.graphics.Path() else null)
+            expect(outside, canvas.empty)
+            if (canvas.pixels.isNotEmpty()) {
+                expect(width, canvas.pixels[0] * canvas.scaleX)
+                expect(80f, canvas.pixels[1] * canvas.scaleY)
+            }
+            return canvas.pixels
+        }
+        expect(emptyList<Int>(), draw(120f))
+        mounted().listener.onReady()
+        expect(listOf(120, 80), draw(120f))
+        expect(emptyList<Int>(), draw(120f, corner = true))
+        expect(emptyList<Int>(), draw(0f))
+        val texture = page.surface!!.texture
+        val before = texture.frames
+        val hidden = android.graphics.Canvas()
+        page.draw(hidden)
+        expect(before + 1, texture.frames)
+        expect(emptyList<Int>(), hidden.pixels)
+        check(!hidden.empty)
+        expect(emptyList<Int>(), draw(120f, outside = true))
+        expect(listOf(1, 80), draw(0.1f))
+        expect(listOf(90, 80), draw(90f))
+        expect(1, ExactAppSurface.opened.size)
+        expect(emptyList<Int>(), draw(4097f))
+        expect(emptyList<Int>(), draw(4097f))
+        expect(1, root.children.size)
+        check(page.surface != null)
+        activity.settle()
+        expect(0, root.children.size)
+        expect("destroy", mounted().calls.last())
+        check(heard().single().startsWith("4 error Surface is 4097x80"))
+        expect(null, page.surface)
+        shows(row(4, "meter", "changed"))
+        expect(emptyList<Int>(), draw(120f))
+        expect(1, ExactAppSurface.opened.size)
+        shows(row(4, "meter", "", generation = 2))
+        expect(2, ExactAppSurface.opened.size)
+        shows()
+    }
+
+    fun aCachedParentNeverReplaysTheTexture() {
+        shows(row(4, "meter", ""))
+        val texture = page.surface!!.texture
+        mounted().listener.onReady()
+        val cached = mutableSetOf<Int>()
+        var replays = 0
+        page.paint = { canvas ->
+            val parent = page.scene.parent
+            if (page.hasSurfaceDescendant(parent) || cached.add(parent)) {
+                page.drawSurface(canvas, 32f, 24f, null)
+            } else {
+                replays++
+            }
+        }
+        for (parent in listOf(2, 2, 3, 3)) {
+            page.scene.parent = parent
+            val before = texture.frames + replays
+            page.draw(android.graphics.Canvas())
+            expect(before + 1, texture.frames + replays)
+            check(!page.hasSurfaceDescendant(if (parent == 2) 3 else 2))
+        }
+    }
+
     fun aSurfaceGetsItsArgumentsBeforeWhatThePageSends() {
         Native.posts.addLast(arrayOf("meter", "first"))
         Native.posts.addLast(arrayOf("meter", "second"))
@@ -76,7 +152,9 @@ class SurfaceHostTest {
 
         mounted().sends("three")
         turn()
-        expect(listOf("4 message three"), heard())
+        expect(emptyList<String>(), heard())
+        expect(0, root.children.size)
+        expect(1, mounted().calls.count { it == "destroy" })
     }
 
     fun aNewCanvasGetsANewSurface() {
@@ -92,6 +170,7 @@ class SurfaceHostTest {
         shows()
         expect("destroy", mounted().calls.last())
         expect(0, root.children.size)
+        expect(null, page.surface)
     }
 
     fun aSecondSurfaceFailsWhileTheFirstStays() {
@@ -179,21 +258,26 @@ class SurfaceHostTest {
         expect(1, ExactAppSurface.opened.size)
     }
 
-    fun thePagePaintsItsGroundUnlessAPictureIsBehindIt() {
+    fun onlyTheCurrentPictureCanBecomeReady() {
         shows(row(4, "meter", ""))
         val first = mounted()
-        expect(false, page.isOverSurface)
+        expect(false, page.surface?.ready == true)
         first.listener.onReady()
-        expect(true, page.isOverSurface)
+        expect(true, page.surface?.ready == true)
         shows(row(4, "meter", "", generation = 2))
-        expect(false, page.isOverSurface)
+        expect(false, page.surface?.ready == true)
         first.listener.onReady()
-        expect(false, page.isOverSurface)
+        expect(false, page.surface?.ready == true)
         mounted().listener.onReady()
         first.listener.onFailure("late")
-        expect(true, page.isOverSurface)
+        activity.settle()
+        expect(true, page.surface?.ready == true)
         mounted().listener.onFailure("lost")
-        expect(false, page.isOverSurface)
+        mounted().listener.onFailure("again")
+        activity.settle()
+        expect(listOf("4 error lost"), heard())
+        expect(0, root.children.size)
+        expect(false, page.surface?.ready == true)
     }
 
     fun aPageThatStartsBeforeTheViewsShowsItsSurface() {
@@ -211,6 +295,8 @@ class SurfaceHostTest {
 }
 
 fun main() {
+    SurfaceHostTest().aCachedParentNeverReplaysTheTexture()
+    SurfaceHostTest().theSurfaceTracksTheCanvasAndItsClip()
     SurfaceHostTest().aSurfaceGetsItsArgumentsBeforeWhatThePageSends()
     SurfaceHostTest().thePageHearsEachTextOnceItHasTheCanvas()
     SurfaceHostTest().aNewCanvasGetsANewSurface()
@@ -219,7 +305,7 @@ fun main() {
     SurfaceHostTest().aRefusalOfACanvasThatIsGoneEnds()
     SurfaceHostTest().aMessageThatNoSurfaceTakesIsLogged()
     SurfaceHostTest().theSurfaceFollowsTheActivity()
-    SurfaceHostTest().thePagePaintsItsGroundUnlessAPictureIsBehindIt()
+    SurfaceHostTest().onlyTheCurrentPictureCanBecomeReady()
     SurfaceHostTest().aPageThatStartsBeforeTheViewsShowsItsSurface()
     println("SurfaceHostTest passed")
 }

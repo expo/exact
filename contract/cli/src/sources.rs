@@ -418,7 +418,7 @@ impl Loader<'_, '_> {
                 }
                 let manifest = manifest.map(|m| &m.json);
                 let target = self.cx.page_target.as_deref();
-                let provider = !self.cx.authored_test && target == Some("android");
+                let clipboard_target = target.filter(|_| !self.cx.authored_test);
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -429,10 +429,14 @@ impl Loader<'_, '_> {
                         crate::dials::expand(file, &scopes, dial_words)?;
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
                         crate::placed::name_kinds(file)?;
-                        crate::modules::desugar(file, &scopes, provider)?;
+                        crate::modules::desugar(file, &scopes, clipboard_target)?;
                         crate::modules::service_types(file, manifest)?;
                         crate::modules::programs(file, manifest, target)
                     };
+                if let Some(host) = target {
+                    crate::modules::passkey_names(selected.as_ref().unwrap_or(&file), host)
+                        .map_err(|errors| resolve(&self.sources, errors))?;
+                }
                 let normalized = contract_syntax::normalize_merged(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
                 let selected = selected.and_then(|mut file| {

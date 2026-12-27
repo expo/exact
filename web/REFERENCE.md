@@ -553,17 +553,22 @@ example, `/shop/bookmarks` before `/shop/:category` can coexist with
 `/guide/:slug` and its list of pages.
 
 For two patterns with captures to share URLs, omit static pages and use only
-ASCII letters, digits and `-._~` in every literal segment in the table. No path
-parameter in the table can have a type other than `string`. Find
+ASCII letters, digits and `-._~` in every literal segment in the table. The path
+parameters of both patterns must have type `string`. Find
 the first position where one pattern has a literal and the other has a capture.
 Declare the pattern with the literal first. It owns the shared URLs. For
 example, put `/studio/:id` before `/:ws/search` and `/:ws/studio/reports`
 before `/:ws/studio/:id`. Patterns that differ only in parameter names still fail.
 
+A route is chosen before its parameter types are read. Put `/new/:tab` before
+`/:id: uint/x`: in the other order `/new/x` would reach the second pattern and fail,
+because `new` is not a number. `exact check` names the route to declare first.
+
 `exact check` rejects `path("search", "studio")` because `/studio/search`
 opens the studio route. A value that is not a constant is checked when the app
 builds the path: with `code` equal to `"new"`, `path("note", code)` fails
-instead of opening another route.
+instead of opening another route. A page that another route lists in `pages=` is
+checked in the same way.
 
 The order needs no setting. In a table without typed parameters and redirects,
 `web_routes.reserved_literals` in `app.json` lets a web app use literals with
@@ -811,7 +816,8 @@ that zooms at the tapped point.
 
 A standalone publisher reads the motion module from the path in
 `EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
-matching checkout. Add `--features tap-position` only if a `dblclick`
+matching checkout. Add `--features pinch` if the app has a `pinch` or
+`pinchrelease` action, or `--features tap-position` if only a `dblclick`
 action takes a `TapEvent`.
 
 ```sh

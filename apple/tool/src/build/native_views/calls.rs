@@ -1,6 +1,7 @@
 //! Typed trampolines live in the provider target with its internal provider class.
 use exact_module_schema::{codegen, FieldDecl, ModuleSchema, StreamContract, TypeRef};
 use std::fmt::Write;
+use std::path::Path;
 
 pub const WORKER: &str = "\
 bool exact_mac_calls_transfer(void *, void *);\n\
@@ -240,6 +241,34 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
     }
 }
 
+/// The compiler's errors with their notes, by path in the app. `text` itself when it has none.
+pub(super) fn swift_errors(text: String, lock: &Path) -> String {
+    let app = lock.ancestors().nth(2).unwrap_or(lock);
+    // The compiler drops the current directory from a path, and SwiftPM resolves links.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let real = app.canonicalize().unwrap_or(app.into());
+    let roots = [app, app.strip_prefix(cwd).unwrap_or(app), &real];
+    let mut errors = Vec::new();
+    for line in text.lines() {
+        // An indented or numbered line belongs to the excerpt below an error.
+        let excerpt = line.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit());
+        // Swift Build writes `error: path:1:8 message`.
+        let bare = line.strip_prefix("error: ").unwrap_or(line);
+        let place = roots
+            .iter()
+            .find_map(|root| bare.strip_prefix(&format!("{}/", root.display())));
+        let found = line.contains(": error: ") || line.contains(": note: ");
+        let shown = place.unwrap_or(line);
+        if (found || (place.is_some() && bare != line)) && !excerpt && !errors.contains(&shown) {
+            errors.push(shown);
+        }
+    }
+    if errors.is_empty() {
+        return text;
+    }
+    errors.join("\n")
+}
+
 /// An error in the generated calls comes from a method that the module's class lacks. Move it to
 /// that class, with the declaration that the calls need.
 pub(super) fn at_class(error: String, provider: &super::local::Provider) -> String {
@@ -386,7 +415,13 @@ pub fn notice(development: bool) -> &'static str {
     }
 }
 
-pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mut String) {
+pub(crate) fn pump(
+    modules: bool,
+    (js, queries): (bool, bool),
+    views: bool,
+    hatches: bool,
+    out: &mut String,
+) {
     if modules || views {
         out.push_str(super::NAVIGATION_ITEM_HOOK);
     }
@@ -402,6 +437,16 @@ pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mu
         out.push_str(super::HATCH_HOOKS);
     }
 
+    if queries {
+        // Admission refuses module calls here, so no query waits for a module.
+        let first = if modules {
+            "view.pumpAppModules(); "
+        } else {
+            ""
+        };
+        out.push_str(&format!("@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {{ {first}return pumpQueries(view) }}\n"));
+        return;
+    }
     match (modules,js) {
         (true,true) => out.push_str(r#"
 @MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {

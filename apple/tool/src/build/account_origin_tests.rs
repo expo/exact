@@ -260,6 +260,7 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             access_options: false,
             access_focus: false,
             press_detail: false,
+            pointer_events: false,
             context_events: false,
             apple_backdrop: false,
             popover_side: false,
@@ -859,6 +860,7 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
             scopes: vec!["openid".into()],
             callback: "com.exact.notebook:/oauth".into(),
             secret: "auth.access_token".into(),
+            token_request: None,
         };
         assert!(
             record(&direct, &[]).is_err(),

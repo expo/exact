@@ -29,6 +29,17 @@ pub(crate) use secure::{mask, SecureEdit};
 pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
+pub(super) fn mouse_hover(bounds: Option<[f32; 4]>) -> [Value; 2] {
+    let mut record: Vec<_> = bounds
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| Value::Number(v.into()))
+        .collect();
+    record.push(Value::str("mouse"));
+    [Value::Bool(bounds.is_some()), Value::record(record)]
+}
+
+#[cfg(not(exact_core_no_std))]
 pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     use exact_engine_api::FieldAction::*;
     match action {
@@ -237,11 +248,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         reached: bool,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // A drag, press, hover, scroll or composition ends on its original mount even under a modal.
+        // A drag, press, pinch, hover, scroll or composition ends on its original mount even under a modal.
         let finish = match kind {
             E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
                 native_kind(kind)
             }
+            #[cfg(any(not(exact_core_product), exact_pinch))]
+            E::PinchRelease => native_kind(kind),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Waiting
@@ -264,9 +277,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ => None,
         };
         // Which of its two handlers hears the end of a press is known at delivery.
-        #[cfg(exact_pointer_events)]
+        #[cfg(any(exact_host_appkit, exact_pointer_events))]
         let ends_press = matches!(kind, E::PointerUp | E::PointerCancel);
-        #[cfg(not(exact_pointer_events))]
+        #[cfg(not(any(exact_host_appkit, exact_pointer_events)))]
         let ends_press = false;
         let id = self.displayed(target, |scene, t| {
             let Some(item) = Self::mounted_item(scene, t) else {
@@ -960,7 +973,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.dispatch_selection(target, event_kind, request, value, writes)
             }
             #[cfg(exact_geometry_observers)]
-            NativeEvent::Resize | NativeEvent::Intersect => {
+            NativeEvent::Resize | NativeEvent::Intersect | NativeEvent::Truncation => {
                 self.observe(target, event_kind, request, value, writes)
             }
             #[cfg(exact_atom_press)]
@@ -1006,7 +1019,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::ScrollSnapChange => {
                 self.dispatch_snap_change(target, request, value, writes)
             }
-            #[cfg(exact_pointer_events)]
+            #[cfg(any(exact_host_appkit, exact_pointer_events))]
             NativeEvent::PointerUp | NativeEvent::PointerCancel => {
                 self.dispatch_press_end(target, kind, value, writes)
             }
@@ -1037,9 +1050,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .dispatch_marked(id, Value::str(value), sample);
                 self.finish_input(id, event_kind, None, result, writes)
             }
-            #[cfg(all(
-                exact_host_appkit,
-                any(not(exact_core_product), exact_file_input, exact_mac_file_drops)
+            #[cfg(any(
+                not(exact_core_product),
+                exact_file_error,
+                all(exact_host_appkit, exact_mac_file_drops)
             ))]
             NativeEvent::FileError => {
                 if request != 0 || !value.is_empty() {
@@ -1052,7 +1066,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     self.view.sites.site(session.core(), id),
                     Some((Kind::File, _))
                 );
-                let finder = cfg!(exact_mac_file_drops)
+                let finder = cfg!(all(exact_host_appkit, exact_mac_file_drops))
                     && session.reader().get(id).is_some_and(|row| {
                         crate::transfer::with_drop_policy(&row.properties, |policy, _| {
                             exact_core_plan::file_drop_filter(policy)
@@ -1413,7 +1427,7 @@ mod contact;
     )
 ))]
 pub(super) fn pointer_record(
-    pointer: &str,
+    (pointer, id): (&str, f64),
     [x, y]: [f64; 2],
     [client_x, client_y]: [f64; 2],
     button: f64,
@@ -1426,7 +1440,7 @@ pub(super) fn pointer_record(
     let mut fields = Vec::with_capacity(13);
     fields.extend([x, y, button, buttons, pressure].map(Value::Number));
     fields.push(Value::str(pointer));
-    fields.extend([1., client_x, client_y].map(Value::Number));
+    fields.extend([id, client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
     fields.extend(optional);
     Value::record(fields)

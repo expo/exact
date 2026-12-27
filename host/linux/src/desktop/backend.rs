@@ -329,7 +329,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             #[cfg(feature = "tray")]
-            Action::Status(node, generation) => self.press_placed(node, generation),
+            Action::Status(_, node, generation) => self.press_placed(node, generation),
             #[cfg(feature = "tray")]
             Action::Kept(kept, restores) => self.follow_kept(!kept, kept, restores),
             #[cfg(feature = "notifications")]
@@ -394,7 +394,13 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 Ok(())
             }
             #[cfg(feature = "context-menus")]
-            Action::Context(t, anchor) => self.ask_context(t.node, anchor),
+            Action::Context(t, anchor, text) => {
+                let free = self.ask_context(t.node, anchor)?;
+                if let Some(text) = text {
+                    let _ = text.send(free);
+                }
+                Ok(())
+            }
             Action::Click(t, release) | Action::Menu(t, _, Some(release)) => {
                 self.press_with(t.node, release.press(t.node))
             }
@@ -419,6 +425,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {
                 self.engine.choose(t.node, &choice)?;
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
+            Action::Selected(ticket, outcome) => {
+                self.engine.terminal_selected(ticket, &outcome);
                 self.settle()
             }
             Action::Submit(t, _) => self.submit(t.node),

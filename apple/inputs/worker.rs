@@ -1221,7 +1221,8 @@ impl WorkerSession {
                 exact_scene::NativeEvent::ControlChange => {
                     cfg!(exact_select_control) && request == exact_scene::Kind::Select as u64
                 }
-                exact_scene::NativeEvent::CompositionEnd => cfg!(exact_composition),
+                exact_scene::NativeEvent::MarkedInput
+                | exact_scene::NativeEvent::CompositionEnd => cfg!(exact_composition),
                 exact_scene::NativeEvent::RangeReplacement => {
                     cfg!(exact_mac_replacements) || (cfg!(exact_mac_selection) && request == 0)
                 }
@@ -1235,7 +1236,9 @@ impl WorkerSession {
             Event::Native { kind, .. } => match kind {
                 exact_scene::NativeEvent::IntrinsicSize => true,
                 #[cfg(exact_geometry_observers)]
-                exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect => true,
+                exact_scene::NativeEvent::Resize
+                | exact_scene::NativeEvent::Intersect
+                | exact_scene::NativeEvent::Truncation => true,
                 _ => false,
             },
             _ => false,

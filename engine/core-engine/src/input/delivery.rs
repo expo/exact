@@ -145,7 +145,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.append_writes(&changed, writes);
         let windows = self.project_changes(&changed, offset_only);
         #[cfg(not(exact_core_no_std))]
-        self.collect_host_commands(Some(id));
+        self.collect_host_commands(Some((id, kind)));
         self.apply_changes(windows);
         #[cfg(all(exact_native, exact_invokers, not(exact_core_no_std)))]
         if kind == EventKind::Press && self.view.dialogs.selected && !changed.is_empty() {

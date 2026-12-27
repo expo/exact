@@ -5,8 +5,7 @@ fn stock_copy_requires_the_writer_and_only_its_grant() {
     let app = TempDir::new().unwrap();
     let root = app.path();
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        let mut current = HostPackManifest::default_for(sdk);
-        current.hosts[0].clipboard_writer = true;
+        let current = HostPackManifest::default_for(sdk);
         let classify_copy = |manifest: &HostPackManifest, grants: &[&str]| {
             write_hello_app(
                 root,
@@ -85,9 +84,7 @@ fn a_text_writer_alone_cannot_stamp_a_chart() {
     )
     .unwrap();
     for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
-        let mut manifest = HostPackManifest::default_for(sdk);
-        manifest.hosts[0].clipboard_writer = true;
-        manifest.hosts[0].clipboard_pictures = true;
+        let manifest = HostPackManifest::default_for(sdk);
         let plan = classify_template(root, sdk, &manifest);
         assert!(plan.stampable && !plan.module_link, "{sdk:?} {plan:?}");
         let mut old = serde_json::to_value(manifest).unwrap();
