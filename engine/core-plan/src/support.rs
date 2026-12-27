@@ -214,11 +214,15 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
+        #[cfg(not(exact_core_product))]
+        "style.transform" if host != crate::AdmissionHost::Gtk => Some(Metadata),
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-        "handlers.event.resize" if !(appkit || canvas || host == crate::AdmissionHost::UIKit) => {
+        "handlers.event.resize" | "handlers.event.truncationchange"
+            if !(appkit || canvas || host == crate::AdmissionHost::UIKit) =>
+        {
             None
         }
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]

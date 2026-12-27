@@ -470,6 +470,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modals.present(
       desired.map { (group: $0.group, outlet: $0.outlet) }, above: modalPresenter(),
       animated: animateTransitions, make: make,
+      onPresented: { interruptPointer(self) },
       onDisplaced: { [weak self] group, nav in self?.clearModalInteractiveState(group, nav) },
       onSettled: { [weak self] in self?.retryPendingDialogs() },
       retry: { [weak self] in self?.presentWaitingModals() })
@@ -1339,3 +1340,5 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
   if !starting { return page }
   return host.settledTop(nav) === page && nav.presentedViewController == nil ? page : nil
 }
+
+@MainActor private func interruptPointer(_: some AnyObject) {}

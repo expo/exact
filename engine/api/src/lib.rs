@@ -305,10 +305,17 @@ pub enum FieldAction {
     Files(Option<String>),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
-    Hover(bool),
+    /// The viewport box under the pointer, or None on leave.
+    Hover(Option<[f32; 4]>),
     /// A secondary click or a menu key on a shown element of any kind.
     #[cfg(feature = "context-input")]
     ContextMenu,
+    /// An element entered or left its viewport. `ratio` is the part of it that shows.
+    #[cfg(feature = "intersect-input")]
+    Intersect {
+        inside: bool,
+        ratio: f64,
+    },
 }
 
 /// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.

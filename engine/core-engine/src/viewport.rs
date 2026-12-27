@@ -997,7 +997,7 @@ pub(super) fn measure_points<const SELECT: u32>(
             let displayed = alloc::borrow::Cow::Borrowed(r.text);
             #[cfg(not(exact_no_markdown))]
             let displayed = if SELECT & exact_core_plan::CARRIED != 0 && r.markdown {
-                alloc::borrow::Cow::Owned(crate::carried::markdown_text(r.text))
+                alloc::borrow::Cow::Owned(crate::carried::markdown_text(r.text, r.transform))
             } else {
                 alloc::borrow::Cow::Borrowed(r.text)
             };
@@ -1021,7 +1021,17 @@ pub(super) fn measure_points<const SELECT: u32>(
                         language: Language::from_bytes(run.language.bytes()),
                         ..base
                     };
-                    let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(run.text));
+                    #[cfg(target_os = "linux")]
+                    let text = if platform.measures_room() {
+                        run.text
+                    } else {
+                        let marked = run.text.strip_prefix('\u{fdd0}');
+                        let body = marked.and_then(|text| text.split_once('\u{fdd0}'));
+                        body.map_or(run.text, |(_, body)| body)
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let text = run.text;
+                    let shown = hyphens.shown(alloc::borrow::Cow::Borrowed(text));
                     TextRun::new(shown, run_style)
                 })
                 .collect::<Vec<_>>();

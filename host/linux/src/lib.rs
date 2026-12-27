@@ -70,6 +70,12 @@ mod reads;
 mod shaped;
 #[cfg(any(feature = "pointing", all(target_os = "linux", feature = "desktop")))]
 mod snap;
+#[cfg(any(
+    feature = "app-surfaces",
+    all(target_os = "linux", feature = "surfaces")
+))]
+#[path = "desktop/surface/thread.rs"]
+pub mod surface_worker;
 #[cfg(feature = "loopback")]
 pub use reads::Loopback;
 #[cfg(feature = "loopback-stream")]
@@ -109,3 +115,12 @@ pub use host::{After, Calls, Host, Http, Keyboard, Leave, Pictures, Search, TOUC
 pub use keys::{Held, Key, Keys};
 pub use paint::Painted;
 pub use remote::Direction;
+
+/// With animations off, a list that ends is over at once, and an endless one never starts.
+#[cfg(all(target_os = "linux", any(feature = "desktop", feature = "frames")))]
+fn end_at_once(animations: &mut exact_motion::Animations) {
+    animations.0.retain(|a| a.end_time().is_finite());
+    for animation in &mut animations.0 {
+        (animation.duration, animation.delay) = (0., 0.);
+    }
+}

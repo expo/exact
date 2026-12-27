@@ -1007,11 +1007,11 @@ fn covered_members_fixture_publishes() {
             ("member-shared-window", &shared_window, 16259, 23390),
             ("member-shared-scroller", &shared_scroller, 15151, 22303), // Task placement adds 12 Brotli bytes.
             // Only the held field listens for its release: +5 development.
-            ("member-shared-equal", &shared_equal, 13879, 21327),
+            ("member-shared-equal", &shared_equal, 13906, 21327),
             (
                 "member-routed",
                 routed,
-                14027, // Visit slots retain their accepted values and roll back edited cells.
+                14036, // Visit slots retain their accepted values and roll back edited cells.
                 21404,
             ),
             ("member-selector-3", &small_selector, 10367, 17753),
