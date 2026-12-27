@@ -27,6 +27,7 @@ impl SwiftHooks {
             self.material && (reloadable || selection::material_container(plan));
         self.route_zoom = navigation
             && (reloadable || selection::native_property(plan, &[PropId::NavigationSource]));
+        self.shared_elements = navigation && (reloadable || exact_core_plan::shared_elements(plan));
         self.moving_mounts = reloadable
             || navigation
             || selection::moving_mounts(plan)
@@ -234,6 +235,7 @@ impl SwiftHooks {
                 | "editor-hints"
                 | "disclosure-access"
                 | "input-labels"
+                | "button-value"
                 | "activation-point"
         );
         self.notes_acceptance = development && app == "notes" && !is_resident;

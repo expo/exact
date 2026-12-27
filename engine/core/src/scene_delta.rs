@@ -996,15 +996,18 @@ impl Pending {
         let changed = old.as_ref().zip(new.as_ref()).is_some_and(|(old, new)| {
             !original.as_ref().unwrap().identical(new) && new.read(|n| n != &**old)
         });
+        // Two rows that a dial has painted can be equal and have other colours.
+        let kept = previous.is_some() && had
+            || was_update
+                && (new.as_ref())
+                    .is_some_and(|new| new.read(|n| n.layout.is_some_and(|l| l.dialled())));
         let existed = old.is_some();
         drop(old);
         let edit = match (existed, new) {
             (false, None) => None,
             (true, None) => Some(StoredEdit::Removed(id)),
             (false, Some(new)) => Some(StoredEdit::Created(new)),
-            (true, Some(new))
-                if changed || original_extended != extended || had && previous.is_some() =>
-            {
+            (true, Some(new)) if changed || original_extended != extended || kept => {
                 Some(StoredEdit::Updated(new))
             }
             _ => None,

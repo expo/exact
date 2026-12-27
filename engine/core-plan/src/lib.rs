@@ -42,9 +42,9 @@ pub use code::bubbling_keys;
 pub use code::declares_text_export;
 pub use code::{
     active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
-    closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
-    has_press_action, literal_numbers, literal_values, optional_displays, plain_list_border,
-    result_has, result_literals,
+    closed_string_words, closed_values, closed_words, display_toggles, external_slot,
+    fixed_template, has_press_action, literal_numbers, literal_values, optional_displays,
+    plain_list_border, result_has, result_literals,
 };
 mod computed;
 pub mod paint;
@@ -65,6 +65,8 @@ pub use exact_core_data::{
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
 pub use paint::{named_animations, parse_keyframe_animation};
+#[cfg(exact_dials)]
+pub mod dials;
 mod field;
 pub mod icons;
 #[cfg(exact_theme_modes)]
@@ -262,6 +264,8 @@ pub fn unmounted_geometry(
     }
     geometry::checked(plan, row, Some(geometry::project))
 }
+
+pub use state::geometry::visible_rows;
 
 /// Maximum number of due items a single clock advance may fire.
 pub const TIMER_FIRE_LIMIT: usize = 4096;
@@ -627,14 +631,19 @@ pub fn text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
 }
 
-/// Whether an element has a setting that only the accessibility of Apple's platforms reads.
+/// Whether an element has a setting that a screen reader takes beside its name and description.
 pub fn access_options(plan: &Plan) -> bool {
-    input_labels(plan) || activation_point(plan)
+    input_labels(plan) || activation_point(plan) || button_value(plan)
 }
 
 /// Whether a button has other names for Voice Control.
 pub fn input_labels(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityInputLabels)
+}
+
+/// Whether a button has a value for a screen reader to read after its name.
+pub fn button_value(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityValue)
 }
 
 /// Whether an element says where VoiceOver's touch starts.
@@ -954,6 +963,11 @@ impl Links {
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_dials)]
+            if key == "table.dials" {
+                let portable = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
+                return metadata(portable && !uikit && !preview || authored);
+            }
             #[cfg(exact_timeouts)]
             if self.decoder.tables.timeouts && key == "table.timeouts" {
                 return Some(Lower::Metadata);
@@ -984,6 +998,8 @@ impl Links {
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
+                // A test has no layout and reads `none`.
+                .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))
