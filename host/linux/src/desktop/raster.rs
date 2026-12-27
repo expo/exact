@@ -406,6 +406,10 @@ impl Cache {
     }
 
     fn permits(&self, url: &str) -> bool {
+        #[cfg(feature = "providers")]
+        if api::own_file(url) {
+            return self.opening.inputs.folder.is_some();
+        }
         #[cfg(feature = "commands")]
         if url.starts_with("app:/") {
             return self.imports.previews.contains_key(url);
@@ -495,6 +499,18 @@ impl Cache {
                     heif::EDGE,
                     Box::new(move || preview.read().map(Arc::new)) as _,
                 ))
+            });
+            #[cfg(feature = "providers")]
+            let held = held.or_else(|| {
+                let folder = self.opening.inputs.folder.clone()?;
+                let source = api::own_file(url).then(|| url.to_owned())?;
+                let read = move || {
+                    let file = saved(&folder, &source);
+                    file.inspect_err(|e| eprintln!("Linux cannot show {source}: {e}"))
+                        .map(Arc::new)
+                        .ok()
+                };
+                Some((api::PACKAGED_EDGE, Box::new(read) as _))
             });
             let started = match held {
                 Some((edge, read)) => load.spawn(edge, read),
@@ -602,6 +618,19 @@ impl Cache {
         self.displayed = displayed;
         (photos, sizes)
     }
+}
+
+/// Read a picture that a module of the app saved in `folder`.
+#[cfg(feature = "providers")]
+fn saved(folder: &std::path::Path, source: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    // The decoder refuses a file above its limit.
+    file.take(api::STILL_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    Ok(bytes)
 }
 
 /// The pixels of a file that a box of `w` by `h` device pixels can show.

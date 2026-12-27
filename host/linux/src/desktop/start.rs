@@ -77,7 +77,8 @@ pub fn run_providers(
     let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
         return Ok(());
     };
-    let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
+    let (mut app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
+    app.images.folder = data_dir(&app).ok();
     entry.check(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());

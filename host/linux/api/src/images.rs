@@ -13,6 +13,10 @@ pub struct Images {
     #[cfg(feature = "transfers")]
     #[serde(skip)]
     pub photos: photos::Photos,
+    /// The app's folder, once a presenter with the app's own modules opens the package.
+    #[cfg(feature = "providers")]
+    #[serde(skip)]
+    pub folder: Option<std::path::PathBuf>,
     /// Installed from the binary section before checking the plan.
     #[serde(skip)]
     pub files: BTreeMap<String, Vec<u8>>,
@@ -169,6 +173,20 @@ pub fn packaged_sources(plan: &Plan, domain: Option<BTreeSet<String>>) -> BTreeS
     }
 }
 
+/// Whether `source` names a file that a module of the app saves (LLP 1231.000 D29).
+pub fn own_file(source: &str) -> bool {
+    source.starts_with("app:/data/")
+}
+
+/// Whether the app has a module of its own, which can save a picture.
+fn saves_files(_plan: &Plan) -> bool {
+    #[cfg(feature = "providers")]
+    return (_plan.modules.iter())
+        .any(|m| exact_module_schema::local::app_owned(_plan.str(m.package)));
+    #[cfg(not(feature = "providers"))]
+    false
+}
+
 fn charge(remaining: &mut usize, name: &str, len: usize) -> Result<(), String> {
     if len > 8 * MIB {
         return Err(format!("{name} exceeds 8 MiB"));
@@ -275,6 +293,7 @@ impl Images {
 
     fn required(plan: &Plan, mut first: Option<&mut FirstFrame>) -> Result<Self, String> {
         let mut images = Self::default();
+        let saves = saves_files(plan);
         for node in plan.nodes.iter() {
             for item in node.bindings.iter().map(|id| plan.binding(id)) {
                 if item.kind != BindingKind::Prop || item.id != PropId::ImageSource as u16 {
@@ -284,6 +303,9 @@ impl Images {
                     let path = plan.str(exact_plan::StrId(id));
                     let resolved = icons::resolve_source(plan, path);
                     let path = resolved.as_deref().unwrap_or(path);
+                    if saves && own_file(path) {
+                        continue;
+                    }
                     images.require(path, true)?;
                     if let Some(slots) = first.as_deref_mut() {
                         if node.arm.is_none() && images.files.contains_key(path) {
@@ -300,13 +322,16 @@ impl Images {
                     for url in urls.filter(|url| read_url(url)) {
                         images.origins.insert(origin(url).unwrap().to_owned());
                     }
-                    if images.origins.is_empty() {
+                    // A module can answer the address of a picture that it saved.
+                    if images.origins.is_empty() && !(saves && domain.is_none()) {
                         let reason = "Linux needs a declared data origin for dynamic image URLs";
                         return Err(reason.into());
                     }
                 }
                 for value in packaged_sources(plan, domain) {
-                    images.require(&value, false)?;
+                    if !(saves && own_file(&value)) {
+                        images.require(&value, false)?;
+                    }
                 }
             }
         }

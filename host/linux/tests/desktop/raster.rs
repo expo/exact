@@ -935,6 +935,10 @@ fn seeded_checked_pngs_expand_opaque_pixels_in_window_order() {
     }
 }
 
+#[cfg(feature = "providers")]
+#[path = "saved.rs"]
+mod saved;
+
 #[cfg(all(feature = "reads", feature = "wayland-desktop"))]
 #[path = "../photos/large.rs"]
 mod photos;
