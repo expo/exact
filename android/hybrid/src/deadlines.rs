@@ -35,6 +35,14 @@ impl PauseableClock {
         })
     }
 
+    /// Time since launch includes the intervals when Activity timers are paused.
+    #[cfg(any(exact_wall_clock, not(exact_core_product)))]
+    pub(crate) fn elapsed_ms(&self) -> f64 {
+        self.manual_ms
+            .get()
+            .unwrap_or_else(|| self.origin.elapsed().as_secs_f64() * 1000.0)
+    }
+
     pub(crate) fn now_ms(&self) -> f64 {
         if let Some(manual) = self.manual_ms.get() {
             return manual;

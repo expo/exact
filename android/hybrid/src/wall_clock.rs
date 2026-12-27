@@ -160,13 +160,13 @@ impl Session {
     /// Computes the candidate `HostFacts` before touching `CoreEngine` so unchanged refreshes
     /// (including sub-100 ms sampling jitter) return `false` without invoking `update_host_facts`
     /// or settling. Passes Kotlin's non-pausing `loader_now_ms` to `pump_loader` while deriving
-    /// `epoch_at_zero` against the session's live elapsed clock.
+    /// `epoch_at_zero` from the time since launch, including pauses.
     pub fn refresh_wall_clock(&mut self, sample: WallClockSample, loader_now_ms: u64) -> bool {
         if !follows_clock(self.engine.plan()) {
             return false;
         }
         let elapsed_ms = if self.deadline.live_installed {
-            self.deadline.clock.now_ms()
+            self.deadline.clock.elapsed_ms()
         } else {
             0.0
         };

@@ -495,11 +495,13 @@ fn a_resume_without_a_clock_change_keeps_the_launch_time() {
     )
     .unwrap();
     let opened = std::time::Instant::now();
+    session.set_clock_paused(true);
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     // More than the shift that a refresh ignores.
     std::thread::sleep(std::time::Duration::from_millis(250));
     let elapsed = opened.elapsed().as_secs_f64() * 1000.0;
+    session.set_clock_paused(false);
     assert!(!session.refresh_wall_clock(at(elapsed), elapsed as u64));
     assert!(session.take_and_acknowledge_delta().is_none());
 
@@ -573,8 +575,8 @@ fn refresh_uses_non_pausing_loader_clock_while_epoch_uses_session_elapsed_clock(
     mirror.apply(&session.take_and_acknowledge_delta().expect("stj delta"));
     assert_eq!(read_text(&mirror, "label"), "stj");
 
-    // Simulate 80s spent backgrounded: paused session elapsed clock is only 10_000 ms, while
-    // non-pausing monotonic loader_now_ms is 90_000 ms (past the 60s max-age).
+    // The manual session clock and the loader have independent origins.
+    // Only the loader has passed the 60s max-age.
     session.set_test_clock_ms(10_000.0);
     assert!(session.refresh_wall_clock(
         sample(
