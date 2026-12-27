@@ -433,6 +433,10 @@ impl Loader<'_, '_> {
                         crate::modules::service_types(file, manifest)?;
                         crate::modules::programs(file, manifest, target)
                     };
+                if let Some(host) = target {
+                    crate::modules::passkey_names(selected.as_ref().unwrap_or(&file), host)
+                        .map_err(|errors| resolve(&self.sources, errors))?;
+                }
                 let normalized = contract_syntax::normalize_merged(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
                 let selected = selected.and_then(|mut file| {

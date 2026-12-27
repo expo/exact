@@ -70,6 +70,18 @@ export function implementation({root}) {
 
   /*}else{*//*}core*/
   return {
+    /*details{*/
+    async signalCurrentUserDetails({rpId, userId, name, displayName}) {
+      const client = win.PublicKeyCredential;
+      if (!client?.signalCurrentUserDetails || displayName == null) return {status: "unknown"};
+      try {
+        await client.signalCurrentUserDetails({rpId, userId, name, displayName});
+        return {status: "submitted"};
+      } catch {
+        return {status: "refused"};
+      }
+    },
+    /*}else{*//*}details*/
     /*capabilities{*/
     async getClientCapabilities() {
       const client = win.PublicKeyCredential;

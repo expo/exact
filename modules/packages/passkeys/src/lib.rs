@@ -4,6 +4,26 @@
 pub use exact_module_schema::local::passkeys::*;
 use exact_module_schema::*;
 
+pub const ANDROID_DETAILS: &str = include_str!("../android/Details.kt");
+pub const ANDROID_MANIFEST: &str = include_str!("../android/signal/AndroidManifest.xml");
+pub const ANDROID_PROJECT: [(&str, &str); 4] = [
+    (
+        "build.gradle",
+        include_str!("../android/signal/build.gradle"),
+    ),
+    (
+        "settings.gradle",
+        include_str!("../android/signal/settings.gradle"),
+    ),
+    (
+        "gradle.lockfile",
+        include_str!("../android/signal/gradle.lockfile"),
+    ),
+    (
+        "gradle/verification-metadata.xml",
+        include_str!("../android/signal/gradle/verification-metadata.xml"),
+    ),
+];
 pub const ANDROID_SOURCE: &str = include_str!("../android/Passkeys.kt");
 pub const ANDROID_CAPABILITIES: &str = include_str!("../android/Capabilities.kt");
 pub const ANDROID_REQUEST: &str = include_str!("../android/Request.kt");
@@ -82,6 +102,30 @@ pub fn schema() -> ModuleSchema {
         true,
         "The server's request options for silent preparation on Android.",
     ));
+    let mut signal = operation(
+        SIGNAL,
+        named("PasskeyUpdate"),
+        None,
+        "Tell credential managers the current name of a signed-in account.",
+    );
+    signal.slice = DETAILS.into();
+    signal.args = vec![
+        field(
+            "displayName",
+            text(1024),
+            true,
+            "Display name on Android and the web. Omit on Apple systems.",
+        ),
+        field("name", text(1024), false, "Current login name."),
+        field("rpId", text(253), false, "Relying party domain."),
+        field(
+            "userId",
+            text(86),
+            false,
+            "The registered user handle in unpadded base64url.",
+        ),
+    ];
+    let mut updates = Vec::new();
     let mut contributions = Vec::new();
     let mut probes = Vec::new();
     let targets: Vec<_> = Target::ALL
@@ -90,7 +134,7 @@ pub fn schema() -> ModuleSchema {
             let adapter: Option<(_, &[&str])> = match target {
                 Target::Ios | Target::Macos => Some((
                     "ASAuthorizationController",
-                    &["swift/Module.swift", "swift/Passkeys.swift", "swift/PasskeyOptions.swift"],
+                    &["swift/Module.swift", "swift/Base64URL.swift", "swift/Passkeys.swift", "swift/PasskeyOptions.swift"],
                 )),
                 Target::Web => Some(("navigator.credentials", &["web/passkeys.mjs"])),
                 Target::Android => Some(("CredentialManager", &["android/Request.kt", "android/Passkeys.kt"])),
@@ -102,6 +146,14 @@ pub fn schema() -> ModuleSchema {
                     Target::Android => &["android/Request.kt", "android/Capabilities.kt"],
                     _ => paths,
                 };
+                let update_paths: &[&str] = match target {
+                    Target::Ios | Target::Macos => &["swift/Module.swift", "swift/Base64URL.swift", "swift/Details.swift"],
+                    Target::Android => &["android/Details.kt"],
+                    _ => paths,
+                };
+                updates.push(BundleContribution::AdapterSources {
+                    target, paths: update_paths.iter().map(|path| (*path).into()).collect(),
+                });
                 probes.push(BundleContribution::AdapterSources {
                     target, paths: probe_paths.iter().map(|path| (*path).into()).collect(),
                 });
@@ -140,6 +192,16 @@ pub fn schema() -> ModuleSchema {
         allowed_profiles: vec![],
         coordinators: vec![],
         shapes: vec![
+            ShapeDecl {
+                name: "PasskeyUpdate".into(),
+                fields: vec![field(
+                    "status",
+                    named("PasskeyUpdateStatus"),
+                    false,
+                    "Whether the system accepted the signal.",
+                )],
+                doc: "A submitted signal does not confirm a change at any provider.".into(),
+            },
             ShapeDecl {
                 name: "PasskeyCapabilities".into(),
                 fields: vec![
@@ -225,21 +287,38 @@ pub fn schema() -> ModuleSchema {
                 doc: "Values only this passkey can derive.".into(),
             },
         ],
-        enums: vec![EnumDecl {
-            name: "PasskeyStatus".into(),
-            members: [
-                "completed",
-                "cancelled",
-                "missing",
-                "exists",
-                "unsupported",
-                "refused",
-            ]
-            .map(Into::into)
-            .to_vec(),
-            doc: "How a request ended.".into(),
-        }],
+        enums: vec![
+            EnumDecl {
+                name: "PasskeyUpdateStatus".into(),
+                members: ["submitted", "unknown", "refused"].map(Into::into).to_vec(),
+                doc: "Submitted to the system, unavailable or refused.".into(),
+            },
+            EnumDecl {
+                name: "PasskeyStatus".into(),
+                members: [
+                    "completed",
+                    "cancelled",
+                    "missing",
+                    "exists",
+                    "unsupported",
+                    "refused",
+                ]
+                .map(Into::into)
+                .to_vec(),
+                doc: "How a request ended.".into(),
+            },
+        ],
         slices: vec![
+            SliceDecl {
+                name: DETAILS.into(),
+                link_unit: "exact_pkg_passkeys_details".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability { name: GRANT.into() }],
+                contributions: updates,
+                required_config_keys: vec![],
+                doc: "Report the current account names.".into(),
+            },
             SliceDecl {
                 name: CAPABILITIES.into(),
                 link_unit: "exact_pkg_passkeys_capabilities".into(),
@@ -286,6 +365,7 @@ pub fn schema() -> ModuleSchema {
                 "Whether this app and system can use passkeys. Asks the person nothing.",
             ),
             probe,
+            signal,
         ],
         published_values: vec![],
         streams: vec![],

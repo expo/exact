@@ -114,6 +114,22 @@ final class LAContext {
       precondition(context.invalidated)
       precondition(answer == PasskeyCapabilities(deviceSecure: secure))
     }
+    let args = ExactPasskeys_SignalCurrentUserDetailsArgs(
+      displayName: nil, name: "new-login", rpId: "example.org", userId: "AQID")
+    let sent = await ExactPasskeysModule.update(args) { domain, handle, login in
+      check(domain == "example.org" && handle == Data([1, 2, 3]) && login == "new-login")
+    }
+    check(sent.status == .submitted)
+    let refused = await ExactPasskeysModule.update(args) { _, _, _ in
+      throw ASAuthorizationError(.failed)
+    }
+    check(refused.status == .refused)
+    let both = ExactPasskeys_SignalCurrentUserDetailsArgs(
+      displayName: "New name", name: "new-login", rpId: "example.org", userId: "AQID")
+    let unsupported = await ExactPasskeysModule.update(both) { _, _, _ in
+      fatalError("lost displayName")
+    }
+    check(unsupported.status == .unknown)
     if #available(macOS 15, *) { try await Ceremonies.run() }
   }
 }

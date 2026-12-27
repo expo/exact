@@ -1035,6 +1035,15 @@ fn passkeys_through_generated_calls() {
     run_generated_calls("passkeys", "account", "exact.android.PasskeysTestKt");
 }
 
+#[test]
+#[ignore = "requires Gradle, Android SDK, Kotlin and Java 17 or newer"]
+fn passkeys_signal_through_generated_calls() {
+    if ran_with_kotlin("native_views_tests::passkeys_signal_through_generated_calls") {
+        return;
+    }
+    run_generated_calls("passkeys", "details", "exact.android.DetailsTestKt");
+}
+
 /// `ran_apart` for a test whose app also links libraries against the host's Kotlin.
 fn ran_with_kotlin(test: &str) -> bool {
     let apart = !links();
@@ -1315,5 +1324,6 @@ fn passkeys_link_only_the_requested_operations() {
         stage_package(&apps.join(name), &out);
         assert_eq!(out.join("Capabilities.kt").exists(), probe);
         assert_eq!(out.join("Passkeys.kt").exists(), !probe);
+        assert!(!out.join("Details.kt").exists());
     }
 }

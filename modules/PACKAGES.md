@@ -109,7 +109,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
-| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities` |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -2304,6 +2304,7 @@ setting.
 | `get` | `options: string` | `PasskeyResult` | `passkeys` |
 | `isSupported` | none | `bool` | `passkeys` |
 | `getClientCapabilities` | `options?: string` | `PasskeyCapabilities` | `passkeys` |
+| `signalCurrentUserDetails` | `rpId: string`, `userId: string`, `name: string`, `displayName?: string` | `PasskeyUpdate` | `passkeys` |
 
 Call `getClientCapabilities()` without a press. Each absent field means
 unknown. Keep sign-in available when a fact is unknown.
@@ -2319,6 +2320,19 @@ unknown. Keep sign-in available when a fact is unknown.
   does this. Android does not report whether a provider is configured, so
   `providerConfigured` stays unknown. `preparationError` carries the recognized
   error type, such as `android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL`.
+
+After a signed-in user changes their login on your server, call
+`signalCurrentUserDetails` from Contract or TypeScript. Use the same
+`rpId` and base64url `userId` as at registration. On Android 14 and later
+and on the web, include both names as in the
+[account update example](packages/passkeys/tests/details/app.contract).
+On iOS and macOS 26 and later, omit `displayName`. The system accepts only
+the login name. `exact check` flags the wrong fields at the call.
+
+`status` is `"submitted"` when the system accepted the signal. Each password
+manager decides whether to apply it. A rejected update answers `"refused"`.
+An unavailable API or provider answers `"unknown"`. On Android this call
+links the Play services provider through Gradle.
 
 A WebAuthn library on your server makes the `options` and checks the
 answer. Both travel as the JSON text that

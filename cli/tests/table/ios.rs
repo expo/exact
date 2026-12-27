@@ -1317,6 +1317,37 @@ fn passkeys_answer_on_apple_hosts_android_and_the_web() {
             out.findings
         );
     }
+    let page = b"component App:\n  view:\n    text \"Account\"\n";
+    let update = br#"import { signalCurrentUserDetails as rename } from "@exact/passkeys";
+export async function change() {
+  return rename({rpId: "example.org", userId: "AQID", name: "new-login", displayName: "New name"});
+}"#;
+    let ts = [
+        ACCOUNT[0],
+        ("app.contract", &page[..]),
+        ("app.ts", &update[..]),
+    ];
+    says("exact check ios", &ts, "Remove `displayName`");
+    let (out, _) = run("exact check android", &ts);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let details = include_str!("../../../modules/packages/passkeys/tests/details/app.contract");
+    let name = details.replace(", displayName=\"New name\"", "");
+    for (host, accepted, refused, remedy) in [
+        ("ios", name.as_str(), details, "Remove `displayName`"),
+        ("macos", &name, details, "Remove `displayName`"),
+        ("android", details, &name, "Supply `displayName`"),
+        ("web", details, &name, "Supply `displayName`"),
+    ] {
+        let op = format!("exact check {host}");
+        let good = [ACCOUNT[0], ("app.contract", accepted.as_bytes())];
+        let (out, _) = run(&op, &good);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+        says(
+            &op,
+            &[ACCOUNT[0], ("app.contract", refused.as_bytes())],
+            remedy,
+        );
+    }
     let whole = String::from_utf8_lossy(ACCOUNT[0].1);
     let without = whole.replace(r#"{"passkeys.rpId": "example.org"}"#, "{}");
     assert_ne!(whole, without);

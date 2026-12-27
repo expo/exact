@@ -724,6 +724,7 @@ fn imported(
         let dir = file.parent().unwrap_or(app);
         let mut own = Exports::default();
         let mut direct = None;
+        let mut refusal = None;
         let imports = imports(&file, &text, &mut own.names, |program, site| {
             if file == module {
                 if let Ok(Some(mut export)) =
@@ -734,7 +735,19 @@ fn imported(
                 }
             }
             direct = site;
+            if let Some(host) = target {
+                refusal = passkey_names(program, host);
+            }
         });
+        if let Some((message, at)) = refusal {
+            let mut error = super::name_error(
+                "contract-module-target-unsupported",
+                message,
+                line_span(&text, at),
+            );
+            error.file = Some(file.clone().into());
+            return Err(vec![error]);
+        }
         let mut local = Vec::new();
         for (spec, bindings, at) in imports {
             let site = (file.clone(), line_span(&text, at));
@@ -1115,11 +1128,88 @@ impl<'a> Visit<'a> for Imports {
 }
 
 #[cfg(feature = "ts-imports")]
+fn passkey_names<'a>(
+    program: &'a oxc_ast::ast::Program<'a>,
+    host: &str,
+) -> Option<(String, oxc_span::Span)> {
+    use exact_module_schema::local::passkeys;
+    use oxc_ast::ast::{ObjectPropertyKind, Statement};
+    let bindings = program
+        .body
+        .iter()
+        .filter_map(|stmt| {
+            let Statement::ImportDeclaration(import) = stmt else {
+                return None;
+            };
+            (import.source.value.as_str() == Some(passkeys::PACKAGE_ID)).then_some(import)
+        })
+        .flat_map(|import| import.specifiers.iter().flatten())
+        .filter_map(|spec| match spec {
+            ImportDeclarationSpecifier::ImportSpecifier(row)
+                if row.imported.name() == passkeys::SIGNAL =>
+            {
+                Some((row.local.name, false))
+            }
+            ImportDeclarationSpecifier::ImportNamespaceSpecifier(row) => {
+                Some((row.local.name, true))
+            }
+            _ => None,
+        });
+    let mut bindings = bindings.peekable();
+    bindings.peek()?;
+    let built = SemanticBuilder::new().with_build_nodes(true).build(program);
+    let semantic = &built.semantic;
+    let nodes = semantic.nodes();
+    for (binding, namespace) in bindings {
+        let symbol = semantic.scoping().get_root_binding(binding)?;
+        for reference in semantic.symbol_references(symbol) {
+            let mut id = reference.node_id();
+            if namespace {
+                let AstKind::StaticMemberExpression(member) = nodes.parent_kind(id) else {
+                    continue;
+                };
+                if member.property.name != passkeys::SIGNAL {
+                    continue;
+                }
+                id = nodes.parent_id(id);
+            }
+            let AstKind::CallExpression(call) = nodes.parent_kind(id) else {
+                continue;
+            };
+            if call.callee.node_id() != id {
+                continue;
+            }
+            let arg = call.arguments.first().and_then(|a| a.as_expression());
+            let Some(Expression::ObjectExpression(obj)) = arg.map(Expression::get_inner_expression)
+            else {
+                continue;
+            };
+            let mut known = Some(false);
+            for field in &obj.properties {
+                match field {
+                    ObjectPropertyKind::ObjectProperty(p) if !p.computed => {
+                        if p.key.static_name().is_some_and(|key| key == "displayName") {
+                            known = Some(true);
+                            break;
+                        }
+                    }
+                    _ => known = None,
+                }
+            }
+            if let Some(message) = known.and_then(|present| passkeys::name_refusal(host, present)) {
+                return Some((message, call.span));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(feature = "ts-imports")]
 fn imports(
     file: &Path,
     code: &str,
     exports: &mut BTreeSet<String>,
-    inspect: impl FnOnce(&oxc_ast::ast::Program<'_>, Option<oxc_span::Span>),
+    inspect: impl for<'a> FnOnce(&'a oxc_ast::ast::Program<'a>, Option<oxc_span::Span>),
 ) -> Vec<(String, ImportedNames, oxc_span::Span)> {
     let source =
         oxc_span::SourceType::from_path(file).unwrap_or_else(|_| oxc_span::SourceType::ts());

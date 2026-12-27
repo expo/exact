@@ -767,6 +767,43 @@ pub(crate) fn service_types(
     }
 }
 
+/// Check each surviving call before lowering fills absent options with `none`.
+pub(crate) fn passkey_names(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
+    use local::passkeys::{PACKAGE_ID, SIGNAL};
+    let updates = |m: &&ModuleDecl| m.package == PACKAGE_ID && m.declared == SIGNAL;
+    let names: Vec<_> = file
+        .modules
+        .iter()
+        .filter(updates)
+        .map(|m| &m.name)
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    calls(file, &mut |name, args, span| {
+        if !names.iter().any(|n| n.as_str() == name) {
+            return;
+        }
+        let display = args.iter().find_map(|arg| match arg {
+            Expr::NamedArg(key, _, at) if key == "displayName" => Some(*at),
+            _ => None,
+        });
+        if let Some(message) = local::passkeys::name_refusal(host, display.is_some()) {
+            errors.push(error(
+                "contract-module-target-unsupported",
+                message,
+                display.unwrap_or(span),
+            ));
+        }
+    });
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// A module call carries its options in one record.
 fn string_option<'a>(args: &'a [Expr], field: &str) -> Option<(&'a str, Span)> {
     let Expr::Call(_, options, _) = args.first()? else {

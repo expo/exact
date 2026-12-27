@@ -706,10 +706,13 @@ pub(crate) fn stage_or_check(
             let shapes = types.shapes.into_iter().cloned().collect();
             schema.enums = types.enums.into_iter().cloned().collect();
             schema.shapes = shapes;
-            write(dir, "Request.kt", passkeys::ANDROID_REQUEST)?;
-            sources += 1;
+            if slices.contains(&passkeys::CORE) || slices.contains(&passkeys::CAPABILITIES) {
+                write(dir, "Request.kt", passkeys::ANDROID_REQUEST)?;
+                sources += 1;
+            }
             for slice in &schema.slices {
                 let (name, source) = match slice.name.as_str() {
+                    passkeys::DETAILS => ("Details.kt", passkeys::ANDROID_DETAILS),
                     passkeys::CORE => ("Passkeys.kt", passkeys::ANDROID_SOURCE),
                     passkeys::CAPABILITIES => ("Capabilities.kt", passkeys::ANDROID_CAPABILITIES),
                     other => return Err(format!("Unknown passkey slice {other}")),
@@ -817,6 +820,13 @@ pub(crate) fn stage_or_check(
     if pushes {
         // After the app's modules, so that none of them uses what only this package approves.
         push::link(&mut libraries, dir, min_sdk)?;
+    }
+    if let Some((project, manifest)) = push::credential_manager(plan) {
+        libraries
+            .link_package(passkeys::PACKAGE_ID, project, manifest, None, dir, min_sdk)
+            .map_err(|e| {
+                format!("These passkey calls on Android link Credential Manager with Gradle. {e}")
+            })?;
     }
     if push::waits(plan) {
         push::link_alarms(&mut libraries, dir, min_sdk)?;

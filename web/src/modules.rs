@@ -338,6 +338,8 @@ impl Modules {
                         let source = std::str::from_utf8(bytes).unwrap();
                         let core = passkeys::CALLS.iter().any(|name| calls(name));
                         let source = select_template(source, passkeys::CORE, core);
+                        let source =
+                            select_template(&source, passkeys::DETAILS, calls(passkeys::SIGNAL));
                         select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
                             .into_bytes()
                     } else if pkg == CLIPBOARD {

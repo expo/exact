@@ -25,3 +25,24 @@ test("an absent or refused probe leaves every fact unknown", async () => {
     expect(await probe(client)).toEqual({deviceSecure: null, preparationError: null, providerConfigured: null, userVerifyingPlatformAuthenticator: null});
   }
 });
+
+const details = {rpId: "example.org", userId: "AQID", name: "new-login", displayName: "New name"};
+
+function update(client, args = details) {
+  const root = {ownerDocument: {defaultView: {PublicKeyCredential: client}}};
+  return implementation({root}).signalCurrentUserDetails(args);
+}
+
+test("signal both names without a sheet or a claim that the account changed", async () => {
+  const sent = [];
+  const client = {async signalCurrentUserDetails(request) { sent.push(request); }};
+  expect(await update(client)).toEqual({status: "submitted"});
+  expect(await update(client, {...details, displayName: null})).toEqual({status: "unknown"});
+  expect(sent).toEqual([details]);
+});
+
+test("a missing signal API and a rejected signal are different", async () => {
+  expect(await update({})).toEqual({status: "unknown"});
+  expect(await update({async signalCurrentUserDetails() { throw Error(details.name); }}))
+    .toEqual({status: "refused"});
+});

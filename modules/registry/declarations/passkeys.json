@@ -7,6 +7,11 @@
       "exists",
       "unsupported",
       "refused"
+    ],
+    "PasskeyUpdateStatus": [
+      "submitted",
+      "unknown",
+      "refused"
     ]
   },
   "kind": "module-schema",
@@ -83,6 +88,50 @@
         "kind": "bool"
       },
       "slice": "core"
+    },
+    {
+      "answers": "PasskeyUpdate",
+      "grants": [],
+      "name": "signalCurrentUserDetails",
+      "options": {
+        "displayName": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        },
+        "name": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        },
+        "rpId": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 253
+          }
+        },
+        "userId": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 86
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PasskeyUpdate"
+      },
+      "slice": "details"
     }
   ],
   "publishedValues": {},
@@ -177,6 +226,16 @@
           "name": "PasskeyStatus"
         }
       }
+    },
+    "PasskeyUpdate": {
+      "status": {
+        "optional": false,
+        "type": "enum<submitted|unknown|refused>",
+        "wire": {
+          "kind": "named",
+          "name": "PasskeyUpdateStatus"
+        }
+      }
     }
   },
   "slices": {
@@ -214,11 +273,13 @@
         ],
         "ios": [
           "swift/Module.swift",
+          "swift/Base64URL.swift",
           "swift/Passkeys.swift",
           "swift/PasskeyOptions.swift"
         ],
         "macos": [
           "swift/Module.swift",
+          "swift/Base64URL.swift",
           "swift/Passkeys.swift",
           "swift/PasskeyOptions.swift"
         ],
@@ -233,6 +294,33 @@
         }
       ],
       "linkUnit": "exact_pkg_passkeys_core"
+    },
+    "details": {
+      "adapterSources": {
+        "android": [
+          "android/Details.kt"
+        ],
+        "ios": [
+          "swift/Module.swift",
+          "swift/Base64URL.swift",
+          "swift/Details.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Base64URL.swift",
+          "swift/Details.swift"
+        ],
+        "web": [
+          "web/passkeys.mjs"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "passkeys"
+        }
+      ],
+      "linkUnit": "exact_pkg_passkeys_details"
     }
   },
   "streams": {},
