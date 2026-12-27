@@ -8,6 +8,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 mod input;
+mod intersect;
+pub(super) mod lines;
 mod project;
 use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
@@ -49,6 +51,7 @@ pub(super) struct Control {
     pub sticky: Option<scroll::Sticky>,
     pub material: Option<u32>,
     pub background: Option<exact_scene::Paint>,
+    pub row: Option<lines::Row>,
     /// For a presenter that composes every box, and for GTK text areas.
     pub inner: Option<Box<Inner>>,
     /// The width its text was measured with, before it moved to whole pixels.
@@ -137,6 +140,8 @@ pub(super) struct Frame {
     pub expedite: bool,
     /// The first frame asks GTK to track input even before a focus style mounts.
     pub watch_focus: bool,
+    /// An element of the app asks when it comes into view.
+    pub observed: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -145,6 +150,9 @@ pub(super) struct Frame {
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
     pub epoch: u64,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "commands")]
+    pub ranges: Option<native::ranges::Ask>,
     #[cfg(feature = "tray")]
     pub status: Vec<tray::Item>,
     /// Such a frame carries nothing else.
@@ -273,6 +281,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         std::cell::OnceCell::new(),
     );
     let mut detailed = None;
+    let mut grouped = None;
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
@@ -303,6 +312,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
+        let mut watch = intersect::Watch::default();
+        let mut page = [0.; 2];
+        let mut drawn_lines = None;
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
@@ -386,6 +398,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
                     shown = None;
+                    watch = Default::default();
                     displayed = paint::Palette::default();
                     #[cfg(feature = "commands")]
                     {
@@ -429,6 +442,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if MOTION && pending.is_none() && queued.is_empty() {
                 host.advance_height(clock())?;
             }
+            // What shows is known once the display has the last frame.
+            if receipt.id > 0 && pending.is_none() && !host.stale() {
+                watch.report(host, visits.active, page)?;
+            }
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
             let can_stage = pending.is_none() && !std::mem::take(&mut resume_input);
@@ -448,7 +465,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "tray")]
                     icons.retire();
                     detailed = None;
+                    grouped = None;
                     shown = None;
+                    watch = Default::default();
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
@@ -508,10 +527,21 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if MOTION && receipt.deliveries != host.deliveries() {
                 changed = true;
                 hold = None;
+                receipt.hold = None;
             }
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
+            }
+            // A border that only hides a line changes no box and no paint.
+            let read_lines = || {
+                let images = surface.media.map_or(&[][..], |m| m.images.as_slice());
+                lines::read(&surface, palette, images)
+            };
+            let mut checked = None;
+            if can_stage && !changed && !host.stale() && grouped == Some(lines::Rows::Computed) {
+                checked = Some(read_lines());
+                changed = checked != drawn_lines;
             }
             if can_stage
                 && (ground.is_some() || host.stale() || changed || positions != last_positions)
@@ -593,6 +623,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         parts.insert(node, part);
                     }
                 }
+                let has_lines = || lines::Rows::of(surface.engine.plan());
+                let lines = match *grouped.get_or_insert_with(has_lines) {
+                    lines::Rows::None => None,
+                    _ => Some(checked.unwrap_or_else(read_lines)),
+                };
+                let observed = watch.hears(surface.engine);
                 let mut fills = Vec::new();
                 let (staged, controls, dialog) = project::<MOTION>(
                     &mut fills,
@@ -619,6 +655,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             };
                             installed.get_or_init(read).as_ref()
                         }),
+                        lines: lines.as_ref(),
+                        observed,
                         drawings,
                         photos,
                         images: rows,
@@ -626,6 +664,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "world-trial")]
                     &mut receipt,
                 )?;
+                if grouped == Some(lines::Rows::Computed) {
+                    drawn_lines = lines;
+                }
                 #[cfg(feature = "commands")]
                 let controls = pickers.stage(controls, active);
                 let mut controls = controls;
@@ -662,8 +703,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
+                    observed,
                     #[cfg(feature = "commands")]
                     epoch,
+                    #[cfg(feature = "commands")]
+                    ranges: None,
                     #[cfg(feature = "tray")]
                     status,
                     #[cfg(feature = "tray")]
@@ -852,6 +896,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     seen.hear(&action);
                     continue;
                 }
+                Action::Page(at) => {
+                    page = at;
+                    continue;
+                }
                 Action::Presented(id) => {
                     if id == receipt.id {
                         if let Some((staged, sizes, outcomes, palette, next)) = pending.take() {
@@ -983,17 +1031,24 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
-                    if MOTION
-                        && live(*t)
-                        && !changed
-                        && !host.stale()
-                        && receipt.accepts(*t, *frame) =>
+                    if MOTION && live(*t) && receipt.accepts(*t, *frame) =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{LongPress, PanRelease};
-                    if *frame != receipt.id && !matches!(kind, PanRelease { .. }) {
+                    use exact_motion::gesture::GestureCommitKind::{
+                        LongPress, PanRelease, TransformRelease,
+                    };
+                    // A pan can follow the hold, and a photo's transform its pan. The first
+                    // action stages a frame that the second must outlive.
+                    let still = !changed && !host.stale();
+                    let admitted = match kind {
+                        // Pictures that the pan's action shows can ask for a frame of their own.
+                        TransformRelease { .. } if *frame != receipt.id => true,
+                        PanRelease { .. } => still,
+                        _ => still && *frame == receipt.id,
+                    };
+                    if !admitted {
                         continue;
                     }
-                    if *kind == LongPress {
+                    if matches!(kind, LongPress | PanRelease { .. }) {
                         hold = Some((*t, *frame));
                     }
                     changed = true;
@@ -1050,6 +1105,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                #[cfg(feature = "commands")]
+                Action::Selected(..) => {}
                 #[cfg(feature = "commands")]
                 Action::Choose(t, frame, _) => {
                     changed = true;
