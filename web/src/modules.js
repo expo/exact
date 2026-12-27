@@ -328,7 +328,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       // Ordered sources are backpressured by the synchronous commit.
       for await (const value of values) {
         if (destroyed || signal?.aborted) throw Error("module-cancelled");
-        last = convert(api, type, value, true);
+        /*keyed{*/// This stream goes on after a failure, for the next file of its player.
+        if (value instanceof Error) { sample(value); continue; }
+        /*}else{*//*}keyed*/last = convert(api, type, value, true);
         sample(last);
         if (destroyed || signal?.aborted) throw Error("module-cancelled");
         seen = true;

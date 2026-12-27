@@ -151,7 +151,7 @@ impl<'a> WindowReader<'a> {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
-    pub(super) fn list(&self, id: SlotId) -> Option<&List> {
+    pub(in crate::state) fn list(&self, id: SlotId) -> Option<&List> {
         self.window_reader()?.get(id).map(|(list, _)| list)
     }
 
