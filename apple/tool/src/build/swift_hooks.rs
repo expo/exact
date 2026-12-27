@@ -369,6 +369,10 @@ pub(super) struct SwiftHooks {
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
+    pub key_target: bool,
+    pub press_pointer: bool,
+    pub key_caps: bool,
+    pub press_caps: bool,
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -771,6 +775,11 @@ impl SwiftHooks {
             } else if self.scroll_timelines {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
+        }
+        if self.owner.scroll_drag_end {
+            let _ = writeln!(out, "typealias DragScrollBase = {scroll}");
+            out.push_str(include_str!("../../../scroll/DragScroll.swift"));
+            scroll = "DragScroll";
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
         if self.row_recycle && (self.owner.scroll_completion || universal) {

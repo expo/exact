@@ -510,6 +510,8 @@ impl<
         let before = self.painted_focus();
         self.focus = match target {
             Some(node) if flags(node) & flag::DISABLED != 0 => return,
+            #[cfg(feature = "app-surfaces")]
+            Some(node) if self.kind(node) == Some(exact_scene::Kind::Canvas) => Some(node),
             Some(node) if flags(node) & takes != 0 || self.text_action(node) => Some(node),
             _ => None,
         };

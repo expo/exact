@@ -246,7 +246,7 @@ Each software key calls `keydown` once, with the character, `Enter` or `Backspac
 A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
-- Windows refuses `canvas`, and Linux refuses `tabindex`, so a canvas cannot take the focus for a `keydown` action there. Use an `input` for typing. On Linux, a canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
+- On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. Linux refuses `tabindex`. Use an `input` for typing. On Linux, a canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
@@ -654,9 +654,11 @@ Select 本 and right-click it. **Save sentence** saves `"first"`. On macOS, a ri
 
 An element with a `contextmenu` action can lie inside another one. Only the action closest to the pointer runs, and the closest `contextPopover` names the menu. A paragraph can therefore say which sentence it is while a row around it holds the menu.
 
-Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent. Selectable text without a `contextmenu` action and a `contextPopover` of its own keeps the system text menu on macOS, even inside a row that has them.
+Without a bound menu, macOS runs the `contextmenu` action of the text itself and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent.
 
-On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app with live activities or a game cannot use either. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
+On macOS, selectable text without a `contextmenu` action of its own runs the closest one around it, such as that of its row. Selectable text without a `contextPopover` of its own opens the closest menu named around it. When the action comes from an element around the text, the system text menu stays closed, even without a bound menu or `preventDefault()`. When neither the text nor anything around it has an action or a bound menu, the system text menu opens.
+
+On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app with live activities, signed updates, server regions or a game cannot use `contextmenu` or `contextPopover`. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
@@ -889,7 +891,7 @@ To have UIKit draw the effect for this custom bar in a standalone iOS app, add `
 
 ### Hold new rows while a finger drags a list
 
-On Android, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag, or after the momentum that follows:
+On Android and in standalone iOS apps, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag or after the momentum that follows.
 
 ```contract
 component Photos:
@@ -922,18 +924,18 @@ component Photos:
           text photo height=200
 ```
 
-- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. Without `settling`, the list is already at rest.
-- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` say where the list will stop.
+- `e.settling` is `true` when the list moves on, by momentum or to a snap position. A `scrollend` follows once it stops. When `settling` is `false`, you can publish immediately. If you moved the list and held it still before lifting, `scrollend` can run immediately after `scrolldragend`.
+- `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` give the projected stop. A second drag can interrupt that motion and has its own start and end.
 - A drag that the system cancels has no velocity, and `settling` is `false`.
 - A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
-- A wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
+- A mouse wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
 - If the list leaves the page during the drag, no `scrolldragend` runs.
 
-A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
+On macOS a trackpad or scrollbar drag sends `scrolldragstart` on the scroller that takes the gesture, before its first `scroll`. A nested text view can scroll without starting a drag on its parent. AppKit can track the gesture and momentum together, so macOS reports `scrollend` at rest and has no separate `scrolldragend`. The web, Linux and Windows send neither drag event.
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On iOS and Android, `scrolldragstart` can, because only a finger sends it:
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over.
 
 ```contract
 component Transcript:
@@ -959,7 +961,7 @@ component Transcript:
           text `Line ${n}` font-weight=(n == line ? 700 : 400)
 ```
 
-The web and macOS have no such event. There, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
+On the web, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
 
 ### How a reveal ended
 
@@ -1032,7 +1034,9 @@ component Days:
           text name
 ```
 
-`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`. `scroll-snap-stop="always"`, which keeps a flick from passing an element, works on the web, iOS and Android, and `exact check` refuses it elsewhere.
+`mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. With `mandatory` on iOS, macOS and Android, a quick flick or trackpad swipe moves on to the next element even when it is short, and a strong one can pass several. A finger that stops before it lifts leaves the scroller at the nearest element. A scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`.
+
+On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
 
 ### Know which card a scroll rests on
 
@@ -1793,7 +1797,7 @@ On both Apple hosts, `dropAccept="files"` takes any regular file. To take pictur
 
 Text files such as `.txt`, `.csv`, `.json` and `.md` count too. Exact accepts a local file URL or a file representation. For text, the source must offer an attachment, allow opening in place or suggest a filename with an extension. A link or an inline selection of text or HTML does not count.
 
-Dropping two books calls `receive` once with both entries in `e.files`, in order. Pass each `path` to the [same Swift importer as the file picker](../../@main/modules/AUTHORING.md#read-a-picked-file-in-place). The shelf stays highlighted while files copy. A new drag ends the previous hover without cancelling the copy. If any file fails to copy or the target disappears, the app gets no drop and the copies are discarded. Without a Swift reader, the action can read the metadata and Exact deletes the copies after dispatch. With a reader, Exact removes any remaining copies when the session ends.
+Dropping two books calls `receive` once with both entries in `e.files`, in order. Pass each `path` to the [same Swift importer as the file picker](../../@main/modules/AUTHORING.md#read-a-picked-file-in-place). The shelf stays highlighted while files copy. A new drag ends the previous hover without cancelling the copy. If any file fails to copy or the target disappears, the app gets no drop and the copies are discarded. If the app calls no module that requires `fs.read` or `fs.write`, the action can read the metadata and Exact deletes the copies after dispatch. Otherwise Exact removes any remaining copies when the session ends.
 
 Linux does not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
@@ -1817,7 +1821,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. For an in-app drag on iOS, Android or Linux, name one type of your app.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. For an in-app drag on iOS, macOS, Android or Linux, name one type of your app.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 

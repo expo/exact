@@ -446,6 +446,8 @@ impl<
         let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
+        #[cfg(feature = "app-surfaces")]
+        let canvas = self.live_focus().and_then(|node| self.kind(node)) == Some(Kind::Canvas);
         if self.heard(name, held, repeat, typed)? || modifier {
             self.stale |= reveal;
             return Ok(self.after());
@@ -464,6 +466,15 @@ impl<
             }
         }
         self.stale |= reveal;
+        // A terminal needs plain Tab and the arrows. The page still hears keydown.
+        #[cfg(feature = "app-surfaces")]
+        if canvas && !held.alt && !held.meta {
+            if name == "Tab" && held.control {
+                self.tab(held.shift);
+                self.settle()?;
+            }
+            return Ok(self.after());
+        }
         if name == "Tab" && held.types() {
             self.tab(held.shift);
         } else if back || name == "Escape" {
@@ -502,7 +513,7 @@ impl<
     /// the last around to the first. The stops with a positive `tabindex` come first, from
     /// the lowest, and the others follow in the page's order. From a focus that is no stop
     /// it goes on from that node's place in the page.
-    pub(super) fn tab(&mut self, back: bool) {
+    pub fn tab(&mut self, back: bool) {
         let order = self.snapshot.all_reading_order();
         let place = |node: u32| {
             let rank = self.tab_index(node).filter(|&index| index > 0);
