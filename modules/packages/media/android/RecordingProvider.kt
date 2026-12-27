@@ -13,6 +13,7 @@ internal open class RecordingProvider : AutoCloseable {
     private val worker = Executors.newSingleThreadExecutor()
     private var session: ExactMediaSession? = null
     @Volatile private var current: Any? = null
+    val busy get() = current != null
     protected var onRecorder: ((MediaRecorder?) -> Unit)? = null
 
     private suspend fun <T> onWorker(block: () -> T): T = suspendCoroutine { reply ->

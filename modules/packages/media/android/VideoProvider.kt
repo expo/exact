@@ -14,7 +14,7 @@ import java.io.File
 import java.util.UUID
 import kotlin.coroutines.suspendCoroutine
 
-/** Owns the movies of a session. Every field below belongs to the camera thread. */
+/** Owns the movies of a session. A recording starts on the main thread, and the camera thread does the rest. */
 internal class VideoProvider : AutoCloseable {
     companion object {
         const val NOT_RECORDING = "NotRecording: start a video recording first"
@@ -23,7 +23,10 @@ internal class VideoProvider : AutoCloseable {
 
     private val looper = lazy { HandlerThread("exact-video").apply { start() }.looper }
     private val thread by lazy { Handler(looper.value) }
-    private var current: MovieTake? = null
+    @Volatile private var current: MovieTake? = null
+
+    /** Whether a movie is being recorded, or waits for [stopVideoRecording]. */
+    val busy get() = current?.lost == false
     private val clips = ArrayList<File>()
 
     private suspend fun <T> onThread(block: () -> T): T =
@@ -45,10 +48,8 @@ internal class VideoProvider : AutoCloseable {
         )
         val folder = File(activity.cacheDir, "tmp")
         val take = MovieTake(context, activity, thread, wish, File(folder, "${UUID.randomUUID()}.mp4"))
-        onThread {
-            check(current?.lost != false) { "AlreadyRecording: stop the current video recording first" }
-            current = take
-        }
+        check(!busy) { "AlreadyRecording: stop the current video recording first" }
+        current = take
         try {
             for (name in listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) {
                 val granted = activity.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
@@ -90,29 +91,31 @@ internal class VideoProvider : AutoCloseable {
 /** Reads the finished file, so that the answer is what was written and not what was asked. */
 private fun describe(file: File): RecordingOutput = MediaMetadataRetriever().use { movie ->
     movie.setDataSource(file.path)
-    fun number(key: Int) = checkNotNull(movie.extractMetadata(key)).toLong()
+    fun number(key: Int) = movie.extractMetadata(key)?.toLong()
     val width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
     val height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-    val turned = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0L
+    val pictures = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+    val lengthUs = pictureTrackUs(file)
+    val turned = (number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) ?: 0) % 180 != 0L
     RecordingOutput(
-        durationMs = number(MediaMetadataRetriever.METADATA_KEY_DURATION),
+        durationMs = number(MediaMetadataRetriever.METADATA_KEY_DURATION) ?: 0,
         fragmentedMp4 = false,
         path = "app:/tmp/${file.name}",
         width = if (turned) height else width,
         height = if (turned) width else height,
-        frameRate = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT) * 1e6 / pictureTrackUs(file),
+        frameRate = if (pictures != null && lengthUs > 0) pictures * 1e6 / lengthUs else null,
         size = file.length(),
     )
 }
 
-/** The length of the pictures. The sound can begin before them, so the file can be longer. */
+/** The length of the pictures, 0 for a single one. The sound can begin before them, so the file can be longer. */
 private fun pictureTrackUs(file: File): Long {
     val movie = MediaExtractor()
     try {
         movie.setDataSource(file.path)
         return (0 until movie.trackCount).map(movie::getTrackFormat)
             .first { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
-            .getLong(MediaFormat.KEY_DURATION)
+            .getLong(MediaFormat.KEY_DURATION, 0)
     } finally {
         movie.release()
     }

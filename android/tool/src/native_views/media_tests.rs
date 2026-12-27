@@ -10,6 +10,29 @@ fn tests() -> PathBuf {
 const FEATURE: &str =
     r#"<uses-feature android:name="android.hardware.camera" android:required="false"/>"#;
 
+/// Writes an app that records video and, on its own, sound.
+fn records_both(dir: &Path) -> PathBuf {
+    let both = dir.join("both");
+    std::fs::create_dir(&both).unwrap();
+    std::fs::copy(tests().join("clip/app.json"), both.join("app.json")).unwrap();
+    let source = std::fs::read_to_string(tests().join("clip/app.contract")).unwrap();
+    let source = source
+        .replace(
+            "use start",
+            "use startAudioRecording, stopAudioRecording, start",
+        )
+        .replace(
+            "  action finish:",
+            "  action note:\n    startAudioRecording()\n  action noted:\n    send clip = stopAudioRecording()\n  action finish:",
+        )
+        .replace(
+            "press=begin",
+            "press=begin\n      button \"Note\" press=note\n      button \"Noted\" press=noted",
+        );
+    std::fs::write(both.join("app.contract"), source).unwrap();
+    both
+}
+
 #[test]
 fn only_an_app_that_records_video_links_the_camera() {
     let dir = tempfile::tempdir().unwrap();
@@ -48,26 +71,13 @@ fn only_an_app_that_records_video_links_the_camera() {
     assert!(!read("AndroidManifest.xml").contains("camera"));
 
     // One app records both. Each call goes to its own recorder, and a type is declared once.
-    let both = dir.path().join("both");
-    std::fs::create_dir(&both).unwrap();
-    std::fs::copy(tests().join("clip/app.json"), both.join("app.json")).unwrap();
-    let source = std::fs::read_to_string(tests().join("clip/app.contract")).unwrap();
-    let source = source
-        .replace("use start", "use startAudioRecording, start")
-        .replace(
-            "  action finish:",
-            "  action note:\n    startAudioRecording()\n  action finish:",
-        )
-        .replace(
-            "press=begin",
-            "press=begin\n      button \"Note\" press=note",
-        );
-    std::fs::write(both.join("app.contract"), source).unwrap();
+    let both = records_both(dir.path());
     let read = stage(&both, "both-out");
     let calls = read("calls.kt");
     for part in [
         r#"if (operation.endsWith("VideoRecording")) camera.invokeExact("#,
         "else recorder.invokeExact(",
+        r#"if (operation == "startAudioRecording") camera.busy"#,
         r#"startAudioRecording" -> setOf("android.permission.RECORD_AUDIO")"#,
     ] {
         assert!(calls.contains(part), "{part}\n{calls}");
@@ -91,7 +101,7 @@ fn only_an_app_that_records_video_links_the_camera() {
 fn a_movie_through_generated_calls() {
     let dir = tempfile::tempdir().unwrap();
     let staged = dir.path().join("clip");
-    stage_package(&tests().join("clip"), &staged);
+    stage_package(&records_both(dir.path()), &staged);
     // The doubles of the test take the place of these classes of the SDK.
     let jdk = tools::Jdk::resolve(&["java"]);
     let output = compile_generated_calls(&jdk, &staged, &[activity_types(dir.path())])

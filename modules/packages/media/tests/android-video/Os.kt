@@ -16,6 +16,8 @@ class Looper {
     }
 }
 
+object SystemClock { fun elapsedRealtime() = 0L }
+
 class HandlerThread(name: String) {
     val looper = Looper()
     fun start() {}

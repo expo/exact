@@ -28,6 +28,7 @@ class MediaFormat(private val values: MutableMap<String, Any>) {
     fun getInteger(key: String) = values.getValue(key) as Int
     fun getString(key: String) = values[key] as String?
     fun getLong(key: String) = values.getValue(key) as Long
+    fun getLong(key: String, otherwise: Long) = values[key] as Long? ?: otherwise
 }
 
 class MediaCodecList(kind: Int) {
@@ -50,8 +51,8 @@ class MediaRecorder(context: Context? = null) {
         const val MEDIA_RECORDER_INFO_MAX_DURATION_REACHED = 800
         const val MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED = 801
         lateinit var last: MediaRecorder
-        /** Whether the camera delivers a picture before the end. */
-        var pictures = true
+        /** How many pictures the camera delivers before the end. */
+        var pictures = 299
     }
 
     init { last = this }
@@ -78,6 +79,7 @@ class MediaRecorder(context: Context? = null) {
     fun setAudioEncodingBitRate(value: Int) {}
     fun setOrientationHint(value: Int) { turn = value }
     fun setMaxDuration(value: Int) { longest = value }
+    fun setMaxFileSize(value: Long) {}
     fun setOutputFile(value: String) { path = value }
     fun setOnInfoListener(listener: (MediaRecorder, Int, Int) -> Unit) { info = listener }
     fun setOnErrorListener(listener: (MediaRecorder, Int, Int) -> Unit) {}
@@ -88,7 +90,7 @@ class MediaRecorder(context: Context? = null) {
     fun stop() {
         check(state == "recording")
         state = "stopped"
-        if (!pictures) throw RuntimeException("stop failed")
+        if (pictures == 0) throw RuntimeException("stop failed")
         File(path).writeBytes(ByteArray(4096))
         MediaMetadataRetriever.files[path] = this
     }
@@ -101,7 +103,7 @@ class MediaRecorder(context: Context? = null) {
     fun hear(silenced: Boolean) = sound.onRecordingConfigChanged(listOf(AudioRecordingConfiguration(silenced)))
 }
 
-/** The file has 299 pictures in 4.983 seconds, and 5.02 seconds of sound. */
+/** 299 pictures last 4.983 seconds, and the sound 5.02 seconds. */
 class MediaMetadataRetriever : AutoCloseable {
     companion object {
         const val METADATA_KEY_DURATION = 9
@@ -118,19 +120,22 @@ class MediaMetadataRetriever : AutoCloseable {
         METADATA_KEY_DURATION -> 5020
         METADATA_KEY_VIDEO_WIDTH -> movie.size.first
         METADATA_KEY_VIDEO_HEIGHT -> movie.size.second
-        METADATA_KEY_VIDEO_ROTATION -> movie.turn
-        METADATA_KEY_VIDEO_FRAME_COUNT -> 299
+        METADATA_KEY_VIDEO_ROTATION -> movie.turn.takeIf { it != 0 }
+        METADATA_KEY_VIDEO_FRAME_COUNT -> MediaRecorder.pictures
         else -> null
     }?.toString()
     override fun close() {}
 }
 
+/** The system leaves out the length of a track with one picture, because it is zero. */
 class MediaExtractor {
     val trackCount = 2
     fun setDataSource(path: String) { check(path in MediaMetadataRetriever.files) }
     fun getTrackFormat(index: Int) = MediaFormat(
         if (index == 0) mutableMapOf("mime" to "audio/mp4a-latm", "durationUs" to 5_020_000L)
-        else mutableMapOf("mime" to "video/avc", "durationUs" to 4_983_000L),
+        else mutableMapOf<String, Any>("mime" to "video/avc").apply {
+            if (MediaRecorder.pictures > 1) put("durationUs", 4_983_000L)
+        },
     )
     fun release() {}
 }

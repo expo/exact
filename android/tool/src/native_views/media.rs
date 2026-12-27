@@ -44,6 +44,7 @@ pub(super) fn stage(
         write(dir, name, text)
     };
     let mut targets = Vec::new();
+    let (mut open, mut close) = (String::new(), "");
     if schema.slice(PLAYBACK).is_some() {
         let mut level = slice_of(schema, PLAYBACK);
         level.shapes.clear();
@@ -66,6 +67,10 @@ pub(super) fn stage(
             add(name, &file.content)?;
         }
         add("ModuleRuntime.kt", RUNTIME)?;
+    }
+    if recorders.len() == 2 {
+        // Each start runs on the main thread, so the other cannot begin in between.
+        (open, close) = (format!("{{ check(!(if (operation == \"{START}\") camera.busy else operation == \"{START_VIDEO}\" && recorder.busy)) {{ \"AlreadyRecording: stop the current recording first\" }}; "), " }");
     }
     for slice in recorders {
         let part = slice_of(schema, slice);
@@ -107,10 +112,10 @@ pub(super) fn stage(
         targets.push(("operation.endsWith(\"VideoRecording\")".into(), field));
     }
     let (_, last) = targets.pop().ok_or("Missing media operations")?;
-    let mut call = format!("        \"{id}\" -> ");
+    let mut call = format!("        \"{id}\" -> {open}");
     for (chosen, target) in targets {
         call.push_str(&format!("if ({chosen}) {target}.{INVOKE} else "));
     }
-    staged.calls = format!("{call}{last}.{INVOKE}\n");
+    staged.calls = format!("{call}{last}.{INVOKE}{close}\n");
     Ok(staged)
 }

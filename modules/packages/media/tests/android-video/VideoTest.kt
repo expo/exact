@@ -11,6 +11,7 @@ import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
@@ -62,11 +63,11 @@ private class App {
         }
     }
 
-    private fun call(name: String, arguments: ByteArray): () -> Result<ByteArray>? {
-        var reply: Result<ByteArray>? = null
+    fun call(name: String, arguments: ByteArray = byteArrayOf(6, 0, 0, 0, 0)): () -> Result<ByteArray>? {
+        val reply = AtomicReference<Result<ByteArray>?>()
         suspend { calls.invoke(context, ID, name, arguments) { _, _, _, _ -> error("view") } }
-            .startCoroutine(Continuation(EmptyCoroutineContext) { reply = it })
-        return { reply }
+            .startCoroutine(Continuation(EmptyCoroutineContext, reply::set))
+        return reply::get
     }
 
     fun start(
@@ -87,7 +88,7 @@ private class App {
         },
     )
 
-    fun stop(): Result<Clip> = checkNotNull(call("stopVideoRecording", byteArrayOf(6, 0, 0, 0, 0))()) { "stop did not answer" }.map {
+    fun stop(): Result<Clip> = checkNotNull(call("stopVideoRecording")()) { "stop did not answer" }.map {
         val args = Arguments(it)
         args.record(7) {
             val lasts = args.integer()
@@ -106,6 +107,31 @@ private class App {
         check(start()()?.isFailure == true) { "a new recording took the place of one that nobody collected" }
         val clip = stop().getOrThrow()
         check(File(activity.cacheDir, "tmp/${clip.path?.removePrefix("app:/tmp/")}").length() == clip.bytes) { "$why lost the file" }
+    }
+}
+
+/** Waits for the sound recorder, which has a worker of its own. */
+private fun settled(reply: () -> Result<ByteArray>?) {
+    val deadline = System.nanoTime() + 20_000_000_000
+    while (reply() == null) check(System.nanoTime() < deadline) { "the sound recorder did not answer" }
+    reply()!!.getOrThrow()
+}
+
+/** The two recorders of an app share its microphone. */
+private fun oneMicrophone() {
+    val app = App()
+    // The worker of the sound recorder keeps a failed test alive until the session closes.
+    try {
+        app.start()()!!.getOrThrow()
+        check(app.call("startAudioRecording")()?.isFailure == true) { "a sound recording started beside a video" }
+        app.stop().getOrThrow()
+        settled(app.call("startAudioRecording"))
+        check(app.start()()?.isFailure == true) { "a video started beside a sound recording" }
+        settled(app.call("stopAudioRecording"))
+        app.start()()!!.getOrThrow()
+        app.stop().getOrThrow()
+    } finally {
+        app.calls.close()
     }
 }
 
@@ -158,11 +184,17 @@ fun main() {
     check(app.recorder.state == "recording") { "a microphone that is off ended the pictures" }
     app.stop().getOrThrow()
 
+    MediaRecorder.pictures = 1
+    app.start()()!!.getOrThrow()
+    app.stop().getOrThrow().let { same(it.rate to it.bytes, null to 4096L, "the clip with one picture") }
+
+    oneMicrophone()
+
     val before = app.files
-    MediaRecorder.pictures = false
+    MediaRecorder.pictures = 0
     app.start()()!!.getOrThrow()
     check(app.stop().isFailure && app.files == before) { "a file without a picture stayed" }
-    MediaRecorder.pictures = true
+    MediaRecorder.pictures = 299
     CameraManager.ready = false
     val opening = app.start()
     check(opening() == null) { "the call returned before the camera was open" }

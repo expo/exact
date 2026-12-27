@@ -1507,8 +1507,9 @@ A device without the camera, the size or the rate uses the nearest that it
 has. The camera gets the steadiest range that ends at the rate, but it can
 still drop pictures. The result says what the file holds: `width` and
 `height` of the upright picture, the measured `frameRate`, and `size` in
-bytes. The file is an MP4 with H.264 video and AAC sound that plays upright
-for the way the app was turned at the start.
+bytes. A clip that ends after its first picture has no `frameRate`. The file
+is an MP4 with H.264 video and AAC sound that plays upright for the way the
+app was turned at the start.
 
 After `maxDuration` the recording ends, and `stopVideoRecording()` returns the
 finished file. The same holds when the app leaves the screen, a call takes
@@ -1517,8 +1518,10 @@ is kept.
 
 A refused permission fails the start with `PermissionDenied`. The start has no
 result to read, so a page learns of it at the end: if nothing was recorded,
-`stopVideoRecording()` fails with `NotRecording`, which `failure(clip)?.code`
-reads.
+`stopVideoRecording()` fails, and `failure(clip)?.code` is `error`.
+
+Only one recording can run at a time, with or without pictures. A second start
+fails, and the first recording goes on.
 
 `exact check ios` refuses these options, and `exact check android` refuses
 `setVideoRecordingMuted`. In an app for both, choose the call by platform:

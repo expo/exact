@@ -71,10 +71,10 @@ internal class MovieTake(
     private var recorder: MediaRecorder? = null
     private var recording = false
     private var ended = false
-    private var kept = false
 
     /** Whether the take ended without a file. */
-    val lost get() = ended && !kept
+    @Volatile var lost = false
+        private set
 
     /** Returns when the recorder runs. */
     suspend fun open() = suspendCoroutine { reply ->
@@ -106,10 +106,13 @@ internal class MovieTake(
         ended = true
         activity.unregisterActivityLifecycleCallbacks(this)
         // Without a picture `stop` throws, and the file is not a movie.
-        if (recording) kept = runCatching { recorder?.stop() }.isSuccess
+        val kept = recording && runCatching { recorder?.stop() }.isSuccess
         camera?.close()
         recorder?.release()
-        if (!kept) file.delete()
+        if (!kept) {
+            file.delete()
+            lost = true
+        }
         opening?.resumeWith(Result.failure(error))
         opening = null
     }
