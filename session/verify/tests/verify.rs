@@ -442,6 +442,110 @@ fn a_native_call_beside_a_state_write_is_walked_for_each_package() {
     assert!(r.claim(Fact::Requests).to_string().contains("declare a named failure view"), "{text}");
 }
 
+/// `on failed` presents a failure when something on screen reads what it wrote (LLP 1172.025 A8).
+#[test]
+fn a_failure_handler_counts_when_the_screen_shows_what_it_wrote() {
+    let handled = r#"use ask from "local/desk"
+component App:
+  state status = "Ready"
+  state busy = false
+  state log = ""
+  mutation reply as shape string
+    on failed(e):
+      busy = false
+      status = "Failed"
+  action press:
+    SENDING
+    send reply = ask()
+  view:
+    column:
+      button "Ask" press=press disabled=busy
+      text status
+"#;
+    let http = |source: &str| {
+        source.replace(
+            "use ask from \"local/desk\"",
+            "source ask() -> string:\n  method \"POST\"\n  url \"https://fixture.example/ask\"",
+        )
+    };
+    let shown = handled.replace("SENDING", "busy = true");
+    let cases = [
+        ("the text it wrote", shown.clone(), true),
+        ("a second failure over the first", handled.replace("SENDING", "log = \"asked\""), true),
+        (
+            "no handler",
+            {
+                let start = shown.find("    on failed").unwrap();
+                let end = shown.find("  action press").unwrap();
+                shown[..start].to_string() + &shown[end..]
+            },
+            false,
+        ),
+        ("the waiting flag alone", shown.replace("      status = \"Failed\"\n", ""), false),
+        ("a state no node reads", shown.replace("      status = ", "      log = "), false),
+        (
+            "a node that is not on screen",
+            shown.replace("      text status", "      if log == \"open\":\n        text status"),
+            false,
+        ),
+        (
+            "the state of the send that it left",
+            handled
+                .replace("SENDING", "status = \"Asking\"")
+                .replace("      status = \"Failed\"\n", ""),
+            false,
+        ),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source, presented) in &cases {
+        std::fs::write(dir.path().join("app.contract"), http(source)).unwrap();
+        let fetched = receipt(dir.path(), &Options { depth: 2, ..Options::default() });
+        for (kind, r) in [("native", native(source, "ask", "\"done\"").0), ("HTTP", fetched)] {
+            let verdict = said(&r, Fact::Requests).0;
+            let expected = if *presented { "held" } else { "unknown" };
+            assert_eq!(verdict, expected, "{kind}, {name}: {r}");
+        }
+    }
+}
+
+/// The first failure stands while the second send fails, so what the handler shows does not
+/// change again. The screen still shows it.
+#[test]
+fn a_failure_handler_counts_again_over_the_failure_before_it() {
+    struct Closed;
+    impl NativeModel for Closed {
+        fn call(
+            &mut self,
+            _: exact_session::test_driver::LocalRequest,
+        ) -> Result<Vec<u8>, exact_engine_api::CallFailure> {
+            Err(exact_engine_api::CallFailure::new(CallFailureKind::Unavailable, "closed"))
+        }
+        fn state_key(&self) -> Vec<u8> {
+            Vec::new()
+        }
+    }
+    let (dir, builder) = desk_app();
+    let source = r#"component App:
+  state status = "Ready"
+  state asked = 0
+  mutation reply as shape string
+    on failed(e):
+      status = "Failed"
+  action ask:
+    asked = asked + 1
+    send reply = quote()
+  view:
+    column:
+      button "Ask" press=ask
+      text status
+"#;
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let opts = Options { depth: 3, build: Some(builder), ..Options::default() };
+    let r = verify_with_native(dir.path(), &opts, exact_session::built_carrier(), || Closed);
+    let r = r.unwrap();
+    assert_eq!(said(&r, Fact::Requests).0, "held", "{r}");
+}
+
 /// A package operation without an answer has no mutation that `failed` could name.
 #[test]
 fn a_native_call_that_answers_nothing_asks_for_no_failure_view() {

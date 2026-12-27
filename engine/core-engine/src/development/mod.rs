@@ -1365,6 +1365,39 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = self.session.as_ref() else {
             return Ok(false);
         };
+        session.failure_read_target(&self.shown_slots(visible), resource, mutation)
+    }
+
+    /// Whether a visible node would show something else with `before` in those root states.
+    pub fn shows_change_from(
+        &self,
+        visible: &[u32],
+        before: &[(exact_plan::SlotsId, exact_plan::Value)],
+    ) -> Result<bool, String> {
+        let Some(session) = self.session.as_ref() else {
+            return Ok(false);
+        };
+        session.shows_change_from(&self.shown_slots(visible), before)
+    }
+
+    /// Whether the last send of `mutation` failed.
+    pub fn mutation_failed(&self, mutation: usize) -> bool {
+        (self.session.as_ref()).is_some_and(|session| session.mutation_failed(mutation))
+    }
+
+    /// A root state's value now, or the one it starts with.
+    pub fn root_state(&self, id: exact_plan::SlotsId, initial: bool) -> Option<exact_plan::Value> {
+        let session = self.session.as_ref()?;
+        match initial {
+            true => session.initial_slot(id),
+            false => session.slot(id).cloned(),
+        }
+    }
+
+    fn shown_slots(&self, visible: &[u32]) -> Vec<exact_core::SlotId> {
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
         let reader = session.reader();
         let mut slots: Vec<_> = visible
             .iter()
@@ -1382,7 +1415,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .filter_map(|&node| numbers.resolve(&reader, node))
                 .collect();
         }
-        session.failure_read_target(&slots, resource, mutation)
+        slots
     }
 
     /// Test-only helper for W1 seeded stamp-relation mutation: clears the acknowledged stamp.

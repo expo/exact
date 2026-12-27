@@ -1,7 +1,10 @@
 //! Observe a failure load through the engine's committed frames.
+use crate::walk::{self, Context, Input};
+use crate::world::World;
 use contract::resolved_use::UseViews;
 use exact_core_engine::CoreEngine;
 use exact_plan::{bytecode, Code, Opcode, Plan, RegionKind};
+use exact_session::{Carries, Provenance};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -49,6 +52,61 @@ pub fn failure_read(
         Target::Mutation(index) => (None, Some(index as usize)),
     };
     engine.failure_read(&visible, resource, mutation)
+}
+
+/// Whether the screen shows what `on failed` wrote after the failure at the turn `failed`.
+///
+/// The states it wrote are read again with their values from before the send, and something on
+/// screen must differ. So a handler that only sets its waiting flag back shows no failure.
+///
+/// When the send before failed too, the handler can write what is there already, which is no
+/// write of the turn. The comparison then starts before the first failure of that series.
+/// `world` is driven again.
+pub(crate) fn handler_shown<E, M>(
+    engine: &E,
+    target: Target,
+    (path, failed): (&[Input], u64),
+    make: &M,
+    world: &mut World,
+    ctx: &Context<'_>,
+) -> Result<bool, String>
+where
+    E: Carries + Provenance,
+    M: Fn() -> Result<E, String>,
+{
+    let Target::Mutation(index) = target else { return Ok(false) };
+    let index = index as usize;
+    let Some(handler) = ctx.plan.failure_action(index) else { return Ok(false) };
+    let writes = ctx.plan.action(handler).writes;
+    if writes.is_empty() {
+        return Ok(false);
+    }
+    let mut from = failed;
+    let mut before = None;
+    for sent in (1..path.len()).rev() {
+        let mut earlier = make()?;
+        walk::drive(&mut earlier, world, &path[..sent])??;
+        if !earlier.read_engine().mutation_failed(index) {
+            if from != failed {
+                from = earlier.turns(0).len() as u64;
+            }
+            before = Some(earlier);
+            break;
+        }
+        from = 0;
+    }
+    let turns = engine.turns(from);
+    let wrote = |name| turns.iter().flat_map(|turn| &turn.writes).any(|w| w.slot == name);
+    let engine = engine.read_engine();
+    let (base, initial) = match &before {
+        Some(earlier) => (earlier.read_engine(), false),
+        None => (engine, true),
+    };
+    let before: Vec<_> = (writes.iter().map(|write| ctx.plan.write(write).slot))
+        .filter(|&id| wrote(ctx.plan.str(ctx.plan.slot(id).name)))
+        .filter_map(|id| Some((id, base.root_state(id, initial)?)))
+        .collect();
+    engine.shows_change_from(&ctx.schema.read(engine)?.visible(), &before)
 }
 
 /// A literal test ID under the positive arm of a declared failure guard.
