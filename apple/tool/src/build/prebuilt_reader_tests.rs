@@ -265,7 +265,7 @@ fn the_module_sdk_links_the_hooks_of_the_device_template() {
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let development = Options::development(false);
     let template = link(template, development, "apple/development/app.contract");
-    let kit = BuildAction::ModuleHost(Path::new("kit"));
+    let kit = BuildAction::ModuleHost(Path::new("kit"), false);
     let kit = link(kit, Options::release(false), "apps/frame/app.contract");
     let (filled, in_kit) = (hooks(&template.links), hooks(&kit.links));
     let mut left_out = Vec::from_iter(filled.difference(&in_kit).copied());

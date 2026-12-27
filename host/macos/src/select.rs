@@ -78,6 +78,7 @@ macro_rules! selection_flags {
                     deployment_target: Some(minimum_os.to_owned()),
                     catalogue: "rust-vectors-admission-images".to_owned(),
                     piece: "inputs".to_owned(),
+                    quick: true,
                     ..Default::default()
                 },
                 image_events: exact_apple_tool::build::ImageEvents {
@@ -162,7 +163,7 @@ macro_rules! selection_flags {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
                     // The Mac has no shared text session: a fixed text compiles its own record.
-                    text_root: _, uikit: _,
+                    text_root: _, uikit: _, quick: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();

@@ -678,8 +678,10 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
         super::core_product::Own::DynamicCore,
     ));
     assert!(dev_device.is_shared_host());
-    let module_host =
-        super::core_product::Selected::of(&super::BuildAction::ModuleHost(Path::new("/tmp/host")));
+    let module_host = super::core_product::Selected::of(&super::BuildAction::ModuleHost(
+        Path::new("/tmp/host"),
+        false,
+    ));
     assert!(module_host.is_shared_host());
     let core_app = super::core_product::Selected::of(&super::BuildAction::LinkOwn(
         super::core_product::Own::Core,
