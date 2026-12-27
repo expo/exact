@@ -132,6 +132,7 @@ serde_json = "1"
 
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
+app-surfaces = []
 headless = ["bitmap-wrap", "dep:contract", "dep:exact-painted"]
 # Scroll bars, hover, cursors and sideways travel for a window that paints itself (LLP 1271.005).
 pointing = []

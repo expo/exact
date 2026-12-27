@@ -5,7 +5,7 @@ use exact_scene::{
     TextStyle,
 };
 #[cfg(exact_native)]
-use exact_scene::{ButtonFace, Effect, FieldHints, Gesture, ScrollPosition, SnapArea, SnapPort};
+use exact_scene::{ButtonFace, Effect, Gesture, ScrollPosition, SnapArea, SnapPort};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -29,23 +29,6 @@ use whole::update_inert;
 pub use wire::*;
 
 impl Session {
-    #[cfg(exact_native)]
-    fn placeholder(&self, id: u32) -> &str {
-        // A button uses the field's slot. Keep the delimiter to distinguish its value
-        // from a date picker's placeholder without copying the text.
-        #[cfg(exact_access_options)]
-        if let Some((_, row)) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id) {
-            if let Some((at, _)) = row.match_indices('\u{1}').nth(2) {
-                if at + 1 < row.len() {
-                    return &row[at..];
-                }
-            }
-        }
-        self.snapshot
-            .row::<FieldHints>(id)
-            .map_or("", |(_, hint)| hint)
-    }
-
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
         let across = self.engine().reports_scroll_x(id);
         let (lo, hi) = (self.quiet_interval(id)).unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
