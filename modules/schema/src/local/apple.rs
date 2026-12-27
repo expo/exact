@@ -322,7 +322,8 @@ pub fn refused_background_modes(manifest: &Value) -> impl Iterator<Item = (usize
         let granted = |grants| {
             format!("Require {grants} in the iOS provider and approve both in app.json grants.")
         };
-        let repair = match mode.as_str().unwrap_or_default() {
+        let mode = mode.as_str().unwrap_or_default();
+        let repair = match mode {
             "audio" => return None,
             "location" => {
                 let field = "location from host.ios.backgroundModes";
@@ -369,7 +370,6 @@ pub fn ios_background_audio<'a>(
     if !requests_background_audio(manifest) {
         return Ok(false);
     }
-    check_background_modes(manifest)?;
     if !elements
         && !providers.into_iter().any(|id| {
             app_owned(id)
@@ -379,6 +379,7 @@ pub fn ios_background_audio<'a>(
     {
         return Err("Remove audio from host.ios.backgroundModes, link a local/ package that plays audio, or use audio or a video with audiovisualBackgroundPlaybackPolicy.".into());
     }
+    check_background_modes(manifest)?;
     Ok(true)
 }
 
@@ -416,7 +417,6 @@ pub fn check_ios_background(
     selected: &BTreeSet<GrantSpec>,
 ) -> Result<(), String> {
     location_keys(manifest)?;
-    check_background_modes(manifest)?;
     let granted = |name| {
         let grants = manifest["grants"].as_array();
         grants.is_some_and(|grants| grants.iter().any(|grant| grant == name))
@@ -432,7 +432,7 @@ pub fn check_ios_background(
             ));
         }
     }
-    Ok(())
+    check_background_modes(manifest)
 }
 
 fn picked_file_grant(target: Target, name: &str) -> bool {

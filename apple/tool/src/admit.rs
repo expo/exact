@@ -751,7 +751,7 @@ pub fn check_ios_plan(
     if is_origin {
         requests.uses.clear();
     }
-    let modes_refused = refusals.len();
+    let first_mode = refusals.len();
     refusals.extend(
         modules::refused_background_modes(&manifest.json).map(|(index, message)| {
             let entry = format!("/host/ios/backgroundModes/{index}");
@@ -761,7 +761,9 @@ pub fn check_ios_plan(
             }
         }),
     );
-    let modes_refused = refusals.len() > modes_refused;
+    // The checks below name the first refused mode again, after their other findings.
+    let named = refusals.get(first_mode).map(|r| r.message.clone());
+    let is_new = |message: &String| named.as_ref() != Some(message);
     let background = modules::requests_background_audio(&manifest.json);
     let mode_error = match playback(plan, &manifest.json, standalone) {
         Err((_, message)) if background => Some(message.to_owned()),
@@ -773,20 +775,21 @@ pub fn check_ios_plan(
             ));
             None
         }
-        Ok(elements) if background && !modes_refused => modules::ios_background_audio(
+        Ok(elements) if background => modules::ios_background_audio(
             &manifest.json,
             modules::provider_ids(plan),
             elements.audio || elements.video_policy || elements.picture,
         )
         .err(),
         Ok(_) => None,
-    };
+    }
+    .filter(is_new);
     let info_keys = modules::info_keys(&manifest.json, exact_module_schema::Target::Ios);
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
     ];
-    if modes_refused || invalid.iter().any(|(_, message)| message.is_some()) {
+    if invalid.iter().any(|(_, message)| message.is_some()) {
         for (key, message) in invalid {
             refusals.extend(message.map(|m| app_error(Some(key.into()), m, None)));
         }
@@ -819,10 +822,15 @@ pub fn check_ios_plan(
                     ));
                 }
             }
-            Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
+            Err(errors) => {
+                let errors = errors.into_iter().filter(|error| is_new(&error.message));
+                refusals.extend(errors.map(IosAdmissionRefusal::from));
+            }
         }
     } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
-        refusals.push(app_error(None, message, None));
+        if is_new(&message) {
+            refusals.push(app_error(None, message, None));
+        }
     }
     if standalone && !check_links {
         if let Err(message) = link::check_decorations(plan, exact_core_plan::AdmissionHost::UIKit) {

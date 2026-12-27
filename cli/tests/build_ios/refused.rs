@@ -41,9 +41,86 @@ fn seeded_background_modes_without_host_code_are_refused_at_their_lines() {
         let range = finding.range.as_ref().unwrap();
         assert_eq!((range.file.as_str(), range.line), ("app.json", line));
         assert!(
-            finding.message.contains(mode) && finding.message.contains(repair),
+            finding.message.contains(&format!("Remove {mode} from"))
+                && finding.message.contains(repair),
             "{finding:?}"
         );
+    }
+}
+
+#[test]
+fn seeded_refused_background_modes_hide_no_other_finding() {
+    let app = TempDir::new().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = app.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "modules/alarm/module.contract",
+        "module:\n  requires media.microphone\n  async ring() -> bool\n",
+    );
+    write("modules/alarm/ios/Alarm.swift", "");
+    let silent = "component App\n  view\n    text \"Silent\"\n";
+    let calls = r#"use ring from "local/alarm"
+component App
+  mutation ringing as shape bool
+  action start
+    send ringing = ring()
+  view
+    button "Start" press=start
+"#;
+    let always = r#""apple":{"permissions":{"NSLocationAlwaysUsageDescription":"Maps"}}"#;
+    let microphone = r#""packages":["local/alarm"],"grants":["media.microphone"]"#;
+    for (source, modes, setting, hidden) in [
+        (
+            silent,
+            r#""fetch""#,
+            always,
+            "NSLocationAlwaysUsageDescription",
+        ),
+        (
+            silent,
+            r#""fetch""#,
+            r#""grants":["app.launch"]"#,
+            "app.launch",
+        ),
+        (
+            silent,
+            r#""audio","fetch""#,
+            r#""grants":[]"#,
+            "Remove audio from",
+        ),
+        (
+            calls,
+            r#""fetch""#,
+            microphone,
+            "NSMicrophoneUsageDescription",
+        ),
+        (
+            calls,
+            r#""audio","fetch""#,
+            microphone,
+            "NSMicrophoneUsageDescription",
+        ),
+    ] {
+        write("app.contract", source);
+        write(
+            "app.json",
+            &format!(
+                r#"{{"app":{{"id":"org.example.modes","name":"Modes"}},"host":{{"ios":{{"backgroundModes":[{modes}]}}}},{setting}}}"#
+            ),
+        );
+        let refused = findings(app.path(), "ios");
+        assert_eq!(refused.len(), 2, "{modes} {setting}: {refused:?}");
+        for named in ["Remove fetch from", hidden] {
+            assert!(
+                refused
+                    .iter()
+                    .any(|finding| finding.message.contains(named)),
+                "{named}: {refused:?}"
+            );
+        }
     }
 }
 
