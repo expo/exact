@@ -540,6 +540,98 @@ component App:
         }
     }
 
+    /// Answers the calls that wait and returns how many asked for a photo's address.
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        exact_canvas_images,
+        feature = "app-modules"
+    ))]
+    fn answer_photos(session: &mut Session, mirror: &mut super::wire::Mirror) -> usize {
+        use exact_plan::Value;
+        let mut asked = 0;
+        loop {
+            while let Some(delta) = session.take_and_acknowledge_delta() {
+                mirror.apply(&delta);
+            }
+            let calls = session.take_local_calls();
+            if calls.is_empty() {
+                return asked;
+            }
+            let mut rest = &calls[..];
+            while !rest.is_empty() {
+                let (length, next) = rest.split_at(4);
+                let length = u32::from_le_bytes(length.try_into().unwrap()) as usize;
+                let (call, next) = next.split_at(length);
+                rest = next;
+                let ticket = u64::from_le_bytes(call[..8].try_into().unwrap());
+                let names = |text: &str| call.windows(text.len()).any(|at| at == text.as_bytes());
+                let answer = if names("openSession") {
+                    Value::from("first")
+                } else if names("listNotes") {
+                    Value::list(vec![])
+                } else if names("listPhotos") {
+                    Value::list(vec![Value::from("a.jpg")])
+                } else {
+                    assert!(names("photoUrl") && names("a.jpg"));
+                    asked += 1;
+                    Value::from(format!("https://project.supabase.co/{ticket}").as_str())
+                };
+                assert!(session.complete_local_call(ticket, Some(answer.to_bytes()), 2));
+            }
+        }
+    }
+
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        exact_canvas_images,
+        feature = "app-modules"
+    ))]
+    #[test]
+    fn a_photo_that_fails_gets_one_new_address_until_it_loads() {
+        use exact_scene::NativeEvent::{ImageError, Load};
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/supabase/app.contract");
+        let plan = contract::compile_path(&source).unwrap();
+        let ibc = compile_module("app.ts", "export function sendBatch() {}").unwrap();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc.bytes),
+        )
+        .unwrap();
+        session.set_test_clock_ms(0.0);
+        let mut mirror = super::wire::Mirror::default();
+        assert_eq!(answer_photos(&mut session, &mut mirror), 0);
+        let start = session.next_deadline().unwrap();
+        session.set_test_clock_ms(start.at_ms);
+        session.wake_deadline(start.token, 1);
+        assert_eq!(answer_photos(&mut session, &mut mirror), 1);
+
+        // An address that fails again right away is not asked for in a loop.
+        for (event, asks) in [(ImageError, 1), (ImageError, 0), (Load, 0), (ImageError, 1)] {
+            let node = mirror.by_test_id("image-a.jpg").unwrap();
+            let shown = mirror.nodes[&node].image_url.clone();
+            let generation = mirror.nodes[&node].generation;
+            assert!(session.native_event(
+                mirror.revision,
+                node,
+                generation,
+                event as u32,
+                String::new(),
+                2
+            ));
+            assert_eq!(answer_photos(&mut session, &mut mirror), asks, "{event:?}");
+            let node = mirror.by_test_id("image-a.jpg").unwrap();
+            assert_eq!(mirror.nodes[&node].image_url != shown, asks == 1);
+        }
+    }
+
     #[cfg(all(exact_native, exact_local_calls, feature = "app-modules"))]
     #[test]
     fn a_failure_keeps_its_code_through_typescript() {
