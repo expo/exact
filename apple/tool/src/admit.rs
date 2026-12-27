@@ -687,7 +687,9 @@ pub fn check_ios_plan(
             None,
         ));
     }
-    if let Err(message) = build::share_target::check(&manifest.json, plan, standalone) {
+    // `build::admit_ios_collection` has refused a collection without an account partition.
+    let shares = !canvas && !has_world;
+    if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
@@ -904,7 +906,7 @@ pub fn check_ios_plan(
         match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
         {
             Ok(mut packages) => {
-                if let Err(message) = packages.select_share_claim(plan, &manifest.json) {
+                if let Err(message) = packages.select_share_claim(plan, &manifest.json, is_origin) {
                     refusals.push(app_error(Some("share_target.claim".into()), message, None));
                 }
                 omitted.retain(|key| !packages.purposes.contains_key(key));

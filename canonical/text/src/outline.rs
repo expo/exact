@@ -28,17 +28,37 @@ pub struct Mask {
     pub coverage: Vec<u8>,
 }
 
-type Point = [f64; 2];
+pub type Point = [f64; 2];
+
+/// Which parts of the plane an outline encloses, by how often it winds around them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Rule {
+    NonZero,
+    EvenOdd,
+}
 
 /// A straight piece of an outline from its upper end to its lower one.
-#[derive(Clone, Copy)]
-struct Line {
+#[derive(Clone, Copy, Debug)]
+pub struct Line {
     from: Point,
     to: Point,
     winding: i32,
 }
 
 impl Line {
+    /// The piece between two points, y down. A level one encloses nothing.
+    pub fn between(from: Point, to: Point) -> Option<Self> {
+        if from[1] < to[1] {
+            let winding = 1;
+            Some(Self { from, to, winding })
+        } else if from[1] > to[1] {
+            let (from, to, winding) = (to, from, -1);
+            Some(Self { from, to, winding })
+        } else {
+            None
+        }
+    }
+
     fn x(&self, y: f64) -> f64 {
         let part = (y - self.from[1]) / (self.to[1] - self.from[1]);
         self.from[0] + (self.to[0] - self.from[0]) * part
@@ -64,19 +84,7 @@ impl Lines {
 
     fn line(&mut self, to: Point) {
         let from = std::mem::replace(&mut self.at, to);
-        if from[1] < to[1] {
-            self.out.push(Line {
-                from,
-                to,
-                winding: 1,
-            });
-        } else if from[1] > to[1] {
-            self.out.push(Line {
-                from: to,
-                to: from,
-                winding: -1,
-            });
-        }
+        self.out.extend(Line::between(from, to));
     }
 }
 
@@ -116,7 +124,7 @@ impl OutlinePen for Lines {
 
 /// The coverage of a glyph, or `None` when it has no outline, as a space.
 pub fn rasterize(key: &GlyphKey) -> Option<Mask> {
-    fill(&lines(key)?)
+    fill(&lines(key)?, Rule::NonZero, ANYWHERE)
 }
 
 fn lines(key: &GlyphKey) -> Option<Vec<Line>> {
@@ -142,30 +150,36 @@ fn lines(key: &GlyphKey) -> Option<Vec<Line>> {
     Some(lines.out)
 }
 
-/// The exact area that lines enclose in each pixel, by the nonzero rule. The contours of a
-/// variable font overlap, so an area is the union of what they enclose and not the sum.
-fn fill(lines: &[Line]) -> Option<Mask> {
+/// The exact area that closed outlines enclose in each pixel. Outlines may overlap, as those of
+/// a variable font do: an area is what they enclose together and not the sum. The mask holds
+/// what is within these whole left, top, right and bottom edges.
+pub fn fill(lines: &[Line], rule: Rule, within: [f64; 4]) -> Option<Mask> {
     let ends = || lines.iter().flat_map(|line| [line.from, line.to]);
-    let low = |i: usize| ends().map(|p| p[i]).fold(f64::INFINITY, f64::min).floor();
-    let high = |i: usize| {
-        ends()
-            .map(|p| p[i])
-            .fold(f64::NEG_INFINITY, f64::max)
-            .ceil()
+    let low = |i: usize| {
+        let low = ends().map(|p| p[i]).fold(f64::INFINITY, f64::min);
+        low.floor().max(within[i])
     };
-    if lines.is_empty() {
+    let high = |i: usize| {
+        let high = ends().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max);
+        high.ceil().min(within[i + 2])
+    };
+    let (left, top) = (low(0), low(1));
+    // Not a number, or less than none, is no pixels.
+    let (width, height) = ((high(0) - left) as usize, (high(1) - top) as usize);
+    if width == 0 || height == 0 {
         return None;
     }
-    let (left, top) = (low(0), low(1));
-    let (width, height) = ((high(0) - left) as usize, (high(1) - top) as usize);
     let mut coverage = Vec::with_capacity(width * height);
+    let mut coming = lines.to_vec();
+    coming.sort_by(|a, b| a.from[1].total_cmp(&b.from[1]));
+    let mut coming = coming.into_iter().peekable();
+    let mut inside: Vec<Line> = vec![];
     for row in 0..height {
         let (from, to) = (top + row as f64, top + (row + 1) as f64);
-        let inside: Vec<Line> = lines
-            .iter()
-            .filter(|line| line.from[1] < to && line.to[1] > from)
-            .copied()
-            .collect();
+        inside.extend(std::iter::from_fn(|| {
+            coming.next_if(|line| line.from[1] < to)
+        }));
+        inside.retain(|line| line.to[1] > from);
         // Between these heights no line starts or ends.
         let mut cuts = vec![from, to];
         cuts.extend(
@@ -177,40 +191,54 @@ fn fill(lines: &[Line]) -> Option<Mask> {
         cuts.sort_by(f64::total_cmp);
         cuts.dedup();
         let mut bands: Vec<_> = cuts.windows(2).map(|pair| (pair[0], pair[1])).collect();
-        let mut area = vec![0f64; width];
+        // What edges cover of the pixels they cross, and of every pixel from one on.
+        let (mut area, mut onward) = (vec![0f64; width], vec![0f64; width + 1]);
         while let Some((from, to)) = bands.pop() {
             let mut across: Vec<_> = inside
                 .iter()
                 .filter(|line| line.from[1] <= from && line.to[1] >= to)
                 .map(|line| (line.x(from), line.x(to), line.winding))
                 .collect();
-            across.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            // Between crossings the lines are in their order halfway down. At a crossing itself
+            // rounding decides it.
+            across.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
             // Lines that cross are taken above and below the crossing.
             let crossing = across.windows(2).find_map(|pair| {
-                let (above, below) = (pair[1].0 - pair[0].0, pair[0].1 - pair[1].1);
-                let y = from + (to - from) * above / (above + below);
-                (below > 1e-9 && y > from && y < to).then_some(y)
+                let (above, below) = (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1);
+                let y = from + (to - from) * above / (above - below);
+                (above.min(below) < -1e-9 && y > from && y < to).then_some(y)
             });
             if let Some(y) = crossing {
                 bands.extend([(from, y), (y, to)]);
                 continue;
             }
             let mut winding = 0;
+            let is_inside = |winding: i32| match rule {
+                Rule::NonZero => winding != 0,
+                Rule::EvenOdd => winding % 2 != 0,
+            };
             for (above, below, turn) in across {
                 let before = winding;
                 winding += turn;
-                let sign = match (before, winding) {
-                    (0, _) => 1.,
-                    (_, 0) => -1.,
+                let sign = match (is_inside(before), is_inside(winding)) {
+                    (false, true) => 1.,
+                    (true, false) => -1.,
                     _ => continue,
                 };
                 let (near, far) = (above.min(below) - left, above.max(below) - left);
-                for (x, area) in area.iter_mut().enumerate().skip(near as usize) {
-                    *area += sign * (to - from) * right_of(near, far, x as f64 + 1.);
+                let height = sign * (to - from);
+                let past = (far.max(-1.) + 1.) as usize;
+                for (x, area) in area.iter_mut().enumerate().take(past).skip(near as usize) {
+                    *area += height * right_of(near, far, x as f64 + 1.);
                 }
+                onward[past.min(width)] += height;
             }
         }
-        coverage.extend(area.iter().map(|area| (area * 255. + 0.5) as u8));
+        let mut all = 0.;
+        coverage.extend(area.iter().zip(&onward).map(|(area, onward)| {
+            all += onward;
+            ((area + all) * 255. + 0.5) as u8
+        }));
     }
     Some(Mask {
         left: left as i32,
@@ -220,6 +248,14 @@ fn fill(lines: &[Line]) -> Option<Mask> {
         coverage,
     })
 }
+
+/// Edges that hold every outline.
+pub const ANYWHERE: [f64; 4] = [
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+];
 
 /// The part of the pixel ending at `end` that is right of an edge running evenly from `near`
 /// to `far`.

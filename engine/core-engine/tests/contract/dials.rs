@@ -1,6 +1,6 @@
 //! `setDial` moves every paint that reads a formula of the design, and no other.
 use super::modes::{engine, painted, same, Shown};
-use exact_color::dial::{replaced, Formula, Hue};
+use exact_color::dial::{replaced, Colour, Formula, Hue};
 use exact_core_engine::ExactApp;
 use exact_core_plan::RootSettings;
 use exact_engine_api::{Engine, Event, Verdict};
@@ -271,7 +271,7 @@ fn a_saved_choice_reaches_the_other_window() {
     }
 }
 
-/// Every form of a formula, at every value of the dial, in both appearances.
+/// Every form of a formula, at every value of the dial, in both appearances, from a saved plan.
 #[test]
 fn a_published_colour_is_the_one_the_check_judged() {
     let source = r#"component App:
@@ -283,16 +283,19 @@ fn a_published_colour_is_the_one_the_check_judged() {
       column background-color="form.a" testId="0" height=1
       column background-color="form.b" testId="1" height=1
       column background-color="form.c" testId="2" height=1
+      column background-color="form.d" testId="3" height=1
 "#;
     let forms = [
         PAGE.to_owned(),
         FILL.to_owned(),
         "light-dark(oklch(0.6 calc(0.02 + 0.2 * max(0, cos((hue - 30) * 1deg))) calc(hue - 60) / 0.5), #112233)".to_owned(),
+        "light-dark(color-mix(in oklch, oklch(0.5 0.1 240), oklch(0.5 0.1 hue) 15%), color-mix(in oklab, form.a 60%, #ffffff80))".to_owned(),
     ];
-    let [a, b, c] = &forms;
-    let design = format!("forma forms\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  form.a = {a}\n  form.b = {b}\n  form.c = {c}\n");
-    let plan = super::modes::compile(&design, source);
-    let sides = ["form.a", "form.b", "form.c"].map(|name| {
+    let [a, b, c, d] = &forms;
+    let design = format!("forma forms\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  form.a = {a}\n  form.b = {b}\n  form.c = {c}\n  form.d = {d}\n");
+    let saved = super::modes::compile(&design, source).encode();
+    let plan = Plan::decode(&saved).unwrap();
+    let sides = ["form.a", "form.b", "form.c", "form.d"].map(|name| {
         let row = plan.theme.iter().find(|row| plan.str(row.name) == name);
         let mut sides = [None; 2];
         replaced(plan.str(row.unwrap().value), |side, formula, _| {
@@ -301,14 +304,14 @@ fn a_published_colour_is_the_one_the_check_judged() {
         });
         sides
     });
-    assert_eq!(sides.map(|s| s.iter().flatten().count()), [2, 2, 1]);
+    assert_eq!(sides.map(|s| s.iter().flatten().count()), [2, 2, 1, 2]);
     let mut app = Shown::open(&plan);
     let node = app.node("hue");
     for hue in 0..=360 {
         let text = hue.to_string();
         app.post(Event::Text { node, text });
         for (id, sides) in sides.iter().enumerate() {
-            let colour = |formula: Formula| formula.at(hue.into()).srgb8().packed();
+            let colour = |formula: Colour| formula.at(hue.into()).srgb8().packed();
             let expected = sides.map(|side| side.map_or(0x112233ff, colour));
             assert_eq!(app.background(&id.to_string()), expected, "{hue} {id}");
         }
@@ -532,4 +535,45 @@ fn a_step_measures_no_paragraph_with_a_coloured_run() {
     let (_, work, _) = app.engine.work().unwrap();
     assert_eq!((work.host_measurements, work.nodes_measured), (0, 0));
     assert_eq!(ink(&mut app, "run"), at("fill", 120.));
+}
+
+/// A design that differs only in formulas with the same colour at the default is a new design:
+/// the open app keeps its hue and shows the new colour there.
+#[cfg(feature = "development")]
+#[test]
+fn an_edited_formula_shows_at_the_hue_that_is_open() {
+    let source = r#"component App:
+  action pick(value: number):
+    setDial("hue", value)
+  view:
+    column background-color="surface.page" testId="page" height=9:
+      column background-color="light-dark(surface.bar, #ffffff)" testId="bar" height=9
+      button "120" press=pick(120) testId="120"
+"#;
+    // The lobe is 0 at the default, 295, and at its peak at 120.
+    let lobe = "oklch(0.17 calc(0.015 + 0.05 * max(0, cos((hue - 120) * 1deg))) hue)";
+    let edited = design("runtime").replace("oklch(0.17 0.015 hue)", lobe);
+    assert_ne!(edited, design("runtime"));
+    let [first, next] =
+        [design("runtime"), edited].map(|design| super::modes::compile(&design, source));
+    let mut app = Shown::open(&first);
+    assert!(app.press("120"));
+    let bar = app.background("bar");
+    app.engine.replace_design_plan(&next.encode()).unwrap();
+    assert!(app.take().is_some());
+    let dark = Formula {
+        c0: 0.015 + 0.05,
+        ..formulas("page")[1]
+    };
+    let shown = [at("page", 120.)[0], dark.at(120.).srgb8().packed()];
+    assert_eq!(app.background("page"), shown);
+    assert_eq!(app.background("bar"), bar);
+    // A colour that stops following the dial, and one that starts to.
+    let still = super::modes::compile(&design("runtime").replace(PAGE, "#112233"), source);
+    app.engine.replace_design_plan(&still.encode()).unwrap();
+    assert!(app.take().is_some());
+    assert_eq!(app.background("page"), [0x112233ff; 2]);
+    app.engine.replace_design_plan(&first.encode()).unwrap();
+    assert!(app.take().is_some());
+    assert_eq!(app.background("page"), at("page", 120.));
 }
