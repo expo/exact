@@ -60,6 +60,8 @@ read_plan_features() {
         has_media_artwork:--has-media-artwork \
         has_media_seek:--has-media-seek \
         has_motion_transaction:--has-motion-transaction \
+        has_option_groups:--has-option-groups \
+        has_option_lines:--has-option-lines \
         has_orientationlock:--has-orientationlock \
         has_own_spinbutton:--has-own-spinbutton \
         has_page:--has-page \

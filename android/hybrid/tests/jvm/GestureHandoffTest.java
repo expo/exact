@@ -198,6 +198,7 @@ public final class GestureHandoffTest {
         ExitMotionTest.run();
         ScrollClipTest.run();
         KeySurfaceTest.run();
+        PhotoTimingTest.run();
         System.out.println("GestureHandoffTest passed");
     }
 }
@@ -252,7 +253,9 @@ final class Native {
         return true;
     }
 
-    static boolean active, still;
+    static boolean active, still, observedStill;
+
+    static void gestureSetStill(long handle, boolean reduced) { still = reduced; }
 
     static int gestureAdvance(long handle, double now, boolean reduced) {
         still = reduced;
@@ -262,7 +265,17 @@ final class Native {
     /** Each style call: the node, the property, the curve and the first value. */
     public static final List<String> styles = new ArrayList<>();
     private static final Map<String, Double> targets = new java.util.HashMap<>();
+    /** The order of timings and values that the controller gives to gestures, while a test records it. */
+    static List<String> motion;
+    static boolean gestureSetClocks(long handle, long id, double[] rows, double now) {
+        if (motion != null) {
+            motion.add(id + " clocks " + (rows == null ? "none" : rows[0] + " " + rows[7] + " " + rows[14]));
+        }
+        return true;
+    }
     static boolean gestureObserveStyle(long handle, long id, int prop, double x, double y, double now) {
+        if (motion != null) motion.add(id + " " + prop + " " + x);
+        observedStill = still;
         Double last = targets.put(id + ":" + prop, x);
         return last == null || last != x;
     }

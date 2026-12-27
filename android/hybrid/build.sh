@@ -543,6 +543,8 @@ for option in \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_select:--cfg exact_select_control" \
     "$has_live_options:--cfg exact_live_options" \
+    "$has_option_groups:--cfg exact_option_groups" \
+    "$has_option_lines:--cfg exact_option_lines" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
@@ -1013,7 +1015,15 @@ for f in "$host_dir"/*.kt; do
         BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
-        SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
+        SelectMenuStub.kt)
+            if [ "$has_select" = 1 ]; then
+                groups=OptionGroupsStub lines=OptionLinesStub
+                [ "$has_option_groups" != 1 ] || groups=OptionGroups
+                [ "$has_option_lines" != 1 ] || lines=OptionLines
+                set -- "$@" "$host_dir/pickers/$groups.kt" "$host_dir/pickers/$lines.kt"
+                f="$host_dir/pickers/SelectMenu.kt"
+            fi
+            ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then

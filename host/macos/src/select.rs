@@ -248,6 +248,7 @@ selection_flags! {
         app_http: true,
         app_upload: true,
         app_download: true,
+        app_secrets: false,
         app_modules: false from app_modules,
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,

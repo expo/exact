@@ -83,6 +83,12 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-motion-transaction",
         features::uses_motion_transaction,
     ),
+    ("--has-option-groups", |plan| {
+        features::option_groups(plan).next().is_some()
+    }),
+    ("--has-option-lines", |plan| {
+        features::option_lines(plan).next().is_some()
+    }),
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),
