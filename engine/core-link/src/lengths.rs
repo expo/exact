@@ -373,7 +373,11 @@ fn suppliers(plan: &Plan, op: Op, id: u32, scope: Scope, reach: Reach) -> (Vec<B
                     }
                 }
                 #[cfg(exact_route_results)]
-                if receives_result(plan, Scope::Action(action.0 as usize)) {
+                if plan
+                    .route_results
+                    .iter()
+                    .any(|row| row.receiver == Some(action))
+                {
                     for row in plan
                         .route_results
                         .iter()
@@ -400,17 +404,6 @@ fn suppliers(plan: &Plan, op: Op, id: u32, scope: Scope, reach: Reach) -> (Vec<B
 /// Whether a picker returns the value of `body` to the action that loads it.
 fn returned(op: Op, &(_, output, scope, _): &Body) -> bool {
     op == Op::LoadParam && output == Output::Returned && matches!(scope, Scope::Action(_))
-}
-
-fn receives_result(plan: &Plan, scope: Scope) -> bool {
-    #[cfg(exact_route_results)]
-    if let Scope::Action(i) = scope {
-        return plan
-            .route_results
-            .iter()
-            .any(|row| row.receiver == Some(ActionsId(i as u32)));
-    }
-    false
 }
 
 /// Whether a condition can keep some of the texts of a load out of the length.
