@@ -640,6 +640,26 @@ export function saveFile(path: string, name: string) {
   }, 30000);
 }
 
+test('a page whose only call to the app is a save gives it the file and its name', async () => {
+  await published(`component App:
+  state report = "app:/data/7"
+  action save:
+    saveFile("report", report, "Tea.pdf")
+  view:
+    button "Download" press=save
+`, async page => {
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.getByRole('button').click()]);
+    expect(saved.suggestedFilename()).toBe('Tea.pdf');
+    expect(readFileSync(await saved.path(), 'utf8')).toBe('%PDF-7');
+  }, `export function saveFile(path: string, name: string) {
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(new File(["%PDF-" + path.split("/").pop()], name))
+  link.download = name
+  link.click()
+}
+`, [], {module: 'app.ts'});
+}, 30000);
+
 test('beforeinput reaches the action before the field, which can cancel the edit', async () => {
   await published(`atom mention prefix="@"
 component App:
