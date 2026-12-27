@@ -188,14 +188,13 @@ pub(in super::super) fn present<const SELECT: u32>(
         || presentation.depth != 0
         || !sides.gestures.contains_key(&u64::from(node))
     {
-        #[cfg_attr(exact_core_product, allow(unused_mut))]
-        let mut presentation = presentation;
-        // The release and cancellation bits stay, for a contact that is still down.
-        #[cfg(not(exact_core_product))]
-        if presentation.touch & 4 != 0 && crate::input::pan_off(&row.properties) {
-            presentation.touch &= !4;
-        }
-        if let Some(tr) = crate::carried::transform_row(node, paint, presentation) {
+        #[cfg_attr(not(exact_layout_pan), allow(unused_mut))]
+        if let Some(mut tr) = crate::carried::transform_row(node, paint, presentation) {
+            // Keep the row that raises a bare pan to a view, even while it is off.
+            #[cfg(exact_layout_pan)]
+            if tr.touch_action & 4 != 0 && crate::input::pan_off(&row.properties) {
+                tr.touch_action &= !4;
+            }
             side(sides, tr);
         }
     } else {

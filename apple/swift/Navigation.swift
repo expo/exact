@@ -968,7 +968,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             }
             let content = entry.view!
             let fill = routeGround(self, UInt32(clamping: content.tag))
-            let clear = clear && entry === backingEntry && fill == nil
+            let clear =
+              clear && entry === backingEntry && fill == nil
+              && !hidesTitle(self, content, backing)
             let background: UIColor = fill ?? (clear ? .clear : .systemBackground)
             if content.backgroundColor != background {
               content.backgroundColor = background
@@ -1145,6 +1147,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     let stack = installing ? nil : popStack(nav)
     historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
+    followShownPage(self, nav, page)
     #if NAV_CHROME
       preparePopChrome(nav, page, stack: stack, animated: animated)
     #else
@@ -1300,6 +1303,10 @@ private func routeInitialDetent(_: some UIView, _: UInt32) -> UISheetPresentatio
   .Identifier?
 { nil }
 private func isRefreshControlHook(_: some UIView, _: UIView) -> Bool { false }
+private func hidesTitle(_: some UIView, _: UIView, _: UIView?) -> Bool { false }
+@MainActor private func followShownPage(
+  _: some UIView, _: UINavigationController, _: UIViewController
+) {}
 
 func searchDetailStack(_: some UINavigationController, _: [UIViewController]) -> [UIViewController]?
 { nil }

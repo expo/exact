@@ -238,7 +238,7 @@ class ScrollPolicyPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
     }
   }
 
-  func retire() {}
+  @discardableResult func retire() -> (() -> Void)? { nil }
 
   override func canPrevent(_ other: UIGestureRecognizer) -> Bool {
     guard let scroll = other.view as? UIScrollView else { return false }
@@ -279,14 +279,15 @@ private final class PresentationPolicy {
   ]
   init(_ row: ExactSceneTransform) { self.row = row }
 
-  func clear() {
+  @discardableResult func clear() -> (() -> Void)? {
+    let interruption = pan?.retire()
     if let pan {
-      pan.retire()
       view?.removeGestureRecognizer(pan)
     }
     pan = nil
     panGeneration = nil
     clearAnimations()
+    return interruption
   }
 
   private func clearAnimations() {
@@ -309,8 +310,13 @@ private final class PresentationPolicy {
   func sync(_ next: ExactSceneTransform, in host: SessionView) {
     let target = host.views[next.node]
     let generation = next.touch_action & 4 != 0 ? host.snapshot?.node(next.node)?.generation : nil
+    var interrupt: (() -> Void)?
     if target !== view || row.touch_action != next.touch_action || generation != panGeneration {
-      clear()
+      let disabled =
+        target === view && next.touch_action & 4 == 0
+        && panGeneration == host.snapshot?.node(next.node)?.generation
+      let pending = clear()
+      if disabled { interrupt = pending }
     } else if row.transitions != next.transitions {
       // A pan handler can turn easing off during the drag without losing its contact.
       clearAnimations()
@@ -321,7 +327,7 @@ private final class PresentationPolicy {
       background?.configure(row.background_timing)
     }
     view = target
-    if let target, row.touch_action != 0, pan == nil {
+    if let target, row.touch_action & 7 != 0, pan == nil {
       let gate = makePolicyPan(row.touch_action, in: host, node: row.node)
       gate.delegate = gate
       gate.policy = row.touch_action
@@ -330,6 +336,8 @@ private final class PresentationPolicy {
       pan = gate
       panGeneration = generation
     }
+    // The action can synchronously install another policy.
+    interrupt?()
   }
 
   // Commit model values first. Only changes to an existing model value animate.
