@@ -85,7 +85,13 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     let mut raw_shaper = CoreTextShaper::default();
     register_plan_stacks(&mut raw_shaper, plan);
     let shaper: SharedCoreTextShaper = Rc::new(RefCell::new(raw_shaper));
-    let for_driver = shaper.clone();
+    #[cfg(not(feature = "canonical-text"))]
+    let for_driver: Rc<RefCell<dyn Shaper>> = shaper.clone();
+    #[cfg(feature = "canonical-text")]
+    let for_driver: Rc<RefCell<dyn Shaper>> = {
+        let inter = exact_canonical_text::InterShaper::default();
+        Rc::new(RefCell::new(inter))
+    };
     let label_breaks = cfg!(target_os = "ios").then_some(exact_schema::Hyphens::Auto as u16);
     let state = Tier2HostState {
         shaper,
@@ -98,7 +104,7 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     engine.set_tier2_shaper_attach(
         Box::new(move || {
-            let s: Rc<RefCell<dyn Shaper>> = for_driver.clone();
+            let s = for_driver.clone();
             Box::new(move |driver| {
                 exact_core_layout::attach_shaper_with_label_breaks(driver, s, label_breaks)
             })
@@ -108,7 +114,7 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     #[cfg(any(not(exact_core_product), exact_apple_world))]
     engine.set_tier2_layout_factory(
         Box::new(move || {
-            let s: Rc<RefCell<dyn Shaper>> = for_driver.clone();
+            let s = for_driver.clone();
             exact_core_layout::attach_shaper_with_label_breaks(
                 exact_core_layout::driver_all_tier2(),
                 s,

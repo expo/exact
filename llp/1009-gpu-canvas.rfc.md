@@ -63,6 +63,8 @@ macOS, and an app can have both there. The adapter links no game session. `toolc
   uploaded.
 - When the display skips a picture, the adapter presents it again. The author does not see it.
 
+A canvas passes numbers, strings and booleans by name. The build checks each known type against
+`ARGS`. Native hosts and the web worker encode a boolean as one byte, 0 for false or 1 for true.
 The engine evaluates the arguments of each mounted `canvas` after every turn. The mount holds the
 newest set and drops one that equals the last, so a turn that changes none costs the surface
 nothing. The adapter hands a set over at the start of a frame, and before each input, so a message
@@ -107,7 +109,10 @@ heard the second one end goes on with it, so a busy surface finds a few steps.
 
 The moves of a contact keep their places in the queue, since a drawing needs each, and leave the last
 16 free for the ends of presses and keys. A surface that hides or loses its window hears `Cancel` for
-each contact that is down.
+each contact that is down. A surface starts visible. After releasing held input it hears
+`Visibility(false)` once when it hides, then `Visibility(true)` once when every reason for
+hiding clears. The web combines document visibility with viewport intersection. Native mounts
+combine window visibility with app suspension.
 
 A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
 `touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.

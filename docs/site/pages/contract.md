@@ -1646,7 +1646,7 @@ component App:
 
 If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings. On Linux, it is `LANGUAGE`, or the locale of `LC_ALL`, `LC_MESSAGES` or `LANG` when `LANGUAGE` is not set.
 
-An iOS app with a [collection](data.md) does not read this list yet, nor does a macOS app with an account collection. It starts in the same language for everyone, and `exact check` warns about a second table unless an action calls `setLocale`, which works there.
+A macOS app with an account [collection](data.md) does not read this list yet. It starts in the same language for everyone. For that app and for an iOS app with a collection, `exact check` warns about a second table unless an action calls `setLocale`. Both support a language picker.
 
 The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app.
 
@@ -1703,7 +1703,7 @@ This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or arou
 
 A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag.
 
-The web, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check` refuses `lang` for iOS, macOS and Windows. Leave it out for those hosts, where `langOf` then gives the page’s language. If the app also runs on a host that accepts `lang`, put the section in a component and [use another file on one platform](#use-another-file-on-one-platform).
+The web, iOS, macOS, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check` refuses `lang` for Windows and tvOS. Leave it out for those hosts, where `langOf` then gives the page’s language. If the app also runs on a host that accepts `lang`, put the section in a component and [use another file on one platform](#use-another-file-on-one-platform).
 
 #### Plural forms
 

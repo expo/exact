@@ -303,6 +303,7 @@ fn seeded_a_hidden_audio_element_delivers_pause_and_replacement() {
   state source = "first"
   state level = 2
   state rate = 1
+  state confirmed = 0
   state muted = false
   state result = "waiting"
   action key(name: string):
@@ -320,6 +321,8 @@ fn seeded_a_hidden_audio_element_delivers_pause_and_replacement() {
       paused = !paused
     if name == "n":
       source = "next"
+  action heard(speed: number):
+    confirmed = speed
   action finish:
     result = "ended"
     paused = true
@@ -328,7 +331,7 @@ fn seeded_a_hidden_audio_element_delivers_pause_and_replacement() {
     paused = true
   view:
     column keydown=key:
-      audio source paused=paused playbackRate=rate volume=level muted=muted ended=finish error=failed testId="track"
+      audio source paused=paused playbackRate=rate ratechange=heard volume=level muted=muted ended=finish error=failed testId="track"
       text "Player"
 "#,
     )
@@ -386,6 +389,10 @@ fn seeded_a_hidden_audio_element_delivers_pause_and_replacement() {
     for (key, rate) in [("s", 0.25), ("f", 4.), ("r", 1.5)] {
         assert!(engine.dispatch_terminal_key(None, None, key).unwrap());
         assert_eq!(update(&mut engine, 1., rate), playing);
+        engine
+            .audio_event(&playing, AudioEvent::RateChanged(rate))
+            .unwrap();
+        assert_eq!(engine.slot_by_name("confirmed"), Some(&Value::Number(rate)));
     }
     for (key, level) in [("v", 0.25), ("m", 0.), ("m", 0.25)] {
         assert!(engine.dispatch_terminal_key(None, None, key).unwrap());

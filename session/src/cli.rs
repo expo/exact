@@ -266,10 +266,12 @@ fn host_requests(
 fn step(client: &Client, host: &str, record: Record) -> Done {
     // An ordinary requests read can launch a replayable host before a drag is refused.
     let live = record.needs_live_host();
-    let before: Vec<u64> = host_requests(client, host, live)?
-        .iter()
-        .map(|w| w.capability.ticket)
-        .collect();
+    let before = match host_requests(client, host, live) {
+        // Back can return from a page without the app. That page lists no requests.
+        Err(refusal) if record == Record::Back && refusal.id == ids::SESSION_REFUSED.name => vec![],
+        requests => requests?,
+    };
+    let before: Vec<u64> = before.iter().map(|w| w.capability.ticket).collect();
     let reply_ticket = match &record {
         Record::Reply { capability, .. } => Some(capability.ticket),
         _ => None,

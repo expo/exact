@@ -310,3 +310,14 @@ fn a_shaped_line_draws_each_run_in_its_own_light_and_dark_ink() {
         include_str!("InksWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "clicks a wrapped button inside a shaped paragraph in an AppKit window"]
+fn a_shaped_paragraph_keeps_the_button_among_its_words() {
+    super::exercise_list_fixture(
+        false,
+        "ShapedLinks",
+        include_str!("shaped-links.contract"),
+        include_str!("ShapedLinksWindow.swift"),
+    );
+}

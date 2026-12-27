@@ -2341,6 +2341,25 @@ Here the server answers `{"options": "…"}` with the library's options as
 JSON text in the string. It receives `{"credential": "…"}` and parses that
 string before it calls the library.
 
+To run TypeScript on both sides of the press, see the
+[signing example](packages/passkeys/tests/signing/app.contract) and its
+[app.ts](packages/passkeys/tests/signing/app.ts).
+
+1. Load a fresh challenge from the server. A resource calls `prepare` in
+   TypeScript to build the request options. Enable the button when the
+   options are ready.
+2. Call `get` directly in the button's Contract action. For registration,
+   use `create` with creation options. A TypeScript callback cannot carry
+   the press into either operation.
+3. In the mutation's `then` action, check for `completed` and pass
+   `credential` to TypeScript. The example reads the credential ID and
+   sends the original response to the server for verification. Keep
+   `prf` on the device.
+4. For another assertion, prepare the next challenge and wait for another
+   press. If signing, reading the assertion or verification fails, the
+   example requests a fresh challenge. Signing stays disabled until a
+   different challenge is ready.
+
 In an app, options need `rp.id` for `create` and `rpId` for `get`, because an
 app has no page address to take them from. Apple's passkeys use ES256 (`-7`).
 The package does not use security keys on iOS and macOS, so `create` answers
