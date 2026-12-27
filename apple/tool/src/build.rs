@@ -804,7 +804,7 @@ fn build_at(
         );
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
-            own.is_core() && !own.has_companions(&manifest),
+            own.is_core() && !own.has_companions(),
             own.config.uikit.button_metrics,
             simulator,
         ) && !is_resident
