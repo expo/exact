@@ -195,6 +195,46 @@ fn a_press_and_keyboard_focus_replace_the_resting_paint() {
 }
 
 #[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_press_draws_a_system_colour_as_a_pointer_does() {
+    let source = r##"component App:
+  state n = 0
+  action go:
+    n = n + 1
+  view:
+    column width=400 height=300 accent-color="#7a1fa2":
+      button testId="accent" press=go appearance="none" padding=0 width=100 height=40 background-color="#0000ff":
+        :hover:
+          background-color="AccentColor"
+        :active:
+          background-color="AccentColor"
+          #icon:
+            background-color="AccentColor"
+        view#icon testId="icon" width=20 height=20 background-color="#000000"
+        text "Accent"
+      button testId="gray" press=go appearance="none" padding=0 width=100 height=40 background-color="#0000ff":
+        :hover:
+          background-color="GrayText"
+        :active:
+          background-color="GrayText"
+        text "Gray"
+"##;
+    let page = Page::pressing(source, &["accent", "icon", "gray"], None);
+    let fills = |id| {
+        page.enter(Some(id));
+        let hovered = page.pixel(id, 90., 5.);
+        page.enter(None);
+        page.widget(id).set_state_flags(StateFlags::ACTIVE, false);
+        page.settle();
+        [hovered, page.pixel(id, 90., 5.)]
+    };
+    assert_eq!(fills("accent"), [0xff7a1fa2; 2]);
+    assert_eq!(page.pixel("icon", 5., 5.), 0xff7a1fa2);
+    let [hovered, pressed] = fills("gray");
+    assert_eq!(hovered, pressed);
+}
+
+#[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_key_can_focus_the_first_control_with_a_focus_style() {
     let source = r##"component App:

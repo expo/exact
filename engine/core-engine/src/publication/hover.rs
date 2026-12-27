@@ -108,6 +108,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some([light, dark]) = paint.press_background_color {
             out.flags |= flag::HAS_BG;
             (out.bg_light, out.bg_dark) = (light, dark);
+            out.roles = paint.press_background_role.into();
         }
         if out.flags == 0 {
             return None;

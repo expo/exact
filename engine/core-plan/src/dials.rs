@@ -189,6 +189,7 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
             | V::Opacity(_)
             | V::Role(_)
             | V::AccentRole(_)
+            | V::RolePair(..)
             | V::Points(_)
             | V::Em(_)
             | V::Rem(_)
