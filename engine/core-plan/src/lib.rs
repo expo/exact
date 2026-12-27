@@ -184,9 +184,9 @@ pub use sites::{
     keyboard_dismissal, mount_parents, names_shortcut, needs_clips, needs_date_picker,
     needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
     own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look, pressed_row,
-    pressed_rows, range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles,
-    snap_changes, unkept_date_step, vertical_input, BindingKey, Site, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
+    pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags, shrinks_one_line,
+    sizing_titles, snap_changes, unkept_date_step, uses_display_corner, vertical_input, BindingKey,
+    Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -212,11 +212,11 @@ pub use state::LayoutReads;
 pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
-    geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
+    geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
     geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view, is_carryable_root_slot,
     mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
     Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
-    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
+    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 
