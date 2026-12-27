@@ -1,6 +1,6 @@
 //! Package images and network origins. Picked images stay in the live session.
 use super::*;
-use exact_core_plan::direct;
+use exact_core_plan::{direct, icons};
 use exact_plan::{Opcode, TypeKind};
 use image::{ImageDecoder, ImageFormat};
 use std::collections::{BTreeMap, BTreeSet};
@@ -151,6 +151,24 @@ pub fn sources(
         .or_else(|| row_images(plan, node, source))
 }
 
+/// Package symbols under the keys the engine publishes. An open binding
+/// can name any retained icon, but still needs its own network permission.
+pub fn packaged_sources(plan: &Plan, domain: Option<BTreeSet<String>>) -> BTreeSet<String> {
+    match domain {
+        Some(names) if plan.icons.is_empty() => names,
+        Some(names) => names
+            .into_iter()
+            .map(|name| icons::resolve_source(plan, &name).unwrap_or(name))
+            .collect(),
+        None => plan
+            .icons
+            .iter()
+            .filter_map(|row| icons::icon_of(plan, row))
+            .map(|icon| format!("symbol:{}", icon.form()))
+            .collect(),
+    }
+}
+
 fn charge(remaining: &mut usize, name: &str, len: usize) -> Result<(), String> {
     if len > 8 * MIB {
         return Err(format!("{name} exceeds 8 MiB"));
@@ -264,6 +282,8 @@ impl Images {
                 }
                 if let Some(id) = direct(plan.code(item.expr), Opcode::Str) {
                     let path = plan.str(exact_plan::StrId(id));
+                    let resolved = icons::resolve_source(plan, path);
+                    let path = resolved.as_deref().unwrap_or(path);
                     images.require(path, true)?;
                     if let Some(slots) = first.as_deref_mut() {
                         if node.arm.is_none() && images.files.contains_key(path) {
@@ -285,7 +305,7 @@ impl Images {
                         return Err(reason.into());
                     }
                 }
-                for value in domain.into_iter().flatten() {
+                for value in packaged_sources(plan, domain) {
                     images.require(&value, false)?;
                 }
             }
@@ -904,4 +924,50 @@ fn read_png(
     };
     reader.finish().map_err(|e| e.to_string())?;
     Ok((reader.info().width, reader.info().height, pixels))
+}
+
+#[test]
+fn record_icons_use_the_runtime_key_without_granting_an_origin() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = root.path().join("app.contract");
+    fs::write(
+        root.path().join("app.forma"),
+        "forma editor\nicons\n  icon.gestures = icon(sf \"hand.tap\", role \"pencil\")\n",
+    )
+    .unwrap();
+    let fixed = r#"type Entry = { icon: string }
+component App:
+  derive entries = [Entry(icon="symbol:icon.gestures")]
+  view:
+    column:
+      for entry in entries key=entry.icon:
+        image entry.icon
+"#;
+    let mutable = fixed.replace("derive entries", "state entries: Entry[]");
+    let compile = |source: &str| {
+        fs::write(&entry, source).unwrap();
+        contract::compile_path(&entry).unwrap()
+    };
+    let dynamic = compile(&mutable);
+    assert!(describe(root.path(), &dynamic, false)
+        .err()
+        .unwrap()
+        .contains("declared data origin"));
+    let with_count = mutable.replace(
+        "  view:",
+        "  resource count = fetch() as shape number\n  view:",
+    );
+    let origin =
+        format!("source fetch() -> number:\n  url \"https://example.org/count\"\n{with_count}");
+    for source in [origin.as_str(), fixed] {
+        let plan = compile(source);
+        let app = describe(root.path(), &plan, false).unwrap();
+        let (mut loaded, plan) = decode(&encode(&app, &plan).unwrap()).unwrap();
+        let key = exact_core_plan::icons::resolve_source(&plan, "symbol:icon.gestures").unwrap();
+        assert_eq!(
+            loaded.images.files.remove(&key),
+            Some(artwork::glyph("pencil").unwrap())
+        );
+        assert!(decode(&encode(&loaded, &plan).unwrap()).is_err());
+    }
 }

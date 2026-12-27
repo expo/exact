@@ -1192,6 +1192,30 @@ fn only_linux_keeps_a_dragged_item_in_the_app() {
     }
 }
 
+/// A list that names only values of a drawing leaves the box to its gesture, as an omitted one does.
+#[test]
+fn only_none_turns_off_the_spring_of_a_gesture() {
+    let off = |node: &str, parse| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      {node} gesture=\"pan\" transition="
+        );
+        ["none", " NONE ", "", "stroke-dashoffset 1s", "translate 1s"].map(|text| {
+            let plan = contract::compile(&format!("{source}\"{text}\"\n")).unwrap();
+            let rows = presentation::resolve_for(&plan, parse, AdmissionHost::AndroidCanvas);
+            rows.iter()
+                .any(|(_, row)| row.timing[2].curve == u32::MAX && row.transitions == 1 | 4 | 128)
+        })
+    };
+    for parse in [
+        None,
+        Some(presentation::css_declaration as crate::StyleLink),
+    ] {
+        let svg = "svg width=10 height=10 viewBox=\"0 0 10 10\"";
+        assert_eq!(off("view", parse), [true, true, false, false, false]);
+        assert_eq!(off(svg, parse), [true, true, false, false, false]);
+    }
+}
+
 /// The canvas refuses the bit on every other element.
 #[test]
 fn only_a_scroll_that_zooms_keeps_manipulation() {

@@ -348,6 +348,18 @@ fn controls_begin_at_the_side_at_which_lines_begin() -> Result<()> {
 }
 
 #[test]
+#[ignore = "types in a search field and presses controls in a list box, log, grid and dialog through XCTest"]
+fn search_and_widget_roles_name_their_groups_and_keep_their_controls() -> Result<()> {
+    observe_controls(
+        "widget-roles",
+        "apple/tool/tests/accessibility/widget-roles.contract",
+        false,
+        include_str!("accessibility/WidgetRoles.swift"),
+        "WidgetRoles",
+    )
+}
+
+#[test]
 #[ignore = "opens the menu of a UIKit select through XCTest"]
 fn the_options_of_a_select_say_their_accessible_names() -> Result<()> {
     observe_controls(

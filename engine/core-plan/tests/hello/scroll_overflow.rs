@@ -125,6 +125,8 @@ fn bound_scroll_overflow_requires_a_clipped_horizontal_port() {
             links.contains(&format!("bound_clips::<{lists}>()")),
             "{port}"
         );
+        // An axis that only scrolls needs no reader for a chosen clip.
+        assert!(exact_core_plan::bound_clips::<false>().choice.is_none());
         let mut stripped = exact_core_link::DYNAMIC;
         stripped.clips = Some(exact_core_plan::CLIPS);
         let missing = stripped.admit(&plan).unwrap().missing;

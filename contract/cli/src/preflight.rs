@@ -839,6 +839,8 @@ impl ModuleRequirements {
                                 pointer: pointer.into(),
                                 remedy: if browser && slice_name == local::webview::BROWSER {
                                     crate::module_targets::browser_refusal(target) + &kept
+                                } else if name == local::NOTIFICATIONS && matches!(slice_name, "badge" | "push") {
+                                    format!("Remove `{op}` from `{name}` on `{target}`. {reason}{kept}")
                                 } else {
                                     format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}{kept}")
                                 },

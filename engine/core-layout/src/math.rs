@@ -512,10 +512,35 @@ fn linear_px(px: f64) -> CalcValue {
     CalcValue::Linear(CalcExpression::pixels(px))
 }
 
+/// Whether a calculation has only the binding's number and constants.
+fn settled(ops: &[MathOp], idx: u16) -> bool {
+    let all = |start: u16, len: u16| (start..start.saturating_add(len)).all(|i| settled(ops, i));
+    match ops.get(usize::from(idx)) {
+        Some(MathOp::InputPx | MathOp::Px(_) | MathOp::Number(_)) => true,
+        Some(&(MathOp::Input(i) | MathOp::Negate(i) | MathOp::Invert(i))) => settled(ops, i),
+        Some(
+            &(MathOp::Sum(s, l) | MathOp::Product(s, l) | MathOp::Min(s, l) | MathOp::Max(s, l)),
+        ) => all(s, l),
+        Some(&MathOp::Clamp(lo, value, hi)) => [lo, value, hi]
+            .into_iter()
+            .all(|i| i == u16::MAX || settled(ops, i)),
+        _ => false,
+    }
+}
+
 fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
     let op = operation(ops, idx, env)?;
     if let Some(px) = px_leaf(op, env) {
         return px.map(linear_px);
+    }
+    // Such a calculation is one value to the parser when the number is written out. Evaluating it
+    // whole keeps the terms from being narrowed before they are added.
+    if settled(ops, idx) {
+        match scalar_check(ops, idx, &mut false)?.0 {
+            0 => return eval_scalar(ops, idx, env).map(CalcValue::Number),
+            1 => return eval_scalar(ops, idx, env).map(linear_px),
+            _ => {}
+        }
     }
     match op {
         MathOp::Percent(p) => Some(CalcValue::Linear(linear(f64::from(p), 0.))),
@@ -607,22 +632,13 @@ pub fn eval_ops<'a>(
                 LengthValue::Percent(p / 100.0)
             })
         }
-        MathOp::Calc(0., _) => expression(ops, root, env, signed, intern_calc),
-        MathOp::Calc(p, v) => {
-            let expr = linear(f64::from(p), f64::from(v));
-            let val = if signed {
-                CalcValue::Linear(expr)
+        MathOp::Calc(p, v) if p != 0. => {
+            let expr = CalcValue::Linear(linear(f64::from(p), f64::from(v)));
+            Some(LengthValue::Calc(intern_calc(if signed {
+                expr
             } else {
-                CalcValue::compare(
-                    CalcFunction::Max,
-                    vec![
-                        CalcValue::Linear(CalcExpression::default()),
-                        CalcValue::Linear(expr),
-                    ],
-                )
-                .ok()?
-            };
-            Some(LengthValue::Calc(intern_calc(val)))
+                at_least_zero(expr)?
+            })))
         }
         MathOp::Viewport(axis, n) => clamp_px(vp_basis(axis, env.viewport) * n / 100.0, signed),
         _ => expression(ops, root, env, signed, intern_calc),
@@ -696,6 +712,21 @@ fn scalar_check(ops: &[MathOp], idx: u16, percent: &mut bool) -> Option<(i8, usi
     }
 }
 
+/// A length that still needs a definite basis.
+fn zero_percent(px: f32) -> CalcValue {
+    CalcExpression {
+        px: f64::from(px),
+        percent: AuthoredPercentage::from_basis_points(0),
+        ..Default::default()
+    }
+    .into()
+}
+
+fn at_least_zero(value: CalcValue) -> Option<CalcValue> {
+    let zero = CalcValue::Linear(CalcExpression::default());
+    CalcValue::compare(CalcFunction::Max, vec![zero, value]).ok()
+}
+
 // Evaluate all terms before narrowing a length or clamping a size.
 fn expression(
     ops: &[MathOp],
@@ -712,12 +743,8 @@ fn expression(
     if scalar_check(ops, root, &mut percent).is_some() {
         let px = narrow_px(eval_scalar(ops, root, env)?);
         if percent {
-            let value = CalcExpression {
-                px: f64::from(if signed { px } else { px.max(0.) }),
-                percent: AuthoredPercentage::from_basis_points(0),
-                ..Default::default()
-            };
-            return Some(LengthValue::Calc(intern_calc(value.into())));
+            let px = if signed { px } else { px.max(0.) };
+            return Some(LengthValue::Calc(intern_calc(zero_percent(px))));
         }
         return clamp_px(px, signed);
     }
@@ -726,14 +753,13 @@ fn expression(
         let v = narrow_px(eval_scalar(ops, root, env)?);
         return clamp_px(v, signed);
     }
-    let val = if signed {
+    // CSS Values 4 §10.9: a calculation that is not a number is zero, whatever its percentage.
+    let val = if calc.has_nan() {
+        zero_percent(0.)
+    } else if signed {
         calc
     } else {
-        CalcValue::compare(
-            CalcFunction::Max,
-            vec![CalcValue::Linear(CalcExpression::default()), calc],
-        )
-        .ok()?
+        at_least_zero(calc)?
     };
     Some(LengthValue::Calc(intern_calc(val)))
 }
