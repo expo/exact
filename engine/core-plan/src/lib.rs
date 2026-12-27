@@ -1134,7 +1134,7 @@ impl Links {
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
-                return metadata(!apple && !preview || authored);
+                return Some(Lower::Metadata);
             }
             #[cfg(exact_timeouts)]
             if self.decoder.tables.timeouts && key == "table.timeouts" {

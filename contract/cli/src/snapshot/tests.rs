@@ -1302,3 +1302,29 @@ fn a_widget_icon_uses_the_admitted_manifest() {
         std::panic::resume_unwind(error);
     }
 }
+
+#[test]
+fn a_widget_refuses_only_a_dial_colour_its_plan_keeps() {
+    let temp = TempDir::new();
+    let dir = &temp.0;
+    let manifest = json!({"app":{"id":"test.snapshot","name":"Test"},
+        "widgets":[{"kind":"card","families":["systemSmall"],"component":"Card",
+        "props":"Props","refresh":"refreshCard","preview":{"title":"Next"}}]});
+    std::fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.join("app.forma"), "forma sample\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink.card = oklch(0.5 0.1 hue)  scheme=fixed\n").unwrap();
+    let manifest = Manifest::read(dir).unwrap();
+    let compile = |view| {
+        std::fs::write(dir.join("app.contract"), source(view, "", "")).unwrap();
+        compile_entries(dir, &manifest)
+    };
+    compile("    text title").unwrap();
+    let errors = compile("    text title color=\"ink.card\"")
+        .err()
+        .expect("a widget keeps one colour");
+    assert!(
+        errors.iter().any(|e| e.id == "snapshot-color"
+            && e.message.contains("`ink.card`")
+            && e.message.contains("follows a dial")),
+        "{errors:?}"
+    );
+}

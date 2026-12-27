@@ -106,7 +106,7 @@ fn expression(e: &Expr, file: &File, depth: usize, errors: &mut Vec<CompileError
     }
 }
 
-fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
+fn attrs(tag: &str, attrs: &[Attr], colours: &[String], errors: &mut Vec<CompileError>) {
     for a in attrs {
         let fail = |id, edit: &str| refusal(id, format!("`{}` on `{tag}`: {edit}", a.name), a.span);
         if a.name == "hatch" {
@@ -120,7 +120,19 @@ fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
         };
         match target {
             Some(AttrTarget::Handler(_)) => errors.push(fail("snapshot-handler", "a snapshot handler cannot navigate or take input; make it a `link href=…` (button and toggle intents are stage 2)")),
-            Some(AttrTarget::Styles(_) | AttrTarget::Shorthand) => values::attribute(a, errors, false),
+            Some(AttrTarget::Styles(_) | AttrTarget::Shorthand) => {
+                let colour = a.name.ends_with("color") || matches!(a.name.as_str(), "background" | "background-image" | "border" | "box-shadow");
+                let follows = colours.iter().find(|name| colour && {
+                    !values::choices(&a.value, &|value| {
+                        !matches!(value, Expr::Str(text, _) if crate::forma_uses::names(text, name))
+                    })
+                });
+                if let Some(name) = follows {
+                    errors.push(fail("snapshot-color", &format!("`{name}` follows a dial that changes while the app runs. Use an sRGB colour or a system colour role in a snapshot.")));
+                } else {
+                    values::attribute(a, errors, false);
+                }
+            }
             Some(AttrTarget::Surface | AttrTarget::MediaMetadata | AttrTarget::DataTransfer) => errors.push(fail("snapshot-request", "render only supplied props; move this work into the refresh function and use an image")),
             Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p))
                 if !admits_prop(p) => {
@@ -132,6 +144,22 @@ fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
 }
 
 fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>> {
+    let colours: Vec<_> = file
+        .design
+        .as_ref()
+        .filter(|design| design.text.contains("runtime"))
+        .and_then(|design| exact_forma::check(&design.text, &contract_lower::forma_vocab()).ok())
+        .into_iter()
+        .flat_map(|folded| folded.tokens)
+        .filter(|token| {
+            token
+                .values
+                .iter()
+                .filter_map(exact_forma::Value::color)
+                .any(|colour| colour.follows().next().is_some())
+        })
+        .map(|token| token.name)
+        .collect();
     let mut errors = Vec::new();
     for c in &file.components {
         for t in &c.tasks {
@@ -196,7 +224,7 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
                     };
                     errors.push(refusal(id, format!("`{tag}` has no snapshot drawing; replace it with boxes, text, an image or a link"), *span));
                 }
-                attrs(tag, a, &mut errors);
+                attrs(tag, a, &colours, &mut errors);
                 if tag == "image" {
                     if let Some(src) = a
                         .iter()
@@ -236,13 +264,13 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
             }
             Node::Let { value, .. } => expression(value, file, 0, &mut errors),
             Node::WithStyle { attrs: a, .. } => {
-                attrs("with style", a, &mut errors);
+                attrs("with style", a, &colours, &mut errors);
                 for attr in a {
                     expression(&attr.value, file, 0, &mut errors);
                 }
             }
             Node::Section { attrs: a, when, .. } => {
-                attrs("section", a, &mut errors);
+                attrs("section", a, &colours, &mut errors);
                 for attr in a {
                     expression(&attr.value, file, 0, &mut errors);
                 }
@@ -254,7 +282,12 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
         });
     }
     for s in file.styles.iter().filter(|s| styles.contains(&s.name)) {
-        attrs(&format!("style {}", s.name), &s.attrs, &mut errors);
+        attrs(
+            &format!("style {}", s.name),
+            &s.attrs,
+            &colours,
+            &mut errors,
+        );
     }
     if errors.is_empty() {
         Ok(())
