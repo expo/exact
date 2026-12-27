@@ -447,7 +447,10 @@ pub(crate) fn current(plan: &Plan) -> String {
 pub(crate) fn pairs_face_colors(plan: &Plan) -> bool {
     let replies = &plan.facts.replies;
     (replies.atoms || !replies.atom_texts.is_empty())
-        && plan.strings.iter().any(|text| text.contains("light-dark("))
+        && plan
+            .strings
+            .iter()
+            .any(|text| text.trim_start().starts_with("light-dark("))
 }
 
 /// The entries of an object from the name of each theme colour to its CSS. A face that arrives in
@@ -578,7 +581,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         let themed = !colors.is_empty();
         if themed {
             js.push_str(&format!(
-                "function atomColor(color){{return {{{colors}}}[color.trim()]??color}}\n"
+                "function atomColor(color){{return {{{colors}}}[color?.trim()]??color}}\n"
             ));
         }
         // The sections of `theme` lie inside those of `atoms`, which lie inside the others.

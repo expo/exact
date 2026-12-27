@@ -934,11 +934,12 @@ impl Hooks {
                     // `disabled` is the option's own state, without its group's.
                     (true, true) => "if(!o.matches(':disabled')&&!c.has())c.set(undefined,i);",
                 }),
-                // Without a value the choice is the person's once it leaves the option written here.
-                // The reader's comparisons find it under `undefined` too.
-                ("picked", pick(self.select_default, "const at=n.selectedIndex;if(n.model===undefined&&at>0&&(n._picked||=n._default&&n.options[at]!==n._default))n._choices.set(undefined,at);")),
-                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined&&!n._picked?0:")),
-                ("written", pick(self.select_default, "if(!n._picked)n._default=n.options[i];")),
+                // Without a value the choice is the person's while the list has it. The reader's
+                // comparisons find it under `undefined` too.
+                ("picked", pick(self.select_default, "const p=n._picked;if(p!==undefined)if(n._choices.has(p))n._choices.set(undefined,n._choices.get(p));else n._picked=undefined;")),
+                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined&&n._picked===undefined?0:")),
+                // Capture runs before the select's own reader, whose action can take the option away.
+                ("listen", pick(self.select_default, "if(!n._listens){n._listens=true;n.addEventListener('input',()=>{n._picked=n.value},true);}")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();
         let observed = pick(

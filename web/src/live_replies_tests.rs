@@ -103,6 +103,30 @@ component Tokens:
     }
 }
 
+/// A page follows the colour scheme for a pair that a face can have, and not for words about one.
+#[test]
+fn only_a_pair_of_colours_makes_a_page_with_atoms_follow_the_scheme() {
+    for (words, color, follows) in [
+        ("Write light-dark(a, b) in CSS", "#123456", false),
+        ("Plain", " light-dark(#123456, #abcdef)", true),
+    ] {
+        let (_temp, request) = crate::regressions_tests::fixture(&format!(
+            "atom mention prefix=\"@\"
+component Tokens:
+  state draft = \"@ada\"
+  view:
+    column:
+      text \"{words}\"
+      textarea bind=draft atoms=\"mention\" atomFaces=[AtomFace(source=\"@ada\", label=\"\", icon=\"\", title=\"\", color=\"{color}\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")] aria-label=\"Draft\"
+"
+        ));
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert_eq!(html.contains("color-scheme:light dark"), follows, "{html}");
+    }
+}
+
 /// Only Markdown draws the box of a task, so a field with atoms alone does not listen for a press on it.
 #[test]
 fn a_plain_atom_field_links_no_task_box() {

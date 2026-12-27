@@ -8,6 +8,10 @@ component App:
     grades = ["good", "hard", "again"]
   action drop:
     grades = ["hard", "again"]
+  action add:
+    grades = ["easy", "hard", "again"]
+  action restore:
+    grades = ["again", "hard", "good"]
   action close:
     closed = !closed
   view:
@@ -23,7 +27,12 @@ component App:
       select value="basic" change=see aria-label="Kept" testId="controlled":
         option "Basic" value="basic"
         option "Cloze" value="cloze"
+      select aria-label="Again" testId="silent":
+        for grade in grades key=grade:
+          option grade value=grade
       text seen testId="seen"
       button "Turn" press=turn testId="turn"
       button "Close" press=close testId="close"
       button "Drop" press=drop testId="drop"
+      button "Add" press=add testId="add"
+      button "Restore" press=restore testId="restore"

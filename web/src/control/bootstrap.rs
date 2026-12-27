@@ -11,7 +11,9 @@ impl Hooks {
         if self.input_text() && !startup && !gestures {
             return Ok(self.text_history());
         }
-        let unread = pick(self.unread, "const controlObserve=e=>{const n=e.target;if(n._control===1&&!n._reader)controlRepair(n)};r.addEventListener('input',controlObserve,true);");
+        // A select without a value has nothing to repair.
+        let free = pick(self.select_default, "&&!(n.localName==='select'&&n.model===undefined)");
+        let unread = optional(self.unread, || format!("const controlObserve=e=>{{const n=e.target;if(n._control===1&&!n._reader{free})controlRepair(n)}};r.addEventListener('input',controlObserve,true);"));
         let restore = self.input || self.change;
         let select = pick(self.select, if self.ordinary {
             "n.localName==='select'?n.options[n._choices?.get(n.model)??0]?.value:"

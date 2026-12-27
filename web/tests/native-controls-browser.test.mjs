@@ -200,7 +200,7 @@ test('an option in a disabled group is no default choice', async () => {
   });
 });
 async function unboundChoices(e, send) {
-  const read = () => e(`['flat','grouped','controlled','seen'].map(id => (n => n.value ?? n.textContent)(document.querySelector('[data-testid=' + id + ']')))`);
+  const read = () => e(`['flat','grouped','silent','controlled','seen'].map(id => (n => n.value ?? n.textContent)(document.querySelector('[data-testid=' + id + ']')))`);
   const choose = async (id, prefix, value) => {
     await e(`document.querySelector('[data-testid=${id}]').blur()`);
     await selectByTyping(e, send, prefix, value, undefined, `[data-testid=${id}]`);
@@ -208,23 +208,30 @@ async function unboundChoices(e, send) {
   };
   const press = async id => { await pointer(e, send, `[data-testid=${id}]`); return read(); };
   return [
-    await read(), await choose('flat', 'g', 'good'), await choose('grouped', 'c', 'cloze'), await choose('controlled', 'c', 'cloze'),
+    await read(), await choose('flat', 'g', 'good'), await choose('grouped', 'c', 'cloze'), await choose('silent', 'h', 'hard'), await choose('controlled', 'c', 'cloze'),
     await press('turn'), await press('close'), await press('close'), await press('drop'),
+    await press('add'), await press('restore'), await press('close'),
   ];
 }
 const unboundRows = [
-  ['again', 'basic', 'basic', ''],
-  ['good', 'basic', 'basic', 'good '],
-  ['good', 'cloze', 'basic', 'good cloze '],
-  // The third select has a value, which its action leaves alone.
-  ...Array(4).fill(['good', 'cloze', 'basic', 'good cloze cloze ']),
-  ['hard', 'cloze', 'basic', 'good cloze cloze '],
+  ['again', 'basic', 'again', 'basic', ''],
+  ['good', 'basic', 'again', 'basic', 'good '],
+  ['good', 'cloze', 'again', 'basic', 'good cloze '],
+  // The third select has no action, and its choice is kept all the same.
+  ['good', 'cloze', 'hard', 'basic', 'good cloze '],
+  // The fourth has a value, which its action leaves alone.
+  ...Array(4).fill(['good', 'cloze', 'hard', 'basic', 'good cloze cloze ']),
+  // The choice left with its option and does not come back with it. A disabled select shows no default.
+  ...['hard', 'easy', 'again', ''].map(value => [value, 'cloze', 'hard', 'basic', 'good cloze cloze ']),
 ];
 test('a select without a value keeps a choice until its option leaves', async () => {
   expect(await page('select-unbound', unboundChoices)).toEqual(unboundRows);
 });
-test('a select that goes back to its first option fails that check', async () => {
-  expect(await page('select-unbound', unboundChoices, s => once(s, 'n._picked||=', 'n._picked&&='))).not.toEqual(unboundRows);
+for (const [fault, from, to] of [
+  ['forgets the choice', 'n._picked=n.value', '0'],
+  ['keeps a choice whose option left', 'else n._picked=undefined', ''],
+]) test(`a select that ${fault} fails that check`, async () => {
+  expect(await page('select-unbound', unboundChoices, s => once(s, from, to))).not.toEqual(unboundRows);
 });
 test('a button renames and enables a group on a page with no other control', async () => {
   await page('select-group-heading', async (e, send) => {
@@ -610,7 +617,7 @@ async function suggestions(e, send) {
   expect(await picture()).not.toBe(marked);
   await e(`${slider}.setAttribute('list', document.querySelector('datalist').id)`);
   expect(await picture()).toBe(marked);
-  expect(await e(`[...document.querySelectorAll('datalist')].map(n => n.getClientRects().length)`)).toEqual([0, 0, 0, 0, 0]);
+  expect(await e(`[...document.querySelectorAll('datalist')].map(n => n.getClientRects().length)`)).toEqual([0, 0, 0, 0, 0, 0]);
   expect(await offered('goal')).toEqual(['5', '10', '15', '20', '25']);
   // A mark moves nothing: each key moves by the step, and the ends hold.
   await e(`${slider}.focus()`);
@@ -629,7 +636,7 @@ async function suggestions(e, send) {
   expect(await chosen()).toBe('5 minutes, Quince');
   // The browser's own picker offers the values. Its choice reaches the app as a typed one does.
   for (const [id, type, values] of [
-    ['day', 'date', ['2026-12-24', '2026-12-31']], ['time', 'time', ['09:00', '18:30']], ['ink', 'color', ['#112233', '#abcdef']],
+    ['day', 'date', ['2026-12-24', '2026-12-31']], ['start', 'datetime-local', ['2026-12-24T09:00', '2026-12-31T18:30']], ['time', 'time', ['09:00', '18:30']], ['ink', 'color', ['#112233', '#abcdef']],
   ]) {
     const field = `document.querySelector('[data-testid=${id}]')`;
     expect(await e(`[${field}.type, ${field}.list.id]`)).toEqual([type, id + 's']);
