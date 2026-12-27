@@ -33,6 +33,13 @@ internal class ExactPredictiveBackRenderer(
     private var leaving: RenderNode? = null
     private var leavingIsNew = false
 
+    /** A picture of a page that can leave is being taken. It holds nothing from the views in the page. */
+    var recording = false
+        private set
+
+    /** The touch began on a page that was going away. */
+    var takesTouch = false
+
     private var exitSnapshot: RenderNode? = null
     private var exitHasSnapshot: Boolean = false
     private var exitAbsX: Float = 0f
@@ -119,8 +126,7 @@ internal class ExactPredictiveBackRenderer(
         hasVideoDescendant: Boolean,
         drawBody: (Canvas) -> Unit,
     ) {
-        val canCaptureExitSnapshot = !hasVideoDescendant && node.kind != KIND_VIDEO &&
-            !hasEditableDescendant(scene, node.id)
+        val canCaptureExitSnapshot = !hasVideoDescendant && node.kind != KIND_VIDEO
         val rw = ceil(wPx).toInt().coerceAtLeast(1)
         val rh = ceil(hPx).toInt().coerceAtLeast(1)
         val recordExit = canCaptureExitSnapshot &&
@@ -148,9 +154,11 @@ internal class ExactPredictiveBackRenderer(
             val rn = exitSnapshot ?: RenderNode("pb-exit").also { exitSnapshot = it }
             rn.setPosition(0, 0, rw, rh)
             val rec = rn.beginRecording(rw, rh)
+            recording = true
             try {
                 drawOutgoingCardContents(rec, scene, node, isDarkMode, wPx, hPx, radius, pbFrame, drawBody)
             } finally {
+                recording = false
                 rn.endRecording()
             }
             rn.alpha = pbFrame.outgoingAlpha
@@ -255,22 +263,46 @@ internal class ExactPredictiveBackRenderer(
         canvas.restoreToCount(save)
     }
 
-    private fun hasEditableDescendant(scene: SceneState, rootId: Int): Boolean {
-        if (scene.editableIds.isEmpty()) return false
-        for (eid in scene.editableIds) {
-            if (ExactPredictiveBack.isDescendantOrSelf(scene, eid, rootId)) return true
-        }
-        return false
+    /** Draw the picture of the old page over `page`, which has taken its place. */
+    fun drawOver(canvas: Canvas, scene: SceneState, page: Int, frame: ExactPredictiveBack.StackFrame) {
+        val picture = leaving ?: return
+        if (frame.outgoingAlpha <= 0f || !canvas.isHardwareAccelerated) return
+        val save = canvas.save()
+        val clip = FloatArray(4)
+        if (ExactPredictiveBack.computeAncestorClipRect(scene, page, density, clip)) canvas.clipRect(clip[0], clip[1], clip[2], clip[3])
+        val origin = ExactPredictiveBack.absOriginPx(scene, page, density)
+        canvas.translate(ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
+        picture.alpha = frame.outgoingAlpha
+        picture.translationX = frame.outgoingTxPx
+        canvas.drawRenderNode(picture)
+        canvas.restoreToCount(save)
     }
 
-    /** Keep how a page looks that the next change removes. */
-    fun recordLeaving(widthPx: Float, heightPx: Float, drawBody: (Canvas) -> Unit) {
+    /**
+     * Keep how `page` looks before it goes. One that goes `over` the next page gets a surface, or both
+     * would show at once.
+     */
+    fun recordLeaving(
+        scene: SceneState,
+        page: SceneNode,
+        widthPx: Float,
+        heightPx: Float,
+        isDarkMode: Boolean,
+        over: Boolean,
+        drawBody: (Canvas) -> Unit,
+    ) {
         val picture = RenderNode("page-leaving")
         picture.setPosition(0, 0, ceil(widthPx).toInt(), ceil(heightPx).toInt())
         val canvas = picture.beginRecording(picture.width, picture.height)
+        recording = true
         try {
+            if (over) {
+                surfacePaint.color = ExactPredictiveBack.resolveCardSurfaceColor(scene, page.id, isDarkMode)
+                canvas.drawRect(0f, 0f, widthPx, heightPx, surfacePaint)
+            }
             drawBody(canvas)
         } finally {
+            recording = false
             picture.endRecording()
         }
         leaving = picture
@@ -283,9 +315,10 @@ internal class ExactPredictiveBackRenderer(
         if (!shows) leaving = null
     }
 
-    fun discardExitSnapshot() {
+    /** The picture of a page that leaves keeps its size, so it stays when the window is `resized`. */
+    fun discardExitSnapshot(resized: Boolean = false) {
         // The change that ends one motion can start the next.
-        if (!leavingIsNew) leaving = null
+        if (!leavingIsNew && !resized) leaving = null
         exitHasSnapshot = false
         exitHasAncestorClip = false
         exitFrame = null

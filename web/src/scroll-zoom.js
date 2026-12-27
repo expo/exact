@@ -41,9 +41,11 @@ function dress(box,{child,look,block,touch}){
   if(block)child.style.display='block';
   if(touch)box.style.touchAction=touch;
 }
-// Scroll offsets can already be clamped to the new layout when ResizeObserver runs.
-function remember(box,state){
-  state.offset=[box.scrollLeft,box.scrollTop];
+// A resize needs the actual scroll before the browser clamps it. A wheel
+// tick can also use the fraction we rounded away, until that axis moves.
+function position(box,prior){
+  return [box.scrollLeft,box.scrollTop].map((actual,i)=>
+    actual===prior?.[i].actual?prior[i]:{actual,precise:actual});
 }
 function fitted(child,size){
   const w=child.naturalWidth,h=child.naturalHeight;
@@ -70,27 +72,33 @@ function draw(box,state,z=state.z){
   if(resized){
     stop(state);
     const before=fitted(state.child,old.size),after=fitted(state.child,m.size);
-    const [left,top]=state.offset.map((offset,i)=>{
-      const distance=offset+old.port[i]/2-old.to[i]-old.size[i]*z/2;
+    const [left,top]=state.offset.map(({actual},i)=>{
+      const distance=actual+old.port[i]/2-old.to[i]-old.size[i]*z/2;
       return to[i]+m.size[i]*z/2+distance*after[i]/before[i]-m.port[i]/2;
     });
     box.scrollTo({left,top,behavior:'instant'});
   }
-  remember(box,state);
+  state.offset=position(box);
   return {to,size:m.size};
 }
 // The point of the child, from 0 to 1 on each axis, under `at` in the port.
 function under(box,state,at){
   const m=measure(box,state),from=place(m,state.z,state.rtl);
-  return [box.scrollLeft,box.scrollTop].map((offset,i)=>(offset+at[i]-from[i])/(m.size[i]*state.z));
+  return position(box,state.offset).map(({precise},i)=>(precise+at[i]-from[i])/(m.size[i]*state.z));
 }
 // Zooms to `z` with the child's `point` under `at`, as near as the extent allows.
 function zoom(box,state,z,point,at){
   const shown=draw(box,state,z);
   if(!shown)return;
-  const [left,top]=[0,1].map(i=>shown.to[i]+point[i]*shown.size[i]*state.z-at[i]);
-  box.scrollTo({left,top,behavior:'instant'});
-  remember(box,state);
+  const extent=[box.scrollWidth-box.clientWidth,box.scrollHeight-box.clientHeight];
+  const rounded=extent.map((limit,i)=>{
+    const offset=shown.to[i]+point[i]*shown.size[i]*state.z-at[i];
+    const low=i===0&&state.rtl?-limit:0;
+    const precise=Math.max(low,Math.min(low+limit,offset));
+    return {actual:Math.round(precise),precise};
+  });
+  box.scrollTo({left:rounded[0].actual,top:rounded[1].actual,behavior:'instant'});
+  state.offset=position(box,rounded);
 }
 function glide(box,state,z,at){
   const point=under(box,state,at),from=state.z,start=performance.now();
@@ -113,7 +121,7 @@ function listen(box,state,signal){
     const m=state.layout;
     if(state.z<=1||!m)return;
     const {port,size}=measure(box,state);
-    if([0,1].every(i=>port[i]===m.port[i]&&Math.abs(size[i]-m.size[i])<=1))remember(box,state);
+    if([0,1].every(i=>port[i]===m.port[i]&&Math.abs(size[i]-m.size[i])<=1))state.offset=position(box,state.offset);
   },{signal});
   const spot=e=>{
     const outer=box.getBoundingClientRect(),around=outer.width/box.offsetWidth||1;
@@ -208,7 +216,7 @@ function find(records){
     if(state.child===child)continue;
     if(state.child)sizes.unobserve(state.child);
     stop(state);
-    Object.assign(state,{child,z:1,moved:[0,0],look:''});
+    Object.assign(state,{child,z:1,layout:null,offset:null,moved:[0,0],look:''});
     if(!child)continue;
     state.block=getComputedStyle(child).display==='inline';
     dress(box,state);
