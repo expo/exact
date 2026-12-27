@@ -48,9 +48,22 @@ The video's `pictureinpictureerror` handler receives the browser's error name, `
 
 Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one.
 
-### Float a video on iOS and macOS
+### Float a video in an app
 
-The same commands, events and `disablepictureinpicture` work in standalone iOS and macOS apps.
+The same commands, events and `disablepictureinpicture` work in Android apps and in standalone iOS and macOS apps.
+
+`pictureinpictureerror` receives one of these names:
+
+| Name | Reason |
+| --- | --- |
+| `InvalidStateError` | The video has not loaded or has `disablepictureinpicture=true` |
+| `NotSupportedError` | The device has no floating windows. An iPhone in the simulator is one |
+| `NotAllowedError` | The system opened no window. iOS and macOS wait two seconds for it. On Android, a person can turn picture in picture off for each app |
+| `UnknownError` | The window failed to open |
+
+Linux and Windows apps read `false` for the capability and must leave out the commands and events.
+
+#### iOS and macOS
 
 On iOS, the film plays on behind other apps, so add the `audio` background mode to `app.json`. Without it, `exact check ios` refuses the commands and events:
 
@@ -65,16 +78,17 @@ The system's own button appears on a video with `controls=true`, unless you set 
 - The person's close button also pauses the film.
 - On macOS, the controls leave the page while a window from `requestPictureInPicture` is open.
 
-`pictureinpictureerror` receives one of these names:
+#### Android
 
-| Name | Reason |
-| --- | --- |
-| `InvalidStateError` | The video has not loaded or has `disablepictureinpicture=true` |
-| `NotSupportedError` | The device has no floating windows. An iPhone in the simulator is one |
-| `NotAllowedError` | The system opened no window within two seconds |
-| `UnknownError` | The window failed to open |
+Android shrinks the whole app to the small window. Exact shows only the video there and hides the rest of the page, so you write nothing for it. The page keeps its size and its scroll position.
 
-Android, Linux and Windows apps read `false` for the capability and must leave out the commands and events. Omit `disablepictureinpicture` on Android.
+- The build declares picture in picture in the Android manifest when the app uses one of the commands or events. `app.json` needs no setting.
+- The video plays on while the person uses another app. Your app can still pause it, change its source or go to another page.
+- When the person expands the window, the page returns with the video playing in it. If your app has gone to another page, the video stops and keeps its place.
+- When the person closes the window, the app goes to the background and its player closes. The video continues from the same place when they come back.
+- `exitPictureInPicture()`, `disablepictureinpicture=true` and removing the video close the window in the same way.
+- `pictureInPictureEnabled` is `false` on a device without picture in picture.
+- A video with `alpha="stacked"` cannot float and reports `InvalidStateError`.
 
 ## Early input
 
