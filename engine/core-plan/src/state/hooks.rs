@@ -730,7 +730,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         image.context = ctx.clone();
                     }
                     let value = match eval(&body, p, &mut image) {
-                        Err(e) if e.refused() && field.unsets_on_refusal() => None,
+                        Err(e)
+                            if e.refused()
+                                && (field.unsets_on_refusal() || settlement::mode_pin(field)) =>
+                        {
+                            None
+                        }
                         v => Some(v.map_err(|e| format!("binding {}: {e:?}", b_id.0))?),
                     };
                     let style = if SELECT & crate::BOUND_STYLE != 0

@@ -5,8 +5,9 @@ fn player() -> String {
     let (view, _) = include_str!("../../../video/Audio.swift")
         .split_once("extension SessionView {")
         .unwrap();
+    let silence = include_str!("Silence.swift");
     let player = include_str!("../../../video/AudioPlayer.swift");
-    format!("enum SceneNativeEvent {{ case play, pause, ended, mediaerror, timeupdate, durationchange }}\n{player}\n{view}")
+    format!("enum SceneNativeEvent {{ case play, waiting, playing, pause, ended, mediaerror, timeupdate, durationchange }}\n{player}\n{silence}\n{view}")
 }
 
 #[test]
@@ -16,6 +17,7 @@ fn foreground_audio_loops_pauses_and_releases_on_retirement() {
     let probe = include_str!("../AudioPlayback.swift");
     let policy = exact_apple_tool::admit::Playback {
         audio_reports: true,
+        audio_buffering: true,
         audio_ticks: true,
         ..Default::default()
     }
@@ -99,8 +101,10 @@ fn foreground_audio_symbols_are_absent_from_hello() {
 fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let policy = exact_apple_tool::admit::Playback {
         audio: true,
+        remote_seek: true,
         audio_reports: true,
-        audio_ticks: false,
+        audio_buffering: true,
+        audio_ticks: true,
         audio_level: false,
         video_seek: false,
         video_reports: false,

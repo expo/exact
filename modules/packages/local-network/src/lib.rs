@@ -54,16 +54,20 @@ pub fn schema() -> ModuleSchema {
         .into_iter()
         .map(|target| {
             let adapter = match target {
-                Target::Ios | Target::Macos => Some(("NWBrowser", "swift/LocalNetwork.swift")),
-                Target::Android => Some(("NsdManager", "android/LocalNetwork.kt")),
-                Target::Web | Target::Linux | Target::Windows | Target::Tvos => None,
+                Target::Ios | Target::Macos => {
+                    Some(("NWBrowser", Some("swift/LocalNetwork.swift")))
+                }
+                Target::Android => Some(("NsdManager", Some("android/LocalNetwork.kt"))),
+                // The adapter is part of the Linux host.
+                Target::Linux => Some(("org.freedesktop.Avahi", None)),
+                Target::Web | Target::Windows | Target::Tvos => None,
             };
-            if let Some((_, path)) = adapter {
+            if let Some((_, source)) = adapter {
                 supported.push(target);
-                contributions.push(BundleContribution::AdapterSources {
+                contributions.extend(source.map(|path| BundleContribution::AdapterSources {
                     target,
                     paths: vec![path.into()],
-                });
+                }));
             }
             TargetSupport {
                 target,
@@ -72,12 +76,12 @@ pub fn schema() -> ModuleSchema {
                 refusal_reason: match target {
                     Target::Web => Some(
                         "A page cannot search the local network, and one from HTTPS cannot \
-                         talk to a device in plain HTTP. iOS, macOS and Android can do both."
+                         talk to a device in plain HTTP. iOS, macOS, Android and Linux can do both."
                             .into(),
                     ),
                     _ => adapter.is_none().then(|| {
                         "Let the person type the device's address instead. \
-                         iOS, macOS and Android can search for it."
+                         iOS, macOS, Android and Linux can search for it."
                             .into()
                     }),
                 },

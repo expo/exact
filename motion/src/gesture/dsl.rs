@@ -119,7 +119,7 @@ impl GestureDsl {
 /// - Combinators: `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j [, gap=0.25])`,
 ///   `require-failure(i, j)`.
 pub fn parse_gesture_dsl(input: &str) -> Result<GestureDsl, GestureError> {
-    let parsed = parse_clauses(input)?;
+    let parsed = parse_clauses(input, SwipeHaptic::Outward)?;
     if !parsed.relations.is_empty() {
         // Validate combinators against the same recognizer groups the runtime installs.
         super::GestureRuntime::new().register_clauses(1, &parsed)?;
@@ -127,7 +127,10 @@ pub fn parse_gesture_dsl(input: &str) -> Result<GestureDsl, GestureError> {
     Ok(parsed)
 }
 
-pub(super) fn parse_clauses<'a>(input: &'a str) -> Result<GestureDsl, GestureError> {
+pub(super) fn parse_clauses<'a>(
+    input: &'a str,
+    default: SwipeHaptic,
+) -> Result<GestureDsl, GestureError> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(GestureError::InvalidSpec(
@@ -148,7 +151,7 @@ pub(super) fn parse_clauses<'a>(input: &'a str) -> Result<GestureDsl, GestureErr
         }
         let name = split_call_into(item, &mut args)?;
         match name {
-            "swipe" => clauses.push(GestureClause::Program(parse_swipe(&args)?)),
+            "swipe" => clauses.push(GestureClause::Program(parse_swipe(&args, default)?)),
             "detents" => clauses.push(GestureClause::Program(parse_detents(&args)?)),
             "height-drag" => clauses.push(GestureClause::Program(parse_height_drag(&args)?)),
             "photo-transform" => {
@@ -337,14 +340,13 @@ fn with_scroll(mut prog: GestureProgram, scroll: ScrollPolicy) -> GestureProgram
     prog
 }
 
-fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
+fn parse_swipe(args: &[&str], mut haptic: SwipeHaptic) -> Result<GestureProgram, GestureError> {
     let mut dir = CommitDirection::Positive;
     let mut knee = SWIPE_KNEE;
     let mut percent = None;
     let mut resistance = SWIPE_RESISTANCE;
     let mut committed_target = None;
     let mut press_ends_at_knee = false;
-    let mut haptic = SwipeHaptic::Outward;
     let mut scroll = ScrollPolicy::DirectionalLock;
 
     for (idx, &arg) in args.iter().enumerate() {
