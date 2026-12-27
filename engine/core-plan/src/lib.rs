@@ -221,8 +221,6 @@ pub use exact_scroll_placement::{
 pub use state::hooks::{
     geometry_record, ActionHook, CanonicalPlanOptions, Geometry, RangeReader, RootSettings,
 };
-#[cfg(not(exact_core_product))]
-pub use state::DevelopmentLaunch;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
@@ -238,6 +236,8 @@ pub use state::{
     ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
+#[cfg(not(exact_core_product))]
+pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 
 /// Internal command carrying the dialog that follows a committed blur.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
