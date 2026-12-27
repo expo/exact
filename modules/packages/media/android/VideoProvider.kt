@@ -52,7 +52,7 @@ internal class VideoProvider : AutoCloseable {
         try {
             for (name in listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) {
                 val granted = activity.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
-                if (!granted && !context.requestPermission(name)) throw ExactPermissionDenied()
+                if (!granted && !context.requestPermission(name)) throw ExactPermissionDenied("Allow $name for this app in Settings")
             }
             folder.mkdirs()
             // The screen that asked can go while the camera opens, and nobody would stop the recording.

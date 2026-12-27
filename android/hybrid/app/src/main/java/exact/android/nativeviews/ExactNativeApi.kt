@@ -21,9 +21,6 @@ typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> 
 /** No single visible view has the ID that a command names, or that view left before its delivery. */
 internal class ExactTargetGone : IllegalStateException("View command target is gone")
 
-/** A person or a setting refused what the call needs. The app reads the code `PermissionDenied`. */
-class ExactPermissionDenied : SecurityException("Permission denied")
-
 /** Entry point generated in the app's isolated Kotlin module (`-module-name exact-app-modules`). */
 interface ExactModuleEntry {
     fun create(context: ExactModuleContext): ExactModule
@@ -154,6 +151,9 @@ class ExactTicket internal constructor(onStop: () -> Unit) {
 
 /** Frame tick delivered to [ExactModuleContext.frames]. */
 data class ExactFrameTick(val now: Double, val dt: Double)
+
+/** The person refused a permission. The app reads the code `PermissionDenied`. [message] stays private. */
+class ExactPermissionDenied(message: String) : SecurityException(message)
 
 /**
  * Session-scoped timing and scheduling surface passed to [ExactModule] (`P12`: zero
