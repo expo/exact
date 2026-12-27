@@ -43,6 +43,7 @@ impl Inner {
             Box::new(Self {
                 clip,
                 text: text.unwrap_or_default(),
+                ..Default::default()
             })
         })
     }
@@ -59,6 +60,9 @@ pub(super) struct Pictures<'a> {
     pub documents: Option<&'a reader::Documents>,
     #[cfg(feature = "showcase")]
     pub registry: Option<&'a dyn regions::Registry>,
+    pub lines: Option<&'a HashMap<u32, lines::Row>>,
+    /// Whether an element of the app has an `intersect` action.
+    pub observed: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     pub images: &'a [exact_core_engine::ImageNodeRow],
@@ -120,6 +124,8 @@ pub(super) fn project<const MOTION: bool>(
         documents,
         #[cfg(feature = "showcase")]
         registry,
+        lines,
+        observed,
         mut drawings,
         mut photos,
         images,
@@ -206,6 +212,7 @@ pub(super) fn project<const MOTION: bool>(
         }
         let item = scene.item(node).unwrap();
         let flags = item.node.flags;
+        let fixed = |id| host.nav.fixed.iter().find(|f| f.node == id);
         // The sparse display omits ordinary boxes. Their children remain visible.
         let mut meta = companion
             .node(node)
@@ -214,6 +221,15 @@ pub(super) fn project<const MOTION: bool>(
         if matches!(kind, Kind::Button | Kind::Pressable) {
             meta.retain_focus = companion.retains_focus(scene, node);
             meta.opacity = item.node.drawn_opacity(meta.opacity, meta.disabled_styled);
+        }
+        if let Some(fixed) = fixed(node) {
+            // Only a window-pinned widget sits outside the holder itself.
+            for id in fixed.path.iter().rev().skip(usize::from(!fixed.pinned)) {
+                let around = scene.item(*id).zip(companion.node(*id));
+                meta.opacity *= around.map_or(1., |(i, m)| {
+                    i.node.drawn_opacity(m.opacity, m.disabled_styled)
+                });
+            }
         }
         let mut name = scene.name(node).unwrap_or_default();
         let role = if meta.href.is_some() {
@@ -231,7 +247,20 @@ pub(super) fn project<const MOTION: bool>(
         if meta.semantic_tag.as_deref() == Some("dialog") {
             in_dialog = true;
             if top == Some(node) {
+                let motion = meta.motion.take().filter(|_| MOTION);
+                let motion = motion.map(|m| motion::Motion::read(*m, host.engine.plan()));
                 dialog = Some(Modal {
+                    target: Target {
+                        visit: active,
+                        node,
+                        generation: item.node.generation,
+                    },
+                    dark: palette.dark,
+                    opacity: meta.opacity,
+                    motion: motion.transpose().unwrap_or_else(|why| {
+                        unread.get_or_insert(why);
+                        None
+                    }),
                     veil: paint::veil(&host.view, node, palette),
                     material: material(palette, &meta),
                     radius: scene
@@ -242,7 +271,9 @@ pub(super) fn project<const MOTION: bool>(
                     alert: role == Role::Alertdialog,
                 });
             }
-            return false;
+            // The card covers the frame, and shows it while it fades. Its widgets draw all of it.
+            blends.set(true);
+            return true;
         }
         if in_dialog && dialog.is_none() {
             return true;
@@ -266,21 +297,28 @@ pub(super) fn project<const MOTION: bool>(
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
         let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
+        let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
         let mut passive = false;
         let mut port = None;
-        let mut ancestor = scene.parent(node);
+        // The box that holds a fixed box is the first that can move it.
+        let above = |id| fixed(id).map_or(scene.parent(id), |f| f.holder().filter(|_| !f.pinned));
+        let pinned = fixed(node).is_some_and(|f| f.pinned);
+        let mut ancestor = above(node);
         let root = companion.menu_root(node);
+        // The window lifts an open dialog out of the boxes around it.
+        let card = top.filter(|_| in_dialog);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
             meta.motion.take()
         } else {
             None
         };
-        let mut moving = meta.has_gesture || meta.height_owner || root || motion.is_some();
+        let mut moving =
+            meta.has_gesture || meta.height_owner || root || motion.is_some() || in_dialog;
         let mut in_port = false;
         let mut top = item.node.y;
         let mut sticky = None;
-        while let Some(id) = ancestor {
+        while let Some(id) = ancestor.filter(|&id| Some(id) != card) {
             if companion.menu_root(id) {
                 moving = true;
                 break;
@@ -310,8 +348,10 @@ pub(super) fn project<const MOTION: bool>(
                     || (CANVASES && parent_kind == Some(Kind::Canvas));
                 top += a.node.y;
             }
-            ancestor = scene.parent(id);
+            ancestor = above(id);
         }
+        // A widget of its own keeps it out of the content that scrolls.
+        let lifted = fixed(node).is_some();
         let hovered = paint::hover_paints(scene, companion, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
@@ -323,9 +363,9 @@ pub(super) fn project<const MOTION: bool>(
             && matches!(kind, Kind::Box | Kind::Scroll)
             && (MOTION || !item.children.is_empty())
             && (meta.opacity < 1. || meta.opacity_varies);
-        blends.set(fades);
-        moving |= hovered || fades;
-        if motion.is_some() || hovered || fades {
+        blends.set(fades || lifted);
+        moving |= hovered || fades || lifted;
+        if motion.is_some() || hovered || fades || lifted {
             movers.insert(node);
         }
         // A label that moves, or changes with a state, keeps a widget of its own.
@@ -354,13 +394,15 @@ pub(super) fn project<const MOTION: bool>(
         });
         let multiline =
             flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
-        let inner = if whole {
+        let mut inner = if whole {
             Inner::read(host, item.node, background)
         } else if kind == Kind::Field && multiline {
-            companion
-                .insets
-                .get(&node)
-                .map(|&text| Box::new(Inner { clip: None, text }))
+            companion.insets.get(&node).map(|&text| {
+                Box::new(Inner {
+                    text,
+                    ..Default::default()
+                })
+            })
         } else {
             None
         };
@@ -400,7 +442,15 @@ pub(super) fn project<const MOTION: bool>(
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
             if let Some(&child) = shown.next() {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, child, &mut text);
+                runs = text::runs(
+                    scene,
+                    companion,
+                    palette,
+                    child,
+                    &mut text,
+                    target.visit,
+                    &mut inline::Parts::default(),
+                );
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
@@ -426,12 +476,33 @@ pub(super) fn project<const MOTION: bool>(
             Kind::NativeView => String::new(),
             Kind::Text => {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, node, &mut text);
+                let mut parts = inline::Parts::default();
+                runs = text::runs(
+                    scene,
+                    companion,
+                    palette,
+                    node,
+                    &mut text,
+                    target.visit,
+                    &mut parts,
+                );
                 if scene.row::<exact_scene::Label>(node).is_none() {
-                    name = scene
-                        .row::<Text>(node)
-                        .map(|(_, raw)| raw.clone())
-                        .unwrap_or_else(|| text.clone());
+                    name = if parts.spaces.is_empty() {
+                        scene
+                            .row::<Text>(node)
+                            .map(|(_, raw)| raw.clone())
+                            .unwrap_or_else(|| text.clone())
+                    } else {
+                        inline::spoken(scene, &text, &parts.spaces)
+                    };
+                }
+                if !parts.is_empty() {
+                    for part in &mut parts.spaces {
+                        if part.space.height > 0. {
+                            part.graphic = drawings.remove(&part.node);
+                        }
+                    }
+                    inner.get_or_insert_with(Default::default).parts = parts;
                 }
                 text
             }
@@ -520,7 +591,11 @@ pub(super) fn project<const MOTION: bool>(
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
                     leftward: flags & flag::LAYOUTRTL != 0,
-                    quiet: host.engine.scroll_quiet_interval(node),
+                    quiet: if observed && host.engine.scroll_moves_observers(node) {
+                        None
+                    } else {
+                        host.engine.scroll_quiet_interval(node)
+                    },
                     joins_press: host.joins_press,
                     program,
                     rows: list.and_then(|_| {
@@ -558,7 +633,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !(fades && clips);
                 // The root holds a page that has to scroll as a whole.
                 let holds = whole && scene.parent(node).is_none();
-                let holds = holds || fades || meta.anchor_name;
+                let holds = holds || fades || lifted || meta.anchor_name || row.is_some();
                 if passive && !holds && native::structure(role).is_none() {
                     return false;
                 }
@@ -592,12 +667,26 @@ pub(super) fn project<const MOTION: bool>(
             hidden |= name.is_empty();
         }
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
+        if lifted {
+            // What hides its authored parent hides it too.
+            let mut around = std::iter::successors(ancestor, |&id| scene.parent(id));
+            hidden |= around.any(|id| {
+                scene
+                    .row::<Authored>(id)
+                    .is_some_and(|(row, _)| row.state & state::HIDDEN != 0)
+            });
+            ancestor = above(node);
+        }
+        let mut above_card = false;
         while let Some(id) = ancestor {
+            above_card |= Some(id) == card;
             if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
                 hidden |= concealed;
-                in_button = within;
-                parent = Some(owner);
-                offset = Some(origin);
+                if !above_card {
+                    in_button = within;
+                    parent = Some(owner);
+                    offset = Some(origin);
+                }
                 break;
             }
             hidden |= scene
@@ -699,8 +788,10 @@ pub(super) fn project<const MOTION: bool>(
             region,
             port,
             sticky,
+            pinned,
             material: material(palette, &meta),
             background,
+            row,
             inner,
             span: item.node.width,
             target,

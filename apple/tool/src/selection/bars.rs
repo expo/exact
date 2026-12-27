@@ -227,9 +227,9 @@ fn menu(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 fn drop_target(plan: &Plan, node: &NodesRow) -> bool {
-    use EventKind::{Dragenter, Dragleave, Dragover};
+    use EventKind::{Dragenter, Dragleave, Dragover, Drop};
     has_prop(plan, node, PropId::DropAccept)
-        || [Dragenter, Dragover, Dragleave]
+        || [Drop, Dragenter, Dragover, Dragleave]
             .iter()
             .any(|&event| handles(plan, node, event))
 }

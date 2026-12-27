@@ -919,6 +919,7 @@ dependencies = [
  "contract-lower",
  "contract-syntax",
  "exact-plan",
+ "exact-stdlib",
 ]
 
 [[package]]
@@ -1523,6 +1524,7 @@ dependencies = [
  "exact-svg-parse",
  "exact-text-android",
  "exact-vector",
+ "libc",
  "serde_json",
  "tempfile",
 ]
@@ -1610,6 +1612,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
+ "exact-engine-carrier",
  "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1872,6 +1875,8 @@ dependencies = [
  "crc32fast",
  "exact-core-link",
  "exact-core-plan",
+ "exact-grants",
+ "exact-js-admit",
  "exact-module-schema",
  "exact-op",
  "exact-plan",
@@ -2266,8 +2271,10 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-cost",
  "exact-kernel-style",
+ "exact-macos",
  "exact-plan",
  "exact-scene",
+ "libc",
  "serde_json",
 ]
 
@@ -2597,16 +2604,19 @@ name = "exact-engine-carrier"
 version = "0.1.0"
 dependencies = [
  "exact-canvas-fixture",
+ "exact-core-plan",
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-logic-abi",
  "exact-module-schema",
+ "exact-plan",
  "getrandom 0.4.4",
  "miow",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "syn 2.0.119",
  "tempfile",
  "toml",
 ]
@@ -2924,6 +2934,7 @@ dependencies = [
  "exact-engine-api",
  "exact-fs",
  "exact-grants",
+ "exact-js-admit",
  "exact-js-api",
  "exact-js-ibex-compile",
  "exact-js-intl-catalogue",
@@ -3114,6 +3125,7 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-layout-block",
+ "exact-layout-flex",
 ]
 
 [[package]]
@@ -4197,6 +4209,7 @@ dependencies = [
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
+ "exact-pkg-clipboard",
  "exact-plan",
  "exact-plan-observe",
  "exact-route",

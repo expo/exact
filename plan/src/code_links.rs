@@ -163,6 +163,8 @@ impl Archive {
     /// Whether the archive has the code that `marker` selects in a fixed product.
     pub fn links(&self, marker: &str) -> bool {
         match marker {
+            // Mobile hosts refuse fixed boxes.
+            FIXED_BOXES => false,
             FULL_DATES => self.full_dates,
             FILE_SIZES => self.file_sizes,
             FIRST_DAY => self.first_day,
@@ -237,8 +239,18 @@ pub const GRID_ROWS: &str = "// grid row templates\n";
 /// Fixed products only need the `order` cascade when a box declares one.
 pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
+/// Fixed products only need the boxes that hold a `position="fixed"` one when a box can be fixed.
+pub const FIXED_BOXES: &str = "// fixed boxes\n";
+
 /// The host reads the hours that a person chose only for a plan that writes or shows them.
 pub const FORMAT_HOURS: &str = "// format hours\n";
+
+/// Datetime and interval progress read the presentation clock.
+pub const LIVE_TIME: &str = "// live time\n";
+/// CSS and layout transitions share a parser.
+pub const TRANSITIONS: &str = "// transition parser\n";
+/// JSON and GraphQL sources encode their arguments in the request body.
+pub const REQUEST_BODIES: &str = "// HTTP request bodies\n";
 
 /// The week's first day needs the regions' table and the person's setting.
 pub const FIRST_DAY: &str = "// first day of the week\n";

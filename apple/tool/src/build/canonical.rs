@@ -4,11 +4,12 @@ use super::*;
 
 /// The switches that the scene's generator reads. The renderer reads the rows of the app's engine,
 /// so both are built with the same ones.
-const SCENE: [&str; 30] = [
+const SCENE: [&str; 32] = [
     "access_sets",
     "advisory",
     "apple_backdrop",
     "audio",
+    "background_layers",
     "canvas_field_events",
     "canvas_images",
     "field_decorations",
@@ -18,6 +19,7 @@ const SCENE: [&str; 30] = [
     "hover_look",
     "interest",
     "mac_table",
+    "mac_type_select",
     "native",
     "no_scene_colours",
     "popover_side",
@@ -85,7 +87,13 @@ pub fn canonical_archive(
         .args(settings)
         .env("CARGO_TARGET_DIR", root().join("target/canonical"))
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
-        .env("MACOSX_DEPLOYMENT_TARGET", minimum_os)
+        .env(
+            match target.contains("-ios") {
+                true => "IPHONEOS_DEPLOYMENT_TARGET",
+                false => "MACOSX_DEPLOYMENT_TARGET",
+            },
+            minimum_os,
+        )
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("cannot run cargo for the canonical renderer: {e}"))?;
@@ -125,7 +133,7 @@ mod tests {
         let (_, list) = source.split_once("for cfg in [").unwrap();
         let (list, _) = list.split_once(']').unwrap();
         let mut names: Vec<String> = list.split('"').skip(1).step_by(2).map(Into::into).collect();
-        for before in ["CARGO_CFG_EXACT_", "named(\"", "_fields\", \""] {
+        for before in ["CARGO_CFG_EXACT_", "\"EXACT_", "named(\"", "_fields\", \""] {
             names.extend(source.split(before).skip(1).filter_map(|rest| {
                 let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')?;
                 Some(rest[..end].to_ascii_lowercase())

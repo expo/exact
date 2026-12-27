@@ -248,7 +248,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         answers[1],
         &format!("enum Plain {{\n{stub}\n}}"),
         "let macosIsCanonical = false",
-        "@MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: CGPoint) {}",
+        "@MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: NSView) {}",
         &scroll,
     ];
     let tests = [
@@ -280,6 +280,9 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
         include_str!("../../../apple/motion/LocalTransfer.swift"),
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift"),
+        include_str!("../swift/LinkFiles.swift"),
+        include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
+        include_str!("../../../apple/motion/SavedLinkFile.swift"),
         include_str!("../swift/SpringLinks.swift"),
         include_str!("SpringLinkProbe.swift"),
     ]);
@@ -408,7 +411,12 @@ fn macos_routes_link_no_loaded_route_table_readers() {
             swift.contains("let exact_session_navigation_clearance = "),
             "{mode}"
         );
-        for name in ["inset_readers", "sheet_preferences", "route_stops"] {
+        for name in [
+            "inset_readers",
+            "sheet_preferences",
+            "route_stops",
+            "page_stops",
+        ] {
             assert!(!header.contains(&format!("_{name}(")), "{name} {mode}");
             assert!(
                 !swift.contains(&format!("exact_session_{name}")),
@@ -1043,6 +1051,7 @@ fn finder_drop_copies_regular_files_for_the_live_receiver() {
     run_appkit(&[
         include_str!("../../../apple/motion/LocalTransfer.swift"),
         &imported,
+        include_str!("../../../apple/motion/FileDropFilter.swift"),
         include_str!("../swift/FinderDrop.swift"),
         include_str!("../../../apple/motion/LocalDrop.swift"),
         &copy,

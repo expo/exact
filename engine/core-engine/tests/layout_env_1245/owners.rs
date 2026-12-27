@@ -424,8 +424,7 @@ component App
 
 #[test]
 fn fit_sheet_measures_children_while_owner_updates_edges_and_width() {
-    let plan = compile(
-        r#"
+    let source = r#"
 routes nav
   home "/"
     edit "/edit" modal detents="fit-content,large"
@@ -447,9 +446,20 @@ component App
           column navigationKey=`${e.id}` width="100%" position="absolute" left=0 top=0 testId="fit"
             column height=extent padding-top="var(--exact-safe-area-inset-top)"
               button "Grow" press=expand testId="grow"
-"#,
-    );
-    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+"#;
+    let page = source
+        .replace(r#"modal detents="fit-content,large""#, "")
+        .replace(
+            "left=0 top=0",
+            r#"navigationPresentation="modal" navigationDetent="fit-content large" inset=0"#,
+        );
+    for source in [source, &page] {
+        check_fitted_owner(&compile(source));
+    }
+}
+
+fn check_fitted_owner(plan: &Plan) {
+    let mut engine = CoreEngine::new(plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
@@ -698,7 +708,7 @@ component App
         column width=227 height=250
           column height=30
           for e in stack(nav) key=e.id
-            column navigationKey=`${e.id}` width="100%" height=180 testId="owner"
+            column navigationKey=`${e.id}` width="100%" flex="1 1 0px" min-height=0 testId="owner"
               scroll flex=1 testId="list"
                 text "A row whose text must wrap when its available width becomes narrower." testId="row"
                 column height=1200
@@ -718,7 +728,7 @@ component App
         sync_snapshot(&mut engine, &mut scene);
         let id = mounted(&mut engine, &scene, "owner");
         let flow = ["owner", "after", "row"].map(|id| node_frame(&mut engine, &scene, id));
-        assert_eq!(flow[0], (0., 30., 227., 180.));
+        assert_eq!(flow[0], (0., 30., 227., 210.));
         let mut report = OwnerSample {
             width: 466.,
             height: 678.,

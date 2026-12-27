@@ -46,6 +46,7 @@ pub mod params;
 pub mod parser;
 mod part;
 mod platform_arms;
+pub mod same;
 pub mod scope;
 pub mod sequence;
 mod share;
@@ -89,7 +90,7 @@ pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
 pub use test_steps::{
-    CallFailure, CallFailureKind, FetchFailure, SecretValue, StreamEvent, LAYOUT_MEASURES,
+    CallFailure, CallFailureKind, FetchFailure, SecretValue, SentFile, StreamEvent, LAYOUT_MEASURES,
 };
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 
@@ -271,7 +272,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // @ref LLP 1121 D5 — `setMode("dark-style", "dim")`: the window's app
     // modes, as `setScheme` is its scheme. The runner's own.
     "setMode",
-    // @ref LLP 1069.002 D2 — `HTMLInputElement.showPicker()` on a file input.
+    // @ref LLP 1069.002 D4
     "showPicker",
     // `startTrace_EXPERIMENTAL()` records the display link's callbacks until
     // `stopTrace_EXPERIMENTAL()`, which puts the trace on the clipboard as JSON

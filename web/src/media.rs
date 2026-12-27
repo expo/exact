@@ -278,7 +278,7 @@ pub(crate) struct Recorded {
 impl Recorded {
     pub(crate) fn player_event(self, mut row: Lowered) -> Lowered {
         row.carried = match row.dom {
-            "timeupdate" if self.time => {
+            "playing" | "timeupdate" if self.time => {
                 Carried::Fixed(&["(v=>Number.isFinite(v)?v:0)((e._media??e.target)?.currentTime)"])
             }
             "durationchange" if self.duration => {
@@ -352,7 +352,7 @@ impl Early {
         needs.sources |= sources && (!silent || paused || times);
         needs.listed |= needs.sources && listed;
         if node.node_type == NodeType::Video as u8 {
-            needs.recorded.time |= heard.contains(&"timeupdate");
+            needs.recorded.time |= heard.contains(&"timeupdate") || heard.contains(&"playing");
             needs.recorded.duration |= heard.contains(&"durationchange");
             needs.recorded.error |= heard.contains(&"error");
         }
@@ -437,14 +437,15 @@ impl ColdControls {
         let (kinds, early) = (&early.kinds, early.needs);
         // An event keeps the values it carried. Where an action can change a source, or
         // change it away and back, it counts while its element keeps the load that sent it.
+        let time = kinds.contains("timeupdate") || kinds.contains("playing");
         let read = [
-            ("timeupdate", "currentTime"),
-            ("durationchange", "duration"),
-            ("ratechange", "playbackRate"),
-            ("error", "error"),
+            (time, "currentTime"),
+            (kinds.contains("durationchange"), "duration"),
+            (kinds.contains("ratechange"), "playbackRate"),
+            (kinds.contains("error"), "error"),
         ]
         .into_iter()
-        .filter_map(|(kind, value)| kinds.contains(kind).then_some(value));
+        .filter_map(|(kept, value)| kept.then_some(value));
         let values = crate::resource::comma(read);
         let (read, values) = if values.is_empty() {
             Default::default()
@@ -556,6 +557,7 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
         .replace("/*media.sounds*/", sounds);
     let modal = cold.inert != crate::control::Inert::Ancestors;
     let source = crate::routes::select_template(&source, "modal", modal);
+    let source = crate::routes::select_template(&source, "leaving", plan.facts.leaving.get().any);
     crate::events::compact_script(&cold.inert.guard(&source))
 }
 

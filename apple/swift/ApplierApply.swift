@@ -17,11 +17,16 @@ extension SessionView {
       worked("gates", id)
       let available = n.flags & SceneFlag.disabled == 0
       let enabled = available && !inputInert(id)
+      applyPointer(self, snapshot, view, id, enabled)
       #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
         if !enabled { cancelFieldChange(id) }
       #endif
       #if HOVER
         let interactive = enabled && acceptsPointerInput(view, n)
+      #elseif FIELD
+        let editable = n.flags & SceneFlag.editable != 0
+        let interactive =
+          enabled && (view is UITextField ? editable : !isNonInteractiveTextView(view))
       #else
         let interactive = enabled && !isNonInteractiveTextView(view)
       #endif
@@ -32,12 +37,6 @@ extension SessionView {
         let showEnabled = n.kind == SceneKind.field.rawValue ? enabled : available
         if control.isEnabled != showEnabled { control.isEnabled = showEnabled }
       }
-      #if FIELD && !HOVER
-        if view is UITextField {
-          let fieldOn = enabled && n.flags & SceneFlag.editable != 0
-          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }
-        }
-      #endif
       applyTextAreaGate(self, view, enabled: enabled, node: n)
       applyTextSelection(self, id, view, enabled)
       applyKeySurface(self, view, n, enabled: enabled)
@@ -369,6 +368,11 @@ extension SessionView {
     #else
       try snapshot.apply(revision)
     #endif
+    pointerGates(revision, snapshot, &gates)
+    #if CANONICAL
+      CanonicalPages.of(self)?.apply(revision, snapshot)
+      defer { CanonicalPages.of(self)?.show() }
+    #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
     syncSharedElements(self, applying: true)
     defer { syncSharedElements(self, applying: false) }
@@ -459,14 +463,12 @@ extension SessionView {
       while at >= 0 && ancestors.insert(UInt32(at)).inserted {
         let aid = UInt32(at)
         if !touched.contains(aid), let v = views[aid] {
-          if paragraphOwner(self, aid) { touched.insert(aid) }
-          let role = snapshot.role(aid)
           #if BUTTON || SELECT_CONTROL
-            if v is UIButton || isSearchSegments(v) { touched.insert(aid) }
+            if v is UIButton || isSearchSegments(v) || isWheelSelect(v) { touched.insert(aid) }
           #endif
-          if role != .none && role != .list && role != .listitem,
-            v.accessibilityLabel != snapshot.name(aid)
-          {
+          let role = snapshot.role(aid)
+          let named = role != .none && role != .list && role != .listitem
+          if paragraphOwner(self, aid) || (named && v.accessibilityLabel != snapshot.name(aid)) {
             touched.insert(aid)
           }
         }
@@ -528,7 +530,7 @@ extension SessionView {
           #else
             return false
           #endif
-        } onBlurSwap: {
+        } onViewSwap: {
           guard !whole else { return }
           gates.insert(id)
           geometry.append(id)
@@ -977,6 +979,7 @@ private func retainDepartingDialogLayers(_: some UIView, replaced _: [UInt32], a
 private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabled _: Bool) {}
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func refreshTextSelection(_: some UIView) {}
+private func isWheelSelect(_: some UIView) -> Bool { false }
 private func isSearchSegments(_: some UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func finishFieldSwap(

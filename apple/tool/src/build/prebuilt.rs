@@ -200,6 +200,7 @@ impl Recipe {
             (shared || app.button_hints, "exact_advisory"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.access_focus, "exact_access_focus"),
+            (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
             (shared || app.modal_panels, "exact_popovers"),
@@ -215,12 +216,15 @@ impl Recipe {
             (!canvas, "exact_vectors"),
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
+            (!canvas, "exact_show_picker"),
             (!canvas, "exact_live_options"),
             (!canvas, "exact_suggestions"),
             (!canvas, "exact_slider_limits"),
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
+            (!canvas, "exact_pointer_events"),
+            (!canvas, "exact_pointer_samples"),
             (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
             (shared || app.page, "exact_page"),
@@ -748,6 +752,7 @@ pub(super) fn stamp_with<'a>(
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;
+    super::stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
     publication::stage_font_stacks(&bundle, &plan)?;
     if kind.draws() {
         fs::write(

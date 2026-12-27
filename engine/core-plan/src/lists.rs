@@ -435,6 +435,32 @@ pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     )
 }
 
+/// Only a footer that always occupies a box in normal flow can supply the
+/// same bottom margin to every section. Its card always precedes it.
+pub fn section_footer_margin(p: &Plan, node: &exact_plan::NodesRow) -> Option<BindingsRow> {
+    if node.order == 0 || crate::literal_text(p, node, PropId::SemanticTag) != Some("footer") {
+        return None;
+    }
+    let mut bottom = None;
+    for b in crate::sites::node_bindings(p, node) {
+        match b.style_id() {
+            Some(StyleId::MarginBottom) => bottom = Some(b),
+            Some(StyleId::Display)
+                if matches!(b.direct_text(p), None | Some("none" | "contents")) =>
+            {
+                return None
+            }
+            Some(StyleId::PositionType)
+                if matches!(b.direct_text(p), None | Some("absolute" | "fixed")) =>
+            {
+                return None
+            }
+            _ => {}
+        }
+    }
+    bottom
+}
+
 /// Whether the list declares a style, so that its rows can be sections.
 pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
     matches!(
@@ -524,6 +550,7 @@ pub(crate) enum Follow<'a> {
 #[derive(Clone)]
 pub(crate) struct Options {
     pub estimate: f64,
+    pub percentage_height: bool,
     pub initial: usize,
     pub margin: Margin,
     pub follow_end: bool,
@@ -557,6 +584,11 @@ impl Options {
 
         let mut opt = Self {
             estimate: 32.0,
+            percentage_height: single_row_template(p, id)
+                .ok()
+                .and_then(|(_, row)| unique_style_binding(p, row, StyleId::Height))
+                .and_then(|b| unthemed_literal(p, &b))
+                .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
             initial: 0,
             margin: Margin::default(),
             follow_end: false,
@@ -828,9 +860,20 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
     repairs().find_map(|(name, fix)| (name == key).then_some(fix))
 }
 
+#[cfg(not(exact_core_product))]
+const MIDI: &str = "No host runs the built-in MIDI, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`";
+
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
+        #[cfg(not(exact_core_product))]
+        ("resource.exactMIDI", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("completion.exactMIDI", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("command.requestMIDIAccess", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("command.sendMIDI", MIDI),
         #[cfg(not(exact_core_product))]
         ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
         #[cfg(not(exact_core_product))]
@@ -838,7 +881,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS and macOS read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
-        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Linux and macOS report a failed import to the app."),
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. iOS, Linux and macOS report a failed import to the app."),
         #[cfg(not(exact_core_product))]
         ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
         #[cfg(not(exact_core_product))]
@@ -846,18 +889,20 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
         #[cfg(not(exact_core_product))]
-        ("handlers.event.pointercancel", "The web, Android and Windows report `pointercancel`, and Linux on an `input` with `type=\"range\"`. On macOS a cancelled press ends with `pointerup`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
+        ("handlers.event.pointercancel", "The web, iOS, macOS, Android and Windows report `pointercancel`, and Linux on an `input` with `type=\"range\"`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux reports `pointerdown`, `pointerup` and `pointercancel` only on an `input` with `type=\"range\"`. For a tap on another element use `press`, and for a hold use `longpress`"),
         #[cfg(not(exact_core_product))]
         ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input` or `textarea`. On Android it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own"),
         #[cfg(not(exact_core_product))]
-        ("handlers.pointer-source", "Android sends no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
+        ("handlers.pointer-source", "Android and iOS send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]
         (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),
+        #[cfg(not(exact_core_product))]
+        ("list.window-fixed", "A virtualized row moves with its window. Put the fixed box outside the `list`."),
         ("list.nested-window", "Use an eager list inside a windowed row"),
         ("list.intrinsic-row-height", "Give the measured text or its enclosing row a definite row height"),
         ("list.grouped-cells", "Use an ungrouped list or select the grouped-cell host"),
@@ -866,7 +911,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.content-alignment", "Start the list content at its block start instead of aligning overflowing rows to the center or end"),
         ("list.collapsing-margin", "Put the vertical spacing inside the row or use a flex parent to contain the list margin"),
         ("list.window-flex-percentage-height", "Give the flex row a fixed height or its descendants fixed height bounds"),
-        ("list.row-percentage-height", "Use fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
+        ("list.row-percentage-height", "Use a percentage height directly on the row or fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
         ("list.row-percentage-inset", "Give vertical padding and margins inside the row fixed point lengths"),
         ("list.row-image", "Use a row with supported content until image layout and publication are available"),
         ("list.row-margin", "Give the outer row nonnegative fixed vertical margins"),

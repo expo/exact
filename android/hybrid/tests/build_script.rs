@@ -20,6 +20,7 @@ profile=host-dev
 api_level=29
 rustflags="--cfg exact_native"
 cargo_feature_flags=app-modules
+has_sounds=0
 links="$stage/core-links.rs"
 rec() {{ android_recipe "$stage/libexact_android.so"; }}
 expected=$(rec)
@@ -49,6 +50,18 @@ for file in jni.map core-links.rs libexact_android.so; do
     test "$expected" != "$(rec)"
     mv "$stage/save" "$stage/$file"
 done
+has_sounds=1
+printf mixer > "$stage/libexact_sound.so"
+sounds=$(rec)
+test "$sounds" != "$expected"
+mkdir "$stage/hosts/$sounds" "$stage/taken"
+cp "$stage/libexact_android.so" "$stage/hosts/$sounds/"
+if select_android_library "$stage/hosts" "$stage/taken/host"; then exit 1; fi
+printf wrong > "$stage/hosts/$sounds/libexact_sound.so"
+if select_android_library "$stage/hosts" "$stage/taken/host"; then exit 1; fi
+cp "$stage/libexact_sound.so" "$stage/hosts/$sounds/"
+select_android_library "$stage/hosts" "$stage/taken/host"
+cmp "$stage/taken/libexact_sound.so" "$stage/libexact_sound.so"
 "#
     );
     assert!(std::process::Command::new("/bin/sh")
@@ -56,6 +69,37 @@ done
         .status()
         .unwrap()
         .success());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_installed_toolchain_packages_its_sound_library() {
+    let delivery = include_str!("../delivery.sh");
+    let strip = &delivery[delivery.find("strip_library() {").unwrap()..];
+    let strip = strip.split_once("\n}\n").unwrap().0;
+    let probe = format!(
+        r#"set -eu
+{strip}
+}}
+host_library() {{ exit 1; }}
+exec 3>&1
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/unstripped" "$stage/lib/arm64-v8a"
+printf mixer > "$stage/unstripped/libexact_sound.so"
+installed=1 has_background_playback=0 strip_bin=
+packed() {{ sound_session=$1; . "$2"; sound_library; ls "$stage/lib/arm64-v8a"; }}
+test -z "$(packed 0 "$1")"
+test "$(packed ambient "$1")" = libexact_sound.so
+cmp "$stage/lib/arm64-v8a/libexact_sound.so" "$stage/unstripped/libexact_sound.so"
+"#
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe, "sh"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/sounds.sh"))
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 #[test]
@@ -255,7 +299,7 @@ fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
         .filter(|(block, _)| block.contains("run_locked_cdylib_build "))
         .map(|(block, _)| block.replace("cargo build ", "python3 probe.py "))
         .collect::<Vec<_>>();
-    assert_eq!(builds.len(), 3);
+    assert_eq!(builds.len(), 4);
     let probe = format!(
         r#"set -e
 {helper}
@@ -271,6 +315,7 @@ echo world_multi_touch=1 > world-table.meta
 has_native_views=0
 has_local_calls=0
 has_app_http=0
+rust_queries=0
 {flags}
 set -u
 android_lock="$storage/android.lock"
@@ -280,6 +325,7 @@ clang=clang
 ar_bin=ar
 links=""
 cat >probe.py <<'PY'
+#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 encoded = os.environ.get("CARGO_ENCODED_RUSTFLAGS")
@@ -289,7 +335,17 @@ if ("link-arg=-Wl,--build-id=sha1" in flags) != play or (
         os.environ.get("CARGO_PROFILE_RELEASE_DEBUG") == "line-tables-only") != play:
     sys.exit("Play needs build IDs and debug lines in both native libraries")
 maps = [f for f in flags if "--version-script" in f]
-if "--profile" in sys.argv:
+if "build-queries" in sys.argv:
+    assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
+    # Cargo runs in the data crate, but the target belongs to the caller.
+    assert Path(sys.argv[4]) / "data" / sys.argv[6] == Path.cwd() / "target/custom build"
+    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
+    assert "exact_rust_sources" in flags
+    assert "link-arg=-Wl,--icf=all" in flags
+    assert "link-arg=-Wl,--pack-dyn-relocs=android+relr" in flags
+    assert "link-arg=-Wl,--exclude-libs,ALL" not in flags
+    assert "link-arg=-Wl,--no-eh-frame-hdr" not in flags
+elif "--profile" in sys.argv:
     path = Path.cwd() / "Project SDK, copy/target/android/jni.map"
     arg = f"link-arg=--version-script={{path}}"
     if maps != [arg] or flags[-4:] != ["-C", "link-arg=-Xlinker", "-C", arg]:
@@ -306,6 +362,18 @@ Path("library.so").touch()
 print(json.dumps(dict(reason="compiler-artifact", target=dict(crate_types=["cdylib"]), filenames=["library.so"])))
 PY
 export play_input=""
+profile=release
+app_dir="$root/app"
+EXACT_ANDROID_TOOLS="$stage/probe.py"
+chmod +x probe.py
+(
+export CARGO_TARGET_DIR="target/custom build"
+rust_queries=1
+set +u
+{flags}
+set -u
+{}
+)
 profile=web
 ({})
 export CARGO_ENCODED_RUSTFLAGS="--cfg=inherited"
@@ -319,7 +387,7 @@ world_game=plant-life
 ({})
 ({})
 "#,
-        builds[0], builds[1], builds[2]
+        builds[0], builds[1], builds[2], builds[3]
     );
     let out = std::process::Command::new("/bin/sh")
         .env_clear()
@@ -484,7 +552,7 @@ printf '%s' "$out_apk"
                 .join("\n");
             let exports = |body: &str| {
                 let probe = format!(
-                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
+                    "set -eu\nroot=/tmp\npkg=org.exact.app\nclang=fake-clang\nar_bin=fake-ar\nrustflags='-C link-arg=-Wl,--gc-sections'\nworld_cfgs= app_dir=app stage=stage profile=release cargo_feature_flags=\nrun_locked_cdylib_build() {{ :; }}\n{body}\nprintf '%s' \"${{RUSTFLAGS:-}}\"\n"
                 );
                 let out = Command::new("/bin/sh")
                     .env_remove("RUSTFLAGS")
@@ -516,8 +584,8 @@ printf '%s' "$out_apk"
         }
     }
     assert_eq!(
-        blocks, 3,
-        "expected 3 isolated run_locked_cdylib_build subshell blocks in android/hybrid/build.sh"
+        blocks, 4,
+        "expected 4 isolated run_locked_cdylib_build subshell blocks in android/hybrid/build.sh"
     );
 }
 
@@ -778,6 +846,7 @@ dev_host=0
 use_core=1
 has_delivery=0
 has_ibc=0
+rust_queries=0
 has_pan=0
 has_route_sheets=0
 has_native_views=0
@@ -1063,6 +1132,7 @@ echo "$f"
             "has_snap_changes",
             "scroll/SnapChanges.kt",
         ),
+        ("PinchesStub.kt", "has_pinch", "gestures/Pinches.kt"),
         (
             "PullRefreshStub.kt",
             "has_pull_refresh",

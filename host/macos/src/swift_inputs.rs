@@ -98,6 +98,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),
+        (s.canonical, "apple/canonical/Pages.swift"),
         (s.tier2, "apple/selection/GlyphInks.swift"),
         (
             s.tier2 && s.character_ranges,
@@ -110,6 +111,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (
             s.archive_plan.images
                 || s.video
+                || s.drag_files
                 || s.archive_plan.app_upload
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",

@@ -255,6 +255,8 @@ pub struct Sites {
     pub field_suggestions: Option<Span>,
     /// First date picker with a list.
     pub date_suggestions: Option<Span>,
+    /// First element that defers a system gesture.
+    pub gesture_edges: Option<Span>,
     /// First date picker that limits selection to listed days.
     pub list_only: Option<Span>,
     /// First `list` on a time, date and time or colour picker.
@@ -267,6 +269,8 @@ pub struct Sites {
     pub button_value: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
+    /// First select that shows a wheel.
+    pub select_wheel: Option<Span>,
     /// First range that can hide its thumb.
     pub slider_thumbless: Option<Span>,
     /// First slider with a limit on selectable values.

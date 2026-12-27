@@ -63,6 +63,44 @@ component App:
 }
 
 #[test]
+fn seeded_a_camera_file_keeps_the_case_of_its_name() {
+    let root = tempfile::tempdir().unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode(&[90; 16 * 8 * 3], 16, 8, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    jpeg.extend(b"a camera's own records");
+    let png = std::fs::read(app("apple-images").0.join("assets/sample.png")).unwrap();
+    let svg = br##"<svg viewBox="0 0 8 8"><path d="M0 0H8V8Z" fill="#f00"/></svg>"##;
+    let heic = include_bytes!("../photos/quarters.heic");
+    let files: [(&str, &[u8]); 4] = [
+        ("DSC_0001.JPG", &jpeg),
+        ("IMG_0002.PNG", &png),
+        ("IMG_0003.HEIC", heic),
+        ("Logo.SVG", svg),
+    ];
+    let mut source = "component App:\n  view:\n    column:\n".to_owned();
+    for (name, bytes) in files {
+        std::fs::write(assets.join(name), bytes).unwrap();
+        source += &format!("      image \"assets/{name}\" alt=\"\"\n");
+    }
+    let plan = contract::compile(&source).unwrap();
+    let info = describe(root.path(), &plan, false).unwrap();
+    assert!(info.images.photos());
+    let (loaded, _) = decode(&encode(&info, &plan).unwrap()).unwrap();
+    let images = loaded.images.files;
+    assert!(images
+        .keys()
+        .eq(files.map(|(name, _)| format!("assets/{name}")).iter()));
+    let photo = exact_linux_api::png(&images["assets/DSC_0001.JPG"]).unwrap();
+    assert_eq!((photo.width, photo.height), (16, 8));
+    assert_eq!(images["assets/IMG_0003.HEIC"], heic);
+    assert!(exact_linux_api::illustration(&images["assets/Logo.SVG"]).is_ok());
+}
+
+#[test]
 fn seeded_label_images_are_known_in_a_shared_row() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("assets")).unwrap();
@@ -598,4 +636,20 @@ fn seeded_a_large_photo_is_packed_reduced_with_the_size_of_its_file() {
         error.contains("assets/a.jpg") && error.contains("4 megapixels"),
         "{error}"
     );
+}
+
+#[test]
+fn inline_symbols_have_art_even_when_a_theme_supplies_standalone_icons() {
+    let star = r#"image "symbol:star-fill" width=12 height=10 aria-label="Starred""#;
+    let component = format!("component Star:\n  view:\n    {star}\n");
+    let arm = format!("if on:\n        text:\n          {star}");
+    for (after, inside) in [("", star), (&component, "Star()"), ("", &arm)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = true\n  view:\n    text user-select=\"text\":\n      {inside}\n      text \" ready\"\n{after}"
+        ))
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let app = describe(root.path(), &plan, false).unwrap();
+        assert!(!app.images.files["symbol:star-fill"].is_empty(), "{inside}");
+    }
 }

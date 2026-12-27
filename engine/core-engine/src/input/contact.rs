@@ -27,15 +27,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ContactEdge::Cancel => &[EventKind::Pointercancel, EventKind::Pointerup],
         };
         let kind = *kinds.iter().find(|k| session.handler(id, **k).is_some())?;
+        let offset = Self::release_offset(&self.view, session, node, contact.at);
         let record = pointer_record(
-            ["mouse", "touch", "pen"][contact.pointer as usize],
-            Self::release_offset(&self.view, session, node, contact.at),
+            (["mouse", "touch", "pen"][contact.pointer as usize], 1.),
+            offset,
             contact.at.client.map(f64::from),
             0.,
             f64::from(u8::from(down)),
             contact.pressure.into(),
             contact.at.modifiers,
-            session.pointer_facts(id, [0.; 2]),
+            session.pointer_facts(id, [0.; 2], offset),
         );
         Some((id, kind, record))
     }

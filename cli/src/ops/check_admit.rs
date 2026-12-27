@@ -27,6 +27,28 @@ pub(super) fn read_entry(root: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
+pub(super) fn android_queries(
+    ctx: &AdmissionContext<'_>,
+    request: &exact_op::Request,
+    pack: bool,
+    origin: bool,
+) -> Result<(), String> {
+    if let Some((manifest, _)) = ctx.map.admitted_manifest() {
+        let standalone = !pack
+            && request.flags.get("export-host-pack") != Some(&true)
+            && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
+            && !(cfg!(windows) && request.verb == "build");
+        exact_android_tool::queries::select(
+            ctx.map.compiled_app_root(),
+            manifest,
+            ctx.plan,
+            standalone,
+            origin,
+        )?;
+    }
+    Ok(())
+}
+
 /// Check grants before invoking the compiler so a refusal keeps its source
 /// range even on a machine without the TypeScript tools.
 pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
@@ -103,7 +125,7 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
     ])
 }
 
-pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
+pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web and in Linux windows only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
 
 pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS or macOS.";
 
@@ -246,13 +268,14 @@ fn audio_repair(plan: &Plan) -> Option<String> {
     let audios = plan.nodes.iter().filter(|node| is_audio(plan, node));
     let bindings = audios.flat_map(|node| node.bindings.iter());
     let names = bindings.map(|id| plan.binding(id)).filter_map(|b| {
-        let timed = [PropId::CurrentTime, PropId::StartTime, PropId::EndTime];
+        let timed = [PropId::StartTime, PropId::EndTime];
         let refused = timed.iter().any(|&id| b.is_prop(id)) || !audio_takes(plan, &b);
         let name = PropId::from_wire(b.id).filter(|_| refused)?.name();
         Some(format!("`{name}`"))
     });
     let names = Vec::from_iter(names.collect::<BTreeSet<_>>()).join(", ");
-    (!names.is_empty()).then(|| format!("Remove {names} from the audio. Android has no such player setting. To move the sound, use `fastSeek`."))
+    (!names.is_empty())
+        .then(|| format!("Remove {names} from the audio. Android has no such player setting."))
 }
 
 fn omit_call(host: &str) -> String {
@@ -270,11 +293,13 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
         "handlers.event.toggle" => "Remove `toggle` here. On a row with `delete=`, only iOS, Android and macOS report it, and on a `scroll` with `SwipeActions` iOS, macOS and the web. For a popover, change your state in the action that shows or hides it.",
         "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
+        "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
-        "handlers.event.scrolldragstart" => "Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag.",
-        "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",
-        "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, macOS, Windows and Android do. Here use `press` for a tap, `longpress` for a hold and, on iOS, `pan` for a drag.",
+        "handlers.event.scrolldragstart" => "Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",
+        "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android and standalone iOS apps report release or cancellation.",
+        "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Windows and Android do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "Only the web and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
+        "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
         "resource.exactGeometry.visibleKeys" => "Only the web and Android report which rows of a list show. On iOS and macOS, put `intersect` on each row and keep the keys whose last entry had `isIntersecting`. On Linux, `scroll` on the list reports the first row as `firstVisibleKey`.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
@@ -282,7 +307,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
         "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android. No other native host saves a picture of a `canvas` yet.",
         "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
-        "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS and macOS can say what a field has selected.",
+        "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS, macOS and Linux can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
@@ -305,7 +330,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.seeked" => "Use `seeked` on a `video` in a standalone iOS or macOS app, or on the web. Remove it from other native elements.",
         "handlers.ratechange-target" => "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`.",
         "handlers.event.ratechange" => "Remove `ratechange` here. The player on this host has no speed menu, so the speed is the `playbackRate` that the app binds.",
-        "handlers.audio-target" | "handlers.event.waiting" | "handlers.event.playing" => exact_apple_tool::admit::AUDIO_BUFFER_HINT,
+        "handlers.audio-target" | "handlers.event.waiting" => exact_apple_tool::admit::AUDIO_BUFFER_HINT,
         "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
@@ -375,7 +400,18 @@ fn ios_module_refusal(
             calls.insert(format!("`{name}` from `{package}`"));
         }
     }
+    let blur = calls.len() == 1 && calls.contains("`dismiss` from `@exact/keyboard`");
     let calls = calls.into_iter().collect::<Vec<_>>().join(", ");
+    if blur {
+        let repair = "Call `blur()`, which needs no package and works on every host.";
+        let message = format!("The iOS host has no linked provider for {calls}. {repair}");
+        return host_finding(
+            message,
+            Some("modules.send".into()),
+            Some(repair.into()),
+            ranges,
+        );
+    }
     let repair = "Create an app-owned module with `exact module new <slug>`. Implement the operation in `modules/<slug>/ios/` and import it from `local/<slug>`.";
     let message = format!(
         "The iOS host has no linked provider for {calls}. Grants cannot add a provider. {repair}"
@@ -602,7 +638,8 @@ pub(super) fn push_admission_missing(
                 (audio.or_else(|| guidance_for(key, count, sites)))
                     .or_else(|| binding_repair(key).map(String::from))
             };
-            let hint = match key.starts_with("command.") && host != "preview" {
+            let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
+            let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
                 true => Some([hint, Some(omit_call(host))].into_iter().flatten().collect::<Vec<_>>().join(" ")),
                 false => hint,
             };

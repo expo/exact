@@ -163,6 +163,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(swipe) = HistorySwipePayload::parse(value) else {
             return Verdict::AppRefused;
         };
+        // Only a router projects history. Keep the route steps out of other
+        // native products even when they dispatch wheel events.
+        if !ROUTES {
+            return Verdict::Dropped;
+        }
         let Some(id) = self.live_native_slot(target, true) else {
             return Verdict::Dropped;
         };

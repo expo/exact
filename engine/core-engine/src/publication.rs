@@ -64,6 +64,8 @@ pub(super) struct Sites<const SELECT: u32> {
     root_font: bool,
     pub(super) hidden_text: bool,
     pub stacking: bool,
+    #[cfg(exact_fixed_boxes)]
+    fixed: bool,
     /// Tracks writes and clone copies of retained stacking inputs during development.
     pub(super) stacking_written: crate::stacking::Written,
     pub(super) plan: exact_core_plan::PlanRef,
@@ -122,8 +124,6 @@ pub(super) struct Sites<const SELECT: u32> {
     accents: Option<Box<accents::Accents>>,
     #[cfg(exact_native)]
     pub snap: bool,
-    #[cfg(exact_native)]
-    snap_spacing: bool,
     #[cfg(exact_native)]
     pub reorder: bool,
     #[cfg(exact_native)]
@@ -240,7 +240,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
                     let (kind, site) = site_pair;
-                    let inputs = Self::stacking_inputs(core, &host.row, kind, site);
+                    let inputs = self.stacking_inputs(core, &host.row, kind, site);
                     if crate::stacking::can_change(&self.plan, site) {
                         stacking_inputs.insert(host.row.id, inputs);
                     }
@@ -292,7 +292,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         if SELECT & exact_core_plan::PAINT_ORDER != 0 {
             if let Some(stacking) = stacking {
-                let compared = stacking.publish::<{ exact_core::style_ir::ITEM_ORDER }>(tables);
+                let compared = stacking
+                    .publish::<{ exact_core::style_ir::ITEM_ORDER }, { crate::stacking::FIXED }>(
+                        tables,
+                    );
                 core.table_work().count(|c| c.entries_compared += compared);
             }
         }
@@ -303,6 +306,7 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 
     pub(super) fn stacking_inputs(
+        &self,
         core: &exact_core_plan::paint::Reader<'_>,
         row: &TextNode,
         kind: Kind,
@@ -312,7 +316,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             && kind == Kind::Button
             && site.node_type == NodeType::Control as u8
             && crate::carried::button_policy(&row.properties);
-        crate::stacking::read(core, row, site, button)
+        #[cfg(not(exact_fixed_boxes))]
+        let fixed = Default::default();
+        #[cfg(exact_fixed_boxes)]
+        let fixed = match self.fixed {
+            true => crate::stacking::fixed(&self.plan, row, site),
+            false => Default::default(),
+        };
+        crate::stacking::read(core, row, site, button, fixed)
     }
 
     fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
@@ -576,6 +587,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
             .map(|index| self.presentation[index].1)
             .unwrap_or_default();
+        #[cfg(all(exact_native, any(target_os = "ios", test)))]
+        if presentation.grouped_edges == 0
+            && carried_ref.is_some_and(|set| {
+                set.get(exact_schema::PropId::NavigationDetent as u16)
+                    .is_some()
+            })
+            && row
+                .properties
+                .string(StringProperty::NavigationKey)
+                .is_some()
+        {
+            side(sides, exact_scene::Site::new(node, site.declaration));
+        }
         #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
         if presentation.grouped_edges != 0 {
             let mut record = exact_scene::Site::new(node, site.declaration);
@@ -903,10 +927,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Cancel,
                 );
-            let file_error = cfg!(all(
-                exact_host_appkit,
-                any(not(exact_core_product), exact_file_input)
-            )) && kind == Kind::File
+            let file_error = cfg!(any(not(exact_core_product), exact_file_error))
+                && kind == Kind::File
                 && exact_core_plan::handles(
                     &self.plan,
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
@@ -1295,15 +1317,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             let record = crate::submit::text_record(self, site, record);
             if kind == Kind::Text {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
-                // The atoms' reader transforms what it reads.
-                if transform != 0 && !(cfg!(exact_inline_atoms) && is_markdown) {
+                // The Markdown reader transforms the words it shows, never the source.
+                if transform != 0 && !is_markdown {
                     text =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
                 }
                 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
                     #[cfg(not(exact_inline_atoms))]
-                    let pieces = exact_markdown::pieces(&text);
+                    let pieces = carried::markdown_pieces(&text, transform);
                     #[cfg(exact_inline_atoms)]
                     let (pieces, pills) = self.atoms.read(
                         &self.plan,
@@ -1318,7 +1340,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         insert(sides, exact_scene::Label::new(node), name);
                     }
                     #[cfg(exact_native)]
-                    if record.selectable != 0 && transform == 0 {
+                    if record.selectable != 0 {
                         carried::publish_markdown_links(sides, node, &row.properties, &pieces);
                     }
                     #[cfg(exact_markdown_labels)]

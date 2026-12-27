@@ -199,8 +199,8 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadTransformOrigin { .. } => "`transform-origin` is one or two of left, center, right, top, bottom, a length or a percentage".into(),
         StyleValueError::BadAnimation { .. } => "not a CSS `animation` shorthand: `<name> <duration> [<easing>] [<delay>] [<count>|infinite] [<direction>] [<fill-mode>] [<play-state>]`".into(),
         StyleValueError::Unsupported { .. } => "this row has no dynamic form".into(),
-        StyleValueError::BadGridTracks { .. } => "expected at most 10,000 CSS grid tracks the kernel can lay out: px, rem, %, fr, auto, min-content, max-content, calc()/min()/max()/clamp() over px, rem and %, fit-content(px or %), minmax(), repeat() (including auto-fill/auto-fit), and named lines; a length token (`var(--name)`, or its name) with one value in every app mode is its value; env() is not a track".into(),
-        StyleValueError::BadGridPlacement { .. } => "expected `auto`, a nonzero or named line through 10,000, or `span N` through 10,000, optionally followed by `/` and a second line".into(),
+        StyleValueError::BadGridTracks { .. } => "expected at most 4,096 CSS grid tracks the kernel can lay out: px, rem, %, fr, auto, min-content, max-content, calc()/min()/max()/clamp() over px, rem and %, fit-content(px or %), minmax(), repeat() (including auto-fill/auto-fit), and named lines; a length token (`var(--name)`, or its name) with one value in every app mode is its value; env() is not a track".into(),
+        StyleValueError::BadGridPlacement { .. } => "expected `auto`, a nonzero or named line, or `span N`, optionally followed by `/` and a second line. A grid has at most 4,096 tracks on each axis, so an item starts at line 4,096 or before and ends at line 4,097 or before".into(),
         StyleValueError::BadTextStroke { reason, .. } => (*reason).into(),
         StyleValueError::BadSymbolPalette { .. } => "expected none, or one to three colours".into(),
         StyleValueError::BadRotateAxis { .. } => "expected an angle, and optionally an axis: `x`, `y`, `z` or three numbers".into(),
@@ -229,24 +229,26 @@ pub(crate) fn scheme_colours(rows: &[StyleId]) -> bool {
     })
 }
 
+/// Whether `e` reads the system's scheme.
+pub(crate) fn reads_scheme(e: &Expr) -> bool {
+    match e {
+        Expr::Member(_, field, _) if field == "prefersColorScheme" => true,
+        Expr::Member(inner, _, _) | Expr::Unary(_, inner, _) | Expr::Some(inner, _) => {
+            reads_scheme(inner)
+        }
+        Expr::Binary(_, l, r, _) => reads_scheme(l) || reads_scheme(r),
+        Expr::Ternary(c, y, n, _) => reads_scheme(c) || reads_scheme(y) || reads_scheme(n),
+        Expr::Call(_, args, _) => args.iter().any(reads_scheme),
+        _ => false,
+    }
+}
+
 /// A colour chosen by branching on the system's scheme (LLP 1069.000 D1,
 /// amending LLP 1034 D3): refused, naming the `light-dark()` pair that
 /// does the same as a host repaint instead of a recommit on every
 /// appearance change — and that follows the app's own `setScheme`, which
 /// `prefersColorScheme` does not.
 pub(crate) fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError> {
-    fn reads_scheme(e: &Expr) -> bool {
-        match e {
-            Expr::Member(_, field, _) if field == "prefersColorScheme" => true,
-            Expr::Member(inner, _, _) | Expr::Unary(_, inner, _) | Expr::Some(inner, _) => {
-                reads_scheme(inner)
-            }
-            Expr::Binary(_, l, r, _) => reads_scheme(l) || reads_scheme(r),
-            Expr::Ternary(c, y, n, _) => reads_scheme(c) || reads_scheme(y) || reads_scheme(n),
-            Expr::Call(_, args, _) => args.iter().any(reads_scheme),
-            _ => false,
-        }
-    }
     let Expr::Ternary(cond, yes, no, span) = style_input(&a.value) else {
         return Ok(());
     };
@@ -692,7 +694,7 @@ fn style_value(
             }
             if rows.contains(&StyleId::FlexBasis)
                 && matches!(
-                    v.trim(),
+                    v.trim().to_ascii_lowercase().as_str(),
                     "content" | "min-content" | "max-content" | "fit-content"
                 )
             {

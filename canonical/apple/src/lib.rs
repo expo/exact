@@ -3,14 +3,20 @@
 #![cfg(target_vendor = "apple")]
 #![allow(clippy::missing_safety_doc)] // `include/Canonical.h` says what a caller keeps to.
 
+mod encoded;
+mod fonts;
 pub mod layers;
 mod view;
 mod workers;
 
-use exact_canonical::{Picture, Scheme};
+use encoded::Encoded;
+use exact_canonical::Scheme;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
+use fonts::{Fonts, Lend};
 use objc2::rc::Retained;
+use objc2_core_foundation::CFRetained;
+use objc2_core_graphics::CGImage;
 use objc2_quartz_core::CALayer;
 use std::{ffi::c_void, slice};
 use view::View;
@@ -45,11 +51,14 @@ unsafe fn bytes<'a>(at: *const u8, count: usize) -> &'a [u8] {
     unsafe { slice::from_raw_parts(at, count) }
 }
 
+unsafe fn given(layer: *mut c_void) -> Option<Retained<CALayer>> {
+    // SAFETY: The header says that this is a CALayer or null.
+    unsafe { Retained::retain(layer.cast::<CALayer>()) }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_canonical_open(layer: *mut c_void) -> *mut c_void {
-    // SAFETY: The header says that this is a CALayer.
-    let root = unsafe { Retained::retain(layer.cast::<CALayer>()) };
-    match View::open(root.expect("a layer to draw in")) {
+    match View::open(unsafe { given(layer) }.expect("a layer to draw in")) {
         Ok(view) => Box::into_raw(Box::new(view)).cast(),
         Err(why) => {
             eprintln!("The canonical renderer cannot draw here: {why}");
@@ -94,21 +103,26 @@ pub unsafe extern "C" fn exact_canonical_drawings(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_canonical_fonts(
+    view: *mut c_void,
+    context: *mut c_void,
+    lend: Lend,
+) {
+    unsafe { held(view) }.fonts(Fonts { context, lend });
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_canonical_picture(
     view: *mut c_void,
     source: *const u8,
     count: usize,
-    pixels: *const u8,
-    width: u32,
-    height: u32,
+    image: *mut c_void,
 ) {
-    let (source, pixels) = unsafe {
-        let pixels = bytes(pixels, width as usize * height as usize * 4);
-        (bytes(source, count), pixels.to_vec())
-    };
-    let size = [width, height];
-    if let (Ok(source), false) = (std::str::from_utf8(source), size.contains(&0)) {
-        unsafe { held(view) }.picture(source, Picture { size, pixels });
+    let image = std::ptr::NonNull::new(image.cast::<CGImage>());
+    let image = image.map(|image| unsafe { CFRetained::retain(image) });
+    let source = std::str::from_utf8(unsafe { bytes(source, count) });
+    if let (Ok(source), Some(image)) = (source, image.and_then(Encoded::new)) {
+        unsafe { held(view) }.picture(source, image);
     }
 }
 
@@ -118,8 +132,35 @@ pub unsafe extern "C" fn exact_canonical_scroll(view: *mut c_void, node: u32, x:
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_canonical_carry(
+    view: *mut c_void,
+    node: u32,
+    layer: *mut c_void,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+) {
+    let wider = [left, top, right, bottom];
+    unsafe { held(view).carry(node, given(layer), wider) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_canonical_part(view: *mut c_void, top: u32, layer: *mut c_void) {
+    if let Err(why) = unsafe { held(view).part(top, given(layer)) } {
+        eprintln!("The canonical renderer cannot draw here: {why}");
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_canonical_place(view: *mut c_void, top: u32, x: f32, y: f32) {
+    unsafe { held(view) }.place(top, [x, y]);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_canonical_refresh(
     view: *mut c_void,
+    part: u32,
     width: u32,
     height: u32,
     scale: f32,
@@ -130,6 +171,7 @@ pub unsafe extern "C" fn exact_canonical_refresh(
         return false;
     }
     let scheme = if dark { Scheme::Dark } else { Scheme::Light };
-    let [red, green, blue, _] = ground.to_be_bytes();
-    unsafe { held(view) }.refresh(Size { width, height }, scale, scheme, [red, green, blue])
+    let [red, green, blue, alpha] = ground.to_be_bytes();
+    let ground = (alpha == 255).then_some([red, green, blue]);
+    unsafe { held(view) }.refresh(part, Size { width, height }, scale, scheme, ground)
 }

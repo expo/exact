@@ -107,7 +107,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if touch.phase == TouchPhase::Down && holds {
                 contact.pressed.push(target);
             }
-            let facts = session.pointer_facts(id, moved);
+            let facts = session.pointer_facts(id, moved, offset);
             let button = if touch.phase == TouchPhase::Move {
                 -1.
             } else {
@@ -119,7 +119,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 1.
             };
             let record = crate::input::pointer_record(
-                "touch",
+                ("touch", 1.),
                 offset,
                 client,
                 button,

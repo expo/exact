@@ -257,8 +257,8 @@ pub(super) fn native_flags<const SELECT: u32>(
     site: exact_core_plan::Site,
     row: &exact_core::scene_delta::TextNode,
     mut flags: u32,
-) -> (u32, [u32; 3]) {
-    let mut preview = [0; 3];
+) -> (u32, [u32; 4]) {
+    let mut drops = [0; 4];
     if sites.field_policy && flags & flag::EDITABLE != 0 {
         flags |= field_flags(&sites.plan, site, &row.properties, sites.submit);
     }
@@ -279,9 +279,10 @@ pub(super) fn native_flags<const SELECT: u32>(
                     flags |= flag::PRESSABLE | flag::FOCUSABLE;
                 }
                 EventKind::Hover if sites.hover => flags |= flag::NATIVEHOVER,
-                EventKind::Dragenter => preview[0] = 1,
-                EventKind::Dragover => preview[1] = 1,
-                EventKind::Dragleave => preview[2] = 1,
+                EventKind::Dragenter => drops[0] = 1,
+                EventKind::Dragover => drops[1] = 1,
+                EventKind::Dragleave => drops[2] = 1,
+                EventKind::Drop => drops[3] = 1,
                 #[cfg(any(exact_host_appkit, exact_context_events))]
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
@@ -309,7 +310,7 @@ pub(super) fn native_flags<const SELECT: u32>(
             flags |= flag::FIELDEDITABLE;
         }
     }
-    (flags, preview)
+    (flags, drops)
 }
 
 /// A focused canvas asks for the software keyboard with `inputmode="text"`.
@@ -1116,7 +1117,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(all(exact_native, exact_geometry_observers))]
             Event::Native {
                 target,
-                kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
+                kind: NativeEvent::Resize | NativeEvent::Intersect | NativeEvent::Truncation,
                 ..
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
