@@ -466,6 +466,7 @@ fn with(source: &str, extra: &str) -> String {
             "",
             "link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Tea\"):\n@  text \"Tea\"\n",
         ),
+        "translation" => ("", "text t(\"probe\")\n"),
         "swipe" => (
             count,
             "column gesture=\"swipe(left, knee=56, commit=110, resistance=0.2)\" swipeleft=probe:\n@  text \"Swipe\"\n",
@@ -685,6 +686,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "drag",
             "swipe",
             "swipe and a text command",
+            "translation",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -700,6 +702,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 },
             );
             write(api::live::FILE, "worker");
+            if extra == "translation" {
+                std::fs::create_dir(root.join("strings")).unwrap();
+                write("strings/en.json", r#"{"probe":"Hello"}"#);
+                write("strings/de.json", r#"{"probe":"Hallo"}"#);
+            }
             let files: &[&str] = match runner {
                 _ if sample.is_empty() => &[],
                 "exact-linux-documents" => &["app.json", "app.ts", "store.rs", "writing.ts"],
@@ -734,7 +741,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                     }
                     "exact-linux-updates" => {
                         let p = plan()?;
+                        // `#locale` is the compiler's own.
                         let slots = p.slots.iter().map(|s| (p.str(s.name), "probe"));
+                        let slots = slots.filter(|(name, _)| !name.starts_with('#'));
                         let slots = slots.collect::<Vec<_>>();
                         (api::delivery::live_product(root, &p, release, &slots)?, p)
                     }
@@ -776,22 +785,27 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     // A probe that no longer compiles would pass for one that the packager refuses.
     let opened = opened.into_inner().unwrap();
     for wanted in [
+        ("exact-linux-account", "translation"),
         ("exact-linux-commands", "context menu"),
         ("exact-linux-commands", "text command"),
         ("exact-linux-commands-motion", "swipe and a text command"),
         ("exact-linux-documents", "context menu"),
         ("exact-linux-documents", "text command"),
+        ("exact-linux-documents", "translation"),
         ("exact-linux-motion", "swipe"),
         ("exact-linux-origin", "field action"),
         ("exact-linux-origin-commands", "text command"),
         ("exact-linux-origin-script", "text command"),
+        ("exact-linux-provider", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
         ("exact-linux-script", "text command"),
+        ("exact-linux-script", "translation"),
         ("exact-linux-script-http", "context menu"),
         ("exact-linux-script-http", "text command"),
         ("exact-linux-script-http-transfer", "drag"),
         ("exact-linux-script-motion", "swipe and a text command"),
+        ("exact-linux-updates", "translation"),
     ] {
         assert!(opened.contains(&wanted) || !runs(wanted.0), "{wanted:?}");
     }

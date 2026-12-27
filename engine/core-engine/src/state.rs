@@ -93,6 +93,9 @@ pub(super) struct WindowState {
         any(not(exact_core_product), exact_text_ranges)
     ))]
     pub(super) range_commits: Vec<Capability>,
+    /// The sends of Live Activities that a carrier would have taken.
+    #[cfg(exact_activities)]
+    pub(super) activity_sends: Vec<ActivitySend>,
     pub(super) points: Option<[f32; 2]>,
     pub(super) insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.
@@ -530,6 +533,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     /// Whether the plan transforms or animates a box. The display reads its nodes only then.
     #[cfg(not(exact_core_no_std))]
     pub(super) moves: bool,
+    /// Whether the plan gives any node an opacity.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fades: bool,
     pub(super) sites: publication::Sites<SELECT>,
     pub(super) numbers: NodeNumbers,
     pub(super) last: Option<publication::Projection>,
@@ -594,6 +600,8 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             generation,
             #[cfg(not(exact_core_no_std))]
             moves: crate::terminal_motion::declared(_used),
+            #[cfg(not(exact_core_no_std))]
+            fades: _used.contains_key("style.opacity"),
             sites,
             numbers: Default::default(),
             last: None,

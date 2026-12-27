@@ -545,7 +545,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         bar_width,
         vertical_bar,
         sidebar,
-        view_geometry: exact_core_plan::geometry_view(plan) || selection::view_region_styles(plan),
+        view_geometry: exact_core_plan::geometry_view(plan)
+            || selection::view_region_styles(plan)
+            || selection::readable_rows(plan),
         arrangement,
         route_bar: hatch("navigation-bar"),
         edge_bar: selection::scroll_edge_bar(plan),
@@ -1063,16 +1065,21 @@ fn no_chrome_badges(out: &mut String) {
 }
 
 /// Give isolated fold tests the same hooks as a linked app.
-pub fn emit_fold_hooks(appearance: bool) -> String {
+pub fn emit_fold_hooks(appearance: bool, scroll: bool) -> String {
     let mut out = String::from("import UIKit\n");
     let hooks = super::SwiftHooks {
         fold_env: true,
+        scroll,
+        native_hints: scroll,
         typography: true,
         appearance,
         ..Default::default()
     };
     hooks.emit_fold_hooks_body(&mut out);
     hooks.emit_scroll_links(&mut out);
+    if scroll {
+        out += super::super::list_placement::WINDOWED;
+    }
     out
 }
 
@@ -1133,6 +1140,10 @@ impl super::SwiftHooks {
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
             sources.swift(true, "list-placement/GroupedTitle");
+            sources.swift(
+                dynamic || selection::readable_rows(plan),
+                "list-placement/ReadableLines",
+            );
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");

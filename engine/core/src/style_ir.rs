@@ -397,6 +397,11 @@ impl StylePropId {
                 _ => false,
             },
             Self::PAD_LEFT | Self::PAD_RIGHT if matches!(v, ControllerPadding(0.., 0..)) => true,
+            Self::PAD_LEFT | Self::PAD_RIGHT | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
+                if matches!(v, ReadableInset(0..)) =>
+            {
+                true
+            }
             Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
                 if matches!(v, ControllerMargin(0..)) =>
             {
@@ -821,6 +826,14 @@ impl ComputedStyle {
             || matches!(self.margin[3], ControllerMargin(_))
             || matches!(self.padding[1], ControllerPadding(..))
             || matches!(self.padding[3], ControllerPadding(..))
+    }
+    /// Whether a side widens to the readable margin of the list around this box.
+    pub fn reads_list_margins(&self) -> bool {
+        [1, 3].into_iter().any(|side| {
+            [self.padding[side], self.margin[side]]
+                .iter()
+                .any(|v| matches!(v, StyleValue::ReadableInset(_)))
+        })
     }
     /// Padding that uses its own edge's window inset, in layout units.
     pub fn window_inset_padding(&self) -> [Option<i32>; 4] {

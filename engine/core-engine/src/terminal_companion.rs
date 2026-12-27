@@ -317,7 +317,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
-                    #[cfg(all(exact_native, any(exact_android_frames, exact_mac_frames)))]
+                    #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
@@ -1092,6 +1092,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(opacity) = paint.and_then(|p| p.opacity) {
                 meta.opacity = opacity;
             }
+            let holds = self.view.fades && (self.view.moves || !item.children.is_empty());
+            meta.opacity_varies = site_info.filter(|_| holds).is_some_and(|(_, site)| {
+                crate::terminal_motion::opacity_varies(&self.plan, site.declaration)
+            });
             if let Some(ext) = reader.reader_extended(slot_id) {
                 if let Some(scroll) = ext.scroll() {
                     meta.content_bottom = Some(scroll.overflow_bottom as f32 / 64.0);

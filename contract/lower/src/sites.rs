@@ -152,8 +152,8 @@ pub struct Sites {
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
-    /// First use of `compact` and `readable` in a `listStyle`, and of a section's prominent
-    /// heading (`strong`), for host admission.
+    /// First use of `compact` in a `listStyle`, and of a section's prominent heading (`strong`),
+    /// for host admission.
     pub list_looks: std::collections::BTreeMap<&'static str, Span>,
     /// First dialog bound to an item.
     pub dialog_bind: Option<Span>,
@@ -245,6 +245,8 @@ pub struct Sites {
     pub text_language: Option<Span>,
     /// First `-exact-scroll-clip-margin`, for host admission.
     pub scroll_clip_margin: Option<Span>,
+    /// First `-exact-max-zoom`, for host admission.
+    pub max_zoom: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.

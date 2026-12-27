@@ -339,7 +339,9 @@ pub(crate) fn row_with(
     let deps = crate::shapes::inputs(plan, scope, deps);
     Ok(if scope.flat {
         let version = census.view_functions.read(plan, scope, &deps);
-        let compute = census.view_functions.callback(plan, scope, &row);
+        let compute = census
+            .view_functions
+            .callback(plan, scope, &census.css_sheet, &row);
         let env = crate::shapes::capture(plan, scope);
         format!("leaf({id},k,{version},{compute},[{slots}]{env})")
     } else {

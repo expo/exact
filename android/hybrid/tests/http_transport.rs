@@ -136,7 +136,7 @@ fn android_http_settlement_redaction_and_handle_registration_contracts_hold() {
         .find("active.put(id, slot)")
         .expect("HttpTransport.kt must publish ActiveEntry before execute");
     let exec_pos = transport
-        .find("backend().executeWithin(limitMs, method, url, headers, body, maxBytes, priority)")
+        .find("backend().executeWithin(limitMs, method, url, headers, body, maxBytes, priority, withdrawn)")
         .expect("HttpTransport.kt must call its backend with the source's limit");
     assert!(
         put_pos < exec_pos,

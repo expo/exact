@@ -553,7 +553,7 @@ impl Lowerer<'_> {
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
         let expanded = closedby.as_deref().unwrap_or(expanded);
-        let menu_only = menus::menu_only(tag, expanded, *span)?;
+        let menu_only = menus::menu_only(tag, expanded, *span, self.cx.shortcut_platform)?;
         let expanded = menu_only.as_deref().unwrap_or(expanded);
         let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
@@ -676,6 +676,7 @@ impl Lowerer<'_> {
                 (positional.iter()).any(|word| contract_syntax::is_scroll_document(tag, word));
             scroll_bounds::check(expanded, named, self.parents, *span)?;
         }
+        crate::scroll_zoom::check(tag, expanded, children, *span)?;
         controls::check_zero_size(tag, expanded, children, *span)?;
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
         let spaced = crate::system_spacing::lower(tag, expanded, site)?;
