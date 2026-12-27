@@ -3,7 +3,8 @@
 //!
 //! Only what is certain is named: the elements are in one arm, row or screen, and nothing
 //! between them can hide one alone. The arms of a choice and two screens share a name on
-//! purpose, and a computed name can be a different one in each row.
+//! purpose, and a computed name can be a different one in each row. What `display="none"` always
+//! hides is not read.
 
 use super::{has, literal, width};
 use crate::LowerError;
@@ -63,6 +64,7 @@ impl<'a> Names<'a> {
     fn read(&mut self, nodes: &'a [Node], group: u32) {
         for node in nodes {
             match node {
+                Node::Element { attrs, .. } if never_shown(attrs, self.styles) => {}
                 Node::Element { tag, attrs, .. } => {
                     let group = match alone(tag, attrs, self.styles) {
                         true => self.group(),
@@ -88,6 +90,14 @@ impl<'a> Names<'a> {
             self.read(list, group);
         }
     }
+}
+
+/// Whether an element and all in it are off the screen in every state.
+fn never_shown(attrs: &[Attr], styles: &[StyleDecl]) -> bool {
+    width::rows(attrs, styles).is_some_and(|rows| {
+        let display = width::last(&rows, "display").map(|a| &a.value);
+        matches!(display, Some(Expr::Str(v, _)) if v.trim() == "none")
+    })
 }
 
 /// Whether an element can be off the screen while the ones around it show: a screen, a panel,

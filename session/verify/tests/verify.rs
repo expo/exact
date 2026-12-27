@@ -509,7 +509,8 @@ component App:
 }
 
 /// The first failure stands while the second send fails, so what the handler shows does not
-/// change again. The screen still shows it.
+/// change again. The screen still shows it. A send or another handler that writes the same state
+/// in between takes that away.
 #[test]
 fn a_failure_handler_counts_again_over_the_failure_before_it() {
     struct Closed;
@@ -539,11 +540,46 @@ fn a_failure_handler_counts_again_over_the_failure_before_it() {
       button "Ask" press=ask
       text status
 "#;
-    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let first_only = source.replace("      status = ", "      if asked < 2:\n        status = ");
+    let other = r#"component App:
+  state status = "Ready"
+  state asked = 0
+  mutation reply as shape string
+    on failed(e):
+      if asked < 5:
+        status = "Failed"
+  mutation other as shape string
+    on failed(e):
+      status = "Other failed"
+  action ask:
+    asked = asked + 1
+    send reply = quote()
+  action mix:
+    asked = 5
+    send other = quote()
+  view:
+    column:
+      button "Ask" press=ask
+      if asked > 0:
+        button "Mix" press=mix
+      text status
+"#;
+    let cases = [
+        ("the same handler", source.to_string(), "held"),
+        (
+            "the send wrote the state last",
+            first_only.replace("    send", "    status = \"Asking\"\n    send"),
+            "unknown",
+        ),
+        ("another handler wrote the state last", other.to_string(), "unknown"),
+    ];
     let opts = Options { depth: 3, build: Some(builder), ..Options::default() };
-    let r = verify_with_native(dir.path(), &opts, exact_session::built_carrier(), || Closed);
-    let r = r.unwrap();
-    assert_eq!(said(&r, Fact::Requests).0, "held", "{r}");
+    for (name, source, expected) in cases {
+        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        let r = verify_with_native(dir.path(), &opts, exact_session::built_carrier(), || Closed);
+        let r = r.unwrap();
+        assert_eq!(said(&r, Fact::Requests).0, expected, "{name}: {r}");
+    }
 }
 
 /// A package operation without an answer has no mutation that `failed` could name.

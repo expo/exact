@@ -4,7 +4,8 @@ use exact_engine_api::{CallFailure, CallFailureKind};
 use exact_module_door::lease::HostCoordinatorRegistry;
 use exact_module_door::{Binding, CallOrigin, ModuleDoor, PermissionState, SessionGrants};
 use exact_module_doubles::{
-    qualify_double, L1SessionHost, ProtocolCoverage, QualifiedDouble, RecordedCall,
+    qualify_double, L1Reducer, L1SessionHost, ProtocolCoverage, QualifiedDouble, RecordedCall,
+    ReducerEffect, ReducerInput, ReducerState, StepEnv,
 };
 use exact_module_schema::Target;
 use exact_pkg_clipboard::{schema, ClipboardReducer, PACKAGE_ID, WRITE_URL};
@@ -217,6 +218,50 @@ fn a_double_that_differs_from_its_fixture_is_not_qualified() {
         let refused = qualified(&fixture).unwrap_err();
         assert!(refused.contains(&format!("call {index}, `writeUrl`: the double answers")));
     }
+}
+
+/// The clipboard's double with its effects changed.
+struct Changed(fn(&mut Vec<ReducerEffect>));
+
+impl L1Reducer for Changed {
+    fn initial_state(&self) -> ReducerState {
+        ClipboardReducer.initial_state()
+    }
+
+    fn step(
+        &self,
+        state: &ReducerState,
+        input: &ReducerInput,
+        env: &StepEnv,
+    ) -> (ReducerState, Vec<ReducerEffect>) {
+        let (state, mut effects) = ClipboardReducer.step(state, input, env);
+        (self.0)(&mut effects);
+        (state, effects)
+    }
+}
+
+#[test]
+fn a_double_whose_door_trace_differs_is_not_qualified() {
+    let double = Changed(|effects| {
+        effects.push(ReducerEffect::Publish { name: "changed".into(), value: json!(true) })
+    });
+    let refused = qualify_double(&schema(), "default", double, &recorded(), door).unwrap_err();
+    assert!(refused.starts_with("door-alphabet trace parity mismatch"), "{refused}");
+}
+
+#[test]
+fn a_refusal_that_the_package_does_not_declare_is_no_coverage() {
+    let double = Changed(|effects| {
+        for effect in effects {
+            if let ReducerEffect::Reply { result: Err(code), .. } = effect {
+                *code = "NOT_DECLARED".into();
+            }
+        }
+    });
+    let mut fixture = recorded();
+    fixture[2].reply = Err("NOT_DECLARED".into());
+    let refused = qualify_double(&schema(), "default", double, &fixture, door).unwrap_err();
+    assert!(refused.contains("declares no error `NOT_DECLARED`"), "{refused}");
 }
 
 /// A double answers for the operations that its fixture showed, not for the whole package.

@@ -35,8 +35,8 @@ impl QualifiedDouble {
 
 /// Runs the `fixture`'s calls through one session of `reducer` and one of the fixture, each
 /// behind a door that `open` makes. Every reply and both door traces must agree. An operation
-/// is covered once the fixture has its success and, if it declares errors, a refusal; at least
-/// one must be.
+/// is covered once the fixture has its success and, if it declares errors, a refusal with one of
+/// them; at least one must be.
 pub fn qualify_double<R: L1Reducer>(
     schema: &ModuleSchema,
     provider: &str,
@@ -52,6 +52,9 @@ pub fn qualify_double<R: L1Reducer>(
     let mut double_coords = HostCoordinatorRegistry::default();
     let mut fixture_coords = HostCoordinatorRegistry::default();
     let (mut succeeded, mut refused) = (BTreeSet::new(), BTreeSet::new());
+    let declares = |operation: &str, code: &String| {
+        (schema.operations.iter()).any(|op| op.name == operation && op.errors.contains(code))
+    };
     for (index, call) in fixture.iter().enumerate() {
         let operation = &*call.operation;
         let failed = |why: String| format!("call {index}, `{operation}`: {why}");
@@ -93,9 +96,14 @@ pub fn qualify_double<R: L1Reducer>(
                 call.reply
             )));
         }
-        match call.reply {
+        match &call.reply {
             Ok(_) => succeeded.insert(operation),
-            Err(_) => refused.insert(operation),
+            Err(code) if declares(operation, code) => refused.insert(operation),
+            Err(code) => {
+                return Err(failed(format!(
+                    "the package declares no error `{code}` for it"
+                )))
+            }
         };
     }
     compare_door_traces(double_door.trace(), fixture_door.trace())?;

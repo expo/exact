@@ -1,10 +1,12 @@
 //! Observe a failure load through the engine's committed frames.
 use crate::walk::{self, Context, Input};
-use crate::world::World;
+use crate::world::{CallReleases, World};
 use contract::resolved_use::UseViews;
 use exact_core_engine::CoreEngine;
+use exact_engine_api::Cause;
 use exact_plan::{bytecode, Code, Opcode, Plan, RegionKind};
 use exact_session::{Carries, Provenance};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -60,12 +62,14 @@ pub fn failure_read(
 /// screen must differ. So a handler that only sets its waiting flag back shows no failure.
 ///
 /// When the send before failed too, the handler can write what is there already, which is no
-/// write of the turn. The comparison then starts before the first failure of that series.
-/// `world` is driven again.
+/// write of the turn. The comparison then starts before the first failure of that series, and
+/// a state counts only if no other turn wrote it after the handler did. `calls` holds the calls
+/// that the path released. `world` is driven again.
 pub(crate) fn handler_shown<E, M>(
     engine: &E,
     target: Target,
     (path, failed): (&[Input], u64),
+    calls: &CallReleases<E::Capability>,
     make: &M,
     world: &mut World,
     ctx: &Context<'_>,
@@ -96,14 +100,29 @@ where
         from = 0;
     }
     let turns = engine.turns(from);
-    let wrote = |name| turns.iter().flat_map(|turn| &turn.writes).any(|w| w.slot == name);
+    let answers = |ticket| {
+        (calls.all.get(&ticket)).is_some_and(|c| Target::of(ctx.plan, &c.target) == Some(target))
+    };
+    let mut handled = BTreeSet::new();
+    for turn in &turns {
+        let by_handler = match turn.cause {
+            Cause::Deliver(ticket) => turn.index == failed || answers(ticket),
+            _ => turn.index > failed,
+        };
+        for write in &turn.writes {
+            match by_handler {
+                true => handled.insert(&*write.slot),
+                false => handled.remove(&*write.slot),
+            };
+        }
+    }
     let engine = engine.read_engine();
     let (base, initial) = match &before {
         Some(earlier) => (earlier.read_engine(), false),
         None => (engine, true),
     };
     let before: Vec<_> = (writes.iter().map(|write| ctx.plan.write(write).slot))
-        .filter(|&id| wrote(ctx.plan.str(ctx.plan.slot(id).name)))
+        .filter(|&id| handled.contains(ctx.plan.str(ctx.plan.slot(id).name)))
         .filter_map(|id| Some((id, base.root_state(id, initial)?)))
         .collect();
     engine.shows_change_from(&ctx.schema.read(engine)?.visible(), &before)

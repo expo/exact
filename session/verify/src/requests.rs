@@ -54,8 +54,9 @@ where
     }
     let (observed, ..) =
         walk::observe_full(engine, released.key(), world.state_key().as_deref(), ctx)?;
-    let handled =
-        crate::failure_view::handler_shown(engine, target, (path, failed), make, world, ctx)?;
+    let at = (path, failed);
+    let calls = &released.calls;
+    let handled = crate::failure_view::handler_shown(engine, target, at, calls, make, world, ctx)?;
     Ok((!handled).then_some((target, observed.key)))
 }
 

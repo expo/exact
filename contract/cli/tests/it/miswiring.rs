@@ -1018,6 +1018,7 @@ fn a_shared_element_name_that_may_move_is_not_named() {
         "text \"A\" sharedElement=\"label\" display=(open ? \"none\" : \"block\")\ntext \"B\" sharedElement=\"label\"",
         "text \"A\" sharedElement=\"label\" class=Wide\ntext \"B\" sharedElement=\"label\"",
         "for n in [1, 2] key=n\n  text \"Row\" sharedElement=`label-${n}`",
+        "column display=\"none\"\n  text \"A\" sharedElement=\"label\"\n  text \"B\" sharedElement=\"label\"",
         "column navigationKey=\"home\"\n  text \"A\" sharedElement=\"label\"\ncolumn navigationKey=\"detail\"\n  text \"B\" sharedElement=\"label\"",
         "text \"A\" sharedElement=\"label\"\ndialog id=\"ask\" aria-label=\"Ask\"\n  text \"B\" sharedElement=\"label\"",
     ] {
