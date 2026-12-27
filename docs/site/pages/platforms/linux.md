@@ -42,6 +42,12 @@ An app with [translations](../contract.md#translated-text), `exactTime()` or a c
 cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
 ```
 
+An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,transfers,wayland-desktop --bins
+```
+
 An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. Install the core presenters again with it:
 
 ```sh

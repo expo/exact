@@ -80,12 +80,16 @@ fi
 # The steps have a descriptor of their own. R8 and other tools print notes to standard output.
 exec 3>&1
 [ "$report" = 1 ] || exec > /dev/null
-# Cargo is silent for minutes when a tool is new. A caller can capture standard output.
+# Cargo is silent for minutes when a tool is new or the checkout has moved. A caller can capture
+# standard output.
 compile_tools() {
-    if [ ! -x "${CARGO_TARGET_DIR:-$root/target}/host-dev/exact-core-link" ]; then
-        echo "Compiling the build tools. This takes a few minutes, and later builds reuse them." >&3
+    tools="${CARGO_TARGET_DIR:-$root/target}/host-dev"
+    revision=$(git -C "$root" rev-parse HEAD 2>/dev/null || true)
+    if [ ! -x "$tools/exact-core-link" ] || [ "$revision" != "$(cat "$tools/.revision" 2>/dev/null)" ]; then
+        echo "Compiling the build tools. This can take a few minutes, and later builds reuse them." >&3
     fi
-    cargo build --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev --bins "$@"
+    cargo build --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev --bins "$@" || return
+    echo "$revision" > "$tools/.revision"
 }
 host_tool() (
     name=$1
@@ -359,6 +363,10 @@ has_local_calls=0
 if [ -f "$nv_stage/src/calls.kt" ]; then
     has_local_calls=1
 fi
+has_clipboard_html=0
+if [ -f "$nv_stage/src/Sanitizer.kt" ]; then
+    has_clipboard_html=1
+fi
 has_audio_level=0
 if [ -f "$nv_stage/src/PlaybackLevel.kt" ]; then
     has_audio_level=1
@@ -444,7 +452,10 @@ if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
 delivery_assets
-rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
+exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
+# That option would hide the sanitizer's entry points, which a dependency defines.
+[ "$has_clipboard_html" = 0 ] || exclude_libs=""
+rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
 fi
@@ -530,6 +541,7 @@ for option in \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
+    "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
     "$has_key_routes:--cfg exact_key_routes" \
@@ -672,6 +684,7 @@ for option in \
     "$has_paragraphs:inline-text" \
     "$has_ibc:ibex-carrier" \
     "$has_clipboard:clipboard-writer" \
+    "$has_clipboard_html:clipboard-html" \
     "$has_status_bar:status-bar" \
     "$has_border_patterns:border-patterns" \
     "$has_shadows:box-shadows" \
@@ -709,6 +722,7 @@ for option in \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
+    "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
@@ -959,6 +973,7 @@ for f in "$host_dir"/*.kt; do
     case "$base" in
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
         DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
+        FocusPairsStub.kt) [ "$has_focus_pairs" = 0 ] || f="$host_dir/fields/FocusPairs.kt" ;;
         CompositionStub.kt) [ "$has_composition" = 0 ] || f="$host_dir/fields/Composition.kt" ;;
         CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;

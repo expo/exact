@@ -55,6 +55,7 @@ mod disabled_look;
 mod disclosure;
 mod docs;
 mod document;
+mod drag_files;
 mod drag_timelines;
 mod enum_prop_literals;
 #[path = "../support/core_runner.rs"]
@@ -175,6 +176,7 @@ mod reply_handlers;
 mod return_presses;
 mod route_params;
 mod routeless_header;
+mod row_estimate;
 mod row_lookup;
 mod rust_shapes;
 mod scope_review;

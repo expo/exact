@@ -628,7 +628,7 @@ component App:
 
 ### Long lists
 
-`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
 
 Start with one page of rows so there is a last row to scroll to. Here `range(24)` gives the numbers 0 through 23. As you scroll near the end, `reachend=more` calls `more` to append the next 24 numbers, up to 1,000 rows.
 
@@ -638,7 +638,7 @@ component App:
   action more:
     rows = rows.concat(range(24).map(i => rows.length + i)).slice(0, 1000)
   view:
-    list(virtualized=true, height=400, estimated-item-height=48, reachend=more):
+    list(virtualized=true, height=400, reachend=more):
       for r in rows key=r:
         row(height=48):
           text(`Row ${r}`)

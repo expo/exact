@@ -656,7 +656,7 @@ impl SwiftHooks {
             scroll = swift(row_reveal, "RowRevealScroll", "EndRevealScroll");
         }
         if !self.row_recycle {
-            if end_reveal {
+            if self.scroll && self.owner.element_scroll {
                 out.push_str(include_str!("../../../swift/ScrollInterruption.swift"));
             } else if self.snap {
                 *out += "extension SessionView: UIScrollViewDelegate {\n";
