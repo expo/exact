@@ -400,6 +400,47 @@ fn seeded_a_pinned_heading_stays_over_the_rows_that_pass_it() {
     assert_eq!(window.pixel(300, 60), 0x00aa00);
 }
 
+// The outer page is taller than the window, so it scrolls too.
+const FIXED: &str = r##"component App
+  state picked = -1
+  action pick(n: number)
+    picked = n
+  view
+    column width="100%"
+      scroll width="100%" height=200 opacity=0.5
+        column width="100%"
+          for n in range(40) key=n
+            button appearance="none" press=pick(n) width="100%" height=60 background-color="#00aa00"
+              text `Row ${n}`
+          view position="fixed" right=20 bottom=10 width=80 height=40 background-color="#aa0000"
+            button appearance="none" press=pick(100) width=40 height=40 background-color="#0000aa"
+              text "Add"
+      view width="100%" height=400 background-color="#eeeeee"
+      text (picked == 100 ? "Added" : `Picked ${picked}`)
+"##;
+
+#[test]
+fn seeded_a_fixed_button_stays_and_takes_its_press_while_the_rows_scroll() {
+    let mut window = Window::open(FIXED, ONE);
+    // The scroller is at half opacity, so its fixed box fades as one over the page.
+    let (blue, red) = (window.pixel(255, 225), window.pixel(290, 225));
+    assert_eq!((blue, red), (0x7777cc, 0xcc7777));
+    let has = |w: &Window, title: &str| w.host.frame.controls.iter().any(|c| c.title == title);
+    let seen = |w: &mut Window, by: (f32, f32)| {
+        w.host.scroll_by(10., by.0, Amount::Pixels(by.1));
+        w.paint();
+        (w.pixel(255, 225), w.pixel(290, 225))
+    };
+    assert_eq!(seen(&mut window, (100., 600.)), (blue, red));
+    window.click(255., 225.);
+    assert!(has(&window, "Added"));
+    // A press beside it reaches the row below it.
+    window.click(100., 185.);
+    assert!(has(&window, "Picked 13"));
+    // The page that it is written in scrolls below it too.
+    assert_eq!(seen(&mut window, (230., 300.)), (blue, red));
+}
+
 #[test]
 fn seeded_a_click_lands_on_what_the_page_showed_before_it_scrolled() {
     let mut window = Window::open(PINNED, ONE);

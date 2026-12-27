@@ -149,7 +149,7 @@ pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &S
     watch(keys.upcast_ref());
 }
 
-fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
+pub(in crate::desktop) fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
     let b = widget.compute_bounds(within)?;
     Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
 }

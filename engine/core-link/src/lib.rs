@@ -340,6 +340,9 @@ fn link_product<const EMIT: bool>(
     if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
+    if any || exact_core_plan::uses_fixed(p) {
+        out.push_str(exact_plan::code_links::FIXED_BOXES);
+    }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }

@@ -190,6 +190,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let block_guard = bound_styles.and_then(|u| u.block);
     let (mut has_block, mut has_computed) = (false, false);
     let (mut missing_typography, mut missing_stacking) = (false, false);
+    #[cfg(not(exact_core_no_std))]
+    let mut fixed = false;
     let display_scope = styles.and_then(|unit| unit.display_scope);
     let mut scope = DisplayScope::new(p, &order);
     let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
@@ -294,7 +296,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         // A product for one app draws what its build has admitted.
         #[cfg(not(exact_core_no_std))]
         if styled && native && crate::fixed_position(p, &b) {
-            emit("layout.position.fixed");
+            if host.pins_fixed() {
+                fixed = true;
+            } else {
+                emit("layout.position.fixed");
+            }
         }
         if styled
             && b.is_style(StyleId::SafeArea)
@@ -1378,8 +1384,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         layout_parent,
         |key| a.count_str(key, 1, true),
     );
+    // The rank of a fixed box among the children of the box that holds it is always published.
+    #[cfg(not(exact_core_no_std))]
+    let missing_stacking = missing_stacking || fixed;
     if missing_stacking {
         a.count_str(style_selection::paint_order_key::<SELECT>(links), 1, true);
+    }
+    #[cfg(exact_fixed_boxes)]
+    if fixed && crate::fixed::in_window(p) {
+        a.count_str("list.window-fixed", 1, true);
     }
     style_selection::solver_gaps(
         |i| choices.get(i).copied().flatten().map(|c| c.mask),

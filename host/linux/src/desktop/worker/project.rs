@@ -207,6 +207,7 @@ pub(super) fn project<const MOTION: bool>(
         }
         let item = scene.item(node).unwrap();
         let flags = item.node.flags;
+        let fixed = |id| host.nav.fixed.iter().find(|f| f.node == id);
         // The sparse display omits ordinary boxes. Their children remain visible.
         let mut meta = companion
             .node(node)
@@ -215,6 +216,15 @@ pub(super) fn project<const MOTION: bool>(
         if matches!(kind, Kind::Button | Kind::Pressable) {
             meta.retain_focus = companion.retains_focus(scene, node);
             meta.opacity = item.node.drawn_opacity(meta.opacity, meta.disabled_styled);
+        }
+        if let Some(fixed) = fixed(node) {
+            // Its widget is outside the boxes that would fade it.
+            for id in fixed.path.iter().rev().skip(1) {
+                let around = scene.item(*id).zip(companion.node(*id));
+                meta.opacity *= around.map_or(1., |(i, m)| {
+                    i.node.drawn_opacity(m.opacity, m.disabled_styled)
+                });
+            }
         }
         let mut name = scene.name(node).unwrap_or_default();
         let role = if meta.href.is_some() {
@@ -270,7 +280,10 @@ pub(super) fn project<const MOTION: bool>(
         let mut group = false;
         let mut passive = false;
         let mut port = None;
-        let mut ancestor = scene.parent(node);
+        // The box that holds a fixed box is the first that can move it.
+        let above = |id| fixed(id).map_or(scene.parent(id), |f| f.holder().filter(|_| !f.pinned));
+        let pinned = fixed(node).is_some_and(|f| f.pinned);
+        let mut ancestor = above(node);
         let root = companion.menu_root(node);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
             meta.motion.take()
@@ -311,8 +324,10 @@ pub(super) fn project<const MOTION: bool>(
                     || (CANVASES && parent_kind == Some(Kind::Canvas));
                 top += a.node.y;
             }
-            ancestor = scene.parent(id);
+            ancestor = above(id);
         }
+        // A widget of its own keeps it out of the content that scrolls.
+        let lifted = fixed(node).is_some();
         let hovered = paint::hover_paints(scene, companion, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
@@ -324,9 +339,9 @@ pub(super) fn project<const MOTION: bool>(
             && matches!(kind, Kind::Box | Kind::Scroll)
             && (MOTION || !item.children.is_empty())
             && (meta.opacity < 1. || meta.opacity_varies);
-        blends.set(fades);
-        moving |= hovered || fades;
-        if motion.is_some() || hovered || fades {
+        blends.set(fades || lifted);
+        moving |= hovered || fades || lifted;
+        if motion.is_some() || hovered || fades || lifted {
             movers.insert(node);
         }
         // A label that moves, or changes with a state, keeps a widget of its own.
@@ -590,7 +605,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !(fades && clips);
                 // The root holds a page that has to scroll as a whole.
                 let holds = whole && scene.parent(node).is_none();
-                let holds = holds || fades || meta.anchor_name;
+                let holds = holds || fades || lifted || meta.anchor_name;
                 if passive && !holds && native::structure(role).is_none() {
                     return false;
                 }
@@ -624,6 +639,16 @@ pub(super) fn project<const MOTION: bool>(
             hidden |= name.is_empty();
         }
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
+        if lifted {
+            // What hides its authored parent hides it too.
+            let mut around = std::iter::successors(ancestor, |&id| scene.parent(id));
+            hidden |= around.any(|id| {
+                scene
+                    .row::<Authored>(id)
+                    .is_some_and(|(row, _)| row.state & state::HIDDEN != 0)
+            });
+            ancestor = above(node);
+        }
         while let Some(id) = ancestor {
             if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
                 hidden |= concealed;
@@ -731,6 +756,7 @@ pub(super) fn project<const MOTION: bool>(
             region,
             port,
             sticky,
+            pinned,
             material: material(palette, &meta),
             background,
             inner,

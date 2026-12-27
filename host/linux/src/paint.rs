@@ -27,6 +27,7 @@ mod extent;
 mod face;
 #[cfg(feature = "native-fields")]
 mod fields;
+mod fixed;
 mod inline;
 mod native;
 mod palette;
@@ -1255,7 +1256,7 @@ fn node<'scene, const HARDWARE: bool>(
         }
         let order = snapshot.rows::<PaintOrder>();
         let rank = |&c: &u32| order.get(&u64::from(c)).map_or(0, |(row, _)| row.rank);
-        let mut children = std::borrow::Cow::from(item.children.as_slice());
+        let mut children = fixed::children(navigation, id, &item.children);
         if children.len() > 1 && !order.is_empty() && !children.iter().map(rank).is_sorted() {
             children.to_mut().sort_by_key(rank);
         }
@@ -1313,8 +1314,11 @@ fn node<'scene, const HARDWARE: bool>(
         let port =
             (flags & flag::SCROLLS != 0 && !delegated).then(|| *out.scrollers.last().unwrap());
         for &child in &children[range] {
+            let Some(from) = fixed::inherit(view, navigation, child, below) else {
+                continue;
+            };
             node::<HARDWARE>(
-                view, out, child, below, false, navigation, native, batch, sample, None,
+                view, out, child, from, false, navigation, native, batch, sample, None,
             );
         }
         #[cfg(feature = "pointing")]
