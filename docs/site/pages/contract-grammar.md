@@ -1701,9 +1701,9 @@ Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Windows: any element but a range, a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
-| `pointercancel` | Any element | | `PointerEvent` | Web. Linux: on an `input` with `type="range"` |
-| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. |
+| `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Windows: any element but a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
+| `pointercancel` | Any element | | `PointerEvent` | Web. Windows: as `pointerdown`. Linux: on an `input` with `type="range"` |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. Windows refuses it on text inside other text. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS and Android need a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. macOS accepts it and does not send it. |
@@ -2258,6 +2258,7 @@ and returns immediately.
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
 | `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, Android |
+| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |
