@@ -218,26 +218,21 @@ fn a_size_the_source_writes_is_linked_whatever_chooses_it() {
     }
 }
 
-/// A chosen theme length has the value that a literal declaration has in the host's column.
+/// A chosen theme length has the value of a literal declaration. Both Apple hosts open a session
+/// in the web column.
 #[test]
-fn a_theme_length_behind_a_call_is_linked_in_the_column_of_the_host() {
+fn a_theme_length_behind_a_call_is_linked_in_the_column_of_the_session() {
     let value = "(tag.length > 8 ? \"space.lg\" : \"4px\")";
     let state = "  state kept = \"4px\"\n";
     for (field, value) in [("padding-top", value), ("gap", value), ("width", "kept")] {
         let plan = compile(value, field, state, "    kept = \"space.lg\"\n");
         assert_eq!(refusals(&plan), [""; 0], "{field}");
-        for (links, units) in [
-            (
-                exact_core_link::emit_uikit(&plan, false, false, true, false),
-                20 * 64,
-            ),
-            (
-                exact_core_link::emit_appkit(&plan, false, false, true, true),
-                24 * 64,
-            ),
+        for links in [
+            exact_core_link::emit_uikit(&plan, false, false, true, false),
+            exact_core_link::emit_appkit(&plan, false, false, true, true),
         ] {
-            let arm = format!("Some(\"space.lg\") => Some(Set(Length({units})))");
-            assert!(links.unwrap().contains(&arm), "{field} {units}");
+            let arm = format!("Some(\"space.lg\") => Some(Set(Length({})))", 24 * 64);
+            assert!(links.unwrap().contains(&arm), "{field}");
         }
     }
     // An open line height reads the words of literal declarations.
@@ -428,6 +423,28 @@ fn a_length_joined_from_pieces_links_every_text_it_can_have() {
     let store = "    held = `calc(${held} + 1px)`\n";
     let plan = compile("`min(${held}, 50%)`", "height", state, store);
     assert_eq!(refusals(&plan).len(), 1);
+}
+
+/// A guard excuses only the texts it can keep out, not a piece that stands beside them.
+#[test]
+fn a_guarded_piece_does_not_hide_a_text_without_a_reader() {
+    let state = r#"  state big = false
+  state held = "8px"
+  derive kept = big ? "1em" : "2px"
+"#;
+    let store = "    held = \"9px\"\n";
+    for (value, refused) in [
+        ("`calc(${big ? kept : \"3px\"} + 1vw)`", 0),
+        ("`calc(10vw + ${big ? held : `${n}em`})`", 1),
+        ("`calc(${big ? held : \"1px\"} + ${n}em)`", 1),
+        ("(big ? \"3px\" : `calc(${held} + ${n}em)`)", 1),
+        ("`calc(${held} + ${big ? \"1em\" : \"2px\"})`", 1),
+        // One of the texts is no length, so the parts have to be readable.
+        ("`${big ? \"bad\" : \"calc(\"}${n}px + 1vw)`", 1),
+    ] {
+        let plan = compile(value, "height", state, store);
+        assert_eq!(refusals(&plan).len(), refused, "{value}");
+    }
 }
 
 /// A component's action prop passes its arguments behind those bound at the use.

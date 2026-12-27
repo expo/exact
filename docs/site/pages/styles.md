@@ -779,7 +779,7 @@ component App:
 
 ## Calculated sizes, padding and offsets
 
-On iOS, macOS and Android, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem` or a viewport unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
+On iOS, macOS and Android, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
 
 ```contract
 component App:

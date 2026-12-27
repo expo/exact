@@ -257,10 +257,13 @@ impl Node {
     }
 
     fn font_operands(&self, id: StyleId) -> bool {
-        !self.any(&|n| {
-            matches!(n, Node::Env(term) if !matches!(term, EnvTerm::Input(_)))
-                || matches!(n, Node::Value(_, Unit::Container(_) | Unit::Lh))
-                || (id == StyleId::LineHeight && matches!(n, Node::Value(_, Unit::Percent)))
+        !self.any(&|n| match n {
+            Node::Value(_, unit) | Node::Env(EnvTerm::Input(unit)) => {
+                matches!(unit, Unit::Container(_) | Unit::Lh)
+                    || (id == StyleId::LineHeight && *unit == Unit::Percent)
+            }
+            Node::Env(_) => true,
+            _ => false,
         })
     }
 
@@ -818,6 +821,7 @@ mod tests {
         for (prefix, suffix) in [
             ("calc(1", "px)"),
             ("min(0px, ", "em)"),
+            ("min(0px, ", "cqw)"),
             ("min(0px, ", ".5px)"),
             ("min(0px, ", "e2rem)"),
             ("calc(0px /* ", "px */)"),

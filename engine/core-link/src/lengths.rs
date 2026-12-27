@@ -301,8 +301,16 @@ fn guarded(plan: &Plan, index: usize, property: StyleId, branches: bool, op: Op,
     }
 }
 
-/// A text around at most one live number: what stands before the number and what stands after it.
-pub(super) type Text = (String, Option<String>);
+/// A text around at most one live number.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Text {
+    pub head: String,
+    /// What stands after the number.
+    pub tail: Option<String>,
+    /// The text with a mark for each piece that a guard can keep out of the length. A guard can
+    /// choose between texts of one form only.
+    pub form: String,
+}
 
 /// More alternatives than this stay with the readers of their parts.
 const MAX_TEXTS: usize = 32;
@@ -314,7 +322,6 @@ struct Texts<'a> {
     property: StyleId,
     bodies: usize,
     active: Vec<Body>,
-    kept: bool,
 }
 
 impl Texts<'_> {
@@ -330,20 +337,36 @@ impl Texts<'_> {
             }
         } else {
             match source(value.1, &body.origins) {
-                Source::Literal(id) => texts.push((plan.str(id).into(), None)),
-                Source::Digits(Some(n)) => texts.push((n.to_string(), None)),
-                Source::Digits(None) => texts.push((String::new(), Some(String::new()))),
+                Source::Literal(id) => texts.push(Text {
+                    head: plan.str(id).into(),
+                    tail: None,
+                    form: plan.str(id).into(),
+                }),
+                Source::Digits(Some(n)) => texts.push(Text {
+                    head: n.to_string(),
+                    tail: None,
+                    form: n.to_string(),
+                }),
+                Source::Digits(None) => texts.push(Text {
+                    head: String::new(),
+                    tail: Some(String::new()),
+                    form: "\0".into(),
+                }),
                 Source::Join(left, right) => {
                     let mut side = |d| self.of(body, scope, (TypeKind::String, d));
                     let (left, right) = (side(left)?, side(right)?);
-                    for (head, tail) in &left {
-                        for (next, end) in &right {
-                            texts.push(match (tail, end) {
-                                (None, _) => (format!("{head}{next}"), end.clone()),
-                                (Some(tail), None) => (head.clone(), Some(format!("{tail}{next}"))),
+                    for a in &left {
+                        for b in &right {
+                            let (head, tail) = match (&a.tail, &b.tail) {
+                                (None, tail) => (format!("{}{}", a.head, b.head), tail.clone()),
+                                (Some(tail), None) => {
+                                    (a.head.clone(), Some(format!("{tail}{}", b.head)))
+                                }
                                 // A reader takes one number.
                                 _ => return None,
-                            });
+                            };
+                            let form = format!("{}{}", a.form, b.form);
+                            texts.push(Text { head, tail, form });
                         }
                     }
                 }
@@ -353,16 +376,23 @@ impl Texts<'_> {
                     if !complete {
                         return None;
                     }
+                    let several = bodies.len() > 1;
                     for next in bodies {
                         self.bodies = self.bodies.checked_sub(1)?;
                         if self.active.contains(&next) {
                             return None;
                         }
                         let traced = Traced::new(plan, self.index, next);
-                        self.kept |= guarded && traced.chooses();
+                        let guarded = guarded && (several || traced.chooses());
                         self.active.push(next);
                         for &value in traced.results.iter().filter(|_| traced.complete) {
-                            texts.extend(self.of(&traced, next.2, value)?);
+                            let mut found = self.of(&traced, next.2, value)?;
+                            if guarded {
+                                for text in &mut found {
+                                    text.form = format!("\0{}.{id}", op as u8);
+                                }
+                            }
+                            texts.extend(found);
                         }
                         self.active.pop();
                         traced.complete.then_some(())?;
@@ -434,10 +464,9 @@ pub(super) fn open_results(
                             property,
                             bodies: 256,
                             active: vec![body],
-                            kept,
                         };
                         let found = texts.of(&traced, scope, value);
-                        if found.is_some_and(|found| link(&found, texts.kept)) {
+                        if found.is_some_and(|found| link(&found, kept)) {
                             continue;
                         }
                     }

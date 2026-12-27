@@ -100,12 +100,18 @@ pub(super) fn product_literal(
     if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
-    // An Apple product knows the column of its session, which decides a base length of the theme.
-    if (literal_colours || value.as_str().and_then(calc::math_function).is_some())
+    let calculation = value.as_str().and_then(calc::math_function).is_some();
+    if (calculation || literal_colours && b.written)
         && b.style_id()
             .is_some_and(|id| is_length(id) && id != StyleId::LineHeight)
     {
-        return parse_in_column(plan, b, value, session);
+        // An Apple product reads the lengths that its source writes in the web column.
+        let column = if literal_colours && b.written {
+            Column::Web
+        } else {
+            session
+        };
+        return parse_in_column(plan, b, value, column);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
@@ -1298,7 +1304,7 @@ pub(super) fn guards(
 #[path = "lengths.rs"]
 mod lengths;
 pub use lengths::loaded_input;
-use lengths::{open_results, Source};
+use lengths::{open_results, Source, Text};
 
 #[derive(Default)]
 pub(super) struct OpenLengths<'a> {
@@ -1349,37 +1355,46 @@ pub(super) fn open_lengths<'a>(
         Some((prefix.into(), suffix.into(), term))
     };
     let sources = open_results(plan, binding.expr, index, id, |texts, kept| {
-        let mut missed = false;
-        let mut function = None;
-        for (head, tail) in texts {
+        let found = (out.fixed.len(), out.terms.len());
+        let mut read = std::collections::BTreeSet::new();
+        let mut missed = Vec::new();
+        let mut function = false;
+        for Text { head, tail, form } in texts {
             let sample = match tail {
                 Some(tail) => format!("{head}1{tail}"),
                 None => head.clone(),
             };
-            if !needs_link(plan, binding, &Value::str(&sample)) {
-                continue;
-            }
-            if let Some(tail) = tail {
+            let before = (out.fixed.len(), out.terms.len());
+            let needed = needs_link(plan, binding, &Value::str(&sample));
+            match tail {
+                _ if !needed => {}
                 // A live number can bring the sign that stands before it.
-                let signed = || term(head.strip_suffix('-')?, tail);
-                if let Some(term) = term(head, tail).or_else(signed) {
-                    out.terms.push(term);
-                    continue;
-                }
-            } else if let Some(pair) = whole(head) {
-                out.fixed.push(pair);
-                continue;
+                Some(tail) => out
+                    .terms
+                    .extend(term(head, tail).or_else(|| term(head.strip_suffix('-')?, tail))),
+                None => out.fixed.extend(whole(head)),
             }
-            missed = true;
-            if names_function(&sample) {
-                function = Some(head);
+            if !needed || before != (out.fixed.len(), out.terms.len()) {
+                read.insert(form);
+            } else {
+                function |= names_function(&sample);
+                missed.push((head, form));
             }
         }
-        if let Some(head) = function.filter(|_| !kept) {
+        if !missed.is_empty() && !function {
+            // The readers of the parts answer instead.
+            out.fixed.truncate(found.0);
+            out.terms.truncate(found.1);
+            return false;
+        }
+        // A guard excuses a calculation that it supplies, or one with another text to choose.
+        let refused =
+            |(_, form): &&(&String, &String)| !kept && names_function(form) && !read.contains(form);
+        if let Some((head, _)) = missed.iter().find(refused) {
             out.unread
-                .push((Cow::Owned(head.clone()), Missing::Invalid));
+                .push((Cow::Owned(head.to_string()), Missing::Invalid));
         }
-        !missed || function.is_some()
+        true
     });
     for (source, kept) in sources {
         let (text, suffix) = match source {

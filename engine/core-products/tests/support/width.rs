@@ -158,6 +158,34 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
     }
 }
 
+// Hostless native builds select UIKit through the iOS column.
+#[cfg(not(exact_native))]
+#[test]
+fn a_chosen_theme_length_in_an_ios_product_is_as_long_as_a_written_one() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/theme-choice.with.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/theme-choice.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let links = Links {
+        native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
+        ..LINKS.in_column(StyleColumn::Web)
+    };
+    let mut inputs = measured();
+    inputs.column = StyleColumn::Ios;
+    let mut engine = CoreEngine::selected(&plan, 7, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    drain_scene(&mut engine, &mut scene);
+    for (id, height) in [
+        ("written", 24.),
+        ("closed", 24.),
+        ("open", 24.),
+        ("sum", 25.),
+    ] {
+        let node = find(&mut engine, id);
+        assert_eq!(scene.item(node).unwrap().node.height, height, "{id}");
+    }
+}
+
 #[test]
 fn computed_scroll_padding_credits_only_the_safe_area() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/scroll-padding.with.rs"));
