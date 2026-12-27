@@ -625,6 +625,7 @@ impl Selected {
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
             self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);
+            self.config.uikit.pointer_samples = plan.names_samples();
             self.config.uikit.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);

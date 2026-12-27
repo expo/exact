@@ -121,7 +121,8 @@ pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
 #[cfg(exact_rust_sources)]
 pub use sources::{
-    SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession, SourceWake,
+    query_worker, SourceFactory, SourceProvider, SourceRegistration, SourceResult, SourceSession,
+    SourceWake,
 };
 
 #[cfg(not(exact_core_product))]

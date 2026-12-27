@@ -1094,7 +1094,7 @@ object PlainStubParityTest {
             "finishInterruptedPan",
             "refreshLayoutPans",
             "includePan",
-            "hasLayoutPan",
+            "keepPanStart",
             "choosePan",
         ] {
             assert!(!code.contains(helper), "listener-free host kept {helper}");

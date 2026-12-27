@@ -88,6 +88,7 @@ pub(crate) fn emit_router_and_href_links(
             r#"struct AppRouteOwners {
   @inline(__always) func fitChanged() {}
   @inline(__always) var hasMounts: Bool { false }
+  @inline(__always) var panes: [UInt32: NSView] { [:] }
   @inline(__always) func pane(_ id: UInt32, _ generation: UInt32) -> NSView? { nil }
   @inline(__always) func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint { .zero }
   @inline(__always) func retainMounted(_ snapshot: Snapshot) {}
