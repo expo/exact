@@ -15,35 +15,42 @@ use std::{fs, path::PathBuf, time::Instant};
 
 const CHECKED_ROUTER: &str = "exact_core_engine::routing::checked";
 const FORMATTING: &str = "exact_core_eval::format";
-/// One fixed text needs no parser, picture, movement or address, and none of the checks for them.
-const REFUSED: [&str; 10] = [
+/// Hello needs no pictures, motion or component calls, even with delivery.
+const REFUSED: [&str; 9] = [
     "gimli::",
+    "exact_core_plan::kinds::",
     "exact_canvas::",
     "exact_vector::",
-    "serde_json::",
     "cssparser::",
     "exact_motion::",
     "url::",
     "libm::",
-    "exact_core_plan::regions::",
     "exact_core_plan::mounts::",
 ];
+/// Delivery parses the signed bootstrap and can receive another plan.
+const FIXED_ONLY: [&str; 2] = ["serde_json::", "exact_core_plan::regions::"];
 
 fn namespace_token(name: &str, namespace: &str) -> bool {
     name.match_indices(namespace)
         .any(|(index, _)| !name[..index].ends_with(|ch: char| ch == '_' || ch.is_alphanumeric()))
 }
 
-fn hello_symbols(symbols: &str) -> Result<()> {
-    verify::no_driver(symbols)?;
+fn refuse_symbols(symbols: &str, prefixes: &[&str]) -> Result<()> {
     let names = symbols
         .lines()
         .filter_map(|line| line.splitn(3, ' ').nth(2));
-    for prefix in REFUSED {
+    for prefix in prefixes {
         if names.clone().any(|name| namespace_token(name, prefix)) {
             return Err(format!("Hello retained a symbol from {prefix}"));
         }
     }
+    Ok(())
+}
+
+fn hello_symbols(symbols: &str) -> Result<()> {
+    verify::no_driver(symbols)?;
+    refuse_symbols(symbols, &REFUSED)?;
+    refuse_symbols(symbols, &FIXED_ONLY)?;
     if symbols.contains(CHECKED_ROUTER) {
         return Err("core-only Hello retained the checked router".into());
     }
@@ -55,7 +62,7 @@ fn refused_namespaces_match_whole_tokens() {
     for name in ["app::my_gimli::decode", "<app_url::Resolver>::visit"] {
         hello_symbols(&format!("0000000000004000 t {name}")).unwrap();
     }
-    for namespace in REFUSED {
+    for namespace in REFUSED.into_iter().chain(FIXED_ONLY) {
         let symbol = format!("0000000000004000 t <&{namespace}Item as Trait>::run");
         assert_eq!(
             hello_symbols(&symbol).unwrap_err(),
@@ -233,27 +240,6 @@ fn hello_receipt(workspace: &Path, messages: &str) -> (PathBuf, bool) {
     (library, artifact["fresh"].as_bool().unwrap())
 }
 
-fn link_test_plan(
-    workspace: &Path,
-    sdk: &sdk::Sdk,
-    cache: &Path,
-    plan: &Path,
-) -> (PathBuf, bool, String) {
-    let command = build::hello_link_command(
-        || build::cargo(workspace, sdk),
-        workspace,
-        cache,
-        &sdk.clang,
-        plan,
-        false,
-    )
-    .unwrap();
-    let (library, messages) =
-        build::export_hello(workspace, Path::new(HELLO), plan, command).unwrap();
-    let (_, fresh) = hello_receipt(workspace, &messages);
-    (library, fresh, messages)
-}
-
 fn generated_hello_links(messages: &str) -> String {
     let rows: Vec<serde_json::Value> = messages
         .lines()
@@ -318,7 +304,11 @@ fn hourly_builds_an_opted_in_hello_against_its_delivery_row() {
         Product::Hello,
         scratch.path(),
         inputs,
-        |workspace, sdk, plan| build::link_hello(workspace, sdk, plan, true),
+        |workspace, sdk, plan| {
+            let linked = build::link_hello(workspace, sdk, plan, true)?;
+            refuse_symbols(&build::linked_symbols(sdk, &linked.0)?, &REFUSED)?;
+            Ok(linked)
+        },
     )
     .unwrap();
     println!("opted-in Hello {sizes:?}, bootstrap {bootstrap} B");
@@ -613,7 +603,7 @@ fn hourly_builds_and_verifies_both_apks() {
     fs::copy(&core, &newline).unwrap();
     let cache = build::link_cache(build::cargo(&workspace, &sdk)).unwrap();
     let export = |plan, fixed_text| {
-        let command = build::hello_link_command(
+        let mut command = build::hello_link_command(
             || build::cargo(&workspace, &sdk),
             &workspace,
             &cache,
@@ -622,13 +612,16 @@ fn hourly_builds_and_verifies_both_apks() {
             fixed_text,
         )
         .unwrap();
-        build::export_hello(&workspace, Path::new(HELLO), plan, command)
-            .unwrap()
-            .0
+        // These fixtures bypass staging to exercise Cargo's handling of the plan path.
+        command.env("EXACT_ORIGIN_CODE", "paged");
+        let (library, messages) =
+            build::export_hello(&workspace, Path::new(HELLO), plan, command).unwrap();
+        let (_, fresh) = hello_receipt(&workspace, &messages);
+        (library, fresh)
     };
     let (routed_library, core_library) = std::thread::scope(|scope| {
-        let routed_link = scope.spawn(|| export(&routed, false));
-        let core_link = scope.spawn(|| export(&newline, true));
+        let routed_link = scope.spawn(|| export(&routed, false).0);
+        let core_link = scope.spawn(|| export(&newline, true).0);
         (routed_link.join().unwrap(), core_link.join().unwrap())
     });
     let symbols = build::linked_symbols(&sdk, &routed_library).unwrap();
@@ -645,12 +638,12 @@ fn hourly_builds_and_verifies_both_apks() {
         "Hello linked the field default reader"
     );
 
-    let (library, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &core);
+    let (library, fresh) = export(&core, false);
     assert!(!fresh, "switching to the watched plan path must rebuild");
     assert!(!build::linked_symbols(&sdk, &library)
         .unwrap()
         .contains(FORMATTING));
-    let (_, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &core);
+    let (_, fresh) = export(&core, false);
     assert!(
         fresh,
         "the unchanged plan at the watched path must be fresh"
@@ -663,7 +656,7 @@ fn hourly_builds_and_verifies_both_apks() {
     let format = scratch.path().join("format.plan");
     build::compile_plan(&workspace, &sdk, &source, &format).unwrap();
     fs::copy(format, &core).unwrap();
-    let (library, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &core);
+    let (library, fresh) = export(&core, false);
     assert!(!fresh, "rewriting the watched plan in place must rebuild");
     assert!(
         build::linked_symbols(&sdk, &library)
@@ -674,11 +667,11 @@ fn hourly_builds_and_verifies_both_apks() {
     println!("watched plan cdylib: unchanged fresh=true, rewritten fresh={fresh}");
 
     fs::copy(&core, &newline).unwrap();
-    let (library, _, _) = link_test_plan(&workspace, &sdk, &cache, &newline);
+    let (library, _) = export(&newline, false);
     assert!(build::linked_symbols(&sdk, &library)
         .unwrap()
         .contains(FORMATTING));
-    let (_, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &newline);
+    let (_, fresh) = export(&newline, false);
     assert!(
         !fresh,
         "the newline path must keep Cargo rerunning the build script"

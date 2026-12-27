@@ -94,6 +94,15 @@ pub struct Faded {
     pub around: Option<Arc<Faded>>,
 }
 
+/// A background whose colour changes along a line, over the paint's own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    /// Where the line starts and ends, each right and down, in parts of the node's rectangle.
+    pub line: [f32; 4],
+    /// Each colour and how far along the line it stands, in the scene's light and dark column.
+    pub stops: [Vec<(f32, u32)>; 2],
+}
+
 /// One node in paint order, including structural nodes with no drawing facts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
@@ -101,6 +110,7 @@ pub struct Drawing {
     pub rectangle: Frame,
     pub paint: Option<Paint>,
     pub patterns: u32,
+    pub gradient: Option<Box<Gradient>>,
     pub text: Option<String>,
     /// The lines of a text that the engine laid out itself, from the box's top left corner.
     pub glyphs: Option<Box<ExglDocument>>,
@@ -235,6 +245,7 @@ impl Accum {
             rectangle,
             paint: s.row::<Paint>(node).map(|(r, _)| *r),
             patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| r.styles),
+            gradient: gradient(s, node).map(Box::new),
             text,
             glyphs,
             font: s
@@ -298,13 +309,41 @@ fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
         (s.row::<BoxShadow>(node).is_some(), SHADOW),
         (s.row::<ForegroundBlur>(node).is_some(), "a blur"),
         (s.row::<KeyframeAnim>(node).is_some(), "an animation"),
-        (s.row::<LinearGradient>(node).is_some(), "a gradient"),
+        (layered(s, node), "a radial gradient or one over another"),
         (s.row::<MarkdownRuns>(node).is_some(), "Markdown"),
         (s.row::<Material>(node).is_some(), "a material"),
         (s.row::<Transform>(node).is_some(), "a transform"),
     ]
     .into_iter()
     .find_map(|(shown, what)| shown.then_some(what))
+}
+
+#[cfg(exact_native)]
+fn gradient(s: &Snapshot, node: u32) -> Option<Gradient> {
+    let (row, _) = s.row::<exact_scene::LinearGradient>(node)?;
+    let stops = [&row.light, &row.dark].map(|ramp| {
+        let stops = ramp.stops.iter().take(ramp.count as usize);
+        stops.map(|stop| (stop.at, stop.rgba)).collect()
+    });
+    let line = [row.start_x, row.start_y, row.end_x, row.end_y];
+    Some(Gradient { line, stops })
+}
+
+#[cfg(not(exact_native))]
+fn gradient(_: &Snapshot, _: u32) -> Option<Gradient> {
+    None
+}
+
+/// Whether a background has more to it than [`Gradient`] holds.
+#[cfg(all(exact_native, exact_background_layers))]
+fn layered(s: &Snapshot, node: u32) -> bool {
+    s.row::<exact_scene::LinearGradient>(node)
+        .is_some_and(|(row, _)| row.radial != 0 || row.above_count != 0)
+}
+
+#[cfg(all(exact_native, not(exact_background_layers)))]
+fn layered(_: &Snapshot, _: u32) -> bool {
+    false
 }
 
 /// The nearest node whose opacity is less than 1, this one or around it, and that opacity.
@@ -756,6 +795,9 @@ impl Read {
             push_opt(&mut out, " paint=", &d.paint);
             out.push_str(" patterns=");
             push_u32(&mut out, d.patterns);
+            if let Some(gradient) = &d.gradient {
+                write!(out, " gradient={gradient:?}").unwrap();
+            }
             if let Some(t) = &d.text {
                 out.push_str(" text=Some(");
                 push_quoted(&mut out, t);

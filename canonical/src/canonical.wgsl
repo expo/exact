@@ -26,7 +26,8 @@ struct Quad {
     @location(5) hole_y: vec4f,
     @location(6) colour: vec4f,
     // A glyph's texel for the first pixel, x in the low half and y in the high; or NO_MASK,
-    // PICTURE or DRAWN.
+    // PICTURE or DRAWN. A gradient has that of its ramp's first entry, the line of its entries
+    // in hole_x and their number in hole_y.x.
     @location(7) mask: u32,
     @location(8) group: u32,
 }
@@ -155,6 +156,21 @@ fn fs_main(in: Fragment) -> @location(0) vec4f {
     if in.mask == PICTURE {
         ink = vec4<u32>(textureLoad(texels, first, 0) * 255.0 + 0.5);
         part = coverage(centre, in.outer, in.outer_x, in.outer_y);
+    } else if in.mask != NO_MASK && in.hole_y.x > 0.0 {
+        let line = vec4<i32>(in.hole_x);
+        let at = vec2<i32>(first);
+        let entry = ((line.x * at.x + line.y * at.y + line.w) >> 16u) + line.z;
+        let texel = vec2<u32>(in.mask & 0xffffu, in.mask >> 16u)
+            + vec2<u32>(u32(clamp(entry, 0, i32(in.hole_y.x) - 1)), 0u);
+        let colour = vec4f(
+            textureLoad(texels, texel, 0).r,
+            textureLoad(texels, texel + vec2<u32>(0u, 1u), 0).r,
+            textureLoad(texels, texel + vec2<u32>(0u, 2u), 0).r,
+            textureLoad(texels, texel + vec2<u32>(0u, 3u), 0).r,
+        );
+        ink = vec4<u32>(colour * 255.0 + 0.5);
+        part = 1.0;
+        if !inside { part = coverage(centre, in.outer, in.outer_x, in.outer_y); }
     } else if in.mask != NO_MASK {
         let texel = first + vec2<u32>(in.mask & 0xffffu, in.mask >> 16u);
         let covered = u32(textureLoad(texels, texel, 0).r * 255.0 + 0.5);

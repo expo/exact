@@ -554,6 +554,9 @@ extension SessionView: UITextFieldDelegate {
     deliverFieldInput(session, target, delivered, capture)
   }
   #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+    @inline(__always) private func runFieldEdit<T>(_ id: T) {
+      runPosted(shown: true)
+    }
     @discardableResult func deliverText(
       _ shown: ShownTarget, _ value: String, capture: FieldCapture
     ) -> Bool {
@@ -568,7 +571,7 @@ extension SessionView: UITextFieldDelegate {
       if queued {
         consumeQueuedFieldCapture(target.node, capture)
         rememberFieldDelivery(target.node, value)
-        runPosted(shown: true)
+        runFieldEdit(target.node)
       }
       if !queued && postedRuns == 0 { settleFields() }
       return queued

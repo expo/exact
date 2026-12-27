@@ -60,6 +60,7 @@ fn run(contract: &str, script: &str) {
             "final class SceneTextAreaScroll:",
         ),
         "final class SceneTextAreaScroll: NSScrollView {}",
+        "@MainActor func dispatchAppMenuKeyEquivalent(_: SessionView, _: NSEvent) -> Bool { false }",
         part(
             "final class SceneSecureTextField:",
             "extension SessionView {\n  // AppKit tests nextValidKeyView",

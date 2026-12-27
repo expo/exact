@@ -13,6 +13,8 @@ struct Window {
     drawing: Vec<(u64, u32)>,
     /// How many pictures the renderer keeps.
     pictures: usize,
+    /// How many textures it holds.
+    textures: usize,
     layers: Vec<Layer>,
     wanted: Vec<RasterKey>,
     late: bool,
@@ -29,6 +31,7 @@ impl Window {
             next: 1000,
             drawing: vec![],
             pictures: 0,
+            textures: 0,
             layers: vec![],
             wanted: vec![],
             late: false,
@@ -91,6 +94,8 @@ impl Window {
                 bytes: vec![],
             });
         }
+        self.textures += sides.len();
+        self.textures -= plan.free.len();
         (self.layers, self.wanted) = (plan.layers, plan.wanted);
         (self.late, self.busy) = (plan.late, plan.busy);
         (sides.iter().map(|(_, side)| *side).collect(), frame)
@@ -436,6 +441,31 @@ fn textures_come_free_when_a_page_goes() {
             .sum::<usize>(),
         0
     );
+}
+
+#[test]
+fn a_scroll_back_draws_only_what_is_no_longer_kept() {
+    let mut window = Window::new(&rows(200, &[]));
+    // Four tiles show, two are ahead and one is behind, and sixteen more fill four screens.
+    let most = 4 + 1 + 2 + 1 + 16;
+    window.rest(0);
+    let mut go = |to: i32| {
+        let mut drawn = 0;
+        let mut at = window.layers[0].offset[1];
+        while at != to {
+            at += (to - at).clamp(-TILE, TILE);
+            drawn += window.rest(at);
+            assert!(window.textures <= most, "{}", window.textures);
+        }
+        drawn
+    };
+    assert_eq!(go(-10 * TILE), 10);
+    assert_eq!(go(0), 0);
+    assert_eq!(go(-10 * TILE), 0);
+    assert!(go(-40 * TILE) > 25);
+    // Those near the end are kept, and those before them are drawn again.
+    assert_eq!(go(-28 * TILE), 0);
+    assert!(go(0) > 15);
 }
 
 /// Core Animation could move what a scroller holds, but not under the opacity of what is around.

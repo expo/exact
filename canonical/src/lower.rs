@@ -1,10 +1,13 @@
 use crate::{
-    Outline, Pictures, Vectors,
+    Gradient, Outline, Pictures, Vectors,
     picture::{Fit, RasterKey},
 };
-use exact_canonical_text::{Face, GlyphKey, line_through};
+use exact_canonical_text::{Face, GlyphKey, crossing, line_through};
 use exact_painted::{Clip, Clipper, Drawing, Figure};
-use exact_scene::{Paint, exgl::ExglDocument};
+use exact_scene::{
+    Paint,
+    exgl::{ExglDocument, ExglRun},
+};
 use std::{ops::Range, sync::Arc};
 
 /// Which of the scene's two colour columns is drawn.
@@ -92,6 +95,7 @@ pub enum Item {
     Glyph(Glyph),
     Outlined(Outlined),
     Image(Image),
+    Gradient(Gradient),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -246,8 +250,78 @@ impl Shape {
     }
 }
 
-/// The bit of a run's decorations for a line through it.
+/// The bits of a run's decorations for a line under it and one through it.
+const UNDERLINE: u8 = 1;
 const LINE_THROUGH: u8 = 2;
+
+/// The lines that go under a run's letters and over them, in whole device pixels down. CSS leaves
+/// their places open, and these are Chrome's.
+fn rules(
+    run: &ExglRun,
+    letters: &[Item],
+    corner: [f32; 2],
+    scale: f32,
+    group: u32,
+    colour: [u8; 4],
+) -> [Vec<Item>; 2] {
+    let [mut under, mut over] = [vec![], vec![]];
+    let Some(first) = run.glyphs.first().filter(|_| run.decorations != 0) else {
+        return [under, over];
+    };
+    let line = |left: f32, top: f32, right: f32, thickness: f32| {
+        Item::Quad(Quad {
+            outer: Shape {
+                edges: [left, top, right, top + thickness],
+                ..Shape::default()
+            },
+            hole: Shape::default(),
+            group,
+            colour,
+        })
+    };
+    let size = f32::from_bits(run.size_bits);
+    let baseline = ((corner[1] + first.y) * scale + 0.5).floor();
+    let ends = run
+        .glyphs
+        .iter()
+        .map(|glyph| [glyph.x, glyph.x + glyph.advance]);
+    let ends = ends.fold([f32::MAX, f32::MIN], |[left, right], [start, end]| {
+        [left.min(start), right.max(end)]
+    });
+    let [left, right] = ends.map(|x| (corner[0] + x) * scale);
+    let [middle, long] = line_through(size).map(|length| length * scale);
+    let thickness = long.floor().max(1.);
+    if run.decorations & UNDERLINE != 0 {
+        let below = (long / 2.).ceil().max(1.);
+        // A letter that crosses the line stands in a gap (CSS Text Decoration 4,
+        // `text-decoration-skip-ink`). On each side the gap is wider than its ink by the line's
+        // thickness, up to 13 device pixels.
+        let clear = thickness.min(13.);
+        let within = [below, below + thickness].map(f64::from);
+        let gap = |letter: &Item| {
+            let Item::Glyph(glyph) = letter else {
+                return None;
+            };
+            let [from, to] = crossing(&glyph.key, within)?.map(|x| x as f32);
+            let edges = [from - clear, to + clear];
+            Some(edges.map(|x| (glyph.origin[0] as f32 + x - 0.5).ceil()))
+        };
+        let mut gaps: Vec<_> = letters.iter().filter_map(gap).collect();
+        gaps.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut from = left;
+        for [start, end] in gaps.into_iter().chain([[right, right]]) {
+            if start.min(right) > from {
+                under.push(line(from, baseline + below, start.min(right), thickness));
+            }
+            from = from.max(end);
+        }
+    }
+    if run.decorations & LINE_THROUGH != 0 {
+        let top = (baseline - middle - thickness / 2. + 0.5).floor();
+        over.push(line(left, top, right, thickness));
+    }
+    [under, over]
+}
 
 /// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
 /// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
@@ -265,8 +339,8 @@ fn glyphs(
         if let Some(absent) = face.absent() {
             return Err(format!("text {absent}"));
         }
-        if run.decorations & !LINE_THROUGH != 0 {
-            return Err("underlined text".into());
+        if run.decorations & !(UNDERLINE | LINE_THROUGH) != 0 {
+            return Err("text with a line of another kind".into());
         }
         let size = f32::from_bits(run.size_bits);
         if size * scale > TALLEST {
@@ -276,6 +350,7 @@ fn glyphs(
             0 => colour,
             own => own.to_be_bytes(),
         };
+        let letters = out.len();
         for glyph in &run.glyphs {
             if glyph.gid == 0 {
                 let missing = text.source_text[glyph.source_start as usize..]
@@ -301,32 +376,9 @@ fn glyphs(
                 colour,
             }));
         }
-        if run.decorations & LINE_THROUGH != 0
-            && let Some(first) = run.glyphs.first()
-        {
-            // Whole device pixels down, at least one, as Chrome has it.
-            let [middle, thickness] = line_through(size).map(|length| length * scale);
-            let thickness = thickness.floor().max(1.);
-            let baseline = ((corner[1] + first.y) * scale + 0.5).floor();
-            let top = (baseline - middle - thickness / 2. + 0.5).floor();
-            let ends = run
-                .glyphs
-                .iter()
-                .map(|glyph| [glyph.x, glyph.x + glyph.advance]);
-            let [left, right] = ends.fold([f32::MAX, f32::MIN], |[left, right], [start, end]| {
-                [left.min(start), right.max(end)]
-            });
-            let [left, right] = [left, right].map(|x| (corner[0] + x) * scale);
-            out.push(Item::Quad(Quad {
-                outer: Shape {
-                    edges: [left, top, right, top + thickness],
-                    ..Shape::default()
-                },
-                hole: Shape::default(),
-                group,
-                colour,
-            }));
-        }
+        let [under, over] = rules(run, &out[letters..], corner, scale, group, colour);
+        out.splice(letters..letters, under);
+        out.extend(over);
     }
     Ok(())
 }
@@ -384,6 +436,7 @@ pub fn lower(
             rectangle,
             paint,
             patterns,
+            gradient,
             text,
             glyphs: lines,
             font: _,
@@ -433,8 +486,13 @@ pub fn lower(
             return Err(refuse("inside a clip the scene does not state"));
         }
         let group = within.map_or(0, |node| indices[&node]) as u32;
-        if let Some(paint) = paint {
-            fills(*rectangle, paint, *patterns, scheme, scale, group, &mut out).map_err(refuse)?;
+        if paint.is_some() || gradient.is_some() {
+            let paint = &paint.unwrap_or_default();
+            let gradient = gradient.as_deref();
+            fills(
+                *rectangle, paint, *patterns, gradient, scheme, scale, group, &mut out,
+            )
+            .map_err(refuse)?;
         }
         if let Some(figure) = figure {
             let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
@@ -520,10 +578,15 @@ fn image(
 }
 
 /// The background of a box and its border.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one fact of the box or of the page"
+)]
 fn fills(
     rectangle: exact_painted::Frame,
     paint: &Paint,
     patterns: u32,
+    gradient: Option<&exact_painted::Gradient>,
     scheme: Scheme,
     scale: f32,
     group: u32,
@@ -553,17 +616,21 @@ fn fills(
             ],
         ),
     };
-    let mut fill = |hole: Shape, colour: u32| {
-        if colour & 0xff != 0 {
-            out.push(Item::Quad(Quad {
+    let fill = |hole: Shape, colour: u32| {
+        (colour & 0xff != 0).then(|| {
+            Item::Quad(Quad {
                 outer,
                 hole,
                 group,
                 colour: colour.to_be_bytes(),
-            }));
-        }
+            })
+        })
     };
-    fill(Shape::default(), background);
+    out.extend(fill(Shape::default(), background));
+    if let Some(exact_painted::Gradient { line, stops }) = gradient {
+        let stops = &stops[scheme as usize];
+        out.push(Item::Gradient(Gradient::new(outer, *line, stops, group)));
+    }
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
     let mut drawn = (0..4)
         .filter(|&side| widths[side] > 0.)
@@ -577,6 +644,6 @@ fn fills(
     if drawn.any(|side| side != colour) {
         return Err("a border whose sides differ in colour");
     }
-    fill(padding_box(rectangle, paint, scale), colour);
+    out.extend(fill(padding_box(rectangle, paint, scale), colour));
     Ok(())
 }
