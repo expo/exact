@@ -1411,14 +1411,12 @@ ffmpeg -i mascot-master.mov -filter_complex "[0:v]format=rgba,split[a][b];[b]alp
 
 State can change these values of a shape. A choice is one between literals, as in `stroke=(done ? "green" : "gray")`.
 
-| Value | Web | iOS, macOS, Linux, Windows | Android |
-| --- | --- | --- | --- |
-| `fill`, `stroke` | A choice | Yes | Yes |
-| `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes | Yes |
-| `stroke-width`, `stroke-opacity` | A choice | Yes | Yes |
-| `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes | No |
+| Value | Web | iOS, macOS, Android, Linux, Windows |
+| --- | --- | --- |
+| `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes |
+| `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes |
 
-`pathLength` takes a literal everywhere except on Android. A shape with dashes keeps a literal outline there. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+`pathLength` takes a literal everywhere. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
 To fill or stroke a shape with a gradient on the web and iOS, define the gradient in the same `svg` and name its `id`:
 
