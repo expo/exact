@@ -242,7 +242,7 @@ Android check and build point to `animation` or `-exact-exit-animation` if the p
 
 ### Animation clocks
 
-An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS can follow a [named scroller](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag), as can Android. macOS and Linux refuse `animation-timeline`.
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS and the web can follow [a named scroller or an element inside it](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag), as can Android. macOS and Linux refuse `animation-timeline`.
 
 ```contract
 keyframes slide:
@@ -296,9 +296,23 @@ component App:
 | `animation-timeline` | The animated element | `scroll()`, `view()`, a `--name`, or `auto` for the document's clock |
 | `animation-range` | The animated element | The part of the trip to play over, such as `entry` or `0% 50%` |
 
-`animation-timeline="view()"` follows the element itself as it crosses the visible area, with no name.
+On iOS and the web, `animation-timeline="view()"` follows the element through its nearest scroller. The animation starts when the top of the element reaches the bottom of the visible area and ends when its bottom reaches the top. Each row has its own progress, even if text above it wraps onto another line. This label has opacity 0.8 when centred. It needs no scroll handler.
 
-- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. It ignores a range name such as `entry`, and refuses `view-timeline`, `scroll()` and `view()`. Android accepts `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuses `scroll-timeline`. macOS and Linux refuse all of them.
+```contract
+keyframes fade:
+  from opacity=0.6
+  to opacity=1
+
+component App:
+  view:
+    scroll height=240:
+      box height=300
+      text "Example" animation="fade 1s linear both" animation-timeline="view()"
+      box height=300
+```
+
+- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. For `view()`, use `view(x)` or `view(inline)` to follow a horizontal scroller. The default is vertical (`view(y)` or `view(block)`). iOS ignores a range name such as `entry` and refuses `view-timeline`, `scroll()` and explicit lengths or percentages inside `view()`.
+- Android accepts `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuses `scroll-timeline`, `scroll()` and `view()`. macOS and Linux refuse all of them.
 - A name that nothing declares passes the check, and the animation never moves.
 - Keyframes on a timeline can change `opacity`, `translate`, `scale`, `rotate`, colours and `box-shadow`, but not a size (`lower-timeline-row`). That is why the bar slides into view rather than growing wider.
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
@@ -888,7 +902,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
 | `style.animation_timeline` | macOS, Linux | `animation-timeline` with any value. |
-| `value.style.animation_timeline` | iOS, Android | `animation-timeline` with `scroll()` or `view()`. |
+| `value.style.animation_timeline` | iOS, Android | `scroll()` on either host, `view()` on Android or a length or percentage inside `view()` on iOS. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion` | All but the web and Android | `motion(transition="none")`. |
 | `command.motion.then` | All but the web | `motion("card", then=advance)`. |

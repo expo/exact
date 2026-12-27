@@ -173,6 +173,8 @@ class PackHost(unittest.TestCase):
                          "modules/packages/clipboard/swift/Module.swift",
                          "modules/packages/clipboard/swift/ReadText.swift",
                          "modules/packages/clipboard/swift/WebURL.swift",
+                         "modules/packages/clipboard/swift/WriteHtml.swift",
+                         "modules/packages/clipboard/swift/include/module.modulemap",
                          "modules/packages/contacts/swift/Contacts.swift",
                          "modules/packages/device/swift/DeviceProvider.swift",
                          "modules/packages/device/swift/ExactDevice.swift",

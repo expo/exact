@@ -38,6 +38,14 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     let root = ctx.map.compiled_app_root();
     let entry = root.join("app.ts");
     if !entry.is_file() {
+        if ctx.host == "android" {
+            let (manifest, _) = ctx.map.admitted_manifest()?;
+            let package = exact_apple_tool::build::queries::package(root, manifest)?;
+            let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
+            return Some(Diagnostic::new(ids::CHECK_FINDING, format!(
+                "Android cannot answer app sources from rust.module.package `{package}`. Export {sources} from app.ts or call Rust through a local module."
+            )).actual("rust.module.package"));
+        }
         return None;
     }
     let file = rel_display(ctx.cwd, &entry.to_string_lossy());

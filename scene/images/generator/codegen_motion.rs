@@ -23,6 +23,8 @@ struct MotionSpec {
     timeline_version: u8,
     axis_horizontal: u8,
     axis_drag: u8,
+    view_x: u32,
+    view_y: u32,
     max_linear_stops: u8,
     max_steps: u16,
     prop_opacity: u8,
@@ -110,6 +112,8 @@ fn parse_spec(table: &Value) -> MotionSpec {
         entry_paused: table["entry_flags"]["paused"].as_u64().unwrap() as u8,
         timeline_version: table["timeline_version"].as_u64().unwrap() as u8,
         axis_horizontal: table["timeline_axis_flags"]["horizontal"].as_u64().unwrap() as u8,
+        view_x: table["view_consumers"]["x"].as_u64().unwrap() as u32,
+        view_y: table["view_consumers"]["y"].as_u64().unwrap() as u32,
         axis_drag: table["timeline_axis_flags"]["drag"].as_u64().unwrap() as u8,
         max_steps: table["max_steps"].as_u64().unwrap().try_into().unwrap(),
         max_linear_stops: table["max_linear_stops"].as_u64().unwrap() as u8,
@@ -171,6 +175,9 @@ pub const TIMELINE_VERSION: u8 = {timeline_version};
 pub const AXIS_HORIZONTAL: u8 = {axis_horizontal};
 pub const AXIS_DRAG: u8 = {axis_drag};
 pub const MAX_STEPS: u16 = {max_steps};
+/// Reserved consumer IDs keep the view axis independent of any named source on the same node.
+pub const VIEW_Y: u32 = {view_y};
+pub const VIEW_X: u32 = {view_x};
 pub const MAX_LINEAR_STOPS: usize = {max_linear_stops};
 pub const ENTRY_VALID_MASK: u8 = {entry_valid};
 
@@ -755,6 +762,8 @@ pub fn decode_base64_wire(wire: &str) -> Result<WireMotion, &'static str> {{
         timeline_version = s.timeline_version,
         axis_horizontal = s.axis_horizontal,
         axis_drag = s.axis_drag,
+        view_x = s.view_x,
+        view_y = s.view_y,
         max_linear_stops = s.max_linear_stops,
         max_steps = s.max_steps,
         entry_valid = entry_valid,
@@ -868,6 +877,8 @@ enum MotionWire {{
   static let timelineVersion: UInt8 = {timeline_version}
   static let axisHorizontal: UInt8 = {axis_horizontal}
   static let axisDrag: UInt8 = {axis_drag}
+  static let viewY: UInt32 = {view_y}
+  static let viewX: UInt32 = {view_x}
   static let entryValidMask: UInt8 = {entry_valid}
   static let propOpacity: UInt8 = {prop_opacity}
   static let propTranslate: UInt8 = {prop_translate}
@@ -1099,6 +1110,8 @@ enum MotionWire {{
         timeline_version = s.timeline_version,
         axis_horizontal = s.axis_horizontal,
         axis_drag = s.axis_drag,
+        view_x = s.view_x,
+        view_y = s.view_y,
         max_linear_stops = s.max_linear_stops,
         max_steps = s.max_steps,
         entry_valid = entry_valid,

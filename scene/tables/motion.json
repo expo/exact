@@ -50,6 +50,7 @@
     "piecewise_linear",
     "steps"
   ],
+  "view_consumers": { "y": 4294967294, "x": 4294967295 },
   "timeline_axis_flags": {
     "horizontal": 1,
     "drag": 2
