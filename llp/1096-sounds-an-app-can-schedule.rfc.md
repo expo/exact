@@ -142,9 +142,8 @@ reach it through a ring of fixed size, and its voices have fixed slots.
 Pan follows the equal-power law of Web Audio, so a hit is as loud as on
 the web.
 
-The session's clock stands still while the app is paused. The host
-therefore turns each `at` into a time of `CLOCK_MONOTONIC` when it takes
-the operation, so a pause moves no later hit. The stream's
+The session's clock counts from the launch. The host turns each `at`
+into a time of `CLOCK_MONOTONIC` when it takes the operation. The stream's
 [timestamps](https://developer.android.com/ndk/reference/group/audio#aaudiostream_gettimestamp)
 read the same clock. The mixer places `at` on the frame that
 the speaker plays then. A stamp moves that placement only when it

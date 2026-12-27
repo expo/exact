@@ -186,7 +186,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 CacheInput::Intrinsic(*i)
             }
         };
-        let started = self.start(work, &q, input, caller, budget);
+        let started = self.start(work, &mut q, input, caller, budget);
         if started.is_err() {
             input.release(&self.state.arena);
         }
@@ -198,8 +198,8 @@ impl<T: LayoutTree> Asking<'_, T> {
     fn start(
         &mut self,
         work: &mut Work,
-        q: &Question,
-        input: CacheInput,
+        q: &mut Question,
+        mut input: CacheInput,
         caller: Option<Caller>,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
@@ -271,6 +271,14 @@ impl<T: LayoutTree> Asking<'_, T> {
                         return Ok(());
                     }
                 }
+            }
+            // These two find both widths, so they are asked for both, and the answer serves
+            // either question. A flex container and a text can leave out the minimum.
+            if let (Solver::Block | Solver::Grid, QuestionKind::Intrinsic(asked)) =
+                (q.solver, &mut q.kind)
+            {
+                asked.max_content_only = false;
+                input = CacheInput::Intrinsic(*asked);
             }
             let framed = if let Some(framed) = self.registry.configured_frame(q) {
                 (framed?, false)

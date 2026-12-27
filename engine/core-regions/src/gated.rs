@@ -54,6 +54,12 @@ pub trait Gate {
         false
     }
 
+    /// Whether the rows of `site` may stand as their last render left them. A panel gate
+    /// renders again each site that its selection reads.
+    fn may_stand(&self, _: Site) -> bool {
+        true
+    }
+
     /// How the node declared `id` stands at `path`.
     fn holds(
         &mut self,
@@ -512,9 +518,10 @@ impl<G: Gate> Walk<'_, G> {
             let condition = list.is_none() && matches!(site, Site::Branch(_));
             // One of the root's lists is a site among its siblings: it can stand as they do.
             let among = split && list.is_some() && self.least.is_some();
+            let stands = self.gate.may_stand(site);
             let mut subject = None;
             if among {
-                if run.reuse(scope, position, &path, rows.len(), false) {
+                if run.reuse(scope, position, &path, rows.len(), false, stands) {
                     continue;
                 }
                 self.enter(scope, position);
@@ -533,7 +540,7 @@ impl<G: Gate> Walk<'_, G> {
                 }
             }
             if split && !among {
-                if run.reuse(scope, position, &path, rows.len(), false) {
+                if run.reuse(scope, position, &path, rows.len(), false, stands) {
                     continue;
                 }
                 self.enter(scope, position);
@@ -600,8 +607,14 @@ impl<G: Gate> Walk<'_, G> {
                                     }) || guard
                                         .as_mut()
                                         .is_some_and(|g| g.still_empty(p, frame, index));
-                                    if run.reuse(frame.outer, index, &prefix, rows.len(), unchanged)
-                                    {
+                                    if run.reuse(
+                                        frame.outer,
+                                        index,
+                                        &prefix,
+                                        rows.len(),
+                                        unchanged,
+                                        stands,
+                                    ) {
                                         return Ok(());
                                     }
                                     self.first_branch = None;

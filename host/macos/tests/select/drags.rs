@@ -259,7 +259,13 @@ component App:
     assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
 
     // The engine reads the list of files only for an app with a file target.
-    for (accepted, linked) in [("x-exact/file", true), ("x-exact/landmark", false)] {
+    for (accepted, linked) in [
+        ("x-exact/file", true),
+        ("text/csv,.csv", true),
+        ("image/*", true),
+        ("files", true),
+        ("x-exact/landmark", false),
+    ] {
         let source = format!(
             r#"
 component App:

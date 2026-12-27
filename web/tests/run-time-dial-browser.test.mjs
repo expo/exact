@@ -164,6 +164,19 @@ test('each form has the colour the design was checked with, at every hue', async
   });
 }, 120000);
 
+test('an edit of a formula alone shows at the hue that is open', async () => {
+  const { styles, sites, edit_css } = await Bun.file(join(directory, 'edited/edit.json')).json();
+  await inBrowsers(browser => open(browser, 'edited', async page => {
+    await slide(page, 120);
+    expect((await look(page)).page).toBe(pages[120]);
+    await page.evaluate(edit => document.body.sessionHost.setTokens(...edit), [styles, sites, undefined, edit_css]);
+    const { page: ground, text } = await look(page);
+    expect([ground, text.text]).toEqual(['oklch(0.985 0.105 120)', 'Hue 120']);
+    await slide(page, 295);
+    expect((await look(page)).page).toBe(pages[295]);
+  }));
+}, 60000);
+
 /** What the document's tree and attributes record while `act` runs. */
 const changes = (page, act) => page.evaluate(({ id, value }) => {
   const seen = [];

@@ -287,13 +287,13 @@ fn middle_ellipsis_refusals(
 
 /// The values that a target has no way to draw. The engine gives a corner that follows the box
 /// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
-/// the lines of a font is the paragraph's own setting on Apple's platforms. A host that has not
-/// learned to report the display's corners is refused instead of showing a fallback for a value
-/// that its platform has.
+/// the lines of a font is the paragraph's own setting on Apple's platforms and Android. A host that
+/// has not learned to report the display's corners is refused instead of showing a fallback for a
+/// value that its platform has.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
     use exact_core_plan::{follows_box_around, gaps_lines, node_bindings, reads_display_corner};
     let corners = matches!(target, "web" | "terminal");
-    let lines = !matches!(target, "ios" | "macos" | "terminal");
+    let lines = !matches!(target, "ios" | "macos" | "android" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
             if corners && follows_box_around(plan, &b) {
@@ -973,7 +973,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field",
                 span,
-                "`android` draws inline atoms in a `text` that is not inside another, and not in a `textarea`. Move the `text` out, or remove `atoms` and `atomFaces` to show the source.".into(),
+                "`android` draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`.".into(),
             ));
         }
         if matches!(target, "ios" | "macos" | "android") {
@@ -1020,9 +1020,12 @@ impl SourceMap {
         for &span in grids {
             errors.push(crate::collection::grid_refusal(target, span).into());
         }
-        let unfitted = sites.frame_sizing.iter().filter(|_| target != "android");
+        let unfitted = sites
+            .frame_sizing
+            .iter()
+            .filter(|_| !matches!(target, "ios" | "macos" | "android"));
         for &span in unfitted {
-            let own = if matches!(target, "ios" | "macos" | "linux" | "windows") {
+            let own = if matches!(target, "linux" | "windows") {
                 " Without `height`, a document of the app already sets the height of its `iframe` there."
             } else {
                 ""
@@ -1031,7 +1034,7 @@ impl SourceMap {
                 "lower-attr-tag",
                 span,
                 format!(
-                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web or Android.{own}"
+                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing`.{own} The web and Android accept it, as do iOS and macOS for local documents."
                 ),
             ));
         }

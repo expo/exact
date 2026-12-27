@@ -1,6 +1,8 @@
 package android.graphics;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 public class Path {
     public enum Direction { CW, CCW }
@@ -10,6 +12,8 @@ public class Path {
     public void setFillType(FillType type) {}
 
     public RectF lastRoundRect;
+    /** The boxes since the last reset, for a region. */
+    final List<RectF> rects = new ArrayList<>();
     public float[] lastRadii;
     public int moveCount;
     public int lineCount;
@@ -20,6 +24,7 @@ public class Path {
     public Path() {}
     public void rewind() { reset(); }
     public void reset() {
+        rects.clear();
         lastRoundRect = null;
         lastRadii = null;
         moveCount = 0;
@@ -33,6 +38,7 @@ public class Path {
     public void close() { closed = true; }
     public void addRect(float left, float top, float right, float bottom, Direction dir) {
         lastRoundRect = new RectF(left, top, right, bottom);
+        rects.add(new RectF(lastRoundRect));
         lastRadii = null;
     }
     public void addRect(RectF rect, Direction dir) {
@@ -56,9 +62,11 @@ public class Path {
     public void offset(float dx, float dy) {
         var box = lastRoundRect;
         box.set(box.left + dx, box.top + dy, box.right + dx, box.bottom + dy);
+        for (var part : rects) part.set(part.left + dx, part.top + dy, part.right + dx, part.bottom + dy);
     }
     public void computeBounds(RectF out, boolean exact) {
         out.set(lastRoundRect);
+        for (var box : rects) out.set(Math.min(out.left, box.left), Math.min(out.top, box.top), Math.max(out.right, box.right), Math.max(out.bottom, box.bottom));
     }
     public void transform(Matrix matrix) {
         transformed = true;

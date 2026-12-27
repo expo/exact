@@ -123,7 +123,7 @@ impl Session {
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
-                Focus(_) | Blur | BlurField(_) => self.host_commands.push(command),
+                Focus(_) | Blur | BlurField(_) | TextRange(..) => self.host_commands.push(command),
                 // The engine has stored it.
                 SetScheme(_) => {}
                 _ => {}
@@ -199,7 +199,7 @@ impl Session {
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_gradients))]
         self.gradient_schemes.clear();
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         self.atom_schemes.clear();
         #[cfg(all(exact_native, exact_field_decorations))]
         self.decoration_schemes.clear();

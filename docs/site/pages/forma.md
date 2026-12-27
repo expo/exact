@@ -209,6 +209,7 @@ Only colours can follow the dial, through the hue and the chroma of `oklch()`:
 
 - The hue is `hue`, `calc(hue + 60)` or `calc(hue - 60)`.
 - The chroma is a constant, or `calc(c0 + c1 * pow(max(0, cos((hue - peak) * 1deg)), n))`, which adds up to `c1` near the hue `peak`. `n` is a whole number from 1 to 8.
+- `color-mix()` takes two colours, and each is fixed or one of the forms above: `color-mix(in oklab, oklch(0.62 0.15 hue) 85%, #16a34a)` pulls a fixed green towards the accent. A mix cannot be mixed again.
 
 A token, together with its `pair`, can follow one such dial. A token that replaces a colour role, such as `AccentColor`, cannot follow one yet. `contract forma check` checks the contrast of each `pair` at every value of the dial.
 

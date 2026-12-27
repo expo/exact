@@ -347,7 +347,8 @@ pub(crate) fn try_answer_cold_grid(
         || s.uses_ratio()
         || !non_scrolling_overflow(s)
         || s.block.is_some()
-        || s.uses_intrinsic_keyword(0)
+        || s.has_intrinsic_bounds(0)
+        || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || intrinsic_row_bounds(s, kind) != [false; 2]
         || info.has_text
         || info.has_leaf
