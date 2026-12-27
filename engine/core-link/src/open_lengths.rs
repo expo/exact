@@ -1,11 +1,15 @@
-use super::lengths::{open_results, Source};
-use super::*;
+use super::lengths::{open_results, Source, Text};
+use super::{
+    calc, in_column, math, needs_link, BindingsRow, Column, Declaration, Plan, StyleId, StyleValue,
+    Value,
+};
+use std::borrow::Cow;
 
 #[derive(Default)]
 pub(crate) struct OpenLengths<'a> {
     pub fixed: Vec<(Value, Declaration)>,
-    pub terms: Vec<(&'a str, &'a str, math::Source)>,
-    pub unread: Vec<(&'a str, Missing<'a>)>,
+    pub terms: Vec<(String, String, math::Source)>,
+    pub unread: Vec<(Cow<'a, str>, Missing<'a>)>,
 }
 
 pub(crate) enum Missing<'a> {
@@ -20,7 +24,7 @@ pub(crate) enum Missing<'a> {
 pub(crate) fn moves_by_percent(plan: &Plan, index: usize, binding: &BindingsRow) -> bool {
     let id = StyleId::TranslatePercent;
     binding.is_style(id)
-        && open_results(plan, binding.expr, index, id)
+        && open_results(plan, binding.expr, index, id, |_, _| false)
             .into_iter()
             .any(|(source, _)| {
                 matches!(source, Source::Literal(id) | Source::Part(id) if plan.str(id).contains('%'))
@@ -44,8 +48,65 @@ pub(crate) fn open_lengths<'a>(
         return out;
     }
     let live = crate::style_operand(id).is_some_and(|p| p.accepts_math_input());
-    let font = id == StyleId::FontSize;
-    for (source, kept) in open_results(plan, binding.expr, index, id) {
+    let whole = |text: &str| {
+        let value = Value::str(text);
+        let decl = parse(plan, binding, &value).filter(lowers)?;
+        matches!(decl, Declaration::Set(_)).then_some((value, decl))
+    };
+    let term = |prefix: &str, suffix: &str| {
+        let tree = if id == StyleId::FontSize {
+            calc::font_size_template(prefix, suffix)
+        } else {
+            math::link_segments();
+            calc::box_template(prefix, suffix)
+        };
+        let term = math::Source::Template(tree.filter(|_| live)?);
+        term.lower(&mut Vec::new())?;
+        Some((prefix.into(), suffix.into(), term))
+    };
+    let sources = open_results(plan, binding.expr, index, id, |texts, kept| {
+        let found = (out.fixed.len(), out.terms.len());
+        let mut read = std::collections::BTreeSet::new();
+        let mut missed = Vec::new();
+        let mut function = false;
+        for Text { head, tail, form } in texts {
+            let sample = match tail {
+                Some(tail) => format!("{head}1{tail}"),
+                None => head.clone(),
+            };
+            let before = (out.fixed.len(), out.terms.len());
+            let needed = needs_link(plan, binding, &Value::str(&sample));
+            match tail {
+                _ if !needed => {}
+                // A live number can bring the sign that stands before it.
+                Some(tail) => out
+                    .terms
+                    .extend(term(head, tail).or_else(|| term(head.strip_suffix('-')?, tail))),
+                None => out.fixed.extend(whole(head)),
+            }
+            if !needed || before != (out.fixed.len(), out.terms.len()) {
+                read.insert(form);
+            } else {
+                function |= names_function(&sample);
+                missed.push((head, form));
+            }
+        }
+        if !missed.is_empty() && !function {
+            // The readers of the parts answer instead.
+            out.fixed.truncate(found.0);
+            out.terms.truncate(found.1);
+            return false;
+        }
+        // A guard excuses a calculation that it supplies, or one with another text to choose.
+        let refused =
+            |(_, form): &&(&String, &String)| !kept && names_function(form) && !read.contains(form);
+        if let Some((head, _)) = missed.iter().find(refused) {
+            out.unread
+                .push((Cow::Owned(head.to_string()), Missing::Invalid));
+        }
+        true
+    });
+    for (source, kept) in sources {
         let (text, suffix) = match source {
             Source::Literal(id) => {
                 let text = plan.str(id);
@@ -53,10 +114,8 @@ pub(crate) fn open_lengths<'a>(
                 if !needs_link(plan, binding, &value) {
                     continue;
                 }
-                if let Some(decl @ Declaration::Set(_)) =
-                    parse(plan, binding, &value).filter(lowers)
-                {
-                    out.fixed.push((value, decl));
+                if let Some(pair) = whole(text) {
+                    out.fixed.push(pair);
                     continue;
                 }
                 if !names_function(text) && in_column(plan, binding, &value, Column::Web).is_none()
@@ -67,20 +126,9 @@ pub(crate) fn open_lengths<'a>(
             }
             Source::Template(head, tail) => {
                 let (prefix, suffix) = (plan.str(head), plan.str(tail));
-                if live {
-                    let tree = if font {
-                        calc::font_size_template(prefix, suffix)
-                    } else {
-                        math::link_segments();
-                        calc::box_template(prefix, suffix)
-                    };
-                    if let Some(term) = tree
-                        .map(math::Source::Template)
-                        .filter(|s| s.lower(&mut Vec::new()).is_some())
-                    {
-                        out.terms.push((prefix, suffix, term));
-                        continue;
-                    }
+                if let Some(term) = term(prefix, suffix) {
+                    out.terms.push(term);
+                    continue;
                 }
                 (prefix, Missing::Template(suffix))
             }
@@ -103,7 +151,7 @@ pub(crate) fn open_lengths<'a>(
             _ => continue,
         };
         if !kept {
-            out.unread.push((text, suffix));
+            out.unread.push((Cow::Borrowed(text), suffix));
         }
     }
     out

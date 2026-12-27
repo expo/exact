@@ -126,6 +126,10 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             !s.archive_plan.event_streams.is_empty(),
             exact_apple_tool::build::streams::SOURCE,
         ),
+        (
+            exact_apple_tool::build::streams::sockets(&s.archive_plan.event_streams),
+            exact_apple_tool::build::streams::SOCKET_SOURCE,
+        ),
     ] {
         if enabled {
             sources.push(ws.join(path));

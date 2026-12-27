@@ -102,12 +102,18 @@ pub(super) fn product_literal(
     if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
-    if value.as_str().and_then(calc::math_function).is_some()
+    let calculation = value.as_str().and_then(calc::math_function).is_some();
+    if (calculation || literal_colours && b.written)
         && b.style_id()
-            .and_then(super::style_operand)
-            .is_some_and(|p| p.accepts_math_input())
+            .is_some_and(|id| is_length(id) && id != StyleId::LineHeight)
     {
-        return parse_in_column(plan, b, value, session);
+        // An Apple product reads the lengths that its source writes in the web column.
+        let column = if literal_colours && b.written {
+            Column::Web
+        } else {
+            session
+        };
+        return parse_in_column(plan, b, value, column);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
