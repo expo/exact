@@ -14,12 +14,15 @@ impl Cipher for Fake {
         Ok(sealed)
     }
 
-    fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String> {
+    fn open(&self, name: &str, sealed: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        if sealed == b"lost key" {
+            return Ok(None);
+        }
         let rest = sealed
             .strip_prefix(name.as_bytes())
             .and_then(|rest| rest.strip_prefix(&[0]))
             .ok_or("secret EIO: keystore open: tag mismatch")?;
-        Ok(rest.iter().map(|b| b ^ 0xa5).collect())
+        Ok(Some(rest.iter().map(|b| b ^ 0xa5).collect()))
     }
 }
 
@@ -116,4 +119,18 @@ fn a_replace_leaves_no_staged_file() {
         .collect();
     names.sort();
     assert_eq!(names, [".lease", "k-token"]);
+}
+
+#[test]
+fn losing_the_key_makes_the_value_absent_until_the_next_write() {
+    let (_dir, files) = store();
+    files.write("entry", None, Some("old")).unwrap();
+    fs::write(files.path("entry").unwrap(), b"lost key").unwrap();
+    assert_eq!(files.read("entry"), Ok(None));
+    assert_eq!(
+        files.write("entry", Some(Some("old")), Some("stale")),
+        Ok(false)
+    );
+    assert_eq!(files.write("entry", Some(None), Some("")), Ok(true));
+    assert_eq!(files.read("entry"), Ok(Some(String::new())));
 }

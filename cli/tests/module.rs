@@ -220,16 +220,25 @@ fn android_checks_an_app_that_keeps_secrets() {
     };
     let check = || exact_cli::run(&["check".into(), "android".into()], tmp.path());
     write("app.ts", &source("secret.keep totp.entries"));
-    let refused = check();
-    assert_ne!(refused.verdict, Verdict::Pass, "{:?}", refused.findings);
-    assert!(
-        refused
-            .findings
-            .iter()
-            .any(|f| f.message.contains("app identity")),
-        "{:?}",
-        refused.findings
-    );
+    for manifest in [
+        None,
+        Some(r#"{"id":""}"#),
+        Some(r#"{"app":{"id":"  ","name":"Kept"}}"#),
+    ] {
+        if let Some(json) = manifest {
+            write("app.json", json);
+        }
+        let refused = check();
+        assert_ne!(refused.verdict, Verdict::Pass, "{:?}", refused.findings);
+        assert!(
+            refused
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app identity")),
+            "{:?}",
+            refused.findings
+        );
+    }
     write(
         "app.json",
         r#"{"app":{"id":"dev.exact.kept","name":"Kept"}}"#,

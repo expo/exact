@@ -1,6 +1,8 @@
-@file:Suppress("NOTHING_TO_INLINE", "UNUSED_PARAMETER")
 package exact.android
 
 import android.content.Context
 
-internal inline fun installKeptSecrets(context: Context) {}
+internal const val KEEPS_SECRETS = false
+
+@Suppress("UNUSED_PARAMETER")
+internal fun installKeptSecrets(context: Context) {}

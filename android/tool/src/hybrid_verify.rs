@@ -439,6 +439,24 @@ pub(crate) fn with_rtl(manifest: &str) -> String {
     )
 }
 
+pub const SECRET_OWNER: &str = "exact:secrets needs an app identity, because Android keeps each secret under the app's package. Put `{ \"app\": { \"id\": \"com.example.app\", \"name\": \"Example\" } }` in app.json beside app.contract, with an id and a name of your own.";
+
+/// The default package would let a second app replace the first and its secrets.
+pub fn check_secret_owner(json: Option<&serde_json::Value>) -> Result<()> {
+    let id = json.and_then(|value| {
+        value
+            .pointer("/host/android/applicationId")
+            .or_else(|| value.pointer("/app/id"))
+            .or_else(|| value.get("id"))
+            .and_then(serde_json::Value::as_str)
+    });
+    if id.is_some_and(|id| !id.trim().is_empty()) {
+        Ok(())
+    } else {
+        Err(SECRET_OWNER.into())
+    }
+}
+
 pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
     if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
         Ok(id.to_owned())
@@ -1170,6 +1188,16 @@ pub(crate) fn verify_hybrid_with(
             }
         }
     }
+
+    for class in [
+        "exact.android.KeptSecretsNative",
+        "exact.android.KeptSecretsCipher",
+    ] {
+        reject_if!(dex_classes.contains(class) != android_exports.contains(KEPT_SECRETS_EXPORT) =>
+            "DEX class {class} must ship exactly with JNI export {KEPT_SECRETS_EXPORT}");
+    }
+    reject_if!(dex_classes.contains("exact.android.KeptSecretsStubKt") =>
+        "DEX leaked the compile-only KeptSecretsStubKt class");
 
     // The host treats absence as proof that no requests can start early.
     let rows = exact_plan::launch_set::LaunchSet::<String>::derive(&decoded_plan)

@@ -57,22 +57,8 @@ fn check_standalone(
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);
         exact_apple_tool::build::check_secret_owner(named.unwrap_or(&Default::default()))?;
     }
-    // Without an identity Android names every app `org.exact.app`, and two such apps on one
-    // device share a package, so the second replaces the first and its kept secrets.
     if host == "android" && exact_apple_tool::build::keeps_secrets(root) {
-        let json = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
-        let named = json.is_some_and(|json| {
-            [
-                json.pointer("/host/android/applicationId"),
-                json.pointer("/app/id"),
-                json.get("id"),
-            ]
-            .into_iter()
-            .any(|id| id.is_some_and(serde_json::Value::is_string))
-        });
-        if !named {
-            return Err("exact:secrets needs an app identity, because Android keeps each secret under the app's package. Put `{ \"app\": { \"id\": \"com.example.app\", \"name\": \"Example\" } }` in app.json beside app.contract, with an id and a name of your own.".into());
-        }
+        exact_android_tool::check_secret_owner(map.admitted_manifest().map(|(m, _)| &m.json))?;
     }
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
@@ -575,6 +561,30 @@ fn check_report(
                 && contract_lower::undescribed(&d.error.id).is_none()
         };
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
+            // An empty identifier can fail the manifest schema before host admission.
+            if host == "android"
+                && report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.error.id == "app-manifest")
+            {
+                let root = path.parent().unwrap_or(&request.cwd);
+                if exact_apple_tool::build::keeps_secrets(root)
+                    && contract::Manifest::read_diagnostics(root).is_err_and(|errors| {
+                        errors.iter().any(|e| {
+                            matches!(
+                                e.pointer.as_str(),
+                                "/app" | "/app/id" | "/host/android/applicationId"
+                            )
+                        })
+                    })
+                {
+                    findings.push(Diagnostic::new(
+                        ids::CHECK_FINDING,
+                        exact_android_tool::SECRET_OWNER,
+                    ));
+                }
+            }
             unchecked = request.host;
             return None;
         }

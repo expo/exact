@@ -23,7 +23,7 @@ const WAIT: Duration = Duration::from_secs(2);
 /// data, so a sealed value opens only as the name it was kept under.
 pub(crate) trait Cipher: Send + Sync {
     fn seal(&self, name: &str, value: &[u8]) -> Result<Vec<u8>, String>;
-    fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String>;
+    fn open(&self, name: &str, sealed: &[u8]) -> Result<Option<Vec<u8>>, String>;
 }
 
 /// The kept secrets of one app, in `directory`.
@@ -50,7 +50,9 @@ impl<C: Cipher> KeptFiles<C> {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("{IO}: read a kept secret: {e}")),
         };
-        let value = self.cipher.open(name, &sealed)?;
+        let Some(value) = self.cipher.open(name, &sealed)? else {
+            return Ok(None);
+        };
         String::from_utf8(value)
             .map(Some)
             .map_err(|_| format!("{IO}: read a kept secret: not UTF-8"))
@@ -154,34 +156,32 @@ mod installed {
     use std::path::PathBuf;
     use std::sync::{Arc, OnceLock};
 
-    type Seal = dyn Fn(bool, &str, &[u8]) -> Result<Vec<u8>, String> + Send + Sync;
+    type Seal = dyn Fn(bool, &str, &[u8]) -> Result<Option<Vec<u8>>, String> + Send + Sync;
 
     /// The Keystore cipher that Kotlin installs before the first window opens.
     struct Keystore(Arc<Seal>);
 
     impl Cipher for Keystore {
         fn seal(&self, name: &str, value: &[u8]) -> Result<Vec<u8>, String> {
-            (self.0)(true, name, value)
+            (self.0)(true, name, value)?.ok_or_else(|| "secret EIO: keystore seal failed".into())
         }
 
-        fn open(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        fn open(&self, name: &str, sealed: &[u8]) -> Result<Option<Vec<u8>>, String> {
             (self.0)(false, name, sealed)
         }
     }
 
-    static STORE: OnceLock<Arc<KeptFiles<Keystore>>> = OnceLock::new();
+    // The standalone JNI entry has no AndroidApp, and the HTTP worker opens its own carrier.
+    // Install only the package directory and stateless JNI callback before either carrier opens.
+    static INSTALL: OnceLock<(PathBuf, Arc<Seal>)> = OnceLock::new();
 
-    /// Keep the app's secrets in `directory`, sealed by `seal`. The first call wins: one process
-    /// has one app, and its windows share the store.
     pub(crate) fn install(directory: PathBuf, seal: Arc<Seal>) {
-        let _ = STORE.set(Arc::new(KeptFiles::new(Keystore(seal), directory)));
+        let _ = INSTALL.set((directory, seal));
     }
 
-    struct Kept(Arc<KeptFiles<Keystore>>);
-
-    impl SecretStore for Kept {
+    impl SecretStore for KeptFiles<Keystore> {
         fn read(&self, name: &str) -> Result<Option<String>, String> {
-            self.0.read(name)
+            KeptFiles::read(self, name)
         }
 
         fn write(
@@ -190,16 +190,17 @@ mod installed {
             seen: Option<Option<&str>>,
             value: Option<&str>,
         ) -> Result<bool, String> {
-            self.0.write(name, seen, value)
+            KeptFiles::write(self, name, seen, value)
         }
     }
 
     /// Back `carrier`'s `exact:secrets` with the installed store.
     pub(crate) fn keep(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String> {
-        let store = STORE.get().ok_or_else(|| {
+        let (directory, seal) = INSTALL.get().ok_or_else(|| {
             "secret EUNAVAILABLE: the Keystore store was not installed".to_owned()
         })?;
-        carrier.with_secret_store(Arc::new(Kept(store.clone())))
+        let files = KeptFiles::new(Keystore(seal.clone()), directory.clone());
+        carrier.with_secret_store(Arc::new(files))
     }
 }
 

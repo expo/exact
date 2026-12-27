@@ -70,23 +70,30 @@ fn app_ibc_verified_against_compiled_plan_and_dex_p9_isolation() {
     let check_with = |apk: &[u8], tools: &MockTools| {
         verify_hybrid_with(apk, &HybridVerifyOptions::default(), &exp, tools)
     };
-    let make = |plan: &[u8], ibc: Option<(&[u8], u16)>, include_ibex_dex: bool| {
-        let mut entries: Vec<(&str, &[u8], u16)> = vec![
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex_plain, 0),
-            ("assets/app.plan", plan, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ];
-        if include_ibex_dex {
-            entries.push(("classes2.dex", &dex_ibex, 0));
-        }
-        if let Some((data, method)) = ibc {
-            entries.push(("assets/app.ibc", data, method));
-        }
-        build_zip(&entries, true)
-    };
+    let native = minimal_dex("Lexact/android/KeptSecretsNative;");
+    let cipher = minimal_dex("Lexact/android/KeptSecretsCipher;");
+    let package =
+        |plan: &[u8], ibc: Option<(&[u8], u16)>, include_ibex_dex: bool, classes: &[&[u8]]| {
+            let mut entries: Vec<(&str, &[u8], u16)> = vec![
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex_plain, 0),
+                ("assets/app.plan", plan, 0),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ];
+            if include_ibex_dex {
+                entries.push(("classes2.dex", &dex_ibex, 0));
+            }
+            if let Some((data, method)) = ibc {
+                entries.push(("assets/app.ibc", data, method));
+            }
+            for (file, class) in ["classes3.dex", "classes4.dex"].into_iter().zip(classes) {
+                entries.push((file, class, 0));
+            }
+            build_zip(&entries, true)
+        };
 
+    let make = |plan: &[u8], ibc: Option<(&[u8], u16)>, ibex| package(plan, ibc, ibex, &[]);
     let plain_plan = minimal_plan_bytes();
     let (src_plan, valid_ibc) = app_source_plan_and_ibc();
 
@@ -127,6 +134,12 @@ fn app_ibc_verified_against_compiled_plan_and_dex_p9_isolation() {
         assert!(err.contains("KeptSecretsNative_install"), "{err}");
     }
 
+    let stub = minimal_dex("Lexact/android/KeptSecretsStubKt;");
+    let apk = package(&src_plan, Some((&valid_ibc, 0)), true, &[&stub]);
+    assert!(check_with(&apk, &core_ibex_tools)
+        .unwrap_err()
+        .contains("KeptSecretsStubKt"));
+
     let source = r#"import { read } from "exact:secrets";
 async function greet(name) { return { message: await read("entry") ?? name }; }
 export { greet };"#;
@@ -138,7 +151,19 @@ export { greet };"#;
     let kept = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(exports))
         .unwrap()
         .with_secret_grants(&["secret.keep entry".into()]);
-    let apk = make(&src_plan, Some((&kept.bytes, 0)), true);
+    for (class, missing) in [
+        (&native, "KeptSecretsCipher"),
+        (&cipher, "KeptSecretsNative"),
+    ] {
+        let apk = package(&src_plan, Some((&kept.bytes, 0)), true, &[class]);
+        let error = check_with(&apk, &with_store(&core_ibex_tools)).unwrap_err();
+        assert!(error.contains(missing), "{error}");
+        let apk = package(&src_plan, Some((&valid_ibc, 0)), true, &[class]);
+        assert!(check_with(&apk, &core_ibex_tools)
+            .unwrap_err()
+            .contains("KeptSecrets"));
+    }
+    let apk = package(&src_plan, Some((&kept.bytes, 0)), true, &[&native, &cipher]);
     check_with(&apk, &with_store(&core_ibex_tools)).unwrap();
     let err = check_with(&apk, &core_ibex_tools).unwrap_err();
     assert!(err.contains("KeptSecretsNative_install"), "{err}");

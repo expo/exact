@@ -638,7 +638,7 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
     let (file, text) = keys("totp.entries");
     let mut files = Default::default();
     let mut session = contract::CompileSession::default();
-    let refused = session.check_target(&path, Some("android"), &mut files);
+    let refused = session.check_target(&path, Some("web"), &mut files);
     let e = &refused.err().unwrap()[0];
     assert_eq!((e.file.as_deref(), e.span.line), (Some(&*file), 4), "{e:?}");
     let name = file.to_str().unwrap();
@@ -647,7 +647,7 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
     // An unsaved text of the report stays, and a refused Contract file is not read.
     files.insert(name.into(), "unsaved".into());
     assert!(session
-        .check_target(&path, Some("android"), &mut files)
+        .check_target(&path, Some("web"), &mut files)
         .is_err());
     assert_eq!(files[name], "unsaved");
     #[cfg(unix)]
@@ -658,7 +658,7 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
         std::os::unix::fs::symlink(outside, &link).unwrap();
         files.clear();
         assert!(session
-            .check_target(&link, Some("android"), &mut files)
+            .check_target(&link, Some("web"), &mut files)
             .is_err());
         assert!(files.is_empty(), "{files:?}");
     }

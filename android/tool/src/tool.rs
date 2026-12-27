@@ -136,8 +136,9 @@ pub use game::{
 #[cfg(windows)]
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use hybrid_verify::{
-    check_hybrid_entries, check_play_input, hybrid_settings, minimum_sdk, parse_verify_hybrid_args,
-    stage_icon, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
+    check_hybrid_entries, check_play_input, check_secret_owner, hybrid_settings, minimum_sdk,
+    parse_verify_hybrid_args, stage_icon, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
+    SECRET_OWNER,
 };
 pub use native_views::{
     check_manifests, library::build_rust_modules, stage_android_native_views, stage_hybrid,

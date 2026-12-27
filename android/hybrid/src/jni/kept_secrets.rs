@@ -12,8 +12,13 @@ use std::sync::Arc;
 const FN_CALL_OBJECT_METHOD_A: usize = 36;
 
 /// Call `fun seal(seal: Boolean, name: String, data: ByteArray): ByteArray?`, which seals `data`
-/// or opens it, and answers null when the Keystore refuses.
-unsafe fn seal(cipher: &JniCallback, sealing: bool, name: &str, data: &[u8]) -> Option<Vec<u8>> {
+/// or opens it. A null read means the key is gone. An exception signals failure.
+unsafe fn seal(
+    cipher: &JniCallback,
+    sealing: bool,
+    name: &str,
+    data: &[u8],
+) -> Option<Option<Vec<u8>>> {
     let thread = ScopedEnv::attach(cipher.vm)?;
     let env = thread.raw();
     let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JObject =
@@ -39,11 +44,17 @@ unsafe fn seal(cipher: &JniCallback, sealing: bool, name: &str, data: &[u8]) -> 
     if failed {
         clear_exception(env);
     }
-    let bytes = (!failed && !result.is_null()).then(|| read_byte_array(env, result));
+    let bytes = if failed || data.is_null() {
+        None
+    } else if result.is_null() {
+        Some(None)
+    } else {
+        read_byte_array(env, result).map(Some)
+    };
     for reference in [result, data, name] {
         delete_local_ref(env, reference);
     }
-    bytes.flatten()
+    bytes
 }
 
 #[no_mangle]
