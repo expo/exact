@@ -374,9 +374,10 @@ names: not-found, 404, unknown-route, unknown-url, missing-page
 
 A location no route matches (a mistyped link, a stale bookmark) keeps its URL and shows "Page not
 found" with a Go Home link: with no `notfound` line in `routes`, the compiler writes it and that
-screen into your `for e in stack(nav)`. Write `notfound` (last, no path) to draw your own, a
-route like any other. A detail whose id names nothing (`/recipe/999`) matches its route: say "No
-such recipe" there, with a way back (`pattern list-detail`).
+screen into your `for e in stack(nav)`. An `outlet` shows that screen with a `notfound` line (last,
+no path); `notfound MyNotFound` shows your own component. In a `for`, a `notfound` line lets you
+draw your own, a route like any other. A detail whose id names nothing (`/recipe/999`) matches its
+route: say "No such recipe" there, with a way back (`pattern list-detail`).
 
 ```contract
 routes nav

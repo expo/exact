@@ -656,6 +656,11 @@ pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
 }
 
+/// Whether a `scroll` lets a person zoom its child.
+pub fn max_zoom(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::MaxZoom)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()
@@ -1037,7 +1042,7 @@ impl Links {
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
-                    "command.openFind" => appkit && support::FIND_ROWS,
+                    "command.openFind" => apple && support::FIND_ROWS,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

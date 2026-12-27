@@ -134,6 +134,9 @@ impl Session {
                 wire_flags |= crate::FLAG_REFRESH;
             }
         }
+        if super::sparse::max_zoom(&self.snapshot, id).is_some() {
+            wire_flags |= crate::FLAG_SCROLL_ZOOM;
+        }
         #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]
         if n.kind == Kind::Text as u32
             && self
