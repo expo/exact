@@ -763,7 +763,7 @@ pub(crate) fn optional_fields(plan: &Plan, record: &str) -> String {
             "isPrimary" | "characterRange" => return None,
             "target" if record == "KeyboardEvent" => ",e.target.id??''".into(),
             // A label is an element of its own, which the author cannot name.
-            "target" => format!(",{source}.target.closest('[id]')?.id??''"),
+            "target" => format!(",{source}.target.closest?.('[id]')?.id??''"),
             "defaultPrevented" => ",e.defaultPrevented".into(),
             // Some browsers send a plain `MouseEvent` for a click.
             "pointerType" => format!(",{source}.pointerType??(e.detail?'mouse':'')"),

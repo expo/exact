@@ -1219,16 +1219,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let Some(mut event) = crate::carried::parse_keyboard_event(record) else {
                     return Verdict::AppRefused;
                 };
-                if exact_core_plan::EVENT_FACTS {
-                    let session = self.session.as_ref().unwrap();
-                    let focused = session.reader().resolve(target.node);
-                    event.1 =
-                        exact_core_plan::with_facts(event.1, session.key_facts(focused, locks));
-                }
                 value.clear();
                 // A veto belongs to the entire key route, including capture handlers.
                 #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 let prior = self.session.as_mut().unwrap().drain_commands();
+                if exact_core_plan::EVENT_FACTS {
+                    let session = self.session.as_mut().unwrap();
+                    // The answer to an earlier event says nothing about this key.
+                    session.drain_named_commands("preventDefault");
+                    let focused = session.reader().resolve(target.node);
+                    event.1 =
+                        exact_core_plan::with_facts(event.1, session.key_facts(focused, locks));
+                }
                 let deliver = |engine: &mut Self| {
                     #[cfg(any(exact_host_appkit, exact_key_routes))]
                     if engine.view.sites.key_capture

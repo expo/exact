@@ -189,3 +189,49 @@ fn a_key_and_a_press_say_what_they_were_meant_for_and_what_sent_them() {
         )
     );
 }
+
+/// Android has no default to prevent for a press, so nothing takes that `preventDefault()` away.
+#[cfg(exact_event_facts)]
+#[test]
+fn a_key_does_not_inherit_the_answer_to_a_press() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action pressed:
+    preventDefault()
+  action heard(key: string, e: KeyboardEvent):
+    log = `${log}${key}${e.defaultPrevented ? " prevented" : ""};`
+    if key == "a":
+      preventDefault()
+  view:
+    column:
+      view id="grid" testId="grid" tabindex=0 keydown=heard role="group" aria-label="Grid" height=60
+      button "Save" testId="save" press=pressed
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let [grid, save] = ["grid", "save"].map(|id| scene.by_test_id(id).unwrap());
+    let shown = scene.revision;
+    assert!(session.press(shown, save, scene.nodes[&save].generation, 1));
+    for (key, taken) in [("a", true), ("b", false)] {
+        let key = format!("{key}\n\nfalse\nfalse");
+        assert_eq!(
+            session.key(shown, grid, scene.nodes[&grid].generation, key, 1),
+            taken
+        );
+    }
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let log = scene.by_test_id("log").unwrap();
+    assert_eq!(scene.nodes[&log].text, "a;b;");
+}

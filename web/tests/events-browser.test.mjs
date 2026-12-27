@@ -1404,11 +1404,17 @@ test('a key, a press and a pointer say what they were meant for and what sent th
       save.dispatchEvent(new PointerEvent('click', {bubbles: true, cancelable: true, detail: 1, pointerType: 'pen', modifierNumLock: true}));
     });
     await seen('press save[pen] prevented num');
+    // Other code can also send a click to a text node, which has no `closest`.
+    await page.evaluate(() => {
+      const text = document.createTreeWalker(document.getElementById('label'), NodeFilter.SHOW_TEXT).nextNode();
+      text.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+    });
+    await seen('press []');
   }, undefined, [
     ['!!e.isPrimary', 'true'],
     ['if(every&&!e.isPrimary', 'if(false'],
     ["pointerType??(e.detail?'mouse':'')", "pointerType||'mouse'"],
-    ["closest('[id]')?.id??'',e.defaultPrevented", "id??'',e.defaultPrevented"],
+    ["closest?.('[id]')?.id??'',e.defaultPrevented", "id??'',e.defaultPrevented"],
     ['e.width??1', '1'],
     ['e.height??1', '1'],
     [',e.movementX', ',0'],
