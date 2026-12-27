@@ -623,6 +623,7 @@ final class FieldChecks {
       await expect("kept") { shows("2:3") }
     }
     func convert(_ selection: NSRange) {
+      note.becomeFirstResponder()
       note.selectedRange = selection
       guard let action = menu(note).last as? UIAction, action.title == "Convert to kana"
       else { return failures.append("missing action") }
