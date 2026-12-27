@@ -153,6 +153,11 @@ pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
 }
 
+/// The `secret.keep` grant lines a verified module carries for `exact:secrets`.
+pub fn secret_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
+    verified_module(bytes).map(|module| module.secrets)
+}
+
 /// Whether the grants of a module let it send plain HTTP, to this device or to one on the local
 /// network (LLP 1133.036 D5). An address there needs a grant of its own, so one that gives only
 /// names or a scheme reaches neither.

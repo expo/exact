@@ -947,6 +947,11 @@ pub fn clock(plan: &Plan) -> bool {
     !exact_core_plan::never_wakes(plan) || exact_core_plan::sounds_required(plan)
 }
 
+/// Wake with the display's frames for `every(frame)`.
+pub fn frame_timers(plan: &Plan) -> bool {
+    plan.timers.iter().any(|t| t.frame)
+}
+
 /// An image below a pressable control must pass the hit to that control.
 pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
