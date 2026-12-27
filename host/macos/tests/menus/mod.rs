@@ -178,12 +178,16 @@ fn a_controller_button_presses_the_button_that_names_it() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r#"use gamepadShortcuts from "local/gamepad"
+component App:
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
+  derive keys = shortcuts.slice(0, 16)
   state log = "-"
   action add(text: string):
     log = log + text
   view:
     column width=400 height=300:
+      text (pending(shortcuts) ? "waiting" : keys.includes("GamepadA") ? (keys.includes("GamepadB") ? "AB" : "A") : "-") testId="hints"
       button "Good" aria-keyshortcuts="3 GamepadA" press=add("G")
       button "Again" aria-keyshortcuts="GamepadX GamepadDPadLeft" press=add("A")
       button "Undo grade" -exact-menu="edit" aria-keyshortcuts="GamepadLeftShoulder Meta+U" press=add("U")
@@ -198,7 +202,21 @@ fn a_controller_button_presses_the_button_that_names_it() {
     .unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"app":{"name":"Pads","id":"org.example.pads"}}"#,
+        r#"{"app":{"name":"Pads","id":"org.example.pads"},"packages":["local/gamepad"]}"#,
+    )
+    .unwrap();
+    let module = app.path().join("modules/gamepad");
+    std::fs::create_dir_all(module.join("apple")).unwrap();
+    let source = workspace_root().join("modules/schema/src/local/install/gamepad");
+    std::fs::copy(
+        source.join("module.contract"),
+        module.join("module.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        module.join("apple/Provider.swift"),
+        include_str!("../../../../apple/keyboard/PadInputs.swift").to_owned()
+            + &std::fs::read_to_string(source.join("Provider.swift")).unwrap(),
     )
     .unwrap();
     exercise_window(

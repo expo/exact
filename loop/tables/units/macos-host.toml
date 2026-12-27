@@ -153,6 +153,8 @@ paths = [
     "apple/motion/LocalTransfer.swift",
     "apple/motion/LocalDrop.swift",
     "apple/motion/FileDropFilter.swift",
+    "modules/schema/src/local/install/gamepad",
+    "apple/keyboard/PadInputs.swift",
     "apple/keyboard/PadKeys.swift",
     "apple/scene/ActionButtons.swift",
     "apple/scene/SpinnerWords.swift",

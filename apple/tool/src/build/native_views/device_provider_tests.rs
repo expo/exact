@@ -519,6 +519,13 @@ fn speech_stop_waits_for_the_last_words() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn gamepad_shortcuts_follow_the_connected_profiles() {
+    let provider = provider_source("gamepad").replace("GCController.controllers()", "[initial]");
+    run_provider(include_str!("../../../tests/GamepadTest.swift"), &provider);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn midi_notes_keep_the_time_of_their_virtual_source() {
     run_installed("midi", include_str!("../../../tests/MidiTest.swift"));
 }

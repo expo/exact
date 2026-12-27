@@ -17,9 +17,6 @@ extension ExactMacAppDelegate {
     small.physicalInputProfile.buttons[GCInputButtonX]!.pressedChangedHandler = { _, _, _ in
       game.changes += 1
     }
-    for controller in [full, small, full] {
-      NotificationCenter.default.post(name: .GCControllerDidConnect, object: controller)
-    }
     func node(_ name: String) -> UInt32 {
       guard let id = host.testIds.first(where: { $0.value == name })?.key else {
         fatalError("missing \(name)")
@@ -43,6 +40,36 @@ extension ExactMacAppDelegate {
       pad.setValueForXAxis(0, yAxis: 0)
     }
 
+    func hints(_ expected: String) {
+      let deadline = Date(timeIntervalSinceNow: 5)
+      while host.snapshot?.text(node("hints")) != expected {
+        precondition(Date() < deadline, "missing hints \(expected)")
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
+      precondition(host.snapshot?.text(node("log")) == "-")
+    }
+    let center = NotificationCenter.default
+    let initial = GCController.controllers()
+    func has(_ button: String) -> Bool {
+      initial.contains { $0.physicalInputProfile.buttons[button] != nil }
+    }
+    hints(has(GCInputButtonA) ? (has(GCInputButtonB) ? "AB" : "A") : "-")
+    for controller in initial {
+      center.post(name: .GCControllerDidDisconnect, object: controller)
+    }
+    hints("-")
+    center.post(name: .GCControllerDidConnect, object: small)
+    hints("A")
+    center.post(name: .GCControllerDidConnect, object: full)
+    hints("AB")
+    center.post(name: .GCControllerDidDisconnect, object: full)
+    hints("A")
+    center.post(name: .GCControllerDidDisconnect, object: small)
+    hints("-")
+    for controller in [full, small, full] {
+      center.post(name: .GCControllerDidConnect, object: controller)
+    }
+    hints("AB")
     if window.isKeyWindow { window.resignKey() }
     expect("-") { press(full, GCInputButtonA) }
     if !window.isKeyWindow { window.becomeKey() }

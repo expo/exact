@@ -8,6 +8,10 @@ import struct ExactModules.CallContext
 final class PadModule: ExactModule {
   func connect(context _: CallContext, args: LocalPad_ConnectArgs) async throws -> String {
     await MainActor.run {
+      // A simulator can start with its own MFi controller.
+      for pad in GCController.controllers() {
+        NotificationCenter.default.post(name: .GCControllerDidDisconnect, object: pad)
+      }
       let made = [("full", GCController.withExtendedGamepad()), ("small", .withMicroGamepad())]
       for (kind, controller) in made {
         let profile = controller.physicalInputProfile
@@ -17,6 +21,11 @@ final class PadModule: ExactModule {
         let pad = profile.dpads[GCInputDirectionPad]
         hear("\(kind).Left") { pad?.setValueForXAxis(-$0, yAxis: 0) }
         hear("\(kind).Up") { pad?.setValueForXAxis(0, yAxis: $0) }
+        hear("\(kind).Disconnect") { value in
+          if value == 1 {
+            NotificationCenter.default.post(name: .GCControllerDidDisconnect, object: controller)
+          }
+        }
         NotificationCenter.default.post(name: .GCControllerDidConnect, object: controller)
       }
       return args.name
