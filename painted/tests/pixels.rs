@@ -74,6 +74,7 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
             rectangle,
             paint,
             patterns,
+            gradient,
             text,
             glyphs: _,
             font,
@@ -89,6 +90,7 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
         assert!(
             (text, font, heading, colour, drawn_by_role) == (&None, &None, &None, &None, &None)
                 && figure.is_none()
+                && gradient.is_none()
                 && unread.is_none()
                 && faded.is_none(),
             "node {node} has more than boxes; this rasterizer draws boxes only"

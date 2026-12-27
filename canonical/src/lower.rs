@@ -1,5 +1,5 @@
 use crate::{
-    Outline, Pictures, Vectors,
+    Gradient, Outline, Pictures, Vectors,
     picture::{Fit, RasterKey},
 };
 use exact_canonical_text::{Face, GlyphKey, crossing, line_through};
@@ -95,6 +95,7 @@ pub enum Item {
     Glyph(Glyph),
     Outlined(Outlined),
     Image(Image),
+    Gradient(Gradient),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -435,6 +436,7 @@ pub fn lower(
             rectangle,
             paint,
             patterns,
+            gradient,
             text,
             glyphs: lines,
             font: _,
@@ -484,8 +486,13 @@ pub fn lower(
             return Err(refuse("inside a clip the scene does not state"));
         }
         let group = within.map_or(0, |node| indices[&node]) as u32;
-        if let Some(paint) = paint {
-            fills(*rectangle, paint, *patterns, scheme, scale, group, &mut out).map_err(refuse)?;
+        if paint.is_some() || gradient.is_some() {
+            let paint = &paint.unwrap_or_default();
+            let gradient = gradient.as_deref();
+            fills(
+                *rectangle, paint, *patterns, gradient, scheme, scale, group, &mut out,
+            )
+            .map_err(refuse)?;
         }
         if let Some(figure) = figure {
             let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
@@ -571,10 +578,15 @@ fn image(
 }
 
 /// The background of a box and its border.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one fact of the box or of the page"
+)]
 fn fills(
     rectangle: exact_painted::Frame,
     paint: &Paint,
     patterns: u32,
+    gradient: Option<&exact_painted::Gradient>,
     scheme: Scheme,
     scale: f32,
     group: u32,
@@ -604,17 +616,21 @@ fn fills(
             ],
         ),
     };
-    let mut fill = |hole: Shape, colour: u32| {
-        if colour & 0xff != 0 {
-            out.push(Item::Quad(Quad {
+    let fill = |hole: Shape, colour: u32| {
+        (colour & 0xff != 0).then(|| {
+            Item::Quad(Quad {
                 outer,
                 hole,
                 group,
                 colour: colour.to_be_bytes(),
-            }));
-        }
+            })
+        })
     };
-    fill(Shape::default(), background);
+    out.extend(fill(Shape::default(), background));
+    if let Some(exact_painted::Gradient { line, stops }) = gradient {
+        let stops = &stops[scheme as usize];
+        out.push(Item::Gradient(Gradient::new(outer, *line, stops, group)));
+    }
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
     let mut drawn = (0..4)
         .filter(|&side| widths[side] > 0.)
@@ -628,6 +644,6 @@ fn fills(
     if drawn.any(|side| side != colour) {
         return Err("a border whose sides differ in colour");
     }
-    fill(padding_box(rectangle, paint, scale), colour);
+    out.extend(fill(padding_box(rectangle, paint, scale), colour));
     Ok(())
 }
