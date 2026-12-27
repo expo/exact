@@ -38,7 +38,7 @@ pub use world::{Answers, Process};
 
 use api::{Claim, Counterexample, Evidence, Merge, Outcome, Receipt};
 use exact_core_engine::{Compiled, CoreEngine};
-use exact_session::test_driver::{SuitePlan, TestApp};
+use exact_session::test_driver::{self, CompileMode, SuitePlan, TestApp};
 use exact_session::Carrying;
 use facts::{Route, PARAMETER, UNMATCHED};
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +57,8 @@ pub struct Options {
     pub merge: Merge,
     /// The engine each fork builds.
     pub built: Built,
+    /// The platform whose files the walk, the tests and the replays run on, without its host.
+    pub platform: Option<&'static str>,
     /// The CLI supplies the development bundler for app.ts imports.
     pub build: Option<exact_session::cli::AppBuilder>,
     /// Simulate remote image failures only in the authored tests.
@@ -89,6 +91,7 @@ impl Default for Options {
             budget: BUDGET,
             merge: Merge::Key,
             built: Built::Development,
+            platform: None,
             build: None,
             offline_images: false,
             strict_lowering: false,
@@ -234,9 +237,12 @@ fn run(
     options.wanted()?;
     let entry = app.join("app.contract");
     // A host's own engine names its platform itself.
-    let mut session = match options.built {
-        Built::Host(_) => contract::CompileSession::new(),
-        Built::Development => contract::CompileSession::for_target(None),
+    let mut session = match (options.built, options.platform) {
+        (Built::Host(_), Some(_)) => {
+            return Err(Refusal::Failed("a host's engine names its own platform".into()))
+        }
+        (Built::Host(_), None) => contract::CompileSession::new(),
+        (Built::Development, platform) => CompileMode::verification(platform).compiler(),
     };
     let (plan, map, collection) = match session.compile_path_for_verification(&entry) {
         Ok((plan, map)) => (plan, map, false),
@@ -281,15 +287,17 @@ fn run(
     } else {
         suite
     };
-    walked(app, &compiled, options, carrying, provider, &suite, collection)
+    walked(app, &mut session, &compiled, options, carrying, provider, &suite, collection)
 }
 
 /// The capability identity of the walk's engines: none of them meets another session's work.
 const SESSION: u64 = 1;
 
 /// The walk over engines built from the app compiled once: a fork is an open and a replay.
+#[allow(clippy::too_many_arguments)]
 fn walked(
     app: &Path,
+    session: &mut contract::CompileSession,
     compiled: &Compiled,
     options: &Options,
     carrying: Carrying,
@@ -298,14 +306,14 @@ fn walked(
     collection: bool,
 ) -> Result<Receipt, Refusal> {
     let plan = compiled.plan();
-    let tests = authored::read(app, plan)?;
+    let tests = authored::read(app, options.platform, plan)?;
     let streams = suite.has_streams().map_err(Refusal::NoApp)?;
     let termination = if options.seed == Some(Seed::TerminationOmitsRender) {
         contract::check_app_termination_omitting_bindings(plan, app)
     } else if options.seed == Some(Seed::TerminationUnmappedEntry) {
         contract::check_app_termination_without_entry_maps(plan, app)
     } else {
-        contract::check_app_termination(plan, app)
+        contract::check_app_termination(plan, app, options.platform)
     };
     let router = plan.router.map(|s| plan.str(plan.slot(s).name).to_string());
     let router = router.unwrap_or_default();
@@ -371,10 +379,9 @@ fn walked(
         },
     };
     if collection {
-        world.accounts =
-            exact_session::test_driver::offline_account(plan).map_err(Refusal::NoApp)?;
+        world.accounts = test_driver::offline_account(plan).map_err(Refusal::NoApp)?;
     }
-    let program = verification_program(app);
+    let program = verification_program(session, app);
     let sidecar_props = properties::read_sidecar(app)?;
     if let Some((file, expanded)) = &program {
         use contract_syntax::{PropertyForm, PropertyKind};
@@ -394,8 +401,8 @@ fn walked(
     let development = || CoreEngine::compiled_for_verification(compiled, SESSION);
     let walk = match (calls, options.seed, options.built) {
         _ if collection => {
-            let make =
-                || exact_session::test_driver::verification_collection(app, options.offline_images);
+            let (platform, offline) = (options.platform, options.offline_images);
+            let make = || test_driver::verification_collection(app, platform, offline);
             walk::walk(&make, &mut world, &roots, &context, options)
         }
         (_, _, Built::Host(build)) => {
@@ -413,8 +420,11 @@ fn walked(
         true => Refusal::Unsupported(error),
         false => Refusal::Failed(error),
     })?;
-    let sessions =
-        TestApp { suite: (!collection).then_some(suite), ..TestApp::new(app, &carrying) };
+    let sessions = TestApp {
+        suite: (!collection).then_some(suite),
+        platform: options.platform,
+        ..TestApp::new(app, &carrying)
+    };
     let replay = |path: &[walk::Input], panics| {
         options.wanted()?;
         replay::replay(sessions, (path, panics), &context, options.seed, |_| Ok(()))
@@ -487,11 +497,12 @@ fn walked(
     // D3a/D3b properties, D5a Stage 2 VM lowering validation, and D5b quiet-scroll advisories.
     if let Some((file, expanded)) = &program {
         props.extend(properties::check_all(file, expanded, &sidecar_props, &walk, &replay));
-        let validate = match options.built {
-            Built::Host(_) => contract_validate::validate_plan,
-            Built::Development => contract_validate::validate_hostless_plan,
+        let lowering = match options.built {
+            Built::Host(_) => contract_validate::validate_plan(file, expanded, plan),
+            Built::Development => {
+                contract_validate::validate_hostless_plan(file, expanded, plan, options.platform)
+            }
         };
-        let lowering = validate(file, expanded, plan);
         let mismatches = lowering.mismatches();
         if !mismatches.is_empty() {
             props.push(Claim::authored(
@@ -625,11 +636,16 @@ fn walked(
     let name = app.canonicalize().map_err(|e| e.to_string())?;
     let name = name.file_name().map(|n| n.to_string_lossy().to_string());
     Receipt::with_properties(name.unwrap_or_default(), world, claims, props)
+        .map(|receipt| receipt.on(options.platform))
         .map_err(Refusal::Failed)
 }
 
-fn verification_program(app: &Path) -> Option<(contract_syntax::File, contract_syntax::Expanded)> {
-    let program = contract::load_program_for_verification(&app.join("app.contract")).ok()?;
+fn verification_program(
+    session: &mut contract::CompileSession,
+    app: &Path,
+) -> Option<(contract_syntax::File, contract_syntax::Expanded)> {
+    let entry = app.join("app.contract");
+    let program = contract::load_program_for_verification(session, &entry).ok()?;
     debug_assert!(program.1.instances.iter().all(|instance| instance.span.is_none()));
     Some(program)
 }

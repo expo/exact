@@ -45,6 +45,9 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
+[target.'cfg(target_os = "android")'.dependencies]
+libc = { version = "0.2", default-features = false }
+
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 
@@ -156,6 +159,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_access_actions)',
   'cfg(exact_access_sets)',
   'cfg(exact_access_options)',
+  'cfg(exact_interest)',
   'cfg(exact_advisory)',
   'cfg(exact_popover_anchor)',
   'cfg(exact_context_events)',

@@ -919,6 +919,7 @@ dependencies = [
  "contract-lower",
  "contract-syntax",
  "exact-plan",
+ "exact-stdlib",
 ]
 
 [[package]]
@@ -1530,6 +1531,7 @@ dependencies = [
  "exact-text-android",
  "exact-vector",
  "getrandom 0.4.4",
+ "libc",
  "serde_json",
  "tempfile",
 ]

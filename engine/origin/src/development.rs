@@ -20,6 +20,9 @@ impl Collecting {
     }
 
     forward_methods! { Collecting;
+        /// Update a buffered list between frames without dispatching a scroll turn.
+        #[cfg(feature = "intersections")]
+        pub fn move_quiet_window(&mut self, node: u32, offset: f64) -> bool;
         /// Take the displayed revision with its matching desktop metadata (LLP 1231.000 D10).
         pub fn take_revision_with_terminal(
             &mut self,
