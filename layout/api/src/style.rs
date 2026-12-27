@@ -938,6 +938,16 @@ impl NodeInfo<'_> {
         kept || self.style.is_simple_flex()
     }
 
+    /// Whether the box is a block as large as the one around it that only holds one child.
+    #[inline(always)]
+    pub fn is_wrapper(&self) -> bool {
+        self.hints.node_flags & SubtreeHints::NODE_WRAPPER != 0
+            && self.children.len() == 1
+            && !self.has_text
+            && self.deps.viewport == 0
+            && self.deps.nan_lengths == 0
+    }
+
     #[inline(always)]
     fn keeps_plain_item(&self) -> bool {
         let kept = self.hints.node_flags & SubtreeHints::NODE_PLAIN_ITEM != 0;

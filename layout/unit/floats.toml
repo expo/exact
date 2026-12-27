@@ -106,8 +106,9 @@ reason = "Computed style holds authored pixels, binary fractions, flex factors, 
 
 ["layout/api/src/style/resolve.rs"]
 class = "style"
-reason = "Length resolution turns authored pixels, binary percentages, and calc results into layout units once, toward zero (LLP 1186 §1.1)."
+reason = "Length resolution turns authored pixels, binary percentages, and calc results into layout units once, toward zero (LLP 1186 §1.1). `is_wrapper` copies the flex factors, which a wrapper may have, and computes nothing with them."
 "SIGNED" = "named 3"
+"is_wrapper" = "constant 1, field 2"
 "resolve_edge" = "local 1, call 1"
 "resolve_edge_px" = "local 1, call 2"
 "resolve_edges" = "local 4, call 6"
