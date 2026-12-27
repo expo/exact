@@ -1093,6 +1093,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             fields.role = fields.role.or(implicit_role);
+            #[cfg(exact_access_sets)]
+            if fields.role.is_none() {
+                let tag = row.properties.string(StringProperty::SemanticTag);
+                fields.role = tag
+                    .and_then(|tag| tag.with_str(carried::table_role))
+                    .map(|role| role as u32);
+            }
             #[cfg(any(exact_host_appkit, exact_android_canvas))]
             if fields.text.is_none() && crate::submit::selects_runs(self, site) {
                 fields.text = Some(String::new());

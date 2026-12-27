@@ -769,6 +769,7 @@ fn only_an_apps_own_set_ships_its_collection() {
         (r#"role="group""#, false),
         (r#"role="list""#, false),
         (r#"role="tree""#, true),
+        (r#"role="table""#, true),
         (r#"role=(open ? "grid" : "group")"#, true),
         (r#"role="group" aria-roledescription="slide""#, true),
     ] {
@@ -789,6 +790,11 @@ fn only_an_apps_own_set_ships_its_collection() {
         assert_eq!(has("controls/AccessSets.kt"), ships, "{attributes}");
         assert_eq!(has("AccessSetsStub.kt"), !ships, "{attributes}");
     }
+    let table = "table:\n      tr:\n        td:\n          text \"One\"";
+    let sources = Features::for_plan(&hello_plan(app, table))
+        .kotlin_sources(&root, app)
+        .unwrap();
+    assert!(sources.iter().any(|p| p.ends_with("controls/AccessSets.kt")));
 }
 
 #[test]

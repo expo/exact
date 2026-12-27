@@ -381,7 +381,7 @@ internal class CanvasAccessibility(
                 } else {
                     AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
                 }
-                if (TOGGLES && Build.VERSION.SDK_INT >= 30 && scene.nodes[id]?.isToggle == true) {
+                if (Build.VERSION.SDK_INT >= 30 && scene.nodes[id]?.isTwoState == true) {
                     types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
                 }
             }
@@ -710,7 +710,8 @@ internal class CanvasAccessibility(
             nativeViewsEnabled = EXACT_NATIVE_VIEWS_ENABLED && (view.nativeViewAncestorCheck != null || scene.trackNativeViews),
             includeSentinels = includeSentinels,
         )
-        return if (SPINBUTTONS) scene.spinbuttonAround(hit) else hit
+        val stop = if (SPINBUTTONS) scene.spinbuttonAround(hit) else hit
+        return if (TOGGLES) labelledToggle(stop, xPx / density, yPx / density) else stop
     }
 
     fun exposedVirtualIds(): Set<Int> {
@@ -843,7 +844,7 @@ internal class CanvasAccessibility(
         if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
         info.isScrollable = node.canScrollX || node.canScrollY
         applyAccessibilityNodeRoleAndRange(info, node)
-        if (TOGGLES && node.isToggle && Build.VERSION.SDK_INT >= 30) info.stateDescription = node.stateWords(view.context)
+        if (Build.VERSION.SDK_INT >= 30 && node.isTwoState) info.stateDescription = node.stateWords(view.context)
         if (SLIDERS && node.kind == KIND_RANGE) scene.describeSlider(info, node)
         applyLinkRole(info, node, view)
         val focused = axFocusedId == virtualViewId && axFocusedGeneration == node.generation

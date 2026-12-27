@@ -188,7 +188,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && !(native && cfg!(exact_access_sets))
         && exact_core_plan::access_sets(plan)
     {
-        "An app's own list box, tree or grid requires --cfg exact_native --cfg exact_access_sets"
+        "A table and an app's own list box, tree or grid require --cfg exact_native --cfg exact_access_sets"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_access_options))
         && exact_core_plan::button_value(plan)

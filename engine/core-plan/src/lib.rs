@@ -564,8 +564,8 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
-/// Whether an app builds its own list box, tree or grid, or describes the place of an element
-/// in a list, a tree or a grid. A role that the plan does not close can be one of them.
+/// Whether an app has a table, builds its own list box, tree or grid, or describes the place of an
+/// element in one. A role that the plan does not close can be one of them.
 pub fn access_sets(plan: &Plan) -> bool {
     use crate::vocab::PropId;
     plan.bindings.iter().any(|b| {
@@ -577,9 +577,13 @@ pub fn access_sets(plan: &Plan) -> bool {
             let closed = closed_words(plan, &b, |words| {
                 set |= words
                     .split_ascii_whitespace()
-                    .any(|word| matches!(word, "listbox" | "tree" | "grid" | "treegrid"));
+                    .any(|word| matches!(word, "listbox" | "table" | "tree" | "grid" | "treegrid"));
             });
             set |= !closed;
+        }
+        // The plan inspection refuses a table whose tag is not fixed.
+        if prop == PropId::SemanticTag {
+            closed_words(plan, &b, |word| set |= word == "table");
         }
         set
     })

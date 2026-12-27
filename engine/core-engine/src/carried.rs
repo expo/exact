@@ -127,6 +127,19 @@ impl WidgetFacts {
     }
 }
 
+/// The role that HTML gives a part of a `table`.
+#[cfg(exact_access_sets)]
+pub(super) fn table_role(tag: &str) -> Option<exact_scene::Role> {
+    use exact_scene::Role;
+    Some(match tag {
+        "table" => Role::Table,
+        "tr" => Role::Row,
+        "th" => Role::Columnheader,
+        "td" => Role::Cell,
+        _ => return None,
+    })
+}
+
 pub(super) fn owned_text(props: &Properties, key: PropId) -> Option<String> {
     column_text(props.carried()?.as_ref(), key)?
         .try_string()

@@ -1174,6 +1174,49 @@ fn the_value_of_a_button_reaches_the_presenter() {
 
 #[cfg(exact_access_sets)]
 #[test]
+fn a_table_without_numbers_reaches_the_presenter_with_its_roles() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    main:
+      table testId="table":
+        tr testId="row":
+          th testId="header":
+            text "Day"
+          td testId="cell":
+            text "4"
+      column role="table" testId="own":
+        row role="row" testId="own-row":
+          text "4" role="cell" testId="own-cell"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    use exact_scene::Role;
+    for (name, role) in [
+        ("table", Role::Table),
+        ("row", Role::Row),
+        ("header", Role::Columnheader),
+        ("cell", Role::Cell),
+        ("own", Role::Table),
+        ("own-row", Role::Row),
+        ("own-cell", Role::Cell),
+    ] {
+        let node = &mirror.nodes[&mirror.by_test_id(name).unwrap()];
+        assert_eq!(u32::from(node.role), role as u32, "{name}");
+        assert_eq!(node.set, None, "{name}");
+    }
+}
+
+#[cfg(exact_access_sets)]
+#[test]
 fn the_numbers_of_an_apps_own_list_box_reach_the_presenter() {
     let plan = compile_plan(
         r#"component App:
