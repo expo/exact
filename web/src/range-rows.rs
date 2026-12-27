@@ -904,7 +904,7 @@ pub(crate) fn ordered_dom(
     let matched = pick(plan.facts.range_prior.get() && !crate::leaf_updates::text_preview(plan), "else if(node?._text&&node._row?.attrs===row.attrs&&Object.hasOwn(row,'path')){const value=String(row.text);if(node._text.data!==value)node._text.data=value;node._row=row;}");
     source.patch_all(&[
         (
-            "let node=old.get(row.key);const fresh=!node;fresh||old.delete(row.key);",
+            "let node=old.get(row.key);const fresh=!node;if(node)old.delete(row.key);",
             &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}const fresh=!node;"),
         ),
         ATTRIBUTE_KEYS,
