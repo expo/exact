@@ -215,16 +215,21 @@ pub fn picture_button(plan: &Plan, named: bool) -> bool {
 pub fn video_parts(
     plan: &Plan,
 ) -> impl Iterator<Item = (exact_plan::BindingsId, &'static str)> + '_ {
-    plan.bindings.iter().enumerate().filter_map(|(i, b)| {
-        let key = if b.is_prop(PropId::StartTime) {
-            "prop.startTime"
-        } else if b.is_prop(PropId::EndTime) {
-            "prop.endTime"
-        } else {
-            return None;
-        };
-        Some((exact_plan::BindingsId(i as u32), key))
-    })
+    plan.nodes
+        .iter()
+        .filter(|node| node.node_type == NodeType::Video as u8 && !is_audio(plan, node))
+        .flat_map(|node| node.bindings.iter())
+        .filter_map(|id| {
+            let b = plan.binding(id);
+            let key = if b.is_prop(PropId::StartTime) {
+                "prop.startTime"
+            } else if b.is_prop(PropId::EndTime) {
+                "prop.endTime"
+            } else {
+                return None;
+            };
+            Some((id, key))
+        })
 }
 
 /// Whether the app listens to the player of this video or audio.

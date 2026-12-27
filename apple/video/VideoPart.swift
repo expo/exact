@@ -34,7 +34,7 @@ private final class PartObservers {
     func meets(_ next: Span) -> Bool { abs(next.start - end) < 0.001 }
   }
 
-  private static let key = unsafeBitCast(VideoPart.self, to: UnsafeRawPointer.self)
+  static let key = unsafeBitCast(VideoPart.self, to: UnsafeRawPointer.self)
 
   private unowned let view: SceneVideoView
   private(set) var span = Span()
@@ -76,6 +76,7 @@ private final class PartObservers {
 
   /// A player for another file starts with the part that the app asks for.
   func enter(_ player: AVPlayer?) {
+    starts = false
     (span, next, rests, moves, observers) = (asked, nil, false, false, nil)
     guard let player else { return }
     let observers = PartObservers(player)
@@ -97,7 +98,7 @@ private final class PartObservers {
     observers.rate = player.observe(\.rate) { [weak self] player, _ in
       guard player.rate != 0 else { return }
       DispatchQueue.main.async {
-        guard let self, self.rests else { return }
+        guard let self, self.observers?.player === player, self.rests else { return }
         self.begin()
         self.starts = true
       }
@@ -226,6 +227,9 @@ private final class PartObservers {
 @MainActor func takePart(_ view: SceneVideoView, _ raw: String, _ flags: UInt32) -> String {
   VideoPart.take(view, raw, flags)
 }
+@MainActor func forgetPart(_ view: SceneVideoView) {
+  objc_setAssociatedObject(view, VideoPart.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
 @MainActor func playsPart(_ view: SceneVideoView) -> Bool { VideoPart.of(view) != nil }
 @MainActor func enterPart(_ view: SceneVideoView, _ player: AVPlayer?) {
   VideoPart.of(view)?.enter(player)
@@ -240,10 +244,10 @@ private final class PartObservers {
 @MainActor func partArrived(_ view: SceneVideoView) { VideoPart.of(view)?.arrived() }
 @MainActor func partRests(_ view: SceneVideoView) -> Bool? { VideoPart.of(view)?.rests }
 
-// The clock can run past the last picture before the end notification arrives.
+// The clock can run outside the part while a seek or an end notification is pending.
 @MainActor func partTime(_ view: SceneVideoView?, _ seconds: Double) -> Double {
   guard let part = view.flatMap(VideoPart.of) else { return seconds }
-  return min(seconds, part.span.end)
+  return max(part.span.start, min(seconds, part.span.end))
 }
 
 // VideoReports.swift replaces this in an app that handles a playback event of a video.

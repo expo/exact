@@ -98,6 +98,17 @@ extension ExactMacAppDelegate {
     until("the second part of a loop") { frames.contains { $0 > 40 } }
     press("again")
     expect([0...59], ["play", "ended", "ended"], "a loop that ends")
+    let clip = host.views[find("clip")!] as! SceneVideoView
+    let part =
+      clip.source + "\0" + String(1.0.bitPattern, radix: 16) + "\0"
+      + String(2.0.bitPattern, radix: 16)
+    clip.configure(source: part, flags: 1024 | 16 | 4 | 1, fit: 0, label: "")
+    clip.configure(source: part, flags: 1024 | 16 | 4, fit: 0, label: "")
+    let rewind = clip.resumeAt?.seconds
+    clip.resetForRecycle(newId: clip.nodeId)
+    guard let rewind, (1..<1.01).contains(rewind), !playsPart(clip) else {
+      fatalError("Replay sought to \(String(describing: rewind)), recycled part \(playsPart(clip))")
+    }
     host.teardownForTermination()
     print("Checked that a video plays one part of its file and goes on with the next")
   }

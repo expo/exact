@@ -290,6 +290,7 @@ final class SceneVideoView: UIView {
   func resetRecycledVideo() {
     frame = .zero
     stop()
+    forgetPart(self)
     source = ""
     isBundled = false
     wantsControls = false
@@ -573,6 +574,7 @@ private func watchVideo<T: UIView>(_: T, _: AVPlayer?, _: String, _: AVPlayerLoo
 
 // VideoPart.swift replaces these in an app that plays a part of a video.
 @MainActor private func takePart<T: UIView>(_: T, _ raw: String, _: UInt32) -> String { raw }
+@MainActor private func forgetPart<T: UIView>(_: T) {}
 @MainActor private func playsPart<T: UIView>(_: T) -> Bool { false }
 @MainActor private func enterPart<T: UIView>(_: T, _: AVPlayer?) {}
 @MainActor private func changePart<T: UIView>(_: T, paused: Bool) -> (

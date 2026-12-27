@@ -89,6 +89,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     nodeId = newId
     incarnation &+= 1
     stopPlayback()
+    forgetPart(self)
     source = ""
     resolvedAssetURL = nil
     boxPaint = nil
@@ -169,8 +170,8 @@ final class SceneVideoView: NSView, MacBorderSurface {
       playsAfterSeek = false
       if playback.paused {
         player.pause()
-      } else if pendingSeek == nil, let item = player.currentItem, item.duration.isNumeric,
-        item.currentTime() >= item.duration
+      } else if pendingSeek == nil, let item = player.currentItem,
+        partRests(self) ?? (item.duration.isNumeric && item.currentTime() >= item.duration)
       {
         playsAfterSeek = true
         seek(to: .zero, on: item)
@@ -397,10 +398,12 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
 // VideoPart.swift replaces these in an app that plays a part of a video.
 @MainActor private func takePart<T: NSView>(_: T, _ raw: String, _: UInt32) -> String { raw }
+@MainActor private func forgetPart<T: NSView>(_: T) {}
 @MainActor private func playsPart<T: NSView>(_: T) -> Bool { false }
 @MainActor private func enterPart<T: NSView>(_: T, _: AVPlayer?) {}
 @MainActor private func changePart<T: NSView>(_: T, paused: Bool) -> (
   start: Double, goesOn: Bool
 )? { nil }
 @MainActor private func withinPart<T: NSView>(_: T, _ time: CMTime) -> CMTime { time }
+@MainActor private func partRests<T: NSView>(_: T) -> Bool? { nil }
 @MainActor private func partArrived<T: NSView>(_: T) {}

@@ -440,6 +440,7 @@ fn a_level_names_a_sound_of_the_app() {
 
 #[test]
 fn only_audio_products_link_the_audio_row_and_player() {
+    use exact_core_plan::BindingKey;
     let dir = tempfile::tempdir().unwrap();
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let audio =
@@ -456,6 +457,16 @@ fn only_audio_products_link_the_audio_row_and_player() {
         "\"note\"",
     );
     let sought = contract::compile("component App\n  action back\n    fastSeek(\"clip\", 3)\n  view\n    column\n      video \"assets/demo.mp4\" id=\"clip\"\n      button \"Back\" press=back\n").unwrap();
+    // Contract rejects startTime on audio. Seed it in the plan to check selection independently.
+    let mut timed_audio = placed.clone();
+    timed_audio
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| b.is_prop(exact_schema::PropId::CurrentTime))
+        .unwrap()
+        .id = exact_schema::PropId::StartTime as u16;
+    assert!(exact_apple_stamp::classify::unlinked_video_part(&timed_audio).is_none());
     let part = contract::compile(
         "component App\n  view\n    video \"assets/demo.mp4\" startTime=2 endTime=3.5\n",
     )

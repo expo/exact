@@ -133,6 +133,7 @@ let videoReturns: Notification.Name? = nil
     // the same frames without reporting an end.
     author(1, 2, loop: true)
     past(37)
+    let early = partTime(view, 0)
     precondition(partTime(view, 2.01) == 2, "the clock ran past the part")
     player.pause()
     NotificationCenter.default.post(
@@ -141,7 +142,9 @@ let videoReturns: Notification.Name? = nil
     precondition(frames.allSatisfy { (30...59).contains($0.number) } && !log.contains("ended"))
     precondition(!updates.isEmpty && updates.allSatisfy { (1...2).contains($0) }, "\(updates)")
     // The system can pause the player without changing the authored pause setting.
+    wait("playback after the repeat") { player.timeControlStatus == .playing && log.last == "play" }
     player.pause()
+    wait("the system pause") { log.last == "pause" }
     author(2, 3)
     wait("a new part during a system pause") { frames.last?.number == 60 && player.rate == 0 }
     author(1, 2, paused: true, position: 1.5)
@@ -315,6 +318,9 @@ let videoReturns: Notification.Name? = nil
     author(nil, nil)
     ended()
     expect([[0, 119]], ["play", "ended"], "the whole file again")
+    view.resetRecycledVideo()
+    precondition(
+      !playsPart(view) && early == 1, "recycled part \(playsPart(view)), early time \(early)")
     print("video part passed")
   }
 }

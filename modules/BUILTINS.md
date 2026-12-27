@@ -735,6 +735,11 @@ before `endTime`. Without `startTime` the part starts with the file, and
 without `endTime` it ends with it. Do not add `controls`, because they
 show the whole file.
 
+Use finite times with `0 <= startTime < endTime`. The web reports
+`invalid-value` for a negative start or an end at or before the start.
+iOS and macOS keep the last valid selection (initially the whole file)
+without sending an error. They treat a nonfinite time as an omitted bound.
+
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
   Before any other part, the last frame can stay for a frame or two.
