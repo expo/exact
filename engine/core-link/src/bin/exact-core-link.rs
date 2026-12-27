@@ -21,6 +21,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-bundle-version",
         features::host_facts::reads_bundle_version,
     ),
+    ("--has-button-value", features::button_value),
     ("--has-caret-color", |plan| {
         plan.bindings
             .iter()
@@ -45,6 +46,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),
     ("--has-field-sizing", link::plan_uses_growing_textarea),
+    ("--has-focus-pairs", link::plan_uses_focus_pairs),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
     ("--has-frame-tabs", link::reader::tabs),
@@ -83,6 +85,12 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-motion-transaction",
         features::uses_motion_transaction,
     ),
+    ("--has-option-groups", |plan| {
+        features::option_groups(plan).next().is_some()
+    }),
+    ("--has-option-lines", |plan| {
+        features::option_lines(plan).next().is_some()
+    }),
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),
@@ -122,6 +130,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-scroll-clip", features::scroll_clip_margin),
     ("--has-scroll-drags", features::scroll_drags),
     ("--has-scroll-snap", native_tables::uses_scroll_snap),
+    ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),
     ("--has-set-scheme", link::plan_uses_set_scheme),
     ("--has-share", features::share_required),
@@ -132,11 +141,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
-    ("--has-status-bar-style", |plan| {
-        plan.bindings
-            .iter()
-            .any(|b| b.is_prop(PropId::StatusBarStyle))
-    }),
+    ("--has-status-bar-style", link::plan_uses_status_bar_style),
     (
         "--has-swipe-toggles",
         features::presentation::has_swipe_toggles,
@@ -147,9 +152,13 @@ const FLAGS: &[(&str, Predicate)] = &[
             .any(|b| b.is_style(StyleId::TextBoxTrim))
     }),
     ("--has-text-decoration", link::plan_uses_text_decoration),
+    ("--has-text-groups", |p| {
+        features::uses_selection_group(p, false)
+    }),
     ("--has-text-language", features::text_language),
     ("--has-text-selection", features::uses_text_selection),
     ("--has-tier2", link::plan_needs_tier2_text),
+    ("--has-tile-reorder", features::lists::uses_tile_reorder),
     ("--has-time-picker", features::needs_time_picker),
     ("--has-toggles", features::needs_toggle),
     ("--has-transforms", link::plan_uses_android_transforms),
@@ -158,16 +167,15 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video", link::plan_uses_video),
     ("--has-video-alpha", native_tables::stacked_video),
     ("--has-video-controls", link::plan_uses_video_controls),
+    ("--has-video-picture", native_tables::drives_picture),
     ("--has-video-policy", |plan| {
         plan.bindings
             .iter()
             .any(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
     }),
+    ("--has-video-poster", native_tables::video_poster),
     ("--has-wakelock", features::wakelock_required),
-    (
-        "--has-wall-clock",
-        exact_origin_state::time::reads_wall_clock,
-    ),
+    ("--has-wall-clock", link::plan_uses_android_wall_clock),
     ("--tier2-text", |plan| {
         let promotions = link::plan_tier2_text_promotions(plan);
         if !promotions.is_empty() {

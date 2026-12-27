@@ -295,6 +295,12 @@ final class SessionView: UIView {
   #endif
   #if FIELD
     let textAreaSelections = TextAreaSelections()
+    var leavingField: LeavingField?
+    override func willMove(toWindow newWindow: UIWindow?) {
+      if newWindow == nil { endLeavingField() }
+      super.willMove(toWindow: newWindow)
+      moveContextClick(self, to: newWindow)
+    }
     var fieldValues: [UInt32: String] = [:]
     enum FieldUpdate { case input, assignment, composition }
     var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -905,6 +911,7 @@ final class SessionView: UIView {
   private func disposeTail() {
     closeLinkedHosts(self)
     #if FIELD
+      endLeavingField()
       for case (let id, let input as TextInputView) in views {
         input.textInputRetireDelegate()
         retireField(id, input)
@@ -1279,6 +1286,8 @@ private func syncClock(_: some UIViewController, _: some UIView, over _: UIColor
 private func refreshMountedOwners(_: some UIView) {}
 @MainActor private func isFixedCoverViewport(_: some UIView) -> Bool { false }
 private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UIFont { f }
+/// `ContextClick` replaces this for an app that handles `contextmenu`.
+@inline(__always) private func moveContextClick(_: some UIView, to _: UIWindow?) {}
 @inline(__always) private func bodyTextFont<T: UIView>(_: T, _ body: UIFont, _ size: Float)
   -> UIFont
 {

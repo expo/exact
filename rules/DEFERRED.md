@@ -123,12 +123,11 @@ than the beta still needs that reason answered.
   names. Only a one-shot `send` may write or
   remove them. Sign-in and header credentials stay with the account door.
   watchOS allows only reads, and the web is excluded.
-- **Compile-time selection of `page.platform` outside views and derives** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
-  value in a view or a derive: a named target leaves out what it never shows. Target
-  admission still covers both arms of an `if` in an action, a comparison passed as a
-  prop, and the images and packages of an arm that is left out. Web, Android,
-  iOS and macOS admission pass over a `share` that only another host reaches.
+- **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
+  The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
+  value, and the images and packages that only those arms use: a named target leaves
+  out what it never shows or runs. A comparison passed as a prop, a widget, a live
+  activity and a watch app keep both arms.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -169,7 +168,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. Android and the web draw the points of a GeoJSON file in clusters. iOS and macOS refuse them for now. The owner released `map-user` on the web for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
 - **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -208,7 +207,8 @@ than the beta still needs that reason answered.
 - **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
   2026-12-23 covers moving a string-keyed row within one grouped section
   on iOS and the web. Other sections stay fixed. It also covers moving the
-  selected rows of a virtualized list together on iOS and macOS (D5).
+  selected rows of a virtualized list together on iOS and macOS (D5), and
+  moving a tile of a mounted grid on Android and the web (D4).
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
@@ -267,7 +267,8 @@ than the beta still needs that reason answered.
   app port uses 369 clip paths. The owner released local static linear and
   radial gradients on UIKit on 2026-12-23. The standing waiver of the same
   day admits transitions and a bound dash offset on UIKit, and keyed loops
-  on UIKit and AppKit, which were requested. Motion on the other hosts,
+  on UIKit and AppKit, which were requested. It also admits a transition of
+  `stroke-dashoffset` on Android. Other motion on the other hosts,
   keyframes in a drawing, computed lists on its elements, external
   references, bounding-box content units, translucent masks, repeated
   gradients and focal points remain outside this subset.
@@ -345,6 +346,12 @@ than the beta still needs that reason answered.
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
   iOS providers that read or remove a file input’s temporary copy, including
   read-only access for the duration of one async operation.
+
+- **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
+  2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
+  Android app, with the camera, size, frame rate and length that an app
+  chooses. A preview, muting on Android, and the options on other hosts
+  remain outside this waiver.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
@@ -432,8 +439,8 @@ than the beta still needs that reason answered.
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
-  declared SSE and NDJSON on the web, iOS, macOS, Linux and Windows. Android
-  still refuses the key.
+  declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
+  The same waiver covers declared WebSocket streams on iOS and macOS.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 
@@ -547,8 +554,9 @@ than the beta still needs that reason answered.
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
   so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
-  Android and a video of a standalone iOS or Mac app, which can float above other apps (picture in
-  picture) (owner waiver 2026-12-23).
+  Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
+  can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

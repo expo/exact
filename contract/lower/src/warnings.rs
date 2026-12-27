@@ -16,6 +16,7 @@ use contract_types::Checked;
 use exact_kernel_style::StyleId;
 use std::collections::BTreeSet;
 
+mod borders;
 mod byte_bound;
 mod clock;
 mod container;
@@ -39,6 +40,7 @@ pub(crate) mod roles;
 mod root_replace;
 mod routeless_header;
 mod rows;
+mod saved_size;
 mod screens;
 mod scroll_bound;
 mod shared_then;
@@ -226,6 +228,7 @@ pub(crate) fn with_text_styles(
     stale_answer::check(checked, &mut out);
     signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
+    saved_size::check(checked, &mut out);
     unheard_failure::check(checked, &mut out);
     byte_bound::check(checked, &mut out);
     shared_then::check(checked, &mut out);
@@ -235,6 +238,7 @@ pub(crate) fn with_text_styles(
     container::flex_on_block(&root.view, &checked.file.styles, &mut out);
     width::text_px_width(&root.view, &styles, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
+    borders::check(&root.view, &checked.file.styles, &mut out);
     if cx.ios_target {
         plain_field::check(root, &checked.file.styles, &mut out);
     }

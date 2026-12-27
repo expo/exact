@@ -150,6 +150,11 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        if selection::accessibility_focus(plan) {
+            return Err(Failure::check(
+                "accessibilityfocuschange requires the iOS product builder to link the observer and receiver",
+            ));
+        }
         let own = Selected::default();
         let host = &self.hooks;
         let mut sources = Vec::new();
@@ -250,6 +255,7 @@ impl Host {
         flags.prompt_fields = need.alerts && need.field && selection::prompt_fields(plan);
         flags.image_control_hit = need.images && selection::image_control_hit(plan);
         let drains = commands.field_drain
+            || commands.documents
             || commands.share
             || commands.open_url
             || commands.player
@@ -333,6 +339,7 @@ impl Host {
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
+        hooks.frame_timers = selection::frame_timers(plan);
         let mut bindings = Bindings {
             header: String::new(),
             swift: String::from("import UIKit\n"),
@@ -386,8 +393,7 @@ impl Host {
             *swift += selection::separator_base(key_surface);
         }
         let disclosures = selection::disclosures(plan);
-        files.swift(disclosures, "swift/Disclosure");
-        files.swift(disclosures && hooks.field, "swift/HiddenEditor");
+        files.disclosure(disclosures, hooks.field || key_surface);
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];

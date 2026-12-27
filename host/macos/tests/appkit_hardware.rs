@@ -636,6 +636,9 @@ private let macSendSplitWidth = ";
     if selected.archive_plan.images || selected.video {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
     }
+    if selected.video_part {
+        compile.arg(ws.join("apple/video/VideoPart.swift"));
+    }
     if selected.video_picture {
         compile.arg(ws.join("apple/video/VideoPicture.swift"));
     }
@@ -650,14 +653,14 @@ private let macSendSplitWidth = ";
     if !config.url_schemes.is_empty() {
         compile.arg(work.join("ProtocolRoutes.swift"));
     }
-    if name == "Presenter" {
+    if matches!(name, "Presenter" | "Size") {
         compile
             .arg(work.join("AppModules.swift"))
             .arg(ws.join("modules/apple-runtime/ExactAppModules.swift"))
             .arg(ws.join("apple/native-views/NativeProviders.swift"))
             .arg(ws.join("apple/native-views/NativeMount.swift"))
             .arg(ws.join("apple/native-views/NativeViewHost.swift"))
-            .arg(app.join("modules/apple/Presenter.swift"));
+            .arg(app.join(format!("modules/apple/{name}.swift")));
     }
     if let Some(provider) = match name {
         "ProcessIdentity" => Some("-lLocalDiagnostics"),

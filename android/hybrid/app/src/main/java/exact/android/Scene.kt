@@ -257,6 +257,8 @@ class SceneState : MotionOwner() {
     var vectorTailHook: ((ByteBuffer, (Int) -> Unit) -> Unit)? = null
     var vectorClearHook: (() -> Unit)? = null
     var vectorRemoveHook: ((Int) -> Unit)? = null
+    /** Called with the nodes that a change is about to remove. */
+    internal var beforeRemovals: ((IntArray) -> Unit)? = null
     var nativeViewTailHook: ((ByteBuffer, Boolean) -> Unit)? = null
     var nativeViewClearHook: ((Boolean) -> Unit)? = null
     var nativeViewLayoutSeq: Int = 0
@@ -306,6 +308,7 @@ class SceneState : MotionOwner() {
         if (FIELD_DECORATIONS) node.removeDecorations()
         if (ELEMENT_ACTIONS) forgetElementActions(node)
         if (SHORTCUTS) forgetShortcuts(node)
+        if (SCROLL_ZOOM) node.forgetZoom()
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -490,6 +493,7 @@ class SceneState : MotionOwner() {
         if (!whole && generation != previousGeneration) {
             for (node in nodes.values) node.inputToken = null
         }
+        if (ExactPredictiveBack.ENABLED && !whole) beforeRemovals?.invoke(removedIds)
         if (SHARED_ELEMENTS && !whole) {
             shared.leave(this, removedIds)
             shared.leave(this, renewedIds)
@@ -758,6 +762,7 @@ class SceneState : MotionOwner() {
                 node.contentHeight = buf.float
                 node.quietLo = buf.float
                 node.quietHi = buf.float
+                if (SCROLL_ZOOM) readZoom(node, buf)
             }
 
             var childrenChanged = isNew
@@ -787,7 +792,11 @@ class SceneState : MotionOwner() {
                 node.label = readUtf8(buf)
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
+                val oldPlaceholder = if (BUTTON_VALUES) node.placeholder else ""
                 node.placeholder = readUtf8(buf)
+                if (BUTTON_VALUES && !isNew && oldGen == node.generation && node.changesButtonValue(oldPlaceholder)) {
+                    stateChanged?.let { it[id] = (it[id] ?: 0) or AX_CHANGE_VALUE }
+                }
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (BORDER_PATTERNS) readBorderPattern(node, buf)
