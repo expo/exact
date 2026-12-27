@@ -1349,6 +1349,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple`: web |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | Web, iOS and macOS. For the other hosts, put the options directly in the `select`. |
+| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered under a text field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. Linux marks a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
@@ -1596,7 +1597,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
 | `submit` | A single-line `input` (not `textarea`) | | | All five |
 | `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
-| `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, Android |
+| `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
@@ -1632,7 +1633,7 @@ On the web, iOS and Android, `input` also runs for each change in between, with 
 
 If your action gives the field another `value` in between, such as the text in capitals, the field on the web and Android keeps the marked text and takes the new value when the composition ends. A press on a button ends it first, so a Send button finds the whole text and a Clear button empties the field. Leaving the field or the app ends it too.
 
-There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. iOS can set the flag in `input` where `isComposing` is true. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
+There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
 
 `beforeinput` runs before the field changes. The record holds the value and the selection as they are, and `inputType` and `data` name the [edit that the browser proposes](https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes). `preventDefault()` stops the edit where `cancelable` is true, which it is not while an input method composes. An app with an undo history of its own can answer the browser’s Undo this way:
 

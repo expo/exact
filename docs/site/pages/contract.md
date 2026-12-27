@@ -217,6 +217,8 @@ component App:
 
 ### Use another file on one platform
 
+For a few lines, a condition is enough. In a view or an action, a build for another platform leaves out what stands under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
+
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 
 ```text

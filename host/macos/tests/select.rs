@@ -387,7 +387,12 @@ fn linear_background_uses_native_paint_and_refuses_unrepresented_stops() {
 #[test]
 fn textarea_selection_links_only_for_an_observed_editor() {
     let config = MacosAppConfig::defaults_for("Draft");
-    for handler in ["", "selectionchange=moved", "compositionend=confirmed"] {
+    for handler in [
+        "",
+        "selectionchange=moved",
+        "compositionend=confirmed",
+        "compositionstart=confirmed",
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state report = ""
@@ -403,9 +408,11 @@ fn textarea_selection_links_only_for_an_observed_editor() {
         exact_core_link::admit_ios(&plan, false).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         let (_, links) = emit_links(&selected);
-        let completion = handler.starts_with("compositionend");
+        let completion = handler.starts_with("composition");
+        let start = handler.starts_with("compositionstart");
         assert_eq!(links.contains("class MacComposition:"), completion);
-        assert_eq!(links.contains("struct MacComposition"), !completion);
+        assert_eq!(links.contains("struct MacComposition {"), !completion);
+        assert_eq!(links.contains("struct ComposedDraft"), start);
         assert_eq!(
             selected.field_selection,
             handler.starts_with("selectionchange")

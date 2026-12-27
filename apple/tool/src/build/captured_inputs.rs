@@ -269,10 +269,13 @@ pub(super) fn add_composition_sources(
     reloadable: bool,
 ) -> bool {
     let marked = reloadable || crate::selection::marked_input(plan);
-    let end = reloadable || crate::selection::composition_end(plan);
+    let composition = reloadable || crate::selection::composition(plan);
+    let start = reloadable || crate::selection::composition_start(plan);
     sources.swift(marked, "swift/MarkedInput");
-    sources.swift(end, "swift/CompositionEnd");
-    marked || end
+    sources.swift(composition, "swift/CompositionEnd");
+    sources.swift(start, "swift/CompositionStart");
+    sources.swift(start, "scene/ComposedDraft");
+    marked || composition
 }
 
 pub(super) fn add_event_sources(
