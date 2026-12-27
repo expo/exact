@@ -94,7 +94,7 @@ const fn shadow(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
     Own {
         name,
         page: "shadow",
-        size: [200, 238],
+        size: [200, 304],
         moved,
     }
 }

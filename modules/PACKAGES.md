@@ -1521,6 +1521,14 @@ restore sound. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
+To show why recording did not start, declare `mutation started as shape unit`.
+In the button's action, use `send started = startAudioRecording()` or
+`send started = startVideoRecording()`. On iOS, Android and the web, a refused
+request for the camera or microphone gives `PermissionDenied` in
+`failure(started)?.code`. After a successful start, `started` matches `Ok(_)`.
+Video asks for the camera first. If the iOS recorder fails to start after
+access is granted, the code is `error`.
+
 On iOS, stop before ten minutes and keep the app in the foreground. An
 interruption, a clock failure or reaching the limit discards the take. You can start
 again immediately. Muting or stopping a discarded take reports
@@ -1586,15 +1594,18 @@ and then for the microphone, on the first recording.
 use startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
 
 component App:
+  mutation started as shape unit
   mutation clip as shape RecordingOutput
   action begin:
-    startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
+    send started = startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
   action finish:
     send clip = stopVideoRecording()
   view:
     column:
       button "Record" press=begin
       button "Stop" press=finish
+      if failure(started)?.code == some("PermissionDenied"):
+        text "Allow camera and microphone access to record."
       match clip:
         case some(take):
           text `${take.width ?? 0} × ${take.height ?? 0}, ${take.frameRate ?? 0} fps, ${take.size ?? 0} B`
@@ -1624,9 +1635,8 @@ the microphone or another app takes the camera. What was recorded until then
 is kept. If the system's recorder itself fails, there is no file and
 `stopVideoRecording()` fails.
 
-A refused permission fails the start with `PermissionDenied`. The start has no
-result to read, so a page learns of it at the end: if nothing was recorded,
-`stopVideoRecording()` fails, and `failure(clip)?.code` is `error`.
+Check `failure(started)?.code` as soon as the start fails. If there is
+no recording to stop, `failure(clip)?.code` reports only `error`.
 
 Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
@@ -2361,8 +2371,7 @@ nothing.
 
 These outcomes are replies, so the mutation succeeds. Options that the
 package cannot read fail the call. In Contract, the code is
-`invalidArgument` on iOS and macOS, `error` on Android and `refused` on the
-web.
+`invalidArgument` on iOS, macOS and the web, and `error` on Android.
 
 `create` and `get` need a press and show the system's sheet. Load the
 options before the press, so that the button can pass them on. Load new ones

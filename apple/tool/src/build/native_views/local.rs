@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
+    #[cfg(test)]
+    capture_access: Option<PathBuf>,
     temporary_files: bool,
     share_claim: bool,
     pub picked_files: bool,
@@ -327,23 +329,26 @@ fn resolve_packages(
             exact_pkg_passkeys::schema,
             exact_pkg_background::schema,
         );
-        let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
+        let provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
+        #[cfg(test)]
+        let mut provider = provider;
         let schema = provider.schema;
         // A standard schema was checked as it was linked.
         if local::app_owned(id) {
             local::check_operation_modes(plan, &schema)?;
         }
-        if cfg!(test)
-            && schema.package_id == local::media::PACKAGE_ID
-            && ["ios", "record-control"]
-                .iter()
-                .any(|name| app == root().join("modules/packages/media/tests").join(name))
-        {
-            provider
-                .sources
-                .push(root().join("modules/packages/media/tests/ios/AudioInput.swift"));
-            // The test reads its clips as an app's own provider would.
-            provider.picked_files = true;
+        #[cfg(test)]
+        if schema.package_id == local::media::PACKAGE_ID {
+            let tests = root().join("modules/packages/media/tests");
+            let recording = tests.join("ios");
+            if app == recording || app == tests.join("record-control") {
+                provider.sources.push(recording.join("AudioInput.swift"));
+                // The test reads its clips as an app's own provider would.
+                provider.picked_files = true;
+            }
+            if app == recording {
+                result.capture_access = Some(recording.join("CaptureAccess.swift"));
+            }
         }
         let module = codegen::pascal_slug(&schema.package_id);
         let mut provider_type = codegen::swift_provider(&module);
@@ -1405,6 +1410,8 @@ impl Packages {
             // example app. Each service checks the current call and manifest.
             if self.needs_capture_permission() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
+                #[cfg(test)]
+                runtime.extend(self.capture_access.iter().cloned());
             }
             if self.share_claim {
                 runtime.push(sdk.join("ExactShare.swift"));

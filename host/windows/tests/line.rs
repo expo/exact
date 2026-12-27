@@ -14,7 +14,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{DirectWrite::*, Gdi::*},
-        UI::Input::KeyboardAndMouse::SetFocus,
+        UI::Input::KeyboardAndMouse::{GetFocus, SetFocus},
     },
 };
 
@@ -102,6 +102,12 @@ fn seeded_a_field_and_its_placeholder_take_a_lacking_letter_from_the_next_family
     let window = window()?;
     let hwnd = window.0;
     show(hwnd)?;
+    // Hide the caret. With no previous focus, SetFocus returns a null handle.
+    unsafe {
+        if GetFocus() == hwnd {
+            SetFocus(None)?;
+        }
+    }
     let rect = RECT {
         left: 16,
         top: 16,
@@ -129,8 +135,6 @@ fn seeded_a_field_and_its_placeholder_take_a_lacking_letter_from_the_next_family
             wrap: None,
         }))?;
         let line = Line::new()?.with_placeholder("Time", 0x000000ff)?;
-        // Without the focus the editor draws no caret.
-        unsafe { SetFocus(None)? };
         line.paint(&store, rect, 96)?;
         readback::pixels_across(hwnd, rect, rect.right - rect.left)
     };
