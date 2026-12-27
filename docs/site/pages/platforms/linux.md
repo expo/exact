@@ -42,6 +42,14 @@ An app with [translations](../contract.md#translated-text), `exactTime()` or a c
 cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
 ```
 
+If it also makes requests or has sample rows, it needs core presenters with the `wall-clock` feature. Install them again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,wall-clock,wayland-desktop --bins
+```
+
+Requests and sample rows do not work beside `exactDelivery()` on Linux. An app that reads `exactDelivery()` together with [`exactPage()`](../../../@main/modules/BUILTINS.md), or that has a status item, needs `exact-linux-timed-commands` too.
+
 An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. Install the core presenters again with it:
 
 ```sh
@@ -112,7 +120,7 @@ The icon is the button's first `image` or `svg`. A symbol such as `star-fill`, `
 
 While a panel shows the icon, closing the window hides it and `hideWindow()` works. KDE Plasma, Cinnamon and Xfce show such icons, and Ubuntu's GNOME does too. GNOME on other systems needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). On a desktop that shows no icon, closing the window ends the app, `hideWindow()` leaves the window open and prints the reason in the terminal, and the rest of the app works. If the panel stops while the window is hidden, the window comes back. Keep the menu's actions in the page as well, because some people never see the icon.
 
-The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have a status item on Linux.
+The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, signed updates, server regions or a game cannot have a status item on Linux.
 
 An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
 

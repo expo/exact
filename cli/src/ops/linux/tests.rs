@@ -857,6 +857,8 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-origin-commands", "text command"),
         ("exact-linux-origin-script", "text command"),
         ("exact-linux-provider", "translation"),
+        ("exact-linux-local", "translation"),
+        ("exact-linux-reads", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
         ("exact-linux-script", "text command"),

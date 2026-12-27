@@ -18,7 +18,7 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
@@ -30,6 +30,20 @@ pub const READER: &str = "+reader";
 
 pub const READER_REPAIR: &str =
     "This presenter was built without `iframe`. Install it again with the `reader` Cargo feature.";
+
+/// Ends the protocol of a presenter that links the clock of a window with requests or sample rows.
+pub const CLOCK: &str = "+clock";
+
+pub const CLOCK_REPAIR: &str = "This presenter was built without translations, `exactTime()` and countdowns. Install it again with the `wall-clock` Cargo feature.";
+
+/// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
+/// clock has a presenter of its own.
+pub fn clock(app: &App, plan: &Plan) -> bool {
+    app.payload.is_none()
+        && app.regions.is_none()
+        && (app.binding.is_some() || !plan.fetches.is_empty())
+        && super::origin::needs_clock(plan)
+}
 
 pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let names = missing
@@ -94,6 +108,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if super::motion::used(plan) {
         protocol.push_str("-moves");
+    }
+    if clock(app, plan) {
+        protocol.push_str("-clock");
     }
     protocol
 }
@@ -378,7 +395,7 @@ impl Provider {
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => "timed-facts-v1",
             #[cfg(feature = "wall-clock")]
-            Self::TimedCommands => "timed-commands-v1",
+            Self::TimedCommands => "timed-commands-v2",
             #[cfg(feature = "facts")]
             Self::Facts => "embedded-facts-v1",
             #[cfg(feature = "signed-live")]
@@ -502,17 +519,19 @@ impl App {
             #[cfg(feature = "activity-queries")]
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
-            Some(Payload::Facts(_)) if services::needs_clock(plan) => {
+            Some(Payload::Facts(_)) => {
                 let needs = interactions(plan, false);
                 let window =
                     needs.collection_commands || needs.other_commands || pointed_menus(plan);
                 return if window || self.workspace.is_some() {
                     Provider::TimedCommands
-                } else {
+                } else if services::needs_clock(plan) {
                     Provider::TimedFacts
+                } else {
+                    Provider::Facts
                 };
             }
-            #[cfg(feature = "facts")]
+            #[cfg(all(feature = "facts", not(feature = "wall-clock")))]
             Some(Payload::Facts(_)) => return Provider::Facts,
             #[cfg(feature = "signed-live")]
             Some(Payload::Live(_)) => return Provider::Live,
