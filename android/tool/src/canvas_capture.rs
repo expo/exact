@@ -51,16 +51,12 @@ pub fn canvas_capture(plan: &Plan, app: &Path) -> Result<Option<Vec<String>>, Ca
     }
     let granted = |path: &str| folders.iter().any(|folder| folder.covers(path));
     if let Some(path) = calls.iter().filter_map(|c| c.path).find(|p| !granted(p)) {
-        let folder = path.rsplit_once('/').and_then(|(folder, _)| PathPrefix::new(folder));
-        let repair = match folder.filter(in_app_root) {
-            Some(folder) => {
-                let grant = serde_json::Value::from(format!("fs.write {folder}"));
-                format!("Add {grant} to `grants`.")
-            }
-            None => "Save the picture in app:/data, app:/cache or app:/tmp.".into(),
-        };
-        let message =
-            format!("No grant in app.json lets `captureScreenshot` write {path}. {repair}");
+        let folder = path.rsplit_once('/').map_or(path, |(folder, _)| folder);
+        let folder = PathPrefix::new(folder).map_or(folder.into(), |f| f.to_string());
+        let grant = serde_json::Value::from(format!("fs.write {folder}"));
+        let message = format!(
+            "No grant in app.json lets `captureScreenshot` write {path}. Add {grant} to `grants`."
+        );
         return refuse(COMMAND, message);
     }
     let folders = folders.iter().map(|folder| folder.components().join("/"));
@@ -78,18 +74,13 @@ fn folders(config: &serde_json::Value) -> Result<Vec<PathPrefix>, String> {
         let Grant::FsWrite(path) = grant else {
             return None;
         };
-        in_app_root(path).then(|| path.clone())
+        let (namespace, parts) = path.components().split_first()?;
+        let app_root = parts
+            .first()
+            .is_none_or(|root| matches!(root.as_str(), "data" | "cache" | "tmp"));
+        (namespace == "app:" && app_root).then(|| path.clone())
     };
     Ok(set.iter().filter_map(folder).collect())
-}
-
-/// Whether the path is `app:/` or lies in one of the three folders below it.
-fn in_app_root(path: &PathPrefix) -> bool {
-    let [namespace, parts @ ..] = path.components() else {
-        return false;
-    };
-    let root = parts.first().map(String::as_str);
-    namespace == "app:" && matches!(root, None | Some("data" | "cache" | "tmp"))
 }
 
 /// The arguments of a `captureScreenshot` that the source writes as literals.

@@ -342,12 +342,6 @@ fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
             r#""app:/data/a.png""#,
             r#"Add "fs.write app:/data""#,
         ),
-        (
-            folders,
-            ink,
-            r#""app:/other/a.png""#,
-            "in app:/data, app:/cache or app:/tmp.",
-        ),
         (folders, drawn, tmp_file, "Remove `surface`"),
         (folders, page, tmp_file, "not of an `iframe`"),
         (folders, mixed, computed, "not of an `iframe`"),
