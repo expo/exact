@@ -1,3 +1,5 @@
+import os
+
 private func checkedCenter() -> MPNowPlayingInfoCenter {
   precondition(Thread.isMainThread, "Now Playing update off the main thread")
   return .default()
@@ -233,7 +235,58 @@ extension SceneAudioView {
   }
 }
 
+/// AVFoundation can change the length of a ready item without changing its status.
+private final class LiveLesson: AVPlayerItem, @unchecked Sendable {
+  private let length = OSAllocatedUnfairLock(initialState: CMTime.indefinite)
+  override var duration: CMTime { length.withLock { $0 } }
+
+  func publish(_ seconds: Int64) {
+    willChangeValue(forKey: "duration")
+    length.withLock { $0 = CMTime(value: seconds, timescale: 1) }
+    didChangeValue(forKey: "duration")
+  }
+}
+
 extension AudioPlayer {
+  fileprivate func checkDuration(_ clip: URL) {
+    let item = LiveLesson(url: clip)
+    var events: [Double] = []
+    var playing = false
+    report = { event, seconds, _ in
+      if event == .durationchange { events.append(seconds) }
+      if event == .play { playing = true }
+    }
+    resume()
+    install(item)
+    play()
+    wait("lesson never played") { playing }
+    precondition(story.performCommand(MPRemoteCommandCenter.shared().pauseCommand) == .success)
+    let info = MPNowPlayingInfoCenter.default()
+    func shown() -> Double? { info.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] as? Double }
+    precondition(item.status == .readyToPlay && events.isEmpty && shown() == nil)
+
+    // Drain the observer and the report it posts on the next main turn.
+    func drain() {
+      var done = false
+      DispatchQueue.main.async { DispatchQueue.main.async { done = true } }
+      wait("pending duration report") { done }
+    }
+    drain()
+    item.publish(12)
+    drain()
+    precondition(
+      events == [12] && shown() == 12 && player?.rate == 0,
+      "duration: \(events), \(String(describing: shown()))")
+    item.publish(12)
+    drain()
+    item.publish(13)
+    drain()
+    item.publish(14)
+    stop()
+    drain()
+    precondition(events == [12, 13] && info.nowPlayingInfo == nil, "duration: \(events)")
+  }
+
   fileprivate func checkPausedSeek() {
     let commands = MPRemoteCommandCenter.shared()
     precondition(story.performCommand(commands.pauseCommand) == .success)
@@ -316,16 +369,17 @@ private final class PictureServer: URLProtocol, @unchecked Sendable {
   override func stopLoading() { Self.stopped[path]?.signal() }
 }
 
+@MainActor private func wait(_ label: String, _ done: () -> Bool) {
+  let deadline = Date(timeIntervalSinceNow: 60)
+  while !done() {
+    precondition(Date() < deadline, label)
+    RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+  }
+}
+
 @MainActor private func checkRemoteArtwork() {
   URLProtocol.registerClass(PictureServer.self)
   let artwork = NowPlayingArtwork()
-  func wait(_ label: String, _ done: () -> Bool) {
-    let deadline = Date(timeIntervalSinceNow: 60)
-    while !done() {
-      precondition(Date() < deadline, label)
-      RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
-    }
-  }
   var loaded = 0
   func at(_ path: String) -> MPMediaItemArtwork? {
     artwork.at("https://picture.test/\(path)") { loaded += 1 }
@@ -378,6 +432,7 @@ struct BackgroundPlayback {
     let large = UIGraphicsImageRenderer(size: CGSize(width: 2000, height: 1000), format: format)
     try large.pngData { $0.fill(CGRect(x: 0, y: 0, width: 2000, height: 1000)) }
       .write(to: assets.appendingPathComponent("cover.png"))
+    AudioPlayer().checkDuration(assets.appendingPathComponent("clip.mp4"))
     checkSourcePaths()
     checkRemoteArtwork()
     SceneVideoView(frame: .zero).checkVideo()

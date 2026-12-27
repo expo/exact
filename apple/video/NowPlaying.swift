@@ -33,7 +33,10 @@ final class StoryPlayback: NSObject {
           }
         }
       }
-      observations = [watch(\.rate), watch(\.currentItem), watch(\.timeControlStatus)]
+      observations = [
+        watch(\.rate), watch(\.currentItem), watch(\.currentItem?.duration),
+        watch(\.timeControlStatus),
+      ]
     }
     update()
   }
