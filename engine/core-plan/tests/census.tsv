@@ -27,7 +27,7 @@ native	appkit	plan	chat	app	3	3	command.copyText=1 node.Head=1 prop.headTitle=1
 plan	chronobounce	app	0	0
 portable	default	plan	duo-lab	app	0	0
 native	default	plan	duo-lab	app	1	1	prop.navigationDetent=1
-appkit	plan	duo-lab	app	2	2	prop.navigationDetent=1 value.style.transition=1
+appkit	plan	duo-lab	app	1	1	prop.navigationDetent=1
 plan	fieldbook	app	0	0
 portable	plan	files	app	1	3	command.copyText=3
 native	plan	files	app	4	6	command.copyText=3 node.Head=1 prop.headTitle=1 value.prop.href=1
@@ -720,7 +720,6 @@ used	types.kind.record	544
 used	types.kind.string	115
 used	types.kind.unit	4
 native	used	value.prop.href	2
-appkit	used	value.style.transition	1
 native	missing	node.Head	9	18
 native	missing	prop.headTitle	8	17
 missing	command.copyText	5	7
@@ -744,4 +743,3 @@ missing	send.modules	1	1
 default	missing	style.scroll_margin_left	1	1
 default	missing	style.scroll_padding_left	1	1
 default	missing	style.scroll_padding_right	1	1
-appkit	missing	value.style.transition	1	1
