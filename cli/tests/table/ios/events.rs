@@ -248,7 +248,7 @@ fn block_handles_need_a_host_that_offers_the_moves() {
 }
 
 #[test]
-fn a_pan_with_a_condition_on_web_and_ios() {
+fn a_pan_with_a_condition_on_web_and_apple() {
     let check = |host: &str, pan: &str| {
         let source = format!(
             r#"component App:
@@ -272,22 +272,20 @@ fn a_pan_with_a_condition_on_web_and_ios() {
         run(&format!("exact check {host}"), &files).0.findings
     };
     let choice = "(drawing ? none : drag)";
-    for host in ["web", "ios"] {
+    for host in ["web", "ios", "macos"] {
         let findings = check(host, choice);
         assert!(findings.is_empty(), "{host} {findings:?}");
     }
-    for host in ["macos", "android"] {
-        assert!(check(host, "drag").is_empty(), "{host}");
-        let findings = check(host, choice);
-        assert_eq!(findings.len(), 1, "{host} {findings:?}");
-        let message = &findings[0].message;
-        assert!(
-            message.contains(&format!(
-                "`{host}` cannot turn a `pan` off with a condition. Name one action in `pan=`"
-            )),
-            "{message}"
-        );
-    }
+    assert!(check("android", "drag").is_empty());
+    let findings = check("android", choice);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let message = &findings[0].message;
+    assert!(
+        message.contains(
+            "`android` cannot turn a `pan` off with a condition. Name one action in `pan=`"
+        ),
+        "{message}"
+    );
     for host in ["linux", "windows"] {
         let findings = check(host, choice);
         assert!(!findings.is_empty(), "{host}");
