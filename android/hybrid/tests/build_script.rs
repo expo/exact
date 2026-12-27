@@ -1351,17 +1351,15 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
-/// The check of a widget that the APK leaves out would stop a build for nothing.
+/// The tool decides from app.json, and does not check the widgets that it has a reason to leave out.
 #[cfg(unix)]
 #[test]
-fn a_build_without_a_widget_library_does_not_check_the_widgets() {
+fn a_build_without_a_widget_library_gives_the_tool_its_reason() {
     let app = tempfile::tempdir().unwrap();
-    let build = |families: &str, set: &str| {
-        let json = format!(r#"{{"widgets": [{{"families": ["{families}"]}}]}}"#);
-        std::fs::write(app.path().join("app.json"), json).unwrap();
+    let build = |set: &str| {
         let script = format!(
             "set -eu; app_dir=$1 stage=$1 nv_stage=$1 installed=0 export_kit= has_delivery=0
-host_tool() {{ echo refused >&2; return 1; }}
+host_tool() {{ echo \"$2 reason=$6\" >&2; echo has_widgets=0 widget_pictures=0; }}
 {set}
 . \"$2\"
 echo \"$has_widgets$widget_pictures\""
@@ -1375,26 +1373,21 @@ echo \"$has_widgets$widget_pictures\""
         let text = |bytes| String::from_utf8(bytes).unwrap();
         (text(output.stdout), text(output.stderr))
     };
+    // The options can name the app instead of an app.json.
+    assert_eq!(build(""), ("00\n".into(), String::new()));
+    std::fs::write(app.path().join("app.json"), "{}").unwrap();
     for (set, why) in [
+        ("", ""),
         ("installed=1", "no widget library"),
         ("export_kit=kit", "no widget library"),
         ("has_delivery=1", "a signed update"),
     ] {
-        let (facts, warning) = build("systemSmall", set);
-        assert_eq!(facts, "00\n", "{set}: {warning}");
-        assert!(
-            warning.contains(why) && !warning.contains("refused"),
-            "{warning}"
-        );
-        assert_eq!(
-            build("accessoryCircular", set),
-            ("00\n".into(), String::new())
-        );
+        let (facts, call) = build(set);
+        assert_eq!(facts, "00\n", "{set}: {call}");
+        let reason = call.strip_prefix("stage-widgets reason=").unwrap();
+        assert!(reason.contains(why), "{set}: {call}");
+        assert_eq!(reason.trim().is_empty(), why.is_empty(), "{set}: {call}");
     }
-    assert_eq!(
-        build("systemSmall", ""),
-        (String::new(), "refused\n".into())
-    );
 }
 
 /// The markers of a map and the widgets take their pictures from the APK, also in an app without an

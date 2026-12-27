@@ -44,8 +44,10 @@ class Application {
 }
 
 class Assets {
+    var broken = false
     fun open(name: String): InputStream {
         check(name == "widgets/61.plan") { name }
+        if (broken) throw java.io.IOException("no plan")
         return ByteArray(1).inputStream()
     }
 }

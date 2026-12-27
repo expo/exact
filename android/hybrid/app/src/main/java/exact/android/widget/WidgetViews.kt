@@ -22,6 +22,7 @@ import android.util.SizeF
 import android.util.TypedValue.COMPLEX_UNIT_DIP
 import android.view.Gravity
 import android.widget.RemoteViews
+import java.io.IOException
 import java.util.TimeZone
 import kotlin.math.ceil
 
@@ -42,7 +43,7 @@ abstract class ExactWidget(private val kind: String, private val slug: String) :
         val manager = AppWidgetManager.getInstance(context)
         val provider = ComponentName(context, javaClass)
         val ids = manager.getAppWidgetIds(provider)
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) return again(context, provider, Double.POSITIVE_INFINITY)
         val pending = goAsync()
         Thread({
             try {
@@ -52,6 +53,15 @@ abstract class ExactWidget(private val kind: String, private val slug: String) :
             }
         }, "ExactWidget").start()
     }
+}
+
+/** Shows the widgets again at `next`, or no more by an alarm if that is never. */
+private fun again(context: Context, provider: ComponentName, next: Double) {
+    val show = PendingIntent.getBroadcast(
+        context, 0, Intent().setComponent(provider), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val alarms = context.getSystemService(AlarmManager::class.java)
+    if (next.isFinite()) alarms.set(AlarmManager.RTC, ceil(next).toLong(), show) else alarms.cancel(show)
 }
 
 internal object WidgetNative {
@@ -130,20 +140,26 @@ internal class WidgetViews(
     private fun views(layout: String) = RemoteViews(context.packageName, id(layout, "layout"))
 
     fun show(manager: AppWidgetManager, ids: IntArray) {
-        val entries = widgetEntries(widgetFile(context, kind).run { if (exists()) readText() else "" })
+        val saved = read { widgetFile(context, kind).run { if (exists()) readText() else "" } }
+        val entries = widgetEntries(saved.orEmpty())
+        val plan = read { context.assets.open("widgets/$slug.plan").use { it.readBytes() } }
         val due = entries.lastOrNull { it.date <= now }
         next = entries.firstOrNull { it.date > now }?.date ?: next
-        val plan = context.assets.open("widgets/$slug.plan").use { it.readBytes() }
         for (id in ids) {
             val sizes = sizes(manager.getAppWidgetOptions(id))
             manager.updateAppWidget(id, RemoteViews(sizes.associateWith { draw(plan, due, it) }))
         }
-        val again = PendingIntent.getBroadcast(
-            context, 0, Intent().setComponent(provider), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val alarms = context.getSystemService(AlarmManager::class.java)
-        if (next.isFinite()) alarms.set(AlarmManager.RTC, ceil(next).toLong(), again) else alarms.cancel(again)
+        again(context, provider, next)
     }
+
+    private fun <T> read(file: () -> T): T? = try {
+        file()
+    } catch (error: IOException) {
+        warn(error)
+        null
+    }
+
+    private fun warn(error: Exception) = Log.w("Exact", "widget $kind: ${error.message}")
 
     @Suppress("DEPRECATION") // The typed getter needs API 33.
     private fun sizes(options: Bundle): List<SizeF> {
@@ -155,14 +171,14 @@ internal class WidgetViews(
         return listOf(SizeF(if (width > 0) width.toFloat() else 110f, if (height > 0) height.toFloat() else 110f))
     }
 
-    /** A placed widget without an entry shows the app's name, and never the values of `preview`. */
-    private fun draw(plan: ByteArray, due: WidgetEntry?, size: SizeF): RemoteViews {
+    /** A placed widget without an entry or a plan shows the app's name, and never the values of `preview`. */
+    private fun draw(plan: ByteArray?, due: WidgetEntry?, size: SizeF): RemoteViews {
         val room = SizeF(maxOf(1f, size.width - 2 * INSET), maxOf(1f, size.height - 2 * INSET))
-        val items = due?.let {
+        val items = if (plan == null || due == null) null else {
             try {
-                lay(plan, it.props, room, now, paper).asList().chunked(WidgetItem.FIELDS).map(::WidgetItem)
+                lay(plan, due.props, room, now, paper).asList().chunked(WidgetItem.FIELDS).map(::WidgetItem)
             } catch (error: RuntimeException) {
-                Log.w("Exact", "widget $kind: ${error.message}")
+                warn(error)
                 null
             }
         }

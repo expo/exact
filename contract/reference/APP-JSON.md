@@ -190,7 +190,7 @@ The same entries give an app widgets on the home screen of Android 12 and later,
 
 `refresh` follows the rules above. A placed widget shows the app's name until the app has saved its first values. The list of widgets shows the title. A widget that is narrower than 200 dp opens its first `link` from anywhere, and in a wider one each `link` opens its own route.
 
-Android draws less than an iPhone does. It refuses borders, `progress`, a `symbol:` image, corners with different radii, a `relative` time, and italics on a time that ticks. `exact check android` names the line. A `configuration` keeps its default values, because Android has no Edit Widget sheet.
+Android draws less than an iPhone does. It refuses borders, `progress`, a `symbol:` image, corners with different radii, a `relative` time, and italics on a time that ticks. `exact check android` names the line. If anything around the texts of a widget sets `font-style="italic"`, write `font-style="normal"` on each `time` that ticks, also on one outside the italic part. A `configuration` keeps its default values, because Android has no Edit Widget sheet.
 
 A widget keeps the values of the person who used the app last. When a person signs out, make the `refresh` value an empty list or the values for someone who is signed out.
 

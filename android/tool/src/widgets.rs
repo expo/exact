@@ -130,6 +130,12 @@ fn plan(entry: &Entry) -> Vec<u8> {
     plan.encode()
 }
 
+/// Whether app.json has a widget for a home screen.
+pub fn has_widgets(app_dir: &Path) -> Result<bool> {
+    let widgets = contract::Manifest::read(app_dir)?.widgets()?;
+    Ok(widgets.iter().any(Widget::on_home_screen))
+}
+
 /// Writes to `out` what the widgets add: `assets`, `res`, `receivers.xml` and `Declared.kt`. Gives
 /// the number of widgets, and whether one draws a picture. An app without a widget for a home
 /// screen gets nothing.

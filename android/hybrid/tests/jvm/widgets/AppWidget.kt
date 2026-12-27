@@ -14,7 +14,7 @@ abstract class AppWidgetProvider {
 
 class AppWidgetManager(private val options: Bundle) {
     lateinit var shown: RemoteViews
-    fun getAppWidgetIds(provider: ComponentName) = intArrayOf(1)
+    fun getAppWidgetIds(provider: ComponentName) = intArrayOf()
     fun getAppWidgetOptions(id: Int) = options
     fun updateAppWidget(id: Int, views: RemoteViews) { shown = views }
 

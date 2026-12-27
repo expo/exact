@@ -102,6 +102,17 @@ fn an_app_without_a_home_screen_widget_stages_nothing() {
     assert!(!out.exists());
 }
 
+/// A build that leaves the widgets out warns only an app that has one.
+#[test]
+fn only_an_entry_for_a_home_screen_counts_as_a_widget() {
+    let small = widget("a", r#""systemSmall""#);
+    let lock = widget("a", r#""accessoryRectangular""#).replace("Preview", "systemSmall");
+    for (widgets, has) in [(&*small, true), (&lock, false), ("", false)] {
+        let (app, _) = app(&format!(r#", "widgets": [{widgets}]"#));
+        assert_eq!(has_widgets(app.path()), Ok(has), "{widgets}");
+    }
+}
+
 #[test]
 fn a_kotlin_literal_keeps_its_dollar_and_its_nul() {
     assert_eq!(literal("a$b\0c"), r#""a\$b\u0000c""#);

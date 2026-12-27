@@ -3,6 +3,7 @@ package exact.android
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.DisplayMetrics
@@ -124,8 +125,38 @@ private fun times() {
     check(hidden.layout == "exact_widget_hidden" && hidden.children.single().set["radius"] == listOf(8f))
 }
 
+/** A file that cannot be read leaves the app's name, and no exception ends the app's process. */
+private fun unreadable() {
+    val home = Home(SMALL)
+    home.items = listOf(box(), text("Oslo"))
+    fun name() = home.show().getValue(SMALL).children.single().set["text"]
+    home.write("0 []\n")
+    check(name() == listOf("Oslo"))
+    home.context.assets.broken = true
+    check(name() == listOf("Trains") && home.laid.isEmpty())
+    home.context.assets.broken = false
+    check(name() == listOf("Oslo"))
+    val saved = widgetFile(home.context, "a")
+    check(saved.delete() && saved.mkdir())
+    check(name() == listOf("Trains") && home.laid.isEmpty())
+}
+
+private class Provider : ExactWidget("a", "61")
+
+private fun removed() {
+    val home = Home(SMALL)
+    home.write("0 []\n${System.currentTimeMillis() + 3_600_000L} []\n")
+    home.show()
+    check(home.context.alarms.at != null)
+    // `getInstance` gives a launcher without this widget.
+    Provider().onReceive(home.context, Intent())
+    check(home.context.alarms.at == null)
+}
+
 fun main() {
     values()
+    unreadable()
+    removed()
     taps()
     times()
     println("WidgetsTest passed")
