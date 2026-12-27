@@ -112,6 +112,8 @@ fun main() {
         DATA + listOf("data4", "data7"),
         listOf("a", "Ada", "address", null, "Main St", "Springfield"),
         listOf("a", "Ada", "address", "Oak St", "Oak St", null),
+        listOf("a", "Ada", "address", "3 Elm St\nShelbyville", null, null),
+        listOf("a", "Ada", "address", null, null, null),
     )
     val addresses = Pick(listOf("address"), rows = postal)
     same(
@@ -121,6 +123,8 @@ fun main() {
             listOf(
                 listOf(listOf("Main St"), "Springfield", "", "", "", ""),
                 listOf(listOf("Oak St"), "", "", "", "", ""),
+                // Without parts, the whole address is its lines. A row without text is no address.
+                listOf(listOf("3 Elm St", "Shelbyville"), "", "", "", "", ""),
             ),
         ),
     )

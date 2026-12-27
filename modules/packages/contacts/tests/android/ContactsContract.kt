@@ -23,6 +23,7 @@ object ContactsContract {
         object StructuredPostal {
             @JvmField val CONTENT_URI = Uri("addresses")
             const val CONTENT_ITEM_TYPE = "address"
+            const val FORMATTED_ADDRESS = "data1"
             const val STREET = "data4"
             const val POBOX = "data5"
             const val NEIGHBORHOOD = "data6"

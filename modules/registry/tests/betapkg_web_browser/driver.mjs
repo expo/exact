@@ -283,7 +283,7 @@ const checks = {
       + '{"addressLine":["1 rue A","Bat. B"],"dependentLocality":"","city":"Paris","region":"","postalCode":"75001","country":"FR"},'
       + '{"addressLine":["2 Main St"],"dependentLocality":"","city":"Springfield","region":"IL","postalCode":"62701","country":"US"}]}]', sent);
     const without = api({ contacts: { select: async () => { throw new TypeError("not supported"); }, getProperties: async () => ["email", "name", "tel"] } });
-    const lacks = await messageOf(() => without.selectContacts({ properties: ["name", "address"] }));
+    const lacks = await messageOf(() => without.selectContacts({ properties: ["address", "name", "address"] }));
     check(pkg, "a picker without addresses is named", lacks === "This browser's contact picker does not offer address. Let the person type it instead.", lacks);
     const refused = await messageOf(() => without.selectContacts({ properties: ["name"] }));
     check(pkg, "another refusal keeps its own words", refused === "not supported", refused);

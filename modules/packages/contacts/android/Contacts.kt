@@ -60,16 +60,20 @@ private fun request(properties: List<String>, multiple: Boolean): Intent {
 
 private fun Cursor.text(index: Int) = if (index < 0) null else getString(index)
 
-private fun address(rows: Cursor): ContactAddress {
+/** A row without parts can still have the whole address as text. One without either is no address. */
+private fun address(rows: Cursor): ContactAddress? {
     fun part(column: String) = rows.text(rows.getColumnIndex(column)).orEmpty()
-    return ContactAddress(
-        addressLine = (part(StructuredPostal.STREET).lines() + part(StructuredPostal.POBOX)).filter(String::isNotBlank),
+    fun lines(vararg columns: String) = columns.flatMap { part(it).lines() }.filter(String::isNotBlank)
+    val address = ContactAddress(
+        addressLine = lines(StructuredPostal.STREET, StructuredPostal.POBOX),
         dependentLocality = part(StructuredPostal.NEIGHBORHOOD),
         city = part(StructuredPostal.CITY),
         region = part(StructuredPostal.REGION),
         postalCode = part(StructuredPostal.POSTCODE),
         country = part(StructuredPostal.COUNTRY),
     )
+    if (address != ContactAddress(emptyList(), "", "", "", "", "")) return address
+    return lines(StructuredPostal.FORMATTED_ADDRESS).ifEmpty { null }?.let { address.copy(addressLine = it) }
 }
 
 /** The rows have the columns of [Data], or those of [Contacts] for a picked name. */
@@ -90,7 +94,7 @@ private fun read(resolver: ContentResolver, uri: Uri, properties: List<String>):
             people[id] = when (properties.find { kinds[it] == mime }) {
                 "email" -> person.copy(email = person.email + (rows.text(value) ?: continue))
                 "tel" -> person.copy(tel = person.tel + (rows.text(value) ?: continue))
-                "address" -> person.copy(address = person.address + address(rows))
+                "address" -> person.copy(address = person.address + listOfNotNull(address(rows)))
                 else -> person
             }
         }

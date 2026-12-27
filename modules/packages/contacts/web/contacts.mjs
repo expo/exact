@@ -7,7 +7,7 @@ const address = ({addressLine, dependentLocality, city, region, postalCode, coun
 async function explain(contacts, properties, error) {
   if (error?.name !== "TypeError" || !contacts.getProperties) throw error;
   const offered = await contacts.getProperties();
-  const missing = properties.filter(name => !offered.includes(name));
+  const missing = [...new Set(properties)].filter(name => !offered.includes(name));
   throw missing.length ? Error(`This browser's contact picker does not offer ${missing.join(" or ")}. Let the person type it instead.`) : error;
 }
 
