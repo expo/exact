@@ -180,6 +180,12 @@ class SceneBox: UIView {
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     sceneHit(self, point, event)
   }
+  // UIKit searches for focus again when views come and go. Empty boxes cannot take it. UIKit logs
+  // each view that overrides `focusItems(in:)`, so a box has no container instead.
+  override var focusItemContainer: (any UIFocusItemContainer)? {
+    let bare = subviews.allSatisfy { type(of: $0) == SceneBox.self && $0.subviews.isEmpty }
+    return bare ? nil : super.focusItemContainer
+  }
 }
 #if !VISUAL_STYLE
   @MainActor private func cssCanTraverse(_ view: UIView) -> Bool {
