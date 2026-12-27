@@ -1,7 +1,6 @@
 //! The mouse, the fingers, the wheel and the keys of a canvas that a surface draws.
 use super::{
-    library::Point,
-    thread::{Input, HOVER},
+    thread::{Input, Point, HOVER},
     Live, View,
 };
 use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*};

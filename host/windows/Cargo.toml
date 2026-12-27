@@ -59,7 +59,7 @@ path = "koma/main.rs"
 required-features = ["koma"]
 
 [features]
-surfaces = ["pointers", "display/app-surfaces", "dep:libloading"]
+surfaces = ["pointers", "display/app-surfaces"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
 shell = [
     "display/clear-ground",
@@ -315,7 +315,6 @@ warp = ["dep:windows"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
-libloading = { version = "0.8", optional = true }
 base64 = { version = "0.23", optional = true }
 exact-linux-api = { path = "../linux/api", optional = true }
 image = { version = "0.25.10", default-features = false, optional = true }

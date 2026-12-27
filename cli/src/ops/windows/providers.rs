@@ -192,7 +192,7 @@ pub(super) fn link(
         _ => ("standard", "Standard"),
     };
     let mut built_surface = super::SurfaceBuild::default();
-    let mut verify = String::new();
+    let mut digest_arg = String::new();
     let mut feature = format!("{feature:?}");
     if let Some(library) = surfaces {
         let out = root.join("target/exact-windows/surface");
@@ -204,7 +204,7 @@ pub(super) fn link(
             read,
             digest: Some(digest),
         };
-        verify = format!("exact_windows_app::modules::verify_surface({digest:?})?;");
+        digest_arg = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
     }
     let manifest = MANIFEST
@@ -225,7 +225,7 @@ pub(super) fn link(
 {modules}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || {{ {verify} Ok(vec![{packages}]) }});
+    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]){digest_arg});
 }}
 "
     );

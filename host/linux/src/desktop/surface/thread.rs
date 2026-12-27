@@ -1,7 +1,10 @@
 //! The thread that owns an open surface. It sleeps until the window, the app or a wake of the
 //! surface asks for something.
-use super::library::{Again, Point, Session, Text, Told};
-use super::{Out, Said};
+#[path = "library.rs"]
+mod library;
+pub use library::Point;
+use library::{Again, Session, Text, Told};
+
 use std::{
     collections::VecDeque,
     path::Path,
@@ -9,16 +12,28 @@ use std::{
     time::Duration,
 };
 
+pub enum Said {
+    Message(Message),
+    Record(String),
+    Failed(String),
+}
+
+pub trait Output {
+    fn name(&self) -> &str;
+    fn say(&self, said: Said);
+    fn picture(&self, width: u32, height: u32, rgba: &[u8]);
+    fn describe(&self, text: String);
+}
 /// The most messages that wait in either direction, and the bytes of those from the app.
 const MESSAGES: usize = 64;
 const MESSAGE_BYTES: usize = 65_536;
 /// Beyond this many inputs a busy surface misses moves, but no press, key or message.
 const INPUTS: usize = 1024;
 
-pub(super) const HOVER: u8 = 4;
+pub const HOVER: u8 = 4;
 
-#[cfg_attr(test, derive(Debug))]
-pub(super) enum Input {
+#[derive(Debug)]
+pub enum Input {
     Args(Vec<u8>),
     Message(String),
     Key { code: &'static str, down: bool },
@@ -50,7 +65,7 @@ struct State {
 }
 
 /// What the window and the surface's thread pass each other.
-pub(super) struct Inbox {
+pub struct Inbox {
     origin: std::time::Instant,
     state: Mutex<State>,
     changed: Condvar,
@@ -97,7 +112,7 @@ impl Inbox {
         self.changed.notify_one();
         value
     }
-    pub(super) fn message(self: &Arc<Self>, text: String) -> Message {
+    pub fn message(self: &Arc<Self>, text: String) -> Message {
         self.state().said += 1;
         Message {
             text,
@@ -180,18 +195,22 @@ impl Inbox {
     }
 }
 
-pub(super) struct Message {
+pub struct Message {
     pub text: String,
     _place: Place,
 }
 
-pub(super) fn run(
+/// Drives the app's surface until it fails or the window closes it.
+///
+/// # Safety
+/// A successful `sha` must identify `file` as the app's library built for this interface.
+pub unsafe fn run(
     file: &Path,
     sha: impl FnOnce() -> Result<(), String>,
     inbox: Arc<Inbox>,
-    out: Out,
+    out: impl Output,
 ) {
-    let opened = sha().and_then(|()| Session::open(file, &out.name, inbox.clone()));
+    let opened = sha().and_then(|()| Session::open(file, out.name(), inbox.clone()));
     let mut session = match opened {
         Ok(session) => session,
         Err(why) => return out.say(Said::Failed(why)),
@@ -245,13 +264,11 @@ pub(super) fn run(
     }
 }
 
-#[cfg(test)]
 impl Inbox {
-    pub(super) fn inputs(&self) -> Vec<Input> {
-        self.state()
-            .inputs
-            .drain(..)
-            .map(|(_, input)| input)
-            .collect()
+    /// Take pending input when driving a canvas without a device.
+    pub fn inputs(&self) -> Vec<Input> {
+        let mut state = self.state();
+        state.messages = (0, 0);
+        state.inputs.drain(..).map(|(_, input)| input).collect()
     }
 }

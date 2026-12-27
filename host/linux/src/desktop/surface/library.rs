@@ -1,5 +1,5 @@
-//! The C interface of an app's `surface.so`, as `game/surface/linux/src/ffi.rs` defines it.
-use super::thread::Inbox;
+//! The C interface of an app's surface library, as `game/surface/linux/src/ffi.rs` defines it.
+use super::Inbox;
 use std::{ffi::c_void, path::Path, ptr, sync::Arc};
 
 type Handle = *mut c_void;
@@ -67,7 +67,7 @@ pub(super) enum Again {
 
 /// A pointer (0), a turn of the wheel (1) or a pinch (2), in the numbers of the interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Point {
+pub struct Point {
     pub kind: u8,
     pub phase: u8,
     pub contact: u8,

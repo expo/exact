@@ -1,35 +1,37 @@
 //! The app's Vulkan canvases. Each generation owns its thread and its return channel (LLP 1009).
-#[path = "../../linux/src/desktop/surface/library.rs"]
-mod library;
-#[path = "../../linux/src/desktop/surface/thread.rs"]
-mod thread;
-
 use super::{Host, Input, Sources};
+use display::surface_worker as thread;
 use display::{frame::Grid, Picture};
-use library::Point;
 use std::sync::{mpsc, Arc};
-use thread::{Inbox, Input as Pass};
+use thread::{Inbox, Input as Pass, Output, Point, Said};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
-enum Said {
-    Message(thread::Message),
-    Record(String),
-    Failed(String),
+enum Reply {
+    Words(Said),
     Picture(Picture),
 }
 
 struct Out {
     name: String,
-    send: mpsc::Sender<Said>,
+    send: mpsc::Sender<Reply>,
     wake: Wake,
 }
 
 impl Out {
-    fn say(&self, said: Said) {
+    fn send(&self, said: Reply) {
         if self.send.send(said).is_ok() {
             (self.wake)();
         }
+    }
+}
+impl Output for Out {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn say(&self, said: Said) {
+        self.send(Reply::Words(said));
     }
 
     fn picture(&self, width: u32, height: u32, rgba: &[u8]) {
@@ -37,7 +39,7 @@ impl Out {
             .chunks_exact(4)
             .map(|p| u32::from_be_bytes([p[0], p[1], p[2], 255]))
             .collect();
-        self.say(Said::Picture(Picture {
+        self.send(Reply::Picture(Picture {
             width,
             height,
             pixels,
@@ -55,7 +57,7 @@ struct Live {
     name: String,
     args: Vec<u8>,
     inbox: Arc<Inbox>,
-    replies: mpsc::Receiver<Said>,
+    replies: mpsc::Receiver<Reply>,
     focused: bool,
     shown: bool,
     captured: bool,
@@ -131,14 +133,16 @@ impl Live {
 }
 
 pub(super) struct Canvases {
+    library: Option<Arc<std::fs::File>>,
     minimized: bool,
     live: Vec<Live>,
     wake: Wake,
 }
 
 impl Canvases {
-    pub fn new(wake: Wake) -> Self {
+    pub fn new(wake: Wake, library: Option<Arc<std::fs::File>>) -> Self {
         Self {
+            library,
             minimized: false,
             live: Vec::new(),
             wake,
@@ -157,21 +161,21 @@ impl Canvases {
             }
             for said in live.replies.try_iter() {
                 match said {
-                    Said::Picture(picture) => {
+                    Reply::Picture(picture) => {
                         host.surface_picture(node, generation, Some(picture));
                         live.pending = true;
                     }
-                    Said::Record(json) => {
+                    Reply::Words(Said::Record(json)) => {
                         host.surface_engine()
                             .set_surface_record(&live.name, Some(&json));
                     }
-                    Said::Message(message) => host.surface_engine().surface_event(
+                    Reply::Words(Said::Message(message)) => host.surface_engine().surface_event(
                         node,
                         generation,
                         false,
                         &message.text,
                     )?,
-                    Said::Failed(why) => {
+                    Reply::Words(Said::Failed(why)) => {
                         live.ended = true;
                         live.inbox.close();
                         eprintln!("exact: surface {}: {why}", live.name);
@@ -229,8 +233,17 @@ impl Canvases {
                         live.name
                     )));
                 } else {
+                    let library = self.library.clone();
                     std::thread::Builder::new()
-                        .spawn(move || thread::run(&file, || Ok(()), worker, out))
+                        .spawn(move || {
+                            let checked = || {
+                                library.as_ref().map(|_| ()).ok_or_else(|| {
+                                    "The program has no verified surface.dll.".to_string()
+                                })
+                            };
+                            // SAFETY: The program keeps its verified library open against replacement.
+                            unsafe { thread::run(&file, checked, worker, out) }
+                        })
                         .map_err(|e| e.to_string())?;
                 }
                 self.live.push(live);

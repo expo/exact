@@ -1,8 +1,7 @@
 //! The canvases that an app's own types draw, from the `surface.so` beside the app
 //! (LLP 1009, LLP 1231.000 D11).
 mod input;
-mod library;
-mod thread;
+use crate::surface_worker as thread;
 
 use super::{api::surfaces, backend::Backend, worker::Frame, Action, Control};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
@@ -16,7 +15,7 @@ use std::{
     rc::Rc,
     sync::{mpsc::Sender, Arc},
 };
-use thread::{Inbox, Input, Message};
+use thread::{Inbox, Input, Output, Said};
 
 /// Where the surface's words and pictures go.
 struct Out {
@@ -25,8 +24,11 @@ struct Out {
     pub app: Sender<Action>,
     pub window: UnboundedSender<Shown>,
 }
-impl Out {
-    pub fn say(&self, said: Said) {
+impl Output for Out {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn say(&self, said: Said) {
         let (key, name) = (self.key, self.name.clone());
         let _ = self
             .app
@@ -141,11 +143,6 @@ pub(super) struct Event {
     key: Key,
     name: Arc<str>,
     said: Said,
-}
-enum Said {
-    Message(Message),
-    Record(String),
-    Failed(String),
 }
 impl Event {
     /// Runs the action of `message=` or `error=`, or keeps the record that `exactSurface` reads.
@@ -308,7 +305,8 @@ impl App {
                     let surfaces = surfaces.ok_or("The app has no surfaces.")?;
                     surfaces.check(&file)
                 };
-                thread::run(&file, check, inbox, out);
+                // SAFETY: The package verifies the library's digest before the first call.
+                unsafe { thread::run(&file, check, inbox, out) };
             });
         }
         let live = Rc::new(Live {

@@ -68,16 +68,28 @@ pub fn foreground(_: u32) -> bool {
 
 /// Check the app library against the digest the build put in this program.
 #[cfg(feature = "surfaces")]
-pub fn verify_surface(digest: [u8; 32]) -> Result<(), String> {
+fn verify_surface(digest: [u8; 32]) -> Result<std::fs::File, String> {
     use sha2::{Digest, Sha256};
     let file = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("surface.dll");
-    let bytes = std::fs::read(file).map_err(|e| format!("surface.dll: {e}"))?;
-    if Sha256::digest(bytes)[..] != digest {
+    let mut options = std::fs::File::options();
+    options.read(true);
+    // Keep the verified file open without sharing writes or deletion until the last worker exits.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1);
+    }
+    let mut library = options
+        .open(file)
+        .map_err(|e| format!("surface.dll: {e}"))?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut library, &mut hash).map_err(|e| e.to_string())?;
+    if hash.finalize()[..] != digest {
         return Err("surface.dll belongs to another build. Build the app again.".into());
     }
-    Ok(())
+    Ok(library)
 }
 
 /// The entry of the program that the build generates.
@@ -85,10 +97,18 @@ pub fn main(
     runner: Runner,
     identity: &'static str,
     packages: fn() -> Result<Vec<Package>, String>,
+    #[cfg(feature = "surfaces")] digest: [u8; 32],
 ) {
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
     let folder = |_: &App| None;
-    crate::start(runner, link(identity, packages, folder));
+    let load = link(identity, packages, folder);
+    crate::start(runner, move |app, plan, page| {
+        #[cfg(feature = "surfaces")]
+        {
+            page.surface = Some(verify_surface(digest)?.into());
+        }
+        load(app, plan, page)
+    });
 }
