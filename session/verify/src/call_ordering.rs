@@ -58,42 +58,37 @@ impl Checks {
                 facts::joined(&seen.path)
             );
             let run = || -> Result<(), Fault> {
-                let mut paired = earlier;
-                let (mut engine, mut released, capability) = loop {
+                let mut replay = |hold| -> Result<_, String> {
                     let mut engine = make()?;
                     #[cfg(test)]
                     {
                         self.work.0 += 1;
                         self.work.1 += seen.path.len() as u64;
                     }
-                    let held = CallReleases::holding(ticket, paired);
-                    let replay = walk::drive_calls(&mut engine, world, &seen.path, held)?.and_then(
-                        |mut released| {
-                            let mut late = false;
-                            if seen.path.len() <= options.depth as usize {
-                                let tick = Event::Clock { by_ms: Some(0.) };
-                                late = walk::post(&mut engine, tick) == Verdict::Accepted;
-                                world.settle(&mut engine, &mut released)?;
-                            }
-                            let actual = matching(&released.calls, ticket, call)?;
-                            let capability = actual.capability.clone();
-                            self.late += u64::from(late);
-                            Ok((released, capability))
-                        },
-                    );
-                    match replay {
-                        Ok((released, capability)) => break (engine, released, capability),
-                        Err(why) => {
-                            // The older reply may enable the press or the call it makes.
-                            // Keep the pair unknown and check the newer ticket on its own.
-                            let Some(older) = paired.take() else {
-                                return Err(Fault::Gap(why));
-                            };
-                            self.gap.get_or_insert_with(|| {
-                                format!("{name} while holding ticket {older}: {why}")
-                            });
-                        }
+                    let holding = CallReleases::holding(ticket, hold);
+                    let mut released = walk::drive_calls(&mut engine, world, &seen.path, holding)??;
+                    let mut late = false;
+                    if seen.path.len() <= options.depth as usize {
+                        let tick = Event::Clock { by_ms: Some(0.) };
+                        late = walk::post(&mut engine, tick) == Verdict::Accepted;
+                        world.settle(&mut engine, &mut released)?;
                     }
+                    let capability = matching(&released.calls, ticket, call)?.capability.clone();
+                    self.late += u64::from(late);
+                    Ok((engine, released, capability))
+                };
+                let mut paired = earlier;
+                let (mut engine, mut released, capability) = match (replay(earlier), earlier) {
+                    // An input or the newer call may need the older reply. The pair stays
+                    // unknown, and the newer reply is checked alone.
+                    (Err(why), Some(older)) => {
+                        self.gap.get_or_insert_with(|| {
+                            format!("{name} while holding ticket {older}: {why}")
+                        });
+                        paired = None;
+                        replay(None)?
+                    }
+                    (replayed, _) => replayed?,
                 };
                 let reply = world.arrival(call, E::info(&call.capability));
                 let mut turn = engine.turns(0).len() as u64;
