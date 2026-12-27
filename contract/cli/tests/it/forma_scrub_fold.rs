@@ -312,11 +312,17 @@ fn an_edit_to_a_formula_alone_reaches_the_design_that_runs() {
     let fold = ask("page", &lobe("0.6"));
     assert_eq!(fold["class"], "rebuild", "{fold}");
 
-    let fold = ask("ink", "oklch(0.3 0.1 hue)");
-    assert_eq!(
-        (&fold["class"], &fold["changed"]),
-        (&json!("live"), &json!([]))
-    );
-    assert_eq!(fold["values"], json!([]));
+    // The same formula, as it is and in another spelling.
+    for same in [
+        "oklch(0.3 0.1 hue)",
+        "oklch(30% calc(0.1 + 0 * max(0, cos((hue - 100) * 1deg))) calc(hue + 0))",
+    ] {
+        let fold = ask("ink", same);
+        assert_eq!(
+            (&fold["class"], &fold["changed"], &fold["values"]),
+            (&json!("live"), &json!([]), &json!([])),
+            "{same}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

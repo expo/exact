@@ -172,6 +172,14 @@ fn mixes() -> Vec<(Mix, &'static str)> {
         ),
         (
             Mix {
+                how: how(MixSpace::Hsl, HueMethod::Shorter),
+                sides: [fixed(Space::Hsl, [210.0, 50.0, 40.0], 0.5), MixSide::Dial(PLAIN)],
+                shares: [40.0, 60.0],
+            },
+            "color-mix(in hsl, hsl(210 50% 40% / 0.5) 40%, oklch(0.54 0.11 var(--exact-dial-hue)) 60%)",
+        ),
+        (
+            Mix {
                 how: Interpolation::OKLAB,
                 sides: [MixSide::Dial(LOBE), MixSide::Dial(Formula { hue: Hue::Own(60.0), ..PLAIN })],
                 shares: [50.0, 50.0],
@@ -194,7 +202,7 @@ fn the_text_of_a_mix_reads_back_to_the_same_bits_and_no_other_text_is_read() {
             Some(format!("light-dark(#ffffff, {})", mix.at(120.0).css()))
         );
     }
-    let text = mixes()[2].1;
+    let text = mixes()[3].1;
     for (from, to) in [
         // One of the colours over another dial, and a third colour.
         ("(--exact-dial-hue) + 60", "(--exact-dial-tint) + 60"),
@@ -209,6 +217,9 @@ fn the_text_of_a_mix_reads_back_to_the_same_bits_and_no_other_text_is_read() {
         assert!(text.contains(from), "{from}");
         assert_eq!(Colour::parse(&text.replacen(from, to, 1)), None, "{to}");
     }
+    // A missing component would come from the other colour, so the mix would not be a fixed size.
+    let missing = mixes()[0].1.replace("0.11 240", "0.11 none");
+    assert_eq!(Colour::parse(&missing), None);
     let nothing = mixes()[0].1.replace("85%", "0%").replace("15%", "0%");
     assert_eq!(Colour::parse(&nothing), None);
     let fixed = "color-mix(in oklch, oklch(0.5 0.1 240) 85%, oklch(0.5 0.1 20) 15%)";

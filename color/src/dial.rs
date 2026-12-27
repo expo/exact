@@ -137,12 +137,19 @@ impl Mix {
 }
 
 impl MixSide {
-    /// A fixed side, as its CSS text reads; none for a colour that no text
-    /// gives back.
-    pub fn fixed(colour: Wide) -> Option<MixSide> {
-        match crate::parse(&colour.css())? {
-            Parsed::Wide(read) if read.missing == [false; 4] => Some(MixSide::Fixed(read)),
-            _ => None,
+    /// The colour of a fixed side, as the CSS text of `colour` reads; none
+    /// for a colour that no text gives back.
+    pub fn fixed(colour: Wide) -> Option<Wide> {
+        MixSide::read(&colour.css())
+    }
+
+    fn read(text: &str) -> Option<Wide> {
+        match crate::parse(text)? {
+            // `hsl()` and `hwb()` are legacy forms, read in their own components.
+            Parsed::Wide(read) | Parsed::Legacy(_, read) => {
+                (read.missing == [false; 4]).then_some(read)
+            }
+            Parsed::Current => None,
         }
     }
 }
@@ -274,10 +281,7 @@ fn mix(text: &str) -> Option<(Mix, &str)> {
             name = Some(dial);
             MixSide::Dial(formula)
         } else {
-            match crate::parse(colour)? {
-                Parsed::Wide(colour) => MixSide::Fixed(colour),
-                _ => return None,
-            }
+            MixSide::Fixed(MixSide::read(colour)?)
         };
         Some((side, css_f64(share)?))
     };

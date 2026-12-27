@@ -212,15 +212,17 @@ pub(super) fn mix(
     let refused = || names.runtime_use(dial, true);
     let side = |half: &Half| match half {
         Half::Dial(follow) => match follow.formula {
-            Colour::One(formula) if follow.dial == dial => Some(MixSide::Dial(formula)),
+            Colour::One(formula) if follow.dial == dial => {
+                Some((MixSide::Dial(formula), follow.now))
+            }
             _ => None,
         },
-        fixed => MixSide::fixed(fixed.wide()),
+        fixed => MixSide::fixed(fixed.wide()).map(|kept| (MixSide::Fixed(kept), kept)),
     };
     let ([a, b], &[p, q]) = (sides, shares) else {
         return Err(refused());
     };
-    let (Some(first), Some(second)) = (side(a), side(b)) else {
+    let (Some((first, a)), Some((second, b))) = (side(a), side(b)) else {
         return Err(refused());
     };
     if p + q <= 0.0 {
@@ -231,7 +233,7 @@ pub(super) fn mix(
         sides: [first, second],
         shares: [p, q],
     };
-    let now = mix.of([a.wide(), b.wide()]);
+    let now = mix.of([a, b]);
     finite_components(&now.c)?;
     let formula = Colour::Mix(mix);
     Ok(Half::Dial(Follow { formula, dial, now }.into()))

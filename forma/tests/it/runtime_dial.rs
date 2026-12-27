@@ -134,6 +134,9 @@ fn a_mix_is_the_mix_written_with_the_number_at_every_step() {
         "color-mix(in hsl, oklch(0.5 0.1 hue), #336699)",
         "color-mix(in hwb decreasing hue, #808080, oklch(0.6 0.05 hue))",
         "color-mix(in display-p3, black 0%, oklch(0.5 0.1 hue))",
+        "color-mix(in oklab, oklch(0.5 0.1 hue), hsl(210 50% 40%))",
+        "color-mix(in hsl, oklch(0.5 0.1 hue), hsl(210 0% 40% / 0.5) 30%)",
+        "color-mix(in hwb, hwb(210 20% 40%) -0%, oklch(0.5 0.1 hue))",
     ] {
         let read = colour(&sides(&folded(&design(DIAL, &format!("  ui.fill = {mix}\n"))))[0]);
         let written = |v: f64| {
@@ -148,6 +151,16 @@ fn a_mix_is_the_mix_written_with_the_number_at_every_step() {
         assert_eq!(Colour::parse(&read.css("hue")), Some((read, "hue")));
         let other = |v: f64| written(v).replace("oklch(0.5 0.1", "oklch(0.55 0.1");
         assert!(mix.contains("hwb") || differs(read, &other).is_some());
+    }
+    // A fixed colour past its range is kept as CSS text holds it. The preview, the export and
+    // the hosts then show one colour at the default.
+    for fixed in [
+        "oklch(from #ffeedd calc(l + 0.3) c h)",
+        "lab(from #ffeedd calc(l + 40) a b)",
+    ] {
+        let theme = format!("  ui.fill = color-mix(in oklab, oklch(0.5 0.1 hue), {fixed})\n");
+        let [side, _] = sides(&folded(&design(DIAL, &theme)));
+        assert_eq!(side.css(), colour(&side).at(295.0).css(), "{fixed}");
     }
     // Only the side of a scheme that follows is a formula, and a token can name the colours.
     let theme = "  base = oklch(0.5 0.1 hue)\n  soft = light-dark(base, #111111)\n  ui.fill = color-mix(in oklab, soft 60%, #ffffff)\n  ink = #ffffff  pair=ui.fill\n";
