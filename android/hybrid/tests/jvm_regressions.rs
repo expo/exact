@@ -579,71 +579,83 @@ object PlainStubParityTest {
     let drags = fs::read(plain_test_classes.join("exact/android/ScrollDrags.class")).unwrap();
     let placement = b"exact/android/PlacementStub";
     assert!(!drags.windows(placement.len()).any(|w| w == placement));
-    fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/TimePickerStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/SelectMenuStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/WheelScrollStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/ProgressStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/TogglesStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/SliderStubKt.class")).unwrap();
-    fs::remove_file(stub_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
-    for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
-        fs::remove_file(stub_classes.join(format!("exact/android/{class}.class"))).unwrap();
-    }
-    fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
-    fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
-    fs::remove_file(android.join("DisclosureStubKt.class")).unwrap();
-    fs::remove_file(android.join("BorderPatternStubKt.class")).unwrap();
-    fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
-    fs::remove_file(android.join("ImageBlurStubKt.class")).unwrap();
-    fs::remove_file(android.join("HitSlopStubKt.class")).unwrap();
-    fs::remove_file(android.join("ElementActionsStubKt.class")).unwrap();
-    fs::remove_file(android.join("AccessSetsStubKt.class")).unwrap();
-    fs::remove_file(android.join("NodeViewsStubKt.class")).unwrap();
-    fs::remove_file(android.join("SpinbuttonStubKt.class")).unwrap();
-    fs::remove_file(android.join("PressFeedbackStubKt.class")).unwrap();
-    fs::remove_file(android.join("KeyframesStubKt.class")).unwrap();
-    fs::remove_file(android.join("HoverLookStubKt.class")).unwrap();
-    fs::remove_file(android.join("SharedElementsStubKt.class")).unwrap();
-    fs::remove_file(android.join("SharedElementsStub.class")).unwrap();
-    fs::remove_file(android.join("ExitMotionStubKt.class")).unwrap();
-    fs::remove_file(android.join("ExitMotionStub.class")).unwrap();
-    fs::remove_file(android.join("CaretStubKt.class")).unwrap();
-    fs::remove_file(android.join("CompositionStubKt.class")).unwrap();
+    let compile_only = include_str!("../compile/compile-only.txt");
+    // Keep the scan independent. Adding a class to the packaging list must
+    // never exempt it from the bytecode checks below.
+    for file in [
+        "AccessSetsStubKt.class",
+        "AppSchemeStubKt.class",
+        "AtomsStubKt.class",
+        "BorderPatternStubKt.class",
+        "BoxShadowStubKt.class",
+        "CaretStubKt.class",
+        "ChildOrderStubKt.class",
+        "CompositionStubKt.class",
+        "ContextPressStubKt.class",
+        "DisclosureStubKt.class",
+        "ElementActionsStubKt.class",
+        "ExactControlsStubKt.class",
+        "ExactDynamicPaletteStubKt.class",
+        "ExactExternalLinkStubKt.class",
+        "ExactGradientsStubKt.class",
+        "ExactPickerHostStubKt.class",
+        "ExitMotionStub.class",
+        "ExitMotionStubKt.class",
+        "FieldCommandsStubKt.class",
+        "FieldDecorationsStubKt.class",
+        "FieldSchemeStubKt.class",
+        "HapticsStubKt.class",
+        "HitSlopStubKt.class",
+        "HoverLookStubKt.class",
+        "ImageBlurStubKt.class",
+        "KeySurfaceStubKt.class",
+        "KeyframesStubKt.class",
+        "ListRevealsStubKt.class",
+        "MaterialBackdropStubKt.class",
+        "NodeViewsStubKt.class",
+        "OpenUrlStubKt.class",
+        "PressDetailStubKt.class",
+        "PressFeedbackStubKt.class",
+        "ProgressStubKt.class",
+        "PullRefreshStubKt.class",
+        "RoundedClipsStubKt.class",
+        "SceneOverflowStubKt.class",
+        "ScrollClipStubKt.class",
+        "ScrollDragsStubKt.class",
+        "ScrollSnapStubKt.class",
+        "SelectMenuStubKt.class",
+        "SettingsStubKt.class",
+        "ShapedSelectionStubKt.class",
+        "ShareStubKt.class",
+        "SharedElementsStub.class",
+        "SharedElementsStubKt.class",
+        "ShortcutsStubKt.class",
+        "SliderStubKt.class",
+        "SnapChangesStubKt.class",
+        "SpinbuttonStubKt.class",
+        "StatusBarStubKt.class",
+        "TextDecorationStubKt.class",
+        "TextLanguageStubKt.class",
+        "TextSelectionStubKt.class",
+        "TimePickerStubKt.class",
+        "TogglesStubKt.class",
+        "WheelScrollStubKt.class",
+    ] {
+        assert!(compile_only.lines().any(|name| name == file), "{file}");
+        fs::remove_file(android.join(file)).unwrap();
+    }
+    for file in [
+        "PlacementStubKt.class",
+        "PlacementStub.class",
+        "PlacementNative.class",
+        "ExactFrameHostStubKt.class",
+        "ExactFrameHost.class",
+        "SceneCommandsKt.class",
+    ] {
+        fs::remove_file(android.join(file)).unwrap();
+    }
     assert!(!android.join("CompositionNative.class").exists());
-    fs::remove_file(android.join("FieldSchemeStubKt.class")).unwrap();
-    fs::remove_file(android.join("ExactDynamicPaletteStubKt.class")).unwrap();
-    fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
-    fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
-    fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
-    fs::remove_file(android.join("HapticsStubKt.class")).unwrap();
-    fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
-    fs::remove_file(android.join("ShareStubKt.class")).unwrap();
-    fs::remove_file(android.join("AppSchemeStubKt.class")).unwrap();
-    fs::remove_file(android.join("PressDetailStubKt.class")).unwrap();
-    fs::remove_file(android.join("ContextPressStubKt.class")).unwrap();
-    fs::remove_file(android.join("ExactExternalLinkStubKt.class")).unwrap();
-    fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
-    fs::remove_file(android.join("AtomsStubKt.class")).unwrap();
-    fs::remove_file(android.join("FieldDecorationsStubKt.class")).unwrap();
-    fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
-    fs::remove_file(android.join("ScrollDragsStubKt.class")).unwrap();
-    fs::remove_file(android.join("SnapChangesStubKt.class")).unwrap();
-    fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
-    fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
-    fs::remove_file(android.join("TextLanguageStubKt.class")).unwrap();
-    fs::remove_file(android.join("ScrollClipStubKt.class")).unwrap();
-    fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
-    fs::remove_file(android.join("ShapedSelectionStubKt.class")).unwrap();
-    fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
-    fs::remove_file(android.join("ExactFrameHostStubKt.class")).unwrap();
-    fs::remove_file(android.join("ExactFrameHost.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
     let mut keyboard_callers = Vec::new();
@@ -723,6 +735,9 @@ object PlainStubParityTest {
                 // Only a class reference has the name's length before it.
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                // An inlined call leaves its name inside a longer one.
+                "\0\u{b}takePalette",
+                "\0\u{b}bootSession",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",
@@ -945,30 +960,9 @@ object PlainStubParityTest {
             assert_eq!(present, selected, "{name} in {classes:?}");
         }
     }
-    for facade in [
-        "exact/android/ExactNativeViewHostStubKt.class",
-        "exact/android/InlineControlsStubKt.class",
-        "exact/android/VirtualHitTestStubKt.class",
-        "exact/android/ExactWallClockStubKt.class",
-        "exact/android/ExactAudioHostStubKt.class",
-        "exact/android/RustSourcesStubKt.class",
-        "exact/android/LinkRoleStubKt.class",
-        "exact/android/ExactPageStubKt.class",
-        "exact/android/PlayerReportsStubKt.class",
-        "exact/android/MediaSeekStubKt.class",
-        "exact/android/MotionTransactionStubKt.class",
-        "exact/android/PlaybackLevelStubKt.class",
-        "exact/android/VideoAlphaStubKt.class",
-        "exact/android/ExactDocumentActivityStubKt.class",
-        "exact/android/MotionPreferenceStubKt.class",
-        "exact/android/WindowSchemeStubKt.class",
-        "exact/android/GrowingFieldStubKt.class",
-        "exact/android/VerticalInputStubKt.class",
-    ] {
-        let path = stub_classes.join(facade);
-        if path.exists() {
-            fs::remove_file(&path).unwrap();
-        }
+    let native_stub = android.join("ExactNativeViewHostStubKt.class");
+    if native_stub.try_exists().unwrap() {
+        fs::remove_file(native_stub).unwrap();
     }
     let image_classes = stage.0.join("image-classes");
     let java = root.join("android/hybrid/app/src/main/java/exact/android");
@@ -1025,8 +1019,10 @@ object PlainStubParityTest {
         "java ImageSizesTest (images without handlers)",
     );
     for classes in [&stub_classes, &image_classes] {
-        fs::remove_file(classes.join("exact/android/ImageEventsStubKt.class")).unwrap();
-        fs::remove_file(classes.join("exact/android/LayoutPanStubKt.class")).unwrap();
+        for file in ["ImageEventsStubKt.class", "LayoutPanStubKt.class"] {
+            assert!(compile_only.lines().any(|name| name == file), "{file}");
+            fs::remove_file(classes.join("exact/android").join(file)).unwrap();
+        }
         let code = run_checked(
             jdk.command("javap")
                 .args(["-p", "-c", "-s", "-classpath"])
@@ -1086,6 +1082,16 @@ object PlainStubParityTest {
                     "plain app references {absent} in {class:?}"
                 );
             }
+        }
+    }
+    // Run with the same classes as the plain host archive.
+    for file in compile_only.lines().chain([
+        "images/ImageSizesStubKt.class",
+        "images/ImageSizesStub.class",
+    ]) {
+        let path = android.join(file);
+        if path.try_exists().unwrap() {
+            fs::remove_file(path).unwrap();
         }
     }
     let plain_gesture_cp =
@@ -1416,6 +1422,12 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 #[ignore = "compiles the installed MIDI provider against controllable Android devices"]
 fn midi_notes_keep_their_time_across_split_and_running_messages() {
     provider::run("midi", "Midi");
+}
+
+#[test]
+#[ignore = "compiles the installed microphone provider against a controllable recorder"]
+fn microphone_samples_keep_their_time_across_drops_and_pauses() {
+    provider::run("microphone", "Microphone");
 }
 
 #[test]
