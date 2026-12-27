@@ -81,6 +81,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             root_font: SELECT & exact_core_plan::ROOT_FONT != 0
                 && exact_core_plan::sets_root_font(_uses),
             stacking,
+            #[cfg(exact_fixed_boxes)]
+            fixed: links.draws_fixed(plan),
             stacking_written: Default::default(),
             plan: shared.clone(),
             keyboard_policy: Default::default(),

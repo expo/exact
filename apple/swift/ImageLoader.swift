@@ -140,7 +140,8 @@ final class ImageLoader {
   func assetKey(_ name: String, _ pixels: CGSize) -> (NSString, Int) {
     let styleRaw = UITraitCollection.current.userInterfaceStyle.rawValue
     let rawMax = max(1, Int(ceil(max(pixels.width, pixels.height))))
-    let bucket = rawMax <= 128 ? 128 : (rawMax <= 384 ? 384 : 768)
+    let whole = Int(ImagePixels.whole.width)
+    let bucket = rawMax <= 128 ? 128 : rawMax <= 384 ? 384 : rawMax < whole ? 768 : whole
     return ("asset:\(name):\(bucket):\(styleRaw)" as NSString, bucket)
   }
   init(

@@ -1,4 +1,4 @@
-use crate::Shape;
+use crate::{Letter, LetterKey, Shape};
 use std::collections::HashMap;
 
 /// A decoded picture: rows of red, green, blue and alpha, not premultiplied.
@@ -9,11 +9,13 @@ pub struct Picture {
 }
 
 /// The pictures a host has, by the source that a page names. A page is drawn without a picture
-/// that is not here, until the host adds it and lowers the page again.
+/// that is not here, until the host adds it and lowers the page again. The host's fonts give
+/// letters as pictures or outlines, and those are here too.
 #[derive(Default)]
 pub struct Pictures {
     sizes: HashMap<String, (u32, [u32; 2])>,
     next: u32,
+    letters: HashMap<LetterKey, Letter>,
 }
 
 impl Pictures {
@@ -32,6 +34,15 @@ impl Pictures {
 
     pub fn remove(&mut self, source: &str) {
         self.sizes.remove(source);
+    }
+
+    /// Adds what a glyph of one of the platform's fonts draws.
+    pub fn letter(&mut self, key: LetterKey, letter: Letter) {
+        self.letters.insert(key, letter);
+    }
+
+    pub fn find_letter(&self, key: &LetterKey) -> Option<&Letter> {
+        self.letters.get(key)
     }
 
     pub(crate) fn find(&self, source: &str) -> Option<(u32, [u32; 2])> {
