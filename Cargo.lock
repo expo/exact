@@ -1504,6 +1504,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-grants",
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",

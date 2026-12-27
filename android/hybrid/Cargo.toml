@@ -65,11 +65,15 @@ exact-origin-state = { path = "../../engine/origin-state" }
 [target.'cfg(exact_app_download)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
 
+[target.'cfg(exact_app_secrets)'.dependencies]
+exact-grants = { path = "../../grants" }
+
 [target.'cfg(exact_root_settings)'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
 base64 = "0.23"
+exact-grants = { path = "../../grants" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
@@ -108,6 +112,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_image_sizes)',
   'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_app_secrets)',
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
   'cfg(exact_root_settings)',

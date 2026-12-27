@@ -428,6 +428,21 @@ for its geometry helper. An app observed so and launched with `--tree <name>` wr
 three to `Documents/<name>` no sooner than its third display-link callback. The build
 refuses any other device executable that holds the observer's log subsystem.
 
+In both the app and the reference, `--tree` writes `sessions[i].traits` beside
+`viewport`. Each capture reads the mounted `SessionView`'s `traitCollection`.
+Two sessions in one window can differ. A descendant can override these values
+locally without changing the session sample.
+
+| Field | UIKit value |
+|---|---|
+| `userInterfaceStyle` | `light`, `dark` or `unspecified` |
+| `preferredContentSizeCategory` | The raw category string, such as `UICTContentSizeCategoryL` for Large or `UICTContentSizeCategoryAccessibilityM` for Accessibility 1 |
+| `accessibilityContrast` | `normal`, `high` or `unspecified` |
+| `layoutDirection` | `leftToRight`, `rightToLeft` or `unspecified` |
+
+An unrecognized style, contrast or direction reads as `unknown`. Check the
+sample against the intended settings before comparing screenshots.
+
 The tool builds device products (`prebuild device`, then `build device` with
 `development`, `reference`, `core` or `core-seed`) and reads their bytes. They are
 unsigned, and the tool signs and installs nothing on a phone. A phone reading of the core

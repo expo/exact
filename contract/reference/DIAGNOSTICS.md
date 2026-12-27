@@ -9812,6 +9812,10 @@ usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o
 `…` in `keyframes …` must be a literal or a function of literals: keyframes are constant
 ```
 
+### `contract-manifest`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `contract-match-arms`
 
 ```contract
