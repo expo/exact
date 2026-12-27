@@ -1490,12 +1490,15 @@ deletes any remaining clips when it ends.
   `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
   person refuses the microphone, `startAudioRecording` fails with
   `PermissionDenied`. Any other failure to start has no such code.
-- On the web, use `await storage.fs.readFile(path)` and
+- On the web, `startAudioRecording` fails with `PermissionDenied` when the
+  person or the browser refuses the microphone, and with `Unavailable` when
+  there is none or it does not open. Read a clip with
+  `await storage.fs.readFile(path)` and discard it with
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
 `takePhoto` returns a `blob:` URL for the photo. It fails with
-`CameraUnavailable` when the browser refuses camera access or finds no
-camera.
+`PermissionDenied` when the person or the browser refuses the camera, and with
+`CameraUnavailable` when there is none or it gives no picture.
 
 #### Record video on Android
 
