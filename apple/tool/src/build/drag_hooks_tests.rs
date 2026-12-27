@@ -3,17 +3,35 @@ use super::*;
 
 fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
     let mut links = String::new();
-    SwiftHooks {
+    let hooks = SwiftHooks {
         hrefs: crate::selection::hrefs(plan),
         drag_links: crate::selection::drag_links(plan),
+        drag_files: crate::selection::drag_files(plan),
         local_drops: crate::selection::local_drops(plan),
+        file_drops: crate::selection::file_drops(plan),
         appearance: true,
         ..Default::default()
+    };
+    if drop {
+        assert!(hooks.reads_input_rows() && hooks.needs_native_hints(plan));
     }
-    .emit(&mut links);
+    if hooks.file_drops {
+        assert!(hooks.needs_shown_input(false));
+        assert!(hooks.select_appearance(plan, false, &mut Vec::new()));
+    }
+    hooks.emit(&mut links);
+    assert_eq!(
+        links.contains("fclonefileat"),
+        crate::selection::drag_files(plan)
+    );
+    assert_eq!(
+        links.contains("registerFileRepresentation("),
+        hooks.drag_files
+    );
     assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
     assert_eq!(links.contains("UIDropInteractionDelegate"), drop);
     assert_eq!(links.contains("struct DropPath"), drop);
+    assert_eq!(links.contains("struct FileDropFilter"), hooks.file_drops);
     assert_eq!(links.contains("func localDropHit("), drop);
 }
 
@@ -65,6 +83,18 @@ fn local_drop_requires_a_destination_and_a_source() {
     .unwrap();
     assert!(!crate::selection::local_drops(&without_offer));
     check_drag_hooks(&without_offer, false, false);
+    let shelf = contract::compile(
+        r#"component App:
+  state count = 0
+  action receive(e: DragEvent):
+    count = e.files.length
+  view:
+    column dropAccept="x-exact/file" drop=receive:
+      text `Count ${count}`
+"#,
+    )
+    .unwrap();
+    check_drag_hooks(&shelf, false, true);
     for (extra, expected) in [
         ("", false),
         (r#", type="x-exact/landmark", data="42""#, true),
@@ -162,5 +192,72 @@ fn reorder_reads_applied_credit_only_with_scroll_padding() {
             assert_eq!(out.contains("let edges: UIEdgeInsets"), active);
             assert_eq!(out.contains("struct ReorderClearance:"), scroll && viewport);
         }
+    }
+}
+
+#[test]
+fn link_files_require_a_possible_read_grant_before_lift() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let entry = root.join("app.contract");
+    for (file, allowed) in [
+        (r#""app:/tmp/download""#, true),
+        (r#""app:/data/mail/a""#, true),
+        (r#""app:/data/mailbox/a""#, false),
+        ("`app:/data/mail/${name}`", true),
+        ("`app:/data/m${name}`", true),
+        ("`app:/data/other/${name}`", false),
+    ] {
+        std::fs::write(&entry, format!(r#"component App:
+  state name = "a"
+  view:
+    link href="/" draggable=true dataTransfer=DataTransfer(files=[{file}], names=["A"], effectAllowed="copy"):
+      text "Drag"
+"#)).unwrap();
+        std::fs::write(
+            root.join("app.ts"),
+            r#"export const grants = `fs.read app:/data/mail
+fs.read app:/database
+fs.read app:/tmp`;"#,
+        )
+        .unwrap();
+        let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+        let reads = crate::build::stage_drag_reads(root, &plan, &map);
+        if allowed {
+            reads.unwrap();
+            if file.contains("app:/tmp/") {
+                assert!(!root.join("ExactDragReads.json").exists());
+                continue;
+            }
+            let staged = std::fs::read_to_string(root.join("ExactDragReads.json")).unwrap();
+            assert_eq!(staged, r#"["app:/data/mail"]"#);
+        } else {
+            assert!(reads.unwrap_err().contains("fs.read app:/data"));
+        }
+    }
+}
+
+#[test]
+fn rebuilding_without_drag_files_removes_the_read_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let entry = root.join("app.contract");
+    std::fs::write(
+        root.join("app.ts"),
+        r#"export const grants = "fs.read app:/data";"#,
+    )
+    .unwrap();
+    for (link, expected) in [
+        (
+            r#"link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/a"], names=["A"]):
+      text "Drag""#,
+            true,
+        ),
+        (r#"text "Plain""#, false),
+    ] {
+        std::fs::write(&entry, format!("component App:\n  view:\n    {link}\n")).unwrap();
+        let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+        crate::build::stage_drag_reads(root, &plan, &map).unwrap();
+        assert_eq!(root.join("ExactDragReads.json").exists(), expected);
     }
 }

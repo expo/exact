@@ -71,6 +71,20 @@ component App:
 }
 
 #[test]
+fn seeded_window_opens_an_app_that_chooses_between_transitions() {
+    let chosen = SOURCE.replace(
+        "transition=\"opacity 200ms linear, translate",
+        "transition=(open ? \"none\" : \"opacity 200ms linear, translate",
+    );
+    let chosen = chosen.replace("0.5 20%, 1)\":", "0.5 20%, 1)\"):");
+    let app = admit(&chosen).unwrap();
+    let plan = contract::compile(&chosen).unwrap();
+    assert_eq!(app.provider(&plan), Provider::Motion);
+    let links = exact_linux_api::desktop_links();
+    exact_linux::Host::<(), ()>::admit(plan, links).unwrap();
+}
+
+#[test]
 fn seeded_unplayed_motion_is_refused_by_its_own_name() {
     for (from, to, name) in [
         (
@@ -185,4 +199,51 @@ fn seeded_last_matching_entry_decides_whether_a_property_is_refused() {
             (answer, _) => panic!("{style} {transition}: {:?}", answer.err()),
         }
     }
+}
+
+#[test]
+fn seeded_a_dialog_only_fades() {
+    let source = r##"keyframes arrive:
+  from opacity=0
+keyframes rise:
+  from translate="0 9px"
+component App:
+  state open = true
+  action close:
+    open = false
+  view:
+    dialog id="card" width=200 opacity=(open ? 1 : 0) transition="opacity 1s" animation="arrive 1s":
+      button "Close" press=close
+"##;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(admit(source).unwrap().provider(&plan), Provider::Motion);
+    let fill = r##"background-color=(open ? "#ff0000" : "#00ff00")"##;
+    for (from, to, why) in [
+        ("arrive 1s", "rise 1s", "keyframes of translate on a dialog"),
+        (
+            "opacity 1s",
+            "translate 1s",
+            "transition of translate on a dialog",
+        ),
+        (
+            "transition=\"opacity 1s\"",
+            &format!("{fill} transition=\"all 1s\""),
+            "background-color on a dialog",
+        ),
+        ("animation=", "scale=2 animation=", "A dialog only fades"),
+        (
+            "animation=",
+            "-exact-exit-animation=",
+            "A dialog only fades",
+        ),
+    ] {
+        let source = source.replace(from, to);
+        let said = admit(&source).unwrap_err();
+        assert!(said.contains(why), "{to}: {said}");
+    }
+    let still = source.replace(
+        "transition=\"opacity 1s\"",
+        &format!("{fill} transition=\"all 1s, background-color 0s\""),
+    );
+    admit(&still).unwrap();
 }

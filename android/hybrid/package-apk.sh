@@ -77,26 +77,8 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
         shutil.copyfile(full, dest)
 PYEOF
 fi
-# The files that `assets` in app.json lists, of any type. Contract has checked that they exist.
-python3 - "$app_dir" "$stage/assets" <<'PYEOF'
-import json, sys
-from pathlib import Path
-from shutil import copyfile
-app, stage = map(Path, sys.argv[1:])
-manifest = app / "app.json"
-def stage_file(file):
-    if file.is_dir():
-        for child in file.iterdir():
-            if not child.name.startswith("."):
-                stage_file(child)
-        return
-    # The host names the app's `assets` folder `app_assets`.
-    to = stage / f"app_{file.relative_to(app).as_posix()}"
-    to.parent.mkdir(parents=True, exist_ok=True)
-    copyfile(file, to)
-for name in json.loads(manifest.read_text()).get("assets", []) if manifest.exists() else []:
-    stage_file(app / name)
-PYEOF
+# The files that `assets` in app.json lists for Android, of any type, without those of other hosts.
+host_tool exact-android-tool stage-assets "$app_dir" "$stage/assets"
 delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"
@@ -216,6 +198,7 @@ if [ -n "$export_kit" ]; then
         "$root"/target/host-dev/exact-android-tool "$export_kit/"
     cp "$link_dir/host-dev/exact-core-link" "$export_kit/android-link"
     cp "$stage/unstripped/libexact_android.so" "$export_kit/"
+    [ "$has_sounds" = 0 ] || cp "$stage/unstripped/libexact_sound.so" "$export_kit/"
     printf '%s\n' "$link_cfg" > "$export_kit/selection"
     android_recipe "$export_kit/libexact_android.so" > "$export_kit/recipe"
     git -C "$root" rev-parse HEAD > "$export_kit/commit"

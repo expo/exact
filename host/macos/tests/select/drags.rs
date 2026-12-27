@@ -71,6 +71,13 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
             false,
             "MacPointerInput",
         ),
+        (
+            r#"gesture="tap(taps=2)" pan=shift panrelease=shift"#,
+            "",
+            false,
+            false,
+            "MacPointerInput",
+        ),
         (swipe, "", true, false, "MacSwipeInput"),
         (
             r#"gesture="swipe(left, haptic=none)" swipeleft=done"#,
@@ -92,6 +99,8 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
         let plan = contract::compile(&format!(
             r#"component App:
   state tasks = ["a", "b"]
+  action shift(x: number, y: number):
+    tasks = []
   action done:
     tasks = []
   action over(inside: bool):
@@ -160,6 +169,7 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         ("".to_string(), false, false),
         ("springload=true".to_string(), true, false),
         (drag.to_string(), false, true),
+        (r#"draggable=true dataTransfer=DataTransfer(files=["app:/tmp/a.pdf"], names=["A.pdf"])"#.to_string(), false, true),
         (format!("springload=true {drag}"), true, true),
     ] {
         let plan = contract::compile(&format!(
@@ -172,6 +182,8 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         assert!(!links.contains("class MacLinkControl:"));
         assert_eq!(links.contains("NSDraggingSource"), lift);
         assert_eq!(links.contains("struct LinkOffer"), lift);
+        assert_eq!(links.contains("fclonefileat"), attr.contains("files="));
+        assert_eq!(links.contains("NSFilePromiseProvider"), attr.contains("files="));
         assert!(!links.contains("as? LinkSource"));
     }
 }

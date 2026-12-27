@@ -236,6 +236,12 @@ pub enum Event {
     Reveal {
         node: Node,
     },
+    /// Move a scroller's content along both axes, as a finger in an authored test does.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Pan {
+        node: Node,
+        by: [f64; 2],
+    },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
     /// An event that an authored test sends as a native view.
@@ -299,7 +305,8 @@ pub enum FieldAction {
     Files(Option<String>),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
-    Hover(bool),
+    /// The viewport box under the pointer, or None on leave.
+    Hover(Option<[f32; 4]>),
     /// A secondary click or a menu key on a shown element of any kind.
     #[cfg(feature = "context-input")]
     ContextMenu,

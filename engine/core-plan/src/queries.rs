@@ -11,9 +11,9 @@ pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool
     })
 }
 
-/// Whether an action moves a video or an audio with `fastSeek`.
+/// Whether an action moves a video or an audio with `fastSeek`, or an audio binds `currentTime`.
 pub fn uses_media_seek(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "fastSeek")
+    any_command(plan, |name, _| name == "fastSeek") || crate::native_tables::moves_audio(plan)
 }
 
 /// Whether an action writes a file of what a canvas shows with `captureScreenshot`.
@@ -61,7 +61,7 @@ pub fn frame_command(name: &str, arity: usize) -> bool {
         (
             "navigate" | "traverseHistory" | "reload" | "replyMessage",
             2
-        ) | ("stopLoading", 1)
+        ) | ("stopLoading" | "clearStorageData", 1)
     )
 }
 

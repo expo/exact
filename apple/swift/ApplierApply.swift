@@ -1,6 +1,65 @@
 import UIKit
 
 extension SessionView {
+  typealias HiddenProjection = (UInt32, ((UInt32) -> Bool)?) -> Void
+
+  func applyInputGates(
+    _ gates: Set<UInt32>, _ snapshot: Snapshot, _ effectiveInert: (UInt32) -> Bool,
+    _ inputInert: (UInt32) -> Bool, _ projectHidden: HiddenProjection? = nil
+  ) {
+    for id in gates {
+      guard let view = views[id], let n = snapshot.node(id) else { continue }
+      if nativeSearchField(view) {
+        applySearchGate(view, snapshot, n)
+        continue
+      }
+      applyScrollIndicators(view, n)
+      worked("gates", id)
+      let available = n.flags & SceneFlag.disabled == 0
+      let enabled = available && !inputInert(id)
+      applyPointer(self, snapshot, view, id, enabled)
+      #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
+        if !enabled { cancelFieldChange(id) }
+      #endif
+      #if HOVER
+        let interactive = enabled && acceptsPointerInput(view, n)
+      #elseif FIELD
+        let editable = n.flags & SceneFlag.editable != 0
+        let interactive =
+          enabled && (view is UITextField ? editable : !isNonInteractiveTextView(view))
+      #else
+        let interactive = enabled && !isNonInteractiveTextView(view)
+      #endif
+      if view.isUserInteractionEnabled != interactive {
+        view.isUserInteractionEnabled = interactive
+      }
+      if let control = view as? UIControl {
+        let showEnabled = n.kind == SceneKind.field.rawValue ? enabled : available
+        if control.isEnabled != showEnabled { control.isEnabled = showEnabled }
+      }
+      applyTextAreaGate(self, view, enabled: enabled, node: n)
+      applyTextSelection(self, id, view, enabled)
+      applyKeySurface(self, view, n, enabled: enabled)
+      let readoutHidden = chromeReadoutInert(self, id, snapshot)
+      let inertValue = readoutHidden ?? effectiveInert(id)
+      #if ACCESSIBILITY_HIDDEN
+        if let projectHidden {
+          projectHidden(id, { _ in inertValue })
+        } else {
+          // A presentation can change inertness between revisions.
+          view.accessibilityElementsHidden =
+            inertValue || accessPathHidden(id, in: snapshot, covered: nil)
+        }
+      #else
+        if view.accessibilityElementsHidden != inertValue {
+          view.accessibilityElementsHidden = inertValue
+        }
+      #endif
+      syncAccess(view, id, n, snapshot, inert: inertValue)
+      vectorAccessibilitySeed(view)
+    }
+  }
+
   @discardableResult
   func apply(_ revision: Revision) throws -> [UInt32] {
     #if REPORTS
@@ -58,6 +117,8 @@ extension SessionView {
     let whole = header.whole != 0
     #if ACCESSIBILITY_HIDDEN
       let (projectHidden, projectUnmountedHidden) = hiddenProjection(snapshot, revision)
+    #else
+      let projectHidden: HiddenProjection? = nil
     #endif
     guard
       revision.nodes.allSatisfy({
@@ -307,6 +368,11 @@ extension SessionView {
     #else
       try snapshot.apply(revision)
     #endif
+    pointerGates(revision, snapshot, &gates)
+    #if CANONICAL
+      CanonicalPages.of(self)?.apply(revision, snapshot)
+      defer { CanonicalPages.of(self)?.show() }
+    #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
     syncSharedElements(self, applying: true)
     defer { syncSharedElements(self, applying: false) }
@@ -397,14 +463,12 @@ extension SessionView {
       while at >= 0 && ancestors.insert(UInt32(at)).inserted {
         let aid = UInt32(at)
         if !touched.contains(aid), let v = views[aid] {
-          if paragraphOwner(self, aid) { touched.insert(aid) }
-          let role = snapshot.role(aid)
           #if BUTTON || SELECT_CONTROL
-            if v is UIButton || isSearchSegments(v) { touched.insert(aid) }
+            if v is UIButton || isSearchSegments(v) || isWheelSelect(v) { touched.insert(aid) }
           #endif
-          if role != .none && role != .list && role != .listitem,
-            v.accessibilityLabel != snapshot.name(aid)
-          {
+          let role = snapshot.role(aid)
+          let named = role != .none && role != .list && role != .listitem
+          if paragraphOwner(self, aid) || (named && v.accessibilityLabel != snapshot.name(aid)) {
             touched.insert(aid)
           }
         }
@@ -427,7 +491,8 @@ extension SessionView {
     var readoutRoutes = Set<UInt32>()
     captureFoldPaint(self, enabled: prevAnim && !whole)
     // A new, moved, or re-parented node has no starting frame to join.
-    let joins = prevAnim && publishesLayout(self) && !whole && !navChanged
+    let joins =
+      prevAnim && (publishesLayout(self) || joinsFieldResize(self)) && !whole && !navChanged
     var arriving = Set<UInt32>()
     if joins {
       var pending = movedChildren + replaced.flatMap { snapshot.children($0) }
@@ -731,52 +796,7 @@ extension SessionView {
         #endif
       }
     #endif
-    for id in gates {
-      guard let view = views[id], let n = snapshot.node(id) else { continue }
-      if nativeSearchField(view) {
-        applySearchGate(view, snapshot, n)
-        continue
-      }
-      applyScrollIndicators(view, n)
-      worked("gates", id)
-      let available = n.flags & SceneFlag.disabled == 0
-      let enabled = available && !inputInert(id)
-      #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
-        if !enabled { cancelFieldChange(id) }
-      #endif
-      #if HOVER
-        let interactive = enabled && acceptsPointerInput(view, n)
-      #else
-        let interactive = enabled && !isNonInteractiveTextView(view)
-      #endif
-      if view.isUserInteractionEnabled != interactive {
-        view.isUserInteractionEnabled = interactive
-      }
-      if let control = view as? UIControl {
-        let showEnabled = n.kind == SceneKind.field.rawValue ? enabled : available
-        if control.isEnabled != showEnabled { control.isEnabled = showEnabled }
-      }
-      #if FIELD && !HOVER
-        if view is UITextField {
-          let fieldOn = enabled && n.flags & SceneFlag.editable != 0
-          if view.isUserInteractionEnabled != fieldOn { view.isUserInteractionEnabled = fieldOn }
-        }
-      #endif
-      applyTextAreaGate(self, view, enabled: enabled, node: n)
-      applyTextSelection(self, id, view, enabled)
-      applyKeySurface(self, view, n, enabled: enabled)
-      let readoutHidden = chromeReadoutInert(self, id, snapshot)
-      let inertValue = readoutHidden ?? effectiveInert(id)
-      #if ACCESSIBILITY_HIDDEN
-        projectHidden(id, { chromeReadoutInert(self, $0, snapshot) ?? effectiveInert($0) })
-      #else
-        if inertValue || accessCustom.contains(id) || readoutHidden != nil {
-          view.accessibilityElementsHidden = inertValue
-        }
-      #endif
-      syncAccess(view, id, n, snapshot, inert: inertValue)
-      vectorAccessibilitySeed(view)
-    }
+    applyInputGates(gates, snapshot, effectiveInert, inputInert, projectHidden)
     #if NAV_CHROME
       let coverage =
         whole
@@ -959,6 +979,7 @@ private func retainDepartingDialogLayers(_: some UIView, replaced _: [UInt32], a
 private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabled _: Bool) {}
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func refreshTextSelection(_: some UIView) {}
+private func isWheelSelect(_: some UIView) -> Bool { false }
 private func isSearchSegments(_: some UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func finishFieldSwap(
@@ -977,6 +998,7 @@ private func applyFoldLayout<T: UIView>(
   _: T, enabled: Bool, frames: [UInt32], replaced: Set<UInt32>, layout: () -> Void
 ) { layout() }
 
+@inline(__always) private func joinsFieldResize(_: some UIView) -> Bool { false }
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}

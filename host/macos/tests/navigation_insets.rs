@@ -122,6 +122,7 @@ fn vector_sources(full_text: bool) -> String {
         &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
+        "let macosIsCanonical = false",
         include_str!("../swift/Vectors.swift"),
     ]
     .join("\n")
@@ -246,6 +247,8 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         answers[0],
         answers[1],
         &format!("enum Plain {{\n{stub}\n}}"),
+        "let macosIsCanonical = false",
+        "@MainActor func scrollMacCanonical(_: SessionView, _: UInt32, _: CGPoint) {}",
         &scroll,
     ];
     let tests = [
@@ -277,6 +280,9 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
         include_str!("../../../apple/motion/LocalTransfer.swift"),
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift"),
+        include_str!("../swift/LinkFiles.swift"),
+        include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
+        include_str!("../../../apple/motion/SavedLinkFile.swift"),
         include_str!("../swift/SpringLinks.swift"),
         include_str!("SpringLinkProbe.swift"),
     ]);
@@ -300,6 +306,7 @@ fn layout_transitions_follow_the_scroll_clip() {
     let source = [
         include_str!("../../../apple/transform/TransitionTiming.swift"),
         include_str!("../swift/LayoutViewport.swift"),
+        include_str!("../swift/ScaleFactors.swift"),
         include_str!("../swift/Transform.swift"),
         include_str!("../swift/Pose.swift"),
         include_str!("../swift/Transitions.swift"),
@@ -1039,6 +1046,7 @@ fn finder_drop_copies_regular_files_for_the_live_receiver() {
     run_appkit(&[
         include_str!("../../../apple/motion/LocalTransfer.swift"),
         &imported,
+        include_str!("../../../apple/motion/FileDropFilter.swift"),
         include_str!("../swift/FinderDrop.swift"),
         include_str!("../../../apple/motion/LocalDrop.swift"),
         &copy,

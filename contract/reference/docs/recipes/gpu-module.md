@@ -146,6 +146,18 @@ Exact checkout, with the other features that [your apps use](../../../../docs/si
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,surfaces,wayland-desktop --bins
 ```
 
+If a resource of the app calls [your Rust crate](../../../../docs/site/pages/rust-data.md), install the two
+presenters for it as well:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,surfaces --bin exact-linux-queries --bin exact-linux-timed-queries
+```
+
+Add `context-menus` to the features if the app has `contextmenu` or `contextPopover`.
+
+An app with [its own modules](../../../../modules/AUTHORING.md) needs no other presenter, because its build
+links one.
+
 The build checks your shaders with `spirv-val` of SPIRV-Tools 2025.1. Put it on the `PATH` or its path in
 `EXACT_SPIRV_VAL`. On Ubuntu 24.04, this installs that version for one shell, from your Exact checkout:
 
@@ -158,9 +170,10 @@ shell, because that one uses a software driver. The build writes your crate and 
 `surface.so`. Keep that file beside `app` when you copy the app; the package that `--release` writes
 holds it already.
 
-The app draws with Vulkan 1.3 in a GTK window. An app with a collection, an account, Rust packages or
-queries, live activities, build facts, signed updates, server regions or a game cannot have such a
-canvas on Linux. `exact dev linux` builds the crate too, and starts the app again after an edit to it.
+The app draws with Vulkan 1.3 in a GTK window. An app with an account, live activities, build facts,
+signed updates, server regions or a game cannot have such a canvas on Linux. An app with a
+[device collection](../../../../docs/site/pages/data.md#check-which-hosts-run-it) can. `exact dev linux`
+builds the crate too, and starts the app again after an edit to it.
 
 ## When each method runs
 
@@ -390,16 +403,16 @@ On Linux, the screen reader reads both when the canvas has no elements inside it
 
 ## Show several at once
 
-On iOS, macOS and Windows, up to four of these canvases can run at a time, as the panes of a terminal. Each
-has its own thread and GPU device, and removing one leaves the others as they are. One more shows
+On iOS, macOS, Linux and Windows, up to four of these canvases can run at a time, as the panes of a terminal.
+Each has its own thread and GPU device, and removing one leaves the others as they are. One more shows
 nothing, and its `error=` hears why:
 
 ```text
 At most 4 app surfaces can be mounted at a time. Remove one before showing "terminal".
 ```
 
-A canvas on a page behind the one in front still counts. Linux runs one at a time. On the web each
-canvas has a worker of its own, and several at once have not been tried.
+A canvas on a page behind the one in front still counts. On the web each canvas has a worker of its
+own, and several at once have not been tried.
 
 Canvases can share a name. Some things then belong to each canvas, and some to the name:
 
@@ -518,8 +531,12 @@ that `device` makes everything again.
 ## On Android
 
 - The default is Android 13 (API 33). For Android 11 or 12 set `host.android.minSdkVersion` to 30. The device needs Vulkan 1.1.
-- The surface fills the window behind the page, whatever the size of its `canvas`. Give the page
-  no background where the surface should show. Pixels that the surface leaves clear are black.
+- Place the surface’s `canvas` on the main page. Android cannot show it in a sheet or dialog.
+  The page draws the surface in paint order and clips it to the canvas’s rounded corners.
+  Scrolling clips the picture without resizing it. A hidden or empty canvas keeps its state.
+  Each dimension must fit the device’s texture limit and be at most 8192 pixels. A larger
+  canvas ends the surface and raises `error=` once. To start again after an error, remove
+  the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. It gets no fingers and no keys, and no description reaches TalkBack.
 - `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.

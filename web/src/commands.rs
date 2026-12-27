@@ -8,6 +8,9 @@ use crate::routes::select_template;
 use exact_plan::{ActionsId, Code, EventKind, Opcode};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
+mod scheme;
+pub(crate) use scheme::{scheme_head, scheme_path, scheme_turn, SchemeCookie};
+
 const ROWS: &[(&str, &str)] = &[("showModal", "dialog"), ("close", "dialog")];
 /// The dialog transaction's helper, in order. A part marked `true` is the popover stack: it
 /// records each auto and hint popover as it opens, saves the open ones before the turn's first
@@ -64,6 +67,10 @@ pub(crate) struct Selection {
     element_command: bool,
     /// A `setSelectionRange` with `then=`.
     selection_result: bool,
+    /// `scrollIntoView(…, then=action)`, which waits for the end of the scroll.
+    pub(crate) reveal_end: bool,
+    /// Such an action uses the state of a component, which can be gone by then.
+    own_reveal_end: Cell<bool>,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
@@ -358,6 +365,17 @@ pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
     reached(plan, command_roots(plan)).any(|op| op == name)
 }
 
+/// Whether the page can run `saveFile(id, path, name)`, which the app's own module answers. The
+/// form that saves a text has four arguments.
+pub(crate) fn saves_file(plan: &Plan) -> bool {
+    let mut reached = crate::active::walk(plan, command_roots(plan)).into_iter();
+    reached.any(|op| {
+        op.op == Opcode::Command
+            && op.args[1] == 3
+            && plan.str(exact_plan::StrId(op.args[0] as u32)) == "saveFile"
+    })
+}
+
 /// A command can scroll before the frame that places a new page. The turn then marks what the
 /// command moved, and the frame leaves it there.
 pub(crate) fn scrolls_placed(plan: &Plan) -> bool {
@@ -436,6 +454,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
                     seen.selection_result |= name.starts_with(exact_plan::SELECTION_THEN);
+                    seen.reveal_end |= name.starts_with(exact_plan::REVEAL_THEN);
                     seen.motion_end |= name.starts_with(exact_plan::MOTION_THEN);
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
@@ -515,6 +534,26 @@ fn result_action(plan: &Plan, action: ActionsId, held: &[String], run: &str) -> 
     format!("(({bound})=>{after})({})", held.join(","))
 }
 
+/// The slots of components and rows that the script of an action uses, with those of their mutations.
+fn own_slots(plan: &Plan, run: &str) -> std::collections::BTreeSet<usize> {
+    let used = |call| {
+        run.split(call)
+            .skip(1)
+            .filter_map(|rest| rest.split(',').next()?.parse::<usize>().ok())
+    };
+    let slots = crate::resource::slots(plan);
+    let sent = ["mutationInstance(", "send("].into_iter().flat_map(used);
+    let sent = sent.filter_map(|id| slots.binary_search(&plan.mutations.get(id)?.slot.0).ok());
+    // The script names a mutation of a component that is used once like one of the app. It still leaves with its component.
+    let owned =
+        |&i: &usize| (slots.get(i)).is_some_and(|id| plan.conditional_mutations().contains_key(id));
+    ["routeLocal(", "routeWrite("]
+        .into_iter()
+        .flat_map(used)
+        .chain(sent.chain(used("write(")).filter(owned))
+        .collect()
+}
+
 /// The command `name`, which holds `args` for the action that it names with `then=`.
 pub(crate) fn lower_result(
     plan: &Plan,
@@ -525,7 +564,19 @@ pub(crate) fn lower_result(
 ) -> Result<String, String> {
     if !name.starts_with(exact_plan::MOTION_THEN) {
         let after = result_action(plan, action, args, run);
-        return Ok(format!("selectionThen({after});"));
+        if !name.starts_with(exact_plan::REVEAL_THEN) {
+            return Ok(format!("selectionThen({after});"));
+        }
+        let own = own_slots(plan, run);
+        if own.is_empty() {
+            return Ok(format!("revealThen({after});"));
+        }
+        selected(plan).own_reveal_end.set(true);
+        let own: Vec<_> = own
+            .iter()
+            .map(|slot| format!("ownsState({slot},k)"))
+            .collect();
+        return Ok(format!("revealThen({after},()=>{});", own.join("&&")));
     }
     let (id, held) = args.split_first().ok_or("the element of `motion`")?;
     if let Ok(target) = serde_json::from_str::<String>(id) {
@@ -552,6 +603,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "blur"
             | "scrollIntoView"
     ) && !name.starts_with(exact_plan::SELECTION_THEN)
+        && !name.starts_with(exact_plan::REVEAL_THEN)
         && !name.starts_with(exact_plan::MOTION_THEN)
         && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
@@ -858,11 +910,6 @@ pub(crate) fn lower(
                 args.join(",")
             ));
         }
-        (name, _) if name.starts_with(exact_plan::REVEAL_THEN) => {
-            return Err(
-                "The web cannot run an action when `scrollIntoView` ends. Remove `then=`.".into(),
-            )
-        }
         ("scrollIntoView", [id, block, inline, behavior]) => {
             if let Ok(target) = serde_json::from_str::<String>(id) {
                 crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
@@ -1153,6 +1200,7 @@ pub(crate) fn wire(
             development,
             selection.select_text,
             selection.reveal,
+            selection.reveal_end,
             selection.geometry,
             selection.metrics,
             selection.popover
@@ -1197,12 +1245,18 @@ pub(crate) fn wire(
                 ("windows", windows),
                 ("holds-end", holds),
                 ("padded", crate::list_window::padded(plan)),
+                ("results", selection.reveal_end),
                 ("glides", crate::list_window::glides(plan)),
             ] {
                 row = select_template(&row, choice, taken);
             }
             script.push_str(&row);
             script.push_str("return seek;})();\n");
+        }
+        if selection.reveal_end {
+            let end = include_str!("reveal-end.js");
+            let end = select_template(end, "own", selection.own_reveal_end.get());
+            script.push_str(&crate::events::compact_script(&end));
         }
         if selection.popover || selection.context {
             use crate::plan::{first_prop, first_style, literal_string};
@@ -1385,94 +1439,6 @@ fn module_turn(runtime: &str) -> Result<String, String> {
         "function turn(body",
         "function commitBrowserTurn(body",
     )
-}
-
-#[derive(Clone)]
-pub(crate) struct SchemeCookie {
-    pub name: String,
-    pub path: Option<String>,
-}
-
-pub(crate) fn scheme_path(plan: &Plan) -> Result<Option<String>, String> {
-    let mut patterns = plan
-        .routes
-        .iter()
-        .filter(|row| !row.notfound)
-        .map(|row| plan.str(row.pattern).split('/').skip(1));
-    let Some(first) = patterns.next() else {
-        return Ok(None);
-    };
-    let mut prefix = first
-        .take_while(|segment| !segment.is_empty() && !segment.starts_with(':'))
-        .collect::<Vec<_>>();
-    for pattern in patterns {
-        let shared = prefix
-            .iter()
-            .copied()
-            .zip(pattern)
-            .take_while(|(left, right)| left == right)
-            .count();
-        prefix.truncate(shared);
-    }
-    let path = exact_route::canonical(&format!("/{}", prefix.join("/")));
-    if path.contains(';') {
-        return Err("setScheme needs an app base path without a cookie attribute delimiter".into());
-    }
-    Ok(Some(path))
-}
-
-pub(crate) fn scheme_head(cookie: Option<&SchemeCookie>) -> String {
-    cookie.map_or_else(String::new, |cookie| {
-        let name = crate::sanitize::escape_inline_script(&cookie.name);
-        format!(
-            "<style>html{{color-scheme:light dark}}</style><script>(()=>{{try{{const v=document.cookie.match(/(?:^|; ){name}=(light|dark|system)(?:;|$)/)?.[1];if(v&&v!=='system')document.documentElement.style.colorScheme=v;}}catch(error){{console.error('Cannot read the kept scheme',error);}}}})();</script>"
-        )
-    })
-}
-
-pub(crate) fn scheme_turn(
-    plan: &Plan,
-    mut template: String,
-    cookie: Option<&SchemeCookie>,
-) -> Result<String, String> {
-    let enabled = selected(plan).scheme;
-    let cold = plan.facts.cold_region.is_some();
-    if cold && enabled {
-        template.patch(
-            "/*scheme.release*/return verdict='Accepted';",
-            "verdict='Accepted';/*scheme.release*/return verdict;",
-        )?;
-    }
-    for (marker, code) in [
-        (
-            "/*scheme.begin*/",
-            "const previousScheme=schemeNext;schemeNext=undefined;",
-        ),
-        (
-            "/*scheme.release*/",
-            if plan.facts.route_blur.get() {
-                "if(routeBlur.field)schemeNext??=previousScheme;else releaseScheme(previousScheme);"
-            } else {
-                "releaseScheme(previousScheme);"
-            },
-        ),
-        ("/*scheme.abort*/", "schemeNext=previousScheme;"),
-    ] {
-        template.patch(marker, if enabled { code } else { "" })?;
-    }
-    if !enabled {
-        return Ok(template);
-    }
-    let cookie = cookie.ok_or("setScheme needs the app's document and its scheme cookie")?;
-    let key = crate::resource::quote(&format!("{}=", cookie.name));
-    let path = cookie.path.as_deref().map_or_else(
-        || r"(location.pathname.replace(/(?:\/index\.html|\/)$/,'')||'/')".into(),
-        crate::resource::quote,
-    );
-    Ok(format!(
-        "const schemeCookie={key},schemePath={path};{}{template}",
-        include_str!("scheme.js")
-    ))
 }
 
 #[cfg(test)]

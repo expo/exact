@@ -13,7 +13,7 @@ pub(super) const PAGE: usize = u16::MAX as usize + 1;
 pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>(
     p: &Plan,
     lookup: impl Fn(&str) -> Option<Lower>,
-    target: AdmissionHost,
+    target: impl FnOnce(Links) -> AdmissionHost,
     scan: &mut code::Scan,
     links: Links,
     mut site: impl FnMut(AdmissionSite, &str),
@@ -27,9 +27,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     use AdmissionSite::NodeBinding;
     #[cfg(exact_native)]
     let native_tables = links.native.map_or(0, |unit| unit.mask());
+    // Resolve the presenter here so the theme callback need not carry it as data.
+    let target = target(links);
     let host = target.presenter();
     let preview = links.preview(host);
-    let finder = host == AppKit
+    let file_targets = matches!(host, AppKit | UIKit)
         && cfg!(any(
             not(exact_core_product),
             exact_core_dynamic,
@@ -289,6 +291,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         });
         rules.by_index_mut(rule_idx).2 += 1;
         let &(ref key, rule, _, _) = rules.by_index(rule_idx);
+        if !cfg!(exact_live_time) && needs_live_time(|k| key == k) {
+            emit("live-time.unlinked");
+        }
+        if !cfg!(exact_transitions) && needs_transitions(|k| key == k) {
+            emit("transitions.unlinked");
+        }
         // A product for one app draws what its build has admitted.
         #[cfg(not(exact_core_no_std))]
         if styled && native && crate::fixed_position(p, &b) {
@@ -463,11 +471,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         c.block_choice = Some(none);
                     }
                     #[cfg(not(exact_core_no_std))]
-                    let canvas_transition = host == AndroidCanvas
-                        && b.is_style(StyleId::Transition)
-                        && presentation::carries(p, &b);
+                    let chosen_transition = b.is_style(StyleId::Transition)
+                        && match host {
+                            AndroidCanvas => presentation::carries(p, &b),
+                            // This host reads the text that the mounted node has.
+                            AdmissionHost::Gtk => {
+                                code::binding_closed_values(p, &b, |_| Some(())).is_some()
+                            }
+                            _ => false,
+                        };
                     #[cfg(exact_core_no_std)]
-                    let canvas_transition = false;
+                    let chosen_transition = false;
                     let dynamic_field_type = matches!(rule, Lower::ControlType)
                         && words
                         && links.selected_columns::<SELECT>().is_some()
@@ -488,7 +502,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
-                                || canvas_transition
+                                || chosen_transition
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
                                 || theme::contextual(links)
@@ -576,17 +590,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     if links.layout.is_none() && needs_layout(p) {
         a.count_str("layout.container-unlinked", 1, true);
     }
-    if styled {
-        if let Some(product) = links.product.filter(|g| !g.flex || !g.grid) {
-            let (flex, grid) = if SELECT & links.property_mask & LISTS != 0 {
-                computed::solvers::<SELECT>(p)
-            } else {
-                computed::declared_solvers::<SELECT>(p)
-            };
-            let flex = flex || (!product.flex && links.sheet_headers(p, host).is_some());
-            a.count_str(UnlinkedFlex.key(), usize::from(flex && !product.flex), true);
-            a.count_str(UnlinkedGrid.key(), usize::from(grid && !product.grid), true);
-        }
+    if let Some(product) = links.product.filter(|g| !g.flex || !g.grid) {
+        let (flex, grid) = if !styled {
+            (false, !product.grid && computed::has_table(p))
+        } else if SELECT & links.property_mask & LISTS != 0 {
+            computed::solvers::<SELECT>(p)
+        } else {
+            computed::declared_solvers::<SELECT>(p)
+        };
+        let flex = flex || (styled && !product.flex && links.sheet_headers(p, host).is_some());
+        a.count_str(UnlinkedFlex.key(), usize::from(flex && !product.flex), true);
+        a.count_str(UnlinkedGrid.key(), usize::from(grid && !product.grid), true);
     }
     let mut boxes = Vec::with_capacity(p.nodes.len());
     let children = selected::child_counts(p);
@@ -722,7 +736,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             (catalog::name(catalog::NODES, n.node_type.into()), is_text)
         });
         if cfg!(not(exact_core_product))
-            && matches!(host, UIKit | AppKit)
+            && matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
             && name == Some("Image")
             && runs::in_text(&opt_outs.mounts, &n)
             && !runs::run_symbol(p, &n)
@@ -746,8 +760,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if media.is_some() && !sound {
                 a.count_str("node.UnsupportedVideo", 1, true);
             }
-            let plays =
-                host == UIKit || host == AndroidCanvas && native_tables::unmoved_audio(p, &n);
+            let plays = host == UIKit || host == AndroidCanvas && native_tables::whole_audio(p, &n);
             if sound && !(plays && native_tables::foreground_audio(p, &n)) {
                 site(AdmissionSite::Node(node_id), "node.Audio");
                 a.count_str("node.Audio", 1, true);
@@ -819,7 +832,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     Some("handlers.contextmenu-conditional")
                 }
                 E::Hover
-                    if !matches!(host, UIKit | AppKit)
+                    if !matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
                         && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>
                 {
                     Some("handlers.hover-event")
@@ -840,7 +853,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 }
                 #[cfg(not(exact_core_no_std))]
                 E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
-                    if host == AndroidCanvas
+                    if matches!(host, AndroidCanvas | UIKit)
                         && (matches!(name, Some("TextInput" | "NativeView" | "WebView"))
                             || name == Some("Text") && runs::in_text(&opt_outs.mounts, &n)) =>
                 {
@@ -850,7 +863,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     None => Some("handlers.drop-target"),
                     Some(b) => (!b.direct_text(p).is_some_and(|t| {
                         t.starts_with("x-exact/") && !t.contains([',', ' '])
-                            || finder && file_drop_filter(t)
+                            || file_targets && file_drop_filter(t)
                     }))
                     .then_some("value.prop.dropAccept"),
                 },
@@ -888,18 +901,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.submit-target")
                 }
-                #[cfg(any(
-                    not(exact_core_product),
-                    target_os = "linux",
-                    all(exact_host_appkit, exact_file_input)
-                ))]
+                #[cfg(any(not(exact_core_product), target_os = "linux", exact_file_error))]
                 E::Error if sites::file_input(p, &n) => {
-                    (!matches!(host, AdmissionHost::Gtk | AppKit) && !preview)
+                    (host != AdmissionHost::Gtk && !apple && !preview)
                         .then_some("handlers.file-error")
                 }
                 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops))]
                 E::Error if handles(p, &n, E::Drop) => {
-                    let files = finder
+                    let files = host == AppKit
+                        && file_targets
                         && literal_text(p, &n, PropId::DropAccept).is_some_and(file_drop_filter);
                     (!files && !preview).then_some("handlers.drop-error")
                 }
@@ -908,6 +918,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     if media.is_some() && !listening && links.property_mask & IMAGE_ERRORS == 0 =>
                 {
                     Some("handlers.error-target")
+                }
+                event if reports && apple && event == native_tables::SEEK_EVENT.0 => {
+                    (!player || native_tables::is_audio(p, &n)).then_some("handlers.seeked-target")
                 }
                 event if reports && uikit && native_tables::buffer_event(event) => {
                     (!native_tables::is_audio(p, &n)).then_some("handlers.audio-target")
@@ -1264,6 +1277,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             host,
                             &mut glyph_sites,
                         )))
+                // Both Linux presenters select a passive label directly, including its runs.
+                && !(host == AdmissionHost::Gtk
+                    && selection_binding(p, &b)
+                    && n.node_type == NodeType::Text as u8
+                    && !runs::in_text(&opt_outs.mounts, &n)
+                    && !binds_focus_or_link(p, &n)
+                    && n.handlers.iter().all(|id| p.handler(id).event == E::Hover))
                 && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
@@ -1383,8 +1403,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         walk(p, &mut a, &mut site);
     }
     // The loop above has checked an image among the runs of a paragraph.
-    let placed =
-        |i| matches!(host, UIKit | AppKit) && node(i).node_type == vocab::NodeType::Image as u8;
+    let placed = |i| {
+        matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
+            && node(i).node_type == vocab::NodeType::Image as u8
+    };
     tree_gaps(
         &boxes,
         |i| node(i).parent.filter(|_| !placed(i)).map(|n| n.0 as usize),
@@ -1447,5 +1469,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         }
     }
-    Ok(state::delivered::admitted::<SELECT>(p, &links, a))
+    let mut admission = state::delivered::admitted::<SELECT>(p, &links, a);
+    if regions::LIVE_OPTIONS {
+        regions::check_options(&opt_outs.mounts, target, &mut admission, &mut site);
+    }
+    Ok(admission)
 }

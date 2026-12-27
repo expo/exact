@@ -1022,6 +1022,12 @@ component A:
 5:12 [syntax-method-shadowed] rename this file's `trim`: `.trim(…)` is the built-in method, as in TypeScript, where a function named `trim` never replaces it
 ```
 
+### `syntax-migrate-fit`
+
+```text
+Replace `-exact-fit` with `text-fit` and make each value `none` or `shrink` with a minimum size such as `shrink 50%`.
+```
+
 ### `syntax-migrate-press`
 
 ```text
@@ -4681,7 +4687,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -5420,7 +5426,7 @@ component Nested:
 ```
 
 ```text
-3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
+3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `nav`
 ```
 
 ### `route-guard-next-type`
@@ -6144,13 +6150,20 @@ component A:
 ### `lower-appearance`
 
 ```text
+A wheel has no headings for `optgroup`. Remove `appearance="-exact-wheel"` to keep the usual control
+A wheel needs a fixed appearance. Write the literal `appearance="-exact-wheel"` on the `select` or omit `appearance` for the menu.
+A wheel needs a single-choice `select`. Remove `appearance="-exact-wheel"` to keep the usual control
+An inline wheel cannot use `…`. Remove `appearance="-exact-wheel"` to keep the usual control
 Choose between "-exact-thumbless" and "auto" for a slider's `appearance`.
+Each option on a wheel has one line. Remove `appearance="-exact-wheel"` to keep the usual control
+Write `appearance="-exact-wheel"` for an iOS wheel or omit `appearance` for the menu
 `appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here.
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
 a text field's `appearance` is a literal: `"auto"` (the platform's own field), `"textfield"` (the same, without a number field's stepper) or `"none"` (the bare box). To switch between them, write `if` with two fields
+…. Remove `appearance="-exact-wheel"` to keep the usual control
 ```
 
 ### `lower-arrow-parameters`
@@ -6803,7 +6816,7 @@ component Card:
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
-`Count` works on web and Android. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
+`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -7540,6 +7553,18 @@ component App:
 5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only
 ```
 
+### `lower-idle-button`
+
+```contract
+component App:
+  view:
+    button "Save"
+```
+
+```text
+3:5 warning [lower-idle-button] a press on this `button` does nothing. Give it `press=` with an action, or `commandfor` or `popovertarget` with the `id` of what it opens. To go to a route, write `link` with `href`. For words that nobody presses, write `text`. While it cannot act, write `disabled=true`
+```
+
 ### `lower-iframe-partition-message`
 
 ```contract
@@ -7980,7 +8005,7 @@ An alternate needs the same menu bar placement as the command above it, with no 
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
 `status` already takes the button out of the window. Use `status` alone and remove `only`
-a button with `-exact-menu="selection only"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`
+a button with `-exact-menu="selection only"` has no box, so this `display` has no effect. Remove it. To leave the action out of the menu at times, write a condition, as in `display=(ready ? "flex" : "none")`
 ```
 
 ### `lower-menu-remove`
@@ -9896,6 +9921,7 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Declare `…` in `background_tasks` of app.json, as in `{"id": "…", "kind": "refresh", "handler": "refreshFeeds"}`. The handler is an app source that app.ts exports.
 Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
 Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
@@ -10017,7 +10043,7 @@ Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
+Remove tapUrl from scheduleLocal on …. Only iOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
@@ -10371,8 +10397,6 @@ No `…` has id `…`
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
 Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
-`map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.
-`map-user` needs the web. On `…`, show the position with a `map-marker`. Use `if page.platform == "web":` with the resource `page = exactPage()` to draw `map-user` only on the web.
 `mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
@@ -10551,7 +10575,7 @@ component App:
 ```
 
 ```text
-7:9 [bake-picker-id] showPicker("missing-file-input") names no file input id: give input type="file" id="missing-file-input"; testId is a separate identifier used by tests
+7:9 [bake-picker-id] showPicker("missing-file-input") names no picker. Give a file, date, time, datetime-local or color input or a select the id "missing-file-input". Tests use testId separately.
 ```
 
 ### `bake-runner`
@@ -10679,7 +10703,8 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
-Only the Mac host draws with the canonical renderer yet. Remove `renderer` from app.json.
+Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
+Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
 web_routes.transition requires the web publisher. Remove it from this target's app.json.
 ```
 
@@ -10703,10 +10728,18 @@ web_routes.transition requires the web publisher. Remove it from this target's a
 `…` has no effect on a stateless TypeScript source. It cannot enable `fetch`. For network reads, declare a `source` with a `url` in Contract.
 ```
 
+### `intents-confirm`
+
+```text
+tool `…`'s `confirm` has blank text, and the person reads its `message` and `cancel`: write what the tool deletes in `message`, and leave `cancel` out for "Cancel"
+tool `…`'s face has `confirm`, which a web page asks before a tool that destroys: remove it, or declare the tool `destroys` and name web in the face's `doors`
+```
+
 ### `intents-destroys-door`
 
 ```text
 tool `…` destroys, and the … door has no confirmation the person answers, so its face may not name it
+tool `…` destroys, so a web page asks the person first: write the question in its face, as `"confirm": { "message": "Remove every item?" }`, or leave web out of the face's `doors`
 ```
 
 ### `intents-door`
@@ -12319,6 +12352,7 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ```text
 `…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
+`…` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 

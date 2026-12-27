@@ -333,6 +333,13 @@ impl Modules {
                         let source = select_template(source, "levels", live(media::LEVEL));
                         select_template(&source, "playback", live(media::PLAYBACK_LEVEL))
                             .into_bytes()
+                    } else if pkg == exact_module_schema::local::passkeys::PACKAGE_ID {
+                        use exact_module_schema::local::passkeys;
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let core = passkeys::CALLS.iter().any(|name| calls(name));
+                        let source = select_template(source, passkeys::CORE, core);
+                        select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
+                            .into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
                         let source = std::str::from_utf8(bytes).unwrap();
@@ -387,12 +394,14 @@ impl Modules {
             });
 
         let shares_files = trusted && crate::outbound::shares_files(plan);
+        let saves_file = trusted && crate::commands::saves_file(plan);
 
         let account = crate::admission::auth::declared(plan);
         let mut account_sources = false;
         let mut account_named = false;
         let needs_app = if account {
             shares_files
+                || saves_file
                 || trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
         } else {
             manifest.get("modules").is_some()
@@ -422,10 +431,9 @@ impl Modules {
             }
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
-            if file_picker || shares_files || !names.is_empty() {
+            if file_picker || shares_files || saves_file || !names.is_empty() {
                 account_sources = account;
                 account_named = account;
-                let saves_file = crate::commands::reaches_command(plan, "saveFile");
                 let handlers: Vec<_> = [
                     (file_picker, "pickFiles"),
                     (saves_file, "saveFile"),
@@ -918,10 +926,7 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         _ => (mounted.into(), "$modHost?.destroy();"),
     };
     let call = crate::test_hooks::operation_call(plan, "ext", "args", call, "entry");
-    let refused = match command_answers(plan) {
-        true => "e?.cause==='targetGone'?e.cause:'Refused'",
-        false => "'Refused'",
-    };
+    let gone = pick(command_answers(plan), "e?.cause==='targetGone'?e.cause:");
     if host {
         init.push_str(&module_host(plan, census));
     }
@@ -945,9 +950,11 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         [""; 2]
     };
     format!(
-        "{init}function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
+        "{init}const moduleCode=(e,code=e?.code)=>{gone}typeof code==='string'&&/^[!-~]{{1,64}}$/.test(code)?code:'refused';\
+        function moduleRefuse(entry,e){{let code='refused',message='module failure';try{{code=moduleCode(e);message=String(e?.message??e);}}catch{{}}complete(entry.capability,{{kind:'Refused',code,message}});}}\
+        function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;{share}\
-        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:{refused},message:String(e?.message??e)}});}});}}\
+        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)moduleRefuse(entry,e);}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
     )
 }
@@ -1040,14 +1047,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     // `playbackLevel` goes on after a failure, which comes as an error in place of a value.
     let sample = select_template(
         "const /*fails{*/fault=v instanceof Error,value=fault?row.value:/*}else{*/value=/*}fails*/row.decode(v);\
-        if(turn(()=>{row.value=value;row.pending=false;row.failed=/*fails{*/fault/*}else{*/false/*}fails*/;row.failure=/*fails{*/fault?['refused',v.message,'']:/*}else{*//*}fails*/null;})!=='Accepted')throw Error('module sample refused');/*fails{*/LOG/*}else{*//*}fails*/}",
+        if(turn(()=>{row.value=value;row.pending=false;row.failed=/*fails{*/fault/*}else{*/false/*}fails*/;row.failure=/*fails{*/fault?[moduleCode(v),v.message,'']:/*}else{*//*}fails*/null;})!=='Accepted')throw Error('module sample refused');/*fails{*/LOG/*}else{*//*}fails*/}",
         "fails",
         crate::media::reads_level(plan),
     );
     // This failure does not pass the log of `wire_unhandled_failure_log`.
     let log = optional(plan.facts.development, || {
         let read = crate::resource::comma(&crate::resource::sources::failures(plan).head);
-        format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure [refused] '+v.message);")
+        format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure ['+moduleCode(v)+'] '+v.message);")
     });
     let sample = sample.replace("LOG", &log);
     // V8 reads the whole function around an `import()` again for its position, so this one has a

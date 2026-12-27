@@ -36,7 +36,8 @@ pub fn unlinked_pane_choice(plan: &Plan) -> Option<(&'static str, &'static str)>
     ))
 }
 
-/// Element size and visibility need the geometry observer (LLP 1258.003 D4).
+/// The size of an element, its visibility and a cut text need the geometry observer
+/// (LLP 1258.003 D4).
 pub fn unlinked_geometry(plan: &Plan) -> Option<(&'static str, &'static str)> {
     plan.handlers.iter().find_map(|h| match h.event {
         exact_plan::EventKind::Intersect => Some((
@@ -46,6 +47,10 @@ pub fn unlinked_geometry(plan: &Plan) -> Option<(&'static str, &'static str)> {
         exact_plan::EventKind::Resize => Some((
             "handlers.event.resize",
             "Build a standalone UIKit app for `resize`. For the size of the window alone, read `exactViewport()`.",
+        )),
+        exact_plan::EventKind::Truncationchange => Some((
+            "handlers.event.truncationchange",
+            "Build a standalone UIKit app for `truncationchange`, or always offer the full text.",
         )),
         _ => None,
     })
@@ -78,6 +83,12 @@ pub fn unlinked_video_seek(plan: &Plan) -> Option<(&'static str, &'static str)> 
         "command.fastSeek",
         "Build a standalone UIKit app to move a video with fastSeek.",
     ))
+}
+
+pub fn video_handles(plan: &Plan, event: exact_plan::EventKind) -> bool {
+    plan.nodes
+        .iter()
+        .any(|n| is_video(plan, &n) && exact_core_plan::handles(plan, &n, event))
 }
 
 /// A shared host reports no playback of a video.

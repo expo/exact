@@ -129,6 +129,9 @@ impl Inbox {
             state.inputs.clear();
         });
     }
+    pub fn closed(&self) -> bool {
+        self.state().closed
+    }
     pub fn push(&self, input: Input) {
         self.change(|state| {
             if state.closed {
@@ -199,6 +202,12 @@ pub struct Message {
     pub text: String,
     _place: Place,
 }
+#[cfg(all(test, feature = "origin"))]
+impl Message {
+    pub fn new(text: &str) -> Self {
+        Arc::<Inbox>::default().message(text.into())
+    }
+}
 
 /// Drives the app's surface until it fails or the window closes it.
 ///
@@ -210,11 +219,21 @@ pub unsafe fn run(
     inbox: Arc<Inbox>,
     out: impl Output,
 ) {
-    let opened = sha().and_then(|()| Session::open(file, out.name(), inbox.clone()));
-    let mut session = match opened {
-        Ok(session) => session,
-        Err(why) => return out.say(Said::Failed(why)),
-    };
+    let ended = draw(file, sha, &inbox, &out);
+    inbox.close();
+    if let Err(why) = ended {
+        out.say(Said::Failed(why));
+    }
+}
+
+/// Draws until the window closes `inbox`, or answers why the surface ended before.
+fn draw(
+    file: &Path,
+    sha: impl FnOnce() -> Result<(), String>,
+    inbox: &Arc<Inbox>,
+    out: &impl Output,
+) -> Result<(), String> {
+    let mut session = sha().and_then(|()| Session::open(file, out.name(), inbox.clone()))?;
     let mut due = Some(0);
     while let Some(turn) = inbox.wait(due) {
         for (at, input) in turn.inputs {
@@ -255,13 +274,14 @@ pub unsafe fn run(
             let Some(text) = session.take(Told::Message) else {
                 // The reason comes after every message.
                 if let Some(why) = session.take(Told::Error) {
-                    return out.say(Said::Failed(why));
+                    return Err(why);
                 }
                 break;
             };
             out.say(Said::Message(inbox.message(text)));
         }
     }
+    Ok(())
 }
 
 impl Inbox {

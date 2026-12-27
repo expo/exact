@@ -771,7 +771,7 @@ mod tests {
         // schema. The literal makes an accidental removal of that coupling a
         // test failure whenever the byte snapshot above is intentionally moved.
         // Recomputed when the schema changes; the digest test prints the value.
-        assert_eq!(SCHEMA_DIGEST, 0xe37af194f654380a);
+        assert_eq!(SCHEMA_DIGEST, 0x0b3b0d92106785d8);
     }
 
     #[test]
@@ -804,6 +804,29 @@ mod tests {
         writer.animations(&list);
         let bytes = writer.into_vec();
         assert_eq!(Reader::new(&bytes).animations().unwrap(), list);
+    }
+
+    #[test]
+    fn seeded_keyframe_with_two_transforms_is_refused() {
+        let mut list = exact_motion::Animations::parse("k 1s").unwrap();
+        list.0[0].keyframes = exact_motion::Keyframes::parse("0%{transform:none}").unwrap();
+        let mut writer = Writer::new();
+        writer.animations(&list);
+        let bytes = writer.into_vec();
+        let (rest, value) = bytes.split_at(bytes.len() - 9);
+        assert_eq!(value, [TRANSFORM, 4, 0, 0, 0, b'n', b'o', b'n', b'e']);
+        let (count, frame) = rest.split_last().unwrap();
+        assert_eq!(*count, 1);
+        for (count, values, decodes) in [(1, value.to_vec(), true), (2, value.repeat(2), false)] {
+            let bytes = [frame, &[count], &values].concat();
+            let read = Reader::new(&bytes).animations();
+            assert_eq!(
+                read,
+                decodes
+                    .then(|| list.clone())
+                    .ok_or(DecodeError::BadAnimation)
+            );
+        }
     }
 
     #[test]

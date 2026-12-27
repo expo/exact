@@ -498,7 +498,7 @@ pub fn run<T>(
 
 // One store per authored test. A fresh engine reads it before dependent initializers run.
 #[derive(Default)]
-pub(super) struct Settings(Mutex<std::collections::HashMap<String, String>>);
+pub struct Settings(Mutex<std::collections::HashMap<String, String>>);
 
 impl exact_core_plan::RootSettings for Settings {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
@@ -900,11 +900,15 @@ fn run_lines(
                 }
                 let op = match step {
                     Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
-                    _ => Op::TestPointerMount(node),
+                    Step::Drag { dx, dy, .. } => Op::TestPointerMount {
+                        node,
+                        by: [*dx, *dy],
+                    },
+                    _ => unreachable!("matched above"),
                 };
                 let answer = match call(client, op)? {
-                    Answer::TestScrollPort { horizontal } => {
-                        drag::scroll(client, step, node, horizontal)?
+                    Answer::TestScrollPort { horizontal, by } => {
+                        drag::scroll(client, step, node, horizontal, by)?
                     }
                     answer => answer,
                 };

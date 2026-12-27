@@ -1,7 +1,7 @@
 use crate::{
-    Corners, Glyph, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shape,
+    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shadow, Shape,
     atlas::{Atlas, MaskKey, Place},
-    lower::{Placed, placed},
+    lower::{Placed, UNCLIPPED, placed},
 };
 use exact_canonical_text::Mask;
 use exact_gpu_device::*;
@@ -22,9 +22,11 @@ const UNIFORM: u64 = 16 * (1 + PLACES as u64);
 const CHUNK: u32 = 64;
 /// The atlas's sides in texels. The first holds over a thousand glyphs of a 34-pixel font.
 const SIDES: [u32; 3] = [1024, 2048, 4096];
-/// Marks an instance that shows no texels, and one that shows its own texture's.
+/// Marks an instance that shows no texels, one that shows its own texture's from their first, and
+/// one that shows those at its own pixels.
 const NO_MASK: u32 = u32::MAX;
 const PICTURE: u32 = u32::MAX - 1;
+const DRAWN: u32 = u32::MAX - 2;
 /// Pictures this many screens away or nearer are wanted, and those this far or nearer kept.
 const WANTED: f32 = 1.;
 const KEPT: f32 = 2.;
@@ -93,12 +95,99 @@ impl Image {
     }
 }
 
-/// Consecutive instances of one group, and the box around them. A picture is alone in its own.
+impl Gradient {
+    /// The line and the ramp's length, which a gradient has in place of a hole's corners.
+    fn quad(&self) -> Quad {
+        Quad {
+            outer: self.shape,
+            hole: Shape {
+                edges: [0.; 4],
+                corners: Corners {
+                    x: self.line.map(|part| part as f32),
+                    y: [self.ramp.length as f32, 0., 0., 0.],
+                },
+            },
+            group: self.group,
+            colour: [255; 4],
+        }
+    }
+}
+
+impl Shadow {
+    /// Which cells repeat and how large a cell is are in place of the corners of the mask's box, or
+    /// of the hole that a shadow inside its box does not have.
+    fn quad(&self) -> Quad {
+        let ([column, row], [across, down]) = (self.middle, self.again);
+        if self.inset {
+            let [x, y, ..] = self.of.edges;
+            let [right, down_to] = [
+                self.origin[0] - x.floor() as i32,
+                self.origin[1] - y.floor() as i32,
+            ];
+            let [width, height] = self.mask.size;
+            return Quad {
+                outer: self.of,
+                hole: Shape {
+                    edges: [0.; 4],
+                    corners: Corners {
+                        x: [column, row, across, down].map(|cells| cells as f32),
+                        y: [
+                            self.cell as f32,
+                            right as f32,
+                            down_to as f32,
+                            (width + height * 4096) as f32,
+                        ],
+                    },
+                },
+                group: self.group,
+                colour: self.colour,
+            };
+        }
+        Quad {
+            outer: Shape {
+                edges: self.edges(),
+                corners: Corners {
+                    x: [column, row, across, down].map(|cells| cells as f32),
+                    y: [self.cell as f32, 0., 0., 0.],
+                },
+            },
+            hole: self.of,
+            group: self.group,
+            colour: self.colour,
+        }
+    }
+}
+
+/// The texture that an instance shows a part of.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Shows {
+    Atlas,
+    Picture(RasterKey),
+    /// What was drawn of a fade, by its index in the page.
+    Fade(usize),
+}
+
+/// Consecutive instances of one group in one fade, and the box around them. What does not show
+/// the atlas is alone in its own.
 pub(crate) struct Chunk {
     pub instances: Range<u32>,
     pub group: usize,
+    /// The group that decides which layer this is in. A fade is in one layer, with all in it.
+    pub mover: usize,
     pub bounds: [f32; 4],
-    pub picture: Option<RasterKey>,
+    pub shows: Shows,
+    /// The innermost fade around it.
+    pub fade: Option<usize>,
+    /// How many of [`Page::apart`] it is over.
+    pub over: usize,
+}
+
+/// A fade among the instances.
+struct Drawn {
+    /// The nearest fade around it.
+    within: Option<usize>,
+    /// The chunk that lays it on what is around it, if it draws anything.
+    chunk: Option<usize>,
 }
 
 /// An opaque box with square corners. Where one covers the screen, nothing under it shows.
@@ -116,14 +205,47 @@ pub(crate) struct Mark {
     pub hash: u64,
 }
 
-/// What one pass draws into a target: the colour it is cleared to, premultiplied, and ranges of
-/// instances, each with the picture that it shows if it is not of the atlas.
+/// The texture that a range of instances shows a part of: by its handle, or by its sheet's index.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Texels {
+    Atlas,
+    Picture(u32),
+    Sheet(usize),
+}
+
+type Draws = Vec<(Texels, Range<u32>)>;
+
+/// What is drawn into a target: the colour it is cleared to, premultiplied, and ranges of
+/// instances.
 pub(crate) struct Pass {
     pub clear: [u8; 4],
-    pub draws: Vec<(Option<u32>, Range<u32>)>,
+    pub draws: Draws,
+    /// What is drawn before, each into a clear sheet as large as the target. One shows only those
+    /// after it, so the last is drawn first.
+    pub sheets: Vec<Draws>,
 }
 
 impl Chunk {
+    pub fn picture(&self) -> Option<RasterKey> {
+        match self.shows {
+            Shows::Picture(key) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// Where it shows on a screen of this size.
+    fn shown(&self, screen: [f32; 2], placed: &[Placed]) -> Option<[f32; 4]> {
+        let Placed { offset, clip, .. } = placed[self.group];
+        let edges: [f32; 4] = std::array::from_fn(|i| {
+            let edge = self.bounds[i] + offset[i % 2];
+            match i {
+                0 | 1 => edge.max(clip[i]).max(0.),
+                _ => edge.min(clip[i]).min(screen[i - 2]),
+            }
+        });
+        (edges[0] < edges[2] && edges[1] < edges[3]).then_some(edges)
+    }
+
     /// How far it is from where it would show, in screens. Zero when it touches there.
     fn away(&self, screen: [f32; 2], placed: &[Placed]) -> f32 {
         let Placed { offset, clip, .. } = placed[self.group];
@@ -163,6 +285,11 @@ pub struct Renderer {
     pub(crate) chunks: Vec<Chunk>,
     pub(crate) covers: Vec<Cover>,
     pub(crate) marks: Vec<Mark>,
+    /// The page's fades, each after the one it is in.
+    fades: Vec<Drawn>,
+    /// The handle and size of each texture that fades are drawn into, and those outgrown.
+    sheets: Vec<(u32, [u32; 2])>,
+    outgrown: Vec<u32>,
     /// What the next frame writes: masks of the atlas, and the page's instances.
     masks: Vec<(Place, Mask)>,
     instances: Option<Vec<u8>>,
@@ -186,6 +313,22 @@ fn hash(item: &Item) -> u64 {
             }
             .write(PICTURE, &mut bytes);
         }
+        Item::Gradient(gradient) => {
+            gradient.ramp.hash(&mut out);
+            Quad {
+                group: 0,
+                ..gradient.quad()
+            }
+            .write(0, &mut bytes);
+        }
+        Item::Shadow(shadow) => {
+            shadow.mask.hash(&mut out);
+            Quad {
+                group: 0,
+                ..shadow.quad()
+            }
+            .write(0, &mut bytes);
+        }
         Item::Glyph(glyph) => {
             glyph.key.hash(&mut out);
             (glyph.origin, glyph.colour).hash(&mut out);
@@ -198,6 +341,10 @@ fn hash(item: &Item) -> u64 {
     bytes.hash(&mut out);
     out.finish()
 }
+
+/// The use of a texture that the CPU writes.
+const WRITTEN: TextureUsage =
+    TextureUsage(TextureUsage::TEXTURE_BINDING.0 | TextureUsage::COPY_DST.0);
 
 const EMPTY: Frame = Frame {
     commands: vec![],
@@ -249,6 +396,204 @@ fn destroy(frame: &mut Frame, index: u32) {
     ]);
 }
 
+/// The box around both.
+fn around(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|i| match i {
+        0 | 1 => a[i].min(b[i]),
+        _ => a[i].max(b[i]),
+    })
+}
+
+/// A page's instances while they are made.
+struct Instances<'a> {
+    page: &'a Page,
+    /// Where each group is in `slots`.
+    slot: Vec<Option<u32>>,
+    slots: Vec<usize>,
+    data: Vec<u8>,
+    chunks: Vec<Chunk>,
+    covers: Vec<Cover>,
+    marks: Vec<Mark>,
+    fades: Vec<Drawn>,
+    /// The fades around the next item, the outermost first: which, its first instance, and the
+    /// box around what is in it.
+    open: Vec<(usize, u32, Option<[f32; 4]>)>,
+    /// How many of [`Page::apart`] are before the next item.
+    over: usize,
+}
+
+impl<'a> Instances<'a> {
+    fn new(page: &'a Page) -> Self {
+        Self {
+            page,
+            slot: vec![None; page.groups.len()],
+            slots: vec![],
+            data: Vec::with_capacity((page.items.len() + page.fades.len()) * STRIDE as usize),
+            chunks: vec![],
+            covers: vec![],
+            marks: Vec::with_capacity(page.items.len() + page.fades.len()),
+            fades: vec![],
+            open: vec![],
+            over: 0,
+        }
+    }
+
+    fn next(&self) -> u32 {
+        self.data.len() as u32 / STRIDE
+    }
+
+    fn open(&mut self, fade: usize) {
+        self.fades.push(Drawn {
+            within: self.open.last().map(|(fade, ..)| *fade),
+            chunk: None,
+        });
+        self.open.push((fade, self.next(), None));
+    }
+
+    /// Whether the innermost open fade ends before this item.
+    fn ends(&self, item: usize) -> bool {
+        let last = self.open.last();
+        last.is_some_and(|(fade, ..)| self.page.fades[*fade].items.end <= item)
+    }
+
+    /// Ends the innermost open fade: what was drawn of it is laid on what is around it.
+    fn close(&mut self) {
+        let Some((nth, first, bounds)) = self.open.pop() else {
+            return;
+        };
+        let Some(edges) = bounds else {
+            return;
+        };
+        let fade = &self.page.fades[nth];
+        let quad = Quad {
+            outer: Shape {
+                edges,
+                ..Shape::default()
+            },
+            hole: Shape::default(),
+            group: fade.group,
+            colour: [255, 255, 255, fade.opacity],
+        };
+        let mut hash = DefaultHasher::new();
+        (self.next() - first, fade.opacity).hash(&mut hash);
+        self.fades[nth].chunk = Some(self.chunks.len());
+        self.add(quad, DRAWN, hash.finish(), Shows::Fade(nth));
+    }
+
+    fn item(&mut self, item: &Item, place: Option<Option<Place>>) {
+        let (quad, mask) = match (item, place) {
+            (_, Some(None)) => return,
+            (
+                Item::Glyph(Glyph {
+                    origin,
+                    group,
+                    colour,
+                    ..
+                }),
+                Some(Some(place)),
+            )
+            | (
+                Item::Outlined(Outlined {
+                    origin,
+                    group,
+                    colour,
+                    ..
+                }),
+                Some(Some(place)),
+            ) => (
+                masked(*origin, *group, *colour, place),
+                place.at[0] | place.at[1] << 16,
+            ),
+            (Item::Quad(quad), _) => (*quad, NO_MASK),
+            (Item::Image(image), _) => (image.quad(), PICTURE),
+            (Item::Gradient(gradient), Some(Some(place))) => {
+                (gradient.quad(), place.at[0] | place.at[1] << 16)
+            }
+            (Item::Shadow(shadow), Some(Some(place))) => {
+                (shadow.quad(), place.at[0] | place.at[1] << 16)
+            }
+            (Item::Glyph(_) | Item::Outlined(_) | Item::Gradient(_) | Item::Shadow(_), None) => {
+                unreachable!("they have masks")
+            }
+        };
+        let shows = match item {
+            Item::Image(image) => Shows::Picture(image.key),
+            _ => Shows::Atlas,
+        };
+        self.add(quad, mask, hash(item), shows);
+    }
+
+    fn add(&mut self, mut quad: Quad, mask: u32, hash: u64, shows: Shows) {
+        let at = self.next();
+        let edges = quad.outer.edges;
+        let groups = &self.page.groups;
+        self.marks.push(Mark { edges, hash });
+        let fade = self.open.last_mut().map(|(fade, _, bounds)| {
+            let here = reach(
+                groups,
+                quad.group as usize,
+                self.page.fades[*fade].group,
+                edges,
+            );
+            *bounds = Some(bounds.map_or(here, |bounds| around(bounds, here)));
+            *fade
+        });
+        let group = clipping(groups, quad.group as usize, edges);
+        quad.group = *self.slot[group].get_or_insert_with(|| {
+            self.slots.push(group);
+            self.slots.len() as u32 - 1
+        });
+        quad.write(mask, &mut self.data);
+        if let (NO_MASK, None, [red, green, blue, 255]) = (mask, fade, quad.colour)
+            && quad.outer.corners == Corners::default()
+            && quad.hole == Shape::default()
+        {
+            self.covers.push(Cover {
+                end: at + 1,
+                group,
+                edges,
+                colour: [red, green, blue],
+            });
+        }
+        let joins = |last: &Chunk| {
+            (last.group, last.fade, last.over) == (group, fade, self.over)
+                && last.instances.len() < CHUNK as usize
+                && (last.shows, shows) == (Shows::Atlas, Shows::Atlas)
+        };
+        match self.chunks.last_mut() {
+            Some(last) if joins(last) => {
+                last.instances.end = at + 1;
+                last.bounds = around(last.bounds, edges);
+            }
+            _ => self.chunks.push(Chunk {
+                instances: at..at + 1,
+                group,
+                mover: match self.open.first() {
+                    Some((fade, ..)) => self.page.fades[*fade].group as usize,
+                    None => group,
+                },
+                bounds: edges,
+                shows,
+                fade,
+                over: self.over,
+            }),
+        }
+    }
+}
+
+/// What a box in `group` can reach, as the group `from` around it places it: its own edges, or
+/// the clip that it moves in.
+fn reach(groups: &[Group], mut group: usize, from: u32, mut edges: [f32; 4]) -> [f32; 4] {
+    while group != from as usize {
+        if group == 0 {
+            return UNCLIPPED;
+        }
+        edges = groups[group].clip;
+        group = groups[group].within;
+    }
+    edges
+}
+
 impl Renderer {
     /// `key` names [`CANONICAL_WGSL`] baked for the device.
     pub fn new(key: ShaderKey, format: Format, first_handle: u32) -> Self {
@@ -268,6 +613,9 @@ impl Renderer {
             chunks: vec![],
             covers: vec![],
             marks: vec![],
+            fades: vec![],
+            sheets: vec![],
+            outgrown: vec![],
             masks: vec![],
             instances: None,
             spare: EMPTY,
@@ -281,93 +629,27 @@ impl Renderer {
         self.chunks.clear();
         self.covers.clear();
         self.marks.clear();
+        self.fades.clear();
         self.instances = None;
         self.draw_masks(&page.items)?;
         self.groups.clone_from(&page.groups);
-        self.slots.clear();
-        let mut slots = vec![None; page.groups.len()];
-        let mut chunks: Vec<Chunk> = vec![];
-        let mut covers = vec![];
-        let mut data = Vec::with_capacity(page.items.len() * STRIDE as usize);
-        let mut marks = Vec::with_capacity(page.items.len());
-        for item in &page.items {
-            let place = MaskKey::of(item).map(|key| self.atlas.places[&key]);
-            let (mut quad, mask) = match (item, place) {
-                (_, Some(None)) => continue,
-                (
-                    Item::Glyph(Glyph {
-                        origin,
-                        group,
-                        colour,
-                        ..
-                    }),
-                    Some(Some(place)),
-                )
-                | (
-                    Item::Outlined(Outlined {
-                        origin,
-                        group,
-                        colour,
-                        ..
-                    }),
-                    Some(Some(place)),
-                ) => (
-                    masked(*origin, *group, *colour, place),
-                    place.at[0] | place.at[1] << 16,
-                ),
-                (Item::Quad(quad), _) => (*quad, NO_MASK),
-                (Item::Image(image), _) => (image.quad(), PICTURE),
-                (Item::Glyph(_) | Item::Outlined(_), None) => unreachable!("they have masks"),
-            };
-            let at = data.len() as u32 / STRIDE;
-            let edges = quad.outer.edges;
-            marks.push(Mark {
-                edges,
-                hash: hash(item),
-            });
-            let group = clipping(&page.groups, quad.group as usize, edges);
-            quad.group = *slots[group].get_or_insert_with(|| {
-                self.slots.push(group);
-                self.slots.len() as u32 - 1
-            });
-            quad.write(mask, &mut data);
-            if let (Item::Quad(_), [red, green, blue, 255]) = (item, quad.colour)
-                && quad.outer.corners == Corners::default()
-                && quad.hole == Shape::default()
-            {
-                covers.push(Cover {
-                    end: at + 1,
-                    group,
-                    edges,
-                    colour: [red, green, blue],
-                });
+        let mut made = Instances::new(page);
+        let mut fades = page.fades.iter().enumerate().peekable();
+        let mut apart = page.apart.iter().peekable();
+        for (nth, item) in page.items.iter().enumerate() {
+            while apart.next_if(|(before, _)| *before <= nth).is_some() {
+                made.over += 1;
             }
-            let picture = match item {
-                Item::Image(image) => Some(image.key),
-                _ => None,
-            };
-            let joins = |last: &Chunk| {
-                last.group == group
-                    && last.instances.len() < CHUNK as usize
-                    && last.picture.is_none()
-                    && picture.is_none()
-            };
-            match chunks.last_mut() {
-                Some(last) if joins(last) => {
-                    last.instances.end = at + 1;
-                    last.bounds = std::array::from_fn(|i| match i {
-                        0 | 1 => last.bounds[i].min(edges[i]),
-                        _ => last.bounds[i].max(edges[i]),
-                    });
-                }
-                _ => chunks.push(Chunk {
-                    instances: at..at + 1,
-                    group,
-                    bounds: edges,
-                    picture,
-                }),
+            while let Some((fade, _)) = fades.next_if(|(_, fade)| fade.items.start <= nth) {
+                made.open(fade);
+            }
+            let place = MaskKey::of(item).map(|key| self.atlas.places[&key]);
+            made.item(item, place);
+            while made.ends(nth + 1) {
+                made.close();
             }
         }
+        self.slots = made.slots;
         self.rounds.clear();
         let mut seen = vec![false; page.groups.len()];
         for slot in &self.slots {
@@ -384,10 +666,11 @@ impl Renderer {
                 "the page has {cut} boxes that scroll or cut their content and {round} that are rounded, more than the canonical renderer has room for; fix: draw this page with the platform's renderer",
             ));
         }
-        self.chunks = chunks;
-        self.covers = covers;
-        self.marks = marks;
-        self.instances = Some(data);
+        self.chunks = made.chunks;
+        self.covers = made.covers;
+        self.marks = made.marks;
+        self.fades = made.fades;
+        self.instances = Some(made.data);
         Ok(())
     }
 
@@ -400,7 +683,7 @@ impl Renderer {
         let mut near: Vec<(f32, RasterKey)> = self
             .chunks
             .iter()
-            .filter_map(|chunk| Some((chunk.away(screen, &placed), chunk.picture?)))
+            .filter_map(|chunk| Some((chunk.away(screen, &placed), chunk.picture()?)))
             .filter(|(away, key)| *away <= WANTED && !self.pictures.contains_key(key))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -440,9 +723,9 @@ impl Renderer {
     ) -> Frame {
         let screen = [size.width as f32, size.height as f32];
         let placed = placed(&self.groups, scrolled);
-        let near = self.chunks.iter().filter(|chunk| chunk.picture.is_some());
+        let near = self.chunks.iter().filter(|chunk| chunk.picture().is_some());
         let near = near.filter(|chunk| chunk.away(screen, &placed) <= KEPT);
-        let near = near.filter_map(|chunk| chunk.picture).collect();
+        let near = near.filter_map(Chunk::picture).collect();
         let mut frame = self.begin();
         self.forget(&mut frame, &near);
         self.upload(&mut frame);
@@ -469,6 +752,13 @@ impl Renderer {
         if !self.ready {
             self.create(&mut frame);
             self.ready = true;
+        }
+        if self.fades.is_empty() {
+            let unused = self.sheets.drain(..).map(|(index, _)| index);
+            self.outgrown.extend(unused);
+        }
+        for index in std::mem::take(&mut self.outgrown) {
+            destroy(&mut frame, index);
         }
         let texture = self.texture(&mut frame);
         for (place, mask) in std::mem::take(&mut self.masks) {
@@ -509,9 +799,11 @@ impl Renderer {
             let [red, green, blue] = cover.colour;
             (cover.end, [red, green, blue, 255])
         });
+        let (draws, sheets) = self.visible(screen, placed, first..instances.end);
         Pass {
             clear,
-            draws: self.visible(screen, placed, first..instances.end),
+            draws,
+            sheets,
         }
     }
 
@@ -522,13 +814,63 @@ impl Renderer {
         target: Handle<TextureView>,
         screen: [f32; 2],
         placed: &[Placed],
-        Pass { clear, draws }: Pass,
+        Pass {
+            clear,
+            draws,
+            sheets,
+        }: Pass,
     ) {
         self.place(frame, screen, placed);
+        self.make_sheets(frame, sheets.len(), screen.map(|side| side as u32));
+        for (sheet, draws) in sheets.into_iter().enumerate().rev() {
+            let view = Handle::new(self.sheets[sheet].0, 1);
+            self.draw_into(frame, view, [0; 4], Some(screen), draws);
+        }
+        self.draw_into(frame, target, clear, None, draws);
+    }
+
+    /// Makes at least so many sheets that hold a target of this size.
+    fn make_sheets(&mut self, frame: &mut Frame, count: usize, size: [u32; 2]) {
+        for nth in 0..count {
+            let has = self.sheets.get(nth).copied();
+            let has = has.filter(|(_, has)| has[0] >= size[0] && has[1] >= size[1]);
+            if has.is_some() {
+                continue;
+            }
+            let index = self.next_texture;
+            self.next_texture += 1;
+            match self.sheets.get_mut(nth) {
+                Some(sheet) => {
+                    let grown = [0, 1].map(|axis| sheet.1[axis].max(size[axis]));
+                    // This frame may have drawn with the one before.
+                    self.outgrown.push(sheet.0);
+                    *sheet = (index, grown);
+                }
+                None => self.sheets.push((index, size)),
+            }
+            let size = self.sheets[nth].1;
+            let usage = TextureUsage::TEXTURE_BINDING | TextureUsage::RENDER_ATTACHMENT;
+            self.create_texture(frame, index, size, self.format, usage);
+        }
+    }
+
+    /// One pass. `part` is how much of the target it draws, from the top left, if not all.
+    fn draw_into(
+        &self,
+        frame: &mut Frame,
+        target: Handle<TextureView>,
+        clear: [u8; 4],
+        part: Option<[f32; 2]>,
+        draws: Draws,
+    ) {
         let atlas = self.texture.map_or(0, |(index, _)| index);
         let draws: Vec<_> = draws
             .into_iter()
-            .map(|(picture, range)| (picture.unwrap_or(atlas), range))
+            .map(|(texels, range)| match texels {
+                Texels::Atlas => (atlas, range),
+                Texels::Picture(index) => (index, range),
+                Texels::Sheet(sheet) => (self.sheets[sheet].0, range),
+            })
             .collect();
         let mut reads: Vec<u32> = draws.iter().map(|(texture, _)| *texture).collect();
         reads.sort_unstable();
@@ -549,6 +891,17 @@ impl Renderer {
         }));
         if let (Some((buffer, _)), false) = (self.buffer, draws.is_empty()) {
             frame.commands.push(Command::SetPipeline(self.handle()));
+            if let Some([width, height]) = part {
+                let [zero, one, width, height] = [0., 1., width, height].map(Scalar::new);
+                frame.commands.push(Command::SetViewport(Viewport {
+                    x: zero,
+                    y: zero,
+                    width,
+                    height,
+                    min_depth: zero,
+                    max_depth: one,
+                }));
+            }
             let mut bound = None;
             for (texture, Range { start, end }) in draws {
                 if bound.replace(texture) != Some(texture) {
@@ -636,44 +989,75 @@ impl Renderer {
         })
     }
 
-    /// Those of `among` whose chunks reach the screen, as few ranges as they make, each with the
-    /// picture that it shows.
+    /// Those of `among` whose chunks reach the screen, as few ranges as they make: what is drawn
+    /// on it, and what is drawn before into each sheet.
     fn visible(
         &self,
         screen: [f32; 2],
         placed: &[Placed],
         among: Range<u32>,
-    ) -> Vec<(Option<u32>, Range<u32>)> {
-        let mut out: Vec<(Option<u32>, Range<u32>)> = vec![];
+    ) -> (Draws, Vec<Draws>) {
+        // The sheet of each fade: the first after those of the fades around it where nothing else
+        // is in its place.
+        let mut sheet: Vec<Option<usize>> = vec![None; self.fades.len()];
+        let mut taken: Vec<Vec<[f32; 4]>> = vec![];
+        for (nth, fade) in self.fades.iter().enumerate() {
+            let first = match fade.within {
+                Some(around) => sheet[around].map(|around| around + 1),
+                None => Some(0),
+            };
+            let chunk = fade.chunk.map(|chunk| &self.chunks[chunk]);
+            let chunk = chunk.filter(|chunk| among.contains(&chunk.instances.start));
+            let shown = chunk.and_then(|chunk| chunk.shown(screen, placed));
+            let (Some(first), Some(shown)) = (first, shown) else {
+                continue;
+            };
+            let shown: [f32; 4] = std::array::from_fn(|i| match i {
+                0 | 1 => shown[i].floor(),
+                _ => shown[i].ceil(),
+            });
+            let apart = |other: &[f32; 4]| {
+                (0..2).any(|i| shown[i] >= other[i + 2] || other[i] >= shown[i + 2])
+            };
+            let free = (first..taken.len()).find(|at| taken[*at].iter().all(apart));
+            let at = free.unwrap_or(taken.len());
+            if at == taken.len() {
+                taken.push(vec![]);
+            }
+            taken[at].push(shown);
+            sheet[nth] = Some(at);
+        }
+        let mut out: Draws = vec![];
+        let mut sheets: Vec<Draws> = vec![vec![]; taken.len()];
         for chunk in &self.chunks {
             let instances =
                 chunk.instances.start.max(among.start)..chunk.instances.end.min(among.end);
-            if instances.is_empty() {
+            if instances.is_empty() || chunk.shown(screen, placed).is_none() {
                 continue;
             }
-            let texture = match &chunk.picture {
-                None => None,
-                Some(key) => match self.pictures.get(key) {
-                    Some((index, _)) => Some(*index),
-                    None => continue,
-                },
-            };
-            let Placed { offset, clip, .. } = placed[chunk.group];
-            let shown = (0..2).all(|axis| {
-                let start = chunk.bounds[axis] + offset[axis];
-                let end = chunk.bounds[axis + 2] + offset[axis];
-                start < clip[axis + 2].min(screen[axis]) && end > clip[axis].max(0.)
-            });
-            if shown {
-                match out.last_mut() {
-                    Some((last, range)) if *last == texture && range.end == instances.start => {
-                        range.end = instances.end;
-                    }
-                    _ => out.push((texture, instances)),
+            let texels = match chunk.shows {
+                Shows::Atlas => Some(Texels::Atlas),
+                Shows::Picture(key) => {
+                    let known = self.pictures.get(&key);
+                    known.map(|(index, _)| Texels::Picture(*index))
                 }
+                Shows::Fade(fade) => sheet[fade].map(Texels::Sheet),
+            };
+            let into = match chunk.fade {
+                None => Some(&mut out),
+                Some(fade) => sheet[fade].map(|sheet| &mut sheets[sheet]),
+            };
+            let (Some(texels), Some(into)) = (texels, into) else {
+                continue;
+            };
+            match into.last_mut() {
+                Some((last, range)) if *last == texels && range.end == instances.start => {
+                    range.end = instances.end;
+                }
+                _ => into.push((texels, instances)),
             }
         }
-        out
+        (out, sheets)
     }
 
     /// Gives every mask of `items` a place in the atlas. An atlas that is full starts again,
@@ -707,7 +1091,7 @@ impl Renderer {
         let index = self.next_texture;
         self.next_texture += 1;
         self.texture = Some((index, side));
-        self.create_texture(frame, index, [side; 2], Format::R8Unorm);
+        self.create_texture(frame, index, [side; 2], Format::R8Unorm, WRITTEN);
         index
     }
 
@@ -737,7 +1121,7 @@ impl Renderer {
         let bytes = new.iter().map(|(_, _, pixels)| pixels.len()).sum();
         frame.bytes.reserve_exact(bytes);
         for (index, [width, height], pixels) in new {
-            self.create_texture(frame, index, [width, height], Format::Rgba8Unorm);
+            self.create_texture(frame, index, [width, height], Format::Rgba8Unorm, WRITTEN);
             let bytes = append(frame, &pixels);
             let region = Rect {
                 x: 0,
@@ -757,6 +1141,7 @@ impl Renderer {
         index: u32,
         [width, height]: [u32; 2],
         format: Format,
+        usage: TextureUsage,
     ) {
         let view = Handle::new(index, 1);
         frame.commands.extend([
@@ -765,7 +1150,7 @@ impl Renderer {
                 TextureDesc {
                     size: Size { width, height },
                     format,
-                    usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                    usage,
                     samples: SampleCount::One,
                     layers: 0,
                 },

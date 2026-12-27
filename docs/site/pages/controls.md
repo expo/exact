@@ -1,6 +1,6 @@
 # Controls on each host
 
-Write a control in Contract with its HTML name, such as `button`, `select` or `input type="range"`. Add an ARIA role where needed, such as `role="tablist"`. A host can accept a control before it can draw it. The table shows both results for the six hosts that `exact check <host>` supports. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
+Write a control in Contract with its HTML name, such as `button`, `select` or `input type="range"`. Add an ARIA role where needed, such as `role="tablist"`. For each control it lists, the table shows which of the six hosts that `exact check <host>` supports draw it and which refuse it. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
 
 ## Which control each host draws
 
@@ -13,6 +13,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
+| Wheel (`select appearance="-exact-wheel"`) | Refused | Yes | Refused | Refused | Refused | Refused |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Stepper (`input type="range" appearance="-exact-stepper"`) | Refused | Yes | Yes | Refused | Refused | Refused |
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
@@ -21,14 +22,15 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Yes | Refused |
 | File (`input type="file"`) | Refused | Yes | Yes | Refused | Yes | Refused |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
+| Interval bar (`progress start=… end=…`) | Refused | Yes | Yes | Yes | Refused | Refused |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
 
 "Refused" means `exact check` refuses the control. Each host draws these controls where the table says "Yes":
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
-- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
+- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UIPickerView` (wheel), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) covers the controls marked "Not yet".
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) names what to use instead of a radio button or a colour input, both of which Android refuses.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
@@ -349,7 +351,7 @@ component App:
       text `Reading on ${day}`
 ```
 
-Each value is a local calendar day in `YYYY-MM-DD` form. Disabled options, invalid dates and days outside `min` and `max` get no dot. Updating `history` while the calendar is open keeps the visible month and selected day and sends no `input` or `change`. Omit `-exact-list-only` to allow any day in range. Only iOS supports this restriction.
+Each value is a local calendar day in `YYYY-MM-DD` form. Disabled options, invalid dates and days outside `min` and `max` get no dot. Updating `history` while the calendar is open keeps the visible month and selected day and sends no `input` or `change`. Omit `-exact-list-only` to allow any day in range. Only iOS supports this restriction. `exact check ios` refuses a date input in an app with a `canvas` drawn by `data/`.
 
 ## Edit a record field
 
@@ -415,6 +417,8 @@ component App:
           option id value=id
       button "Show business plan" press=add
 ```
+
+On iOS, write `select bind=plan appearance="-exact-wheel" aria-label="Plan":` in the example above to keep the choices visible on a wheel. The wheel centers the option whose value matches `plan`, even when you insert an option above it. Turning the wheel or adjusting it with VoiceOver updates the same binding. Use one line per option and leave out group headings. Omit `appearance` for the menu or when targeting other platforms.
 
 On Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these two hosts, put a button for each choice in a column (`select.options`).
 
@@ -493,7 +497,7 @@ Give each option its own `value`. Labels can repeat. If the action leaves the st
 
 ### Open a long list of choices as a page
 
-On iOS, a `select` opens a menu. When the choices are too many for a menu, write `navigationPresentation="push"` on the `select`. Its row then opens the choices as a page of the navigation stack, with a checkmark on the current one:
+On iOS, a `select` opens a menu by default. When the choices are too many for a menu, write `navigationPresentation="push"` on the `select`. Its row then opens the choices as a page of the navigation stack, with a checkmark on the current one:
 
 ```contract
 routes nav:
@@ -738,7 +742,26 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 `input type="range"` follows HTML's rules. `min` is 0 and `max` is 100 by default, and a `max` below `min` becomes `min`. `step` is 1 by default, and `step="any"` removes it. A value is held between `min` and `max` and moved to the nearest step from `min`. A range with no `value` shows the midpoint.
 
-`progress` with a `value` is a bar, and without one a spinner. `max` is 1 unless it is a number above 0, and `value` is 0 unless you give one, held between 0 and `max`. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
+Give `progress` a `value` for a bar. Its range runs from 0 to `max` (1 by default or if `max` is zero or negative). A plain `progress` shows a spinner. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
+
+On iOS, macOS and Android, a bar can also show how much of an interval has elapsed. Give it `start` and `end` in Unix milliseconds, with `end` after `start`. Omit `value` and `max`. Add `format="countdown"` to show the fraction left. Use the same end time on a `time` label.
+
+```contract
+component StudyBreak:
+  resource wall = exactTime()
+  state started = 0 persist
+  derive finish = started + 120000
+  action begin:
+    started = wall.epochAtZero + performanceNow()
+  view:
+    column gap=12 padding=24:
+      if started > 0:
+        time datetime=finish format="countdown" testId="left"
+        progress start=started end=finish format="countdown" aria-label="Time left"
+      button "Start break" press=begin testId="start"
+```
+
+The host updates both displays without a `task`. The app saves the start time once per press, so opening it again after 45 seconds shows 75 seconds left and a bar that is 62.5% full. At the deadline the countdown stops at zero and the bar stays empty until the next press.
 
 For a compact playback control on iOS 26 or later, set `appearance="-exact-thumbless"`. You can still scrub the track and adjust the value with VoiceOver. Switch back to `"auto"` to show the thumb at the same position. If you switch during a drag, the new appearance takes effect when the drag ends. The switch sends no `input` or `change`. Earlier iOS versions keep the thumb. Other hosts refuse `"-exact-thumbless"`, so use it in the iOS entry.
 
@@ -922,7 +945,7 @@ Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last col
 | Part | Props | Passes `exact check` on |
 | --- | --- | --- |
 | `Badge` | `label: string`, `tint: string?`, `ink: string? = none` | All six |
-| `Count` | `value: number` | Web, Android; [only in a `link` of a grouped list](interactions.md#show-a-count-on-a-link) |
+| `Count` | `value: number` | Web, Android, iOS, macOS; [only in a `link` of a grouped list](interactions.md#show-a-count-on-a-link) |
 | `RowText` | `title: string`, `detail: string`, `value: string?` | Web, Android, macOS, Linux, Windows |
 | `StatBar` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, Android, macOS |
 | `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS, Windows |

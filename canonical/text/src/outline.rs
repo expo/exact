@@ -127,6 +127,20 @@ pub fn rasterize(key: &GlyphKey) -> Option<Mask> {
     fill(&lines(key)?, Rule::NonZero, ANYWHERE)
 }
 
+/// The leftmost and rightmost ink of a glyph between two heights, in pixels from its origin, down
+/// and to the right. `None` when it has none there.
+pub fn crossing(key: &GlyphKey, [top, bottom]: [f64; 2]) -> Option<[f64; 2]> {
+    let lines = lines(key)?;
+    let within = lines.iter().filter_map(|line| {
+        let (from, to) = (line.from[1].max(top), line.to[1].min(bottom));
+        (from < to).then(|| [line.x(from), line.x(to)])
+    });
+    let ends =
+        |[left, right]: [f64; 2], [a, b]: [f64; 2]| [left.min(a).min(b), right.max(a).max(b)];
+    let [left, right] = within.fold([f64::MAX, f64::MIN], ends);
+    (left < right).then_some([left, right])
+}
+
 fn lines(key: &GlyphKey) -> Option<Vec<Line>> {
     let font = inter();
     let size = f32::from_bits(key.size);

@@ -1,14 +1,14 @@
 //! The commands of `exact-android-tool`, which the Android build script runs.
 use crate::{
     self as host, build, build_game, build_rust_modules, generate_world_table,
-    parse_verify_hybrid_args, preflight, read_plan, stage_delivery, stage_hybrid, surfaces,
-    verify_hybrid_apk, Baker, Product, Result,
+    parse_verify_hybrid_args, preflight, read_plan, stage_assets, stage_delivery, stage_hybrid,
+    surfaces, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>], exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>], exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
 fn command(args: Vec<OsString>) -> Result<()> {
     match args.as_slice() {
@@ -116,7 +116,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;
             let manifest = contract::Manifest::read(Path::new(app))?;
-            print!("{}", manifest.native_streams(&plan, true, false)?);
+            print!("{}", manifest.android_streams(&plan, true)?);
         }
         [command, plan_file, out_file, streams @ ..]
             if command == "gen-launch-exls" && streams.len() <= 1 =>
@@ -181,7 +181,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 plan.uses_tap_positions()
                     || plan.reads_mouse_record()
                     || exact_core_link::plan_uses_context_menus(&plan)
-                    || exact_core_plan::pointer_events(&plan),
+                    || exact_core_plan::pointer_events(&plan)
+                    || exact_core_plan::pinches(&plan),
             );
             flag("text_root", host::is_fixed_text(&plan));
             flag("viewport_scheme", host::reads_viewport_scheme(&plan));
@@ -192,6 +193,9 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let plan = read_plan(Path::new(plan_file))?;
             let path = |arg| Path::new(arg);
             build_rust_modules(&plan, path(app_dir), path(cache), path(out_dir))?;
+        }
+        [command, app, stage] if command == "stage-assets" => {
+            stage_assets(Path::new(app), Path::new(stage))?;
         }
         [command, app, stage, facts, modules] if command == "stage-delivery" => {
             let path = |arg| Path::new(arg);

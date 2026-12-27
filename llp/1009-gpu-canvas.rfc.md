@@ -23,7 +23,7 @@
 | `1009/touch-rows` | On iOS each visible row is an element that stays the same when its text changes, and the rows with the cursor or the selection are marked (D15). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test touch_rows` | holds |
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/glyphs-by-name` | A surface draws in the font that it names: the system's monospaced one, whose ASCII characters are all as wide as its metrics say, or one that the Contract declares (D11). | `cargo test --manifest-path game/Cargo.toml -p exact-game-os-text apple_glyphs` | holds |
-| `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture (D3, D16). | `xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
+| `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture. Four terminals run beside a live Rust query, each with its own lines, size and rest, and a fifth says why it does not (D3, D16, D18). | `xvfb-run -a -s "-screen 0 1280x1024x24" dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
 | `1009/linux-canvas-wayland` | On Wayland, at scales of 1, 1.25, 1.5 and 2, a surface has the monitor's pixels, each drawn in one pixel of the monitor, and hears a press in the pixel under the pointer. After a change of scale or of its place it is right again. At rest and without opacity it draws nothing and asks for no frame. In a minimised window it draws only the single frames that the shell asks for (D3, D16). | `python3 host/linux/trials/gtk/surface_wayland_test.py "$EXACT"` | holds |
 | `1009/web-rests` | In a browser a surface at rest asks for no animation frame, and one without WebGPU tells `error=` once (D17). | `bun test gpu/surface/web/tests/surface-browser.test.mjs` | holds |
 
@@ -201,9 +201,9 @@ no gap between them.
 | Host | State |
 |---|---|
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
-| Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone and that one surface runs at a time. |
+| Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android | Built from API 30, the level that a game needs. The surface fills the window behind the page, which paints no ground of its own while the surface has a picture. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
+| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
 | Windows | The packaged window uses the Vulkan library of D16. It sends arguments, mouse input, wheel steps, physical keys, focus and messages. It delivers records and failures. GDI draws glyphs from installed fonts. The accessibility tree uses the canvas label. |
 
 On Windows the build writes `surface.dll` beside the app and links its digest into the app's
@@ -219,6 +219,13 @@ it loads the file. The window and the library meet at a versioned C interface, a
 1231.000 D11). The surface draws on a Vulkan device of its own, on its own thread, and hands the window
 a copy of the pixels in the canvas's physical size. A surface at rest hands over nothing.
 
+An app may have such canvases beside its live Rust queries (LLP 1231.000 D28), its own modules (LLP
+1231.000 D29) or a device-local collection. A change to the collection's rows leaves the surfaces as they
+are: each lives as long as its canvas. An account's collection has none yet, because its window shows
+several sessions, in which two canvases can have the same node. The worker of the queries is a file of its own beside `surface.so`, and the presenter that
+the build links for a module opens `surface.so` as any other does. It uses the system's `dlopen` and no
+crate for that, so such an app needs no other lock file of the SDK.
+
 At a scale such as 1.25 a canvas can start between two pixels of the monitor. The window draws the copy
 from the nearest pixel on and does not resize it, so a line of one pixel stays one. A pointer's place
 counts from there too. The copy can therefore reach up to half a pixel past the canvas, and the window
@@ -233,20 +240,25 @@ would bring the games' session with it.
 - The worker and the module load when the canvas first meets the screen. The worker presents to the
   canvas through an `OffscreenCanvas`, and asks for no frame while the canvas is off the screen or has
   no size, or while its page is hidden.
+- On a faster display the worker leaves out the updates that would take `Next` past 120 Hz. A frame for
+  an event, a resize or a wake does not wait, because it shows what a person just did.
 - `session_new` only allocates. `open` then mounts the surface, because the glue of wasm-bindgen takes
   the module's exports after it is instantiated, and `new` may call it.
 - The publisher runs no compiler, so the CLI hands it a function that runs Cargo, on a crate that it
-  writes under the app's `target`.
+  writes under the app's `target`. Cargo lists the sources of a build that passed. After one that failed,
+  `exact dev` watches the surfaces' crates and every local crate that they take.
 - A crate that uses wasm-bindgen gets that tool's glue beside the module. Another crate needs no tool.
 - An app that mounts no surface publishes the bytes that it had.
 
 ## 6. Several surfaces
 
-**D18. Up to four surfaces run in a session on iOS, macOS and Windows, each with its own device and thread.**
+**D18. Up to four surfaces run in a session on iOS, macOS, Linux and Windows, each with its own device and thread.**
 The view that would be the fifth ends with a reason that names it, and `error=` hears it. It does not
-start when another leaves, as no ended surface does. The host counts the running surfaces among the
-session's views, so nothing is process-wide. Linux runs one, and a browser gives each canvas a worker
-without a limit, where several have not been tried. In the iOS simulator each one more adds 3 to 4 MB
+start when another leaves, as no ended surface does. An ended one leaves its place to another. The host
+counts the running surfaces among the session's views, so nothing is process-wide. On Linux the window
+hears which canvases a turn of the app removed before it mounts the new ones, so a pane can take the place
+of another in one turn. A browser gives each canvas a worker without a limit, where several have not been
+tried. In the iOS simulator each one more adds 3 to 4 MB
 to the app's memory, and about 2 s of CPU time to a minute in which every cell of 200 by 60 changes in
 each frame. Four then draw 3 % fewer frames than one, and at rest none wakes the app (the recipe
 `gpu-module` has the table). A device that they share would save little of that, so it stays deferred

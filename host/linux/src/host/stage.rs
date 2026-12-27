@@ -338,7 +338,7 @@ impl<
                 let whole = arguments.get(1) == Some(&Value::Bool(true));
                 self.asks.push((id.into(), asks::Ask::Reload { whole }));
             }
-            #[cfg(feature = "pages")]
+            #[cfg(any(feature = "pages", feature = "reader"))]
             ("navigate", Some(id)) => {
                 let address = arguments.get(1).and_then(Value::as_str).unwrap_or_default();
                 match exact_core_link::reader::page_address(address) {
@@ -349,14 +349,14 @@ impl<
                     }
                 }
             }
-            #[cfg(feature = "pages")]
+            #[cfg(any(feature = "pages", feature = "reader"))]
             ("traverseHistory", Some(id)) => {
                 if let Some(Value::Number(delta)) = arguments.get(1) {
                     self.asks
                         .push((id.into(), asks::Ask::Traverse(*delta as i32)));
                 }
             }
-            #[cfg(feature = "pages")]
+            #[cfg(any(feature = "pages", feature = "reader"))]
             ("stopLoading", Some(id)) => self.asks.push((id.into(), asks::Ask::Stop)),
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
@@ -846,7 +846,7 @@ impl<
             #[cfg(feature = "artwork")]
             artwork: self.artwork.as_deref(),
             #[cfg(feature = "dialogs")]
-            actions: self.dialogs.actions,
+            actions: self.dialogs.as_ref().and_then(|d| d.actions),
             plan: self.engine.plan(),
             #[cfg(feature = "places")]
             places: self.places,

@@ -53,7 +53,7 @@ final class FadedHolesTest {
         if (kind == KIND_VIDEO) {
             canvas.setVideoAncestorCheck(id -> id == 1);
             canvas.setVideoVisibleCheck$main(id -> ExactVideoHost.Companion.projectVideoGeometry(
-                    scene, list, 0, canvas::gestureTransform$main) != null);
+                    scene, list, 0, 0, canvas::gestureTransform$main) != null);
             canvas.setVideoPreLayerPunch((c, node, w, h, d, vh, hidden, transform, punch) -> {
                 VideoGeometryKt.punchMediaDescendants(c, scene, node, w, h, d, vh, hidden,
                         transform, canvas.getVideoAncestorCheck(), punch, 0);
@@ -109,7 +109,7 @@ final class FadedHolesTest {
             paint.setColor(0xff123456);
             if (c != null) c.drawRect(0f, 0f, w, h, paint);
             return node == list;
-        }));
+        }, id -> null));
         var seen = shown();
         test.expect(seen.equals(List.of("layer", "layer", "ff00ffff", "ff123456", "ffff0000")), "a stacked video: " + seen);
     }
@@ -140,7 +140,7 @@ final class FadedHolesTest {
         if (stacked) canvas.setVideoPaint$main(new VideoPaint((node, c, w, h) -> Unit.INSTANCE, () -> Unit.INSTANCE, (node, c, w, h) -> {
             if (c != null) frames[0]++;
             return node == list;
-        }));
+        }, id -> null));
         var context = canvas.getContext();
         var root = new android.widget.FrameLayout(context);
         var controls = new ExactVideoControls(context, root, scene, list.getId(), canvas,
@@ -244,7 +244,7 @@ final class FadedHolesTest {
         }, () -> {
             frames[0]++;
             return Unit.INSTANCE;
-        }, null));
+        }, null, id -> null));
         if (still) canvas.getEdges$main().setBehind(List.of(id -> id == 3));
         test.drag();
         test.context.edgeStretched = stretched;

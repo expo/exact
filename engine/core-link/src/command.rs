@@ -102,6 +102,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-page", features::host_facts::reads_window_visibility),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
+    ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-pointer-events", features::pointer_events),
     ("--has-popover-anchor", |plan| {
@@ -122,6 +123,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pull-refresh", link::plan_uses_refresh),
     ("--has-reduced-motion", link::plan_uses_reduced_motion),
     ("--has-resize", link::plan_uses_resize),
+    ("--has-reveal-results", |plan| {
+        !plan.reveal_actions().is_empty()
+    }),
     ("--has-root-settings", |plan| plan.root_settings_required()),
     ("--has-rounded-clips", link::plan_uses_android_rounded_clips),
     ("--has-route-sheets", link::plan_uses_route_sheets),
@@ -177,6 +181,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video", link::plan_uses_video),
     ("--has-video-alpha", native_tables::stacked_video),
     ("--has-video-controls", link::plan_uses_video_controls),
+    ("--has-video-part", |plan| {
+        native_tables::video_parts(plan).next().is_some()
+    }),
     ("--has-video-picture", native_tables::drives_picture),
     ("--has-video-policy", |plan| {
         plan.bindings

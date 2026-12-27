@@ -188,18 +188,18 @@ pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::kinds;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, enclosing_row, file_drop_filter, file_input,
     file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton,
     key_surfaces, keyboard_dismissal, mount_parents, names_shortcut, needs_clips,
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
-    node_bindings, own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look,
-    pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags,
-    selection_events, shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, text_fields,
-    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
+    node_bindings, own_spinbutton, permanent_title, pinches, plain_line, pointer_events,
+    pressed_look, pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner,
+    scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
+    snap_changes, text_fields, unkept_date_step, uses_display_corner, vertical_input, BindingKey,
+    Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -346,6 +346,21 @@ use columns::rule_of;
 pub struct Bodies {
     pub admits: Option<fn(&[u8]) -> bool>,
     pub lower: BodyLink,
+}
+
+impl Bodies {
+    /// A replacement for a single text node can introduce literal table tags.
+    pub const LITERAL_STRINGS: Self = Self {
+        admits: Some(|wire| direct(wire, Opcode::Str).is_some()),
+        lower: |wire| {
+            direct(wire, Opcode::Str).ok_or("expected a literal string")?;
+            exact_core_eval::lower_linked(wire, |op, _| match op {
+                Opcode::Str => Some(exact_core_eval::op::string),
+                Opcode::Return => Some(exact_core_eval::op::finish),
+                _ => None,
+            })
+        },
+    };
 }
 
 /// The immutable plan's decoder and its matching admission check. Keep the
@@ -563,6 +578,11 @@ pub fn default_focus(plan: &Plan) -> bool {
 /// Whether an element names keys that press it.
 pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+}
+
+/// Whether a select presents its options on an inline wheel.
+pub fn select_wheel(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SelectWheel)
 }
 
 /// Whether a range can show its track without a thumb.
@@ -814,6 +834,15 @@ pub fn orientationlock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Orientationlock)
 }
 
+/// Effective binding keys after the host has selected the looks it plays.
+pub fn needs_live_time(has: impl Fn(&str) -> bool) -> bool {
+    has("prop.datetime") || has("prop.start")
+}
+
+pub fn needs_transitions(has: impl Fn(&str) -> bool) -> bool {
+    has("style.transition") || has("style.layout_transition")
+}
+
 pub fn sets_root_font(used: &Counts) -> bool {
     used.contains_key(support::ROOT_FONT_KEY)
 }
@@ -959,8 +988,12 @@ impl Links {
     }
 
     fn admission_host(self) -> AdmissionHost {
-        // The test runner can select UIKit without a presenter. Linux can select GTK.
-        #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
+        // The test runner can select UIKit and Linux can select GTK. An APK always
+        // uses its compiled presenter, even when it can load another plan.
+        #[cfg(all(
+            not(target_os = "android"),
+            any(not(exact_core_product), not(exact_native), target_os = "linux")
+        ))]
         if let Some(host) = self.native.and_then(|t| t.host) {
             return host;
         }
@@ -1021,8 +1054,12 @@ impl Links {
             // UIKIT_TEST drives resize and pointer handlers directly and draws nothing. A
             // native presenter still has to implement each capability.
             if authored
-                && (matches!(key, "handlers.event.resize" | "value.style.user_select")
-                    || support::drawing_value(key))
+                && (matches!(
+                    key,
+                    "handlers.event.resize"
+                        | "handlers.event.truncationchange"
+                        | "value.style.user_select"
+                ) || support::drawing_value(key))
             {
                 return Some(Lower::Metadata);
             }
@@ -1118,7 +1155,7 @@ impl Links {
                 .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
@@ -1128,19 +1165,19 @@ impl Links {
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
-                    "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
+                    "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror" | "handlers.event.newwindow")))
                 .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
                         || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
-                .or_else(|| metadata(players && apple && key == native_tables::SPEED_EVENT.1))
+                .or_else(|| metadata(players && apple
+                    && (key == native_tables::SPEED_EVENT.1 || key == native_tables::SEEK_EVENT.1)))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
-                .or_else(|| metadata((appkit || authored || host == AdmissionHost::AndroidCanvas) && matches!(key,
-                    "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
-                .or_else(|| metadata((authored || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointercancel"))
+                .or_else(|| metadata((apple || authored || host == AdmissionHost::AndroidCanvas) && matches!(key,
+                    "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 // A range tells the start and the end of a press. The walk refuses other elements.
@@ -1156,14 +1193,16 @@ impl Links {
                     "command.motion.then" => support::MOTION_RESULTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
-                    "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
+                    "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
+                    "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     // A test answers it. No native host can yet.
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.setRangeText" => apple,
-                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
+                    "command.showPicker" => uikit,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))
@@ -1213,7 +1252,7 @@ impl Links {
         inspect_selected::<DATA, SELECT, false>(
             p.into(),
             self.target_lookup::<SELECT>(host),
-            host,
+            |_| host,
             &mut code::Scan::default(),
             self,
             site,
@@ -1261,7 +1300,7 @@ impl Links {
         inspect_selected::<DATA, SELECT, DOCUMENT>(
             input,
             self.lookup::<SELECT>(),
-            self.admission_host(),
+            Self::admission_host,
             &mut code::Scan::default(),
             self,
             |_, _| {},

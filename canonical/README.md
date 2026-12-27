@@ -19,21 +19,22 @@ its layers and says when the GPU is `done`. It gives a submitted frame back with
 the next one takes no new memory. `apple/src/layers.rs` is such a host, for Core Animation. A
 window system that takes no textures is given whole frames, from `Renderer`.
 
-`apple/` is the archive that a Mac app with `"renderer": "canonical"` links (D11).
-`include/Canonical.h` is all that the host calls. The host's side is
-`host/macos/swift/Canonical.swift`, and `apple/tool/src/build/canonical.rs` builds the archive.
+`apple/` is the archive that a Mac or iOS app with `"renderer": "canonical"` links (D11, D15).
+`include/Canonical.h` is all that the hosts call. Their side is `host/macos/swift/Canonical.swift`
+and `apple/swift/Canonical.swift`, and `apple/tool/src/build/canonical.rs` builds the archive.
 
 `text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
 shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it
 is built with `--cfg exact_tier2_text`, and pictures with `--cfg exact_typography --cfg
-exact_canvas_images`, and vectors with `--cfg exact_vectors`, so every build that uses this renderer
-sets all four.
+exact_canvas_images`, vectors with `--cfg exact_vectors`, and opacities and gradients with `--cfg
+exact_native`, so every build that uses this renderer sets all five.
 
 ## Checks
 
 `cargo test -p exact-canonical --lib` and `cargo test -p exact-canonical-text` need no GPU. The pixel
 tests draw on one, and need `export RUSTFLAGS='--cfg exact_tier2_text --cfg exact_typography --cfg
-exact_canvas_images --cfg exact_vectors'`.
+exact_canvas_images --cfg exact_vectors --cfg exact_native --cfg exact_host_appkit'`. The last is there
+because the engine refuses a page with a gradient unless its host draws one.
 
 On a Mac with Xcode:
 
@@ -56,8 +57,8 @@ After a change to `canonical.wgsl`, the Linux tests name the new digest for
 software driver: run `EXACT_CANONICAL_WRITE=1` with the filter `every_device`, and look at the
 difference before you commit it.
 
-`checks/page/` draws pages of apps to pictures, and names what this renderer refuses of each. Add
-`--cfg exact_native` to the flags, and name a folder and the pages, each an app and a path in it:
+`checks/page/` draws pages of apps to pictures, and names what this renderer refuses of each. Name a
+folder and the pages, each an app and a path in it:
 
 ```sh
 EXACT_PAGES=/tmp/pages cargo run --manifest-path canonical/checks/Cargo.toml --example page -- shop shop/product/hearthline

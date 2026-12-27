@@ -147,7 +147,7 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some(enabled) = presentation.selection {
         side(sides, exact_scene::TextSelection::new(node, enabled.into()));
     }
-    // AppKit presents only swipes.
+    // AppKit shares a gesture bridge for swipes and pans.
     if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))
         && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
     {

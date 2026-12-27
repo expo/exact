@@ -51,6 +51,8 @@ pub(crate) struct Window {
     pub recycle: bool,
     pub item_only_key: bool,
     images: bool,
+    /// The page around the list can be covered while the window scrolls another one.
+    covered: bool,
     pub row_root: usize,
 }
 
@@ -324,6 +326,10 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             // A constrained ancestor can shrink the auto-overflow list into its own port.
             let owner = plan.node(site);
             let kind = NodeType::from_wire(owner.node_type);
+            // The window scrolls this box. Its own admission checks the boxes around it.
+            if crate::page_scroll::scrolls(plan, site) {
+                break;
+            }
             (!matches!(kind, Some(NodeType::ScrollView | NodeType::List))
                 && in_flow(&owner)
                 && !any_style(&owner, &[OverflowY, OverflowX])
@@ -416,14 +422,20 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     // Section margins collapse in ordinary flow. An absolute slot already
     // includes the preceding section's full bottom margin in its measured height.
     let (section_spacing, section_gap) = if sectioned {
-        // Contract proves each margin is a fixed length across rows and modes.
+        // Contract checks the section margins. Its footer can still depend on layout or mode.
         let top = fixed_margin(plan, &crate::mode::style(plan, &row, MarginTop)?)?;
         if let Some((bare, bottom)) = chosen_bottom {
             // The stylesheet collapses the chosen margin with the next section's top.
             (Some((0., top)), Some(SectionGap { top, bare, bottom }))
         } else {
-            let bottom = crate::mode::style(plan, &row, MarginBottom)?;
-            let inset = top.min(fixed_margin(plan, &bottom)?);
+            // The browser collapses a permanent footer's margin through its section
+            // inside the slot. Only the part of the next top beyond both margins remains.
+            let bottom = fixed_margin(plan, &crate::mode::style(plan, &row, MarginBottom)?)?;
+            let footer = plan
+                .nodes_at(Some(NodesId(root as u32)), Some(arm))
+                .find_map(|(site, node)| footer_margin(plan, NodesId(site as u32), &node))
+                .unwrap_or(0.);
+            let inset = top.min(bottom.max(footer));
             (Some((top - inset, inset)), None)
         }
     } else {
@@ -467,6 +479,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         recycle,
         item_only_key,
         images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
+        covered: document && crate::page_scroll::selected(plan) && crate::routes::layered(plan),
         row_root: root,
     })
 }
@@ -481,6 +494,29 @@ fn margin_length(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<f6
 
 fn fixed_margin(plan: &Plan, binding: &BindingsRow) -> Option<f64> {
     margin_length(plan, binding, &scalar_literal(plan, binding.expr)?)
+}
+
+/// The rail uses one inset for every row and every mode the footer can take.
+fn footer_margin(plan: &Plan, site: NodesId, node: &NodesRow) -> Option<f64> {
+    let binding = exact_core_plan::lists::section_footer_margin(plan, node)?;
+    let value = scalar_literal(plan, binding.expr)?;
+    if let Value::Number(_) = value {
+        return positive(value);
+    }
+    let mut margin = None;
+    for tuple in crate::mode::control_tuples(plan, site) {
+        let (style, _) = crate::mode::read(plan, &binding, &value, tuple).ok()?;
+        let Dimension::Points(px) = style.margin_bottom else {
+            return None;
+        };
+        if px <= 0.
+            || style.relative.get(StyleId::MarginBottom).is_some()
+            || *margin.get_or_insert(px) != px
+        {
+            return None;
+        }
+    }
+    margin.map(f64::from)
 }
 
 /// The margins around a section whose footer chooses the one below it.
@@ -693,6 +729,12 @@ pub(crate) fn holds_end(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.hold != 0)
 }
 
+/// The lists that the window scrolls.
+pub(crate) fn document_lists<'a>(plan: &'a Plan) -> impl Iterator<Item = NodesRow> + 'a {
+    let lists = windows(plan).iter().filter(|(_, window)| window.document);
+    lists.map(|(&site, _)| plan.node(NodesId(site as u32)))
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
@@ -852,6 +894,7 @@ window_flags! {
     glides => window.glides,
     fragment_children => window.fragment_children,
     images => window.images,
+    covered => window.covered,
     no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,
@@ -1015,7 +1058,7 @@ pub(crate) fn runtime(
     after_scroll: bool,
     adoption: Adoption,
     retained: bool,
-    intersection: bool,
+    (intersection, held): (bool, bool),
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<String, String> {
     let kept = keep_heights && selection.estimated;
@@ -1069,6 +1112,7 @@ pub(crate) fn runtime(
             ("widgets", selection.widgets),
             ("section-gaps", selection.section_gaps),
             ("sections", selection.sections),
+            ("held-rows", held),
             ("section-roles", selection.project_sections),
             ("work", development),
             ("glides", selection.glides),
@@ -1098,6 +1142,7 @@ pub(crate) fn runtime(
             ("row-content", selection.row_content),
             ("pages", selection.page_items_indexed.is_some()),
             ("discovers", !development && selection.lazy),
+            ("covered", selection.covered),
             ("document-port", selection.document),
             ("either-port", either_port),
             ("document-kept-port", selection.measured_document),

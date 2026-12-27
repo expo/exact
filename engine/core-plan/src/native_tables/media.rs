@@ -101,8 +101,8 @@ pub(crate) fn check_video(
         }
         match PropId::from_wire(b.id) {
             Some(Disablepictureinpicture) => continue,
+            Some(StartTime | EndTime) => continue,
             Some(Alpha | Poster) if host == AndroidCanvas => continue,
-            Some(StartTime | EndTime) if matches!(host, UIKit | AppKit) => continue,
             Some(
                 Poster
                 | Preload
@@ -112,8 +112,6 @@ pub(crate) fn check_video(
                 | Disableremoteplayback
                 | PreservesPitch
                 | PlaybackVisibilityThreshold
-                | StartTime
-                | EndTime
                 | PreferredPeakBitRate
                 | PreferredForwardBufferDuration
                 | AutomaticallyWaitsToMinimizeStalling
@@ -161,18 +159,16 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
 }
 
 /// The events of a player, with their handler keys.
-pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
+pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 6] = [
     (EventKind::Play, "handlers.event.play"),
+    (EventKind::Playing, "handlers.event.playing"),
     (EventKind::Pause, "handlers.event.pause"),
     (EventKind::Ended, "handlers.event.ended"),
     (EventKind::Timeupdate, "handlers.event.timeupdate"),
     (EventKind::Durationchange, "handlers.event.durationchange"),
 ];
 
-pub const BUFFER_EVENTS: [(EventKind, &str); 2] = [
-    (EventKind::Waiting, "handlers.event.waiting"),
-    (EventKind::Playing, "handlers.event.playing"),
-];
+pub const BUFFER_EVENTS: [(EventKind, &str); 1] = [(EventKind::Waiting, "handlers.event.waiting")];
 
 pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
@@ -182,7 +178,8 @@ pub fn buffer_event(event: EventKind) -> bool {
     BUFFER_EVENTS.iter().any(|row| row.0 == event)
 }
 
-/// The event of a video whose system controls have a speed menu, with its handler key.
+/// Only video elements support these events on Apple hosts.
+pub(crate) const SEEK_EVENT: (EventKind, &str) = (EventKind::Seeked, "handlers.event.seeked");
 pub(crate) const SPEED_EVENT: (EventKind, &str) =
     (EventKind::Ratechange, "handlers.event.ratechange");
 
@@ -230,14 +227,12 @@ pub fn picture_button(plan: &Plan, named: bool) -> bool {
 }
 
 /// Bindings that select the part of a video to play, including those in inactive arms.
-#[cfg(not(exact_core_product))]
 pub fn video_parts(
     plan: &Plan,
 ) -> impl Iterator<Item = (exact_plan::BindingsId, &'static str)> + '_ {
     media_parts(plan, false)
 }
 
-#[cfg(not(exact_core_product))]
 pub fn media_parts(
     plan: &Plan,
     audio: bool,
@@ -268,7 +263,7 @@ pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
         && events.any(|event| {
             event == EventKind::Error
                 || player_event(event)
-                || event == SPEED_EVENT.0 && !is_audio(plan, node)
+                || (event == SPEED_EVENT.0 || event == SEEK_EVENT.0) && !is_audio(plan, node)
         })
 }
 
@@ -277,10 +272,19 @@ pub fn uses_player_events(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| hears_player(plan, &node))
 }
 
-/// Whether the app moves no playhead of this audio. Android has no player that it can move.
-pub(crate) fn unmoved_audio(plan: &Plan, node: &NodesRow) -> bool {
+/// Whether an audio of the app binds `currentTime`.
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn moves_audio(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        is_audio(plan, &node)
+            && node_bindings(plan, &node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+    })
+}
+
+/// Whether this audio plays its whole file. Android plays no part of one.
+pub(crate) fn whole_audio(plan: &Plan, node: &NodesRow) -> bool {
     !node_bindings(plan, node).any(|b| {
-        [PropId::CurrentTime, PropId::StartTime, PropId::EndTime]
+        [PropId::StartTime, PropId::EndTime]
             .iter()
             .any(|&id| b.is_prop(id))
     })
@@ -295,7 +299,11 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
             .iter()
             .map(|id| plan.handler(id).event)
             // The host checks support for each event separately from the audio element.
-            .all(|event| event == EventKind::Error || player_event(event) || buffer_event(event))
+            .all(|event| {
+                matches!(event, EventKind::Error | EventKind::Seeked)
+                    || player_event(event)
+                    || buffer_event(event)
+            })
         && node_bindings(plan, node).all(|b| audio_takes(plan, &b))
 }
 

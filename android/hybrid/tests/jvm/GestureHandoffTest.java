@@ -205,6 +205,9 @@ public final class GestureHandoffTest {
         KeyboardDismissalTest.run();
         ScrollDragsTest.run();
         SnapChangesTest.run();
+        PinchTest.run();
+        InterruptedScrollTest.run();
+        RevealResultsTest.run();
         PullRefreshTest.run();
         TileReorderTest.run();
         ExitMotionTest.run();
@@ -350,7 +353,13 @@ final class Native {
 
     static double gestureNextDeadline(long handle) { return -1; }
     static int[] gestureTakeHaptics(long handle) { return null; }
-    static String[] gestureTakeCommits(long handle) { return null; }
+    /** What the arena reports, one row for each sample that asks. */
+    static final java.util.ArrayDeque<String[]> commits = new java.util.ArrayDeque<>();
+    static int takes;
+    static String[] gestureTakeCommits(long handle) {
+        takes++;
+        return commits.poll();
+    }
     static int liftedRow;
     static boolean gestureReorderLifted(long handle, double time, long[] nodes, double[] values) {
         nodes[0] = nodes[2] = liftedRow;

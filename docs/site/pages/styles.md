@@ -214,6 +214,41 @@ component App:
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. A text that it cuts ends in an ellipsis on the web, iOS, macOS, Android and Linux. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
 
+### Offer the full text when a label is cut
+
+`truncationchange` on a `text` or `p` runs an action with `true` when `line-clamp` or `text-overflow` cuts words from it, and with `false` when all of them show.
+
+```contract
+component App:
+  state meaning = "The hard tissue that supports the body, protects its organs and lets the muscles move it."
+  state cut = false
+  state open = false
+  action check(truncated: bool):
+    cut = truncated
+  action toggle:
+    open = !open
+  view:
+    column gap=8 padding=16:
+      if open:
+        text meaning
+        button "Show less" press=toggle
+      else:
+        text meaning line-clamp=2 truncationchange=check
+        if cut:
+          button "Show full meaning" press=toggle
+```
+
+The action runs once when the text mounts and then each time the answer changes, even if the box keeps its size. A longer text, a narrower box or a larger text size can cut words. The opposite change can show them again. A text hidden by `display="none"` reports `false`.
+
+- Use `line-clamp` for a paragraph. For a line that does not wrap, use `white-space="nowrap"` or `"pre"` with `overflow="hidden"` and `text-overflow="ellipsis"`. A line that can overflow visibly reports `false`.
+- With `text-fit`, the answer is that of the text at its smaller size.
+- Put the event on the whole paragraph. An inline run cannot report it.
+- With `-exact-allows-tightening`, iOS and macOS can squeeze a line that is slightly too wide until it fits, and the answer is still `true`.
+- Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
+- Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
+
+In a hostless test, widths and line breaks are those of the test's own font, not of a device.
+
 ### Shrink a text to its box
 
 `text-fit="shrink 50%"` draws a text that is too large for its box at the largest size that fits, down to half of its font size.
@@ -546,7 +581,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
-| `::backdrop` | Yes | Refused | Refused | Yes | The colour |
+| `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
@@ -567,20 +602,23 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor aria-label="Edit draft":
+      dialog id="editor" class=Editor aria-label="Edit draft" background-color="#ffffff":
         input aria-label="Draft"
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
 
-Android and Linux draw the backdrop of a dialog that `showModal()` or `command="show-modal"` opens:
+On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 
+- iOS draws the backdrop when the dialog has a visible background colour and no sheet detents or explicit grabber.
+- macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
+- On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
-- Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so.
-- An alert on Android and a popover on either host keep the system's look. `exact check` says so at the block.
-- Both read a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
+- Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so. In high contrast, Linux draws no backdrop colour either.
+- Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
+- For a native backdrop, use a named colour such as `red`, a hex, `rgb()`, `hsl()` or `hwb()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` accepts a theme token that holds an `oklch()` colour but refuses `oklch()` written directly in the block.
 
-iOS, macOS and Windows open a dialog over their own dimming, and `exact check` refuses the block there.
+Windows opens a dialog over its own dimming. `exact check windows` refuses this block.
 
 ## Style or press words in a paragraph
 
@@ -610,16 +648,16 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | On an inner `text` | Web, iOS, macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- |
 | Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
-| `background-color` | Yes | Yes | Not drawn | Yes |
-| `padding-left`, `padding-right` | Yes | No | No | No |
-| `border` | Yes | No | No | No |
+| `background-color` | Yes | Yes | Yes | Yes |
+| `padding-left`, `padding-right` | Yes | No | Yes | No |
+| `border` | Yes | No | Yes | No |
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
-`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. They draw only `solid` and `inset` borders there, and `exact check` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). Give marked words a weight or color as well, and on Linux put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
 ### Put a symbol in front of a word
 
-On the web, iOS and macOS, an `image` with a `symbol:` source can stand inside a `text`, or inside one of its inner `text`s:
+On the web, iOS, macOS and Linux, an `image` with a `symbol:` source can stand inside a `text`, or inside one of its inner `text`s:
 
 ```contract
 component Status:
@@ -634,7 +672,7 @@ component Status:
 
 Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. A symbol taller than the letters does not make the line taller on iOS and macOS. Screen readers say its `aria-label`, and copied text leaves it out.
 
-On iOS and macOS, `exact check` refuses any other image there, and a margin or an action on the symbol. Android, Linux and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
+On iOS, macOS and Linux, `exact check` refuses any other image there, and a margin or an action on the symbol. Android and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
 
 ## Font sizes
 
@@ -872,9 +910,9 @@ component App:
 
 ## Calculated sizes, padding and offsets
 
-`space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. For `gap`, choose between complete lengths that resolve to points. A gap calculation cannot use a changing number, a percentage or a viewport unit.
+`space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. On those three hosts, `gap` cannot use a changing number, so choose between complete lengths that resolve to points. On every host, a literal `gap` calculation refuses percentages and viewport units.
 
-For sizes and offsets, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
+For sizes and offsets, put a changing number in a `calc()`, `min()`, `max()` or `clamp()` template. The number can carry `px` or `%`, or it can multiply or divide a length. On every host but [the web](../../@main/web/REFERENCE.md#lengths-and-insets), it can also carry `rem`, a viewport unit or a container unit. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
 
 ```contract
 component App:
@@ -888,9 +926,9 @@ The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${ga
 
 To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
 
-Two changing numbers can be added or subtracted if both are in `px`, `rem`, `%` or the same viewport or container unit, as in `` width=`calc(50% - ${gap}px - ${inset}px)` ``.
+**Limits.** The web, Linux and Windows accept several changing numbers in one template. On iOS, macOS and Android, a template holds one, or two that one sum adds or subtracts in the same unit, as in `` width=`calc(50% - ${gap}px - ${inset}px)` ``. Combine others inside one slot, as in `` width=`calc(50% - ${gap + inset + edge}px)` ``.
 
-**Limits.** A calculation holds one changing number, or two that one sum adds in one of those units. Combine others inside one slot, as in `` width=`calc(50% - ${gap + inset + edge}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
 
 ## SwiftUI's spacing
 

@@ -69,8 +69,8 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, crates as surface_crates, drawn_selector, given as given_to_surfaces,
-    has_drawer, hears_surfaces, linux_library, swift_hooks as surface_swift_hooks,
+    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
+    linux_library, repairs as surface_repairs, swift_hooks as surface_swift_hooks,
     web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
 };
 mod canonical;
@@ -81,7 +81,7 @@ pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::build_target_world_archive_with_options;
-pub(crate) mod button_metrics;
+pub mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
@@ -89,6 +89,7 @@ mod catalogue;
 mod core_archive;
 mod core_product;
 pub mod mac_store;
+pub mod queries;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
     build_dev_device, build_observed_pair, build_path, build_simulator_app,
@@ -116,33 +117,14 @@ pub use app_bytecode::admit_kept;
 
 pub mod actor;
 
+mod drag_files;
+pub use drag_files::emit_drag_files;
+pub use exact_apple_stamp::drag_files::{drag_reads, stage_drag_reads};
 mod http_links;
 pub use http_links::{
     app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
     APP_HTTP_HEADER, APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
-
-/// Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
-pub fn app_secrets(ibc: Option<&[u8]>) -> bool {
-    ibc.is_some_and(|bytes| exact_js_ibex::secret_grants(bytes).is_ok_and(|l| !l.is_empty()))
-}
-
-/// Whether the app in `dir` keeps secrets, in `app.ts` or in the `app.ibc` that stands for it.
-pub fn keeps_secrets(dir: &Path) -> bool {
-    if dir.join("app.ts").is_file() {
-        return exact_js_ts_build::calls::imports_secrets(dir);
-    }
-    app_secrets(fs::read(dir.join("app.ibc")).ok().as_deref())
-}
-
-/// The Keychain keeps a secret under the app's identifier, and a build makes up the same one for
-/// every app that names none. Such an app would read the secrets of another.
-pub fn check_secret_owner(manifest: &contract::Manifest) -> std::result::Result<(), String> {
-    match exact_apple_stamp::plist::declared_bundle_id(manifest) {
-        Some(_) => Ok(()),
-        None => Err("exact:secrets needs an app identity, because iOS keeps each secret under it. Put `{ \"app\": { \"id\": \"com.example.app\", \"name\": \"Example\" } }` in app.json beside app.contract, with an id and a name of your own.".into()),
-    }
-}
 
 mod activities;
 pub mod measured;
@@ -162,6 +144,8 @@ pub mod prebuilt;
 mod publication;
 pub mod reader;
 mod scene_headers;
+mod secrets;
+pub use secrets::{app_secrets, check_secret_owner, keeps_secrets};
 mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
@@ -450,28 +434,21 @@ fn build_at(
             &own,
         )?;
         hooks.images = images;
+        stage_drag_reads(&bundle, &plan, &map).map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
-        own.config.file_picker = hooks.file_picker;
-        own.config.file_cancel = hooks.file_cancel;
-        own.config.slider_text = hooks.slider_text;
-        own.config.slider_neutral = hooks.slider_neutral;
-        own.config.select_push = hooks.select_push;
-        own.config.uikit.slider_thumbless = hooks.slider_thumbless;
-        own.config.slider_limits = hooks.slider_limits;
-        own.config.suggestions = hooks.suggestions;
+        own.config.select_controls(&hooks);
         own.config.bound_path = plan
             .nodes
             .iter()
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
-        own.config.date_picker = hooks.date_picker.any();
-        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
+        sources.swift(own.config.canonical, "swift/Canonical");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -545,6 +522,7 @@ fn build_at(
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_html = commands.share_html;
+        own.config.uikit.show_picker = commands.show_picker;
         own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
@@ -615,19 +593,13 @@ fn build_at(
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
-        let direct_input = hooks.press_detail
-            || hooks.alerts
-            || hooks.hrefs
-            || hooks.hover
-            || hooks.context_events
-            || hooks.refresh
-            || own.config.list_selection;
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            direct_input
+            hooks.reads_input_rows()
+                || own.config.list_selection
                 || keys
                 || hooks.gesture_commits
                 || search
@@ -643,8 +615,7 @@ fn build_at(
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.text_ranges
-                || own.config.atom_press
-                || hooks.input_controls(),
+                || own.config.atom_press,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
@@ -658,6 +629,7 @@ fn build_at(
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
+            || own.config.canonical
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
@@ -668,6 +640,10 @@ fn build_at(
         let segments = reloadable || selection::headers::controls(&plan).segments;
         own.config.title_segments = flags.nav_chrome && segments;
         sources.swift(own.config.title_segments, "title/TitleSegments");
+        sources.swift(
+            hooks.radio_segments || own.config.title_segments,
+            "controls/RepeatTap",
+        );
         let title_view = own.config.title_segments || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
@@ -709,7 +685,8 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json = delivery::record_ios_needs(delivery_json, &plan, app_dir, &manifest)?;
+        delivery_json =
+            delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
@@ -751,7 +728,6 @@ fn build_at(
         };
         let reports = enabled(selection::reports);
         let scroll = reloadable || selection::native(&plan, "Scroll");
-        sources.swift(scroll || app == "notes", "list-placement/ReadingPosition");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
@@ -836,6 +812,7 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            rust_queries: own.config.queries.is_some(),
             app_http,
             app_upload,
             app_download,
@@ -873,6 +850,7 @@ fn build_at(
             && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
+            && !commands.show_picker
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)
@@ -906,13 +884,8 @@ fn build_at(
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
         if own.config.uikit.button_metrics {
-            button_metrics::emit(
-                &plan,
-                worker_engine,
-                &mut sources,
-                &mut header,
-                &mut registry,
-            );
+            let buttons = button_metrics::content(&plan);
+            buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
         let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
@@ -1034,12 +1007,13 @@ fn build_at(
             registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
         }
         if companion {
-            let (image_header, image_swift) = images::image_api(flags.scene_admission)?;
+            let (image_header, image_swift) =
+                images::image_api(flags.scene_admission, own.config.modal_panels)?;
             header += &image_header;
             registry += &image_swift;
         }
         sources.swift(
-            images || media || app_upload || app_download,
+            images || media || app_upload || app_download || hooks.drag_files,
             "image-pipeline/ExactAppFiles",
         );
         if images {
@@ -1282,11 +1256,15 @@ fn build_at(
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
-        if own.packages.push_notifications() {
-            let environment = swift(simulator || development, "sandbox", "production");
-            registry += &format!("let exactPushEnvironment = {environment:?}\n");
-            sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
-        }
+        let sandbox = simulator || development;
+        own.packages.link_notifications(
+            sandbox,
+            &plan,
+            manifest.json["quiet_push_when_shown"] == true,
+            &mut registry,
+            &mut sources,
+        );
+        sources.applier_sources(&hooks, app == "notes");
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
@@ -1346,7 +1324,7 @@ fn build_at(
         images::refresh_assets(
             &bundle,
             app_dir,
-            &map,
+            (&plan, &map),
             images
                 || canvas
                 || media
@@ -1468,6 +1446,12 @@ fn build_at(
             selected_inputs,
             app_worlds: &app_worlds,
             world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
+            canonical: own.canonical_archive(
+                &out,
+                options,
+                (&catalogue, target, piece),
+                &minimum_os,
+            )?,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

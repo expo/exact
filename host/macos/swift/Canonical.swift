@@ -127,7 +127,8 @@ import QuartzCore
     var layers = [page.root]
     while let layer = layers.popLast() {
       layers += layer.sublayers ?? []
-      guard let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID()
+      guard let contents = layer.contents,
+        CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID()
       else { continue }
       drawn.append((layer, contents))
       layer.contents = Self.image(contents as! IOSurfaceRef)
@@ -140,7 +141,8 @@ import QuartzCore
     defer { IOSurfaceUnlock(surface, .readOnly, nil) }
     let (rows, height) = (IOSurfaceGetBytesPerRow(surface), IOSurfaceGetHeight(surface))
     let bytes = Data(bytes: IOSurfaceGetBaseAddress(surface), count: rows * height)
-    let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    let info =
+      CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
     guard let provider = CGDataProvider(data: bytes as CFData),
       let space = CGColorSpace(name: CGColorSpace.sRGB)
     else { return nil }
@@ -167,7 +169,7 @@ import QuartzCore
       ground = parts.reduce(0) { $0 << 8 | UInt32(min(max($1, 0), 1) * 255 + 0.5) } << 8 | 255
     }
     let more = exact_canonical_refresh(
-      view, UInt32(pixels.width.rounded()), UInt32(pixels.height.rounded()),
+      view, 0, UInt32(pixels.width.rounded()), UInt32(pixels.height.rounded()),
       Float(pixels.width / host.bounds.width), dark, ground)
     if link?.isPaused != !more { link?.isPaused = !more }
   }

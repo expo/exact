@@ -68,15 +68,6 @@ fn compile_swift(sdk: &str, triple: &str, files: &[&Path], defines: &[&str], out
     );
 }
 
-fn join_layout_slice() -> String {
-    let viewport = include_str!("../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
-    format!("import UIKit\n// A retained frame moves with{joins}\n")
-}
-
 fn generated_frame_layer_hook() -> String {
     format!(
         "import QuartzCore\nimport UIKit\nextension SessionView {{\n{}}}\n",
@@ -105,8 +96,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
     let triple = sim_target();
     let tmp = tempfile::tempdir().unwrap();
 
-    let join_path = tmp.path().join("JoinLayout.swift");
-    fs::write(&join_path, join_layout_slice()).unwrap();
+    let join_path = root.join("apple/keyboard/LayoutAnimation.swift");
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
 
     // 1. Real paint carriers probe (Style + BoxShadowHost + ShadowWire + NativeGradient + UIKitGradient + generated frameLayer).

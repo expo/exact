@@ -85,13 +85,7 @@ fn button_metrics_admit_supported_uikit_faces() {
     .unwrap();
     crate::admit_ios_plan(&add, dir.path(), false).unwrap();
     let mut registry = String::new();
-    button_metrics::emit(
-        &add,
-        false,
-        &mut Vec::new(),
-        &mut String::new(),
-        &mut registry,
-    );
+    button_metrics::content(&add).emit(false, &mut Vec::new(), &mut String::new(), &mut registry);
     assert!(
         registry.contains(r#"ButtonFace(style: 10, size: 4): ["Add", "a", "little"]"#),
         "{registry}"
@@ -168,13 +162,7 @@ fn button_metrics_prepare_all_closed_captions_and_fall_back_on_runtime_text() {
     let plan = contract::compile(source).unwrap();
     crate::admit_ios_plan(&plan, dir.path(), false).unwrap();
     let mut registry = String::new();
-    button_metrics::emit(
-        &plan,
-        true,
-        &mut Vec::new(),
-        &mut String::new(),
-        &mut registry,
-    );
+    button_metrics::content(&plan).emit(true, &mut Vec::new(), &mut String::new(), &mut registry);
     for style in [1, 6] {
         for size in [3, 4] {
             assert!(
@@ -227,13 +215,7 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
     )
     .unwrap();
     let mut registry = String::new();
-    button_metrics::emit(
-        &mixed,
-        false,
-        &mut Vec::new(),
-        &mut String::new(),
-        &mut registry,
-    );
+    button_metrics::content(&mixed).emit(false, &mut Vec::new(), &mut String::new(), &mut registry);
     assert!(registry.contains("exact_session_button_metrics"));
     assert!(
         registry.contains(r#"ButtonFace(style: 6, size: 2): ["Save"]"#),
@@ -259,7 +241,7 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
         .unwrap();
         let (mut header, mut registry) = register(&mut own, app, false, enabled, false, ("", ""));
         if own.config.uikit.button_metrics {
-            button_metrics::emit(app, true, &mut sources, &mut header, &mut registry);
+            button_metrics::content(app).emit(true, &mut sources, &mut header, &mut registry);
         }
         let catalogue = if enabled { "rust-native" } else { "rust" };
         let product = own.ios_plan(false, (catalogue, "aarch64-apple-ios", "session"), false);
@@ -268,6 +250,12 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
             args.iter().any(|a| a.contains("exact_button_metrics")),
             enabled
         );
+        assert_eq!(
+            registry.contains("typealias SessionButtonSnapshot = ButtonSnapshot"),
+            enabled
+        );
+        assert!(!sources.iter().any(|p| p.ends_with("ButtonTextSizes.swift")));
+        assert!(!registry.contains("admittedButtonLimits"));
         assert_eq!(header.contains("exact_worker_button_metrics"), enabled);
         assert_eq!(registry.contains("ButtonFace(style: 1, size: 3)"), enabled);
         for file in [

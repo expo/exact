@@ -8,7 +8,7 @@ import Foundation
   import Security
 #endif
 
-final class ExactPasskeysModule: ExactModule {
+extension ExactPasskeysModule {
   func isSupported(
     context call: CallContext, args: ExactPasskeys_IsSupportedArgs
   ) async throws -> Bool {

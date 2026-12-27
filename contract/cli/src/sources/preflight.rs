@@ -68,7 +68,7 @@ fn has_manifest_refusal(diagnostics: &[PreflightDiagnostic]) -> bool {
     diagnostics.iter().any(|issue| {
         !issue.pointer.is_empty()
             || issue.code.starts_with("manifest-")
-            || issue.source_span().is_some()
+            || issue.call_span().is_some()
     })
 }
 

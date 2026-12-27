@@ -26,7 +26,7 @@ fn a_library_without_the_player_refuses_audio() {
 
 #[cfg(all(exact_native, exact_audio))]
 #[test]
-fn the_player_takes_each_handler_and_no_position() {
+fn the_player_takes_each_handler_and_a_time_with_its_reader() {
     let app = |rest: &str| {
         boot(&format!(
             "component App\n  state at = 0\n  action moved(t: number)\n    at = t\n  action failed(message: string)\n    at = 1\n  view\n    audio \"assets/song.mp3\" {rest}\n"
@@ -41,8 +41,13 @@ fn the_player_takes_each_handler_and_no_position() {
     ] {
         assert_eq!(app(rest), Ok(()), "{rest}");
     }
-    let error = app("currentTime=at").unwrap_err();
-    assert!(error.contains("node.Audio"), "{error}");
+    #[cfg(exact_media_seek)]
+    assert_eq!(app("currentTime=at"), Ok(()));
+    #[cfg(not(exact_media_seek))]
+    {
+        let error = app("currentTime=at").unwrap_err();
+        assert!(error.contains("exact_media_seek"), "{error}");
+    }
 }
 
 #[cfg(all(exact_native, exact_audio))]
@@ -50,7 +55,7 @@ fn the_player_takes_each_handler_and_no_position() {
 fn what_the_player_does_runs_the_handlers_of_its_source() {
     use exact_android::player::PLAYER_TICKS;
     use exact_scene::NativeEvent::{
-        self, DurationChange, Ended, MediaError, Pause, Play, TimeUpdate,
+        self, DurationChange, Ended, MediaError, Pause, Play, Playing, TimeUpdate,
     };
 
     let mut session = boot(
@@ -59,6 +64,8 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
   state song = "assets/one.mp3"
   action plays
     said = "plays"
+  action runs(at: number)
+    said = `from ${at}`
   action stops
     said = "stops"
   action ends
@@ -73,8 +80,8 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
     song = "assets/two.mp3"
   view
     column width="100%" height="100%"
-      audio song play=plays pause=stops ended=ends error=fails timeupdate=moves durationchange=loads
-      audio "assets/ping.mp3" play=plays
+      audio song play=plays playing=runs pause=stops ended=ends error=fails timeupdate=moves durationchange=loads
+      audio "assets/ping.mp3" playing=plays
       text said testId="said"
       button press=next testId="next"
         text "Next"
@@ -100,6 +107,7 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
     for (event, seconds, expected) in [
         (DurationChange, 60.5, "of 60.5"),
         (Play, 0.0, "plays"),
+        (Playing, 0.5, "from 0.5"),
         (TimeUpdate, 1.25, "at 1.25"),
         (Pause, 0.0, "stops"),
         (Ended, 0.0, "ends"),
@@ -110,6 +118,13 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
         let said = scene.by_test_id("said").unwrap();
         assert_eq!(scene.nodes[&said].text, expected);
     }
+
+    // An action can leave the position out.
+    let target = exact_scene::Target::new(scene.revision, ping.node, ping.generation);
+    assert!(session.player_report(target, Playing as u32, 0.5, "assets/ping.mp3".into(), 10));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let said = scene.by_test_id("said").unwrap();
+    assert_eq!(scene.nodes[&said].text, "plays");
 
     // The player of the last source can still tell of it.
     let next = scene.by_test_id("next").unwrap();
@@ -127,6 +142,7 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
     let kotlin = include_str!("../app/src/main/java/exact/android/media/PlayerReports.kt");
     for (name, event) in [
         ("PLAY", Play),
+        ("PLAYING", Playing),
         ("PAUSE", Pause),
         ("ENDED", Ended),
         ("ERROR", MediaError),
@@ -518,6 +534,37 @@ fn each_run_of_fast_seek_sends_its_move() {
     // The node that moves with it would otherwise take the short form of a frame.
     let all = [(song.node, 5000), (ping.node, 0), (song.node, 1500)];
     assert_eq!(press("both", 30), all);
+}
+
+#[cfg(all(exact_native, exact_audio, exact_media_seek))]
+#[test]
+fn a_bound_time_reaches_the_sound() {
+    let mut session = boot(
+        r#"component App
+  state at = 3
+  action later
+    at = 12.5
+  view
+    column width="100%" height="100%"
+      audio "assets/song.mp3" paused=true currentTime=at
+      audio "assets/ping.mp3"
+      button press=later testId="later"
+        text "Later"
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    let times = |list: Option<Vec<wire::Audio>>| {
+        let list = list.expect("the list carries the time");
+        [list[0].position, list[1].position]
+    };
+    let first = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(times(first.audio), [3.0, -1.0]);
+    let button = mirror.by_test_id("later").unwrap();
+    let generation = mirror.nodes[&button].generation;
+    assert!(session.press(mirror.revision, button, generation, 10));
+    let next = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(times(next.audio), [12.5, -1.0]);
 }
 
 /// A build tool that leaves the reader out of an app gets an error, not a button that does nothing.

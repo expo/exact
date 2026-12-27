@@ -110,8 +110,11 @@ pub(super) fn parse_core_gesture_commit(
         PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu => {
             // A host that measures text ends the value with the character's offsets, or -1 twice.
             // The development host always does, also for a plan whose record has no such field.
-            let (nums, character) = match parse_n(value, 7) {
-                Some(nums) => (nums, None),
+            let contact = cfg!(exact_pointer_events)
+                && kind != Contextmenu
+                && value.matches(',').count() == 7;
+            let (nums, character) = match parse_n(value, if contact { 8 } else { 7 }) {
+                Some(nums) => (nums, (contact && names_character).then_some(Value::NONE)),
                 None if !cfg!(any(test, exact_mac_characters, exact_context_events)) => {
                     return None
                 }
@@ -126,6 +129,15 @@ pub(super) fn parse_core_gesture_commit(
                     let character = named.then(pair).map_or(Value::NONE, Value::some);
                     (nums, names_character.then_some(character))
                 }
+            };
+            let id = if contact {
+                let id = nums[7];
+                if !(1.0..=u32::MAX as f64).contains(&id) || id.fract() != 0. {
+                    return None;
+                }
+                id
+            } else {
+                1.
             };
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
@@ -154,7 +166,7 @@ pub(super) fn parse_core_gesture_commit(
             let primary = names_primary.then_some(Value::Bool(kind != Contextmenu));
             let optional = primary.into_iter().chain(character);
             vec![super::pointer_record(
-                pointer,
+                (pointer, id),
                 [x, y],
                 [client_x, client_y],
                 button,
@@ -169,6 +181,8 @@ pub(super) fn parse_core_gesture_commit(
                 // A gesture program adds the pan's travel and clause to a layout pan's velocity.
                 PanRelease if value.matches(',').count() == 4 => 5,
                 DoubleTap | Pan | PanRelease | DetentRelease | HeightRelease => 2,
+                #[cfg(any(not(exact_core_product), exact_pinch))]
+                Pinch | PinchRelease => 3,
                 TransformGeometry => 4,
                 TransformRelease => 6,
                 _ => return None,
@@ -182,6 +196,8 @@ pub(super) fn parse_core_gesture_commit(
                 PanRelease => nums
                     .get(4)
                     .is_none_or(|&n| n >= 0.0 && n == n as u32 as f64),
+                #[cfg(any(not(exact_core_product), exact_pinch))]
+                Pinch | PinchRelease => nums.iter().copied().all(pixel) && nums[0] as f32 > 0.0,
                 TransformRelease => nums[..3].iter().copied().all(pixel) && nums[2] as f32 > 0.0,
                 _ => true,
             };
@@ -253,7 +269,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Ends the press that this element's `pointerdown` began, even when the page has since covered
     /// or disabled the element. Such a press ends as a cancelled one does: with `pointercancel`, or
     /// with `pointerup` where nothing hears that.
-    #[cfg(all(exact_native, exact_pointer_events))]
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
     pub(super) fn dispatch_press_end(
         &mut self,
         target: Target,
@@ -400,7 +416,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(args) = parse_core_gesture_commit(kind, value, edge, self.pointer_names()) else {
             return Verdict::AppRefused;
         };
-        let slot = self.live_native_slot(target, true);
+        let ends_pinch =
+            cfg!(any(not(exact_core_product), exact_pinch)) && kind == NativeEvent::PinchRelease;
+        let slot = if ends_pinch {
+            self.navigable(target, kind)
+        } else {
+            self.live_native_slot(target, true)
+        };
         #[cfg(exact_canvas_pans)]
         let slot = slot.filter(|&id| {
             use exact_scene::NativeEvent::{Pan, PanCancel, PanRelease};

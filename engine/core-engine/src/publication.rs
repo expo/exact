@@ -903,10 +903,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Cancel,
                 );
-            let file_error = cfg!(all(
-                exact_host_appkit,
-                any(not(exact_core_product), exact_file_input)
-            )) && kind == Kind::File
+            let file_error = cfg!(any(not(exact_core_product), exact_file_error))
+                && kind == Kind::File
                 && exact_core_plan::handles(
                     &self.plan,
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
@@ -1054,11 +1052,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::WebView {
             if let Some(src) = carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Src))
             {
-                insert(
-                    sides,
-                    exact_scene::WebViewSource::new(node),
-                    src.try_string().map_err(fault)?,
-                );
+                #[cfg_attr(not(exact_android_frames), expect(unused_mut))]
+                let mut text = src.try_string().map_err(fault)?;
+                // The name of a partition can change at run time. It follows the address, which
+                // is one line beside a partition.
+                #[cfg(exact_android_frames)]
+                if let Some(name) =
+                    carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Partition))
+                {
+                    text.push('\n');
+                    text += &name.try_string().map_err(fault)?;
+                }
+                insert(sides, exact_scene::WebViewSource::new(node), text);
             }
         }
         #[cfg(exact_native)]
@@ -1288,15 +1293,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             let record = crate::submit::text_record(self, site, record);
             if kind == Kind::Text {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
-                // The atoms' reader transforms what it reads.
-                if transform != 0 && !(cfg!(exact_inline_atoms) && is_markdown) {
+                // The Markdown reader transforms the words it shows, never the source.
+                if transform != 0 && !is_markdown {
                     text =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
                 }
                 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
                     #[cfg(not(exact_inline_atoms))]
-                    let pieces = exact_markdown::pieces(&text);
+                    let pieces = carried::markdown_pieces(&text, transform);
                     #[cfg(exact_inline_atoms)]
                     let (pieces, pills) = self.atoms.read(
                         &self.plan,
@@ -1311,7 +1316,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         insert(sides, exact_scene::Label::new(node), name);
                     }
                     #[cfg(exact_native)]
-                    if record.selectable != 0 && transform == 0 {
+                    if record.selectable != 0 {
                         carried::publish_markdown_links(sides, node, &row.properties, &pieces);
                     }
                     #[cfg(exact_markdown_labels)]

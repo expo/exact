@@ -524,6 +524,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../scroll-edge/ClearBar.swift",
         "LeadingTitle.swift",
         "../title/TitleView.swift",
+        "../controls/RepeatTap.swift",
         "../title/TitleSegments.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
@@ -963,6 +964,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
+        "panes/SidebarCount",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
@@ -1073,16 +1075,12 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
-    let viewport = include_str!("../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let joins = include_str!("../../keyboard/LayoutAnimation.swift");
     let (owner_report, _) = include_str!("../../swift/ContentOwners.swift")
         .split_once("\nextension OwnerReport")
         .unwrap();
     let join_path = tmp.path().join("JoinLayout.swift");
-    fs::write(&join_path, format!("{owner_report}\n//{joins}\n")).unwrap();
+    fs::write(&join_path, format!("{owner_report}\n{joins}\n")).unwrap();
     let bin = tmp.path().join("arrangement");
     compile_swift(
         &[

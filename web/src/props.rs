@@ -28,6 +28,7 @@ pub(crate) enum Printer {
     Image,
     Media,
     Href,
+    Frame,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disposition {
@@ -140,6 +141,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
@@ -392,6 +394,12 @@ pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
 /// a page that it reloads or opens at a part, also when the first patch meets the printed box
 /// without an adoption, and a covered page moves no window.
+///
+/// A new scroller starts at its offsets, whatever its `scroll-behavior`. A slide from 0 would also
+/// displace the next jump: Chromium adds a frame of a slide to a jump made before the slide's first
+/// `scroll` event. Both axes move in one `scrollTo`, because a second one ends the slide of the first.
+/// The next frame of another smooth scroll can move this scroller too, so it is placed again there
+/// (`gliding` in `focus-turn.js`).
 pub(crate) fn scroll_offsets(plan: &Plan) -> String {
     let source = concat!("\n", include_str!("scroll-offsets.js"));
     crate::page_scroll::select(plan, "page", source)
@@ -458,6 +466,8 @@ fn own_attribute(id: PropId, tag: &str) -> Option<(&'static str, Printer)> {
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
     if namespace == super::nodes::HTML && matches!(tag, "iframe" | "exact-preview") {
         match id {
+            PropId::Src if tag == "iframe" => return Ok(("src", Printer::Frame)),
+            // `preview.js` reads the source as written.
             PropId::Src => return Ok(("src", Printer::String)),
             PropId::Sandbox => return Ok(("sandbox", Printer::String)),
             _ => {}
@@ -564,7 +574,10 @@ impl Printer {
         value: &str,
         namespace: &str,
     ) -> Result<String, String> {
-        if !matches!(self, Self::Tokens | Self::Image | Self::Media | Self::Href) {
+        if !matches!(
+            self,
+            Self::Tokens | Self::Image | Self::Media | Self::Href | Self::Frame
+        ) {
             return Ok(value.into());
         }
         if let Ok(text) = serde_json::from_str::<String>(value) {
@@ -576,6 +589,8 @@ impl Printer {
             Self::Image => plan.facts.live_rows.borrow_mut().image(value),
             Self::Media => plan.facts.live_rows.borrow_mut().media(value),
             Self::Href => plan.facts.live_rows.borrow_mut().href(value),
+            // Only a literal source has a plain `iframe` (`preview::managed`).
+            Self::Frame => value.into(),
             _ => unreachable!(),
         })
     }
@@ -597,6 +612,7 @@ impl Printer {
                 browser_url(&text, sink)?;
                 return Ok(text);
             }
+            Self::Frame => return Ok(crate::preview::local_document(&text).unwrap_or(text)),
             Self::Image => image_url(&text)?,
             Self::Media => media_url(&text)?,
             _ => return Ok(text),

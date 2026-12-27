@@ -331,6 +331,32 @@ fn a_malformed_implicit_import_preserves_the_next_view_package() {
 }
 
 #[test]
+fn a_press_only_import_keeps_its_typescript_position() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    app.write("app.ts", "import './clip';\n");
+    app.write(
+        "clip.ts",
+        "// clipboard\n\n  import { readText } from '@exact/clipboard';\n",
+    );
+    app.manifest(&json!({"app": {"id": "example.clip", "name": "Clip"},
+        "packages": ["@exact/clipboard"], "grants": ["clipboard.read"]}));
+    let errors = app.run(PREFLIGHT, 1);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let error = &errors[0];
+    assert_eq!(error["id"], "contract-ts-press");
+    assert!(error["file"].as_str().unwrap().ends_with("clip.ts"));
+    assert_eq!(
+        (&error["line"], &error["col"], &error["end_col"]),
+        (&json!(3), &json!(3), &json!(47)),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_package_imported_only_by_typescript_counts_in_the_roster() {
     let app = App::new();
     app.write(

@@ -3,6 +3,7 @@ use super::{
     calc, in_column, is_length, math, needs_link, BindingKey, BindingsRow, Column, Declaration,
     Plan, StyleId, StyleValue, Value,
 };
+use exact_plan::ActionsId;
 use std::borrow::Cow;
 
 #[derive(Default)]
@@ -10,6 +11,8 @@ pub(crate) struct OpenLengths<'a> {
     pub fixed: Vec<(Value, Declaration)>,
     pub terms: Vec<Term>,
     pub unread: Vec<(Cow<'a, str>, Missing<'a>)>,
+    /// The calculations without a reader that an action returns from a picker.
+    pub returned: Vec<(String, ActionsId)>,
 }
 
 /// A calculation around one or two live numbers.
@@ -119,9 +122,9 @@ pub(crate) fn open_lengths<'a>(
             }
             if !needed || before != (out.fixed.len(), out.terms.len()) {
                 read.insert(form);
-            } else {
+            } else if !text.returned {
                 function |= names_function(&sample);
-                missed.push((head, form));
+                missed.push(text);
             }
         }
         if !missed.is_empty() && !function {
@@ -130,10 +133,13 @@ pub(crate) fn open_lengths<'a>(
             out.terms.truncate(found.1);
             return false;
         }
+        if missed.iter().any(|text| text.picked) {
+            return false;
+        }
         // A guard excuses a calculation that it supplies, or one with another text to choose.
         let refused =
-            |(_, form): &&(&String, &String)| !kept && names_function(form) && !read.contains(form);
-        if let Some((head, _)) = missed.iter().find(refused) {
+            |text: &&Text| !kept && names_function(&text.form) && !read.contains(&text.form);
+        if let Some(Text { head, .. }) = missed.into_iter().find(refused) {
             out.unread
                 .push((Cow::Owned(head.to_string()), Missing::Invalid));
         }
@@ -187,7 +193,32 @@ pub(crate) fn open_lengths<'a>(
             out.unread.push((Cow::Borrowed(text), suffix));
         }
     }
+    #[cfg(exact_route_results)]
+    for (value, action, applied) in super::returned_lengths::returned_values(plan, index) {
+        let Some(text) = value.as_str() else { continue };
+        if !needs_link(plan, binding, &value) {
+            continue;
+        }
+        if let Some(pair) = whole(text) {
+            out.fixed.push(pair);
+        } else if applied && id != StyleId::LineHeight && names_function(text) && css_length(text) {
+            out.returned.push((text.into(), action));
+        }
+    }
     out
+}
+
+/// Whether CSS reads the text as a calculation. The parser takes `rem` in the place of the font
+/// units that it does not have.
+#[cfg(exact_route_results)]
+fn css_length(text: &str) -> bool {
+    let mut known = text.to_ascii_lowercase();
+    for unit in ["em", "ex", "cap", "ic"] {
+        for digit in '0'..='9' {
+            known = known.replace(&format!("{digit}{unit}"), &format!("{digit}rem"));
+        }
+    }
+    calc::parse(&known).is_ok_and(|length| length.is_some())
 }
 
 /// Whether the math table of a product can hold the value.

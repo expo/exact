@@ -1,17 +1,42 @@
 use super::*;
 
 #[test]
+fn seeked_names_the_unsupported_target_and_its_repair() {
+    let app = tempfile::tempdir().unwrap();
+    for (host, element, key) in [
+        ("ios", "audio", "handlers.seeked-target"),
+        ("ios", "column", "handlers.seeked-target"),
+        ("macos", "column", "handlers.seeked-target"),
+        ("android", "video", "handlers.event.seeked"),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action arrived:\n    n = n + 1\n  view:\n    {element} seeked=arrived\n"
+        );
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host} {element}: {:?}", out.findings)
+        };
+        assert_eq!(issue.actual.as_deref(), Some(key), "{issue:?}");
+        assert_eq!(issue.range.as_ref().unwrap().line, 6);
+        assert!(issue.expected.as_deref().unwrap().contains("`seeked`"));
+    }
+}
+
+#[test]
 fn a_buffering_handler_gets_one_repair_on_each_unsupported_target() {
     let app = tempfile::tempdir().unwrap();
     let path = app.path().join("app.contract");
-    for (host, element, key) in [
-        ("ios", "video", "handlers.audio-target"),
-        ("android", "column", "handlers.event.waiting"),
-        ("macos", "video", "handlers.event.waiting"),
-        ("macos", "audio", "node.Audio"),
+    for (host, element, event, key) in [
+        ("ios", "video", "waiting", "handlers.audio-target"),
+        ("android", "column", "waiting", "handlers.event.waiting"),
+        ("macos", "video", "waiting", "handlers.event.waiting"),
+        ("macos", "audio", "waiting", "node.Audio"),
+        ("macos", "audio", "playing", "node.Audio"),
+        ("macos", "column", "playing", "handlers.player-target"),
     ] {
         let source = format!(
-            "component App:\n  state busy = false\n  action wait:\n    busy = true\n  view:\n    {element} waiting=wait\n"
+            "component App:\n  state busy = false\n  action wait:\n    busy = true\n  view:\n    {element} {event}=wait\n"
         );
         std::fs::write(&path, source).unwrap();
         let out = crate::run(&["check".into(), host.into()], app.path());
@@ -20,7 +45,7 @@ fn a_buffering_handler_gets_one_repair_on_each_unsupported_target() {
         };
         assert_eq!(issue.actual.as_deref(), Some(key), "{issue:?}");
         assert_eq!(issue.range.as_ref().unwrap().line, 6);
-        if key != "node.Audio" {
+        if event == "waiting" && key != "node.Audio" {
             assert_eq!(issue.expected.as_deref(), Some(ios::AUDIO_BUFFER_HINT));
         }
     }

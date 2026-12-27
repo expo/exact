@@ -34,6 +34,7 @@ mod drag;
 pub mod editor;
 #[cfg(feature = "facts")]
 mod facts;
+mod folders;
 mod fonts;
 #[cfg(feature = "commands")]
 mod forms;
@@ -48,6 +49,7 @@ mod ground;
 mod heif;
 mod height;
 mod hint;
+mod inline;
 pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
@@ -93,6 +95,7 @@ pub mod world;
 use crate::{settings, Http};
 use exact_linux_api as api;
 use exact_scene::Kind;
+pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
     future::{select, Either},
@@ -104,7 +107,6 @@ use gtk4::{
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
 use native::Native;
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -372,6 +374,10 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            match &self.motion {
+                Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
+                _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
+            }
         }
         let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
         self.veil.set(&self.layers.root, &self.body, veil);
@@ -784,6 +790,9 @@ pub use start::{present, run};
 struct Options {
     #[cfg(feature = "notifications")]
     reminders: Option<reminders::Receiver>,
+    /// The numbers of `setAppBadge`, for the status item.
+    #[cfg(all(feature = "notifications", feature = "tray"))]
+    badges: Option<futures_channel::mpsc::UnboundedReceiver<u32>>,
     #[cfg(feature = "wayland-desktop")]
     first: Option<direct::First>,
     #[cfg(feature = "wayland-desktop")]
@@ -917,7 +926,7 @@ impl Options {
 
 fn window(
     name: String,
-    options: Options,
+    #[cfg_attr(not(feature = "tray"), allow(unused_mut))] mut options: Options,
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     #[cfg(feature = "wayland-desktop")]
@@ -930,6 +939,10 @@ fn window(
         }
     }
     gtk4::init().map_err(|e| e.to_string())?;
+    #[cfg(feature = "tray")]
+    if let Some(spec) = &mut options.tray {
+        spec.launches = options.entry.launches();
+    }
     glib::MainContext::default().block_on(session(name, options, launch))
 }
 
@@ -1090,7 +1103,12 @@ async fn session(
         let quit = port.as_ref().map_or(quit, |port| Box::new(port.quit()));
         #[cfg(not(feature = "commands"))]
         let kept = Rc::default();
-        tray::Tray::new(&window, &ground, input.clone(), spec, kept, quit)
+        let tray = tray::Tray::new(&window, &ground, input.clone(), spec, kept, quit);
+        #[cfg(feature = "notifications")]
+        if let Some(counts) = options.badges {
+            tray.follow_badge(counts);
+        }
+        tray
     });
     // A pending kinetic scroll can still ask for its frame clock in the
     // same main-loop iteration. Keep the window mapped until the loop exits.
@@ -1412,6 +1430,9 @@ async fn session(
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
     };
+    // The app no longer answers its icon or a later launch.
+    #[cfg(feature = "tray")]
+    drop(state.tray.take());
     #[cfg(feature = "notifications")]
     if let Some(task) = listener {
         task.abort();
@@ -1473,28 +1494,4 @@ async fn session(
         return Err(message);
     }
     result
-}
-
-pub(crate) fn data_dir(app: &api::App) -> Result<std::path::PathBuf, String> {
-    app_dir(&app.id, app.dev)
-}
-
-fn app_dir(id: &str, dev: bool) -> Result<std::path::PathBuf, String> {
-    let space = if dev { "dev" } else { "apps" };
-    Ok(data_root()?.join(space).join(id))
-}
-
-fn data_root() -> Result<std::path::PathBuf, String> {
-    use std::path::PathBuf;
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".local/share"))
-        })
-        .ok_or("set HOME or XDG_DATA_HOME to an absolute path")?;
-    Ok(base.join("exact"))
 }
