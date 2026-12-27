@@ -174,6 +174,8 @@ internal class ExactWorldHost {
     }
 }
 
+internal const val APP_SURFACES = false
 typealias SurfaceCanvas = KeyCanvas
-internal inline fun SurfaceCanvas.hasSurface(node: SceneNode) = false
-internal inline fun SurfaceCanvas.drawSurface(canvas: android.graphics.Canvas, width: Float, height: Float) {}
+internal fun SurfaceCanvas.hasSurface(node: SceneNode) = false
+internal fun SurfaceCanvas.hasSurfaceDescendant(id: Int) = false
+internal fun SurfaceCanvas.drawSurface(canvas: android.graphics.Canvas, width: Float, height: Float, corners: android.graphics.Path?) {}

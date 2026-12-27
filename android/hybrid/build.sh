@@ -1359,6 +1359,9 @@ if [ "$has_images" = "1" ]; then
         set -- "$@" "$imf"
     done
 fi
+if [ "$has_surfaces" = 1 ] || [ "$has_video_alpha" = 1 ]; then
+    set -- "$@" "$host_dir/texture/TextureHolder.kt"
+fi
 if [ "$has_tier2" = "1" ]; then
     set -- "$@" "$host_dir"/tier2/*.kt
 fi

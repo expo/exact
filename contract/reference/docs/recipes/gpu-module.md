@@ -522,10 +522,12 @@ that `device` makes everything again.
 ## On Android
 
 - The default is Android 13 (API 33). For Android 11 or 12 set `host.android.minSdkVersion` to 30. The device needs Vulkan 1.1.
-- The page draws the surface at its `canvas`, in paint order and inside its rounded corners.
+- Place the surface’s `canvas` on the main page. Android cannot show it in a sheet or dialog.
+  The page draws the surface in paint order and clips it to the canvas’s rounded corners.
   Scrolling clips the picture without resizing it. A hidden or empty canvas keeps its state.
   Each dimension must fit the device’s texture limit and be at most 8192 pixels. A larger
-  canvas raises `error=`.
+  canvas ends the surface and raises `error=` once. To start again after an error, remove
+  the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. It gets no fingers and no keys, and no description reaches TalkBack.
 - `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.

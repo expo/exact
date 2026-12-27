@@ -4,13 +4,21 @@ import android.app.Activity
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-abstract class KeyCanvas(context: android.content.Context) : android.view.View(context)
+abstract class KeyCanvas(context: android.content.Context) : android.view.View(context) {
+    var paint: (android.graphics.Canvas) -> Unit = {}
+    override fun draw(canvas: android.graphics.Canvas) = paint(canvas)
+}
 
 class ExactCanvasView : SurfaceCanvas(android.content.Context()) {
     val scene = Scene()
 }
 
 class Scene {
+    var parent = 2
+    fun markAncestors(id: Int, into: MutableSet<Int>) {
+        check(id == 4)
+        into.add(parent)
+    }
     var dirty = 0
     fun markEnclosingRowDirty(id: Int) { dirty = id }
 }

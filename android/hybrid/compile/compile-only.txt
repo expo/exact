@@ -117,6 +117,7 @@ TextDecorationStubKt.class
 TextGroupsStubKt.class
 TextLanguageStubKt.class
 TextSelectionStubKt.class
+TextureHolderKt.class
 TileReorderStubKt.class
 TimePickerStubKt.class
 TogglesStubKt.class

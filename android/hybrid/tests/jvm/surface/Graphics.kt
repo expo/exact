@@ -17,5 +17,10 @@ class Canvas {
         empty = empty || r <= l || b <= t
     }
 
-    fun scale(x: Float, y: Float) {}
+    var scaleX = 1f
+    var scaleY = 1f
+    fun scale(x: Float, y: Float) {
+        scaleX = x
+        scaleY = y
+    }
 }

@@ -12,10 +12,13 @@ import android.view.TextureView;
  * arguments on, and gives the messages that the type sends.
  */
 public final class ExactAppSurface extends ExactWorldSurface implements TextureView.SurfaceTextureListener {
+    private SurfaceTexture source;
     private Surface window;
 
     @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+        if (window != null) onSurfaceTextureDestroyed(source);
         window = new Surface(texture);
+        source = texture;
         windowCreated(texture, window);
         onSurfaceTextureSizeChanged(texture, width, height);
     }
@@ -25,14 +28,15 @@ public final class ExactAppSurface extends ExactWorldSurface implements TextureV
     }
 
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+        if (window == null || texture != source) return true;
         windowDestroyed(texture);
+        source = null;
         window.release();
         window = null;
         return true;
     }
 
     @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
-
 
     private static native void nativeSetArgs(long handle, byte[] args);
     private static native String nativeTakeMessage(long handle);

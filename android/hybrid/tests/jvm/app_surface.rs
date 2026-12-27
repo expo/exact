@@ -4,7 +4,11 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 36] = [
+const SEEDS: [(&str, &str, &str); 40] = [
+    ("no_scale", "canvas.scale(width / w, height / h)", "Unit"),
+    ("failure_keeps_view", "                    unmount()\n", ""),
+    ("cached_parent", "page.scene.markAncestors(row.node, ancestors)", "Unit"),
+    ("old_parent", "ancestors.clear()", "Unit"),
     ("wrong_mount", " && node.generation == row.generation", ""),
     ("cached_frame", "        dirty()\n        super.", "        super."),
     ("no_size", "texture.layout(0, 0, w, h)", "Unit"),
@@ -48,7 +52,7 @@ const SEEDS: [(&str, &str, &str); 36] = [
     ),
     (
         "no_retry",
-        "        if (current.report.waits) activity.owner.execute { hear(current.report) }\n",
+        "        if (report.waits) activity.owner.execute { hear(report) }\n",
         "",
     ),
     (
@@ -112,8 +116,8 @@ const SEEDS: [(&str, &str, &str); 36] = [
         "page.surface?.ready = true",
     ),
     (
-        "picture_after_failure",
-        "                page.surface = null\n",
+        "revive_after_failure",
+        "                    ended = report\n",
         "",
     ),
     (
@@ -146,7 +150,7 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         );
     let sources = [
         hybrid.join(HOST),
-        hybrid.join("app/src/main/java/exact/android/TextureHolder.kt"),
+        hybrid.join("app/src/main/java/exact/android/texture/TextureHolder.kt"),
         doubles.join("Host.kt"),
         doubles.join("SurfaceHostTest.kt"),
     ]
