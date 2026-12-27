@@ -723,6 +723,9 @@ object PlainStubParityTest {
                 // Only a class reference has the name's length before it.
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                // An inlined call leaves its name inside a longer one.
+                "\0\u{b}takePalette",
+                "\0\u{b}bootSession",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",

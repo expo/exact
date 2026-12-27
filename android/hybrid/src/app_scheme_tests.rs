@@ -261,3 +261,26 @@ fn every_window_of_the_app_draws_in_the_chosen_scheme() {
     assert_eq!(colours(&mut third).unwrap(), dark);
     assert_eq!(third.take_scheme(), Some(true));
 }
+
+#[test]
+#[cfg(exact_dynamic_colours)]
+fn a_new_palette_repaints_the_scene_and_does_not_repeat_the_scheme() {
+    let app = app();
+    let mut session = open(&app, 1, || {});
+    assert!(session.take_delta().is_some());
+    session.take_scheme();
+
+    // The host keeps the palette back while a revision is pending.
+    assert!(session.set_dynamic_palette(&[-1; 24]).unwrap());
+    assert!(
+        session.take_delta().is_none(),
+        "the first scene is in flight"
+    );
+    assert!(session.has_pending_revision());
+    assert!(session.acknowledge_in_flight());
+    assert!(session.has_pending_revision());
+
+    colours(&mut session).unwrap();
+    assert_eq!(session.take_scheme(), None);
+    assert!(!session.has_pending_revision());
+}
