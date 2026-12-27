@@ -1016,6 +1016,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::Video {
             let fit = paint.as_ref().map_or(0, |p| p.object_fit);
             crate::carried::publish_media(sides, node, &row.properties, fit).map_err(fault)?;
+            #[cfg(all(exact_canvas_images, exact_video_poster))]
+            crate::carried::publish_poster(sides, node, &row.properties, fit).map_err(fault)?;
         }
         #[cfg(exact_native)]
         if let Some(payload) = crate::carried::native_view_payload(kind, &row.properties) {
@@ -1183,7 +1185,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if let Some(carried) = carried_ref {
-            crate::carried::keyboard_hints(carried, node, sides).map_err(fault)?;
+            crate::carried::keyboard_hints(carried, node, role, sides).map_err(fault)?;
         }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {

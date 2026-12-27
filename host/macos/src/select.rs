@@ -212,6 +212,7 @@ selection_flags! {
         mac_table: false,
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
+        mac_key_groups: true [hint] from selection::key_groups(plan),
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
@@ -418,7 +419,7 @@ selection_flags! {
         }),
         test_identifiers: true [standard_library] => "macosHasTestIdentifiers" from selection::test_identifiers(plan),
         router: true => "macosHasRouter" from plan.router.is_some(),
-        route_sheets: true derived(base.router && selection::route_sheets(plan)),
+        route_sheets: true [hint] derived(base.router && selection::route_sheets(plan)),
         route_inspectors: false [hint] from selection::attached_inspectors(plan),
         menus: true [hint] derived(base.shortcuts || selection::menu_commands(plan)
             || ["dock", "status", "search"].iter().any(|word| plan_uses_menu_placement(plan, word))
@@ -427,6 +428,8 @@ selection_flags! {
         dock: true,
         status_items: true,
         search_menu: true,
+        menu_alternates: true => "macMenuAlternates",
+        menu_only: true => "macosHasMenuOnly",
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
         return_presses: true [hint] from plan.bindings.iter().any(|b| {
@@ -458,7 +461,10 @@ selection_flags! {
         range_frame: true derived(base.field && exact_core_plan::uses_range_frame(plan)),
         replace_text: true,
         context_menus: true [shown],
-        menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
+        menu_titles: true from crate::menu_titles::languages(plan, &config.lang)
+            .iter().any(|lang| !crate::menu_titles::for_language(lang).is_empty()),
+        menu_languages: true from plan.locales.len() > 1,
+        menu_language_choice: true derived(base.menu_titles && base.menu_languages && plan.chooses_locale()),
         protocol_handlers: true,
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
@@ -554,6 +560,7 @@ selection_flags! {
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
         video_seeks: false from exact_core_link::plan_uses_video(plan)
             && exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
+        video_part: false [shown] from exact_core_plan::native_tables::video_parts(plan).next().is_some(),
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
             && (exact_core_plan::native_tables::drives_picture(plan)
                 || exact_core_plan::native_tables::picture_button(plan, true)),
@@ -870,6 +877,7 @@ pub(crate) fn select_with_modules(
         },
         playback: exact_apple_tool::admit::Playback {
             video_seek: s.video_seeks,
+            part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,
             video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),
@@ -944,6 +952,8 @@ pub(crate) fn select_with_modules(
         }
     }
     s.dock = s.menus && plan_uses_menu_placement(plan, "dock");
+    s.menu_alternates = s.menus && plan_uses_menu_placement(plan, "alternate");
+    s.menu_only = plan_uses_menu_placement(plan, "only");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
     s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);

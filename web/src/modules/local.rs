@@ -336,7 +336,7 @@ pub(super) fn bundle(
                 local::scanner::PACKAGE_ID.into(),
             )
         } else {
-            let hint = "(run npm install maplibre-gl in the app)";
+            let hint = "(run npm install maplibre-gl@5.24.2 in the app directory)";
             let level = local::maps::Level::of(plan);
             (local::maps::web(level), format!("{} {hint}", local::MAPS))
         };

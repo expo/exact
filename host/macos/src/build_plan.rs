@@ -59,7 +59,9 @@ pub fn record_signing_plan(
     let unused = (&mut String::new(), &mut Vec::new());
     admit_updates(app_dir, unused, &packages, origin, use_pack).map_err(BuildError::Admission)?;
     if packages.needs_profile() {
-        result["entitlements"] = crate::plist::module_entitlements(&packages).into();
+        result["entitlements"] =
+            crate::plist::module_entitlements(&packages, &config.bundle_id, !options.release)
+                .into();
         if options.unsigned {
             result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
             return Ok(Some(EXTERNAL_PROFILE));

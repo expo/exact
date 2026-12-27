@@ -711,9 +711,10 @@ impl BoxStyle {
         // An inline percentage or stretch in vertical writing can read the
         // initial containing block even when no block percentage is present.
         deps.viewport += u32::from(self.writing.mode.is_vertical() && deps.reads_basis(0, false));
-        // Percentages of its height count as those of its inline size.
+        // The height around a vertical box is the room for its lines, and what the percentages of
+        // its inline size are of.
         if self.writing.mode.is_vertical() {
-            deps.percentage[1] += deps.percentage[0];
+            deps.percentage[1] += 1 + deps.percentage[0];
             deps.calc[1] += deps.calc[0];
         }
         deps.available_block += u32::from(deps.reads_basis(1, false));

@@ -215,6 +215,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             ),
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.playback.picture, "exact_video_picture"),
+            (plan.playback.part, "exact_video_part"),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
             (plan.sounds, "exact_sounds"),
@@ -430,6 +431,8 @@ pub struct CoreArchivePlan {
     pub reader_place: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
+    /// A toolbar or a grid is one Tab stop and takes the arrow keys.
+    pub mac_key_groups: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
     pub mac_swipes: bool,
     pub font_smoothing: bool,
@@ -607,6 +610,7 @@ impl CoreArchivePlan {
             && !self.root_settings
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
+            && !self.uikit.activities
             && !self.images
             && !self.worlds
             && !self.tier2
@@ -669,6 +673,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_selection, "exact_list_selection"),

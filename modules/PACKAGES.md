@@ -150,7 +150,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
 | macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -1422,8 +1422,8 @@ Show `map-marker` for the places within the bounds of `onregionchange`.
 Records audio from the microphone, takes photos with the camera and
 records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
-[where packages run](#where-packages-run). The same iOS apps can use the
-three video operations. All four hosts support the
+[where packages run](#where-packages-run). The same iOS and Android apps
+can record video. All four hosts support the
 [`audioLevel` stream](#show-a-live-recording-level). On the web, iOS and
 Android, [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
@@ -1432,8 +1432,8 @@ playing `audio`.
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
-| `startVideoRecording` | none | none | `media.camera`, `media.microphone` |
-| `setVideoRecordingMuted` | `muted: bool` | none | `media.camera`, `media.microphone` |
+| `startVideoRecording` | on Android: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 
@@ -1448,14 +1448,19 @@ restore sound. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
-Stop before ten minutes and keep the app in the foreground. An interruption,
-a clock failure or reaching the limit discards the take. You can start
+On iOS, stop before ten minutes and keep the app in the foreground. An
+interruption, a clock failure or reaching the limit discards the take. You can start
 again immediately. Muting or stopping a discarded take reports
 `NotRecording`. Only one recording can run at a time.
 
-`RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string? }`.
-On iOS and the web, match `result.path` and pass the string in `some(path)` to a
-`local/` provider. Each finished clip has its own `app:/tmp/` file.
+On Android, [choose the camera, size and frame
+rate](#record-video-on-android).
+
+`RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
+width: number?, height: number?, frameRate: number?, size: number? }`. A video
+recorded on Android fills the last four. They are `none` on iOS and for sound.
+On iOS and the web, and for a video on Android, match `result.path` and pass the
+string in `some(path)` to a `local/` provider. Each finished clip has its own `app:/tmp/` file.
 Cancelling before the microphone opens yields no file.
 
 Declare `requires fs.read` in the provider's `module.contract` and add
@@ -1473,12 +1478,101 @@ deletes any remaining clips when it ends.
   In the Swift provider, use `try await self.context.readFile(path, for: call)`
   for the bytes and `try await self.context.removeFile(path, for: call)`
   to discard them. Pass the operation's `CallContext` as `call`.
+- On Android, explain the microphone use in
+  `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
+  person refuses the microphone, `startAudioRecording` fails with
+  `PermissionDenied`. Any other failure to start has no such code.
 - On the web, use `await storage.fs.readFile(path)` and
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
 `takePhoto` returns a `blob:` URL for the photo. It fails with
 `CameraUnavailable` when the browser refuses camera access or finds no
 camera.
+
+#### Record video on Android
+
+Explain both permissions in `app.json`. The app asks for the camera first
+and then for the microphone, on the first recording.
+
+```json
+{
+  "app": {"name": "Coach", "id": "com.example.coach"},
+  "packages": ["@exact/media"],
+  "grants": ["media.camera", "media.microphone"],
+  "permissions": {
+    "android.permission.CAMERA": "Records your exercise.",
+    "android.permission.RECORD_AUDIO": "Records the sound of your exercise."
+  }
+}
+```
+
+```contract
+use startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
+
+component App:
+  mutation clip as shape RecordingOutput
+  action begin:
+    startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
+  action finish:
+    send clip = stopVideoRecording()
+  view:
+    column:
+      button "Record" press=begin
+      button "Stop" press=finish
+      match clip:
+        case some(take):
+          text `${take.width ?? 0} × ${take.height ?? 0}, ${take.frameRate ?? 0} fps, ${take.size ?? 0} B`
+        case none:
+          text "No clip yet"
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `facingMode` | `"user"` | The front camera. `"environment"` is the back camera. |
+| `width`, `height` | 640 and 480 | Size in pixels with the device on its side. |
+| `frameRate` | 30 | Pictures in a second. |
+| `maxDuration` | 600000 | Milliseconds until the recording ends by itself, at most ten minutes. |
+
+A device without the camera, the size or the rate uses the nearest that it
+has. Size and rate count together: a phone that cannot record 1920 × 1080 at 60
+can give that size at 30. The camera gets the steadiest range that ends at the rate, but it can
+still drop pictures. The result says what the file holds: `width` and
+`height` of the upright picture, the measured `frameRate`, and `size` in
+bytes. A clip that ends after its first picture has no `frameRate`. The file
+is an MP4 with H.264 video and AAC sound that plays upright for the way the
+app was turned at the start.
+
+After `maxDuration` the recording ends, and `stopVideoRecording()` returns the
+finished file. The same holds when the app leaves the screen, a call takes
+the microphone or another app takes the camera. What was recorded until then
+is kept. If the system's recorder itself fails, there is no file and
+`stopVideoRecording()` fails.
+
+A refused permission fails the start with `PermissionDenied`. The start has no
+result to read, so a page learns of it at the end: if nothing was recorded,
+`stopVideoRecording()` fails, and `failure(clip)?.code` is `error`.
+
+Only one recording can run at a time, with or without pictures. A second start
+fails, and the first recording goes on.
+
+`exact check ios` refuses these options, and `exact check android` refuses
+`setVideoRecordingMuted`. In an app for both, choose the call by platform:
+
+```contract
+use startVideoRecording from "@exact/media"
+
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  action begin:
+    if page.platform == "android":
+      startVideoRecording(facingMode="environment", frameRate=60)
+    else:
+      startVideoRecording()
+  view:
+    button "Record" press=begin
+```
 
 #### Offer a recording control on iOS
 

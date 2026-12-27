@@ -755,6 +755,8 @@ mod tools;
 
 #[path = "native_views/maps_tests.rs"]
 mod maps;
+#[path = "native_views/media_tests.rs"]
+mod media;
 #[path = "native_views/provider_tests.rs"]
 mod providers;
 #[path = "native_views/scanner_tests.rs"]
@@ -884,11 +886,6 @@ fn generated_calls_compile_against_the_listed_host_classes() {
     let end = script[start..].find("(cd \"$nv_stage/api\"").unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = tempfile::tempdir().unwrap();
-    let staged = dir.path().join("staged");
-    stage_package(
-        &root.join("../../modules/packages/location/tests/nearby"),
-        &staged,
-    );
     let jdk = tools::Jdk::resolve(&["java"]);
     let empty = dir.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
@@ -898,21 +895,26 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         .env("stage", dir.path())
         .env("nv_stage", dir.path());
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
-    let mut calls = kotlinc();
-    calls
-        .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-        .arg(
-            std::env::join_paths([
-                &tools::android_jar(36, true),
-                &stdlib,
-                &dir.path().join("api"),
-            ])
-            .unwrap(),
-        )
-        .arg("-d")
-        .arg(dir.path().join("calls"))
-        .arg(&staged);
-    for mut command in [host, list, calls] {
+    let calls = ["location/tests/nearby", "media/tests/clip"].map(|app| {
+        let staged = dir.path().join(app.replace('/', "-"));
+        stage_package(&root.join("../../modules/packages").join(app), &staged);
+        let mut calls = kotlinc();
+        calls
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(
+                std::env::join_paths([
+                    &tools::android_jar(36, true),
+                    &stdlib,
+                    &dir.path().join("api"),
+                ])
+                .unwrap(),
+            )
+            .arg("-d")
+            .arg(staged.join("classes"))
+            .arg(&staged);
+        calls
+    });
+    for mut command in [host, list].into_iter().chain(calls) {
         let output = command.output().unwrap();
         assert!(
             output.status.success(),
@@ -1106,7 +1108,7 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
         .join("../../modules/packages")
         .join(package)
         .join("tests");
-    let staged = dir.path().join(app);
+    let staged = dir.path().join(app.replace('/', "-"));
     let app = fixtures.join(app);
     stage_package(&app, &staged);
     build_for_java(&android_plan(&app), &app, dir.path());

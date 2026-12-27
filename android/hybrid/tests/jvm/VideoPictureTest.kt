@@ -86,7 +86,7 @@ internal object VideoPictureTest {
         }
 
         /** Opens the window, with the video playing on through the pause. Returns the page's surface. */
-        fun float(): Surface {
+        fun float(expectedCalls: String = ""): Surface {
             val own = clip.player.surface!!
             command(1)
             pause()
@@ -96,7 +96,7 @@ internal object VideoPictureTest {
             hears("1.0 enter", "an open window")
             draw()
             check(clip.player.surface !== own) { "the video stays on the page" }
-            clip.told("", "a video on the small window")
+            clip.told(expectedCalls, "a video on the small window")
             looksSmall(true)
             return own
         }
@@ -124,9 +124,34 @@ internal object VideoPictureTest {
         changesTheVideo()
         refusals()
         lacksTheFeature()
+        if (VIDEO_POSTER) posterOnPage()
         followsTheApp()
         fitsTheVideo()
         println("VideoPictureTest passed")
+    }
+
+    /** The small window asks for a frame without ending the page's poster. */
+    private fun posterOnPage() {
+        val room = Room(PAUSED)
+        val clip = room.clip
+        room.pageView.surfaceTextureListener!!.onSurfaceTextureUpdated(SurfaceTexture())
+        fun filmShows() = clip.canvas.filmShows!!(1)
+        check(!filmShows())
+        for (play in listOf(false, true)) {
+            val own = room.float("seek 0 closest")
+            check(!filmShows()) { "redrawing the paused frame dismissed the poster" }
+            if (play) {
+                clip.row(PLAYING)
+                clip.told("start", "play in the small window")
+            }
+            room.mode(false)
+            room.resume()
+            room.hears("1.0 leave", "back from the small window")
+            clip.told(if (play) "" else "seek 0 closest", "redraw on the page")
+            check(clip.player.surface === own)
+            check(filmShows() == play) { "the page returned with the wrong poster state" }
+        }
+        clip.host.onDestroy()
     }
 
     private fun expands() {

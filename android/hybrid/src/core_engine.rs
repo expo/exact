@@ -147,6 +147,10 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
     } else if !cfg!(exact_video_alpha) && native_tables::stacked_video(plan) {
         "alpha on a video requires --cfg exact_video_alpha"
+    } else if !cfg!(all(exact_canvas_images, exact_video_poster))
+        && native_tables::video_poster(plan)
+    {
+        "poster requires --cfg exact_canvas_images --cfg exact_video_poster"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
         "fastSeek requires --cfg exact_media_seek"
     } else if !cfg!(exact_video_picture) && native_tables::drives_picture(plan) {
@@ -174,6 +178,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && exact_core_plan::uses_text_selection(plan)
     {
         "user-select=\"text\" requires --cfg exact_android_selection"
+    } else if cfg!(target_os = "android")
+        && !cfg!(exact_android_groups)
+        && exact_core_plan::uses_selection_group(plan, false)
+    {
+        "user-select on a container requires --cfg exact_android_groups"
     } else if cfg!(target_os = "android")
         && !cfg!(exact_context_events)
         && link::plan_uses_context_menus(plan)
