@@ -788,6 +788,13 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
 }
 
+pub fn subscribes_to_push(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|m| {
+        provider_interface(plan.str(m.package)) == NOTIFICATIONS
+            && plan.str(m.declared) == SUBSCRIBE
+    })
+}
+
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";

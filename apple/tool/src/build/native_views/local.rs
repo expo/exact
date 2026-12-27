@@ -768,13 +768,12 @@ impl Packages {
         sources: &mut Vec<PathBuf>,
     ) {
         let folder = root().join("modules/packages/notifications/swift");
-        if self.reminder_paths {
-            let policy = if self.push_notifications() {
-                quiet.to_string()
-            } else {
-                "nil".into()
-            };
-            writeln!(registry, "let exactQuietPushWhenShown: Bool? = {policy}").unwrap();
+        if self.push_notifications() {
+            let environment = if sandbox { "sandbox" } else { "production" };
+            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
+            sources.push(folder.join("PushDelegate.swift"));
+            sources.push(folder.join("PushPresentation.swift"));
+            writeln!(registry, "let exactQuietPushWhenShown = {quiet}").unwrap();
             let fallback = plan
                 .routes
                 .iter()
@@ -782,16 +781,13 @@ impl Packages {
                 .map_or_else(|| "nil".into(), |i| (i + 1).to_string());
             writeln!(registry, "let exactPushRoutes = {}", plan.router.is_some()).unwrap();
             writeln!(registry, "let exactPushNotFound: UInt32? = {fallback}").unwrap();
+        }
+        if self.reminder_paths {
             sources.push(folder.join("ReminderTap.swift"));
             // `ModuleLaunch.swift` has the one launch method of the app delegate.
             if !self.launches() {
                 sources.push(folder.join("ReminderLaunch.swift"));
             }
-        }
-        if self.push_notifications() {
-            let environment = if sandbox { "sandbox" } else { "production" };
-            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
-            sources.push(folder.join("PushDelegate.swift"));
         }
     }
 

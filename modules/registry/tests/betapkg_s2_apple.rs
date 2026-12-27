@@ -103,7 +103,10 @@ pub const SLICES: &[Slice] = &[
         dir: "notifications",
         slice: "local",
         schema: exact_pkg_notifications::schema,
-        swift: &["swift/ExactNotifications.swift"],
+        swift: &[
+            "swift/ExactNotifications.swift",
+            "swift/NotificationPath.swift",
+        ],
     },
     Slice {
         dir: "oauth",

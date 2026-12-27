@@ -10,6 +10,7 @@ final class AppDelegate: UIResponder {}
   struct Entry {
     var route: UInt32
     var presented_stack: UInt32 = 0
+    var modal_group: UInt32 = 0
   }
   struct Snapshot {
     var entries = [Entry(route: 2)]
@@ -19,11 +20,20 @@ final class AppDelegate: UIResponder {}
   var isHidden = false
   var alpha = 1.0
   var session: String? = "/imports/42?tab=cards"
+  struct Modals {
+    var sheet: UIViewController?
+    func group(of controller: UIViewController?) -> UInt32? { controller === sheet ? 7 : nil }
+  }
+  var modals = Modals()
   var fences = 0
   func syncWindowAuthFence() { fences += 1 }
 }
+@MainActor final class UIViewController {
+  var presentedViewController: UIViewController?
+  var isBeingDismissed = false
+}
 @MainActor final class ScreenController {
-  var presentedViewController: AnyObject?
+  var presentedViewController: UIViewController?
   var sessions: [SessionView] = []
   var restorationActivity: NSUserActivity?
   var location = "exact3:///"
@@ -53,7 +63,8 @@ final class UIWindowScene: UIScene { var keyWindow: UIWindow? }
   var connectedScenes: [UIScene] = []
 }
 
-let exactQuietPushWhenShown: Bool? = true
+let subscribes = true
+let exactQuietPushWhenShown = true
 let exactPushRoutes = true
 let exactPushNotFound: UInt32? = 3
 func stringBytes(_ read: (Int) -> String) -> String { read(0) }
@@ -219,10 +230,39 @@ final class Taps: @unchecked Sendable {
       precondition(options == expected, message)
     }
     let route = session.session
+    if !subscribes || !exactQuietPushWhenShown {
+      await check(page, subscribes ? shown : [], "wrong default presentation")
+      let tap = ReminderTap(response(9, id: "remote", push: true, navigate: page))
+      precondition((tap != nil) == (subscribes && exactPushRoutes), "wrong tap policy")
+      print("ok")
+      return
+    }
+    for bad in ["/a/../x", "/%2E%2e/x", "/" + String(repeating: "x", count: 2048)] {
+      for remote in [false, true] {
+        let tap = response(8, path: bad, push: remote, navigate: bad)
+        precondition(
+          ReminderTap(tap) == nil, "accepted invalid path, push=\(remote), bytes=\(bad.utf8.count)")
+      }
+    }
     session.session = "/missing"
     session.snapshot?.entries = [.init(route: 3)]
     await check("/missing", shown, "unknown route hidden")
     session.session = route
+    session.snapshot?.entries = [.init(route: 2)]
+    session.session = "/imports%2F42"
+    await check("/imports/42", shown, "encoded separator")
+    session.session = "/imports/42?page=2&tab=cards"
+    await check("/imports/%34%32?tab=c%61rds&page=2", [], "encoding")
+    await check("/imports/42?tab=cards&page=2", [], "query order")
+    await check("/imports/42/?page=2&tab=cards", shown, "trailing slash")
+    session.session = route
+    session.snapshot?.entries = [.init(route: 2, presented_stack: 1, modal_group: 7)]
+    session.modals.sheet = UIViewController()
+    screen.presentedViewController = session.modals.sheet
+    await check(page, [], "sheet")
+    screen.presentedViewController = UIViewController()
+    await check(page, shown, "foreign controller")
+    screen.presentedViewController = nil
     session.snapshot?.entries = [.init(route: 2)]
     let other = UIWindowScene()
     let inbox = ScreenController()
@@ -242,7 +282,6 @@ final class Taps: @unchecked Sendable {
     await check(page, shown, "inactive app hid a push")
     UIApplication.shared.applicationState = .active
     await check(page, [], "same page shown")
-    precondition(!quietPush(page, enabled: false), "default hid a push")
     let remote = response(9, id: "remote", push: true, navigate: page)
     await deliver(remote)
     await deliver(remote)

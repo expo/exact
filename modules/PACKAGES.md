@@ -2109,9 +2109,15 @@ link, including on a cold start. Without a path, a tap brings the app forward.
 If the open conversation already displays incoming messages, set
 `"quiet_push_when_shown": true` at the top level of `app.json`. The push stays
 quiet only when the active window that receives the tap shows the same path
-and query. A fragment makes no difference. The key requires routes and is
-currently available only on iOS. Omit it on Android, where Firebase messages
-still show in front, and on macOS, which lacks push registration.
+and query, including in a routed sheet or modal. A window with several
+sessions or an unrelated controller over the route keeps the alert. Query
+field order and the fragment make no difference. A trailing slash matters
+because the router matches path segments. Use a path of at most 2048 bytes
+without dot segments, even when percent encoded.
+
+Enabling this setting requires routes and a call to `subscribePush()`.
+Leave it off or set it to `false` on other hosts. Android still shows
+Firebase notifications in front. macOS lacks push registration.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"

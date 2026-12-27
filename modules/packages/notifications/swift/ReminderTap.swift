@@ -2,49 +2,13 @@ import ExactNotifications
 import UIKit
 import UserNotifications
 
-private func pushPath(_ notification: UNNotification) -> String? {
-  let request = notification.request
-  guard exactQuietPushWhenShown != nil, exactPushRoutes,
-    request.trigger is UNPushNotificationTrigger
-  else {
-    return nil
-  }
-  let info = request.content.userInfo
-  let body = info["body"] as? [String: Any]
-  guard let path = (info["navigate"] ?? body?["navigate"]) as? String,
-    path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\"),
-    path.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil
-  else { return nil }
-  return path
-}
+// PushPresentation.swift supplies the concrete overload.
+private func pushTapPath(_: some NSObject) -> String? { nil }
 
-@MainActor private func notificationScene() -> UIWindowScene? {
+@MainActor func notificationScene() -> UIWindowScene? {
   let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
   return windows.first { $0.activationState == .foregroundActive && $0.keyWindow != nil }
     ?? windows.first { $0.keyWindow != nil } ?? windows.first
-}
-
-@MainActor func quietPush(_ path: String, enabled: Bool) -> Bool {
-  guard enabled, UIApplication.shared.applicationState == .active,
-    let scene = notificationScene(), scene.activationState == .foregroundActive,
-    let window = (scene.delegate as? SceneDelegate)?.window, window === scene.keyWindow,
-    let screen = window.rootViewController as? ScreenController,
-    screen.presentedViewController == nil, screen.sessions.count == 1,
-    let view = screen.sessions.first, view.window === window, !view.isHidden, view.alpha > 0,
-    let session = view.session
-  else { return false }
-  // A notfound screen can keep the incoming URL.
-  if let fallback = exactPushNotFound {
-    guard let entries = view.snapshot?.entries,
-      let entry = entries.last(where: { $0.presented_stack != 0 }) ?? entries.last,
-      !(entry.route == fallback || entry.route == 0)
-    else { return false }
-  }
-  let current = stringBytes { exact_session_url(session, $0) }
-  func location(_ value: String) -> Substring {
-    value.prefix { $0 != "#" }
-  }
-  return location(path).utf8.elementsEqual(location(current).utf8)
 }
 
 /// A scene connection and a delegate callback can describe the same delivery.
@@ -55,9 +19,7 @@ final class ReminderTap: Sendable {
 
   init?(_ response: UNNotificationResponse?) {
     guard let response,
-      let path = response.exactReminderPath
-        ?? (response.actionIdentifier == UNNotificationDefaultActionIdentifier
-          ? pushPath(response.notification) : nil)
+      let path = response.exactReminderPath ?? pushTapPath(response)
     else { return nil }
     let notification = response.notification
     self.path = path
@@ -99,27 +61,6 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
   }
   private var waitingReminderKey: UnsafeRawPointer {
     unsafeBitCast(ReminderTap.self, to: UnsafeRawPointer.self)
-  }
-
-  nonisolated func userNotificationCenter(
-    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-    withCompletionHandler completion:
-      @escaping @Sendable (UNNotificationPresentationOptions) -> Void
-  ) {
-    guard notification.request.trigger is UNPushNotificationTrigger,
-      let enabled = exactQuietPushWhenShown
-    else {
-      completion([])
-      return
-    }
-    let show: UNNotificationPresentationOptions = [.banner, .list, .sound, .badge]
-    guard let path = pushPath(notification) else {
-      completion(show)
-      return
-    }
-    Task { @MainActor in
-      completion(quietPush(path, enabled: enabled) ? [] : show)
-    }
   }
 
   nonisolated func userNotificationCenter(
