@@ -334,3 +334,32 @@ fn a_layout_found_by_both_solvers_is_recorded_after_two_widths() {
     ];
     assert_fresh(page, &edits);
 }
+
+/// The proof that a list keeps its content height looks at 64 boxes at most, and an item that
+/// has been proven counts as one of them. So the first layout has to ask for a proof of each item.
+#[test]
+fn a_resize_takes_the_height_of_a_long_list_as_it_does_that_of_a_short_one() {
+    let work = [10, 20, 40].map(|lines| {
+        let words = |n| text(style(Display::Block), n);
+        // The general solver lays out both rows. The grid has no proof without a walk to it.
+        let mut row = flex(FlexDirection::Row);
+        row.flex_wrap = FlexWrap::WrapReverse;
+        let line = || {
+            let grid = node(style(Display::Grid), vec![]);
+            node(
+                column(),
+                vec![node(row.clone(), vec![words(9), grid, words(3)])],
+            )
+        };
+        let mut last = style(Display::Block);
+        last.align_self = AlignSelf::LastBaseline;
+        let list = node(column(), (0..lines).map(|_| line()).collect());
+        let page = node(flex(FlexDirection::Row), vec![list, text(last, 2)]);
+        let edits = [310., 330., 350.].map(|width| Edit::Style(0, wide_column(width)));
+        assert_fresh(node(wide_column(300.), vec![page]), &edits)[0].clone()
+    });
+    for resize in 1..=3 {
+        let [short, middle, long] = [0, 1, 2].map(|i| work[i][resize]);
+        assert_eq!(long - middle, 2 * (middle - short), "{work:?}");
+    }
+}

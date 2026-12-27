@@ -174,6 +174,28 @@ struct Probe {
       slider.accessibilityIncrement()
       precondition(slider.value > before, "\(before) to \(slider.value)")
     }
+    for end: UIControl.Event in [.touchUpInside, .touchUpOutside] {
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 5, min: 0, max: 10, step: 1)
+      snap.valueText = "50 percent"
+      host.syncSliderFace(7)
+      let before = host.events.count
+      fire(.touchDown)
+      snap.revision += 1
+      snap.form.max = 20
+      snap.valueText = "25 percent"
+      host.syncSliderFace(7)
+      precondition(slider.value == 5 && slider.maximumValue == 10)
+      fire(end)
+      guard slider.value == 5, slider.maximumValue == 20,
+        slider.accessibilityValue == "25 percent", host.events.count == before
+      else {
+        print(
+          "Released \(slider.value) of \(slider.maximumValue), read \(slider.accessibilityValue!), sent \(host.events.count - before) events"
+        )
+        exit(48)
+      }
+    }
+
     // The same tick can mean a different percentage when only the maximum changes.
     func changeMaximum(
       from live: Float, to published: Float, step: Float, thumb: Float, text: String
@@ -273,8 +295,12 @@ struct Probe {
       slider.value = position
       fire(.valueChanged)
     }
+    // The scene can still show the previous tick when the thumb returns to its start.
+    snap.form.value = 0.3
+    host.syncSliderFace(7)
     fire(.touchUpInside)
-    guard host.events[start...] == [.controlinput, .controlinput],
+    guard slider.accessibilityValue == "0.2",
+      host.events[start...] == [.controlinput, .controlinput],
       host.values[start...] == [0.3, 0.2]
     else { exit(46) }
 
@@ -313,7 +339,7 @@ struct Probe {
     snap.limits?.max = 240
     host.syncSliderFace(7)
     guard slider.value == 120, slider.maximumValue == 600, host.values.count == beforeLimits else {
-      exit(48)
+      exit(49)
     }
     snap.limits?.max = 180
     host.syncSliderFace(7)
@@ -331,7 +357,7 @@ struct Probe {
     guard Array(host.events.dropFirst(beforeLimits)) == [.controlinput, .controlchange],
       slider.value == 180, Array(host.values.dropFirst(beforeLimits)) == [180, 180]
     else {
-      exit(48)
+      exit(49)
     }
     snap.form.value = 180
     snap.form.step = 5
@@ -341,6 +367,6 @@ struct Probe {
     slider.value = 500
     fire(.valueChanged)
     slider.accessibilityDecrement()
-    guard slider.value == 180, host.values.count == beforeLimits + 2 else { exit(48) }
+    guard slider.value == 180, host.values.count == beforeLimits + 2 else { exit(49) }
   }
 }
