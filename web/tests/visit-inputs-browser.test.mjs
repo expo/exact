@@ -202,6 +202,17 @@ each('search', '/', 'a link opens a visit with its own empty draft', async app =
   await app.text('hits-1', 'New');
 });
 
+each('search', '/search?q=plans', 'a request that is switched off drops its answer', async app => {
+  await app.answerNext('plans', 'Plans');
+  await app.text('hits-1', 'Plans');
+  await app.click('push-1');
+  await app.answerNext('second', 'Second');
+  await app.click('toggle-2');
+  await app.text('hits-2', '');
+  await app.page.goBack();
+  await app.text('hits-1', 'Plans');
+});
+
 each('results', '/results?q=sea', 'a screen without handlers asks with its initial state', async app => {
   await app.asks('sea');
   await app.answer(0, 'Sea');

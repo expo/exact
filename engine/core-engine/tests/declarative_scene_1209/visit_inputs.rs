@@ -249,6 +249,14 @@ fn edit_one_visit(source: &str) {
     post(&mut engine, "toggle-1", None);
     assert!(engine.take_work().is_empty());
     assert_eq!(engine.deliver(&second, reply("Gated")), Verdict::Cancelled);
+    // A closed gate drops the answer of this visit only (LLP 1161.002 D2).
+    post(&mut engine, "toggle-1", None);
+    let second = lookup(&mut engine, "second");
+    assert_eq!(engine.deliver(&second, reply("Second")), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "hits-1", "Second");
+    post(&mut engine, "toggle-1", None);
+    assert_text(&mut engine, "hits-1", "");
     post(&mut engine, "input-1", Some("last"));
     assert!(engine.take_work().is_empty());
     post(&mut engine, "toggle-1", None);
