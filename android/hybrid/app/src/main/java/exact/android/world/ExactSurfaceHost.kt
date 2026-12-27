@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import dev.exact.shell.ExactAppSurface
 import dev.exact.shell.ExactWorldSurface
@@ -39,7 +40,7 @@ internal class ShownSurface(val node: Int, val generation: Int, val name: String
 
 internal const val APP_SURFACES = true
 
-open class SurfaceOwner : MotionOwner() {
+open class CanvasOwner : MotionOwner() {
     internal var shownSurface: ShownSurface? = null
     internal fun isSurface(node: SceneNode) = shownSurface?.let {
         it.node == node.id && it.generation == node.generation
@@ -73,7 +74,14 @@ abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(conte
 
     internal fun hasSurface(node: SceneNode) = surface?.matches(node) == true
 
-    internal fun surfaceDescription() = surface?.description.orEmpty()
+    internal fun describeSurface(node: SceneNode, info: AccessibilityNodeInfo) {
+        val value = surface?.takeIf { it.matches(node) }?.description ?: return
+        info.liveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if (value.isEmpty()) return
+        info.text = value
+        // TalkBack reads a description in place of the text.
+        info.contentDescription?.let { info.contentDescription = "$it, $value" }
+    }
 
     internal fun hasSurfaceDescendant(id: Int) = surface?.ancestors?.contains(id) == true
 

@@ -45,7 +45,7 @@ class Access {
     }
 }
 
-class Scene : SurfaceOwner() {
+class Scene : CanvasOwner() {
     val nodes = mapOf(4 to SceneNode(4, 1))
     var parent = 2
     fun markAncestors(id: Int, into: MutableSet<Int>) {

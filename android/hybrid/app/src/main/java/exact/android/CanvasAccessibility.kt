@@ -892,15 +892,7 @@ internal class CanvasAccessibility(
         if (node.label.isNotEmpty()) {
             info.contentDescription = if (TEXT_LANGUAGE) node.spoken(node.label) else node.label
         }
-        if (APP_SURFACES && view.hasSurface(node)) {
-            info.liveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            val value = view.surfaceDescription()
-            if (value.isNotEmpty()) {
-                info.text = value
-                // TalkBack reads a description in place of the text.
-                if (node.label.isNotEmpty()) info.contentDescription = "${node.label}, $value"
-            }
-        }
+        if (APP_SURFACES) view.describeSurface(node, info)
         if (DESCRIPTIONS) node.describe(info)
         if (ACCESS_SETS) scene.describeAccessSet(info, node)
         if (INLINE_ATOMS) {
@@ -1229,8 +1221,8 @@ internal class CanvasAccessibility(
          * because TalkBack reads a named row of a scroller in place of its contents.
          */
         fun exposes(scene: SceneState, node: SceneNode): Boolean =
-            isExposableNode(node) || APP_SURFACES && scene.isSurface(node) ||
-                isNamedGroup(node) && !speaksInside(scene, node, 0) ||
+            APP_SURFACES && scene.isSurface(node) ||
+                isExposableNode(node) || isNamedGroup(node) && !speaksInside(scene, node, 0) ||
                 ACCESS_SETS && scene.isInPlainList(node)
 
         private fun speaksInside(scene: SceneState, node: SceneNode, depth: Int): Boolean =

@@ -42,6 +42,7 @@ class MotionEvent(val actionMasked: Int, vararg val points: Pair<Int, Float>) {
 }
 
 open class View(val context: android.content.Context) {
+    companion object { const val ACCESSIBILITY_LIVE_REGION_POLITE = 1 }
     fun interface OnTouchListener { fun onTouch(view: View, event: MotionEvent): Boolean }
     var listener: OnTouchListener? = null
     fun setOnTouchListener(next: OnTouchListener?) { listener = next }

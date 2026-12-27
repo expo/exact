@@ -27,3 +27,9 @@ class AccessibilityEvent {
         const val CONTENT_CHANGE_TYPE_TEXT = 2
     }
 }
+
+class AccessibilityNodeInfo {
+    var text: CharSequence? = null
+    var contentDescription: CharSequence? = null
+    var liveRegion = 0
+}

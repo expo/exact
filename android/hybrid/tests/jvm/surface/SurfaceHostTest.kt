@@ -300,6 +300,12 @@ class SurfaceHostTest {
         first.describe("two")
         activity.settle()
         expect(null, first.description)
+        val node = android.view.accessibility.AccessibilityNodeInfo()
+        node.contentDescription = "Meter"
+        page.describeSurface(SceneNode(4, 1), node)
+        expect("two", node.text)
+        expect("Meter, two", node.contentDescription)
+        expect(1, node.liveRegion)
         expect(1, page.ax.changes)
         first.describe("two")
         activity.settle()

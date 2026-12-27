@@ -992,11 +992,11 @@ class GestureController : CanvasGestureState() {
     fun performReorderAction(id: Int, kind: Int, target: Long): Boolean = false
 }
 internal const val APP_SURFACES = false
-internal typealias SurfaceOwner = MotionOwner
+internal typealias CanvasOwner = MotionOwner
 internal fun SceneState.isSurface(node: SceneNode) = false
 class ExactCanvasView(context: android.content.Context) : android.view.View(context) {
     internal fun hasSurface(node: SceneNode) = false
-    internal fun surfaceDescription() = ""
+    internal fun describeSurface(node: SceneNode, info: android.view.accessibility.AccessibilityNodeInfo) {}
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.isFocusable = true
