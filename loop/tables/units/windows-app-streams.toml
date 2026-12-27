@@ -1,4 +1,4 @@
-check = "cargo test -p exact-windows-app --features streams --test streams && cargo test -p exact-windows-app --features sockets --test streams"
+check = "cargo test -p exact-windows-app --features sockets --test streams"
 
 gate = false
 
@@ -6,4 +6,4 @@ package = "exact-windows-app"
 
 paths = ["host/linux/src/event_streams.rs", "host/linux/src/event_streams", "host/windows/app", "host/windows/src"]
 
-reason = "The two Windows programs for apps with `event_streams` show each event and close the connection with its gate. No other unit builds them."
+reason = "The Windows program for apps with `event_streams` shows each event and closes the connection with its gate, for HTTP and for a WebSocket. No other unit builds it."
