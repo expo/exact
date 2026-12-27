@@ -411,11 +411,15 @@ fn zip(folder: &Path) -> Result<PathBuf, String> {
 
 pub(super) fn build(request: &Request) -> Outcome {
     build_inner(request).unwrap_or_else(|error| {
-        Outcome::refused(vec![Diagnostic::new(
-            ids::CHECK_FINDING,
-            format!("Windows build: {error}"),
+        Outcome::refused(vec![crate::module_error(
+            &request.cwd,
+            &error,
+            &request.argv,
         )
-        .lost("No package was produced.")])
+        .unwrap_or_else(|| {
+            Diagnostic::new(ids::CHECK_FINDING, format!("Windows build: {error}"))
+                .lost("No package was produced.")
+        })])
     })
 }
 
@@ -523,7 +527,8 @@ pub(super) fn dev(request: &Request) -> Outcome {
                 |p| format!("Run {}", p.display()),
             ),
         ),
-        Err(e) => Outcome::refused(vec![Diagnostic::new(ids::DEV_REFUSED, e)]),
+        Err(e) => Outcome::refused(vec![crate::module_error(&request.cwd, &e, &request.argv)
+            .unwrap_or_else(|| Diagnostic::new(ids::DEV_REFUSED, e))]),
     }
 }
 
