@@ -155,20 +155,26 @@ test('world and platform observations stay mounted alongside a declared fetch', 
   });
 }, 30000);
 
-test('a new smooth scroller starts at its declared offset, and later offsets slide', async () => {
+test('a new smooth scroller starts at its declared offsets, and later offsets slide together', async () => {
   await publications(fixture('smooth-offset'), {}, async (page, url) => {
     page.setDefaultTimeout(5000);
     await page.goto(url);
     const press = id => page.evaluate(async id => {
       document.querySelector(`[data-testid="${id}"]`).click();
       await Promise.resolve();
-      return document.querySelector('[data-testid="pager"]').scrollLeft;
+      const {scrollLeft, scrollTop} = document.querySelector('[data-testid="pager"]');
+      return [scrollLeft, scrollTop];
     }, id);
     const before = await page.getByTestId('pager').elementHandle();
-    expect(await press('grow')).toBe(400);
+    expect(await press('grow')).toEqual([400, 300]);
     expect(await before.evaluate(node => node.isConnected)).toBe(false);
-    expect(await press('move')).toBeLessThan(500);
-    await page.waitForFunction(() => document.querySelector('[data-testid="pager"]').scrollLeft === 500);
+    const [left, top] = await press('move');
+    expect(left).toBeLessThan(500);
+    expect(top).toBeLessThan(350);
+    await page.waitForFunction(() => {
+      const {scrollLeft, scrollTop} = document.querySelector('[data-testid="pager"]');
+      return scrollLeft === 500 && scrollTop === 350;
+    });
   });
 }, 30000);
 

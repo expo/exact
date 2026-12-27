@@ -391,6 +391,12 @@ pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool
 /// Compare with the last request, since user scrolling changes the DOM value. The browser places
 /// a page that it reloads or opens at a part, also when the first patch meets the printed box
 /// without an adoption, and a covered page moves no window.
+///
+/// A new scroller starts at its offsets, whatever its `scroll-behavior`. A slide from 0 would also
+/// displace the next jump: Chromium adds a frame of a slide to a jump made before the slide's first
+/// `scroll` event. Both axes move in one `scrollTo`, because a second one ends the slide of the first.
+/// The next frame of another smooth scroll can move this scroller too, so it is placed again there
+/// (`gliding` in `focus-turn.js`).
 pub(crate) fn scroll_offsets(plan: &Plan) -> String {
     let source = concat!("\n", include_str!("scroll-offsets.js"));
     crate::page_scroll::select(plan, "page", source)

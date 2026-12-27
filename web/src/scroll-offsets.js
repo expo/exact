@@ -1,21 +1,17 @@
 function scrollOffsets(node,attrs/*page{*/,adopting=node.isConnected&&!node._offsets/*}else{*//*}page*/){
-  // A new scroller starts at its offset. With `scroll-behavior:smooth` it would slide there from 0, and
-  // Chromium adds a frame of that slide to a jump made before its first `scroll` event.
-  const move=(port,axis,value,first)=>{if(first)port.scrollTo({[axis==='scrollLeft'?'left':'top']:value,behavior:'instant'});else port[axis]=value;};/*page{*/
-  const place=(axis,value,first)=>{
-    const page=node.hasAttribute('data-exact-scroll-document')&&!node.closest('[data-route-modal]'),port=page?document.scrollingElement:node;
-    if(page&&(adopting&&(location.hash||performance.getEntriesByType('navigation')[0]?.type!=='navigate')||node.closest('[inert]')||!node.getClientRects().length))return;
-    if(port[axis]!==value)move(port,axis,value,first);
-  };/*}else{*//*}page*/
-  for(const axis of ['scrollLeft','scrollTop']){
-    const value=attrs[axis];
-    if(value===undefined||node._offsets?.[axis]===value)continue;
-    const first=node._offsets?.[axis]===undefined;
-    (node._offsets??={})[axis]=value;
-    if(node.isConnected){
-      /*page{*/place(axis,value,first);/*}else{*/if(node[axis]!==value)move(node,axis,value,first);/*}page*/
-      // The next frame of a smooth scroll can move this one too: see `gliding` in `focus-turn.js`.
-      if(typeof gliding!=='undefined'&&gliding.size)requestAnimationFrame(()=>{/*page{*/place(axis,value,first)/*}else{*/move(node,axis,value,first)/*}page*/;});
-    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value)/*page{*/place(axis,value,first)/*}else{*/move(node,axis,value,first)/*}page*/;});
-  }
+  const behavior=node._offsets?'auto':'instant',axes=['scrollLeft','scrollTop'].filter(axis=>attrs[axis]!==undefined&&node._offsets?.[axis]!==attrs[axis]);
+  if(!axes.length)return;
+  const offsets=node._offsets??={};
+  for(const axis of axes)offsets[axis]=attrs[axis];
+  const place=()=>{
+    if(!node.isConnected)return;
+    const /*page{*/page=node.hasAttribute('data-exact-scroll-document')&&!node.closest('[data-route-modal]'),port=page?document.scrollingElement:node,/*}else{*//*}page*/to={behavior};/*page{*/
+    if(page&&(adopting&&(location.hash||performance.getEntriesByType('navigation')[0]?.type!=='navigate')||node.closest('[inert]')||!node.getClientRects().length))return;/*}else{*//*}page*/
+    for(const axis of axes)if(/*page{*/port/*}else{*/node/*}page*/[axis]!==offsets[axis])to[axis.slice(6).toLowerCase()]=offsets[axis];
+    if('left' in to||'top' in to)/*page{*/port/*}else{*/node/*}page*/.scrollTo(to);
+  };
+  if(node.isConnected){
+    place();
+    if(typeof gliding!=='undefined'&&gliding.size)requestAnimationFrame(place);
+  }else queueMicrotask(place);
 }
