@@ -615,7 +615,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Vec::new()
         };
         #[cfg(exact_dials)]
-        let dial_paint = next_paint.and_then(|paint| paint.dial_paint(&plan, &order));
+        let dial_paint = crate::dials::readers(&plan, next_paint, &order);
         let mut mounted_slots = Vec::new();
         let p = &*plan;
         let lower = links.body.lower;

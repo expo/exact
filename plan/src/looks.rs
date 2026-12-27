@@ -32,17 +32,23 @@ impl Plan {
 
     /// The same for one look at a time.
     pub fn look_owner(&self) -> impl Fn(&LooksRow) -> Option<NodesId> + '_ {
+        let above = self.node_above();
+        move |look| (0..look.up()).try_fold(look.node, |id, _| above(id))
+    }
+
+    /// The nearest node that is written around another, as [`Plan::look_owner`] counts them.
+    pub fn node_above(&self) -> impl Fn(NodesId) -> Option<NodesId> + '_ {
         let uses = self.component_use_frames.iter().filter_map(|frame| {
             let site = self.component_use(frame.use_id);
             Some((frame.slot_arm?.0, (site.parent, site.arm)))
         });
         let uses: BTreeMap<u32, Place> = uses.collect();
-        move |look| (0..look.up()).try_fold(look.node, |id, _| self.node_above(id, &uses))
+        move |id| self.written_around(id, &uses)
     }
 
     /// The nearest node that is written around `id`: through the arms of regions, and from what
     /// fills a component's slot to where the component is used.
-    fn node_above(&self, id: NodesId, uses: &BTreeMap<u32, Place>) -> Option<NodesId> {
+    fn written_around(&self, id: NodesId, uses: &BTreeMap<u32, Place>) -> Option<NodesId> {
         let node = self.node(id);
         let (mut parent, mut arm) = (node.parent, node.arm);
         for _ in 0..=MAX_SITE_DEPTH {

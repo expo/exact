@@ -360,3 +360,62 @@ fn a_step_visits_and_publishes_only_the_boxes_that_read_the_dial() {
     let (rows, ..) = app.engine.work().unwrap();
     assert_eq!(rows.delta_row_reads, 4, "the readers and the column");
 }
+
+/// A look under a pointer has the formula of each colour that it writes, also in the text and
+/// the component inside the element, and a step publishes no other look.
+#[test]
+fn a_look_under_a_pointer_follows_the_dial() {
+    let source = r#"component App:
+  action pick(value: number):
+    setDial("hue", value)
+  action dim:
+    setMode("dark-style", "dim")
+  view:
+    column:
+      column testId="card":
+        :hover:
+          background-color="surface.bar"
+          color="surface.page"
+        text "Text" testId="text"
+        text "Own" color="brand.fill" testId="own"
+        Label(name="label")
+      column testId="still":
+        :hover:
+          background-color="brand.fill"
+        Label(name="other")
+      button "120" press=pick(120) testId="120"
+      button "Dim" press=dim testId="dim"
+
+component Label:
+  props:
+    name: string
+  view:
+    column testId=`${name} box`:
+      text name testId=name
+"#;
+    let plan = compile(source);
+    assert_eq!(
+        plan.component_uses.len(),
+        2,
+        "one declaration is shown twice"
+    );
+    let mut app = Shown::open(&plan);
+    let ids = ["card", "text", "label", "label box"].map(|id| app.node(id));
+    let look = |app: &Shown, node| app.scene.row::<exact_scene::HoverFeedback>(node).unwrap().0;
+    let check = |app: &Shown, bar: &str, hue: f64| {
+        let card = look(app, ids[0]);
+        assert_eq!([card.bg_light, card.bg_dark], at(bar, hue), "{bar} {hue}");
+        for id in ids {
+            let look = look(app, id);
+            assert_eq!([look.ink_light, look.ink_dark], at("page", hue), "{hue}");
+        }
+    };
+    check(&app, "fill", 295.);
+    let node = app.node("120");
+    let revision = app.post(Event::Press { node }).unwrap();
+    let published: BTreeSet<_> = revision.hover_feedback.iter().map(|row| row.node).collect();
+    assert_eq!(published, ids.into());
+    check(&app, "fill", 120.);
+    assert!(app.press("dim"));
+    check(&app, "dim", 120.);
+}

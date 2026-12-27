@@ -82,6 +82,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-severity" => Some(
             r#""critical" on a `dialog role="alertdialog"`. macOS then shows the caution symbol with the app's icon. Keep it for an unexpected loss of data, such as quitting after a save that failed. Deleting what the person chose to delete is no such case. iOS shows the alert as usual."#,
         ),
+        "app-region" => Some(
+            r#""drag" on a box lets a person move the macOS window by the empty space in it, as by the title bar. Controls, selectable text, scroll bars and boxes with a pointer handler inside it keep their own drag. "no-drag" on a box inside takes that box out. In a browser the CSS property works in an installed app that covers its title bar, and has no effect in a tab. iOS ignores it. Android, Linux and Windows refuse it."#,
+        ),
         "searchBarPlacement" => Some(
             r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
         ),
@@ -234,6 +237,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("dragstart", "a draggable `link` with `dataTransfer`"),
     ("dragend", "a draggable `link` with `dataTransfer`"),
     (crate::media::VIDEO_POLICY, "`video`"),
+    ("alpha", "a `source` in a `video`"),
     // @ref LLP 1098 D1, D2 — the media session's, `media::check_session`.
     ("metadata", "`audio` or `video`"),
     ("seekbackward", "an `audio` or `video` with `metadata=`"),
@@ -292,7 +296,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
-    ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`, and an iOS or macOS app the first that is no WebM or Ogg file."),
+    ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`, and an app the first that its system plays: iOS and macOS no WebM or Ogg file, Android an MPEG-4 file. `alpha=\"stacked\"` marks a file whose lower half is the mask of its upper half. Android takes that file first, and no other host takes it. Linux and Windows take no `source`."),
     ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web, iOS and macOS."),
     ("option", "One choice of a `select`: `option \"Team\" value=\"team\"`. On the web, iOS and macOS it can hold two `text`s, its title and the line under it in the menu, and then needs a `value`."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),

@@ -3,7 +3,7 @@ use super::{Op, OpSlab, PaintRows, Source};
 use crate::sites::BindingKey;
 use crate::vocab::StyleId;
 use alloc::{boxed::Box, vec::Vec};
-use exact_core::{layout_seam::DialPaint, scene_delta::Properties};
+use exact_core::scene_delta::Properties;
 use exact_plan::{BindingKind, NodesId, Plan};
 
 /// The dials' values, and the operations to fill again when one changes.
@@ -130,32 +130,10 @@ impl PaintRows {
             op.is_some_and(|op| op.follows(mode, changed))
         })
     }
-
-    /// The declarations whose paint can name a colour that follows a dial, by the slot of a
-    /// node that mounts once, or by the declaration of a repeated one.
-    pub(crate) fn dial_paint(&self, p: &Plan, order: &[NodesId]) -> Option<DialPaint> {
-        if !p.has_dials() {
-            return None;
-        }
-        let names: Vec<_> = (p.theme.iter())
-            .filter(|row| crate::modes::follows(p, row))
-            .map(|row| p.str(row.name))
-            .collect();
-        let reads: Box<[bool]> = (0..p.nodes.len() as u32)
-            .map(|id| may_follow(p, NodesId(id), &names))
-            .collect();
-        let order: Box<[NodesId]> = order.into();
-        reads.contains(&true).then(|| {
-            Box::new(move |slot: u32, declaration: Option<u32>| {
-                let id = declaration.or_else(|| Some(order.get(slot as usize)?.0))?;
-                (reads.get(id as usize) == Some(&true)).then_some(id)
-            }) as DialPaint
-        })
-    }
 }
 
 /// Whether some value of the node's paint can hold one of `names`. An open value can.
-fn may_follow(p: &Plan, id: NodesId, names: &[&str]) -> bool {
+pub(crate) fn may_follow(p: &Plan, id: NodesId, names: &[&str]) -> bool {
     let node = p.node(id);
     let look = crate::pressed_look(p, id);
     let look = look.iter().flat_map(|look| look.bindings.iter());

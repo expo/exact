@@ -740,9 +740,10 @@ also waits for a choice. A string such as `swipeTrailing="reset delete"`
 keeps its reveal-only behavior. VoiceOver offers each enabled button as a
 custom action on the content.
 
-On Android, `toggle=` on a row with `delete=` says when Delete opens and closes:
-`toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`, where
-`event.newState` is `"open"` or `"closed"`. The other hosts refuse it there.
+On iOS, Android and macOS, `toggle=` on a row with `delete=` says when Delete opens
+and closes: `toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`,
+where `event.newState` is `"open"` or `"closed"`. On iOS and macOS it also works on a
+`scroll` with `SwipeActions`. The other hosts refuse it on both.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 
@@ -1980,7 +1981,7 @@ component App
   commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
-names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
+names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset, drag-window, drag-region, isMovableByWindowBackground, windowBackgroundDragBehavior
 
 Window Controls Overlay's `env(titlebar-area-x|y|width|height)` is the part of the title
 bar the page may draw in, beside the window's controls. On the Mac, under
@@ -2011,6 +2012,8 @@ component App
 ```
 
 - Nothing moves the traffic lights or sets the row's height: the title bar is AppKit's.
+- `app-region="drag"` on a box below the title bar moves the Mac window by the box's empty
+  space. Its controls and selectable text keep their own drag.
 - More: docs/site/pages/contract-grammar.md (lengths).
 
 ## share: share text, a link or a picture of an element

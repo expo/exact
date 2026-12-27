@@ -9,8 +9,14 @@ pub use exact_color::{
     dial::{Formula, Hue},
     HueMethod, Interpolation, MixSpace, Space, Wide,
 };
-use exact_core::{layout_seam::Modes, style_ir::StyleValue, CoreFault, CoreSession, Turn};
-use exact_plan::{DerivesId, Plan, Value};
+use exact_core::{
+    layout_seam::{DialPaint, Modes},
+    style_ir::StyleValue,
+    CoreFault, CoreSession, Turn,
+};
+use exact_plan::{DerivesId, NodesId, Plan, Value};
+
+mod hovers;
 
 /// The most stops that a scene's ramp holds.
 pub const MAX_RAMP: usize = 16;
@@ -218,9 +224,13 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
     }
 }
 
-/// The text colours that follow a dial: the place of each in [`Modes::inks`], and its value.
+/// What a step changes outside the paint of the boxes at rest.
 #[derive(Default)]
-pub(crate) struct Inks(Vec<(usize, Box<Moded>)>);
+pub(crate) struct Inks {
+    /// The text colours that follow a dial: the place of each in [`Modes::inks`], and its value.
+    tokens: Vec<(usize, Box<Moded>)>,
+    hovers: hovers::Hovers,
+}
 
 impl Inks {
     /// None for a design without a dial.
@@ -242,13 +252,16 @@ impl Inks {
                 _ => None,
             }
         });
-        Self(each.collect())
+        Self {
+            tokens: each.collect(),
+            hovers: hovers::Hovers::of(p),
+        }
     }
 
     /// Give `modes` the colours at the values of its dials, and tell which tokens changed.
     fn fill(&self, modes: &mut Modes, changed: &dyn Fn(u8) -> bool) -> Vec<u16> {
         let mut tokens = Vec::new();
-        for (at, ink) in &self.0 {
+        for (at, ink) in &self.tokens {
             let Some(dial) = ink.dials.first().filter(|dial| dial.follows(changed)) else {
                 continue;
             };
@@ -292,8 +305,35 @@ pub(crate) fn stage(
         |token| tokens.contains(&token),
         |declaration, properties, mode| {
             paint.is_some_and(|rows| rows.follows(p, declaration, properties, mode, &changed))
+                || inks.hovers.follows(declaration, &changed)
         },
     )
+}
+
+/// The declarations that a step can paint anew, by the slot of a node that mounts once, or by
+/// the declaration of a repeated one.
+pub(crate) fn readers(p: &Plan, paint: Option<&PaintRows>, order: &[NodesId]) -> Option<DialPaint> {
+    if !p.has_dials() {
+        return None;
+    }
+    let names: Vec<_> = (p.theme.iter())
+        .filter(|row| modes::follows(p, row))
+        .map(|row| p.str(row.name))
+        .collect();
+    let hovers = hovers::Hovers::of(p);
+    let reads: Box<[bool]> = (0..p.nodes.len() as u32)
+        .map(|id| {
+            paint.is_some() && crate::paint::may_follow(p, NodesId(id), &names)
+                || hovers.follows(id, &|_| true)
+        })
+        .collect();
+    let order: Box<[NodesId]> = order.into();
+    reads.contains(&true).then(|| {
+        Box::new(move |slot: u32, declaration: Option<u32>| {
+            let id = declaration.or_else(|| Some(order.get(slot as usize)?.0))?;
+            (reads.get(id as usize) == Some(&true)).then_some(id)
+        }) as DialPaint
+    })
 }
 
 /// `modes` of a replaced design where its dials keep the values that `shown` has, and the

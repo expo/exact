@@ -130,7 +130,7 @@ For an unsigned device build, provision the app and its `<bundle-id>.widgets` ex
 
 ### iPhone widgets
 
-Each entry of `widgets` puts a component on the Home Screen or the Lock Screen of an iPhone with iOS 17 or later. The widget gallery shows it with the values of `preview`. A widget that a person has placed shows the app's name and opens the app: it cannot read values from the app yet.
+Each entry of `widgets` puts a component on the Home Screen or the Lock Screen of an iPhone with iOS 17 or later. The widget gallery shows it with the values of `preview`. A widget that a person has placed shows the values that `refresh` names.
 
 ```json
 "widgets": [
@@ -141,7 +141,7 @@ Each entry of `widgets` puts a component on the Home Screen or the Lock Screen o
     "families": ["systemSmall", "accessoryRectangular"],
     "component": "NextTrain",
     "props": "NextTrainProps",
-    "refresh": "nextTrain",
+    "refresh": "nextTrains",
     "preview": { "station": "Palo Alto", "leaves": 1798761600000 }
   }
 ]
@@ -149,6 +149,14 @@ Each entry of `widgets` puts a component on the Home Screen or the Lock Screen o
 
 ```text
 type NextTrainProps = { station: string, leaves: number }
+type NextTrainEntry = { date: number, props: NextTrainProps }
+
+component App:
+  state station = "Palo Alto"
+  state leaves = 1798761600000
+  derive nextTrains = [NextTrainEntry(date=0, props=NextTrainProps(station=station, leaves=leaves))]
+  view:
+    text station
 
 component NextTrain:
   props:
@@ -162,7 +170,13 @@ component NextTrain:
 
 The component can use `column`, `row`, `view`, `text` and `time`, `if` and `for`, colors for light and dark, one solid border on all sides, rounded corners, and the system's font families. A `text` has one style, so put words of another style beside it in a `row`. A `time` with a `format` that ticks keeps counting while the app is closed. The background of the outer element fills the widget to its edge. `exact check ios` names the line of anything the widget cannot draw.
 
-Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. No other host shows these widgets, and `exact check` says so there.
+`refresh` names a `derive`, `state` or `resource` of the root component. Its type is `{ date: number, props: NextTrainProps }[]`. The widget shows each entry from its `date`, in Unix milliseconds, until the date of the next one, also while the app is closed. To compute the entries in TypeScript, name a resource that a function of `app.ts` answers: `resource nextTrains = upcoming(station) as shape NextTrainEntry[]`.
+
+The app saves the value when it leaves the front, and after each change in the background. It saves nothing until every resource that the value reads has answered, so without a network the widget keeps its last values. An empty list clears the widget. A value holds at most 100 entries and 256 KiB. An app with a collection or with canvas drawers cannot give its widgets values yet.
+
+A [signed update](../../toolchain/guides/app.md) can change the values of a widget, and not the widget itself, because iOS keeps the widgets of the installed binary. The installed app and `exact push --check` refuse an update in which a widget differs, and name its `kind`. A widget differs when its entry in `app.json`, what its component draws, or a resource that the `refresh` value reads is another one, or when it is new or gone. Ship a new binary for it.
+
+Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. No other host shows these widgets, and `exact check` says so there.
 
 ### Receiving a share on iOS
 
@@ -577,7 +591,7 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 | `commands` | object | The app's own verbs for the `exact.mjs` app script that Exact 2 created, each a command as an argument list. Exact 3 does not ship `exact.mjs`, so nothing runs them. |
 | `before_build` | argument list | A command that Exact 2's `exact.mjs` ran before each build to prepare files the repository does not hold, such as `["bun", "scripts/fetch.mjs"]`. Exact 3 does not ship `exact.mjs`, so nothing runs it. |
 | `preload` | object | Named requests sent at process start, by hosts that support them: `url`, `method`, `headers`, `body`, `timeoutMs` and `when` (`start` or `foreground`). Strings may use `{secret:NAME}` for a `secret.keep` grant and `{env:NAME}` for a declared setting. |
-| `event_streams` | object | Declared [server-sent event](../../web/DATA.md#follow-a-declared-stream), [NDJSON](../../web/DATA.md#read-a-json-value-from-each-line) or [WebSocket](docs/recipes/socket-ticket.md) streams, keyed by root resource name, each with an `on_event` handler and optional `on_open`, `on_end`, `idle_ms` and `reconnect`. Set `reconnect` to `true` to open a dropped connection again after a growing delay. The web reads all three. iOS and macOS read server-sent events and NDJSON, and other targets refuse the key. |
+| `event_streams` | object | Declared [server-sent event](../../web/DATA.md#follow-a-declared-stream), [NDJSON](../../web/DATA.md#read-a-json-value-from-each-line) or [WebSocket](docs/recipes/socket-ticket.md) streams, keyed by root resource name, each with an `on_event` handler and optional `on_open`, `on_end`, `idle_ms` and `reconnect`. Set `reconnect` to `true` to open a dropped connection again after a growing delay. The web reads all three. iOS, macOS, Linux and Windows read server-sent events and NDJSON, and other targets refuse the key. |
 | `ndjson_posts` | object | One [Windows loopback POST](../../host/windows/README.md#stream-a-post-response) keyed by source name. Set `gate` and `when_body` to matching boolean state and request parameter names. Provide `on_open`, `on_record` and `idle_ms` (100 to 3,600,000). A true parameter requests ordered JSON lines. |
 | `auth` | object | System browser sign-in. `{ "scope": ... }` names the scope. For [OAuth clients](#oauth-clients), set `kind` to `"oauth2-pkce"`. On the web, configure `auth.web` for a [cookie session](#web-cookie-sessions) or a [public browser client](../../docs/site/pages/sign-in.md#sign-in-from-a-static-site). |
 | `forma` | path | The app's design: a `.forma` file relative to `app.json`. Default: `app.forma` beside `app.contract`, when there is one. |
@@ -732,7 +746,7 @@ Unnamed windows do not save their frames. The main window saves its frame only i
 
 ### macOS window appearance
 
-If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size.
+If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size. [`app-region="drag"`](../../docs/site/pages/windows.md#move-a-small-window-by-its-empty-space) lets a person move a window by the empty space below its title bar too.
 
 To match the page before the first scene appears, set `background` in the same object. Supply both colors in `#rrggbb` form, for example `"background": {"light": "#f8fafc", "dark": "#0f172a"}`. The color follows the window's appearance. Omit `background` for the system window color.
 

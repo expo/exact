@@ -125,6 +125,44 @@ final class ExitMotionTest {
         trial.gone(300, "over in the empty panel");
     }
 
+    /** The engine gives a box its clip only while the box has children. */
+    private static void isCutByABoxThatItLeavesEmpty() {
+        var trial = new ExitMotionTest();
+        var panel = trial.scene.getNodes().get(2);
+        panel.setClipEnabled(true);
+        panel.setClipW(200);
+        panel.setClipH(100);
+        trial.remove(2, new int[]{4}, 3);
+        same(List.of("clipRect 0.0 0.0 200.0 100.0"), clips(trial.at(0)), "by a box that keeps a child");
+        trial.gone(300, "in a box that cuts");
+
+        for (float radius : new float[]{0, 20}) {
+            trial = new ExitMotionTest();
+            panel = trial.scene.getNodes().get(2);
+            panel.setClipEnabled(true);
+            panel.setBorderLeft(2);
+            panel.setBorderTop(3);
+            panel.setBorderRight(4);
+            panel.setBorderBottom(5);
+            panel.setRadiusTL(radius);
+            trial.remove(2, new int[0], 3, 4);
+            panel.setClipEnabled(false);
+            var cut = radius == 0 ? "clipRect" : "clipPath";
+            same(List.of(cut + " 2.0 3.0 196.0 95.0"), clips(trial.at(0)), "inside the borders of the empty box");
+            trial.gone(300, "in the empty box");
+        }
+
+        trial = new ExitMotionTest();
+        trial.remove(2, new int[0], 3, 4);
+        same(List.of(), clips(trial.at(0)), "not by a box that never cut");
+        trial.gone(300, "in an open box");
+    }
+
+    private static List<String> clips(Canvas canvas) {
+        return canvas.ops.stream().filter(op -> op.op.startsWith("clip"))
+            .map(op -> String.join(" ", op.op, "" + op.l, "" + op.t, "" + op.r, "" + op.b)).toList();
+    }
+
     private static void drawsAScrollerAnew() {
         var trial = new ExitMotionTest();
         var list = trial.scene.getNodes().get(3);
@@ -150,9 +188,45 @@ final class ExitMotionTest {
         trial.gone(300, "in a dialog");
     }
 
+    private static void startsTurnedAsItWas() {
+        var trial = new ExitMotionTest();
+        var turn = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        turn.putInt(0x45585446).put((byte) 3).putInt(0).putInt(1).putInt(3);
+        turn.putFloat(8).putFloat(0).putFloat(0).putFloat(0).putFloat(0).putFloat(45).flip();
+        trial.scene.getTransforms$main().applyTail(turn, trial.scene);
+        trial.remove(2, new int[]{4}, 3);
+        var picture = pictures(trial.at(0)).get(0);
+        same(List.of(8f, 45f), List.of(picture.x, picture.rotation), "where the page had turned it");
+        same(false, picture.recorded.ops.stream().anyMatch(op -> op.op.equals("rotate")), "turned once");
+        trial.gone(300, "a turned element");
+    }
+
+    /** A frame that ends in its list of exits, and says that there are so many of them. */
+    private void breaks(int count, int length, int live, String why) {
+        var buf = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putLong(2).putInt(0).put((byte) 3).putInt(count).putInt(3).putInt(1).put((byte) '5');
+        buf.putInt(4).putInt(length);
+        try {
+            scene.applyDelta(java.util.Arrays.copyOf(buf.array(), buf.position()));
+        } catch (IllegalStateException refused) {
+            same(live, ExitNative.live, why);
+            scene.resetOnDecodeFailure();
+            same(0, ExitNative.live, why + ", and nothing is kept");
+            return;
+        }
+        throw new AssertionError(why + " is accepted");
+    }
+
+    private static void refusesABrokenFrame() {
+        new ExitMotionTest().breaks(-1, 0, 0, "a count below zero");
+        new ExitMotionTest().breaks(1 << 20, 0, 0, "more exits than the frame can hold");
+        new ExitMotionTest().breaks(2, 9, 1, "a second exit that ends too early");
+    }
+
     private static void goesAtOnce() {
         var trial = new ExitMotionTest();
         ValueAnimator.enabled = false;
+        trial.scene.getExits$main().setSheet(node -> { throw new AssertionError("a picture for an exit that is off"); });
         trial.remove(2, new int[]{4}, 3);
         trial.gone(0, "animations are off");
         ValueAnimator.enabled = true;
@@ -190,8 +264,11 @@ final class ExitMotionTest {
     static void run() {
         playsOverItsSiblings();
         leavesAnEmptyContainer();
+        isCutByABoxThatItLeavesEmpty();
         drawsAScrollerAnew();
         isDrawnByItsDialog();
+        startsTurnedAsItWas();
+        refusesABrokenFrame();
         goesAtOnce();
         SystemClock.setUptimeMillisForTest(1000);
     }

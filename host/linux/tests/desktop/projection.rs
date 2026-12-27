@@ -16,6 +16,8 @@ mod gestures;
 mod ground_fills;
 #[path = "hints.rs"]
 mod hints;
+#[path = "hover.rs"]
+mod hover;
 #[path = "motion.rs"]
 mod motion;
 #[path = "row_program.rs"]
@@ -765,6 +767,8 @@ fn worker_frames(
         open_web: Box::new(|_| panic!("unexpected web link")),
         scale: 1,
         drain_on_close: options.drain_on_close,
+        #[cfg(feature = "event-streams")]
+        streams: String::new(),
         settings: options.settings,
         system: Default::default(),
         entry: Default::default(),

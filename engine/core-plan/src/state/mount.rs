@@ -134,7 +134,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         if p.has_dials() {
             crate::dials::refill(&mut session.styles, core);
             let paint = session.styles.as_ref().and_then(|s| s.paint());
-            core.link_dial_paint(paint.and_then(|paint| paint.dial_paint(p, &order)));
+            core.link_dial_paint(crate::dials::readers(p, paint, &order));
         }
         if let Some(paint) = session.styles.as_ref().and_then(|s| s.paint()) {
             if !p.theme.is_empty() && links.theme.is_some_and(|t| t.batch.is_some()) {

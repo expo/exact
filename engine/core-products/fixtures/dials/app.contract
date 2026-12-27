@@ -15,6 +15,12 @@ component App:
       column background-color="brand.fill" height=10
       column background-color=(chosen ? "primary.fill" : "surface.page") height=10
       column border="1px solid primary.fill" box-shadow="0 1px 2px surface.page" height=10
+      column border="1px solid primary.fill" height=10:
+        :hover:
+          background-color="primary.fill"
+          border-color="brand.fill"
+          color="surface.page"
+        text "Under a pointer"
       button "120" press=pick(120) testId="120"
       button "7" press=pick(7) testId="7"
       button "Dim" press=dim testId="dim"
