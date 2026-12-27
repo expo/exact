@@ -3,13 +3,25 @@ use super::{
     calc, in_column, is_length, math, needs_link, BindingKey, BindingsRow, Column, Declaration,
     Plan, StyleId, StyleValue, Value,
 };
+use exact_plan::ActionsId;
 use std::borrow::Cow;
 
 #[derive(Default)]
 pub(crate) struct OpenLengths<'a> {
     pub fixed: Vec<(Value, Declaration)>,
-    pub terms: Vec<(String, String, math::Source)>,
+    pub terms: Vec<Term>,
     pub unread: Vec<(Cow<'a, str>, Missing<'a>)>,
+    /// The calculations without a reader that an action returns from a picker.
+    pub returned: Vec<(String, ActionsId)>,
+}
+
+/// A calculation around one or two live numbers.
+pub(crate) struct Term {
+    /// The text before, between and after the numbers.
+    pub pieces: Vec<String>,
+    /// The sum that holds two numbers, for `exact_core_plan::math_px_sum`.
+    pub sum: Vec<(f64, bool)>,
+    pub source: math::Source,
 }
 
 pub(crate) enum Missing<'a> {
@@ -71,16 +83,18 @@ pub(crate) fn open_lengths<'a>(
         let decl = parse(plan, binding, &value).filter(lowers)?;
         matches!(decl, Declaration::Set(_)).then_some((value, decl))
     };
-    let term = |prefix: &str, suffix: &str| {
-        let tree = if id == StyleId::FontSize {
-            calc::font_size_template(prefix, suffix)
-        } else {
+    let term = |pieces: &[&str]| {
+        if id != StyleId::FontSize {
             math::link_segments();
-            calc::box_template(prefix, suffix)
-        };
-        let term = math::Source::Template(tree.filter(|_| live)?);
-        term.lower(&mut Vec::new())?;
-        Some((prefix.into(), suffix.into(), term))
+        }
+        let (tree, sum) = calc::length_template(id, pieces).filter(|_| live)?;
+        let source = math::Source::Template(tree);
+        source.lower(&mut Vec::new())?;
+        Some(Term {
+            pieces: pieces.iter().map(|piece| piece.to_string()).collect(),
+            sum,
+            source,
+        })
     };
     let sources = open_results(plan, binding.expr, index, id, |texts, kept| {
         let found = (out.fixed.len(), out.terms.len());
@@ -89,27 +103,28 @@ pub(crate) fn open_lengths<'a>(
         let mut function = false;
         for text in texts {
             let Text {
-                head, tail, form, ..
+                head, tails, form, ..
             } = text;
-            let sample = match tail {
-                Some(tail) => format!("{head}1{tail}"),
-                None => head.clone(),
+            let pieces = |head| -> Vec<&str> {
+                std::iter::once(head)
+                    .chain(tails.iter().map(String::as_str))
+                    .collect()
             };
+            let sample = pieces(head).join("1");
             let before = (out.fixed.len(), out.terms.len());
             let needed = needs_link(plan, binding, &Value::str(&sample));
-            match tail {
-                _ if !needed => {}
+            if needed && tails.is_empty() {
+                out.fixed.extend(whole(head));
+            } else if needed {
                 // A live number can bring the sign that stands before it.
-                Some(tail) => out
-                    .terms
-                    .extend(term(head, tail).or_else(|| term(head.strip_suffix('-')?, tail))),
-                None => out.fixed.extend(whole(head)),
+                let signed = || term(&pieces(head.strip_suffix('-')?));
+                out.terms.extend(term(&pieces(head)).or_else(signed));
             }
             if !needed || before != (out.fixed.len(), out.terms.len()) {
                 read.insert(form);
-            } else {
+            } else if !text.returned {
                 function |= names_function(&sample);
-                missed.push((head, form));
+                missed.push(text);
             }
         }
         if !missed.is_empty() && !function {
@@ -118,10 +133,13 @@ pub(crate) fn open_lengths<'a>(
             out.terms.truncate(found.1);
             return false;
         }
+        if missed.iter().any(|text| text.picked) {
+            return false;
+        }
         // A guard excuses a calculation that it supplies, or one with another text to choose.
         let refused =
-            |(_, form): &&(&String, &String)| !kept && names_function(form) && !read.contains(form);
-        if let Some((head, _)) = missed.iter().find(refused) {
+            |text: &&Text| !kept && names_function(&text.form) && !read.contains(&text.form);
+        if let Some(Text { head, .. }) = missed.into_iter().find(refused) {
             out.unread
                 .push((Cow::Owned(head.to_string()), Missing::Invalid));
         }
@@ -147,7 +165,7 @@ pub(crate) fn open_lengths<'a>(
             }
             Source::Template(head, tail) => {
                 let (prefix, suffix) = (plan.str(head), plan.str(tail));
-                if let Some(term) = term(prefix, suffix) {
+                if let Some(term) = term(&[prefix, suffix]) {
                     out.terms.push(term);
                     continue;
                 }
@@ -175,7 +193,32 @@ pub(crate) fn open_lengths<'a>(
             out.unread.push((Cow::Borrowed(text), suffix));
         }
     }
+    #[cfg(exact_route_results)]
+    for (value, action, applied) in super::returned_lengths::returned_values(plan, index) {
+        let Some(text) = value.as_str() else { continue };
+        if !needs_link(plan, binding, &value) {
+            continue;
+        }
+        if let Some(pair) = whole(text) {
+            out.fixed.push(pair);
+        } else if applied && id != StyleId::LineHeight && names_function(text) && css_length(text) {
+            out.returned.push((text.into(), action));
+        }
+    }
     out
+}
+
+/// Whether CSS reads the text as a calculation. The parser takes `rem` in the place of the font
+/// units that it does not have.
+#[cfg(exact_route_results)]
+fn css_length(text: &str) -> bool {
+    let mut known = text.to_ascii_lowercase();
+    for unit in ["em", "ex", "cap", "ic"] {
+        for digit in '0'..='9' {
+            known = known.replace(&format!("{digit}{unit}"), &format!("{digit}rem"));
+        }
+    }
+    calc::parse(&known).is_ok_and(|length| length.is_some())
 }
 
 /// Whether the math table of a product can hold the value.

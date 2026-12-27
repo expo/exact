@@ -326,6 +326,12 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+/// Whether a page asks for its presentation in an app that repeats a sound. The loop goes on or ends
+/// by it, so the page names its visit (`sounds.js`).
+pub(crate) fn asks_over_loops(plan: &Plan, site: usize) -> bool {
+    owns_modal_presentation(plan, site) && crate::commands::selected(plan).sound_loops
+}
+
 /// Whether a declared route opens as anything other than a pushed page.
 pub(crate) fn has_presentation(plan: &Plan) -> bool {
     let push = exact_plan::RoutePresentation::Push;
@@ -1149,6 +1155,7 @@ pub(crate) fn runtime_for(
         // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
         // a column it finds hidden, so showing one takes another turn.
         ("split-asks", asks),
+        ("leaving", plan.facts.leaving.get().any),
         // A field named style shadows its form's CSS declaration.
         (
             "split-form",

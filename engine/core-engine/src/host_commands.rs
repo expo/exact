@@ -43,6 +43,9 @@ pub enum FrameCommand {
     Traverse(i32),
     #[cfg(exact_android_frames)]
     Stop,
+    /// Empties the partition of the page and loads the page again.
+    #[cfg(exact_android_frames)]
+    Clear,
     /// The answer to a message, by the number that the page host gave it.
     #[cfg(exact_android_frames)]
     Reply(i32, Box<str>),
@@ -61,6 +64,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
     Frame(Id, FrameCommand),
     SelectText(Id),
+    #[cfg(any(exact_show_picker, not(exact_core_product)))]
+    ShowPicker(Id),
     ReplaceText(Id, Box<TextReplacement>),
     /// A Markdown command and its argument, for the selection of the named editor.
     Format(Id, Box<[String; 2]>),
@@ -226,6 +231,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         }
         #[cfg(all(exact_native, exact_android_frames))]
         ("stopLoading", []) => Some(Frame(id, FrameCommand::Stop)),
+        #[cfg(all(exact_native, exact_android_frames))]
+        ("clearStorageData", []) => Some(Frame(id, FrameCommand::Clear)),
         #[cfg(all(exact_native, exact_android_frames))]
         ("replyMessage", [text]) => {
             // The page host makes the id of a message from its `iframe` and a number.
@@ -487,7 +494,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     RevealTicket(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
-                    Focus(_) | Blur | BlurField(_) | TextRange(..) => true,
+                    Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
                     _ => false,
                 }));
             }
@@ -503,7 +510,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Drain host commands in order (LLP 1258.001 D3).
-    pub(super) fn collect_host_commands(&mut self, origin: Option<exact_core::SlotId>) {
+    pub(super) fn collect_host_commands(
+        &mut self,
+        input: Option<(exact_core::SlotId, exact_plan::EventKind)>,
+    ) {
+        let origin = input.map(|(id, _)| id);
+        #[cfg(any(exact_show_picker, not(exact_core_product)))]
+        let mut activation = matches!(input, Some((_, exact_plan::EventKind::Press)));
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {
             return;
         }
@@ -524,12 +537,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(all(exact_native, exact_document_commands))]
             name if exact_core_plan::document_command(name, n) => !authored,
             "setScheme" | "blur" => true,
-            // The test viewport handles field focus but cannot present a window or a selection.
+            // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
             "share" => NATIVE_SHARE,
             #[cfg(exact_mac_text_export)]
             "saveFile" => n == 4,
-            "selectText" | "setRangeText" | "format" => apple && !authored,
+            "selectText" => apple || authored || cfg!(exact_field_commands),
+            #[cfg(any(exact_show_picker, not(exact_core_product)))]
+            "showPicker" => n == 1,
+            "setRangeText" | "format" => apple && !authored,
             "setSelectionRange" => {
                 !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
             }
@@ -606,6 +622,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             let command = match (name.as_str(), args.as_slice()) {
+                #[cfg(any(exact_show_picker, not(exact_core_product)))]
+                ("showPicker", [id]) => {
+                    let Some(id) = id.as_str().filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    if !core::mem::take(&mut activation) {
+                        continue;
+                    }
+                    ShowPicker(id.to_owned())
+                }
                 #[cfg(exact_motion_results)]
                 (name, [ticket, id]) if name.starts_with(exact_plan::MOTION_THEN) => {
                     let ticket = ticket.as_number().expect("the session's ticket") as u32;
@@ -959,6 +985,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(exact_field_commands)]
                 BlurField(id) => node(&id).map(BlurField),
                 SelectText(id) => node(&id).map(SelectText),
+                #[cfg(any(exact_show_picker, not(exact_core_product)))]
+                ShowPicker(id) => node(&id).map(ShowPicker),
                 RemoveAllRanges => Some(RemoveAllRanges),
                 TextRange(id, mut range) => {
                     let scene = self.view.scene.snapshot();

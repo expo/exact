@@ -510,6 +510,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-enabled-min" => Prop(EnabledMin),
         "-exact-enabled-max" => Prop(EnabledMax),
         "list" => Prop(List),
+        "-exact-list-only" => Prop(ListOnly),
         "rows" => Prop(Rows),
         "maxlength" => Prop(Maxlength),
         "cancel" => Handler("cancel"),
@@ -521,6 +522,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "blur" => Handler("blur"),
         "focusin" => Handler("focusin"),
         "accessibilityfocuschange" => Handler("accessibilityfocuschange"),
+        "truncationchange" => Handler("truncationchange"),
         "focusout" => Handler("focusout"),
         "keydown" => Handler("key"),
         "keycapture" => Handler("keycapture"),
@@ -1041,6 +1043,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "accessibilityInputLabels" | "accessibilityUserInputLabels" => "-exact-input-labels",
         "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
         "accessibilityValue" => "-exact-accessibility-value",
+        "listOnly" => "-exact-list-only",
         "neutralValue" => "-exact-neutral-value",
         "enabledMin" => "-exact-enabled-min",
         "enabledMax" => "-exact-enabled-max",
@@ -1422,15 +1425,17 @@ impl crate::Lowerer<'_> {
         children: &[contract_syntax::Node],
     ) -> Option<contract_syntax::Expr> {
         use contract_syntax::{BinOp, Expr, Node, TemplatePart};
-        // Texts, their emphasis and images alone, an `if` or a `for` of
-        // them included.
-        fn words(node: &Node) -> bool {
+        // Texts, their emphasis and images alone, an `if`, a `for` or a
+        // shared component of them included.
+        fn words(node: &Node, shared: &crate::components::Compiled<'_>) -> bool {
+            let all = |nodes: &[Node]| nodes.iter().all(|n| words(n, shared));
             match node {
                 Node::Element { tag, .. } => {
                     paragraph(tag) || matches!(tag.as_str(), "strong" | "em" | "image")
                 }
-                Node::Use { .. } | Node::Children { .. } => false,
-                node => node.children().all(words),
+                Node::Use { name, .. } => shared.view(name).is_some_and(all),
+                Node::Children { .. } => false,
+                node => node.children().all(|n| words(n, shared)),
             }
         }
         let has = |name: &str| attrs.iter().any(|a| a.name == name);
@@ -1440,7 +1445,7 @@ impl crate::Lowerer<'_> {
             && self.profile != crate::Profile::Terminal
             && !has("role")
             && !children.is_empty()
-            && children.iter().all(words);
+            && children.iter().all(|n| words(n, &self.components));
         if !(run || block) {
             return None;
         }

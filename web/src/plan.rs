@@ -310,7 +310,7 @@ pub(crate) struct Facts {
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
     dialog_arguments: Cell<Option<Box<Facts>>>,
-    pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
+    pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
     pub(crate) split_custom_writer: OnceCell<bool>,
@@ -361,6 +361,7 @@ pub(crate) struct Facts {
     pub(crate) covered_regions: Cell<bool>,
     /// A live route session owns the change or blur of a departing field.
     pub(crate) route_blur: Cell<bool>,
+    pub(crate) leaving: Cell<crate::leaving::Held>,
     /// View emission found cached rows or mounted scopes that need rollback.
     pub(crate) cache_journal: Cell<bool>,
     pub(crate) binding_only: Cell<bool>,

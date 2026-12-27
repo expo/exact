@@ -55,14 +55,15 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `at "/notes/1"`, `before data` | Sets the launch URL or skips the wait for initial data. Put these lines at the start of the test. |
 | `prefer prefers-reduced-motion reduce` | Requests reduced motion. Use `no-preference` to clear the setting. |
 | `prefer prefers-color-scheme dark` | Sets the color scheme to `dark` or `light`. |
+| `prefer pointer coarse` | Gives `exactViewport()` the readings of a touch screen: `pointer` and `anyPointer` are `coarse`, `hover` and `anyHover` are `none`. The default is `fine`. |
 | `prefer root-font-size "24px"` | Sets the size of `1rem`. Quote a positive number with or without `px`. |
 | `prefer visibility-state hidden` | Hides the page and clears its focus. Use `visible` to show it and restore focus. |
 | `prefer safe-area "47 0 34 0"` | Sets the top, right, bottom and left insets in logical points. Use four nonnegative numbers. |
 | `prefer hinge "390 24"` | Sets the hinge start and gap along the long axis, measured from the left or top in points. Leave room for both panes. Rotation turns the hinge with the safe edges. |
 | `fold 130` | Splits the long axis into adjacent halves by default. Use `fold 0` or `fold 180` for one pane. Set the display size separately with `size` or `resize`. Run `contract vocab exactViewport` for a complete layout test. |
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. |
-| `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step. |
-| `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the node's pointer actions, or scrolls a `scroll` or `list` along its axis. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
+| `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step, and so does one with `aria-disabled` or inside an element that has it, although [a person can press it](accessibility.md#aria-disabled-does-not-stop-a-press). |
+| `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
 | `type "id" "text"` | Sets a field's text or gives a control a value. Add `expect refusal` to check that the app rejects the edit. |
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
@@ -181,9 +182,12 @@ test "Look up a label":
   expect no failures
 ```
 
-These steps answer one-shot calls in ordinary apps. The reply must fit
-the declared type. Use `null` for a command with no result. To fail a
-call once, use `fail call "normalize" as unavailable times 1`.
+These steps answer one-shot calls that Contract or `app.ts` makes. In an
+app with a [collection](data.md#keep-records-in-a-collection), run the test
+without `--target` or with `--target web`: no other platform can call a
+package there. The reply must fit the declared type. Use `null` for a
+command with no result. To fail a call once, use
+`fail call "normalize" as unavailable times 1`.
 To test an app that branches on a failure’s `code`, use
 `fail call "pay" as error "card_declined" times 1` with 1 to 64 printable
 ASCII characters and no spaces in the code (`reason` stays empty).
@@ -450,9 +454,9 @@ Each time is a whole number of milliseconds from the start of the subscription. 
 
 End with `close at 101` for a clean close or `error at 101` for a broken connection. Omit the end to stay subscribed. Each value must match the source’s return type. A bad value ends the stream, sets `failed(message)` and keeps the last good value. So does an `on_event` action that refuses its turn, for example because it writes a number that isn’t finite. Both make `expect no failures` fail. An `error at` that the test wrote doesn’t.
 
-Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. An event `at 0` that opens its own stream again would repeat forever, so the test fails after 1,000 starts at one time. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local stream named `samples`, use `expect sent samples times == 1`.
+Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. An event `at 0` that opens its own stream again would repeat forever, so the test fails after 1,000 starts at one time. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local module or standard package stream named `samples`, use `expect sent samples times == 1`.
 
-Resources that read a `latest-value` stream of a local module with the same arguments [share one call](../../@main/modules/AUTHORING.md#share-one-observation-between-a-list-and-its-count), as they do in the app. Name one of them in `answer events`, and each value reaches all of them in one turn. Here `page` and `all` both ask for every bird, and `detail` watches one bird while the two counts agree.
+Resources that read a `latest-value` stream of a local module or standard package with the same arguments [share one call](../../@main/modules/AUTHORING.md#share-one-observation-between-a-list-and-its-count), as they do in the app. Name one of them in `answer events`, and each value reaches all of them in one turn. Here `page` and `all` both ask for every bird, and `detail` watches one bird while the two counts agree.
 
 ```contract-test
 test "The count follows the list":
@@ -491,7 +495,7 @@ test "The menu cannot load":
   expect text "menu-error" == "Could not load the menu"
 ```
 
-If an answer does not match the type that the app declares, the resource fails. An app that shows one text for every failure then looks as if the connection broke. `exact test` prints a warning that names the source and the place, such as `Page.rows: list length 11 exceeds the declared maximum 10`. It also warns when the app refuses the action that a reply runs, for example because it writes a number that isn’t finite. It prints each reason once per test file. The test fails only if one of its steps does. An `answer fetch` without a query also answers longer paths, so the answer may be meant for another source.
+If an answer does not match the type that the app declares, the resource fails. An app that shows one text for every failure then looks as if the connection broke. `exact test` and `exact test web` print a warning at the line that gave the answer. It names the source and the place, such as `Page.rows: list length 11 exceeds the declared maximum 10`. `exact test` also warns when the app refuses the action that a reply runs, for example because it writes a number that isn’t finite. Each line gives the same warning once. If no step gave the answer, as for the result of a function of `app.ts`, the warning has no line and appears once per test file. The test fails only if one of its steps does. An `answer fetch` without a query also answers longer paths, so the answer may be meant for another source.
 
 A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. If a reply takes a derive or a list past them, the app cannot use the reply and `exact test` prints a warning that names it and its line. The test fails only if one of its steps does. A text whose own expression passes the limit is left empty without a warning, so check the texts too. Write such a test file with a script.
 
@@ -794,11 +798,13 @@ The app can use anything that only a host shows or performs, such as an SVG filt
 
 - A style that only paints has no effect. A style that changes the layout keeps its initial value while `exact test` cannot apply it, as with `field-sizing`, or cannot read its value, as with `row-gap="10vw"`. `expect layout` on a box that the style can move is `unknown`, and names the style and its line.
 - `visibility="hidden"` works. The control takes no tap or focus and has no name, and a visible element inside it still works.
-- A command such as `showPicker` or `saveFile` asks a host for something, so it does nothing. The rest of the action runs. A text command such as `selectText` still makes the test `unknown`.
+- A command such as `showPicker` or `saveFile` asks a host for something, so it does nothing. The rest of the action runs. `selectText` moves the focus as `focus` does and selects nothing, so a `paste` step still adds its text at the end. `setSelectionRange`, `setRangeText` and `format` make the test `unknown`, because later steps read what they change.
 - `toggle` runs when a step or a command opens or closes a popover, and when a step opens or closes a `details`. Tapping, typing in or calling `close` on the search field of a route's `header` does not run it. `beforeinput`, `playing`, `waiting` and `drop` never run.
-- `stopPropagation()` keeps a key or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
+- `stopPropagation()` keeps a key, a touch or a focus change from the elements around the control. A `keydown` handler that takes only the key’s name does so too, as on iOS and macOS. Add a `KeyboardEvent` parameter to let the key go on.
 
-A few apps still cannot start, such as one with a virtualized list inside a row of another. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
+- A virtualized list inside a row of another scrolls on its own. A test finds only the rows within one height of its viewport, but every row is mounted, so the resources of all its rows load at once.
+
+A few apps still cannot start, such as one where that inner list has `reachend`, `reachstart`, `scroll-start` or `scrollFollowEnd`. The error says what stops the test in the web's model and in iOS's, with each line. Run that file with `exact test web`.
 
 An `app.ts` that only a browser can run, for example one that uses `navigator` or exports `shareFiles`, stops the test too. The error lists every reason with its place. If the web build accepts the app, the last line sends you to `exact test web`.
 
@@ -864,12 +870,13 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `at "/notes/1"` | Choose the launch URL. The app must accept the URL, present a frame and agree with the browser’s address. If a guard or a `redirect` sends the visitor elsewhere, the test goes on from that page, as a person would. The same rules apply to `/`. |
 | `size 390x844` | Set the viewport in CSS pixels. |
 | `prefer prefers-color-scheme dark`, `prefer prefers-reduced-motion reduce` | Set the opening media preferences. The other values are `light` and `no-preference`. |
-| `prefer pointer coarse` | Open the page as on a touch screen, which also matches `hover: none`. `tap` still sends a mouse click. The default is `fine`. Only a browser takes this step, so write `on web` after the test’s name. |
+| `prefer pointer coarse` | Open the page as on a touch screen, which also matches `hover: none`. `tap` still sends a mouse click. The default is `fine`. |
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a state in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
-| `before data` | Hold the responses and the results of calls so you can check the loading screen, as in a hostless test. A request that `fail fetch` fails isn’t held. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
-| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer a `fetch` that a [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) in `app.ts` makes to another origin. Such a request needs a reply: without one the function gets a lost connection, and the test fails and names the method and URL. For a request that the module makes while it loads, the test fails once a function has waited ten seconds. A stream of events that the function reads with `fetch` gets no reply. A request to the page’s own origin gets what the published files give. |
-| `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. A failed module call has the code `refused`, as in the published page. |
+| `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
+| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` makes itself](#answer-the-requests-of-appts-in-a-browser). |
+| `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |
+| `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. `as error "busy"` gives a module call the code `busy`. Without a code it has `refused`, as in the published page. |
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
 | `expect fetch`, `expect request`, `expect no requests` | Check the app’s requests as in a hostless test. |
 | `clock data`, `clock settle`, `clock +300` | Release what `before data` held, run the work that is due, or move the page’s clock by milliseconds. No time passes in the browser. The step fails if the app refuses a timer’s update. |
@@ -884,7 +891,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `remember screenshot`, `expect screenshot` | [Compare two crops](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) of the presented page. Each reference stays in memory for one test. |
 | `back` | The browser must reach the previous history entry from this publication and present its URL. An empty history fails. |
 | `expect text "id" == "…"` | Exact checks the mounted target and reads its text in one observation of the presented page. For an input or text area it reads the current field value. For other targets it joins the text in tree order. A missing target fails even for `""`. A password field reports only whether it has a value. Comparing a password or the text of a container with any field in its mounted or declared subtree gives `unknown`. |
-| `expect state`, `expect sent` | Check the app’s values and its mutation sends as in a hostless test. The page cannot count subscriptions to a local module stream, so `expect sent` on one gives `unknown`. |
+| `expect state`, `expect sent` | Check the app’s values and its mutation sends as in a hostless test. The page cannot count subscriptions to a stream of a local module or a standard package, so `expect sent` on one gives `unknown`. |
 | `expect refusal "slot"`, `expect no failures` | Check failed sends, failed resources and refused updates as in a hostless test. |
 | `expect layout "id" width == 200` | Measure the box that the browser laid out, in CSS pixels from the top left of the viewport. The text has real fonts and an image its real size, so a measure can differ from a hostless test. |
 | `remember layout "id" as start` | [Keep the box](../../@main/contract/reference/docs/contract-grammar.md#compare-with-an-earlier-box) and compare with it later, as in `expect layout "id" top == layout start top`. |
@@ -895,15 +902,61 @@ After input and before each observation, Exact waits two animation frames for a 
 
 If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. An asynchronous call has 10 seconds to finish before the next step.
 
-The page’s clock starts at zero and moves only with `clock`. It drives `task … after` and `task … every`, request time limits, `exactTime()`, and `Date` and `setTimeout` in the page. CSS transitions and animations keep the browser’s time, so check a moving box after it has come to rest.
+A step also ends when only `clock` can let the call go on: no reply is on its way, the browser has no work left to do for the page, and a `setTimeout` or `setInterval` of the page is waiting. So you can test a function that pauses before it tries again:
 
-The app’s HTTP requests stay in the page until the test answers them. After the launch, each input and each `resize`, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. A stream declared in `event_streams` counts as a request and stays open without events. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted. To open it signed in, use `answer call "exactAccount"`, as in a [hostless test](#test-an-account-collection). After a sign-in the page asks for the account again, and `fail call "exactAccount"` gives an account whose state is `"error"`. In a hostless test the account keeps its first answer, and the failure makes the resource `Failed`.
+```ts
+export const grants = "net.fetch https://api.example.com";
+
+export async function loadTitle(): Promise<string> {
+  for (;;) {
+    try {
+      return await (await fetch("https://api.example.com/title")).text();
+    } catch {
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+  }
+}
+```
+
+```contract-test
+test "The second try succeeds" on web:
+  fail fetch "https://api.example.com/title" times 1
+  expect fetch "https://api.example.com/title" times == 1
+  answer fetch "https://api.example.com/title" with 200 "Tea"
+  clock +1000
+  expect state title == "Tea"
+```
+
+If a call is still running after 10 seconds, the test is `unknown`. The message names the requests without a reply or the next timer of a page that stayed busy, or says that there is neither. While a `setTimeout` or `setInterval` is waiting, Exact cannot tell that a call will never finish. The step ends, and your next check has to find it.
+
+The page’s clock starts at zero and moves only with `clock`. It drives `task … after` and `task … every`, request time limits, `exactTime()`, and `Date`, `setTimeout` and `setInterval` in the page. An `every(frame, …)` task runs 60 times in each second of this clock, as in a hostless test. CSS transitions and animations keep the browser’s time, so check a moving box after it has come to rest.
+
+The app’s HTTP requests stay in the page until the test answers them. After the launch, each input and each `resize`, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. A stream declared in `event_streams` counts as a request and stays open without events until `answer events` gives it some. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted. To open it signed in, use `answer call "exactAccount"`, as in a [hostless test](#test-an-account-collection). After a sign-in the page asks for the account again, and `fail call "exactAccount"` gives an account whose state is `"error"`. In a hostless test the account keeps its first answer, and the failure makes the resource `Failed`.
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
 
-Every other step makes the whole case `unknown`. This includes `pinch`, `mediasession`, `midi`, a drag with `into keyboard` or `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, stream events, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes `pinch`, `mediasession`, `midi`, a drag with `into keyboard` or `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
 After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
+
+#### Answer the requests of `app.ts` in a browser
+
+A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) can call `fetch`, `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
+
+```contract-test
+test "Save a note and log the visit" on web:
+  answer fetch "/api/note" method POST with 201 {"id":"1"}
+  answer fetch "https://log.example.com/visit" with 204
+  tap "save"
+  expect request POST "/api/note" {"title":"Tea"}
+  expect fetch "https://log.example.com/visit" times == 1
+```
+
+- **Another origin:** the request needs a reply. Without one the function gets a lost connection, and the test fails and names the method and URL. If `app.ts` asks while it loads, the test fails once a function has waited ten seconds.
+- **The page’s own origin:** name the path. The step then replaces a published file at that path, and any other request gets the published files and is not counted. `defer fetch` holds only a reply that `answer fetch` or `fail fetch` gives, so a published file is never held. `"/"` leaves the page’s files in `/assets/` and `/exact-texts/` alone.
+- **A `ReadableStream` as the body:** the request counts once the app has sent the last chunk, and `expect request` compares the whole body.
+- **`XMLHttpRequest`:** its `timeout` runs on the test’s clock. A synchronous request throws a `NetworkError`.
+- **`navigator.sendBeacon`:** it returns at once. It is `false` for more than 64 KiB, and such a beacon counts for no check. A beacon that no step answers fails the test, whichever origin it goes to.
 
 #### Point, type and drag in a browser
 
@@ -962,6 +1015,8 @@ A false or unknown claim makes the command exit with status 1. Otherwise the ver
 The walk does not run native modules, neither your own nor the `@exact/` packages. It leaves a call to one waiting for an answer, checks everything else, and adds a `native-calls` claim that is always `not proven` and names the operations. In an app that also has an `app.ts`, the walk fails the call instead and adds no such claim. In both cases `protocol-coverage` is `not proven` and names each module the app uses that has no model for the walk. A module imported only for its types is not one of them. An app cannot supply such a model. Separate runs fail each call. Show that failure with `if failed(reply)`, where `reply` is the mutation, or `requests` can stay `unknown`: an `on failed` handler is not enough. An operation that answers nothing needs no such view. Cover the replies of a module with [`answer call`](#answer-a-source-or-module) in your tests, and run the app on its platform.
 
 Each run compiles the app again with the settings of the command you run: its environment first, then `.env.local` and `.env`. You can change a setting without closing the session.
+
+The walk also does not run a command that needs a host, such as `saveFile` or `share`. It runs the rest of the action and adds a `host-commands` claim that is `not proven` and names each command. An app that uses another construct the walk cannot run gets `verify.incomplete` and no walk.
 
 The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`.
 

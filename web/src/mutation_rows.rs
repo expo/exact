@@ -64,8 +64,7 @@ pub(super) fn hooks(
             "const a=r.getRootNode().activeElement;if(a?._control&&n.contains(a))a.blur();",
         )?;
     }
-    // A split's page and route files share one patcher, so any route can need it.
-    row_hooks.holds_leaving = crate::leaving::holds_state(cap_plan);
+    row_hooks.holds_leaving = plan.facts.leaving.get().any;
     row_hooks.option_groups = exact_core_plan::option_groups(cap_plan).next().is_some();
     let range_retire = optional(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),
@@ -85,7 +84,9 @@ pub(super) fn hooks(
         census.list_windows.measured_end,
     );
     row_hooks.window_scroll = census.list_windows.scroll;
-    row_hooks.page_events = crate::page_scroll::events(plan);
+    let list =
+        crate::list_window::document_lists(plan).any(|node| crate::page_scroll::hears(plan, &node));
+    row_hooks.page_events = crate::page_scroll::events(plan, list, after_scroll);
     row_hooks.after_scroll = after_scroll;
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
     row_hooks.exits = census.motion.leaves_copies();
@@ -162,7 +163,9 @@ pub(super) fn hooks(
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.filled = crate::option_lines::any(plan);
+    row_hooks.block_handles = !plan.facts.replies.handle_sites.is_empty();
     row_hooks.layout_pan = events::layout_pan(plan);
+    row_hooks.inert = crate::control::Inert::for_plan(plan);
     row_hooks.swipe_toggles = exact_core_plan::swipes::has_swipe_toggles(plan);
     row_hooks.pan_start = events::pan_start(plan);
     row_hooks.pan_switch = events::pan_switch(plan);

@@ -31,7 +31,9 @@ fn check_editor(plan: &Plan, key: &str, files: &[&str]) {
             report.missing.contains_key(key),
             match host {
                 AdmissionHost::AppKit | AdmissionHost::UIKit => false,
-                AdmissionHost::AndroidCanvas => key != "command.setSelectionRange",
+                AdmissionHost::AndroidCanvas => {
+                    !["command.setSelectionRange", "command.selectText"].contains(&key)
+                }
                 _ => true,
             },
             "{:?}",
@@ -589,7 +591,7 @@ fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
             (AdmissionHost::AppKit, true),
             (AdmissionHost::UIKit, true),
             (AdmissionHost::Portable, false),
-            (AdmissionHost::AndroidCanvas, false),
+            (AdmissionHost::AndroidCanvas, true),
         ] {
             let report = exact_core_link::DYNAMIC
                 .admit_on(host, &plan, |_, _| {})
@@ -644,6 +646,99 @@ fn only_a_callable_image_copy_needs_the_grant_and_capture() {
             } else {
                 &[]
             },
+        );
+    }
+}
+
+#[test]
+fn only_uikit_links_the_picker_command_and_only_on_demand() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
+    let standalone = |plan: &Plan| {
+        let mut product = Selected::of(&BuildAction::Link);
+        product
+            .configure_plan_providers(plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        product
+    };
+    let source = r#"component App:
+  action choose:
+    showPicker("target")
+  view:
+    column:
+      button "Choose" press=choose
+      input id="target" type="file" aria-label="Attachment"
+"#;
+    for input in ["file", "date", "time", "datetime-local", "color", "select"] {
+        let source = if input == "select" {
+            source.replace(
+                r#"input id="target" type="file" aria-label="Attachment""#,
+                "select id=\"target\" aria-label=\"Choice\":\n        option \"A\" value=\"a\"",
+            )
+        } else {
+            source.replace("file", input)
+        };
+        let plan = contract::compile(&source).unwrap();
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        for host in [
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+            AdmissionHost::Portable,
+        ] {
+            let gaps = exact_core_link::DYNAMIC
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing;
+            assert!(gaps.contains_key("command.showPicker"), "{gaps:?}");
+        }
+        let mut seed = Selected::of(&BuildAction::LinkOwn(Own::Seed));
+        let error = seed
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap_err();
+        assert!(
+            error.contains("showPicker") && error.contains("core-seed"),
+            "{error}"
+        );
+        let product = standalone(&plan);
+        assert!(
+            product.is_core(),
+            "{input} needs a picker command in its archive"
+        );
+        let archive =
+            product.ios_plan(false, ("rust-native", "aarch64-apple-ios", "inputs"), false);
+        let args = crate::build::core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert!(args.iter().any(|arg| arg.contains("exact_show_picker")));
+        let command = select(&plan, false, false, false).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            command,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_sources(&sources, &["FieldCommands.swift", "ShowPicker.swift"]);
+    }
+    let tap = contract::compile(
+        "component App:\n  view:\n    input type=\"file\" aria-label=\"Attach\"\n",
+    )
+    .unwrap();
+    assert!(!standalone(&tap).is_core());
+    for reloadable in [false, true] {
+        let command = select(&tap, false, false, reloadable).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            command,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ShowPicker.swift")),
+            reloadable
         );
     }
 }

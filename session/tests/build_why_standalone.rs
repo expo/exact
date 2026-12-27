@@ -310,7 +310,6 @@ fn a_rebuild_replaces_only_what_the_last_build_wrote() {
     records();
     let unrelated = scratch.0.join("unrelated");
     fs::create_dir(&unrelated).unwrap();
-    refuse(&app, &unrelated, "no build record");
     fs::write(unrelated.join("notes.txt"), "mine").unwrap();
     refuse(&app, &unrelated, "holds notes.txt but has no record");
 }

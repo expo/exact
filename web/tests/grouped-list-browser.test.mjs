@@ -828,6 +828,23 @@ test('a footer that a condition shows leaves the field its focus, composition an
   }
 }, 120000);
 
+test('a permanent footer shares the gap between windowed sections', async () => {
+  for (const development of modes) {
+    const name = `footer-margin-${development}`;
+    await navigate(page, name);
+    await fixtureReady(page, name, `[...document.querySelectorAll('[data-section-pos="2"]')]
+      .filter(slot=>parseFloat(slot.style.top)>120).length===6`);
+    const positions = await page.evaluate(`[...document.querySelectorAll(${literal(list)})].map(list=>{
+      const next=list.querySelectorAll('section')[1];
+      return [next.getBoundingClientRect().top-list.getBoundingClientRect().top,list.scrollHeight];
+    })`);
+    expect(positions).toHaveLength(12);
+    const whole = positions.filter((_, i) => i % 2 === 0);
+    const windowed = positions.filter((_, i) => i % 2 === 1);
+    expect(windowed, name).toEqual(whole);
+  }
+});
+
 test('a windowed section with an optional footer stands where the whole list puts it', async () => {
   // Each mounted section and the height of the content, from the top of the content.
   const read = (tab, last) => tab.evaluate(`(()=>{
@@ -1216,7 +1233,7 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
   };
   const long = 'Notes about the garden and all that grows in it';
   const published = {
-    names: [`${long} 128`, 'Tasks', 'Drafts 0'],
+    names: [`${long} 128`, 'Tasks', 'Drafts 0', 'Own', 'Guide', 'Mail 3'],
     rows: [[true, 1, ['128', true]], [false, 1, null]],
   };
   const size = (tab, width) => tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -1231,7 +1248,7 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
       await page.evaluate("document.querySelector('button').click()");
       await fixtureReady(page, name, `document.querySelector('[data-testid="tasks"]').textContent==='Tasks1'`);
       expect(await read(page)).toEqual({
-        names: [long, 'Tasks 1', 'Drafts 0'],
+        names: [long, 'Tasks 1', 'Drafts 0', 'Own', 'Guide', 'Mail 3'],
         rows: [[true, 1, null], [false, 1, ['1', true]]],
       });
     });
@@ -1304,3 +1321,30 @@ test('the line starts at the title after artwork and one zero border hides one l
     await check(40, false);
   }
 }, 60000);
+
+test('a row that is a link underlines nothing, shows its focus and takes a press on its badge', async () => {
+  await routed('counts', async () => {
+    // The card clips the part of a focus ring outside the row. WebKit has the widest ring, 3 px.
+    const links = await page.evaluate(`[...document.querySelectorAll('a')].map(link=>{
+      const style=getComputedStyle(link), before=style.textDecorationLine;
+      link.focus({focusVisible:true});
+      const inside=3+parseFloat(style.outlineOffset)<=0;
+      return [link.dataset.testid,before,style.textDecorationLine,style.outlineStyle!=='none',inside];
+    })`);
+    expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped']);
+    for (const [id, before, focused, ring, inside] of links) {
+      const line = id === 'own' || id === 'guide' ? 'underline' : 'none';
+      expect([before, focused, ring], id).toEqual([line, line, true]);
+      if (id !== 'guide') expect(inside, id).toBe(true);
+    }
+    const [x, y, name] = await page.evaluate(`(()=>{
+      const {left,right,top,bottom}=document.querySelector('[data-testid=badge]').lastElementChild.getBoundingClientRect();
+      addEventListener('click',e=>{e.preventDefault();window.pressed=e.target.closest('a')?.dataset.testid},{capture:true,once:true});
+      return [(left+right)/2,(top+bottom)/2,document.querySelector('[data-testid=badge]').lastElementChild.textContent];
+    })()`);
+    expect(name).toBe('0');
+    for (const type of ['mousePressed', 'mouseReleased'])
+      await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    expect(await page.evaluate('window.pressed')).toBe('badge');
+  });
+});

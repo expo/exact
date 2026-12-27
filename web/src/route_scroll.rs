@@ -559,7 +559,7 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
         &runtime,
         &select_template(include_str!("route-focus.js"), "scroll-task", task),
         &crate::page_scroll::session(plan, include_str!("route-commit.js")),
-        "  ",
+        choose(plan.facts.leaving.get().any, "  dropGone();", "  "),
         if retained { "/*native-pop{*/if(!target)/*}else{*//*}native-pop*/routeScrollConfirm(tabChanged,top);" } else { "" },
         // A replacement can reuse the entry key while a restore still waits.
         pick(!kinds.is_empty(), choose(task, "if(changed&&!moved)scrollCancel();", "if(changed&&!moved)routeScrollCancel();")),
@@ -578,6 +578,9 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let claims = crate::commands::selected(plan).claims_focus;
     let source = select_template(&source, "focus-claim", claims);
     let source = select_template(&source, "shell-travel", shell_travel);
+    // `navigate(url)` of an embedded app is a link of the page around it.
+    let opened = shell_travel || plan.facts.route_options.embedded;
+    let source = select_template(&source, "opened", opened);
     let source = select_template(&source, "route-scroll", !kinds.is_empty());
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
     let source = select_template(&source, "wide-lookup", single && repeats);

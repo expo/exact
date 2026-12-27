@@ -18,6 +18,7 @@
 -keep class exact.android.MaterialBackdrop
 -keep class exact.android.BoundShapes
 -keep class exact.android.BoundDashes
+-keep class exact.android.VectorLoops
 -keep class exact.android.GestureController$StyleSlot
 -keep class exact.android.ProgressKt
 -keep class exact.android.TogglesKt
@@ -67,6 +68,7 @@
 -keep class exact.android.StreamNative {
     public static native <methods>;
 }
+-keep class exact.android.SocketStream
 -keep class exact.android.PageNative {
     public static native <methods>;
 }

@@ -395,6 +395,38 @@ fn field_commands_deliver_only_live_editors_in_order() {
     );
 }
 
+#[cfg(exact_field_commands)]
+#[test]
+fn selecting_text_names_the_editor_that_a_press_mounts_or_finds() {
+    let plan = contract::compile(
+        r#"component App:
+  state editing = false
+  action rename:
+    editing = true
+    selectText("name")
+  view:
+    column:
+      button "Rename" press=rename testId="rename"
+      if editing:
+        input id="name" value="Draft" aria-label="Name" testId="field"
+"#,
+    )
+    .unwrap();
+    #[cfg(all(exact_native, exact_android_canvas))]
+    exact_core_link::emit(&plan).unwrap();
+    let mut session = boot_plan(&plan).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    press(&mut session, &scene, "rename");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let editor = scene.by_test_id("field").unwrap();
+    assert_eq!(scene.reveals, [[editor, 6, 0, i32::MAX as u32, 0, 0]]);
+    // The second press changes no state, so the command comes without a change of the scene.
+    press(&mut session, &scene, "rename");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.reveals, [[editor, 6, 0, i32::MAX as u32, 0, 0]]);
+}
+
 #[cfg(all(exact_list_reveals, exact_field_commands))]
 #[test]
 fn the_new_editor_and_keyed_reveal_share_one_ordered_frame() {
@@ -599,4 +631,75 @@ fn closing_focus_precedes_the_next_revision_from_the_close_handler() {
     assert!(session.acknowledge_in_flight());
     assert_eq!(focus_surfaces(&mut session, &mut scene), [(other, None)]);
     assert!(scene.revision > revision);
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_list_reveals))]
+#[test]
+fn the_canvas_answers_each_ticket_once() {
+    const REVEAL_END: u32 = exact_scene::NativeEvent::RevealEnd as u32;
+    let source = CHAPTERS
+        .replace(
+            "  action jump:",
+            r#"  state log = ""
+  action ended(chapter: string, outcome: string):
+    log = `${log}${chapter} ${outcome}, `
+  action jump:"#,
+        )
+        .replace(
+            r#"behavior="smooth")"#,
+            r#"behavior="smooth", then=ended("five"))"#,
+        )
+        .replace(
+            r#"scrollIntoView("chapters", "absent")"#,
+            r#"scrollIntoView("chapters", "absent", then=ended("absent"))"#,
+        )
+        .replace(
+            "      text selected",
+            "      text log testId=\"log\"\n      text selected",
+        );
+    let plan = contract::compile(&source).unwrap();
+    exact_core_link::emit(&plan).unwrap();
+    let mut session = boot_plan(&plan).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let root = scene.by_test_id("jump").unwrap();
+    let answer = |session: &mut Session, scene: &mut wire::Mirror, value: &str| {
+        // An older revision than the one now shown.
+        let generation = scene.nodes[&root].generation;
+        let ran = session.native_event(1, root, generation, REVEAL_END, value.into(), 2);
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        let log = scene.by_test_id("log").unwrap();
+        (ran, scene.nodes[&log].text.clone())
+    };
+
+    press(&mut session, &scene, "jump");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let &[[ticket, 16, 0, 0, 0, 0], [row, 1, 0, 3, 1, 0]] = scene.reveals.as_slice() else {
+        panic!("expected a ticket before its reveal: {:?}", scene.reveals);
+    };
+    assert!(scene.texts_under(row).iter().any(|text| text == "five"));
+    press(&mut session, &scene, "missing");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let &[[absent, 16, 1, 0, 0, 0]] = scene.reveals.as_slice() else {
+        panic!("expected a ticket alone: {:?}", scene.reveals);
+    };
+    assert_ne!(ticket, absent);
+
+    for malformed in ["", "arrived", &format!("{ticket} done")] {
+        assert_eq!(
+            answer(&mut session, &mut scene, malformed),
+            (false, String::new()),
+            "{malformed}"
+        );
+    }
+    let (ran, log) = answer(&mut session, &mut scene, &format!("{absent} removed"));
+    assert!(ran);
+    assert_eq!(log, "absent removed, ");
+    let arrived = format!("{ticket} arrived");
+    let (ran, log) = answer(&mut session, &mut scene, &arrived);
+    assert!(ran);
+    assert_eq!(log, "absent removed, five arrived, ");
+    assert_eq!(answer(&mut session, &mut scene, &arrived), (false, log));
 }

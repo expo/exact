@@ -838,6 +838,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
     let mut readers = BTreeMap::<_, Vec<_>>::new();
     let mut pending = Vec::new();
     let mut unread = BTreeMap::new();
+    let mut returned = BTreeMap::new();
     for (index, b) in p.bindings.iter().enumerate() {
         let Some(id) = b.style_id().filter(|&id| is_length(id)) else {
             continue;
@@ -878,8 +879,13 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                     words.push((key, text.into(), String::new()));
                 }
             }
-            for (head, tail, _) in lengths.terms {
-                words.push((key, head, tail));
+            for term in lengths.terms {
+                let (head, tails) = term.pieces.split_first().expect("a text before the number");
+                words.push((key, head.clone(), tails.join("0")));
+            }
+            if !by_platform {
+                let texts = lengths.returned.into_iter();
+                returned.extend(texts.map(|(text, action)| ((action, id.name()), text)));
             }
             if !by_platform && !lengths.unread.is_empty() {
                 pending.push((key, b, lengths.unread));
@@ -949,7 +955,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 Some(name) if live => (
                     format!("style.{names}"),
                     format!("The product cannot link this computed `{name}()` for {names}."),
-                    "Use one live number, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.",
+                    "Use one live number, as in `calc(50% - ${gap}px)`, or add two in one unit, as in `calc(${a}px + ${b}px)`. Write a zero length as 0px.",
                 ),
                 _ => (COMPUTED.into(), format!("The product cannot read a length computed for {names}."), LENGTH_REPAIR),
             };
@@ -960,6 +966,19 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 sites: [AdmissionSite::NodeBinding(exact_plan::NodesId(index), id)].into(),
             });
         }
+    }
+    for ((action, property), text) in returned {
+        let name = property.replace('_', "-");
+        refused.push(PresenterRefusal {
+            key: format!("style.{name}"),
+            message: format!(
+                "The product cannot read `{text}` for {name}, which this action gives to the screen that opened it."
+            ),
+            repair: format!(
+                "Return a length that {name} can take as a literal, such as `24px` or `calc(10vw + 4px)`."
+            ),
+            sites: [AdmissionSite::Action(action)].into(),
+        });
     }
     refused.into_iter()
 }

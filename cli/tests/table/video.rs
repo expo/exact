@@ -82,12 +82,9 @@ fn native_video_checks_every_unsupported_binding() {
     for host in ["ios", "macos", "android"] {
         let mut options = options.clone();
         options.retain(|option| {
-            let taken = if host == "android" {
-                option.starts_with("poster")
-            } else {
-                option.starts_with("startTime") || option.starts_with("endTime")
-            };
-            !taken && !option.starts_with("disablepicture")
+            let part = option.starts_with("startTime") || option.starts_with("endTime");
+            let poster = host == "android" && option.starts_with("poster");
+            !part && !poster && !option.starts_with("disablepicture")
         });
         refused(host, &options);
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
@@ -104,6 +101,59 @@ fn a_video_can_keep_the_system_from_floating_it() {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
+}
+
+#[test]
+fn an_app_hears_the_speed_that_a_person_chose() {
+    let run = |host: &str, player: &str, action: &str| {
+        let source = format!(
+            "component App:\n  state speed = 1\n  {action}\n  view:\n    column:\n      {player} playbackRate=speed ratechange=changed\n      text `${{speed}}`\n"
+        );
+        run(
+            &format!("exact check {host} --strict"),
+            &[("app.contract", source.as_bytes()), POSTER[1]],
+        )
+        .0
+    };
+    let video = r#"video "https://example.com/lesson.mp4" controls=true width=320 height=180"#;
+    let audio = r#"audio "https://example.com/lesson.mp3""#;
+    let takes = "action changed(rate: number):\n    speed = rate";
+    let leaves = "action changed:\n    speed = 2";
+    for action in [takes, leaves] {
+        for (host, player) in [
+            ("web", video),
+            ("web", audio),
+            ("ios", video),
+            ("macos", video),
+        ] {
+            let out = run(host, player, action);
+            assert_eq!(out.exit_code, 0, "{host} {player}: {:?}", out.findings);
+        }
+        for (host, player, repair) in [
+            ("android", video, "has no speed menu"),
+            ("ios", audio, "Put `ratechange` on a `video`"),
+            ("macos", audio, "Put this handler on a `video`."),
+        ] {
+            let out = run(host, player, action);
+            assert_eq!(out.exit_code, 1, "{host} {player}");
+            let mut found = out.findings.iter();
+            assert!(
+                found.any(|f| f.range.is_some() && f.message.contains(repair)),
+                "{:?}",
+                out.findings
+            );
+        }
+    }
+    let wrong = run(
+        "ios",
+        video,
+        "action changed(a: number, b: number):\n    speed = a",
+    );
+    assert!(
+        wrong.findings[0].message.ends_with("calls `changed` with the media's `playbackRate` (number) when the action takes it; declare `action changed` or `action changed(playbackRate: number)`"),
+        "{:?}",
+        wrong.findings
+    );
 }
 
 #[test]
@@ -134,8 +184,8 @@ fn a_host_without_posters_names_what_works_there() {
 }
 
 #[test]
-fn a_video_plays_a_part_of_its_file_on_apple() {
-    for host in ["ios", "macos"] {
+fn a_video_plays_a_part_of_its_file_on_apple_and_android() {
+    for host in ["ios", "macos", "android"] {
         for options in [
             "startTime=1",
             "endTime=2.5",
@@ -256,6 +306,72 @@ component Episode:
             assert!(f.fixes.iter().any(|fix| matches!(&fix.action,
                 exact_diag::Action::Command { argv } if argv == &["exact", "check", "macos", "--json"]
             )), "{f:?}");
+        }
+    }
+}
+
+#[test]
+fn an_audio_preloads_everywhere_and_android_names_what_it_refuses() {
+    let check = |host: &str, options: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action f:\n    n = 1\n  view:\n    column:\n      audio \"assets/a.mp3\" {options}\n"
+        );
+        let manifest = br#"{"app":{"id":"org.example.player","name":"Player"}}"#;
+        let files: &[(&str, &[u8])] = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", manifest),
+            ("assets/a.mp3", b"sound"),
+        ];
+        run(&format!("exact check {host}"), files).0
+    };
+    for preload in ["none", "metadata", "auto"] {
+        for host in ["ios", "android"] {
+            let out = check(host, &format!("paused=true preload={preload:?}"));
+            assert_eq!(out.exit_code, 0, "{host} {preload}: {:?}", out.findings);
+        }
+    }
+    let out = check("android", "preload=\"none\" currentTime=3 controls=true");
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let finding = &out.findings[0];
+    let repair = "Remove `controls` from the audio.";
+    assert!(finding.message.contains(repair), "{}", finding.message);
+    assert!(finding.range.is_some());
+    let out = check("android", "volumechange=f");
+    let mut repairs = out.findings.iter().filter_map(|f| f.expected.as_deref());
+    let handlers = "On Android, omit the event handlers that this check refuses.";
+    assert!(repairs.any(|repair| repair.ends_with(handlers)));
+}
+
+#[test]
+fn only_standalone_ios_admits_an_audio_range() {
+    let source = r#"component App:
+  view:
+    audio "https://example.com/lesson.mp3" startTime=12.4 endTime=13.05 playbackRate=0.5
+"#;
+    for host in ["ios", "web", "android", "macos", "linux", "windows"] {
+        let (out, _) = run(
+            &format!("exact check {host} --strict"),
+            &[
+                ("app.contract", source.as_bytes()),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"org.example.player","name":"Player"}}"#,
+                ),
+            ],
+        );
+        if host == "ios" {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        } else {
+            assert_eq!(out.exit_code, 1, "{host}");
+            for name in ["startTime", "endTime"] {
+                assert!(
+                    out.findings.iter().any(|f| f.message.contains(name)
+                        && (f.message.contains("Remove")
+                            || f.fixes.iter().any(|fix| fix.title.contains("Remove")))),
+                    "{host}: {:?}",
+                    out.findings
+                );
+            }
         }
     }
 }

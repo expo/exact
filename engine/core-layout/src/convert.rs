@@ -339,6 +339,11 @@ impl CoreLayoutDriver {
             aspect_ratio,
             ..Default::default()
         };
+        if kind == LayoutKind::VirtualRow {
+            out.part = Some(BoxPart::VirtualRow);
+            // Keep the port height in the cache key even though the wrapper sizes to content.
+            out.resolved_deps.percentage[1] = 1;
+        }
         // A percentage inside min(), max() or calc() has the same basis as
         // a plain percentage on a route, even when the outlet fills the window.
         if style.height.math_input().is_some() {

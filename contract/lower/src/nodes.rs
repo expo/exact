@@ -234,8 +234,17 @@ impl Lowerer<'_> {
             }
         }
         let class = expanded.as_deref().unwrap_or(&[]);
-        crate::attrs::check_slider_appearance(tag, class, attrs)?;
-        let button = self.button_appearance(tag, class, attrs, children, button_context, *span)?;
+        crate::attrs::check_control_appearance(tag, class, attrs)?;
+        let mut button =
+            self.button_appearance(tag, class, attrs, children, button_context, *span)?;
+        // The platform presents an alert, so its buttons are the platform's.
+        let alert = self.menu_parent == Some(menu_rows::Parent::Alert);
+        let ours = |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !alert;
+        let drawn = button
+            .as_mut()
+            .filter(ours)
+            .map(|b| b.native = false)
+            .is_some();
         let native_button = button.as_ref().is_some_and(|b| b.native);
         let painted_group = if tag == "list" {
             None
@@ -252,6 +261,19 @@ impl Lowerer<'_> {
                 || expanded.as_deref().is_some_and(grouped::margins_said);
             grouped::native_rows(&mut sheet, margins);
         }
+        let undrawn;
+        let attrs = if drawn {
+            let said: Vec<_> = class.iter().chain(attrs).collect();
+            sheet.splice(0..0, crate::drawn::button(&said, *span));
+            let face = |a: &Attr| crate::drawn::FACE.contains(&&*a.name);
+            expanded
+                .iter_mut()
+                .for_each(|rows| rows.retain(|a| !face(a)));
+            undrawn = attrs.iter().filter(|a| !face(a)).cloned().collect();
+            &undrawn
+        } else {
+            attrs
+        };
         // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
         // native button row is the platform's control, under none.
         let separated = separated.filter(|_| !native_button);
@@ -461,6 +483,13 @@ impl Lowerer<'_> {
                             span: a.span,
                         });
             }
+            if let Some(a) = expanded.iter().find(|a| a.name == "truncationchange") {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: "`truncationchange` on an inline `text` run: the whole paragraph is cut, not a run of it. Put it on the paragraph".into(),
+                    span: a.span,
+                });
+            }
         }
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
         // Inside an `svg`, `svg` is a viewport and `text` is SVG text
@@ -488,6 +517,8 @@ impl Lowerer<'_> {
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
+        let wheel = options::wheel(tag, expanded, children)?;
+        let expanded = wheel.as_ref().map_or(expanded, |(rest, _)| rest);
         let stepper = controls::stepper_attrs(control, expanded)?;
         if let (Some((_, at)), Some(sites)) = (&stepper, &mut self.sites) {
             sites.stepper.get_or_insert(*at);
@@ -558,7 +589,7 @@ impl Lowerer<'_> {
         let children: &[Node] = parted.as_deref().unwrap_or(children);
         let closedby = menus::implied_closedby(tag, expanded, *span, alert);
         let expanded = closedby.as_deref().unwrap_or(expanded);
-        let menu_only = menus::menu_only(tag, expanded, *span, self.cx.shortcut_platform)?;
+        let menu_only = menus::menu_only(self, tag, expanded, *span, scope)?;
         let expanded = menu_only.as_deref().unwrap_or(expanded);
         let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
@@ -820,6 +851,16 @@ impl Lowerer<'_> {
                     titles,
                     IMPLIED,
                 ));
+            }
+        }
+        if let Some((_, at)) = wheel.as_ref() {
+            if let Some(sites) = &mut self.sites {
+                sites.select_wheel.get_or_insert(*at);
+            }
+            let on = self.b.constant(&Value::Bool(true));
+            bindings.push(prop_row(exact_kernel_style::PropId::SelectWheel, on, true));
+            for (style, value) in [(StyleId::Width, "100%"), (StyleId::Height, "216px")] {
+                bindings.push(style_row(style, self.fixed(true, value), IMPLIED));
             }
         }
         if let Some((_, true)) = option_text {
@@ -1409,7 +1450,11 @@ impl Lowerer<'_> {
             horizontal_flex: (!attrs
                 .iter()
                 .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..))))
-            .then(|| warnings::horizontal_flex(t.fixed_styles, expanded))
+            .then(|| {
+                warnings::horizontal_flex(t.fixed_styles, |name| {
+                    expanded.iter().rfind(|a| a.name == name)
+                })
+            })
             .flatten(),
             nav_place,
             // A row that says `delete=` is its swipe's `scroll` (swipe_rows.rs):

@@ -94,7 +94,7 @@ fn legacy_native_identity_matrix() {
         let kind = kind.expect("each selected native kind is accepted");
         let (id, draft) = match kind {
             #[cfg(exact_geometry_observers)]
-            NativeEvent::Resize | NativeEvent::Intersect => continue,
+            NativeEvent::Resize | NativeEvent::Intersect | NativeEvent::Truncation => continue,
             NativeEvent::Key
             | NativeEvent::HoverEnter
             | NativeEvent::HoverLeave
@@ -157,7 +157,9 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::Capture
             | NativeEvent::Waiting
             | NativeEvent::Playing
+            | NativeEvent::Seeked
             | NativeEvent::DurationChange
+            | NativeEvent::RateChange
             | NativeEvent::PictureEnter
             | NativeEvent::PictureLeave
             | NativeEvent::PictureError => continue,

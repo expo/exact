@@ -4,7 +4,7 @@ use super::{Browser, Problem, Requests};
 use crate::api::{TestComparison, TestFailure};
 use crate::state::CALL;
 use crate::test_driver::{expect, layout::Layouts};
-use crate::test_faults::{refused, source_named, Hit};
+use crate::test_faults::{refused, source_named, Hit, Table};
 use crate::test_value::{self, Committed};
 use contract_syntax::Step;
 use exact_plan::{Plan, StrId, TypeKind, TypesId, Value};
@@ -59,15 +59,19 @@ fn read<T: DeserializeOwned>(browser: &mut dyn Browser, question: Json) -> Resul
 
 /// Take the failures and the refused turns since the last such check.
 pub(super) fn observe(browser: &mut dyn Browser, requests: &mut Requests) -> Result<(), Problem> {
-    let (failures, refusals): (Vec<TestFailure>, Vec<String>) = read(browser, json!("failures"))?;
+    let (mut failures, refusals): (Vec<TestFailure>, Vec<String>) =
+        read(browser, json!("failures"))?;
+    failures.retain(|f| f.send || !requests.streams.broke(&f.target, &f.message));
     let mut table = requests.faults.lock();
+    let Table { hits, settled, .. } = &mut *table;
+    let hits = &hits[requests.watch.first_hit..];
     // The app has no record of which function made a request, so the last reply to any function
     // explains the error of a call without a reply of its own.
     let bare = |hit: &&Hit| hit.work.method != CALL && hit.work.target.is_empty();
-    let explained = (table.hits.iter().rev().find(bare)).is_some_and(|hit| refused(&hit.reply));
+    let explained = (hits.iter().rev().find(bare)).is_some_and(|hit| refused(&hit.reply));
     for TestFailure { ticket, .. } in &failures {
-        if (table.hits.iter()).all(|hit| hit.work.capability.ticket != *ticket) {
-            table.settled.insert(*ticket, explained);
+        if (hits.iter()).all(|hit| hit.work.capability.ticket != *ticket) {
+            settled.insert(*ticket, explained);
         }
     }
     drop(table);
@@ -136,11 +140,13 @@ fn committed(browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
         Some((name, row))
     });
     if let Some((name, row)) = source {
-        let (count, args) = sent.ok_or_else(|| {
-            Incomplete(format!(
-                "the browser counts only the sends of a mutation, and none sends to `{name}`"
-            ))
-        })?;
+        if plan.module_named(&name).is_some_and(|m| m.live && !m.send) {
+            return Err(Incomplete(format!(
+                "the page cannot count the subscriptions to the module stream `{name}`"
+            )));
+        }
+        // The page keeps no count for a source that no action sends to.
+        let (count, args) = sent.unwrap_or_default();
         let args = (row.params.iter().zip(&args))
             .map(|(id, text)| decode(plan, plan.source_params[id.0 as usize].ty, text))
             .collect::<Option<_>>();

@@ -40,17 +40,14 @@ impl OriginArchive {
         let opened = open_collection(envelope)?;
         Ok(Self {
             localized: exact_origin_state::time::reads_region(opened.plan()),
-            wall_clock: exact_origin_state::time::reads_wall_clock(opened.plan()),
+            wall_clock: exact_engine_origin::reads_wall_clock(&opened),
             page: exact_core_plan::host_facts::reads_window_visibility(opened.plan()),
             root_settings: opened.plan().root_settings_required(),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(opened.plan()),
             system_spacing: exact_core_plan::needs_system_spacing(opened.plan()),
             conditional_pan: exact_core_plan::presentation::conditional_pan(opened.plan()),
             slider_limits: exact_core_plan::slider_limits(opened.plan()),
-            suggestions: exact_core_plan::suggests(
-                opened.plan(),
-                exact_core_plan::SuggestionKind::Text,
-            ),
+            suggestions: super::suggestions(opened.plan()),
             text_language: exact_core_plan::text_language(opened.plan()),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
             geometry: exact_apple_stamp::classify::unlinked_geometry(opened.plan()).is_some(),

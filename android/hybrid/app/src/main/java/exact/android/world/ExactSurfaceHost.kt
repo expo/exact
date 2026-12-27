@@ -1,11 +1,14 @@
 package exact.android
 
 import android.app.Activity
+import android.graphics.Canvas
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
 import android.widget.FrameLayout
+import kotlin.math.roundToInt
 import dev.exact.shell.ExactAppSurface
 import dev.exact.shell.ExactWorldSurface
 import java.nio.ByteBuffer
@@ -28,14 +31,102 @@ internal class ShownSurface(val node: Int, val generation: Int, val name: String
     }
 }
 
+internal const val APP_SURFACES = true
+
+abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(context) {
+    internal var surface: CanvasSurface? = null
+        set(value) {
+            field?.dirty()
+            field = value
+            value?.dirty()
+            invalidate()
+        }
+
+    override fun draw(canvas: Canvas) {
+        surface?.beginFrame()
+        super.draw(canvas)
+        val current = surface ?: return
+        // A culled node still owns its swapchain. Consume pending buffers so Vulkan can present again.
+        if (!current.painted && current.texture.width > 0 && canvas.isHardwareAccelerated) {
+            val save = canvas.save()
+            canvas.clipRect(0f, 0f, 0f, 0f)
+            current.texture.draw(canvas)
+            canvas.restoreToCount(save)
+        }
+    }
+
+    internal fun hasSurface(node: SceneNode) = surface?.matches(node) == true
+
+    internal fun hasSurfaceDescendant(id: Int) = surface?.ancestors?.contains(id) == true
+
+    internal fun drawSurface(canvas: Canvas, width: Float, height: Float, corners: android.graphics.Path?) {
+        canvas.drawPageTexture(corners) { surface?.draw(canvas, width, height) }
+    }
+}
+
+/** Keep the producer attached even while its node is outside the page. */
+internal class CanvasSurface(
+    private val row: ShownSurface,
+    texture: TextureView,
+    private val page: ExactCanvasView,
+    private val listener: ExactWorldSurface.Listener,
+) : TextureHolder(texture, page) {
+    val ancestors = HashSet<Int>()
+    var painted = false
+
+    fun beginFrame() {
+        painted = false
+        ancestors.clear()
+        page.scene.markAncestors(row.node, ancestors)
+    }
+
+    var ready = false
+        set(value) {
+            field = value
+            dirty()
+            page.invalidate()
+        }
+
+    // A cached row would otherwise replay the previous frame without updating the texture.
+    fun dirty() = page.scene.markEnclosingRowDirty(row.node)
+
+    override fun onDescendantInvalidated(child: View, target: View) {
+        dirty()
+        super.onDescendantInvalidated(child, target)
+    }
+
+    fun matches(node: SceneNode) = node.id == row.node && node.generation == row.generation
+
+    // The page supplies the animated size when it paints this node.
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {}
+
+    fun draw(canvas: Canvas, width: Float, height: Float) {
+        if (!canvas.isHardwareAccelerated || width <= 0f || height <= 0f) return
+        val w = width.roundToInt().coerceAtLeast(1)
+        val h = height.roundToInt().coerceAtLeast(1)
+        val limit = minOf(8192, canvas.maximumBitmapWidth, canvas.maximumBitmapHeight)
+        if (w > limit || h > limit) {
+            listener.onFailure("Surface is ${w}x$h pixels. Reduce each canvas dimension to $limit pixels or less.")
+            return
+        }
+        if (texture.width != w || texture.height != h) texture.layout(0, 0, w, h)
+        // The first draw creates the SurfaceTexture. Hide it until Vulkan presents.
+        if (!ready) canvas.clipRect(0f, 0f, 0f, 0f)
+        canvas.scale(width / w, height / h)
+        painted = true
+        texture.draw(canvas)
+    }
+}
+
 /**
  * The host of an app whose own Rust types draw its canvases (LLP 1009), in place of the one that
- * holds a game. It shows one surface at a time, in a view that fills the window behind the page.
+ * holds a game. It shows one surface at a time, in its canvas.
  */
 internal class ExactWorldHost {
     private class Mounted(val row: ShownSurface) {
         lateinit var surface: ExactAppSurface
-        lateinit var view: SurfaceView
+        lateinit var view: CanvasSurface
+        var ending = false
 
         /** Read and written on the owner thread. */
         val report = SurfaceReport(row)
@@ -48,6 +139,8 @@ internal class ExactWorldHost {
     private lateinit var record: (String, String) -> Unit
     private var rows: List<ShownSurface> = emptyList()
     @Volatile private var mounted: Mounted? = null
+    // A failed generation keeps its place and any undelivered error, without a view or renderer.
+    @Volatile private var ended: SurfaceReport? = null
     private var started = false
     private var resumed = false
     private var focused = false
@@ -92,8 +185,8 @@ internal class ExactWorldHost {
         }
         // The scene that this turn gave can have the canvas of a text that waits.
         if (waiting.any { it.waits }) activity.owner.execute { waiting.forEach(::hear) }
-        val current = mounted ?: return
-        if (current.report.waits) activity.owner.execute { hear(current.report) }
+        val report = mounted?.report ?: ended ?: return
+        if (report.waits) activity.owner.execute { hear(report) }
     }
 
     private fun show(shown: List<ShownSurface>) {
@@ -104,7 +197,8 @@ internal class ExactWorldHost {
         val row = current?.let { shown.find(it.row::isSame) }
         if (current != null && row != null) {
             current.surface.setArgs(row.args)
-        } else {
+        } else if (ended?.let { shown.any(it.row::isSame) } != true) {
+            ended = null
             unmount()
             shown.firstOrNull()?.let(::mount)
         }
@@ -112,7 +206,7 @@ internal class ExactWorldHost {
         if (!changed) return
         root.removeCallbacks(refuse)
         if (shown.size > 1) {
-            val first = mounted?.row
+            val first = mounted?.row ?: ended?.row
             activity.owner.execute {
                 waiting = waiting.filter { report ->
                     shown.any(report.row::isSame) && first?.isSame(report.row) != true
@@ -130,15 +224,25 @@ internal class ExactWorldHost {
         val listener = object : ExactWorldSurface.Listener {
             // The surface has shown its first picture.
             override fun onReady() {
-                if (mounted === next) page.isOverSurface = true
+                if (mounted === next) next.view.ready = true
             }
 
             override fun onFailure(message: String) {
-                if (mounted !== next) return
-                page.isOverSurface = false
+                if (mounted !== next || next.ending) return
+                next.ending = true
                 activity.owner.execute {
-                    next.report.failure = message
-                    hear(next.report)
+                    // Preserve unread messages before destroying their native queue.
+                    val report = next.report
+                    val pending = generateSequence(report.take).toCollection(ArrayDeque())
+                    report.take = { pending.removeFirstOrNull() }
+                    report.failure = message
+                    // Size refusals come from draw. Detach on a later main-thread turn.
+                    activity.postOwnerResult {
+                        if (mounted !== next) return@postOwnerResult
+                        ended = report
+                        unmount()
+                    }
+                    hear(report)
                 }
             }
 
@@ -149,11 +253,13 @@ internal class ExactWorldHost {
         next.report.take = { next.surface.takeMessage() }
         next.surface = ExactAppSurface(activity, row.name, listener, hear)
         next.surface.setArgs(row.args)
-        next.view = next.surface.attachTo(root)
+        val texture = TextureView(activity)
+        texture.surfaceTextureListener = next.surface
+        next.view = CanvasSurface(row, texture, page, listener)
         mounted = next
+        root.addView(next.view, 0, FrameLayout.LayoutParams(0, 0))
+        page.surface = next.view
         hear.run()
-        if (EXACT_NATIVE_VIEWS_ENABLED) next.view.z = BELOW_NATIVE_VIEWS
-        next.view.requestApplyInsets()
         if (started) next.surface.onStart()
         if (resumed) next.surface.onResume()
         next.surface.onWindowFocusChanged(focused)
@@ -162,18 +268,18 @@ internal class ExactWorldHost {
     private fun unmount() {
         val last = mounted ?: return
         mounted = null
-        page.isOverSurface = false
+        page.surface = null
         last.surface.onDestroy()
         root.removeView(last.view)
     }
 
     private fun refuseOthers() {
-        val current = mounted ?: return
-        val others = rows.filterNot(current.row::isSame)
+        val current = mounted?.row ?: ended?.row ?: return
+        val others = rows.filterNot(current::isSame)
         activity.owner.execute {
             waiting = others.map { row ->
                 waiting.find { it.row.isSame(row) } ?: SurfaceReport(row).apply {
-                    failure = "One app surface can be mounted at a time. Remove \"${current.row.name}\" before showing \"${row.name}\"."
+                    failure = "One app surface can be mounted at a time. Remove \"${current.name}\" before showing \"${row.name}\"."
                     Log.e("Exact", "surface ${row.name}: $failure")
                 }
             }
@@ -244,7 +350,6 @@ internal class ExactWorldHost {
     fun dispatchGenericMotionEvent(@Suppress("UNUSED_PARAMETER") event: MotionEvent): Boolean = false
 
     companion object {
-        private const val BELOW_NATIVE_VIEWS = -1_000_000f
         private const val REFUSE_AFTER_MS = 1_000L
     }
 }

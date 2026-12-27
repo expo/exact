@@ -12,7 +12,7 @@ import {createInterface} from 'node:readline';
 const at={applied:1,presented:1};
 const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const keep=(file,value)=>appendFileSync(join(process.argv[2],'../..',file),JSON.stringify(value)+'\n');
-const request=(ticket,name)=>({live:true,stream:false,work:{target:name,method:'GET',url:'https://api.example.com/'+name,
+const request=(ticket,name)=>({live:true,work:{target:name,method:'GET',url:'https://api.example.com/'+name,
   body:[],headers:[],forced:false,capability:{session:0,generation:0,owner:0,ticket,kind:'OneShot'}}});
 let requests=[];
 const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch:()=>new Response()});
@@ -64,12 +64,30 @@ fn run_files(app: &str, manifest: Value, suites: &[(&str, &str)]) -> Ran {
 
 /// Runs `targets` in an app that also has `files`.
 fn run_targets(app: &str, manifest: Value, files: &[(&str, &str)], targets: &[&str]) -> Ran {
+    run_with(HELPER, app, manifest, files, targets)
+}
+
+fn run_with(
+    script: &str,
+    app: &str,
+    manifest: Value,
+    files: &[(&str, &str)],
+    targets: &[&str],
+) -> Ran {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("app");
     std::fs::create_dir(&root).unwrap();
     let helper = scratch.path().join("helper.mjs");
     for (path, text) in [
-        (helper.clone(), HELPER),
+        (helper.clone(), script),
+        (
+            helper.with_file_name("requests.mjs"),
+            include_str!("../../requests.mjs"),
+        ),
+        (
+            helper.with_file_name("work.mjs"),
+            include_str!("../../work.mjs"),
+        ),
         (root.join("app.contract"), app),
         (root.join("app.json"), &manifest.to_string()),
     ] {
@@ -233,6 +251,85 @@ fn checks_go_on_after_a_mismatch_until_the_page_is_lost() {
     );
 }
 
+#[test]
+fn a_checkpoint_names_the_viewport_and_the_reloads() {
+    let steps = ["", "  resize 844x390\n", "  resize 390x844\n", "  reload\n"];
+    let suite: String = (steps.iter().enumerate())
+        .map(|(n, step)| format!("test \"{n}\":\n{step}  expect text \"draft\" == \"new\"\n"))
+        .collect();
+    let ran = run(
+        APP,
+        manifest(),
+        &(suite.clone() + &suite.replace("test \"", "test \"again ")),
+    );
+    let points: Vec<_> = (ran.rows.iter())
+        .map(|row| {
+            row["checkpoint"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{row}"))
+        })
+        .collect();
+    let (first, again) = points.split_at(steps.len());
+    assert_eq!(first, again);
+    let distinct: std::collections::BTreeSet<_> = first.iter().collect();
+    assert_eq!(distinct.len(), steps.len(), "{first:?}");
+}
+
+/// The page removes or replaces the node after the check has found it.
+#[test]
+fn a_name_belongs_to_a_node_that_the_page_still_shows() {
+    let real = include_str!("../../helper.mjs").replace(
+        "'../../tools/browser/launch.mjs'",
+        &json!(contract::root::checkout().join("tools/browser/launch.mjs")).to_string(),
+    );
+    let lookup = "    const {result:{objectId}}=await call('Runtime.evaluate',{expression:`${surface}.node(${id})`});\n";
+    assert_eq!(real.matches(lookup).count(), 1);
+    let app = r#"component App:
+  view:
+    column:
+      button "Save" testId="save"
+"#;
+    let manifest = json!({"name":"Name","app":{"id":"example.name","name":"Name"}});
+    let suite = "test \"name\":\n  expect name \"save\" == \"Save\"\n";
+    let remove = "document.querySelector('[data-testid=save]')?.remove()";
+    let replace = "if(!self.moved){self.moved=true;const old=document.querySelector('[data-testid=save]');old.replaceWith(old.cloneNode(true));}";
+    let failures = &|change: &str, before: bool| {
+        let change = format!("    await evaluate({});\n", json!(change));
+        let changed = match before {
+            true => change + lookup,
+            false => lookup.to_owned() + &change,
+        };
+        let script = real.replacen(lookup, &changed, 1);
+        let files = [("app.test.contract", suite)];
+        let ran = run_with(
+            &script,
+            app,
+            manifest.clone(),
+            &files,
+            &["app.test.contract"],
+        );
+        let [row] = &ran.rows[..] else {
+            panic!("{:?}", ran.rows)
+        };
+        assert!(row["unknown"].is_null(), "{row}");
+        row["failures"].clone()
+    };
+    std::thread::scope(|scope| {
+        for before in [true, false] {
+            scope.spawn(move || {
+                let gone = failures(remove, before);
+                assert!(
+                    gone[0]
+                        .as_str()
+                        .is_some_and(|why| why.contains("no node has test ID")),
+                    "{gone}"
+                );
+            });
+            scope.spawn(move || assert_eq!(failures(replace, before), json!([])));
+        }
+    });
+}
+
 /// The place and the words of each error, as the author's files have them.
 fn errors(findings: &[exact_diag::Diagnostic]) -> Vec<(&str, usize, &str)> {
     let errors = findings.iter().filter(|f| f.id != "verify.incomplete");
@@ -376,6 +473,9 @@ test "held":
   answer fetch "https://api.example.com/" with 200 {}
   fail fetch "https://api.example.com/news" times 1
   expect fetch "https://api.example.com/news" times == 1
+test "lost":
+  fail fetch "https://api.example.com/news" times 1
+  expect fetch "https://api.example.com/news" times == 1
 test "undeclared":
   expect no requests
   fail call "pay" as unavailable times 1
@@ -384,6 +484,7 @@ test "undeclared":
     let replies: Vec<_> = (ran.replies.iter())
         .map(|r| (&r["ticket"], &r["reply"]))
         .collect();
+    // The case that starts with `before data` has no step that delivers its replies.
     let [(one, meals), (two, news), (three, _), (four, lost)] = &replies[..] else {
         panic!("{replies:?}")
     };
@@ -394,8 +495,8 @@ test "undeclared":
     let failures: Vec<_> = (ran.rows.iter())
         .map(|row| row["failures"].as_array().unwrap().len())
         .collect();
-    assert_eq!(failures, [0, 2, 1, 0, 1], "{:?}", ran.rows);
-    let undeclared = ran.rows[4]["failures"][0].as_str().unwrap();
+    assert_eq!(failures, [0, 2, 1, 0, 0, 1], "{:?}", ran.rows);
+    let undeclared = ran.rows[5]["failures"][0].as_str().unwrap();
     assert!(undeclared.starts_with(r#"fail call names undeclared app source "pay""#));
     let missing = ran.rows[1]["failures"][0].as_str().unwrap();
     assert!(missing.contains("No reply for GET https://api.example.com/news"));

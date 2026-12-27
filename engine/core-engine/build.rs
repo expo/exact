@@ -35,6 +35,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
     println!("cargo:rustc-check-cfg=cfg(exact_dialog_backdrop)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_backdrop)");
     println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
@@ -43,6 +44,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_focus)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
@@ -69,6 +71,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");
     println!("cargo:rustc-check-cfg=cfg(exact_select_push)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
+    println!("cargo:rustc-check-cfg=cfg(exact_select_wheel)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
@@ -80,6 +83,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
     println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");

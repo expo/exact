@@ -69,8 +69,10 @@ pub fn standalone_plan(
     {
         return Err("Standalone builds use the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
     }
+    let release = request.flag("release");
+    let flavor = if release { "release" } else { "development" };
     let mut result = serde_json::json!({
-        "target":"ios","release":false,"profile":"direct","flavor":"development","sdk":sdk.as_str(),
+        "target":"ios","release":release,"profile":"direct","flavor":flavor,"sdk":sdk.as_str(),
         "build_mode":"local-xcode","stampable":false,"distributable":false,
         "permits_native_code_ota":false,"privacy_manifest":null,"symbol_archive":null
     });
@@ -78,7 +80,7 @@ pub fn standalone_plan(
         result["state"] = serde_json::json!("prepared");
     }
     let text = format!(
-        "Link a standalone {} development bundle locally with Xcode.",
+        "Link a standalone {} {flavor} bundle locally with Xcode.",
         sdk.as_str()
     );
     Ok((sdk, exact_op::Outcome::new(result, text)))
@@ -443,6 +445,15 @@ pub(crate) fn classify_and_compile(
         if manifest.runs_at_launch() {
             standalone("app_launch_unsupported", "app.launch support");
         }
+        if local::subscribes_to_push(&plan) {
+            standalone("push_unsupported", "support for `subscribePush`");
+        }
+        if local::routed_reminders(&plan) {
+            standalone(
+                "reminder_path_unsupported",
+                "support for a reminder's `tapUrl`",
+            );
+        }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
                 "The host pack's {part} lacks {feature} support. Update the pack or build from source."
@@ -734,6 +745,7 @@ fn classify_native_key(
 ) {
     let list = value.as_array();
     let (kind, detail) = match key {
+        "quiet_push_when_shown" if value == false => return,
         "frame_health" if !manifest.frame_health_core() => return,
         "rust" if manifest.rust_mode("ios", true).ok() == Some("off") => return,
         "color_scheme_dark" if value.get("icons").is_none() => return,
@@ -930,6 +942,13 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if !template.show_picker && exact_core_plan::any_command(plan, |name, _| name == "showPicker") {
+        contract_reason(
+            reasons,
+            "show_picker_unlinked",
+            "For showPicker, update the iOS host pack or build the app from source.",
+        );
+    }
     if let Some(message) = crate::popovers::inspect(plan, |_, _| false).message() {
         contract_reason(reasons, "uikit_popover_unsupported", message);
     }

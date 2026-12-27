@@ -540,6 +540,7 @@ impl Active {
                 cold.sent() + crate::preview::attached(plan),
                 crate::press_keys::selected(plan),
                 !plan.disabled_fieldsets().is_empty(),
+                cold.inert,
             ));
         }
         let mut attribute_writer = "";
@@ -920,6 +921,17 @@ fn visit_bodies(
     }
     plan.facts.bodies.set(bodies);
 }
+
+/// Whether the evaluation of `root` can run `code`.
+pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
+    let mut found = false;
+    visit_bodies(plan, vec![root], |_, inputs, pending| {
+        found |= inputs.contains(&code);
+        pending.extend_from_slice(inputs);
+    });
+    found
+}
+
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;
@@ -1080,9 +1092,31 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
 
 /// The slots that these handlers, or an action without a handler, can write.
 pub(crate) fn written_by(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
+    let passed = plan.component_use_actions.iter().map(|a| a.target);
+    written_through(plan, handlers, passed)
+}
+
+/// The slots that the page whose view is `plan` can write. An action that a component call passes
+/// counts where that call shows.
+pub(crate) fn written_on(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
+    let frames = plan.component_use_frames.iter().filter(|frame| {
+        let call = plan.component_use(frame.use_id);
+        crate::regions::included(plan, call.parent, call.arm)
+    });
+    let passed = frames
+        .flat_map(|frame| frame.action_args.iter())
+        .map(|id| plan.component_use_actions[id.0 as usize].target);
+    written_through(plan, handlers, passed)
+}
+
+fn written_through(
+    plan: &Plan,
+    handlers: impl Iterator<Item = HandlersId>,
+    passed: impl Iterator<Item = exact_plan::ActionsId>,
+) -> BTreeSet<u32> {
     let actions = handlers
         .map(|id| plan.handler(id).action)
-        .chain(plan.component_use_actions.iter().map(|a| a.target))
+        .chain(passed)
         .chain(plan.facts.replies.actions())
         .chain(plan.timers.iter().map(|t| t.action))
         .chain(plan.eventless_actions());

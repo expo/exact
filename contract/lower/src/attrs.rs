@@ -114,15 +114,17 @@ fn result_arms(
 const THUMBLESS: &str = "-exact-thumbless";
 
 #[derive(Clone, Copy, Default)]
-struct SliderChoices {
-    hidden: Option<contract_syntax::Span>,
+struct AppearanceChoices {
+    thumbless: Option<contract_syntax::Span>,
+    wheel: Option<contract_syntax::Span>,
     invalid: Option<contract_syntax::Span>,
 }
 
-impl SliderChoices {
+impl AppearanceChoices {
     fn union(self, other: Self) -> Self {
         Self {
-            hidden: self.hidden.or(other.hidden),
+            thumbless: self.thumbless.or(other.thumbless),
+            wheel: self.wheel.or(other.wheel),
             invalid: self.invalid.or(other.invalid),
         }
     }
@@ -130,18 +132,18 @@ impl SliderChoices {
 
 // Follow only values returned as appearances. A shared prop or a match subject
 // contributes its choices where the result reads its binding.
-fn slider_choices<'a>(
+fn appearance_choices<'a>(
     value: &'a Expr,
-    bindings: &mut Vec<(&'a str, SliderChoices)>,
-) -> SliderChoices {
-    let mut result = SliderChoices::default();
+    bindings: &mut Vec<(&'a str, AppearanceChoices)>,
+) -> AppearanceChoices {
+    let mut result = AppearanceChoices::default();
     match value {
         Expr::Ternary(_, yes, no, _) => {
-            return slider_choices(yes, bindings).union(slider_choices(no, bindings));
+            return appearance_choices(yes, bindings).union(appearance_choices(no, bindings));
         }
         Expr::EnumMatch { arms, .. } => {
             for arm in arms {
-                result = result.union(slider_choices(&arm.body, bindings));
+                result = result.union(appearance_choices(&arm.body, bindings));
             }
         }
         Expr::Let {
@@ -156,22 +158,25 @@ fn slider_choices<'a>(
             some: body,
             ..
         } => {
-            let bound = slider_choices(input, bindings);
+            let bound = appearance_choices(input, bindings);
             bindings.push((name, bound));
-            result = slider_choices(body, bindings);
+            result = appearance_choices(body, bindings);
             bindings.pop();
             if let Expr::Match { none, .. } = value {
-                result = result.union(slider_choices(none, bindings));
+                result = result.union(appearance_choices(none, bindings));
             }
         }
-        Expr::Typed(inner, ..) | Expr::Some(inner, _) => return slider_choices(inner, bindings),
+        Expr::Typed(inner, ..) | Expr::Some(inner, _) => {
+            return appearance_choices(inner, bindings)
+        }
         Expr::Ident(name, _) => {
             if let Some((_, choices)) = bindings.iter().rev().find(|(n, _)| *n == name) {
                 return *choices;
             }
             result.invalid = Some(value.span());
         }
-        Expr::Str(word, span) if word == THUMBLESS => result.hidden = Some(*span),
+        Expr::Str(word, span) if word == THUMBLESS => result.thumbless = Some(*span),
+        Expr::Str(word, span) if word == "-exact-wheel" => result.wheel = Some(*span),
         Expr::Str(word, _) if word == "auto" => {}
         Expr::None(_) => {}
         _ => result.invalid = Some(value.span()),
@@ -179,7 +184,7 @@ fn slider_choices<'a>(
     result
 }
 
-pub(super) fn check_slider_appearance(
+pub(super) fn check_control_appearance(
     tag: &str,
     class: &[Attr],
     attrs: &[Attr],
@@ -188,7 +193,17 @@ pub(super) fn check_slider_appearance(
         return Ok(());
     };
     if contract_syntax::input_control(tag, attrs) != Some("range") {
-        if let Some(span) = slider_choices(&a.value, &mut Vec::new()).hidden {
+        let choices = appearance_choices(&a.value, &mut Vec::new());
+        if tag == "select" && !matches!(a.value, Expr::Str(..)) {
+            if let Some(span) = choices.wheel {
+                return err(
+                    "lower-appearance",
+                    r#"A wheel needs a fixed appearance. Write the literal `appearance="-exact-wheel"` on the `select` or omit `appearance` for the menu."#,
+                    span,
+                );
+            }
+        }
+        if let Some(span) = choices.thumbless {
             return err(
                 "lower-appearance",
                 r#"`appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here."#,
@@ -227,11 +242,11 @@ fn supplied_appearance(value: &Expr) -> Option<&Expr> {
 
 // Keep a range's native kind and bind just the choice of thumb (LLP 1258.001 D1).
 fn slider_thumbless(value: &Expr) -> Result<Option<Expr>, LowerError> {
-    let choices = slider_choices(value, &mut Vec::new());
-    if choices.hidden.is_none() {
+    let choices = appearance_choices(value, &mut Vec::new());
+    if choices.thumbless.is_none() {
         return Ok(None);
     }
-    if let Some(span) = choices.invalid {
+    if let Some(span) = choices.invalid.or(choices.wheel) {
         return err(
             "lower-appearance",
             r#"Choose between "-exact-thumbless" and "auto" for a slider's `appearance`."#,
@@ -851,6 +866,13 @@ impl Lowerer<'_> {
                 );
             }
         }
+        if a.name == "truncationchange" && !tags::paragraph(tag) {
+            return err(
+                "lower-attr-tag",
+                format!("A `{tag}` cannot report `truncationchange`. Put it on the `text` or `p` that may lose words"),
+                a.span,
+            );
+        }
         // @ref LLP 1045 D3 — `none` or `markdown`, styling a `text`'s or a
         // `textarea`'s own string; another word did nothing.
         if a.name == "markup" {
@@ -1142,6 +1164,18 @@ impl Lowerer<'_> {
                 if matches!(prop, PropId::EnabledMin | PropId::EnabledMax) {
                     if let Some(sites) = &mut self.sites {
                         sites.slider_limits.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::ListOnly {
+                    if control != Some("date") || !siblings.iter().any(|a| a.name == "list") {
+                        return err(
+                            "lower-attr-tag",
+                            r#"Use `-exact-list-only` on an `input type="date"` with `list` naming a `datalist`."#,
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.list_only.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::NeutralValue {

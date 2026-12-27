@@ -241,7 +241,7 @@ impl<
                     ..Default::default()
                 };
                 let parts = &crate::paint::artwork::parts(rows, palette, ink);
-                let site = rows[0].site;
+                let site = rows[0].0.site;
                 return draw(Subject::Vector { site, parts });
             }
             let source = self.companion.nodes.get(id)?.image_source.as_deref()?;

@@ -19,7 +19,7 @@ methods! {
     appearance heading text_styles typography button field padded_fields spaced_fields field_input field_keys
     textarea growing_textarea native_hints images material box_shadow transform hover
     visual_effects test_identifiers scene_content accessibility row_recycle scroll scroll_touch
-    viewport fold_env clock alerts gestures gesture_commits layout_pan command_drain reports
+    viewport fold_env clock alerts apple_backdrop gestures gesture_commits layout_pan command_drain reports
     navigation
 }
 
@@ -263,6 +263,13 @@ fn seeded_each_missing_need_is_refused_by_name() {
         ),
         ("alerts", ALERT),
         (
+            "apple_backdrop",
+            r#"dialog aria-label="Edit":
+      ::backdrop:
+        background-color="red"
+      text "A""#,
+        ),
+        (
             "gestures",
             r#"column gesture="pan(x)":
       text "A""#,
@@ -344,6 +351,16 @@ fn seeded_a_presenter_without_its_companion_is_refused_by_name() {
         (
             Host::default().alerts(),
             &["native_hints", "scene_content", "accessibility"],
+        ),
+        (
+            Host::default().apple_backdrop(),
+            &[
+                "appearance",
+                "native_hints",
+                "scene_content",
+                "accessibility",
+                "alerts",
+            ],
         ),
     ] {
         let named = refusals(host, &plain).into_iter().map(|(method, _)| method);
@@ -608,14 +625,19 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
 
 #[test]
 fn seeded_a_scrolling_host_links_the_reading_position_of_its_lists() {
-    let path = crate::root().join("apple/list-placement/ReadingPosition.swift");
+    let apple = crate::root().join("apple");
     let scroll = plan("scroll height=80:\n      text \"A\"");
     for (host, plan, linked) in [
         (Host::default().scroll(), scroll, true),
         (Host::default(), plan("text \"A\""), false),
     ] {
         let files = host.emit(&plan).unwrap().required_sources;
-        assert_eq!(files.contains(&path), linked, "{files:?}");
+        for file in [
+            "list-placement/ReadingPosition.swift",
+            "scroll/ScrollExtents.swift",
+        ] {
+            assert_eq!(files.contains(&apple.join(file)), linked, "{files:?}");
+        }
     }
 }
 
@@ -624,6 +646,14 @@ fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
     let bindings = host_without("").emit(&plan(ALERT)).unwrap();
     let path = crate::root().join("apple/swift/AlertUpdate.swift");
     assert!(bindings.required_sources.contains(&path));
+    let panels = crate::root().join("apple/controls/ModalPanels.swift");
+    assert!(!bindings.required_sources.contains(&panels));
+    let panel = plan(
+        r#"dialog id="warn" popover="manual" aria-label="Review":
+      text "Review""#,
+    );
+    let linked = host_without("").emit(&panel).unwrap();
+    assert!(linked.required_sources.contains(&panels));
 }
 
 #[test]
@@ -873,4 +903,52 @@ component App:
         selected,
         [true, true, true, true, true, true, true, false, false, false]
     );
+}
+
+#[test]
+fn embedded_layout_joins_link_their_presenter() {
+    let field = || Host::default().field().native_hints().command_drain();
+    for (host, view, joins, paint) in [
+        (Host::default(), r#"text "Ready""#, false, false),
+        (field(), r#"input aria-label="Name""#, true, false),
+        (
+            Host::default().viewport().native_hints(),
+            r#"text "Ready""#,
+            true,
+            true,
+        ),
+        (
+            field()
+                .textarea()
+                .growing_textarea()
+                .text_styles()
+                .typography(),
+            r#"textarea aria-label="Note" field-sizing="content""#,
+            true,
+            true,
+        ),
+    ] {
+        let bindings = host.emit(&plan(view)).unwrap();
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|file| file.ends_with("keyboard/FieldResize.swift")),
+            view.starts_with("textarea"),
+            "{view}"
+        );
+        assert_eq!(
+            bindings.swift.contains("joinLayout(self, l,"),
+            paint,
+            "{view}"
+        );
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|file| file.ends_with("keyboard/LayoutAnimation.swift")),
+            joins,
+            "{view}"
+        );
+    }
 }

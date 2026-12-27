@@ -106,6 +106,8 @@ fn binds_unlinked_shapes(plan: &Plan) -> bool {
     !cfg!(exact_bound_shapes) && exact_vector::lower::binds_shapes(plan)
         || !cfg!(exact_bound_dashes)
             && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Android)
+        || !cfg!(exact_vector_loops)
+            && exact_vector::has_loops(plan, exact_vector::Catalogue::Android)
 }
 
 #[cfg(not(any(exact_vectors, exact_core_product)))]
@@ -147,12 +149,14 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
     } else if !cfg!(exact_video_alpha) && native_tables::stacked_video(plan) {
         "alpha on a video requires --cfg exact_video_alpha"
+    } else if !cfg!(exact_video_part) && native_tables::video_parts(plan).next().is_some() {
+        "startTime and endTime require --cfg exact_video_part"
     } else if !cfg!(all(exact_canvas_images, exact_video_poster))
         && native_tables::video_poster(plan)
     {
         "poster requires --cfg exact_canvas_images --cfg exact_video_poster"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
-        "fastSeek requires --cfg exact_media_seek"
+        "fastSeek and currentTime on an audio require --cfg exact_media_seek"
     } else if !cfg!(exact_video_picture) && native_tables::drives_picture(plan) {
         "picture in picture requires --cfg exact_video_picture"
     } else if !cfg!(exact_motion_transaction) && exact_core_plan::uses_motion_transaction(plan) {
@@ -241,7 +245,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     } else if !cfg!(exact_vectors) && link::plan_uses_vectors(plan) {
         "inline SVG requires --cfg exact_vectors on Android"
     } else if binds_unlinked_shapes(plan) {
-        "a bound SVG shape requires --cfg exact_bound_shapes on Android, and exact_bound_dashes for its dashes"
+        "a bound SVG shape requires --cfg exact_bound_shapes on Android, exact_bound_dashes for its dashes and exact_vector_loops for a loop"
     } else if !(native && cfg!(exact_layout_motion)) && presentation::uses_layout_motion(plan) {
         "Android layout transitions require the layout motion presenter"
     } else if cfg!(all(target_os = "android", not(exact_exit_motion)))
@@ -280,7 +284,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "This action reads a field of its event that requires --cfg exact_native --cfg exact_event_facts"
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
-        "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
+        "Android resize and truncationchange require --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
         "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
     } else if cfg!(target_os = "android")

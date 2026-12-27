@@ -2,14 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn scroll_methods() -> String {
-    let source = include_str!("../../../swift/Applier.swift");
-    let start = source.find("  #if SCROLL || NOTES").unwrap();
-    let end = source.rfind("#if SCROLL && VIEWPORT").unwrap();
     let reader = include_str!("../../../list-placement/ReadingPosition.swift");
-    format!(
-        "{reader}\nextension SessionView {{\n{}\n",
-        &source[start..end]
-    )
+    let extents = include_str!("../../../scroll/ScrollExtents.swift");
+    let applier = include_str!("../../../swift/Applier.swift");
+    let order = crate::applier_helpers::extract_applier_order_methods(applier);
+    let dismissal = crate::applier_helpers::keyboard_dismissal();
+    format!("{reader}\n{extents}\n{order}\n{dismissal}\n")
 }
 
 /// Compile the production `ApplierApply.swift` + `FoldHost.swift` mount/reversal probe and its
@@ -34,14 +32,12 @@ pub fn compile_applier_probe(
     let style = include_str!("../../../swift/Style.swift");
     let border = &style[style.find("  @MainActor func scrollBorder(").unwrap()..];
     let (border, _) = border.split_once("\n#endif").unwrap();
-    let viewport = include_str!("../../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let resize = include_str!("../../../keyboard/FieldResize.swift");
+    let frame = exact_apple_tool::build::frame_layer_hook(true, false);
+    let joins = include_str!("../../../keyboard/LayoutAnimation.swift");
     fs::write(
         &links_path,
-        format!("{hooks}\n//{joins}\n{extents}\n{border}\n"),
+        format!("{hooks}\n{resize}\nextension SessionView {{\n{frame}}}\n{joins}\n{extents}\n{border}\n"),
     )
     .unwrap();
 
@@ -177,8 +173,14 @@ pub fn compile_applier_probe(
             "rotation snapped to final width",
         ),
         (
+            "snap_edit",
+            "(publishesLayout(self) || joinsFieldResize(self))",
+            "publishesLayout(self)",
+            "edit snapped to final width",
+        ),
+        (
             "animate_ordinary_placement",
-            "prevAnim && publishesLayout(self) && !whole",
+            "prevAnim && (publishesLayout(self) || joinsFieldResize(self)) && !whole",
             "prevAnim && !whole",
             "an ordinary placement inherited a rotation",
         ),
@@ -553,8 +555,7 @@ void exact_session_free(void *raw) { (void)raw; }
         format!(
             "{fold_hooks}\n{hatch_hooks}\n\
              @MainActor @inline(__always) func syncLinkedFaces(_ view: SessionView, _ id: UInt32) {{ view.syncMaterialFace(id) }}\n\
-             {extents}\n\
-             private func scrollBorder<T>(_: T?) -> CGFloat {{ 0 }}\n"
+             {extents}\n"
         ),
     )
     .unwrap();

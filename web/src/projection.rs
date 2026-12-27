@@ -61,6 +61,9 @@ pub(crate) struct Page {
     pub activation_view: Option<std::ops::Range<usize>>,
     /// The data split passes the document root to the route module.
     pub activation_module: bool,
+    /// The script runs turns and holds every binding that the app can change. The script without turns
+    /// leaves out what no action of its page writes.
+    pub turns: bool,
     pub edit_activation: Option<String>,
     pub region_edits: Vec<crate::regions::Edit>,
     pub(crate) region_draft: Option<crate::regions::Draft>,
@@ -433,6 +436,7 @@ pub(crate) fn project_plan<'p>(
     if let Some(why) = &auth {
         context.census.refuse("plan:script", why.as_ref());
     }
+    page.turns = live;
     if live {
         context.census.unreachable_destructive =
             props::destructive::live(plan, runner, &mut page.destructive_ink);
@@ -550,6 +554,7 @@ pub(crate) fn project_plan<'p>(
     crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
     crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
     crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
+    crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
@@ -584,6 +589,9 @@ pub(crate) fn project_plan<'p>(
         }
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
+    if crate::webmcp::confirms(plan) {
+        styles::add_alert_rules(plan);
+    }
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     page.part_style.push_if(swipes, crate::swipes::RULE);
     // Only the finished page tells us whether a hint can need ::after for a shortcut.

@@ -50,6 +50,15 @@ component App:
 
 With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. Host tables on this page cover the first five. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, fonts and lengths, and refuses shadows and motion.
 
+To keep an SF Symbol on Apple devices and choose portable artwork for other hosts, add an `icons` block to the design.
+
+```text
+icons
+  icon.gestures = icon(sf "hand.tap", role "pencil")
+```
+
+Use `image "symbol:icon.gestures" aria-label="Gestures"` in the view. Choose a role from `contract vocab symbol`. Forma checks the name at the declaration. To supply your own artwork, replace `role "pencil"` with `svg "icons/gestures.svg"` and put the file under `assets/icons/`. See [Icons and symbols](styles.md#icons-and-symbols) for the SVG requirements and host support.
+
 ## Tokens
 
 A token's line is its name, `=`, and its value. A name is words joined by dots, such as `surface.card`. A token can name another token, a dial or a colour role (`text.muted = -exact-secondary-label`). Forma infers the kind from the value. A shadow has to state it: `shadow.card: box-shadow = 0 1px 2px rgb(0 0 0 / 0.2)`.
@@ -114,7 +123,7 @@ component App:
 
 ## Light and dark
 
-`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme.
+`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme. On iOS, the outer element of a screen also gives its scheme to the native navigation bar and toolbar of that screen, pushed or in a sheet.
 
 ## App modes
 

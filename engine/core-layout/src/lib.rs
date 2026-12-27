@@ -1296,6 +1296,10 @@ impl LayoutDriver for CoreLayoutDriver {
         self.settled_padding(id).unwrap_or_default()
     }
 
+    fn pane_size(&self, id: SlotId) -> Option<(i32, Option<i32>)> {
+        self.observations.as_ref()?.containers.get(&id).copied()
+    }
+
     fn set_owner(
         &mut self,
         id: SlotId,
@@ -1396,6 +1400,11 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn glyph_lines_styled(&self, id: SlotId, default_decorations: u8) -> Option<String> {
         (self.inline.as_ref()?.glyph_lines)(self, id, default_decorations)
+    }
+
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn cuts_text(&self, id: SlotId) -> bool {
+        self.text_is_cut(id)
     }
 
     fn set_env_revision(&mut self, rev: u64) {

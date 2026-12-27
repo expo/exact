@@ -196,17 +196,6 @@ pub(super) fn plan_refusals(
                 "Put dblclick on a button, a box, a text, an image or an SVG.",
             );
         }
-        if node.handlers.iter().any(|id| {
-            let h = plan.handler(id);
-            h.event == exact_plan::EventKind::Panrelease
-                && plan.takes_record(core::iter::once(h), 2, |_| true)
-        }) {
-            refuse(
-                "handlers.event.panrelease".into(),
-                "AppKit cannot deliver a PanEvent to panrelease.".into(),
-                "Use pan and panrelease without gesture on macOS, and add up the pan distances.",
-            );
-        }
         if is_origin && exact_core_plan::native_tables::is_audio(plan, &node) {
             refuse(
                 "node.Audio".into(),
@@ -553,7 +542,7 @@ pub fn refusal_guidance<'a>(
     key: &str,
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
-    if key == "handlers.player-target" {
+    if matches!(key, "handlers.player-target" | "handlers.ratechange-target") {
         return Some("Put this handler on a `video`.".into());
     }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)

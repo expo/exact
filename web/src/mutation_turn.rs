@@ -125,7 +125,7 @@ pub(super) fn wire(
     }
     let after_scroll = delivery
         && platform
-        && kinds.contains(&E::Scroll)
+        && (kinds.contains(&E::Scroll) || kinds.contains(&E::Scrollend))
         && sources::order_scroll(plan, &mut runtime)?;
     if cooperative {
         runtime.after(
@@ -133,7 +133,14 @@ pub(super) fn wire(
             "if(turn.boot)return;",
         )?;
     }
-    runtime = crate::commands::wire(plan, runtime, development, popovers, data_module)?;
+    runtime = crate::commands::wire(
+        plan,
+        runtime,
+        development,
+        popovers,
+        data_module,
+        census.list_windows.enabled(),
+    )?;
     runtime = crate::world::wire(plan, runtime)?;
     runtime = crate::media::wire(plan, runtime)?;
     if viewport_lists && !platform {

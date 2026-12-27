@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 
 mod borders;
 mod byte_bound;
+mod calls;
 mod clock;
 mod container;
 mod contrast;
@@ -27,6 +28,7 @@ pub(crate) mod first_page;
 mod fixed_beside;
 mod geometry;
 mod header_bar;
+mod idle_button;
 mod launch;
 pub(crate) mod line_height;
 mod lowest_param;
@@ -40,6 +42,7 @@ mod required_header;
 pub(crate) mod roles;
 mod root_replace;
 mod routeless_header;
+mod row_motion;
 mod rows;
 mod saved_size;
 mod screens;
@@ -58,7 +61,7 @@ mod transform_drag;
 mod unheard_failure;
 pub(crate) mod visits;
 mod width;
-pub(crate) use width::{horizontal_flex, rows};
+pub(crate) use width::horizontal_flex;
 
 /// At most this many warnings from one compile, and then a line that counts the rest. A blank
 /// SF Symbol's uses, `forma-unreachable` and colours that stay one scheme follow, each site
@@ -120,7 +123,10 @@ pub(crate) fn with_text_styles(
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
+    let calls = calls::Calls::new(checked.file, &checked.expanded);
+    let mut nested = roles::NestedButtons::new(&calls);
     while let Some((node, in_root, back)) = stack.pop() {
+        out.extend(nested.check(node));
         match node {
             Node::Element {
                 tag,
@@ -141,7 +147,6 @@ pub(crate) fn with_text_styles(
                 }
                 let variant = image.and_then(|source| crate::symbols::variant(source, attrs));
                 out.extend(variant.filter(|_| fresh));
-                out.extend(roles::button(tag, children).filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
                 out.extend(roles::level_without_heading(tag, attrs).filter(|_| fresh));
                 out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
@@ -200,6 +205,7 @@ pub(crate) fn with_text_styles(
     }
     crate::symbols::in_data(cx, checked.file, &mut platform, &mut symbols, &mut out);
     (checked.file.styles.iter()).for_each(|s| line_height::multiplier(&s.attrs, &mut out));
+    idle_button::check(&root.view, &mut BTreeSet::new(), &mut out);
     out.extend(screens::screen_by_state(checked));
     // A `replace` the router refuses on a root route's screen, a `select` after a push.
     out.extend(root_replace::router(checked));
@@ -236,15 +242,16 @@ pub(crate) fn with_text_styles(
     signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
     saved_size::check(checked, &mut out);
+    row_motion::check(&root.view, &checked.file.styles, &mut out);
     unheard_failure::check(checked, &mut out);
     byte_bound::check(checked, &mut out);
     shared_then::check(checked, &mut out);
     lowest_param::check(checked, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
-    width::width_padding(&root.view, &styles, &mut out);
+    width::width_padding(&root.view, &styles, &calls, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
     container::flex_on_block(&root.view, &checked.file.styles, &mut out);
-    width::text_px_width(&root.view, &styles, lowered, &mut out);
+    width::text_px_width(&root.view, &styles, &calls, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
     borders::check(&root.view, &checked.file.styles, &mut out);
     if cx.ios_target {
@@ -275,7 +282,6 @@ pub(crate) fn with_text_styles(
     out.extend(platform);
     crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &mut out);
     crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);
-    crate::style_hosts::wrapped_text_fit(cx, &root.view, &checked.file.styles, &mut out);
     one_scheme(
         root,
         &checked.file.styles,

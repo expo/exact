@@ -685,6 +685,17 @@ impl SourceMap {
         Some((self.sources.path(span), span))
     }
 
+    /// For each `showModal` and `close`, keyed as [`Self::command`]: a node of the component copy
+    /// whose action wrote it. A copy without a node of its own has no entry.
+    pub fn dialog_commands(
+        &self,
+    ) -> std::collections::BTreeMap<(exact_plan::ActionsId, usize), usize> {
+        let node = |instance| (self.sites.nodes.iter()).position(|node| node.instance == instance);
+        (self.sites.dialog_commands.iter())
+            .filter_map(|(&at, &instance)| Some((at, node(instance)?)))
+            .collect()
+    }
+
     /// Authored tool names in the admission map, in plan order.
     pub fn tool_names(&self) -> impl Iterator<Item = (&Path, Span)> {
         self.sites
@@ -779,6 +790,10 @@ impl SourceMap {
             ),
             Node(node) => (node, None),
             Resource(id) => return self.resource_source(id),
+            Action(id) => {
+                let span = self.sites.actions.get(id.0 as usize)?.span;
+                return Some((self.sources.path(span), span));
+            }
             Binding(_) | ModuleSource(_) | Send(_) => return None,
         };
         source.or_else(|| {

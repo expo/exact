@@ -117,6 +117,7 @@ The web, Android and Linux draw the header in the page as you wrote it. Before a
 
 On these hosts the `header` is an ordinary box, so its title and buttons stand under each other until you lay them out. Write `display="flex" align-items="center"` on the `header` and `flex=1` on the title to put them in one row, as this app does. To keep a subtitle under the title, put both in a `column` with `flex=1`. With `viewport-fit="cover"` on the root, give the `header` `padding-top="var(--exact-safe-area-inset-top)"` to keep it clear of the status bar. On a screen that does not scroll, put this padding [on the route](pitfalls.md#a-safe-area-inset-is-zero-inside-a-route) instead, so that the content also starts below the bar on iOS.
 
+- On iOS, tapping the selected segment in the title runs that tab’s `press` again. Check whether the tab is already selected in your action to scroll its list back to the top.
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - To let a large title shrink as the list scrolls, set `navigationScroll` on the route's outer element to the `id` of the `scroll` or `list`.
 - In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
@@ -371,7 +372,7 @@ To link to a part of a page, give the part an `id`, as in `h2 "Install" id="inst
 
 Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it then goes to the part again.
 
-On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. On the other platforms the word changes nothing.
+On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
 
 ## Tabs
 
@@ -496,7 +497,9 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 settings "/settings" modal detents="medium,large" Settings
 ```
 
-On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode.
+On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet has the background of the system: white in light mode and black in dark mode. [`color-scheme`](forma.md#light-and-dark) on the same element picks one of the two for the page, its bar and the buttons in it.
+
+The bar and the toolbar of a pushed screen follow the `color-scheme` of its outer element too. If such a screen has no `background-color` and its title could not be read on the app's background, the screen gets the background of the system.
 
 In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 

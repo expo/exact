@@ -333,6 +333,13 @@ impl Modules {
                         let source = select_template(source, "levels", live(media::LEVEL));
                         select_template(&source, "playback", live(media::PLAYBACK_LEVEL))
                             .into_bytes()
+                    } else if pkg == exact_module_schema::local::passkeys::PACKAGE_ID {
+                        use exact_module_schema::local::passkeys;
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let core = passkeys::CALLS.iter().any(|name| calls(name));
+                        let source = select_template(source, passkeys::CORE, core);
+                        select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
+                            .into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
                         let source = std::str::from_utf8(bytes).unwrap();
@@ -522,7 +529,10 @@ impl Modules {
         runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
-        let runtime = runtime.into_bytes();
+        let inert = crate::control::Inert::for_plan(plan);
+        let modal = inert != crate::control::Inert::Ancestors;
+        runtime = select_template(&runtime, "modal", modal);
+        let runtime = inert.guard(&runtime).into_owned().into_bytes();
         let host = format!("exact-modules.{}.mjs", digest([("", &*runtime)]));
         assets.insert(host.clone(), runtime);
         if needs_auth_callback {
@@ -701,9 +711,7 @@ impl Modules {
             return Ok(None);
         };
         let row = &plan.modules[index];
-        if plan.str(row.declared) == media::PLAYBACK_LEVEL
-            && plan.str(row.package) == media::PACKAGE_ID
-        {
+        if crate::media::is_level(plan, row) {
             // The options are one tuple, here of the `id` alone.
             let id = args
                 .first()
@@ -917,18 +925,15 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         _ => (mounted.into(), "$modHost?.destroy();"),
     };
     let call = crate::test_hooks::operation_call(plan, "ext", "args", call, "entry");
-    let refused = match command_answers(plan) {
-        true => "e?.cause==='targetGone'?e.cause:'Refused'",
-        false => "'Refused'",
-    };
+    let gone = pick(command_answers(plan), "e?.cause==='targetGone'?e.cause:");
     if host {
         init.push_str(&module_host(plan, census));
     }
     let shared = shared_streams(plan);
     let share = optional(!shared.is_empty(), || {
-        init.push_str(&crate::events::compact_script(include_str!(
-            "shared-streams.js"
-        )));
+        let fails = crate::media::reads_level(plan);
+        let source = select_template(include_str!("shared-streams.js"), "fails", fails);
+        init.push_str(&crate::events::compact_script(&source));
         let open = "$modReady.then(h=>h.call(ext,op,args,signal,command,take))".into();
         // A test can answer the call while any of its readers waits.
         let entry = "{capability,live:()=>!signal.aborted}";
@@ -944,9 +949,11 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         [""; 2]
     };
     format!(
-        "{init}function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
+        "{init}const moduleCode=(e,code=e?.code)=>{gone}typeof code==='string'&&/^[!-~]{{1,64}}$/.test(code)?code:'refused';\
+        function moduleRefuse(entry,e){{let code='refused',message='module failure';try{{code=moduleCode(e);message=String(e?.message??e);}}catch{{}}complete(entry.capability,{{kind:'Refused',code,message}});}}\
+        function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;{share}\
-        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:{refused},message:String(e?.message??e)}});}});}}\
+        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)moduleRefuse(entry,e);}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
     )
 }
@@ -1036,6 +1043,19 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         function $modUnmountView(node){if(node._modSpec)delete node._modSpec;$modHost?.unmountView(node);if(node.children)for(const c of node.children)$modUnmountView(c);}");
     let cancel = crate::commands::reaches_command(plan, "preventDefault");
     let view_helpers = select_template(view_helpers, "cancel", cancel);
+    // `playbackLevel` goes on after a failure, which comes as an error in place of a value.
+    let sample = select_template(
+        "const /*fails{*/fault=v instanceof Error,value=fault?row.value:/*}else{*/value=/*}fails*/row.decode(v);\
+        if(turn(()=>{row.value=value;row.pending=false;row.failed=/*fails{*/fault/*}else{*/false/*}fails*/;row.failure=/*fails{*/fault?[moduleCode(v),v.message,'']:/*}else{*//*}fails*/null;})!=='Accepted')throw Error('module sample refused');/*fails{*/LOG/*}else{*//*}fails*/}",
+        "fails",
+        crate::media::reads_level(plan),
+    );
+    // This failure does not pass the log of `wire_unhandled_failure_log`.
+    let log = optional(plan.facts.development, || {
+        let read = crate::resource::comma(&crate::resource::sources::failures(plan).head);
+        format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure ['+moduleCode(v)+'] '+v.message);")
+    });
+    let sample = sample.replace("LOG", &log);
     // V8 reads the whole function around an `import()` again for its position, so this one has a
     // function of its own.
     format!(
@@ -1043,8 +1063,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         {command}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
         function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
-        const value=row.decode(v);if(turn(()=>{{row.value=value;row.pending=false;row.failed=false;row.failure=null;}})!=='Accepted')throw Error('module sample refused');}}\
-        {view_helpers}{picker}"
+        {sample}{view_helpers}{picker}"
     )
 }
 

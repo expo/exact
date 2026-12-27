@@ -227,6 +227,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(cap) = session.time_out(ticket, running) else {
             return (Verdict::Accepted, Vec::new());
         };
+        #[cfg(exact_engine_development)]
+        if let Some(dev) = &mut self.inspect.dev {
+            dev.timed_out.push(ticket);
+        }
         let reply = Reply::Failed {
             kind: FailureKind::Timeout,
             message: "the request took too long".into(),
@@ -553,7 +557,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     number = n.to_le_bytes();
                     ("number", &number)
                 }
-                Value::Bool(_) => ("boolean", &[]),
+                Value::Bool(value) => ("boolean", if *value { &[1] } else { &[0] }),
                 Value::Option(_) => ("value that may be absent", &[]),
                 Value::List(_) => ("list", &[]),
                 Value::Record(_) => ("record", &[]),

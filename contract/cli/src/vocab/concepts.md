@@ -50,9 +50,9 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
-- On iOS and macOS, `then=finished(ticket)` runs `action finished(ticket: number, outcome:
-  string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
-  `"interrupted"`, `"superseded"` or `"removed"`.
+- On the web, iOS, macOS and Android, `then=finished(ticket)` runs `action finished(ticket:
+  number, outcome: string)` once when the scroll is over. The outcome is `"arrived"`,
+  `"unchanged"`, `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`),
   also when `scrollIntoView` or a new layout moved it. Only a finger sends
@@ -1673,9 +1673,11 @@ the keyboard and assistive technology reach it.
 `-exact-menu="selection only"` shows the action in that menu alone. The page has no button and no
 gap for it, and Tab and VoiceOver do not find one there. VoiceOver reads the action in the menu.
 Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often.
-Set `disabled` to dim the action in the menu. To remove it, put the field and the button together
-inside `if`: an `if` around the button alone is refused. A Contract test taps the button by its
-`testId`. Without `only`, a button that `display="none"` hides is not in the menu either.
+Set `disabled` to dim the action in the menu. To leave it out while the selection does not suit it,
+write a condition: `display=(last <= 2 ? "flex" : "none")`, with `last` from the field's
+`selectionchange`. Its shortcut does nothing then, and the field stays as it is. An `if` around the
+button alone is refused. A Contract test taps the button by its `testId`. Without `only`, a button
+that `display="none"` hides is not in the menu either.
 
 The menu offers the action while the field has one unbroken selection and no input method is
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler

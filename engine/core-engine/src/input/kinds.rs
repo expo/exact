@@ -84,8 +84,10 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Pause => EventKind::Pause,
         NativeEvent::Ended => EventKind::Ended,
         NativeEvent::MediaError => EventKind::Error,
+        NativeEvent::Seeked => EventKind::Seeked,
         NativeEvent::TimeUpdate => EventKind::Timeupdate,
         NativeEvent::DurationChange => EventKind::Durationchange,
+        NativeEvent::RateChange => EventKind::Ratechange,
         NativeEvent::PictureEnter => EventKind::Enterpictureinpicture,
         NativeEvent::PictureLeave => EventKind::Leavepictureinpicture,
         NativeEvent::PictureError => EventKind::Pictureinpictureerror,
@@ -98,5 +100,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Resize => EventKind::Resize,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Intersect => EventKind::Intersect,
+        #[cfg(exact_geometry_observers)]
+        NativeEvent::Truncation => EventKind::Truncationchange,
     })
 }

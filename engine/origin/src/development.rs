@@ -31,6 +31,8 @@ impl Collecting {
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;
         pub fn take_window_close(&mut self) -> bool;
+        /// The texts of `postMessage` for the canvases of the app's own surfaces, oldest first.
+        pub fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage>;
         /// The next window that the app asked for, on a host that opens one.
         pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));
@@ -40,6 +42,8 @@ impl Collecting {
         /// Record the host's currently presented modal dialog stack on the inner engine.
         #[cfg(exact_native)]
         pub fn set_presented_dialogs(&mut self, open: &[Node]);
+        #[cfg(exact_native)]
+        pub fn report_modal_panels(&mut self, panels: &[(Node, u32)]);
         /// Read the most recent native event decision (e.g. `request-close` / `preventDefault()`).
         #[cfg(exact_native)]
         pub fn native_decision(&self) -> exact_scene::NativeDecision;
@@ -52,6 +56,22 @@ impl Collecting {
         let closed = self.engine.close_terminal_modal_silently(id);
         self.publish_owed();
         closed
+    }
+
+    /// [`CoreEngine::surface_event`] for a canvas of the collection's window.
+    pub fn surface_event(
+        &mut self,
+        node: u32,
+        generation: u32,
+        ended: bool,
+        text: &str,
+    ) -> Result<(), String> {
+        self.dispatch(|engine| engine.surface_event(node, generation, ended, text))
+    }
+
+    /// [`CoreEngine::set_surface_record`], which `exactSurface` reads.
+    pub fn set_surface_record(&mut self, name: &str, json: Option<&str>) -> Verdict {
+        self.dispatch(|engine| engine.set_surface_record(name, json))
     }
 
     pub fn set_modal_bounds(&mut self, group: u32, width: f32, height: f32) -> Verdict {

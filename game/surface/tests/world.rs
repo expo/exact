@@ -49,6 +49,7 @@ impl<const ARGUED: bool> Surface for Counter<ARGUED> {
     }
     fn input(&mut self, input: surface::Input<'_>, cx: &mut Cx) {
         match input {
+            surface::Input::Visibility(visible) => cx.send(visible.to_string()).unwrap(),
             surface::Input::Message("sizes") => cx
                 .publish(format!("{{\"sizes\":{:?}}}", self.sizes))
                 .unwrap(),
@@ -140,6 +141,20 @@ impl Host {
             generation: 0,
             body,
         }]);
+    }
+}
+
+#[test]
+fn a_hidden_surface_waits_for_both_the_window_and_the_app() {
+    let mut host = Host::new();
+    for (event, message) in [
+        (Event::Hide, Some("false")),
+        (Event::Interrupt, None),
+        (Event::Show, None),
+        (Event::Restore, Some("true")),
+    ] {
+        host.world.state(event, WallTime(0)).unwrap();
+        assert_eq!(host.link.take_message().as_deref(), message);
     }
 }
 

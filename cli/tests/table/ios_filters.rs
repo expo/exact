@@ -26,7 +26,7 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
       button "Count" press=count backgroundMaterial="glass"
       dialog:
         ::backdrop:
-          background-color="red"
+          background-color="oklch(0.6 0.2 30)"
         svg:
           filter id="shadow":
             feOffset dy=clicks

@@ -140,6 +140,16 @@ Exact checkout, with the other features that [your apps use](../../../../docs/si
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,surfaces,wayland-desktop --bins
 ```
 
+If a resource of the app calls [your Rust crate](../../../../docs/site/pages/rust-data.md), install the two
+presenters for it as well:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,surfaces --bin exact-linux-queries --bin exact-linux-timed-queries
+```
+
+An app with [its own modules](../../../../modules/AUTHORING.md) needs no other presenter, because its build
+links one.
+
 The build checks your shaders with `spirv-val` of SPIRV-Tools 2025.1. Put it on the `PATH` or its path in
 `EXACT_SPIRV_VAL`. On Ubuntu 24.04, this installs that version for one shell, from your Exact checkout:
 
@@ -152,9 +162,10 @@ shell, because that one uses a software driver. The build writes your crate and 
 `surface.so`. Keep that file beside `app` when you copy the app; the package that `--release` writes
 holds it already.
 
-The app draws with Vulkan 1.3 in a GTK window. An app with a collection, an account, Rust packages or
-queries, live activities, build facts, signed updates, server regions or a game cannot have such a
-canvas on Linux. `exact dev linux` builds the crate too, and starts the app again after an edit to it.
+The app draws with Vulkan 1.3 in a GTK window. An app with an account, live activities, build facts,
+signed updates, server regions or a game cannot have such a canvas on Linux. An app with a
+[device collection](../../../../docs/site/pages/data.md#check-which-hosts-run-it) can. `exact dev linux`
+builds the crate too, and starts the app again after an edit to it.
 
 ## When each method runs
 
@@ -316,10 +327,14 @@ in its colours.
 
 | Direction | With | What it is for |
 |---|---|---|
-| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number` or `Arg::string`, and the `canvas` passes all of them by name. |
+| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number`, `Arg::string` or `Arg::boolean`, and the `canvas` passes all of them by name. |
 | In | `postMessage(text, "meter")` | An event, which arrives as `Input::Message`. Send it once the canvas is on the screen; a message sent earlier is dropped. |
 | Out | `cx.send(text)`, or `waker.send(text)` from another thread | An event. Each text runs the action that `message=` names, in the order sent. |
 | Out | `cx.publish(json)` | The current state: one JSON object of up to 64 KiB, which `exactSurface("meter")` reads. The app sees the newest object. |
+
+For `canvas surface=term(focused=true)`, declare `Arg::boolean("focused")` in `ARGS` and read
+`args.boolean("focused")?` in `Surface::args`. In a stage test, pass
+`Args::default().with_boolean("focused", true)`.
 
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
 `Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
@@ -334,6 +349,20 @@ small events such as a new title or an ended session.
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key. |
 | `Focus(on)` | Whether the window takes input. |
+| `Visibility(shown)` | Whether the host shows the surface. |
+
+Start visible. Pause a cursor timer on `Input::Visibility(false)` and restart it on
+`Input::Visibility(true)`. Held keys and contacts end before the surface hides. When two
+conditions hide it, it stays hidden until both clear.
+
+- iOS reports scene backgrounding and removal from the window.
+- macOS reports a hidden app, a minimized or fully covered window, and removal from the window.
+- Android reports activity stop and loss of the drawing window.
+- Linux reports GTK unmapping the canvas.
+- The web reports a hidden document and a canvas outside the viewport, including after a scroll.
+
+Native hosts do not track scrolling past a canvas. Covering a mounted canvas with another
+page in the same window sends no event unless the host also hides or detaches it.
 
 Wheel and pinch steps that come before a frame arrive as one, with their sum or product. Every
 contact ends with `Up` or `Cancel`.
@@ -366,16 +395,16 @@ On Linux, the screen reader reads both when the canvas has no elements inside it
 
 ## Show several at once
 
-On iOS and macOS, up to four of these canvases can run at a time, as the panes of a terminal. Each
-has its own thread and GPU device, and removing one leaves the others as they are. One more shows
+On iOS, macOS and Linux, up to four of these canvases can run at a time, as the panes of a terminal.
+Each has its own thread and GPU device, and removing one leaves the others as they are. One more shows
 nothing, and its `error=` hears why:
 
 ```text
 At most 4 app surfaces can be mounted at a time. Remove one before showing "terminal".
 ```
 
-A canvas on a page behind the one in front still counts. Linux runs one at a time. On the web each
-canvas has a worker of its own, and several at once have not been tried.
+A canvas on a page behind the one in front still counts. On the web each canvas has a worker of its
+own, and several at once have not been tried.
 
 Canvases can share a name. Some things then belong to each canvas, and some to the name:
 
@@ -494,8 +523,12 @@ that `device` makes everything again.
 ## On Android
 
 - The default is Android 13 (API 33). For Android 11 or 12 set `host.android.minSdkVersion` to 30. The device needs Vulkan 1.1.
-- The surface fills the window behind the page, whatever the size of its `canvas`. Give the page
-  no background where the surface should show. Pixels that the surface leaves clear are black.
+- Place the surface’s `canvas` on the main page. Android cannot show it in a sheet or dialog.
+  The page draws the surface in paint order and clips it to the canvas’s rounded corners.
+  Scrolling clips the picture without resizing it. A hidden or empty canvas keeps its state.
+  Each dimension must fit the device’s texture limit and be at most 8192 pixels. A larger
+  canvas ends the surface and raises `error=` once. To start again after an error, remove
+  the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. It gets no fingers and no keys, and no description reaches TalkBack.
 - `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.

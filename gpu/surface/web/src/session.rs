@@ -45,6 +45,11 @@ impl<S: Surface> Hosted for Runner<S> {
     }
 }
 
+/// The least time from one frame that [`Next`] asks for to the following one.
+const STEP: Duration = Duration::from_nanos(1_000_000_000 / 120);
+/// How early the display can be and still show a frame in its step.
+const SLACK: Duration = Duration::from_millis(1);
+
 /// A surface's name in `app.json` and what mounts it.
 #[derive(Clone, Copy)]
 pub struct Row {
@@ -82,6 +87,8 @@ pub struct Session {
     sized: bool,
     hidden: bool,
     next: Next,
+    /// When the next [`STEP`] begins, on the clock of `now`.
+    step: Duration,
     picture: Option<Handle<Texture>>,
     frame: Frame,
     /// What a call that takes text reads.
@@ -102,6 +109,7 @@ impl Session {
             sized: false,
             hidden: false,
             next: Next::Rest,
+            step: Duration::ZERO,
             picture: None,
             frame: Frame {
                 commands: Vec::new(),
@@ -137,6 +145,7 @@ impl Session {
         }
     }
     pub(crate) fn hide(&mut self, hidden: bool) {
+        self.take_passed();
         self.hidden = hidden;
         if let Some(surface) = &mut self.surface {
             surface.hide(hidden);
@@ -196,6 +205,16 @@ impl Session {
             Next::Frame => 0.0,
         }
     }
+    /// Whether a frame at `now` would only be the one that [`Next`] asked for, before its step. An
+    /// event, a resize and a wake do not wait for a step.
+    pub(crate) fn early(&self) -> bool {
+        let wanted = self
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.wanted());
+        let at_once = self.failed.is_some() || self.passed || wanted;
+        !at_once && self.now + SLACK < self.step
+    }
     /// Draws what is due. Without `present`, or when nothing was drawn, the canvas keeps what it
     /// shows, and [`Self::present`] can follow.
     pub(crate) fn draw(&mut self, present: bool) -> Result<(), Refusal> {
@@ -209,6 +228,12 @@ impl Session {
         if let Some(surface) = &mut self.surface {
             let answer = surface.frame(self.now, &mut self.frame)?;
             (self.picture, self.next) = (answer.picture, answer.next);
+        }
+        if self.now + SLACK >= self.step {
+            self.step += STEP;
+            if self.step < self.now {
+                self.step = self.now + STEP;
+            }
         }
         if present {
             self.show();

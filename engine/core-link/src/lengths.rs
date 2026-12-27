@@ -7,7 +7,11 @@ use exact_plan::{
     },
     ActionsId, ArmsId, BindingsId, Code, Opcode as Op, Plan, Stdlib, StrId, TypeKind, TypesId,
 };
+use records::Records;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "record_lengths.rs"]
+mod records;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Scope {
@@ -17,16 +21,27 @@ enum Scope {
 }
 
 /// The value that a body supplies: its result, what it stores in a slot, an argument that it
-/// passes to an action prop, or the named field of each record that it builds.
+/// passes to an action prop, or each record that it builds, of one type if that is given.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Output {
     Returned,
     Stored(u32),
     Passed(u32, usize),
-    Field(u32),
+    Built(Option<TypesId>),
 }
 
-type Body = (Code, Output, Scope);
+/// A body, with the field to take from the record that it supplies.
+type Body = (Code, Output, Scope, Option<StrId>);
+
+/// What an expression takes from the value that it loads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    Whole,
+    /// An entry of a string list.
+    Entry,
+    /// The field of a record.
+    Field(StrId),
+}
 
 fn binding_arm(plan: &Plan, index: usize) -> Option<ArmsId> {
     plan.nodes
@@ -97,7 +112,8 @@ pub fn loaded_input(plan: &Plan, arm: Option<ArmsId>, step: Instruction) -> Opti
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     Literal(StrId),
-    Load(Op, u32),
+    /// A load. [`Op::Record`] stands for any record of a type.
+    Load(Op, u32, Reach),
     /// A number as text, with its value if the source writes it.
     Digits(Option<u32>),
     Boolean,
@@ -114,45 +130,105 @@ pub(super) enum Source {
 struct Traced {
     types: StackTypes<0>,
     origins: BTreeMap<usize, Source>,
+    /// The values that each read of a record's field can have.
+    fields: BTreeMap<usize, Vec<Operand>>,
     results: Vec<Operand>,
     branches: bool,
     complete: bool,
 }
 
 impl Traced {
-    fn new(plan: &Plan, index: usize, (body, output, scope): Body) -> Self {
+    fn new(plan: &Plan, index: usize, (body, output, scope, field): Body) -> Self {
         use Source::*;
         let mut types = StackTypes::<0>::default();
         let mut origins = BTreeMap::new();
+        let mut fields = BTreeMap::new();
         let mut results = Vec::new();
         let mut branches = false;
+        let code = plan.code_at(body);
+        let read = |step| scope.read(plan, index, step, exact_plan::MAX_SITE_DEPTH);
+        // Give a string list's element the origin of its load. Indexing, unwrapping
+        // and local bindings then carry it through the ordinary operand walk.
+        let mut lists = BTreeMap::new();
+        for step in exact_plan::bytecode::instructions(&code).flatten() {
+            if !matches!(step.op, Op::LoadSlot | Op::LoadDerive | Op::LoadParam) {
+                continue;
+            }
+            let Some(Input::Declared(ty)) = read(step) else {
+                continue;
+            };
+            let row = plan.type_(ty);
+            if row.kind == TypeKind::List
+                && row
+                    .elem
+                    .is_some_and(|t| plan.type_(t).kind == TypeKind::String)
+            {
+                let item = types.payload((TypeKind::String, Detail::Source(step.pc)));
+                lists.insert(step.pc, (TypeKind::List, item));
+            }
+        }
+        let mut records = Records::default();
         let value = types.trace(
             plan,
-            &plan.code_at(body),
-            |s| scope.read(plan, index, s, exact_plan::MAX_SITE_DEPTH),
+            &code,
+            |s| {
+                lists
+                    .get(&s.pc)
+                    .copied()
+                    .map(Input::Known)
+                    .or_else(|| read(s))
+            },
             |step, stack| {
+                records.advance(step, stack.len());
                 branches |= matches!(step.op, Op::JumpIfFalse | Op::JumpIfNone);
                 let id = step.args[0] as u32;
+                // The value supplied from this depth of the stack, or the wanted field of it.
+                let mut supply = |at: usize, origins: &mut _| match (field, stack.get(at)) {
+                    (Some(name), Some(&(TypeKind::Record, Detail::Typed(ty)))) => {
+                        results.extend(records.field(plan, origins, at, ty, name));
+                    }
+                    (None, Some(value)) => results.push(*value),
+                    _ => {}
+                };
                 let origin = match (step.op, stack) {
-                    (Op::LoadDerive | Op::LoadSlot | Op::LoadParam, _) => Load(step.op, id),
-                    (Op::StoreSlot, [.., value]) if output == Output::Stored(id) => {
-                        results.push(*value);
+                    (Op::LoadDerive | Op::LoadSlot | Op::LoadParam, _) => {
+                        let entry = lists.contains_key(&step.pc);
+                        Load(step.op, id, if entry { Reach::Entry } else { Reach::Whole })
+                    }
+                    (Op::Field, [.., (TypeKind::Record, Detail::Typed(ty))]) => {
+                        if let Some(row) = plan.type_(*ty).fields.iter().nth(id as usize) {
+                            let name = plan.field(row).name;
+                            let found =
+                                records.field(plan, &mut origins, stack.len() - 1, *ty, name);
+                            fields.insert(step.pc, found);
+                        }
+                        return;
+                    }
+                    (Op::StoreSlot, [.., _]) if output == Output::Stored(id) => {
+                        supply(stack.len() - 1, &mut origins);
                         return;
                     }
                     (Op::CallActionProp, _) => {
                         let first = stack.len().saturating_sub(step.args[1] as usize);
                         if let Output::Passed(prop, at) = output {
-                            results.extend(stack[first..].get(at).filter(|_| prop == id));
+                            if prop == id {
+                                supply(first + at, &mut origins);
+                            }
                         }
                         return;
                     }
+                    (Op::Return, [_]) if output == Output::Returned => {
+                        supply(0, &mut origins);
+                        return;
+                    }
                     (Op::Record, _) => {
-                        if let Output::Field(name) = output {
-                            let ty = TypesId(id);
-                            let count = plan.type_(ty).fields.len as usize;
-                            let at = plan.field_index(ty, plan.str(StrId(name)));
-                            let fields = &stack[stack.len().saturating_sub(count)..];
-                            results.extend(at.and_then(|at| fields.get(at)));
+                        let ty = TypesId(id);
+                        let made = records.build(plan, ty, stack);
+                        if let (Output::Built(wanted), Some(name)) = (output, field) {
+                            if wanted.is_none_or(|wanted| wanted == ty) {
+                                let at = plan.field_index(ty, plan.str(name));
+                                results.extend(at.and_then(|at| made.get(at)));
+                            }
                         }
                         return;
                     }
@@ -175,12 +251,10 @@ impl Traced {
             },
         );
         let complete = value.is_some();
-        if output == Output::Returned {
-            results.extend(value);
-        }
         Self {
             types,
             origins,
+            fields,
             results,
             branches,
             complete,
@@ -194,27 +268,41 @@ impl Traced {
         self.results.iter().any(|&(_, d)| !joined(d))
     }
 
-    /// The payload of an option and both sides of a choice, or `None` for one text. An absent
-    /// option has a payload of no type.
+    /// The payload of a list or option, both sides of a choice and the values of a record's field, or
+    /// `None` for one text. An absent option has a payload of no type.
     fn parts(&self, plan: &Plan, (kind, detail): Operand) -> Option<Vec<Operand>> {
-        if kind == TypeKind::Option {
+        if matches!(kind, TypeKind::Option | TypeKind::List) {
             let unknown = (TypeKind::String, Detail::Plain);
             return Some(vec![self.types.element(plan, detail).unwrap_or(unknown)]);
         }
-        let Detail::Choice(i) = detail else {
-            return None;
-        };
-        let (a, b) = self.types.choice(i);
-        Some(vec![(kind, a), (kind, b)])
+        match detail {
+            Detail::Choice(i) => {
+                let (a, b) = self.types.choice(i);
+                Some(vec![(kind, a), (kind, b)])
+            }
+            Detail::Source(pc) => self.fields.get(&pc).cloned(),
+            _ => None,
+        }
     }
 }
 
 /// The bodies that supply a load in `scope`, and whether the plan has no other source for it.
-fn suppliers(plan: &Plan, op: Op, id: u32, scope: Scope) -> (Vec<Body>, bool) {
+fn suppliers(plan: &Plan, op: Op, id: u32, scope: Scope, reach: Reach) -> (Vec<Body>, bool) {
+    let field = match reach {
+        Reach::Field(name) => Some(name),
+        _ => None,
+    };
+    if op == Op::Record {
+        let bodies = records::built(plan, TypesId(id));
+        let output = Output::Built(Some(TypesId(id)));
+        let body = |(expr, scope)| (expr, output, scope, field);
+        // A record can also come from an answer or a host.
+        return (bodies.into_iter().map(body).collect(), false);
+    }
     let mut bodies = Vec::new();
     let mut complete = true;
     let mut add = |expr: Option<Code>, output, scope| match expr {
-        Some(expr) => bodies.push((expr, output, scope)),
+        Some(expr) => bodies.push((expr, output, scope, field)),
         None => complete = false,
     };
     match (op, scope) {
@@ -284,6 +372,21 @@ fn suppliers(plan: &Plan, op: Op, id: u32, scope: Scope) -> (Vec<Body>, bool) {
                         }
                     }
                 }
+                #[cfg(exact_route_results)]
+                if plan
+                    .route_results
+                    .iter()
+                    .any(|row| row.receiver == Some(action))
+                {
+                    for row in plan
+                        .route_results
+                        .iter()
+                        .filter(|row| row.receiver.is_none())
+                    {
+                        let arg = row.args.iter().next().map(|a| plan.arg(a).expr);
+                        add(arg, Output::Returned, Scope::Action(row.action.0 as usize));
+                    }
+                }
                 // The host supplies the arguments of these actions.
                 if plan.tools.iter().any(|t| t.action == action)
                     || plan.module_events.iter().any(|e| e.action == action)
@@ -296,6 +399,11 @@ fn suppliers(plan: &Plan, op: Op, id: u32, scope: Scope) -> (Vec<Body>, bool) {
         _ => add(None, Output::Returned, scope),
     }
     (bodies, complete)
+}
+
+/// Whether a picker returns the value of `body` to the action that loads it.
+fn returned(op: Op, &(_, output, scope, _): &Body) -> bool {
+    op == Op::LoadParam && output == Output::Returned && matches!(scope, Scope::Action(_))
 }
 
 /// Whether a condition can keep some of the texts of a load out of the length.
@@ -318,17 +426,21 @@ fn guarded(plan: &Plan, index: usize, property: StyleId, branches: bool, op: Op,
     }
 }
 
-/// A text around at most one live number.
+/// A text around at most two live numbers.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Text {
     pub head: String,
-    /// What stands after the number.
-    pub tail: Option<String>,
+    /// What stands after each number.
+    pub tails: Vec<String>,
     /// The text with a mark for each piece that a guard can keep out of the length. A guard can
     /// choose between texts of one form only.
     pub form: String,
     /// It joins one of several texts to one of several others, which can exclude each other.
     pub mixed: bool,
+    /// A picker returns a part of it, so a condition on the picker or the value can exclude it.
+    pub returned: bool,
+    /// It takes a part from a record or a list, whose other values can be the ones applied.
+    pub picked: bool,
 }
 
 /// More alternatives than this stay with the readers of their parts.
@@ -339,11 +451,36 @@ struct Texts<'a> {
     plan: &'a Plan,
     index: usize,
     property: StyleId,
+    /// Whether to read what a picker returns.
+    pickers: bool,
     bodies: usize,
     active: Vec<Body>,
 }
 
 impl Texts<'_> {
+    /// The texts of a body. The form in `mark` replaces theirs if a guard can choose between them,
+    /// or if the body is one of several.
+    fn supplied(&mut self, next: Body, mark: Option<(String, bool)>) -> Option<Vec<Text>> {
+        self.bodies = self.bodies.checked_sub(1)?;
+        if self.active.contains(&next) {
+            return None;
+        }
+        let traced = Traced::new(self.plan, self.index, next);
+        traced.complete.then_some(())?;
+        let mark = mark.filter(|&(_, several)| several || traced.chooses());
+        self.active.push(next);
+        let values = traced.results.iter();
+        let found: Option<Vec<_>> = values.map(|&v| self.of(&traced, next.2, v)).collect();
+        self.active.pop();
+        let mut texts = found?.concat();
+        if let Some((form, _)) = mark {
+            for text in &mut texts {
+                text.form.clone_from(&form);
+            }
+        }
+        Some(texts)
+    }
+
     fn of(&mut self, body: &Traced, scope: Scope, value: Operand) -> Option<Vec<Text>> {
         let plan = self.plan;
         let mut texts = Vec::new();
@@ -358,21 +495,27 @@ impl Texts<'_> {
             match source(value.1, &body.origins) {
                 Source::Literal(id) => texts.push(Text {
                     head: plan.str(id).into(),
-                    tail: None,
+                    tails: Vec::new(),
                     form: plan.str(id).into(),
                     mixed: false,
+                    returned: false,
+                    picked: false,
                 }),
                 Source::Digits(Some(n)) => texts.push(Text {
                     head: n.to_string(),
-                    tail: None,
+                    tails: Vec::new(),
                     form: n.to_string(),
                     mixed: false,
+                    returned: false,
+                    picked: false,
                 }),
                 Source::Digits(None) => texts.push(Text {
                     head: String::new(),
-                    tail: Some(String::new()),
+                    tails: vec![String::new()],
                     form: "\0".into(),
                     mixed: false,
+                    returned: false,
+                    picked: false,
                 }),
                 Source::Join(left, right) => {
                     let mut side = |d| self.of(body, scope, (TypeKind::String, d));
@@ -380,50 +523,46 @@ impl Texts<'_> {
                     let several = left.len() > 1 && right.len() > 1;
                     for a in &left {
                         for b in &right {
-                            let (head, tail) = match (&a.tail, &b.tail) {
-                                (None, tail) => (format!("{}{}", a.head, b.head), tail.clone()),
-                                (Some(tail), None) => {
-                                    (a.head.clone(), Some(format!("{tail}{}", b.head)))
-                                }
-                                // A reader takes one number.
-                                _ => return None,
-                            };
-                            let form = format!("{}{}", a.form, b.form);
-                            texts.push(Text {
-                                head,
-                                tail,
-                                form,
-                                mixed: several || a.mixed || b.mixed,
-                            });
+                            let mut text = a.clone();
+                            text.tails
+                                .last_mut()
+                                .unwrap_or(&mut text.head)
+                                .push_str(&b.head);
+                            text.tails.extend_from_slice(&b.tails);
+                            if text.tails.len() > 2 {
+                                return None;
+                            }
+                            text.form.push_str(&b.form);
+                            text.mixed |= several || b.mixed;
+                            text.returned |= b.returned;
+                            text.picked |= b.picked;
+                            texts.push(text);
                         }
                     }
                 }
-                Source::Load(op, id) => {
+                Source::Load(op, id, reach) => {
                     let guarded = guarded(plan, self.index, self.property, body.branches, op, id);
-                    let (bodies, complete) = suppliers(plan, op, id, scope);
+                    let (bodies, complete) = suppliers(plan, op, id, scope, reach);
                     if !complete {
                         return None;
                     }
                     let several = bodies.len() > 1;
                     for next in bodies {
-                        self.bodies = self.bodies.checked_sub(1)?;
-                        if self.active.contains(&next) {
-                            return None;
+                        if returned(op, &next) {
+                            // The build cannot follow every value that a picker returns.
+                            let found = self.pickers.then(|| self.supplied(next, None)).flatten();
+                            texts.extend(found.into_iter().flatten().map(|text| Text {
+                                returned: true,
+                                ..text
+                            }));
+                            continue;
                         }
-                        let traced = Traced::new(plan, self.index, next);
-                        let guarded = guarded && (several || traced.chooses());
-                        self.active.push(next);
-                        for &value in traced.results.iter().filter(|_| traced.complete) {
-                            let mut found = self.of(&traced, next.2, value)?;
-                            if guarded {
-                                for text in &mut found {
-                                    text.form = format!("\0{}.{id}", op as u8);
-                                }
-                            }
-                            texts.extend(found);
-                        }
-                        self.active.pop();
-                        traced.complete.then_some(())?;
+                        let mark = guarded.then(|| (format!("\0{}.{id}", op as u8), several));
+                        let picked = reach != Reach::Whole;
+                        texts.extend(self.supplied(next, mark)?.into_iter().map(|text| Text {
+                            picked: text.picked || picked,
+                            ..text
+                        }));
                     }
                 }
                 _ => return None,
@@ -442,7 +581,8 @@ pub fn record_texts(plan: &Plan, binding: BindingsId, field: &str) -> Vec<(Strin
         return Vec::new();
     };
     let expr = plan.binding(binding).expr;
-    let body = (expr, Output::Field(name as u32), Scope::Binding);
+    let name = StrId(name as u32);
+    let body = (expr, Output::Built(None), Scope::Binding, Some(name));
     let index = binding.0 as usize;
     let traced = Traced::new(plan, index, body);
     let mut values = traced.results.clone();
@@ -457,11 +597,12 @@ pub fn record_texts(plan: &Plan, binding: BindingsId, field: &str) -> Vec<(Strin
             index,
             // Only a line height has a guard of its own.
             property: StyleId::Width,
+            pickers: true,
             bodies: 256,
             active: vec![body],
         };
         let texts = texts.of(&traced, Scope::Binding, value);
-        let whole = texts.into_iter().flatten().filter(|t| t.tail.is_none());
+        let whole = texts.into_iter().flatten().filter(|t| t.tails.is_empty());
         found.extend(whole.map(|t| {
             let certain = t.form == t.head && !t.mixed;
             (t.head, certain)
@@ -483,61 +624,80 @@ pub(super) fn open_results(
     use Source::*;
     let font = property == StyleId::FontSize;
     let mut output = Vec::new();
-    let first = (expr, Output::Returned, Scope::Binding);
+    let first = (expr, Output::Returned, Scope::Binding, None);
     let mut bodies = vec![(first, true, false, false)];
     let mut seen = BTreeSet::new();
     while let Some((body, whole, kept, guard)) = bodies.pop() {
-        let (code, supplies, scope) = body;
-        if !seen.insert((code.offset, code.len, supplies, scope, whole, kept, guard)) {
+        let (code, supplies, scope, field) = body;
+        let place = (code.offset, code.len, supplies, scope, field);
+        if !seen.insert((place, whole, kept, guard)) {
             continue;
         }
         let traced = Traced::new(plan, index, body);
-        let kept = kept || guard && traced.chooses();
+        let kept = kept || guard && traced.chooses() || field.is_some() && traced.branches;
         if !traced.complete {
             output.push((Other, kept));
         }
         let origins = &traced.origins;
-        let mut results: Vec<_> = traced.results.iter().map(|&v| (v, whole)).collect();
+        let mut results: Vec<_> = traced.results.iter().map(|&v| (v, whole, kept)).collect();
+        // A root box applies a field that it reads at once. An action, a condition or an index can
+        // leave out any other field or entry.
+        let applied = body == first && !traced.branches && binding_arm(plan, index).is_none();
         let mut visited = BTreeSet::new();
         let mut joined = BTreeSet::new();
         let mut before_number = BTreeSet::new();
-        while let Some((value, whole)) = results.pop() {
+        while let Some((value, whole, kept)) = results.pop() {
             if value == (TypeKind::Unit, Detail::Empty) {
                 continue;
             }
             let detail = value.1;
-            if matches!(detail, Detail::Choice(i) if !visited.insert((i, whole))) {
+            if matches!(detail, Detail::Choice(i) if !visited.insert((i, whole, kept))) {
                 continue;
             }
             if let Some(parts) = traced.parts(plan, value) {
-                results.extend(parts.into_iter().map(|v| (v, whole)));
+                let field = matches!(detail, Detail::Source(_));
+                let kept = kept || field && !applied;
+                results.extend(parts.into_iter().map(|v| (v, whole, kept)));
                 continue;
             }
             if let Detail::Source(pc) = detail {
-                if !joined.insert((pc, whole)) {
+                if !joined.insert((pc, whole, kept)) {
                     continue;
                 }
             }
             match source(detail, origins) {
-                Load(op, id) => {
+                Load(op, id, reach) => {
                     let guard = guarded(plan, index, property, traced.branches, op, id);
                     let kept = kept || guard && op == Op::LoadSlot;
-                    let (next, complete) = suppliers(plan, op, id, scope);
+                    let (next, complete) = suppliers(plan, op, id, scope, reach);
                     if !complete {
                         output.push((Other, kept));
                     }
-                    bodies.extend(next.into_iter().map(|b| (b, whole, kept, guard)));
+                    bodies.extend(next.into_iter().map(|b| {
+                        // A box applies the first value of a slot when it mounts.
+                        let first = op == Op::LoadSlot && complete && b.1 == Output::Returned;
+                        let sure = match reach {
+                            Reach::Whole => !returned(op, &b),
+                            Reach::Field(_) => first,
+                            Reach::Entry => false,
+                        };
+                        (b, whole, kept || !sure, guard)
+                    }));
                 }
                 Join(left, right) => {
                     if whole && property != StyleId::LineHeight {
-                        let mut texts = Texts {
-                            plan,
-                            index,
-                            property,
-                            bodies: 256,
-                            active: vec![body],
+                        let texts = |pickers| {
+                            let mut texts = Texts {
+                                plan,
+                                index,
+                                property,
+                                pickers,
+                                bodies: 256,
+                                active: vec![body],
+                            };
+                            texts.of(&traced, scope, value)
                         };
-                        let found = texts.of(&traced, scope, value);
+                        let found = texts(true).or_else(|| texts(false));
                         if found.is_some_and(|found| link(&found, kept)) {
                             continue;
                         }
@@ -569,7 +729,7 @@ pub(super) fn open_results(
                         output.push((term, kept));
                         continue;
                     }
-                    results.extend([left, right].map(|d| ((TypeKind::String, d), false)));
+                    results.extend([left, right].map(|d| ((TypeKind::String, d), false, kept)));
                 }
                 Literal(id) => output.push((if whole { Literal(id) } else { Part(id) }, kept)),
                 Other => output.push((Other, kept)),

@@ -39,6 +39,12 @@ pub(crate) fn check(
         note.doc = "web/ELEMENTS-AND-STYLES.md".into();
         note
     };
+    // Elements that share a style share its declaration, which warns once.
+    let mut report = |note: exact_diag::Diagnostic| {
+        if note.range.is_none() || !warnings.iter().any(|w| w.range == note.range) {
+            warnings.push(note);
+        }
+    };
     // Check choices on a separate plan so probing them selects no page helpers.
     let plan = &Plan::new(raw);
     let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
@@ -91,7 +97,7 @@ pub(crate) fn check(
                         "The web moves a dialog or a popover immediately. Put {layout} on a box inside it."
                     ));
                     note.range = crate::provenance::binding(map, site, &b, app).map(|(_, r)| r);
-                    warnings.push(note);
+                    report(note);
                 } else {
                     let layouts = &mut census.motion.layouts;
                     let moves = moves
@@ -124,9 +130,7 @@ pub(crate) fn check(
                             "The web removes this element immediately. {exit} {why}"
                         ));
                         note.range = crate::provenance::binding(map, site, &b, app).map(|(_, r)| r);
-                        if note.range.is_none() || !warnings.iter().any(|w| w.range == note.range) {
-                            warnings.push(note);
-                        }
+                        report(note);
                     }
                 }
             }
@@ -530,6 +534,7 @@ impl Motion {
             ] {
                 module = crate::routes::select_template(&module, choice, selected).into();
             }
+            let module = crate::control::Inert::for_plan(plan).guard(&module);
             let digest = |bytes: &[u8]| crate::modules::digest([("", bytes)]);
             let engine = format!("motion.{}.wasm", digest(&wasm));
             let mut module = module.replace("URL('motion.wasm'", &format!("URL('{engine}'"));

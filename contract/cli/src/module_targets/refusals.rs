@@ -27,6 +27,12 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::list_only,
+        site: |sites| sites.list_only,
+        message: "cannot limit a date picker to listed days. Remove `-exact-list-only` and check the chosen day in the change action",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::copy_image_required,
         site: |sites| sites.copy_image,
@@ -61,6 +67,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::button_value,
         site: |sites| sites.button_value,
         message: "has no value for a button. Remove `-exact-accessibility-value` and put the value into `aria-label`",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::select_wheel,
+        site: |sites| sites.select_wheel,
+        message: "cannot show a select as a wheel. Remove `appearance=\"-exact-wheel\"` to show the menu",
     },
     AppleOnly {
         hosts: IOS,
@@ -174,12 +186,19 @@ pub(crate) fn suggestions_refusal(
     } else if kind == SuggestionKind::Text {
         ("The web, iOS and macOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
     } else {
-        ("The web offers", "`{target}` offers no suggestions for a picker. Remove `list` and show a `button` for each suggestion below the field")
+        let hosts = if kind == SuggestionKind::Date {
+            "The web and iOS offer"
+        } else {
+            "The web offers"
+        };
+        (hosts, "`{target}` offers no suggestions for a picker. Remove `list` and show a `button` for each suggestion below the field")
     };
     let shown = target == "web"
         || matches!(
             (target, kind),
-            ("linux" | "windows", SuggestionKind::Range) | ("ios" | "macos", SuggestionKind::Text)
+            ("linux" | "windows", SuggestionKind::Range)
+                | ("ios" | "macos", SuggestionKind::Text)
+                | ("ios", SuggestionKind::Date)
         );
     (!shown).then(|| {
         contract_lower::LowerError {
@@ -199,6 +218,7 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
     [
         SuggestionKind::Range,
         SuggestionKind::Text,
+        SuggestionKind::Date,
         SuggestionKind::Picker,
     ]
     .into_iter()
@@ -207,8 +227,9 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "android" | "linux") && local::routed_reminders(plan) {
-        format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
+    let message = if !matches!(target, "ios" | "android" | "linux") && local::routed_reminders(plan)
+    {
+        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, Android and Linux open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
         let shows_at_once = matches!(target, "linux" | "web");
@@ -235,15 +256,20 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     {
         return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
     }
+    if package == local::background::PACKAGE_ID
+        && local::background::CALLS.contains(&operation)
+        && matches!(target, "macos" | "android" | "linux" | "windows")
+    {
+        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on iOS. Put the part of the page that calls it in `if page.platform == \"ios\":`."));
+    }
     if package != CLIPBOARD {
         return None;
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
-        "ios" | "macos" | "android" | "web" => {
-            "always show the button that pastes, and call `readText` from it"
-        }
+        "android" | "web" => "always show the button that pastes, and call `readText` from it",
         "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
+        // iOS and macOS answer every call.
         _ => return None,
     };
     let copy = match target {
@@ -251,13 +277,13 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML | WRITE_URL, "web" | "linux") | (CHANGES, "linux") => return None,
-        (WRITE_HTML, "android") | (HAS_WEB_URL, "ios" | "macos") => return None,
+        (WRITE_HTML, "android" | "linux" | "web") => return None,
+        (WRITE_URL, "linux" | "web") | (CHANGES, "linux") => return None,
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML, _) => ("Android, Linux and the web", copy),
-        (WRITE_URL, _) => ("Linux and the web", copy),
-        (CHANGES, _) => ("Linux", paste),
+        (WRITE_HTML, _) => ("iOS, macOS, Android, Linux and the web", copy),
+        (WRITE_URL, _) => ("iOS, macOS, Linux and the web", copy),
+        (CHANGES, _) => ("iOS, macOS and Linux", paste),
         _ => return None,
     };
     let yet = match target {
@@ -290,7 +316,7 @@ pub(crate) fn option_refusals<'a>(
                 (option, "ios") if local::media::VIDEO_OPTIONS.contains(&option) => "it works on Android. iOS records with the front camera at 640 × 480 until `stopVideoRecording`".into(),
                 (option, _) if local::media::VIDEO_OPTIONS.contains(&option) => return None,
                 (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
-                (EXPIRES_IN, "ios") => "Exact cannot set an expiry on iOS yet".into(),
+                (EXPIRES_IN, "ios") => return None,
                 (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),
                 (SENSITIVE, "ios" | "macos") => format!("Exact cannot mark a copy as sensitive on `{target}` yet. It works on Android. It has no effect on Linux, Windows and the web"),
                 _ => return None,
@@ -368,28 +394,6 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
             )
         })
         .collect()
-}
-
-pub(crate) fn map_user_refusal(
-    plan: &Plan,
-    target: &str,
-    sources: Option<&Sources>,
-) -> Option<CompileError> {
-    if !matches!(target, "ios" | "macos" | "android") || !local::maps::Level::of(plan).has_user() {
-        return None;
-    }
-    let span = sources
-        .and_then(|s| s.map_view()?.map_user)
-        .unwrap_or_default();
-    let error = name_error(
-        "contract-view-prop",
-        format!("`map-user` needs the web. On `{target}`, show the position with a `map-marker`. Use `if page.platform == \"web\":` with the resource `page = exactPage()` to draw `map-user` only on the web."),
-        span,
-    );
-    Some(match sources {
-        Some(sources) => sources.resolve(error),
-        None => error,
-    })
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {

@@ -47,7 +47,8 @@ ends it, when the page that was in front when it started is left, and
 with the session. A page is left when another page covers or replaces
 it, or another tab is selected. A route with a modal presentation, and
 what it pushes, does not leave the page that it opened over, at any
-width. A sound without `loop=` plays to its end on the next page.
+width. The `navigationPresentation` of a mounted page replaces what its
+route declares. A sound without `loop=` plays to its end on the next page.
 
 A loop never runs out, so it keeps its place among the 32 voices. No
 other sound takes that place: an excess hit is dropped, and so is a loop
@@ -134,8 +135,10 @@ has set stays.
 ## D9. Android output
 
 An app that declares a sound or runs a sound command links
-`libexact_sound.so`. No other app has the library or loads AAudio. The
-library mixes the voices in the data callback of one low-latency
+`libexact_sound.so`. No other app has the library or loads AAudio. An
+installed toolchain has it beside the host library of such an app, and
+the recipe digest that selects the host covers both. The library mixes
+the voices in the data callback of one low-latency
 [AAudio](https://developer.android.com/ndk/guides/audio/aaudio/aaudio)
 stream. The callback allocates nothing and takes no lock: operations
 reach it through a ring of fixed size, and its voices have fixed slots.

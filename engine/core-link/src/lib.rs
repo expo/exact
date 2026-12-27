@@ -359,7 +359,10 @@ fn link_product<const EMIT: bool>(
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
     }
-    let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+    let labels = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Gtk
+    );
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }
@@ -435,13 +438,16 @@ fn link_product<const EMIT: bool>(
     };
     let run = selected(session, "Some(exact_core_eval::run)");
     let (used_overflows, list_port) = exact_core_plan::bound_overflows(p);
-    let clips = match (!used_overflows.is_empty(), list_port) {
-        (true, true) => "Some(exact_core_plan::bound_clips::<true>())",
-        (true, false) => "Some(exact_core_plan::bound_clips::<false>())",
-        (false, _) => selected(
+    let clips = if used_overflows.is_empty() {
+        selected(
             p.nodes.iter().any(|n| exact_core_plan::needs_clips(p, &n)),
             "Some(exact_core_plan::CLIPS)",
-        ),
+        )
+        .into()
+    } else {
+        let chosen = p.nodes.iter().any(|n| exact_core_plan::clip_choice(p, &n));
+        let link = if chosen { "chosen" } else { "bound" };
+        format!("Some(exact_core_plan::{link}_clips::<{list_port}>())")
     };
     // Kept rows serve a keyed region; a plan whose regions are all conditional links none.
     // A navigation tab's panel beside a carried property is made by the panel link.
@@ -727,6 +733,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
+            || host == AdmissionHost::UIKit && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
                 && (plan_uses_element_scroll(p)

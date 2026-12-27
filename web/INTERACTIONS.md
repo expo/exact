@@ -136,6 +136,17 @@ Exact also gives a `role="toolbar"` and a `role="grid"` [one Tab stop and arrow 
 
 To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. Exact still moves the focus when the focused button is removed or disabled.
 
+## Show selected words
+
+Double-click **west** in “The west gate” and the [selection app](tests/app-data-browser.test.mjs) shows `Selected: west`. This also works if you select the word before the module loads.
+
+- In Contract, declare `resource selection = exactSurface("selection") as shape Pick`, where `Pick` has a `words: string` field.
+- When your linked `app-sources` module starts and on each `selectionchange`, call `globalThis.exact?.surfaceRecord("selection", JSON.stringify({words: String(document.getSelection())}))`. Pass `null` to clear it. The `?.` lets the module also run on a page that does not read a record.
+
+The page keeps its last value if you send bad JSON or exceed 16 MiB in UTF-8. If you send a number for `words`, Contract reports `failed(selection)` until you fix or clear the record.
+
+Use this on live standalone pages with no canvas, declared worlds or account sign-in. To read a game’s state, [name its surface](AUTHORING.md#package-a-game-and-its-contract-hud).
+
 ## Declare editor shortcuts
 
 Use `keycapture` on the page’s outermost element for a shortcut such as `/` that should work before a control has focus. The handler also receives keys from focused descendants outside modal dialogs. Put shortcuts for a modal on the dialog or its children. A key that closes the dialog cannot also trigger a page shortcut or dismiss the sheet beneath it. Check the keyboard event’s `isComposing` flag before acting on Enter so a person can confirm an input method candidate without submitting the form.
@@ -152,7 +163,7 @@ With `web_routes.client_shell`, an unfocused page sends body key events to the s
 
 ## Reference a dynamic target
 
-Set `"web_mounted_references": true` in the manifest if an invoker, ARIA reference or dialog command names an ID that changes or mounts conditionally. This requires JavaScript. A keyed row keeps the authored DOM ID while it is the only copy. If more copies mount, each gets its own row ID. The browser sets the reference when it finds one matching element in the mount or keyed row. It removes the reference if that target disappears or becomes ambiguous. With this option, `showModal` and `close` look for a unique dialog after the turn commits. A missing or ambiguous target leaves the turn's state changes in place.
+Set `"web_mounted_references": true` in the manifest if an invoker, ARIA reference or dialog command names an ID that changes or mounts conditionally. This requires JavaScript. A keyed row keeps the authored DOM ID while it is the only copy. If more copies mount, each gets its own row ID. The browser sets the reference when it finds one matching element in the mount or keyed row. It removes the reference if that target disappears or becomes ambiguous. With this option, `showModal` and `close` look for a unique dialog after the turn commits. A missing or ambiguous target leaves the turn's state changes in place. If a component with a `dialog bind=` mounts more than once, each copy opens and closes its own dialog. An action that calls `showModal` or `close` means the dialog of the component that declares the action, also when you pass the action to another component.
 
 ## Dismiss a dialog
 
@@ -220,8 +231,16 @@ In the message’s initial HTML, [allow the embedding page’s origin](https://d
 For a reader at `https://reader.example.org`, include
 `<meta name="responsive-embedded-sizing" content="allow-origins=https://reader.example.org">`.
 Without permission or browser support, the frame keeps its usual sizing, as with `frame-sizing="auto"`.
-Both values are literals. On web, use an HTTPS URL or loopback HTTP for local testing.
+Both values are literals. For local testing, a loopback HTTP URL works too.
 Android accepts the same declaration and needs no permission from the message.
+
+Exact adds the sizing permission to a local `data:text/html` document. This frame shows a received message with its scripts off.
+
+```contract
+iframe src=message sandbox="" title="Message" width="100%" frame-sizing="content-height" max-height=240
+```
+
+Here `message` is text such as `data:text/html,<p>Hello</p>`. For a bound `src`, set `"web_previews": {"origin": "data:"}` in `app.json`, or add `"data:"` to `origins` beside your servers. A literal document needs no setting. A local document on the web requires `sandbox=""`. Use a hosted preview if it needs scripts.
 
 For a bound URL or a frame with `allow-same-origin`, declare the preview server in `app.json`, for example `"web_previews": {"origin": "http://localhost:4911"}`. For multiple servers, use `"web_previews": {"origins": ["http://localhost:4911", "http://localhost:4912"]}`. Publish again to change the list.
 

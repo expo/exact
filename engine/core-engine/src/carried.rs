@@ -273,7 +273,7 @@ pub(super) fn publish_media(
         flags |= append_metadata(&mut src, set.as_ref())?;
     }
     #[cfg(exact_video_part)]
-    if !audio {
+    {
         flags |= append_part(&mut src, set.as_ref());
     }
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
@@ -300,7 +300,7 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
     Ok(128)
 }
 
-/// The part of its file that a video plays: `startTime` and `endTime`, each as the hexadecimal bits
+/// The part of a media file to play: `startTime` and `endTime`, each as the hexadecimal bits
 /// of a double, or empty.
 #[cfg(any(test, exact_video_part))]
 fn append_part(src: &mut String, set: &dyn Set) -> u32 {
@@ -334,7 +334,12 @@ fn levels(set: &dyn Set) -> [f32; 2] {
 #[cfg(any(test, exact_native))]
 fn video_playback(set: &dyn Set, audio: bool) -> [f32; 3] {
     let [volume, rate] = if audio { [1.; 2] } else { levels(set) };
-    let time = if !audio || cfg!(any(not(exact_core_product), exact_audio_reports)) {
+    let time = if !audio
+        || cfg!(any(
+            not(exact_core_product),
+            exact_audio_reports,
+            exact_media_seek
+        )) {
         number(set, PropId::CurrentTime).filter(|n| *n >= 0.)
     } else {
         None
@@ -714,8 +719,22 @@ pub(super) fn transform_row(
             policy.layout = Default::default();
         }
     }
-    if let Some([x, y]) = paint.and_then(|p| p.scale_origin) {
-        // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
+    let [mut tx_pct, mut ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
+    let pivot = paint.and_then(|p| p.scale_origin);
+    // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
+    #[cfg(exact_android_canvas)]
+    if let Some(pivot) = pivot {
+        // The canvas resolves percentages in the box that it shows, so only the scale moves the
+        // row. It runs the offset on the clock of the scale.
+        [tx, ty, tx_pct, ty_pct] = pivot_offset(pivot, [scale, scale_y]);
+        policy.transitions &= !4;
+        if policy.transitions & 1 != 0 {
+            policy.transitions |= 4;
+            policy.timing[2] = policy.timing[0];
+        }
+    }
+    #[cfg(not(exact_android_canvas))]
+    if let Some([x, y]) = pivot.map(|pivot| pivot.at) {
         tx += x * (1. - scale);
         ty += y * (1. - scale_y);
         // Recomputing the pivot on resize is not a translate transition. The pivot follows the
@@ -725,7 +744,6 @@ pub(super) fn transform_row(
             policy.transitions |= 32;
         }
     }
-    let [tx_pct, ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
     let tz = paint.and_then(|p| p.translate_z).unwrap_or(0.0);
     let [tx, ty, tx_pct, ty_pct, tz] =
         [tx, ty, tx_pct, ty_pct, tz].map(|v| if v.is_finite() { v } else { 0.0 });
@@ -819,6 +837,17 @@ pub(super) fn press_feedback_row(
         .then(|| exact_scene::PressFeedback::new(node, opacity, scale, bg_light, bg_dark, flags))
 }
 
+/// The translation, as lengths and percentages of the box, that keeps `pivot` still at `factors`.
+#[cfg(all(exact_native, exact_android_canvas))]
+fn pivot_offset(
+    pivot: exact_core_plan::paint::ScaleOrigin,
+    [scale, scale_y]: [f32; 2],
+) -> [f32; 4] {
+    let ([x, y], [x_pct, y_pct]) = (pivot.length, pivot.percent);
+    let (by_x, by_y) = (1. - scale, 1. - scale_y);
+    [x * by_x, y * by_y, x_pct * by_x, y_pct * by_y]
+}
+
 /// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
 /// `Table::KeyframeAnim` via the `EXKA` wire format.
 #[cfg(exact_native)]
@@ -890,6 +919,16 @@ pub(super) fn keyframe_anim_row(
                         offset: f32::from_bits(s.offset),
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
+                        // The offset is linear in the scale, so it keeps the pivot still between
+                        // two stops too. Admission refuses a pivot beside a `translate` track.
+                        #[cfg(exact_android_canvas)]
+                        translate: match (paint.scale_origin, s.scale) {
+                            (Some(pivot), Some(factors)) => {
+                                Some(pivot_offset(pivot, factors.map(f32::from_bits)))
+                            }
+                            _ => s.translate.map(|t| t.map(f32::from_bits)),
+                        },
+                        #[cfg(not(exact_android_canvas))]
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
                         scale: s.scale.map(|factors| factors.map(f32::from_bits)),
                         rotate: s.rotate.map(f32::from_bits),
@@ -1018,8 +1057,43 @@ pub(crate) mod atoms;
 pub(crate) mod markdown;
 
 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
-pub(super) fn markdown_text(text: &str) -> String {
-    exact_markdown::pieces(text)
+pub(super) fn markdown_pieces(text: &str, transform: u8) -> Vec<exact_markdown::Piece> {
+    let mut pieces = exact_markdown::pieces(text);
+    transform_pieces(&mut pieces, transform);
+    pieces
+}
+
+/// Applies `text-transform` to the words that a reader shows. The source keeps its references,
+/// its syntax and its addresses.
+#[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
+fn transform_pieces(pieces: &mut [exact_markdown::Piece], transform: u8) {
+    use exact_core::style_ir::apply_text_transform;
+    if transform == 0 {
+        return;
+    }
+    // A word can go on in the next piece, so the pieces are read as one text. A pill is no part
+    // of the words beside it.
+    for run in pieces.chunk_by_mut(|a, b| a.atom.is_none() && b.atom.is_none()) {
+        let source: String = run.iter().map(|piece| &*piece.text).collect();
+        let shown = apply_text_transform(&source, transform);
+        let (mut word, mut at) = (String::new(), 0);
+        for piece in run {
+            // The words after a piece can change its letters, but not their length.
+            let start = apply_text_transform(&word, transform).len();
+            word.push_str(&piece.text);
+            let end = at + apply_text_transform(&word, transform).len() - start;
+            piece.text = shown[at..end].into();
+            at = end;
+            // The last letter or digit says whether a word goes on after it.
+            let kept = word.rfind(char::is_alphanumeric).unwrap_or(0);
+            word.drain(..kept);
+        }
+    }
+}
+
+#[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
+pub(super) fn markdown_text(text: &str, transform: u8) -> String {
+    markdown_pieces(text, transform)
         .into_iter()
         .map(|p| p.text)
         .collect()

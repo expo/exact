@@ -24,6 +24,7 @@ mod mounts;
 mod named;
 mod offline_images;
 mod streams;
+mod touch;
 mod unlaid;
 mod viewport;
 mod views;
@@ -166,6 +167,7 @@ pub struct Compiled {
     plan: exact_core_plan::PlanRef,
     portable: Admissions,
     native: Admissions,
+    left_out: std::cell::OnceCell<String>,
     dev: DevState,
     map: Arc<SourceMap>,
 }
@@ -230,7 +232,14 @@ impl Compiled {
 
     /// Both hostless models refused the plan before either engine booted.
     pub fn verification_refused(&self) -> bool {
-        self.preview_refused() && self.native[0].get().is_some_and(Result::is_err)
+        self.preview_refused()
+            && self.native[0].get().is_some_and(Result::is_err)
+            && self.left_out().is_none()
+    }
+
+    /// The commands that verification leaves out, because neither hostless model runs them all.
+    pub fn left_out(&self) -> Option<&str> {
+        self.left_out.get().map(String::as_str)
     }
 
     /// An app compiled elsewhere: `plan` with the source `map` and its capture mode,
@@ -257,6 +266,7 @@ impl Compiled {
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
+            left_out: Default::default(),
             dev,
         }
     }
@@ -267,8 +277,10 @@ pub(super) struct DevState {
     pub(super) authored: bool,
     views: Option<Rc<BTreeMap<String, views::View>>>,
     focused: Option<Mount>,
-    /// Where the last touch was in the window.
-    touched: Option<[f64; 2]>,
+    /// The finger of a test's drag, from its touch to its lift.
+    contact: Option<touch::Contact>,
+    /// The requests that their time limit ended.
+    pub(super) timed_out: Vec<u64>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
@@ -298,7 +310,8 @@ impl DevState {
             authored: false,
             views: None,
             focused: None,
-            touched: None,
+            contact: None,
+            timed_out: Vec::new(),
             autofocus: None,
             tracks_context: false,
             open_menu: None,
@@ -487,9 +500,27 @@ impl CoreEngine {
         }))
     }
 
+    /// Whether its time limit ended this request.
+    pub fn timed_out(&self, ticket: u64) -> bool {
+        let dev = self.inspect.dev.as_ref();
+        dev.is_some_and(|dev| dev.timed_out.contains(&ticket))
+    }
+
+    /// Whether this names a mutation, whose requests are sends.
+    pub fn sends(&self, name: &str) -> bool {
+        let mut rows = self.plan.mutations.iter();
+        rows.any(|row| self.plan.str(row.name) == name)
+    }
+
+    /// The first baseline that layout measured, from the top of this box.
+    pub fn measured_baseline(&self, node: u32) -> Option<f32> {
+        let (session, id) = self.mounted_node(node)?;
+        Some(session.core().layout_output(id)?.points()[4])
+    }
+
     /// Preserve the live viewport and unrelated host facts across authored changes.
     pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
-        use exact_plan_analysis::viewport::Preferences;
+        use exact_plan_analysis::viewport::{Hover, Pointer, Preferences};
         let mut sample = self.viewport_sample();
         let mut media = Preferences::from_bits(sample.preferences);
         let before = media.bits();
@@ -498,6 +529,12 @@ impl CoreEngine {
                 media.reduced_motion = value == "reduce"
             }
             ("prefers-color-scheme", "dark" | "light") => media.dark = value == "dark",
+            ("pointer", "coarse" | "fine") => {
+                (media.pointer, media.hover) = match value {
+                    "coarse" => (Pointer::Coarse, Hover::None),
+                    _ => (Pointer::Fine, Hover::Hover),
+                };
+            }
             ("root-font-size", size) => {
                 let Ok(font) = size.strip_suffix("px").unwrap_or(size).parse() else {
                     return Verdict::AppRefused;
@@ -605,13 +642,18 @@ impl CoreEngine {
                     links(StyleColumn::Ios, UIKIT),
                 ];
                 let mut engine = uikit(false);
-                if test && engine.is_err() {
+                if !test && engine.is_err() && app.left_out().is_none() {
+                    if let Some(commands) = app.refused_commands(strict[0], "web") {
+                        app.left_out.get_or_init(|| commands);
+                    }
+                }
+                if engine.is_err() && (test || app.left_out().is_some()) {
                     engine = start(StyleColumn::Web, tables, &app.portable, true);
                     if let Err(why) = engine {
                         web = why;
                         engine = uikit(true);
                     }
-                    if let Ok(engine) = &engine {
+                    if let (true, Ok(engine)) = (test, &engine) {
                         let ios = engine.admitted.links().style_column == Some(StyleColumn::Ios);
                         let host = if ios { "ios" } else { "web" };
                         unlaid = app.unlaid(strict[usize::from(ios)], host);
@@ -659,7 +701,8 @@ impl CoreEngine {
                 // The authored menu driver owns popovers, even without a UIKit presenter.
                 engine.view.sites.dialogs = false;
             }
-            if plan.handlers.iter().any(|h| h.event == EventKind::Resize) {
+            let measured = [EventKind::Resize, EventKind::Truncationchange];
+            if plan.handlers.iter().any(|h| measured.contains(&h.event)) {
                 dev.sizes = Some(Box::default());
             }
         }
@@ -892,8 +935,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
-            Event::Reveal { node } => (*node, EventKind::Scroll),
-            Event::Touch(touch) => (touch.node, viewport::pointer_kind(touch.phase)),
+            Event::Reveal { node } | Event::Pan { node, .. } => (*node, EventKind::Scroll),
+            Event::Touch(touch) => (touch.node, touch::pointer_kind(touch.phase)),
             Event::View(sent) => (sent.node, EventKind::Message),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),

@@ -18,7 +18,7 @@ private final class PlayerObservers {
   private static let key = unsafeBitCast(VideoReports.self, to: UnsafeRawPointer.self)
 
   private weak var view: SceneVideoView?
-  /// Takes an event, its seconds and the source that it belongs to.
+  /// Takes an event, its seconds or speed, and the source that it belongs to.
   private let report: (SceneNativeEvent, Double, String) -> Void
   private var observers: PlayerObservers?
   private var player: AVPlayer?
@@ -26,11 +26,14 @@ private final class PlayerObservers {
   private var source = ""
   /// The app has seen the player run since its last stop.
   private var running = false
+  /// The app has heard from which second the player runs.
+  private var placed = false
   private var ended = false
   private var failed = false
   private var length = 0.0
   /// The time that the app knows.
   private var time = 0.0
+  private var speed: Float?
 
   private init(
     _ view: SceneVideoView, _ report: @escaping (SceneNativeEvent, Double, String) -> Void
@@ -55,12 +58,13 @@ private final class PlayerObservers {
     objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
-  /// A new `loop` brings a new player for the same source, which goes on where the last one was.
+  /// Changing `loop` replaces the queued items on the same player. Keep the reports for that source.
   func watch(_ player: AVPlayer?, _ source: String, _ looper: AVPlayerLooper?) {
     if !self.source.utf8.elementsEqual(source.utf8) {
-      (running, ended, failed, length, time) = (false, false, false, 0, 0)
+      (running, ended, failed, length, time, speed) = (false, false, false, 0, 0, nil)
     }
     (self.player, self.source, self.looper) = (player, source, looper)
+    placed = false
     let observers = PlayerObservers()
     self.observers = observers
     guard let player else {
@@ -76,6 +80,10 @@ private final class PlayerObservers {
       },
       player.observe(\.currentItem?.duration) { [weak self] _, _ in
         self?.later { $0.itemChanged() }
+      },
+      // The speed menu of the system sets the default. The rate is 0 in a pause.
+      player.observe(\.defaultRate, options: .initial) { [weak self] _, _ in
+        self?.later { $0.speedChanged() }
       },
     ]
     if let looper {
@@ -109,7 +117,7 @@ private final class PlayerObservers {
     ) { [weak self] _ in
       MainActor.assumeIsolated {
         self?.statusChanged()
-        self?.reportTime()
+        self?.reportTime(periodic: true)
       }
     }
     observers.ticker = (player, token)
@@ -123,6 +131,7 @@ private final class PlayerObservers {
   }
 
   private func statusChanged() {
+    defer { reportPlaying() }
     switch player?.timeControlStatus {
     case .playing where !running:
       (running, ended) = (true, false)
@@ -173,6 +182,16 @@ private final class PlayerObservers {
     send(.durationchange, seconds)
   }
 
+  private func speedChanged() {
+    guard let rate = player?.defaultRate else { return }
+    // On a new source the app already knows the speed it requested.
+    let previous = speed ?? view?.authoredRate
+    speed = rate
+    guard rate != previous else { return }
+    // The shortest decimal of the speed: 1.1, not 1.10000002.
+    send(.ratechange, Double(rate.description) ?? Double(rate))
+  }
+
   private func fail() {
     guard !failed else { return }
     failed = true
@@ -186,25 +205,43 @@ private final class PlayerObservers {
     return item.currentTime() != (end.isNumeric ? min(goal, end) : goal)
   }
 
-  private func reportTime(atEnd: Bool = false) {
-    guard MediaPlayback.videoTicks, !isMoving, let item = player?.currentItem else { return }
+  private func position(atEnd: Bool = false) -> Double? {
+    guard !isMoving, let item = player?.currentItem else { return nil }
     let seconds =
       atEnd && item.duration.isNumeric ? item.duration.seconds : item.currentTime().seconds
-    guard seconds.isFinite else { return }
-    let position = max(0, partTime(view, seconds))
+    return seconds.isFinite ? max(0, partTime(view, seconds)) : nil
+  }
+
+  /// After Play, a wait for data or a move, on arrival.
+  private func reportPlaying() {
+    guard player?.timeControlStatus == .playing else {
+      placed = false
+      return
+    }
+    guard !placed, let position = position() else { return }
+    placed = true
+    send(.playing, position)
+  }
+
+  private func reportTime(atEnd: Bool = false, periodic: Bool = false) {
+    guard MediaPlayback.videoTicks, let position = position(atEnd: atEnd) else { return }
+    // Playback can start between reading the status and sampling the clock.
+    if periodic && !running && player?.rate != 0 { return }
     guard position != time else { return }
     time = position
     send(.timeupdate, time)
   }
 
   /// A move is reported once, also to the second that the app knows.
-  func moves(arrived: Bool) {
-    if !arrived { time = -1 }
+  func moves(arrived: Bool, seeked: Bool) {
+    if !arrived { (time, placed) = (-1, false) }
     reportTime()
+    if MediaPlayback.videoSeeked && seeked { send(.seeked) }
+    if arrived { reportPlaying() }
   }
 
-  private func send(_ event: SceneNativeEvent, _ seconds: Double = 0) {
-    later { [source] in $0.report(event, seconds, source) }
+  private func send(_ event: SceneNativeEvent, _ number: Double = 0) {
+    later { [source] in $0.report(event, number, source) }
   }
 }
 
@@ -223,6 +260,6 @@ func watchVideo(
 @MainActor private func partRests<T>(_: T) -> Bool? { nil }
 @MainActor private func partTime<T>(_: T?, _ seconds: Double) -> Double { seconds }
 
-@MainActor func videoMoves(_ view: SceneVideoView, arrived: Bool) {
-  VideoReports.of(view)?.moves(arrived: arrived)
+@MainActor func videoMoves(_ view: SceneVideoView, arrived: Bool, seeked: Bool) {
+  VideoReports.of(view)?.moves(arrived: arrived, seeked: seeked)
 }

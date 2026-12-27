@@ -620,6 +620,24 @@ fn seeded_bound_dashes_require_matching_plan_library_and_reader() {
     }
 }
 
+#[test]
+fn seeded_vector_loops_require_matching_plan_library_and_reader() {
+    let chart = contract::compile(
+        "component App:\n  view:\n    svg width=9 height=9:\n      for k in range(2) key=k:\n        circle r=4\n",
+    )
+    .unwrap()
+    .encode();
+    for (plan, selected) in [(&chart[..], true), (minimal_plan_bytes(), false)] {
+        check_wire_pair(
+            "VectorLoops",
+            "EXACT_VECTOR_LOOPS",
+            "loops in an SVG",
+            plan,
+            Some(selected),
+        );
+    }
+}
+
 fn check_wire_pair(class: &str, marker: &str, label: &str, plan: &[u8], selected: Option<bool>) {
     let opts = HybridVerifyOptions::default();
     let expected = resolve_expectations(&opts).unwrap();
@@ -850,4 +868,43 @@ fn seeded_markdown_must_be_present_in_the_packaged_library() {
             .push_str("00002000 R EXACT_MARKDOWN\n");
         verify_hybrid_with(&apk, &opts, &expected, &tools).unwrap();
     }
+}
+
+#[test]
+fn an_app_json_with_a_stream_needs_its_rows_in_the_package() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.exact.feed","name":"Feed"},"event_streams":{"event":{"on_event":"record"}}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    let options = HybridVerifyOptions {
+        app_dir: Some(app.path().into()),
+        ..Default::default()
+    };
+    let expected = resolve_expectations(&options).unwrap();
+    let tools = MockTools::plain(&expected.package, false);
+    let plan = super::compile_android_plan_bytes(
+        "source feed() -> string:\n  url \"https://example.test/feed\"\ncomponent App:\n  resource event = feed() as shape string else empty()\n  state log = \"\"\n  action record:\n    log = log + event\n  view:\n    text log\n",
+    );
+    let launch = exact_loader::exls::encode_without(&plan, "event").unwrap();
+    let mut dex = minimal_dex("Lexact/android/ExactActivity;");
+    set_marker(&mut dex, "D8", expected.min_sdk);
+    let apk = build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"res", 0),
+            ("assets/app.plan", &plan, 0),
+            ("assets/launch.exls", &launch, 0),
+            (
+                "lib/arm64-v8a/libexact_android.so",
+                &host_library(expected.min_sdk),
+                0,
+            ),
+            ("classes.dex", &dex, 0),
+        ],
+        true,
+    );
+    let error = verify_hybrid_with(&apk, &options, &expected, &tools).unwrap_err();
+    assert!(
+        error.contains("assets/event-streams disagrees with app.json"),
+        "{error}"
+    );
 }

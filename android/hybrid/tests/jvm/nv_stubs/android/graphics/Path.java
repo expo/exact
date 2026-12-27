@@ -17,6 +17,8 @@ public class Path {
     public float[] lastRadii;
     public int moveCount;
     public int lineCount;
+    /** The corners of the lines, one after the other. */
+    public final java.util.List<Float> corners = new java.util.ArrayList<>();
     public boolean closed;
     public boolean transformed;
     public boolean opApplied;
@@ -29,12 +31,13 @@ public class Path {
         lastRadii = null;
         moveCount = 0;
         lineCount = 0;
+        corners.clear();
         closed = false;
         transformed = false;
         opApplied = false;
     }
-    public void moveTo(float x, float y) { moveCount++; }
-    public void lineTo(float x, float y) { lineCount++; }
+    public void moveTo(float x, float y) { moveCount++; corners.addAll(java.util.List.of(x, y)); }
+    public void lineTo(float x, float y) { lineCount++; corners.addAll(java.util.List.of(x, y)); }
     public void close() { closed = true; }
     public void addRect(float left, float top, float right, float bottom, Direction dir) {
         lastRoundRect = new RectF(left, top, right, bottom);

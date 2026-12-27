@@ -69,7 +69,7 @@ internal class FocusStops(private val view: StopCanvas) {
     private val canvas get() = view as ExactCanvasView
     private val scene get() = canvas.scene
     private val views = HashMap<Int, Stop>()
-    private val place = FieldPlacement()
+    private val place = FieldPlacement(turns = true)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     /** The button that has the focus, and the one that Enter or Space went down on. */
     private var button: SceneNode? = null
@@ -113,7 +113,7 @@ internal class FocusStops(private val view: StopCanvas) {
         fun visit(id: Int) {
             val node = scene.nodes[id]?.takeIf { !it.isAxHidden } ?: return
             add(id)
-            node.readingChildren.forEach(::visit)
+            (if (PAINT_ORDER) node.readingChildren else node.children).forEach(::visit)
         }
         val root = canvas.renderRootOverride
         if (root != 0) visit(root) else scene.roots.forEach(::visit)
@@ -136,11 +136,10 @@ internal class FocusStops(private val view: StopCanvas) {
         val density = canvas.density
         if (!place.resolve(scene, node, canvas.renderRootOverride, density, canvas::restingTransform)) return null
         val stop = views.getOrPut(node.id) { Stop(node.id).also(view::holdStop) }
-        val left = (place.x * density).toInt()
-        val top = (place.y * density).toInt()
+        val box = place.around(0f, 0f, node.shownWidth, node.shownHeight)
         stop.layout(
-            left, top, left + (node.shownWidth * place.scale * density).toInt(),
-            top + (node.shownHeight * place.scaleY * density).toInt(),
+            (box.left * density).toInt(), (box.top * density).toInt(),
+            (box.right * density).toInt(), (box.bottom * density).toInt(),
         )
         return stop
     }
@@ -148,7 +147,7 @@ internal class FocusStops(private val view: StopCanvas) {
     private fun take(id: Int): Boolean {
         val node = scene.nodes[id]?.takeIf(::isStop) ?: return false
         leave()
-        if (isSlider(node)) scene.keySlider(canvas, node)
+        if (SLIDERS && isSlider(node)) scene.keySlider(canvas, node)
         if (KEY_SURFACES && node.takesKeys) {
             if (!canvas.focusKeys(id)) return false
         } else {
@@ -192,6 +191,7 @@ internal class FocusStops(private val view: StopCanvas) {
         val save = target.save()
         target.scale(density, density)
         target.translate(place.x, place.y)
+        if (place.turn != 0f) target.rotate(place.turn, 0f, 0f)
         target.scale(place.scale, place.scaleY)
         target.clipRect(place.left, place.top, place.right, place.bottom)
         for ((colour, width) in listOf(Color.WHITE to 4f, Color.BLACK to 2f)) {

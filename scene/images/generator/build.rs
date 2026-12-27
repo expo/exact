@@ -407,6 +407,7 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
         )
     });
     let size = lines(&arrays, |a| format!("+ self.{}.len() * size_of::<{}>()", a.field, a.rust));
+    let filled = lines(&arrays, |a| format!("{}: from.fill(Array::{}),", a.field, camel(a.field)));
     let (few, common): (Vec<_>, Vec<_>) =
         sides.iter().copied().partition(|t| t["sparse_extension"] == true);
     let field = |t: &&Value| format!("pub {}: Rows<{}>,", s(&t["rows"]), s(t));
@@ -430,7 +431,11 @@ fn revision(table: &Value, native: bool, rust: &mut String, swift: &mut String) 
          impl Revision {{\n/// An array's elements for a C reader: their address and count.\n\
          pub fn array(&self, array: Array) -> (*const u8, usize) {{ match array {{\n{at}}} }}\n\
          /// The bytes a consumer reads: the header and every array.\n\
-         pub fn size(&self) -> usize {{ use core::mem::size_of;\nsize_of::<Header>()\n{size}}}\n}}\n\
+         pub fn size(&self) -> usize {{ use core::mem::size_of;\nsize_of::<Header>()\n{size}}}\n\
+         /// A revision of the arrays that `from` gives, which can be another library's.\n\
+         pub fn filled(header: Header, from: &mut impl Fill) -> Self {{ Self {{ header,\n{filled}}} }}\n}}\n\
+         /// Gives a revision's arrays, each by the type of its rows.\n\
+         pub trait Fill {{ fn fill<T: Clone>(&mut self, array: Array) -> Vec<T>; }}\n\
          /// Each side table's rows by key, with the string each carries.\n\
          #[cfg_attr(not(test), derive(Clone))]\n\
          #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]\n\

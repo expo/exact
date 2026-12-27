@@ -66,15 +66,15 @@ component App:
         contract::compile_path_mapped_with_omissions_and_warnings(&path, false, &mut Vec::new())
     };
     assert_eq!(publish().unwrap().0.fetches.len(), 1);
-    for target in ["ios", "macos", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows"] {
         assert!(run(target).status.success(), "{target}");
     }
     std::fs::remove_file(app.0.join("out.plan")).unwrap();
-    let errors = diagnostics(&run("android"), 1);
+    let errors = diagnostics(&run("tvos"), 1);
     assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
     assert_eq!(errors[0]["line"], 4);
     let message = errors[0]["message"].as_str().unwrap();
-    assert!(message.contains("an iOS, macOS, Linux or Windows build"));
+    assert!(message.contains("an iOS, macOS, Android, Linux or Windows build"));
     assert!(!app.0.join("out.plan").exists());
     // A browser cannot set a request header.
     let header = |line: &str| {
@@ -82,7 +82,7 @@ component App:
         app.write("app.contract", &source.replace("/updates\"\n", &line));
     };
     header(r#""Authorization" "Bearer key""#);
-    for target in ["ios", "macos", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows"] {
         assert!(run(target).status.success(), "{target}");
     }
     let refused = publish().err().unwrap();
@@ -681,6 +681,61 @@ esac
 
 #[cfg(unix)]
 #[test]
+fn the_driver_learns_that_the_sources_share_an_actor() {
+    let app = App::new("driver-actor");
+    app.write(
+        "app.contract",
+        r#"component App:
+  resource answer = countLetters("abc") as shape number
+  view:
+    text `${answer}`
+"#,
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    let tools = install_driver(&app);
+    fs::write(
+        tools.join("bin/exact-ts-build"),
+        r#"#!/bin/sh
+case "$(cat)" in
+  *'"actor":true'*'"stateless_native":false'*) why=actor ;;
+  *'"actor":false'*) why=shared ;;
+  *) why=unknown ;;
+esac
+echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
+"#,
+    )
+    .unwrap();
+    let manifest = |actor: &str| {
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"example.words","name":"Words"}}{actor}}}"#),
+        );
+    };
+    for (actor, expected) in [
+        (
+            r#","dataActor":{"scope":"session-reset","sources":["countLetters"]}"#,
+            "actor",
+        ),
+        ("", "shared"),
+    ] {
+        manifest(actor);
+        for map in [&[][..], &["--map"]] {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+                .args(["build", "app.contract", "--json", "-o", "out.plan"])
+                .args(["--target", "ios"])
+                .args(map)
+                .env("EXACT_TS_TOOLS_DIR", &tools)
+                .current_dir(&app.0)
+                .output()
+                .unwrap();
+            let errors = diagnostics(&output, 1);
+            assert_eq!(errors[0]["message"], expected, "{errors:?}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn stateless_fetch_grant_warns_on_check_and_build() {
     let app = App::new("stateless-fetch");
     let tools = install_driver(&app);
@@ -1034,7 +1089,7 @@ component App:
 }
 
 #[test]
-fn a_map_takes_points_from_a_file_on_android_and_the_web() {
+fn a_map_takes_points_from_a_file() {
     use exact_module_schema::local::maps::Level;
     let app = App::new("map-points");
     app.write("app.json", r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
@@ -1075,11 +1130,7 @@ component App:
         assert_eq!(check(source, target), Ok(Level::Points), "{target}");
     }
     for target in ["ios", "macos"] {
-        let refused = check(source, target).unwrap_err();
-        assert!(
-            refused.contains("`map-points` needs Android or the web"),
-            "{target}: {refused}"
-        );
+        assert_eq!(check(source, target), Ok(Level::Points), "{target}");
         let without: Vec<_> = source
             .lines()
             .filter(|l| !l.contains("map-points"))
@@ -1163,7 +1214,7 @@ fn the_word_points_brings_no_records_of_points() {
 }
 
 #[test]
-fn only_the_web_draws_a_supplied_position() {
+fn maps_draw_a_supplied_position_on_every_provider() {
     use exact_module_schema::local::maps::Level;
     let app = App::new("map-user");
     app.write("app.json", r#"{"app":{"id":"example.position","name":"Position"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"https://example.com/style.json"}}}"#);
@@ -1202,18 +1253,8 @@ component Places:
     let portable = check(&unguarded, "web").unwrap();
     for target in ["ios", "macos", "android"] {
         assert_eq!(Level::of(&check(source, target).unwrap()), Level::Layers);
-        let errors = check(&unguarded, target).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e
-                .file
-                .as_deref()
-                .is_some_and(|f| f.ends_with("places.contract"))
-                && e.message.contains("`map-user`")
-                && e.message.contains("`map-marker`")),
-            "{target}: {errors:?}"
-        );
-        let saved = contract::check_plan_target(&portable, target, None, &path).unwrap_err();
-        assert!(saved[0].message.contains("`map-user`"), "{saved:?}");
+        assert_eq!(Level::of(&check(&unguarded, target).unwrap()), Level::User);
+        contract::check_plan_target(&portable, target, None, &path).unwrap();
     }
     let both = source.replace(
         "        map-user",

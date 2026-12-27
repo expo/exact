@@ -2,9 +2,16 @@
 //! (LLP 1009, LLP 1231.000 D11).
 mod input;
 mod library;
+#[cfg(all(test, feature = "origin"))]
+mod tests;
 mod thread;
 
-use super::{api::surfaces, backend::Backend, worker::Frame, Action, Control};
+use super::{
+    api::surfaces,
+    backend::{Backend, Surface},
+    worker::Frame,
+    Action, Control,
+};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver};
 use futures_util::StreamExt;
 use gtk4::{
@@ -21,6 +28,9 @@ use thread::{Inbox, Input, Message, Out};
 /// The node of a canvas and its generation. A surface lives as long as they do, also while
 /// another page covers the canvas.
 type Key = (u32, u32);
+
+/// The surfaces that run at a time, each with its own device and thread (LLP 1009 D18).
+const MOST: usize = 4;
 
 /// What the app asks of the surface that draws a canvas.
 #[derive(Clone, PartialEq)]
@@ -67,7 +77,11 @@ pub(super) struct Told(Vec<(Key, Vec<u8>)>);
 impl Told {
     /// Takes the canvases that a frame is about to show first. Their surfaces open with the
     /// arguments of the frame, and [`Told::turn`] passes later ones on.
-    pub fn stage(&mut self, controls: &[Control]) {
+    ///
+    /// Answers what the window hears before that frame: the canvases that are gone, whose surfaces
+    /// leave their places to the new ones.
+    pub fn stage(&mut self, surface: &Surface, controls: &[Control]) -> Option<Frame> {
+        let gone = self.retire(surface);
         for c in controls {
             let (key, Some(packet)) = ((c.target.node, c.target.generation), &c.drawn) else {
                 continue;
@@ -76,6 +90,16 @@ impl Told {
                 self.0.push((key, packet.args.clone()));
             }
         }
+        frame(gone)
+    }
+
+    fn retire(&mut self, surface: &Surface) -> Vec<Pass> {
+        let gone = |&mut (key, _): &mut (Key, Vec<u8>)| {
+            let item = surface.view.snapshot.item(key.0);
+            item.is_none_or(|item| item.node.generation != key.1)
+        };
+        let gone = self.0.extract_if(.., gone);
+        gone.map(|(key, _)| Pass::Close(key)).collect()
     }
 
     /// What the window has yet to pass on. `postMessage` waits while the page of the same turn
@@ -87,27 +111,25 @@ impl Told {
             host.take_surface_messages()
         };
         let surface = host.surface();
-        let mut drawn = Vec::new();
-        self.0.retain_mut(|(key, args)| {
-            let item = surface.view.snapshot.item(key.0);
-            if item.is_none_or(|item| item.node.generation != key.1) {
-                drawn.push(Pass::Close(*key));
-                return false;
-            }
+        let mut drawn = self.retire(&surface);
+        for (key, args) in &mut self.0 {
             if let Some(new) = surface.engine.surface_args(key.0, key.1) {
                 if new != *args {
                     args.clone_from(&new);
                     drawn.push(Pass::Args(*key, new));
                 }
             }
-            true
-        });
+        }
         drawn.extend(messages.into_iter().map(|m| Pass::Text(m.target, m.text)));
-        (!drawn.is_empty()).then(|| Frame {
-            drawn,
-            ..Default::default()
-        })
+        frame(drawn)
     }
+}
+
+fn frame(drawn: Vec<Pass>) -> Option<Frame> {
+    (!drawn.is_empty()).then(|| Frame {
+        drawn,
+        ..Default::default()
+    })
 }
 
 /// What a surface tells its app.
@@ -121,18 +143,38 @@ enum Said {
     Record(String),
     Failed(String),
 }
+/// The engine of a window, which hears its surfaces.
+pub(super) trait Hears {
+    fn surface_event(&mut self, key: Key, ended: bool, text: &str) -> Result<(), String>;
+    fn surface_record(&mut self, name: &str, json: &str) -> exact_engine_api::Verdict;
+}
+macro_rules! hears {
+    ($engine:ty) => {
+        impl Hears for $engine {
+            fn surface_event(&mut self, key: Key, ended: bool, text: &str) -> Result<(), String> {
+                self.surface_event(key.0, key.1, ended, text)
+            }
+            fn surface_record(&mut self, name: &str, json: &str) -> exact_engine_api::Verdict {
+                self.set_surface_record(name, Some(json))
+            }
+        }
+    };
+}
+hears!(exact_core_engine::CoreEngine);
+#[cfg(feature = "origin")]
+hears!(exact_engine_origin::Collecting);
+
 impl Event {
     /// Runs the action of `message=` or `error=`, or keeps the record that `exactSurface` reads.
-    pub fn apply(self, engine: &mut exact_core_engine::CoreEngine) -> Result<(), String> {
-        let (node, generation) = self.key;
+    pub fn apply(self, engine: &mut impl Hears) -> Result<(), String> {
         match self.said {
-            Said::Message(message) => engine.surface_event(node, generation, false, &message.text),
+            Said::Message(message) => engine.surface_event(self.key, false, &message.text),
             Said::Failed(why) => {
                 eprintln!("exact: surface {}: {why}", self.name);
-                engine.surface_event(node, generation, true, &why)
+                engine.surface_event(self.key, true, &why)
             }
             Said::Record(json) => {
-                let set = engine.set_surface_record(&self.name, Some(&json));
+                let set = engine.surface_record(&self.name, &json);
                 if set != exact_engine_api::Verdict::Accepted {
                     eprintln!(
                         "exact: surface {}: The record does not have the shape that exactSurface reads.",
@@ -155,8 +197,9 @@ enum Shown {
 struct Live {
     key: Key,
     name: Arc<str>,
-    /// Unset for a canvas that found another surface mounted.
+    /// Unset for a canvas that found [`MOST`] others.
     runs: bool,
+    /// Closed once the surface has ended, which leaves its place to another.
     inbox: Arc<Inbox>,
     view: glib::WeakRef<View>,
     picture: RefCell<Option<gdk::Texture>>,
@@ -223,8 +266,8 @@ impl App {
                     }
                 }
                 Pass::Text(name, text) => {
-                    if let Some(live) = live.iter().find(|live| *live.name == *name && live.runs) {
-                        live.inbox.push(Input::Message(text));
+                    for live in live.iter().filter(|live| *live.name == *name) {
+                        live.inbox.push(Input::Message(text.clone()));
                     }
                 }
             }
@@ -236,7 +279,8 @@ impl App {
         let mut all = self.live.borrow_mut();
         let found = all.iter().find(|live| live.key == key).cloned();
         let live = found.unwrap_or_else(|| {
-            let live = self.open(key, packet, app, all.iter().find(|live| live.runs));
+            let running = all.iter().filter(|live| !live.inbox.closed()).count();
+            let live = self.open(key, packet, app, running < MOST);
             all.push(live.clone());
             live
         });
@@ -250,13 +294,7 @@ impl App {
         view
     }
 
-    fn open(
-        &self,
-        key: Key,
-        packet: &Packet,
-        app: &Sender<Action>,
-        other: Option<&Rc<Live>>,
-    ) -> Rc<Live> {
+    fn open(&self, key: Key, packet: &Packet, app: &Sender<Action>, runs: bool) -> Rc<Live> {
         let inbox = Arc::<Inbox>::default();
         let name: Arc<str> = packet.name.as_str().into();
         let (window, shown) = unbounded();
@@ -266,11 +304,10 @@ impl App {
             app: app.clone(),
             window,
         };
-        let runs = other.is_none();
-        if let Some(other) = other {
+        if !runs {
+            inbox.close();
             out.say(Said::Failed(format!(
-                "One app surface can be mounted at a time. Remove {:?} before showing {name:?}.",
-                other.name
+                "At most {MOST} app surfaces can be mounted at a time. Remove one before showing {name:?}."
             )));
         } else {
             inbox.push(Input::Args(packet.args.clone()));
@@ -282,7 +319,11 @@ impl App {
                     let surfaces = surfaces.ok_or("The app has no surfaces.")?;
                     surfaces.check(&file)
                 };
-                thread::run(&file, check, inbox, out);
+                let ended = thread::run(&file, check, &inbox, &out);
+                inbox.close();
+                if let Err(why) = ended {
+                    out.say(Said::Failed(why));
+                }
             });
         }
         let live = Rc::new(Live {

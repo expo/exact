@@ -33,19 +33,24 @@ fn date_picker_release_links_only_for_date_inputs() {
   state count = 0
   action files(values: Picked[]):
     count = values.length
+  action failedImport(message: string):
+    count = 0
   view:
-    input type="file" multiple accept=".zip" change=files aria-label="Upload"
+    input type="file" multiple accept=".zip" change=files error=failedImport aria-label="Upload"
 "#,
     )
     .unwrap();
     let color = dir.path().join("color.contract");
     fs::write(&color, include_str!("color_well.contract")).unwrap();
+    let history = dir.path().join("history.contract");
+    fs::write(&history, include_str!("date_suggestions.contract")).unwrap();
     for (name, entry) in [
         (
             "date-plain",
             exact_apple_tool::root().join("apps/hello/app.contract"),
         ),
         ("date-control", source),
+        ("date-history", history),
         ("time-control", time),
         ("moment-control", moment),
         ("file-control", picker),
@@ -87,9 +92,11 @@ fn date_picker_release_links_only_for_date_inputs() {
             "{name}"
         );
         let wheel = ["time-control", "moment-control"].as_slice();
+        let calendar = ["date-control", "date-history"].as_slice();
         for (symbol, products) in [
-            ("UICalendarView", ["date-control"].as_slice()),
-            ("SceneDatePicker", &["date-control"]),
+            ("UICalendarView", calendar),
+            ("SceneDatePicker", calendar),
+            ("DateSuggestions", &["date-history"]),
             ("UIDatePicker", wheel),
             ("SceneTimePicker", wheel),
             ("SceneDateTimePicker", &["moment-control"]),
@@ -198,7 +205,10 @@ fn empty_day_is_unselected_until_chosen() {
     let main = dir.path().join("main.swift");
     fs::write(&main, include_str!("CalendarProbe.swift")).unwrap();
     let date = fs::read_to_string(apple.join("swift/DatePicker.swift")).unwrap();
-    let file = fs::read_to_string(apple.join("swift/FilePicker.swift")).unwrap();
+    let file = fs::read_to_string(apple.join("swift/FilePicker.swift"))
+        .unwrap()
+        .replace("UIAccessibility.post", "self.host!.post");
+    let history = fs::read_to_string(apple.join("calendar/DateSuggestions.swift")).unwrap();
     // Both pickers of a time share one file here.
     let time = ["swift/TimePicker.swift", "swift/DateTimePicker.swift"]
         .map(|path| fs::read_to_string(apple.join(path)).unwrap())
@@ -207,9 +217,8 @@ fn empty_day_is_unselected_until_chosen() {
         "presentedViewController === sheet",
         "presentedViewController !== sheet",
     );
-    assert_ne!(time, dismissed);
     let tall = time.replace("picker.frame.height + space", "2000");
-    assert_ne!(time, tall);
+    let grey = date.replace("configuration = .plain()", "configuration = .gray()");
     let selected = date.replace("value.valid ? components : nil", "components");
     let sheet = date.replace("{ .none }", "{ .automatic }");
     let stale_date = date.replace(
@@ -217,7 +226,6 @@ fn empty_day_is_unselected_until_chosen() {
         "_ = snapshot",
     );
     let covered = file.replace("if !isUserInteractionEnabled { retire() }", "");
-    assert_ne!(file, covered);
     let retained = file.replace("superview == nil", "superview != nil");
     let stale_cancel = file
         .replace("let input = finish(request)", "finish(request) != nil")
@@ -226,41 +234,37 @@ fn empty_day_is_unselected_until_chosen() {
         "let input, let self, let host = self.host, self.deliver(input, files.payload)",
         "input != nil, let self, let host = self.host, self.deliver(request.input, files.payload)",
     );
+    let silent = file.replace("linksFileError()", "false");
     let recounted = file.replace(
         "controller.allowsMultipleSelection ||",
         "flags & 32 != 0 ||",
     );
-    assert_ne!(date, selected);
-    assert_ne!(date, sheet);
-    assert_ne!(date, stale_date);
-    assert_ne!(file, recounted);
-    assert_ne!(file, retained);
-    assert_ne!(file, stale_cancel);
-    assert_ne!(file, stale_import);
-    let date_path = dir.path().join("DatePicker.swift");
-    let file_path = dir.path().join("FilePicker.swift");
-    let time_path = dir.path().join("TimePicker.swift");
-    for (calendar, documents, clock, expected) in [
-        (&date, &file, &dismissed, "Dismissed time still owns input"),
-        (&date, &file, &tall, "The sheet leaves space"),
-        (&selected, &file, &time, "Unexpected selected day"),
-        (&sheet, &file, &time, "The calendar covers the page"),
-        (&stale_date, &file, &time, "Stale date revision"),
-        (&date, &covered, &time, "Covered picker stayed open"),
-        (&date, &retained, &time, "Removed input received cancel"),
-        (&date, &stale_cancel, &time, "Stale cancel revision"),
-        (&date, &stale_import, &time, "Stale import revision"),
-        (
-            &date,
-            &recounted,
-            &time,
-            "Lost files picked before the input turned single",
-        ),
-        (&date, &file, &time, "Calendar checks passed"),
-    ] {
-        fs::write(&time_path, clock).unwrap();
-        fs::write(&date_path, calendar).unwrap();
-        fs::write(&file_path, documents).unwrap();
+    let no_dots = history.replace("if !updates.isEmpty", "if false");
+    let stale_days = history.replace("days.selectionBehavior?.updateSelectableDates()", "");
+    let unrestricted = history.replace(
+        "!restricted || contains(day)",
+        "restricted || contains(day)",
+    );
+    let orphan = history.replace("delegate.days != nil", "delegate.picker != nil");
+    let invalid = history.replace(
+        "restricted && !updates.isEmpty",
+        "restricted && before != marked",
+    );
+    let jump = history.replace(
+        "days.setVisibleDateComponents(month, animated: false)",
+        "_ = month",
+    );
+    let active = history.replace("scene.inert($0) ? [] : ", "");
+
+    let calendar = ("DatePicker.swift", date, None);
+    let files = ("FilePicker.swift", file, Some("--files-only"));
+    let clock = ("TimePicker.swift", time, None);
+    let suggestions = ("DateSuggestions.swift", history, Some("--history-only"));
+    let sources = [&calendar, &files, &clock, &suggestions];
+    for (name, source, _) in sources {
+        fs::write(dir.path().join(name), source).unwrap();
+    }
+    let probe = |only: Option<&str>, expected: &str| {
         assert!(Command::new("xcrun")
             .args([
                 "--sdk",
@@ -271,10 +275,9 @@ fn empty_day_is_unselected_until_chosen() {
             ])
             .arg(apple.join("scene/PickerValue.swift"))
             .arg(apple.join("scene/PickedFiles.swift"))
+            .arg(apple.join("scene/Suggestions.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
-            .arg(&time_path)
-            .arg(&file_path)
-            .arg(&date_path)
+            .args(sources.map(|(name, ..)| dir.path().join(name)))
             .arg(&main)
             .arg("-o")
             .arg(bundle.join("Calendar"))
@@ -289,18 +292,108 @@ fn empty_day_is_unselected_until_chosen() {
             .success());
         simctl(&["install", &sim.id, bundle.to_str().unwrap()]).unwrap();
         let mut launch = vec!["launch", "--console", &sim.id, &id];
-        if documents != &file {
-            launch.push("--files-only");
-        }
+        launch.extend(only);
         let log = simctl(&launch);
         simctl(&["uninstall", &sim.id, &id]).unwrap();
         let log = log.unwrap();
-        assert!(log.lines().any(|line| line.trim() == expected), "{log}");
+        assert!(
+            log.lines().any(|line| line.trim() == expected),
+            "expected {expected}: {log}"
+        );
+    };
+    probe(None, "Calendar checks passed");
+    for ((name, original, only), seed, expected) in [
+        (&clock, dismissed, "Dismissed time still owns input"),
+        (&clock, tall, "The sheet leaves space"),
+        (&calendar, selected, "Unexpected selected day"),
+        (&calendar, grey, "Transparent date painted its button"),
+        (&calendar, sheet, "The calendar covers the page"),
+        (&calendar, stale_date, "Stale date revision"),
+        (&files, covered, "Covered picker stayed open"),
+        (&files, retained, "Removed input received cancel"),
+        (&files, stale_cancel, "Stale cancel revision"),
+        (&files, stale_import, "Stale import revision"),
+        (&files, silent, "Wrong file error delivery"),
+        (
+            &files,
+            recounted,
+            "Lost files picked before the input turned single",
+        ),
+        (
+            &suggestions,
+            orphan,
+            "Refused calendar still observes changes",
+        ),
+        (&suggestions, invalid, "Refreshed unusable dates"),
+        (&suggestions, jump, "Lost visible month"),
+        (&suggestions, unrestricted, "Wrong allowed dates"),
+        (&suggestions, no_dots, "Missing decoration reload"),
+        (&suggestions, stale_days, "Missing availability update"),
+        (&suggestions, active, "Inert list still offers a day"),
+    ] {
+        assert_ne!(&seed, original, "{expected}");
+        let path = dir.path().join(name);
+        fs::write(&path, seed).unwrap();
+        probe(*only, expected);
+        fs::write(path, original).unwrap();
     }
 }
 
 #[path = "support/ui.rs"]
 mod ui;
+
+#[test]
+#[ignore = "opens the time and file pickers from presses in a release app on an iOS Simulator"]
+fn show_picker_only_opens_a_live_enabled_control() {
+    tap_release_app(
+        "show-picker",
+        r#"component App:
+  state log = "Waiting"
+  state visible = true
+  state locked = true
+  state time = "08:00"
+  action choose:
+    showPicker("attachment")
+  action picked(files: Picked[]):
+    log = files.slice(0, 1).map(f => f.name).join(",")
+  action cancelled:
+    log = "Cancelled"
+  action clock:
+    showPicker("time")
+  action hidden:
+    showPicker("hidden")
+  action blocked:
+    showPicker("blocked")
+  action remove:
+    visible = false
+    showPicker("time")
+  action restore:
+    locked = false
+    visible = true
+    showPicker("time")
+  view:
+    column padding=60 gap=14:
+      button "Choose" press=choose
+      input type="file" display="none" id="attachment" change=picked cancel=cancelled aria-label="Attachment"
+      text log
+      button "Clock" press=clock
+      button "Hidden" press=hidden
+      select display="none" id="hidden" aria-label="Choice":
+        option "First" value="first"
+        option "Second" value="second"
+      button "Blocked" press=blocked
+      column inert=true:
+        input type="time" id="blocked" aria-label="Unavailable"
+      button "Remove" press=remove
+      button "Restore" press=restore
+      if visible:
+        input type="time" id="time" step="900" bind=time disabled=locked aria-label="Time"
+      text `Time is ${time}`
+"#,
+        "testShowPicker",
+        include_str!("ReminderPicker.swift"),
+    );
+}
 
 #[test]
 #[ignore = "taps the pickers of a release app on an iOS Simulator"]
@@ -346,6 +439,17 @@ fn a_color_well_previews_while_open_and_saves_once() {
     );
 }
 
+#[test]
+#[ignore = "taps the marked days of a release app on an iOS Simulator"]
+fn date_picker_limits_selection_to_enabled_options() {
+    tap_release_app(
+        "history-picker",
+        include_str!("date_suggestions.contract"),
+        "testHistory",
+        include_str!("DateSuggestionsTest.swift"),
+    );
+}
+
 fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     use exact_apple_tool::simulator::{simctl, Simulator};
     let dir = tempfile::tempdir().unwrap();
@@ -360,4 +464,15 @@ fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     let run = ui::run_xctest(&sim, test, &swift.replace("BUNDLE", &id));
     simctl(&["uninstall", &sim.id, &id]).unwrap();
     run.unwrap();
+}
+
+#[test]
+#[ignore = "adjusts a select and opens a menu in a release app on an iOS Simulator"]
+fn wheel_select_tracks_the_bound_value_through_an_insertion() {
+    tap_release_app(
+        "wheel-select",
+        include_str!("select/wheel.contract"),
+        "testWheelSelect",
+        include_str!("select/Wheel.swift"),
+    );
 }

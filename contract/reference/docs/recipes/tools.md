@@ -60,7 +60,11 @@ Add this `intents` entry to `app.json`.
           "authentication": "required"
         }
       },
-      "clearList": { "title": "Clear List" }
+      "clearList": {
+        "title": "Clear List",
+        "doors": ["apple", "web"],
+        "confirm": { "message": "Remove every item from the list?" }
+      }
     }
   }
 }
@@ -74,7 +78,10 @@ Add this `intents` entry to `app.json`.
   (false when the tool cannot be called).
 - **The face** requires a `title`. A string parameter's `entity` names a kind in
   `intents.entities`. Only a number can specify `"type": "integer"`. The default
-  `doors` are `apple`, `android` and `web`. A `destroys` tool can use only `apple`.
+  `doors` are `apple`, `android` and `web`. A `destroys` tool defaults to `apple`. It can add
+  `web` with a `confirm`, and cannot use `android`.
+- **`confirm`** is what a web page asks before a `destroys` tool runs: a `message`, and
+  optionally `cancel`, the label of the button that refuses (`Cancel` by default).
 - **Check the declarations and manifest** with `exact check`. Use `exact test` for
   in-app actions (`call` is not an authored test step).
 
@@ -95,11 +102,18 @@ the arguments' types and each parameter's `description`. Every call answers one 
   seconds); or `interrupted` (the page closed).
 - **`certainty`:** `none` (nothing changed), `applied`, or `uncertain` (read before calling again).
 - **`reason`**, when refused: `arguments`, `unavailable` (`available when` is false),
-  `cancelled` (before it ran) or `refused-commit` (the page undid the action, or could not work
+  `cancelled` (before it ran), `declined` (the person did not approve it), `person-required`
+  (the page could not ask the person) or `refused-commit` (the page undid the action, or could not work
   out `available when`). `message` says more.
 - **`value`:** what `returns` gives after the action's requests have settled.
 - **`skipped`:** commands in the action that would move the person's view, such as `focus`. A
   call does not run them.
+
+A tool with `confirm` first shows an alert with the tool's `title`, the `message` and the call's
+arguments. The call runs once the person presses the button that has the `title`. Any other
+answer leaves the data as it was. Later calls wait for the answer, and the assistant can cancel
+the call meanwhile. Write the `message` for the person, since the tool's description is for the
+assistant.
 
 A page inside another site's frame offers its tools only if that site allows it with
 `allow="tools"`, and the other site's own page never sees them. An app with a tool for the web

@@ -28,6 +28,7 @@ fn pointer_drag_input_is_selected_for_appkit_only() {
         ("pointerdown=track", true),
         ("pointermove=track", true),
         ("pointerup=track", true),
+        ("pointercancel=track", true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state x = 0\n  action track(e: PointerEvent):\n    x = e.clientX\n  view:\n    column width=7 height=100 {binding}\n"
@@ -40,7 +41,7 @@ fn pointer_drag_input_is_selected_for_appkit_only() {
             assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
             exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission)
                 .unwrap_or_else(|error| panic!("{binding}: {error}"));
-            assert!(exact_core_link::admit_ios(&plan, false).is_err());
+            assert!(exact_core_link::admit_ios(&plan, false).is_ok());
         }
     }
 }
@@ -54,6 +55,7 @@ fn layout_pan_selects_captured_input_without_pointer_handlers() {
         )).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.pointer && selected.native_hints);
+        assert!(!selected.archive_plan.gestures);
         assert!(selected.captured.is_some_and(|inputs| inputs.shown));
         exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission).unwrap();
     }
@@ -1281,7 +1283,17 @@ fn only_controlled_content_and_named_font_editors_link_mac_growth() {
         .unwrap_or_else(|error| panic!("{style}: {error}"));
         assert_eq!(swift.contains("applyGrowingEditor("), growing);
         assert_eq!(swift.contains("class MacGrowingArea:"), growing);
-        assert_eq!(swift.contains("defaultParagraphStyle"), growing, "{style}");
+        // Markdown reads the editor's alignment. Only growth sets the default line metrics.
+        assert_eq!(
+            swift.contains("defaultParagraphStyle = "),
+            growing,
+            "{style}"
+        );
+        assert_eq!(
+            swift.contains("defaultParagraphStyle"),
+            growing || style.contains("markdown"),
+            "{style}"
+        );
         if growing {
             assert!(selection.native_hints);
         }

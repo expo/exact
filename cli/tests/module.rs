@@ -1,6 +1,8 @@
 use exact_op::Verdict;
 use std::fs;
 
+#[path = "module/collection.rs"]
+mod collection;
 #[path = "module/compiler.rs"]
 mod compiler;
 

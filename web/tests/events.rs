@@ -15,12 +15,18 @@ const _: &str = include_str!("../ratchets/events.toml");
 #[path = "../src/control/emission.rs"]
 mod control_emission;
 #[allow(dead_code)]
+#[path = "../src/control/inert.rs"]
+mod inert;
+mod control {
+    pub(crate) use crate::inert::Inert;
+}
+#[allow(dead_code)]
 #[path = "../src/events.rs"]
 mod events;
 /// No plan here scrolls its page.
 mod page_scroll {
-    pub(crate) fn events(_: &exact_plan::Plan) -> String {
-        String::new()
+    pub(crate) fn events(_: &exact_plan::Plan, _: bool, _: bool) -> Option<(String, String)> {
+        None
     }
 }
 #[allow(dead_code)]
@@ -57,8 +63,12 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 98);
+    assert_eq!(kinds.len(), 99);
     assert!(admit(E::Accessibilityfocuschange).is_err());
+    assert_eq!(
+        admit(E::Truncationchange).unwrap().attachment,
+        Attachment::Truncation
+    );
     assert_eq!(admit(E::Scrollsnapchange).unwrap().dom, "scrollsnapchange");
     assert_eq!(admit(E::Compositionend).unwrap().dom, "compositionend");
     assert_eq!(admit(E::Compositionstart).unwrap().dom, "compositionstart");
@@ -274,10 +284,30 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
     let runtime = include_str!("../src/resource.js");
     let anchor = "node.onclick=row.press||null;";
     let multi = plan.nodes.iter().any(|node| node.handlers.len > 1);
-    assert!(events::wire(&plan, multi, runtime, anchor, String::new(), false, false).is_ok());
+    assert!(events::wire(
+        &plan,
+        multi,
+        runtime,
+        anchor,
+        String::new(),
+        false,
+        false,
+        Default::default()
+    )
+    .is_ok());
     for replacement in [String::new(), anchor.repeat(2)] {
         let seeded = events::replace_once(runtime, anchor, &replacement).unwrap();
-        assert!(events::wire(&plan, multi, &seeded, anchor, String::new(), false, false).is_err());
+        assert!(events::wire(
+            &plan,
+            multi,
+            &seeded,
+            anchor,
+            String::new(),
+            false,
+            false,
+            Default::default()
+        )
+        .is_err());
     }
 }
 
@@ -656,6 +686,7 @@ fn cases() -> serde_json::Value {
         include_str!("fixtures/atom-press.contract"),
         include_str!("fixtures/snap-change.contract"),
         &copy_source(" tabindex=0"),
+        "component App:\n  state cut = false\n  action check(truncated: bool):\n    cut = truncated\n  view:\n    text (cut ? \"Cut\" : \"Whole\") line-clamp=2 truncationchange=check\n",
     ] {
         let (_, result) = build_source(source);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
@@ -914,7 +945,15 @@ fn check_mechanism_costs(html: &str, plan: &exact_plan::Plan) {
         let mut single = plan.clone();
         single.handlers.retain(|h| h.event == kind);
         let multi = single.nodes.iter().any(|node| node.handlers.len > 1);
-        let helper = events::runtime_for_plan(&single, multi, input, String::new(), false, false);
+        let helper = events::runtime_for_plan(
+            &single,
+            multi,
+            input,
+            String::new(),
+            false,
+            false,
+            Default::default(),
+        );
         let (raw, brotli) = bytes(helper.as_bytes());
         assert!(
             raw as i64 <= limits[name]["raw"].as_integer().unwrap(),

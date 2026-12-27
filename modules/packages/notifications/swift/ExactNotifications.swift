@@ -4,9 +4,14 @@
 // per notification center chains to the app's prior delegate (never replaces
 // UIApplication.delegate).
 
+import ExactAppModules
 import ExactModules
 import Foundation
 import UserNotifications
+
+#if os(iOS)
+  import UIKit
+#endif
 
 /// The start of the identifier of every request that this package adds.
 private let exactReminderPrefix = "exact."
@@ -199,20 +204,21 @@ public func exactValidateNotificationTapUrl(
   return url
 }
 
-private func exactHasDotSegmentTraversal(_ path: String) -> Bool {
-  for rawSeg in path.split(separator: "/", omittingEmptySubsequences: false) {
-    let seg = String(rawSeg)
-    if seg == "." || seg == ".." {
-      return true
-    }
-    guard let decoded = seg.removingPercentEncoding else {
-      return true
-    }
-    if decoded == "." || decoded == ".." || decoded.contains("/") || decoded.contains("\\") {
-      return true
-    }
+// PushRequest.swift supplies the concrete overload in apps that subscribe.
+private func remoteRequest(_: some NSObject) -> Bool { false }
+
+extension UNNotificationResponse {
+  /// The app path that this response opens. Nil for a push, for an action other than the tap
+  /// itself and for a reminder without a path.
+  public var exactReminderPath: String? {
+    let request = notification.request
+    guard actionIdentifier == UNNotificationDefaultActionIdentifier,
+      request.identifier.hasPrefix(exactReminderPrefix),
+      !(request.trigger is UNPushNotificationTrigger),
+      let path = request.content.userInfo["exact.tapUrl"] as? String
+    else { return nil }
+    return try? exactValidateReminderPath(path)
   }
-  return false
 }
 
 /// The notification center calls a session and its router make.
@@ -297,8 +303,14 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
   /// The windows and sessions that joined.
   @MainActor private var members = 0
 
-  private init(prior: UNUserNotificationCenterDelegate?) {
+  /// The app delegate, when it opens the pages of reminders.
+  private weak var reminderDelegate: UNUserNotificationCenterDelegate?
+
+  @MainActor private init(prior: UNUserNotificationCenterDelegate?) {
     self.prior = prior
+    #if os(iOS)
+      reminderDelegate = UIApplication.shared.delegate as? UNUserNotificationCenterDelegate
+    #endif
     super.init()
   }
 
@@ -369,7 +381,9 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     withCompletionHandler completionHandler:
       @escaping @Sendable (UNNotificationPresentationOptions) -> Void
   ) {
-    if let shown = presentation(of: notification.request.identifier) {
+    if !remoteRequest(notification.request),
+      let shown = presentation(of: notification.request.identifier)
+    {
       completionHandler(shown)
     } else if let prior,
       prior.responds(
@@ -391,7 +405,14 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     withCompletionHandler completionHandler: @escaping @Sendable () -> Void
   ) {
     let request = response.notification.request
-    if deliverTap(
+    if remoteRequest(request) || response.exactReminderPath != nil,
+      let reminderDelegate,
+      reminderDelegate.responds(
+        to: #selector(Self.userNotificationCenter(_:didReceive:withCompletionHandler:)))
+    {
+      reminderDelegate.userNotificationCenter?(
+        center, didReceive: response, withCompletionHandler: completionHandler)
+    } else if deliverTap(
       identifier: request.identifier,
       actionId: response.actionIdentifier,
       userInfo: request.content.userInfo
@@ -511,7 +532,9 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       )
     }
     var validatedTapUrl: String?
-    if let tapUrl = reminder.tapUrl {
+    if let tapUrl = reminder.tapUrl, tapUrl.hasPrefix("/") {
+      validatedTapUrl = try exactValidateReminderPath(tapUrl)
+    } else if let tapUrl = reminder.tapUrl {
       validatedTapUrl = try exactValidateNotificationTapUrl(
         tapUrl,
         allowedSchemes: allowedSchemes,
@@ -621,8 +644,10 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   ) async throws {
     try args.validate()
     let time = try ExactReminderTime(at: args.at, daily: args.daily)
+    // Refuse an external destination before asking for permission.
+    let path = try args.tapUrl.map(exactValidateReminderPath)
     let reminder = ExactLocalReminder(
-      id: args.id, title: args.title, body: args.body ?? "", time: time)
+      id: args.id, title: args.title, body: args.body ?? "", time: time, tapUrl: path)
     guard args.requestPermission == true else {
       return try await scheduleLocal(reminder, context: context)
     }
@@ -672,5 +697,41 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       await self.postsDrained()
       if let targetCenter { self.router.detach(proxy, from: targetCenter) }
     }
+  }
+}
+
+final class ExactNotificationsModule: ExactModule {
+  var cancelPush: (() -> Void)?
+  private var session: ExactNotificationsSession?
+  /// Shows reminders in front from the start of the window, also those of an earlier run.
+  private var router: ExactNotificationsCenterRouter? = .attach(
+    to: UNUserNotificationCenter.current())
+
+  private func session(for call: CallContext) -> ExactNotificationsSession {
+    let current =
+      session
+      ?? ExactNotificationsSession(
+        sessionId: call.sessionId, generation: call.generation, allowedSchemes: [], allowedHosts: []
+      )
+    session = current
+    return current
+  }
+
+  func scheduleLocal(
+    context call: CallContext, args: ExactNotifications_ScheduleLocalArgs
+  ) async throws {
+    try await session(for: call).scheduleLocal(context: call, args: args)
+  }
+
+  func withdraw(_ id: String, _ call: CallContext) throws {
+    try session(for: call).cancelLocal(id: id, context: call)
+  }
+
+  override func destroy() {
+    cancelPush?()
+    session?.destroy()
+    session = nil
+    router?.detach(from: UNUserNotificationCenter.current())
+    router = nil
   }
 }

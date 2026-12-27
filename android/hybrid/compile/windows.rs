@@ -130,6 +130,7 @@ impl Features {
             plan.reads_event_facts()
                 .then_some("--cfg=exact_event_facts"),
         );
+        flags.extend(link::plan_uses_resize(plan).then_some("--cfg=exact_geometry_observers"));
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
@@ -836,11 +837,7 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
         fs::write(assets.join("launch.exls"), manifest).map_err(|e| e.to_string())?;
     }
     images(app, plan, Some(&assets.join("app_assets")))?;
-    for name in contract::Manifest::read(app)?.assets(app)? {
-        let to = assets.join(format!("app_{name}"));
-        io(fs::create_dir_all(to.parent().unwrap()), "stage assets")?;
-        io(fs::copy(app.join(&name), to), "stage assets")?;
-    }
+    crate::stage_assets(app, &assets)?;
     Ok(payload)
 }
 

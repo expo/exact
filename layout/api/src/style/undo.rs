@@ -29,8 +29,8 @@ struct HeightReaders {
     /// The box, or one inside it, may read the height of a box above it. Hidden and absolute
     /// boxes inside it count too.
     inside: bool,
-    /// The same, but not where the box has a height in pixels that its flex basis replaces:
-    /// that box may have been taken for one that ends the reading.
+    /// The same, but not where the box is a grid or has a height in pixels that its flex basis
+    /// replaces: it may have been taken for one that ends the reading.
     counted: bool,
     /// It is a growing item of a column: beside it, no other is excused.
     grows: bool,
@@ -462,7 +462,7 @@ impl SimpleTree {
             own,
             excuse,
             inside,
-            counted: inside && !s.size[1].is_nonneg_finite_px(),
+            counted: inside && !s.size[1].is_nonneg_finite_px() && s.display != Display::Grid,
             grows: column.is_some() && s.flex_grow > 0.,
             offset: s.position == Position::Relative
                 && [s.inset[0], s.inset[2]]
@@ -1193,6 +1193,7 @@ impl SimpleTree {
             | (u8::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
             | (u8::from(matches!(s.display, Display::Flex | Display::InlineFlex))
                 * SubtreeHints::NODE_NO_OWN_BLOCK_OFFER)
+            | (u8::from(s.is_wrapper()) * SubtreeHints::NODE_WRAPPER)
             | s.cold_flex_flags()
     }
 

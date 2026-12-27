@@ -1,5 +1,5 @@
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -168,6 +168,23 @@ const embedded = `component App:
         text "Space"
       text "Tail" id="tail"
 `;
+// An app that makes nothing inert, as a fragment of a page that does.
+const guest = `component App:
+  state total = 0
+  state words = "a"
+  action add(n: number):
+    total = total + n
+  action word(value: string):
+    words = value
+  view:
+    column:
+      button "Open" testId="open" commandfor="panel" command="show-modal"
+      text \`\${total} \${words}\` testId="read"
+      input value=words input=word aria-label="Behind" testId="behind"
+      dialog id="panel" aria-label="Panel":
+        button "Add" press=add(1) testId="add"
+        input value=words input=word aria-label="Words" testId="field"
+`;
 // Pages whose script comes in files: one with two routes of much text fetches them at the first input,
 // and one whose route reads data fetches them at once.
 const waiting = (head, view, body = '', declared = '') => `${declared}component App:
@@ -207,22 +224,128 @@ const sites = {
 `, '', '      input value=words input=word aria-label="Words"\n' + branches(name => `        text ${name === 'about' ? 'item.title' : '"Home"'}\n`),
     `${routes}type Item = {\n  title: string,\n}\nsource read(id: string) -> Item:\n  url "https://routes.example/items/{id}"\n`),
 };
+// Every other thing a person can do, on the page and in its dialog. A person's drags reach a list, a
+// box and a target for files, and the app plays media and mounts views of its own.
+const zone = (place, indent) => `column gesture="swipe(right)" swiperight=note("swipe") testId="${place}-swipe" height=30 width=200:
+  text "Swipe"
+column pan=move panrelease=panned testId="${place}-pan" height=30 width=200:
+  text "Pan"
+column id="${place}-sheet" width=200 height=tall box-sizing="border-box":
+  column heightDragFor="${place}-sheet" heightrelease=sized testId="${place}-height" height=30 width=200:
+    text "Height"
+list id="${place}-items" width=200 display="flex" flex-direction="row" flex-wrap="wrap" reorderdrop=order:
+  for item in ["a", "b"] key=item:
+    column width=100 height=30:
+      button "Move" reorderFor="${place}-items" touch-action="none" testId=\`${place}-\${item}\` aria-label=item
+button "Buzz" press=note("press") -exact-press-haptic="selection" testId="${place}-buzz"
+column dragenter=note("enter") drop=note("drop") testId="${place}-drop" height=30 width=200:
+  text "Drop"
+video "assets/tone.wav" muted=true loop=true paused=false testId="${place}-media" width=20 height=20
+demo-view message=told width=60 height=20 testId="${place}-view"`.replace(/^/gm, ' '.repeat(indent));
+const acts = `component App:
+  state log = ""
+  state shut = false
+  state tall = 60
+  action note(word: string):
+    log = log + word + " "
+  action move(dx: number, dy: number):
+    log = log
+  action panned(vx: number, vy: number):
+    log = log + "pan "
+  action sized(h: number, v: number):
+    log = log + "height "
+  action order(item: string, before: string?):
+    log = log + "order "
+  action told(data: string):
+    log = log + "view "
+  action open:
+    showModal("panel")
+  action lock:
+    shut = true
+  view:
+    column:
+      button "Open" testId="open" press=open
+      button "Show" testId="show" commandfor="panel" command="show-modal"
+      text log testId="read"
+      column inert=true dragenter=note("behind-enter") drop=note("behind"):
+${zone('behind', 8)}
+        dialog id="panel" testId="panel" aria-label="Panel":
+          button "Lock" press=lock testId="lock"
+          column inert=shut:
+${zone('live', 12)}
+`;
+const demo = `export const abi = 1;
+export const roster = {'demo-view': {}};
+export function create(tag, element, props, emit) {
+  element.textContent = 'View';
+  element.onclick = () => emit(8, 'pressed');
+  return {};
+}
+export function setProps() {}
+export function destroy() {}
+`;
+// One second of silence.
+function tone() {
+  const wave = Buffer.alloc(16044);
+  wave.write('RIFF');
+  wave.writeUInt32LE(16036, 4);
+  wave.write('WAVEfmt ', 8);
+  [16, 0x10001, 8000, 16000, 0x100002].forEach((word, i) => wave.writeUInt32LE(word, 16 + 4 * i));
+  wave.write('data', 36);
+  wave.writeUInt32LE(16000, 40);
+  return wave;
+}
+// Tabs of an open dialog that stands in a tab list, and a popover that keeps Tab, with a dialog in it.
+// WebKit on macOS skips buttons without an explicit tab stop by default.
+const nested = `component App:
+  action open:
+    showModal("panel")
+  action reveal:
+    showPopover("menu", source="reveal")
+  action ask:
+    showModal("inner")
+  view:
+    column:
+      row role="tablist" aria-label="Pages":
+        button "One" role="tab" aria-selected=true testId="one" press=open
+        button "Two" role="tab" aria-selected=false testId="two"
+        dialog id="panel" aria-label="Panel":
+          button "Three" role="tab" aria-selected=true testId="three"
+          button "Four" role="tab" aria-selected=false testId="four"
+      column inert=true:
+        dialog id="outer" aria-label="Outer":
+          button "Reveal" id="reveal" testId="reveal" press=reveal
+          column id="menu" popover="auto" data-ui-focus-cycle="true":
+            input aria-label="First" testId="first"
+            button "Last" testId="last" tabindex=0 press=ask
+            dialog id="inner" aria-label="Inner":
+              input aria-label="Only" testId="only"
+              button "Done" testId="done" tabindex=0
+      button "Outer" testId="open-outer" commandfor="outer" command="show-modal"
+`;
 // A part of the script that waits, in each of these pages.
 const doors = {split: 'async function verifiedRegion(', data: 'd.held=[]'};
-const sources = {page, shaped, routed, embedded, presses: early(), edits: early(field)};
+const sources = {page, shaped, routed, embedded, nested, guest, presses: early(), edits: early(field)};
 
 const app = mkdtempSync(resolve(tmpdir(), 'exact-inert-dialog-'));
 const modes = ['release', 'development'];
 const engines = (process.env.EXACT_INERT_ENGINES ?? 'chromium,firefox').split(',');
 const html = {};
 beforeAll(() => {
-  writeFileSync(resolve(app, 'app.json'), '{"app":{"id":"dev.exact.test.inert-dialog","name":"InertDialog"},"web_shortcuts":{},"host":{"web":{}}}');
+  writeFileSync(resolve(app, 'app.json'), '{"app":{"id":"dev.exact.test.inert-dialog","name":"InertDialog"},"web_shortcuts":{},"data":["ui-focus-cycle"],"host":{"web":{}}}');
   const cli = webPublisher(process.env.EXACT_BIN);
-  for (const [name, source] of Object.entries({...sources, ...sites})) {
-    writeFileSync(resolve(app, 'app.contract'), source);
+  const parts = resolve(app, 'parts');
+  for (const dir of ['assets', 'modules/web']) mkdirSync(resolve(parts, dir), {recursive: true});
+  writeFileSync(resolve(parts, 'app.json'), '{"app":{"id":"dev.exact.test.inert-parts","name":"InertParts"},"modules":["demo-view"]}');
+  writeFileSync(resolve(parts, 'assets/tone.wav'), tone());
+  writeFileSync(resolve(parts, 'modules/web/index.js'), demo);
+  for (const [name, source] of Object.entries({...sources, ...sites, acts})) {
+    const from = name === 'acts' ? parts : app;
+    writeFileSync(resolve(from, 'app.contract'), source);
     for (const mode of name in sites ? ['release'] : modes) {
       const out = resolve(app, name, mode);
-      const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, ...(mode === 'release' ? [] : ['--dev'])], {cwd: root});
+      const result = Bun.spawnSync([cli, '--static-web', 'build', from, '--out', out, ...(mode === 'release' ? [] : ['--dev']),
+        ...(name === 'guest' ? ['--fragment', 'guest'] : [])], {cwd: root});
       expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
       html[`${name} ${mode}`] = readFileSync(resolve(out, 'index.html'), 'utf8');
     }
@@ -231,8 +354,8 @@ beforeAll(() => {
 afterAll(() => rmSync(app, {recursive: true, force: true}));
 
 // Opens `text` and runs `check`. With `stall`, the bytes from that text on wait for `arrive`. The
-// scripts of `site` wait for `load`.
-async function visit(engine, text, check, stall, site) {
+// scripts of `site` wait for `load`, and the files of `parts` do not.
+async function visit(engine, text, check, stall, site, parts) {
   const rest = Promise.withResolvers(), scripts = Promise.withResolvers();
   const at = stall ? text.lastIndexOf(stall) : text.length;
   expect(at).toBeGreaterThan(0);
@@ -243,6 +366,8 @@ async function visit(engine, text, check, stall, site) {
       await scripts.promise;
       return new Response(Bun.file(resolve(site, pathname.slice(1))));
     }
+    const part = parts && pathname !== '/' && Bun.file(resolve(parts, pathname.slice(1)));
+    if (part && await part.exists()) return new Response(part);
     return new Response(pathname === '/favicon.ico' ? null : new ReadableStream({async start(body) {
       body.enqueue(new TextEncoder().encode(text.slice(0, at)));
       await rest.promise;
@@ -438,3 +563,110 @@ for (const engine of engines) test(`${engine}: input in the dialog before the sc
     expect(await visit(engine, ancestors(text), check(...acts), '<script>(()=>{'), name).toBe(lost);
   }
 }, 60000);
+
+// What the page hears of each act in one place, whether its media plays and how often it vibrated.
+const act = async (page, node, read, place) => {
+  const heard = [];
+  let before = await read();
+  const drag = async (id, dx = 0, dy = 0) => {
+    const box = await node(`${place}-${id}`).boundingBox(), x = box.x + 20, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    if (dx || dy) await page.mouse.move(x + dx, y + dy, {steps: 10});
+    await page.mouse.up();
+  };
+  const drop = () => node(`${place}-drop`).evaluate(target => {
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['a'], 'a.txt'));
+      target.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, composed: true, dataTransfer}));
+    }
+  });
+  for (const step of [() => drag('swipe', 160), () => drag('pan', 60), () => drag('height', 0, -20),
+    () => drag('a', 130), () => drag('buzz'), drop, () => drag('view')]) {
+    await step();
+    // An act that nothing hears leaves nothing to wait for.
+    await page.waitForTimeout(60);
+    const now = await read();
+    heard.push(now.slice(before.length).trim());
+    before = now;
+  }
+  return heard.join();
+};
+const plays = node => node.evaluate(media => !media.paused);
+for (const engine of engines) for (const mode of modes) {
+  test(`${engine} ${mode}: drags, media, views and cues work in the dialog alone`, async () => {
+    const site = resolve(app, 'acts', mode), all = 'swipe,pan,height,order,press,enter drop,view';
+    const check = async (page, node, read) => {
+      await page.evaluate(() => { window.cues = 0; navigator.vibrate = () => { cues++; return true; }; });
+      await page.waitForFunction(() => document.querySelector('[data-testid=live-swipe]').$gestureDetach);
+      // The browser opens and closes the dialog without a turn of the app.
+      const media = paused => page.waitForFunction(paused => document.querySelector('[data-testid=live-media]').paused === paused, paused);
+      await node('show').click();
+      await media(false);
+      await page.keyboard.press('Escape');
+      await media(true);
+      await node('open').click();
+      await media(false);
+      expect(await plays(node('behind-media'))).toBe(false);
+      expect(await act(page, node, read, 'live')).toBe(all);
+      expect(await page.evaluate(() => cues)).toBe(1);
+      // The dialog covers the page, so the pointer finds the dialog there. Only the drop comes from a script.
+      expect(await act(page, node, read, 'behind')).toBe(',,,,,,');
+      await press(page, node('lock'));
+      await media(true);
+      expect(await act(page, node, read, 'live')).toBe(',,,,,,');
+      expect(await page.evaluate(() => cues)).toBe(1);
+    };
+    await visit(engine, html[`acts ${mode}`], check, undefined, undefined, site);
+  }, 60000);
+
+  test(`${engine} ${mode}: arrows and Tab stay in the topmost dialog or popover`, async () => {
+    const check = async (page, node) => {
+      const at = () => page.evaluate(() => document.activeElement.dataset.testid);
+      const go = async (...names) => {
+        const path = [];
+        for (const name of names) { await page.keyboard.press(name); path.push(await at()); }
+        return path.join(' ');
+      };
+      await node('one').focus();
+      expect(await go('ArrowRight', 'ArrowLeft')).toBe('two one');
+      await node('one').click();
+      await node('three').focus();
+      // The dialog has no tab list of its own.
+      expect(await go('ArrowRight', 'ArrowLeft')).toBe('three three');
+      await page.keyboard.press('Escape');
+      await node('open-outer').click();
+      await press(page, node('reveal'));
+      await node('first').evaluate(n => n.focus());
+      expect(await go('Tab', 'Tab', 'Tab')).toBe('last first last');
+      await press(page, node('last'));
+      await node('only').evaluate(n => n.focus());
+      expect(await go('Tab', 'Shift+Tab')).toBe('done only');
+      // The browser decides what follows the last control of a modal dialog.
+      await node('done').evaluate(n => n.focus());
+      expect(await node('done').evaluate(n => {
+        const tab = new KeyboardEvent('keydown', {key: 'Tab', bubbles: true, cancelable: true});
+        n.dispatchEvent(tab);
+        return tab.defaultPrevented;
+      })).toBe(false);
+    };
+    await visit(engine, html[`nested ${mode}`], check);
+  }, 60000);
+}
+
+for (const engine of engines) for (const mode of modes) {
+  test(`${engine} ${mode}: a fragment works in its dialog while the page around it is inert`, async () => {
+    const check = async (page, node, read) => {
+      await node('open').click();
+      await page.evaluate(() => { host.inert = true; });
+      await press(page, node('add'));
+      await append('x')(page, node('field'));
+      const inside = await read();
+      await node('behind').evaluate(n => { n.value = 'late'; n.dispatchEvent(new Event('input', {bubbles: true})); });
+      return [inside, await read()];
+    };
+    const text = `<!doctype html><div id="host"><div id="guest">${html[`guest ${mode}`]}</div></div>`;
+    expect(await visit(engine, text, check)).toEqual(['1 ax', '1 ax']);
+  }, 60000);
+}

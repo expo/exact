@@ -329,13 +329,13 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             #[cfg(feature = "tray")]
-            Action::Status(node, generation) => self.press_placed(node, generation),
+            Action::Status(_, node, generation) => self.press_placed(node, generation),
             #[cfg(feature = "tray")]
             Action::Kept(kept, restores) => self.follow_kept(!kept, kept, restores),
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
                 reminders::open(&mut self.engine, &url);
-                self.settle()
+                self.finish_link(url.split_once('#').map(|(_, part)| part.to_owned()))
             }
             #[cfg(feature = "commands")]
             Action::Open(_, url) => {

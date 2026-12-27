@@ -16,14 +16,14 @@ use crate::test_driver::{
 use crate::test_faults::{
     browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
 };
-use contract_syntax::{Span, Step, TapForm, TestDecl};
+use contract_syntax::{Span, Step, StreamEvent, TapForm, TestDecl};
 use exact_diag::Severity;
 use exact_engine_api::{CallFailure, CapabilityInfo, FailureKind, Reply, Ticket, Work};
 use exact_js_value::Shape;
 pub use exact_plan::Plan;
 use exact_session_host::Host;
 use std::cell::LazyCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod checks;
 mod gestures;
@@ -54,6 +54,8 @@ enum Action<'a> {
 
 pub trait Browser: Host {
     fn plan(&self) -> Result<&Plan, String>;
+    /// The resources of the page that read a stream declared in `event_streams`.
+    fn streams(&self) -> &[String];
     /// The storage key of a persisted state, whether it belongs to the window, and its text.
     fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem>;
     fn configure(&mut self, launch: &Value) -> Result<(), Unset>;
@@ -84,8 +86,9 @@ pub struct PageRequest {
     pub work: Work<CapabilityInfo>,
     /// The app still waits for the reply.
     pub live: bool,
-    /// Asks for a stream of events, which `answer fetch` cannot give.
-    pub stream: bool,
+    /// Asks for a stream, which `answer fetch` cannot give. Holds the index of the resource that
+    /// reads it, or nothing for a socket that `app.ts` opens itself.
+    pub stream: Option<Option<usize>>,
     /// A package call that `app.ts` makes, which no deferral holds.
     pub imported: bool,
     /// A `fetch` in the page that the app has no record of, and whether a function of `app.ts` was
@@ -180,6 +183,11 @@ fn input<'a>(step: &Step, root: &Path) -> Option<Result<Action<'a>, String>> {
     Some(Ok(Action::Input(record, name)))
 }
 
+/// Whether the page of a test can open with this preference.
+fn opens_with(preference: &str) -> bool {
+    ["prefers-color-scheme", "prefers-reduced-motion", "pointer"].contains(&preference)
+}
+
 fn preflight<'a>(
     source: &str,
     test: &'a TestDecl,
@@ -202,7 +210,8 @@ fn preflight<'a>(
                 open = (*span, Action::Open(location));
                 continue;
             }
-            Step::AnswerFetch { .. }
+            Step::AnswerEvents { .. }
+            | Step::AnswerFetch { .. }
             | Step::FailFetch { .. }
             | Step::PassFetch { .. }
             | Step::AnswerCall { .. }
@@ -234,15 +243,7 @@ fn preflight<'a>(
             | Step::TimeZone { .. }
             | Step::Locale { .. }
             | Step::Stored { .. } => continue,
-            Step::Prefer { name, .. }
-                if index < launch.len()
-                    && matches!(
-                        name.as_str(),
-                        "prefers-color-scheme" | "prefers-reduced-motion" | "pointer"
-                    ) =>
-            {
-                continue
-            }
+            Step::Prefer { name, .. } if index < launch.len() && opens_with(name) => continue,
             Step::Burst { steps: inputs, .. } => {
                 steps.push((step.span(), Action::Burst(true)));
                 for step in inputs {
@@ -270,6 +271,11 @@ fn preflight<'a>(
                 }
                 if let Some(why) = step.host_refusal("web") {
                     return Err((span, why));
+                }
+                if let Step::Prefer { name, value, .. } = step {
+                    if opens_with(name) {
+                        return Err((span, format!("`prefer {name} {value}` sets how the page opens. Move it to the launch lines, above the first input, check or other step of the test.")));
+                    }
                 }
                 let line = source
                     .lines()
@@ -328,6 +334,7 @@ struct Requests {
     held: Vec<Answered>,
     replies: DeferredReplies<Answered>,
     sends: DeferredSends<Answered>,
+    streams: Streams,
     watch: Unarranged,
     /// A `burst` sends its inputs before any reply lands.
     burst: bool,
@@ -344,6 +351,7 @@ impl Requests {
             held: Vec::new(),
             replies: Default::default(),
             sends: Default::default(),
+            streams: Default::default(),
             watch: Default::default(),
             burst: false,
         }
@@ -395,8 +403,14 @@ impl Requests {
                 self.pass(browser, journal, (work, reply))?;
                 continue;
             }
-            if request.stream || !request.live {
+            if request.stream.is_some() || !request.live {
                 table.observe_fetch(&work);
+                let held = table.before_data;
+                drop(table);
+                if let Some(index) = request.stream.flatten().filter(|_| request.live) {
+                    self.streams
+                        .open(browser, work.capability.ticket, index, held)?;
+                }
                 continue;
             }
             let release = match call {
@@ -404,7 +418,7 @@ impl Requests {
                 false => Release::Fetch(&work),
             };
             let mut given = None;
-            let found = table.deliver(release, |reply, _| {
+            let found = table.deliver(release, work.capability.ticket, |reply, _| {
                 given = Some(reply);
                 Ok(None)
             });
@@ -432,10 +446,7 @@ impl Requests {
         (work, reply): Answered,
     ) -> Result<(), Problem> {
         // The page asks for its session even if the app reads no account.
-        let data = match &reply {
-            None => work.url != "exactAccount",
-            Some(reply) => !matches!(reply, Reply::Failed { .. }),
-        };
+        let data = reply.is_some() || work.url != "exactAccount";
         if data && self.faults.lock().before_data {
             self.held.push((work, reply));
             return Ok(());
@@ -479,6 +490,7 @@ impl Requests {
         for held in std::mem::take(&mut self.held).into_iter().filter(live) {
             self.pass(browser, journal, held)?;
         }
+        self.streams.release(browser)?;
         self.serve(browser, journal, true)
     }
 
@@ -553,6 +565,8 @@ impl Requests {
         mut now: f64,
         until: f64,
     ) -> Result<(), Problem> {
+        // A stream that waits for its first events has them at their times within this step.
+        self.streams.release(browser)?;
         let mut fired = 0;
         loop {
             let clock = ask_clock(browser, json!({"until":until,"fired":fired}))?;
@@ -575,8 +589,11 @@ impl Requests {
         let mut table = self.faults.lock();
         table.failed_call = None;
         table.before_data = false;
+        table.answers.clear();
+        table.settled.clear();
         self.watch.reload(table.hits.len());
         self.held.clear();
+        self.streams.held.clear();
         self.replies = Default::default();
         self.sends = Default::default();
     }
@@ -593,13 +610,87 @@ impl Requests {
     }
 
     /// Put what the replies themselves found before the step that failed.
-    fn report(&self, finished: bool, result: &mut TestResult) {
+    fn report(self, finished: bool, result: &mut TestResult) {
         let mut table = self.faults.lock();
         let mut found = if finished { table.unmet() } else { Vec::new() };
         found.append(&mut table.errors);
         found.append(&mut result.failures);
         result.failures = found;
         result.hits = std::mem::take(&mut table.hits);
+        result.watch = self.watch;
+    }
+}
+
+/// The events that `answer events` gives each stream of the page.
+#[derive(Default)]
+struct Streams {
+    /// By resource, as the page takes them: a time, `value`, `close` or `error`, and the text.
+    rules: BTreeMap<String, Vec<(u32, &'static str, String)>>,
+    /// The resources whose connection a rule breaks.
+    broken: BTreeSet<String>,
+    /// The streams that opened during `before data`, which holds their events.
+    held: Vec<Value>,
+}
+
+impl Streams {
+    fn arm(
+        &mut self,
+        browser: &dyn Browser,
+        name: &str,
+        events: &[(u32, StreamEvent)],
+    ) -> Result<(), Problem> {
+        if !browser.streams().iter().any(|stream| stream == name) {
+            let plan = browser.plan().map_err(Problem::Incomplete)?;
+            let mut resources = plan.resources.iter();
+            let source = resources.find(|r| plan.str(r.name) == name);
+            let module = source.and_then(|r| plan.module_named(plan.str(r.source)));
+            return Err(match module.is_some_and(|m| m.live) {
+                true => Problem::Incomplete(format!("A browser test runs the module that {name:?} reads, so `answer events` cannot replace its stream. Run this case with `exact test` without a host.")),
+                false => Problem::Failed(format!("No stream resource named {name:?}. Use a resource declared in event_streams.")),
+            });
+        }
+        if let Some((_, StreamEvent::Error)) = events.last() {
+            self.broken.insert(name.into());
+        }
+        let events = events.iter().map(|(at, event)| match event {
+            StreamEvent::Value(json) => (*at, "value", json.clone()),
+            StreamEvent::Close => (*at, "close", String::new()),
+            StreamEvent::Error => (*at, "error", String::new()),
+        });
+        self.rules.insert(name.into(), events.collect());
+        Ok(())
+    }
+
+    /// Open the stream that the resource asked for, unless no step gives it events.
+    fn open(
+        &mut self,
+        browser: &mut dyn Browser,
+        ticket: Ticket,
+        index: usize,
+        held: bool,
+    ) -> Result<(), Problem> {
+        let plan = browser.plan().map_err(Problem::Incomplete)?;
+        let name = plan.resources.get(index).map(|row| plan.str(row.name));
+        if let Some(events) = name.and_then(|name| self.rules.get(name)) {
+            (self.held).push(json!({"play_stream":{"ticket":ticket,"events":events}}));
+        }
+        match held {
+            true => Ok(()),
+            false => self.release(browser),
+        }
+    }
+
+    fn release(&mut self, browser: &mut dyn Browser) -> Result<(), Problem> {
+        for stream in std::mem::take(&mut self.held) {
+            (browser.ask(&stream)).map_err(|e| Problem::browser("stream", e))?;
+        }
+        Ok(())
+    }
+
+    /// Whether the test itself broke the stream of this resource.
+    fn broke(&self, name: &str, message: &str) -> bool {
+        self.broken.contains(name)
+            && ["Stream interrupted", "WebSocket closed: 1006"].contains(&message)
     }
 }
 
@@ -692,6 +783,20 @@ fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
     let renamed = plan.map(renamed).unwrap_or_default();
     let names = names.map(|name| renamed.get(name).copied().unwrap_or(name));
     json!(names.collect::<Vec<_>>())
+}
+
+/// The paths of the page's own origin that the case answers. The page holds only these requests of
+/// `app.ts`, because it also loads its own files.
+fn local_answers(test: &TestDecl) -> Value {
+    let paths = test.steps.iter().filter_map(|step| match step {
+        Step::AnswerFetch { prefix, method, .. } => Some((prefix, method.as_ref())),
+        Step::FailFetch { prefix, .. } => Some((prefix, None)),
+        _ => None,
+    });
+    let paths = paths.filter(|(prefix, _)| prefix.starts_with('/'));
+    paths
+        .map(|(prefix, method)| json!({"prefix":prefix,"method":method}))
+        .collect()
 }
 
 fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Problem)> {
@@ -808,6 +913,10 @@ pub(super) fn run(
                 if calls != json!([]) {
                     settings["calls"] = calls;
                 }
+                let local = local_answers(test);
+                if local != json!([]) {
+                    settings["local"] = local;
+                }
                 settings
             }
             Err((span, problem)) => {
@@ -887,6 +996,8 @@ pub(super) fn run(
                 }
             }
         }
+        // Only `expect no failures` needs a page whose failures can be read.
+        let _ = checks::observe(&mut **browser, &mut requests);
         requests.report(finished, result);
         if result.unknown.is_none() {
             result.checkpoint = Some(journal.checkpoint());
@@ -993,6 +1104,9 @@ impl<'a> Action<'a> {
             Ok(result)
         };
         match self {
+            Self::Reply(Step::AnswerEvents {
+                resource, events, ..
+            }) => requests.streams.arm(browser, resource, events)?,
             Self::Reply(step) => {
                 requests.faults.lock().arm(step);
             }
@@ -1015,12 +1129,14 @@ impl<'a> Action<'a> {
                 browser
                     .ask(&json!({"resize":{"width":width,"height":height}}))
                     .map_err(|why| Problem::browser("resize", why))?;
+                journal.resized(width, height);
                 inputs.push(format!("resize {width}x{height}"));
                 requests.serve(browser, journal, true)?;
             }
             Self::Reload(url) => {
+                let observed = checks::observe(browser, requests);
                 if requests.faults.lock().watch_failures {
-                    checks::observe(browser, requests)?;
+                    observed?;
                 }
                 browser
                     .ask(&json!({"reload":true}))

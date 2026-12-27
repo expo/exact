@@ -68,11 +68,17 @@ pub struct PreflightDiagnostic {
     pub name: Option<String>,
     // Keep the manifest pointer for preflight and the authored call for the compiler.
     call: Option<Box<(PathBuf, Span)>>,
+    /// Where `file` holds a refusal that the source loader located.
+    span: Option<Span>,
 }
 
 impl PreflightDiagnostic {
     /// A refusal in authored source has a span in place of a manifest pointer.
     pub fn source_span(&self) -> Option<Span> {
+        self.call_span().or(self.span)
+    }
+
+    pub(crate) fn call_span(&self) -> Option<Span> {
         let (_, span) = self.call.as_deref()?;
         self.pointer.is_empty().then_some(*span)
     }
@@ -108,7 +114,7 @@ impl PreflightDiagnostic {
                 format!("{}: {}", self.pointer, self.remedy)
             },
             file: Some(self.file.into_boxed_path()),
-            span: Default::default(),
+            span: self.span.unwrap_or_default(),
             related: Box::new([]),
         }
     }
@@ -120,8 +126,10 @@ pub fn preflight(app: &Path, target: Option<&str>) -> Result<(), Vec<PreflightDi
 }
 
 pub(crate) fn source_diagnostic(error: CompileError, path: &Path) -> PreflightDiagnostic {
+    let span = (error.file.is_some() && error.span.line > 0).then_some(error.span);
     let file = error.file.map_or_else(|| path.into(), PathBuf::from);
     PreflightDiagnostic {
+        span,
         code: error.id,
         file: file.canonicalize().unwrap_or(file),
         pointer: String::new(),
@@ -761,6 +769,7 @@ impl ModuleRequirements {
                     name: Some(name.into()),
                     remedy: local::PUSH_REFUSAL.into(),
                     call: Some(Box::new((file, span))),
+                    span: None,
                 });
                 return;
             }
@@ -795,6 +804,7 @@ impl ModuleRequirements {
                     remedy,
                     name: Some(name.into()),
                     call: call.map(|(file, span)| Box::new((file.into(), span))),
+                    span: None,
                 });
             }
             for (operation, call) in &package.operations {
@@ -809,6 +819,7 @@ impl ModuleRequirements {
                     remedy,
                     name: Some(name.into()),
                     call: call.map(|(file, span)| Box::new((file.into(), span))),
+                    span: None,
                 });
             }
         }
@@ -818,6 +829,14 @@ impl ModuleRequirements {
             let Some(&call) = package.operations.get(operation.operation.name.as_str()) else {
                 continue;
             };
+            let refused = |target: &&str| {
+                let op = &operation.operation.name;
+                crate::module_targets::call_refusal(name, op, target).is_some()
+            };
+            // A call that no target answers needs no permission.
+            if !targets.is_empty() && targets.iter().all(refused) {
+                continue;
+            }
             let slice_name = operation.slice.as_str();
             let first_visit = reached.insert(slice_name);
             if let Some(slice) = self.slices.get(&operation.slice) {
@@ -839,11 +858,14 @@ impl ModuleRequirements {
                                 pointer: pointer.into(),
                                 remedy: if browser && slice_name == local::webview::BROWSER {
                                     crate::module_targets::browser_refusal(target) + &kept
+                                } else if name == local::NOTIFICATIONS && matches!(slice_name, "badge" | "push") {
+                                    format!("Remove `{op}` from `{name}` on `{target}`. {reason}{kept}")
                                 } else {
                                     format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}{kept}")
                                 },
                                 name: Some(name.into()),
                                 call: call.map(|(file, span)| Box::new((file.into(), span))),
+                                span: None,
                             });
                         }
                     }
@@ -1117,6 +1139,7 @@ impl<'a> Issues<'a> {
             remedy,
             name,
             call: None,
+            span: None,
         });
     }
 

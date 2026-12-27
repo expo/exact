@@ -112,6 +112,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         result: Result<Vec<SlotsId>, exact_core_plan::ActionError>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        let hostless = self.hostless_input();
         let session = self.session.as_mut().expect("mounted target");
         let changed = match result {
             Ok(changed) => changed,
@@ -121,6 +122,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 exact_core_plan::EventError::MissingHandler(EventKind::Message),
             )) => return Verdict::Accepted,
             Err(error) => {
+                // As on the web, an event that nobody listens to does nothing in an app. A session
+                // without a host refuses it, so that a test names the missing handler.
+                use exact_core_plan::{ActionError, EventError};
+                let unheard = matches!(error, ActionError::Event(EventError::MissingHandler(_)));
                 self.log.refused.push((
                     self.log.next_index(),
                     refusal::Reason::Action(ActionRefusal::new(
@@ -129,7 +134,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         false,
                     )),
                 ));
-                return Verdict::CommitRefused;
+                return match unheard && !hostless {
+                    true => Verdict::Dropped,
+                    false => Verdict::CommitRefused,
+                };
             }
         };
         let offset_only =
@@ -137,7 +145,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.append_writes(&changed, writes);
         let windows = self.project_changes(&changed, offset_only);
         #[cfg(not(exact_core_no_std))]
-        self.collect_host_commands(Some(id));
+        self.collect_host_commands(Some((id, kind)));
         self.apply_changes(windows);
         #[cfg(all(exact_native, exact_invokers, not(exact_core_no_std)))]
         if kind == EventKind::Press && self.view.dialogs.selected && !changed.is_empty() {

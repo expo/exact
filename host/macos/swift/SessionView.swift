@@ -65,7 +65,7 @@ final class SessionView: SessionViewBase {
   var wakeStorage, imageLoaderStorage, vectorStoreStorage, fontRegistryStorage: AnyObject?
   var originStartupStorage, toolbarHostStorage, controlServerStorage: AnyObject?
   var menuHostStorage, dialogHostStorage, dragDropHostStorage: AnyObject?
-  var workspaceStorage, boxShadowHostStorage: AnyObject?
+  var workspaceStorage, boxShadowHostStorage, canonicalStorage: AnyObject?
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
   let fileDrops = MacFileDrops()
@@ -209,6 +209,7 @@ final class SessionView: SessionViewBase {
     retiredViews = MacRetiredViews()
     glassBackdrops = MacGlassBackdrops()
     fieldMaterials = MacFieldMaterials()
+    closeMacCanonical(self)
     closeClipboardWriter(self)
     cancelAppClock(self)
     callsStorage = nil
@@ -401,6 +402,7 @@ final class SessionView: SessionViewBase {
       return
     }
     resizeViewport(session)
+    showMacCanonical(self)
   }
 
   private func resizeViewport(_ session: UnsafeMutableRawPointer) {
@@ -418,6 +420,7 @@ final class SessionView: SessionViewBase {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     refreshAllAppearances()
+    showMacCanonical(self)
   }
 
   private(set) var textScale: CGFloat = 1
@@ -632,8 +635,13 @@ final class SessionView: SessionViewBase {
     case 10...15, 53, 83: sharing.apply(self, kind, arg)
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
-    case 2: focusMacNodeById(arg, notifyEngine: true)
-    case 60: selectMacFieldText(self, arg)
+    case 2, 60:
+      if routeSheets.holdFocus(self, arg, selectAll: kind == 60) { return }
+      if kind == 60 {
+        selectMacFieldText(self, arg)
+      } else {
+        focusMacNodeById(arg, notifyEngine: true)
+      }
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
     case 86...89, 103: frameCommands.apply(self, kind, arg)
@@ -969,7 +977,9 @@ final class SessionView: SessionViewBase {
         content.layer?.backgroundColor = (own ?? .windowBackgroundColor).cgColor
       }
     }
+    let still = stillMacCanonical(self)
     cacheMacDisplay(self, content, area, picture)
+    for (layer, contents) in still { layer.contents = contents }
     if bare { content.layer?.backgroundColor = nil }
   }
 

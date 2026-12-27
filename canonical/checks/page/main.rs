@@ -1,5 +1,8 @@
 //! Draws pages of apps to pictures, without what the canonical renderer refuses, which
 //! it names. `canonical/README.md` says how to run it.
+#[path = "../tests/support/area.rs"]
+#[allow(dead_code)]
+mod area;
 #[path = "../tests/support/device.rs"]
 #[allow(dead_code)]
 mod device;

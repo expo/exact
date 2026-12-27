@@ -14,13 +14,11 @@ mod ui {
 
 // The probe supplies its own session and snapshot so it can inject individual hit faults.
 // Keep the presenters and their Swift conditions from the app that exercises them.
-fn hit_inputs() -> Result<(Vec<String>, String)> {
+fn hit_inputs() -> Result<Vec<String>> {
     let app = root().join("apple/tool/tests/appearance/hit/app.contract");
     let build = BuildAction::LinkOwn(Own::Core);
     let linked = Linked::of(build, Options::release(true), &app, &included_sources())?;
     let mut args = Vec::new();
-    let mut structure = None;
-    let mut route = None;
     for name in linked.names {
         if let Some(flag) = name.strip_prefix("-D ") {
             // The snapshot double has no accessibility tree, paint boxes or styled runs.
@@ -40,22 +38,8 @@ fn hit_inputs() -> Result<(Vec<String>, String)> {
             continue;
         };
         let path = root().join(&name);
-        // The session and navigation controller doubles replace the files containing these
-        // helpers. Use the implementations selected by the build, even after a file split.
-        let text = fs::read_to_string(&path)?;
-        if let Some(start) = text.find("  func isStructure(") {
-            let (method, _) = text[start..]
-                .split_once("\n  }")
-                .expect("end of isStructure");
-            structure = Some(format!("extension SessionView {{\n{method}\n  }}\n}}"));
-        }
-        if let Some(line) = text
-            .lines()
-            .find(|line| line.starts_with("@MainActor func routePage<"))
-        {
-            route = Some(line.to_owned());
-        }
         let presenter = match folder {
+            "accessibility" => file.starts_with("Navigation"),
             "scroll" | "controls" | "gradient" | "hover" | "selection" | "transform" | "glass" => {
                 true
             }
@@ -79,9 +63,7 @@ fn hit_inputs() -> Result<(Vec<String>, String)> {
             args.push(path.display().to_string());
         }
     }
-    let structure = structure.expect("the UIKit session defines isStructure");
-    let route = route.expect("the UIKit navigator defines routePage");
-    Ok((args, format!("{structure}\n{route}")))
+    Ok(args)
 }
 
 #[test]
@@ -160,6 +142,7 @@ typealias SceneScrollBase = ChainScroll
 typealias SceneContentBase = UIView
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func bindLinkDestination(_: SessionView, _: UIView) {}
+@MainActor func routePage(_ page: UIViewController?) -> UIViewController? { page }
 @MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
     if policy & 4 != 0 {
         return LayoutPan { [weak host] sample in
@@ -316,9 +299,8 @@ typealias PlatformLabel = UILabel
 "#,
         include_str!("HitSession.swift")
     );
-    let (inputs, helpers) = hit_inputs()?;
+    let inputs = hit_inputs()?;
     let probe_swift = probe_swift.replace("// Gesture input", &gesture::swift());
-    let probe_swift = format!("{probe_swift}\n{helpers}\n");
     fs::write(dir.join("Probe.swift"), probe_swift).map_err(|e| e.to_string())?;
 
     let sdk = crate::sdk_tool(

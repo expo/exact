@@ -47,8 +47,9 @@ use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
-    png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
+    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still,
+    packaged_sources, png, png_pixels, raster, sources as image_sources, still, Images, Raster,
+    Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{invalid_socket_url, read_url, socket_url, web_link};
@@ -180,6 +181,13 @@ pub enum Provider {
 
 pub fn reads_page(plan: &Plan) -> bool {
     plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
+}
+
+/// Whether a command only changes the colours of its window, so that a window without other
+/// commands can take it.
+#[cfg(any(feature = "activities", feature = "signed-live"))]
+pub(crate) fn recolours(name: &str, arguments: u64) -> bool {
+    matches!((name, arguments), ("setScheme", 1) | ("setMode", 2))
 }
 
 #[derive(Default, PartialEq)]
@@ -995,6 +1003,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     continue;
                 }
                 if style == Scale && photo_scales.contains(&(index as u32)) {
+                    continue;
+                }
+                if exact_core_plan::selection_binding(p, &b) {
                     continue;
                 }
                 let gesture = gestured.contains(&(index as u32));

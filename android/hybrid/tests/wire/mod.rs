@@ -148,6 +148,8 @@ pub struct Audio {
     pub flags: u32,
     pub volume: f32,
     pub rate: f32,
+    #[cfg(exact_media_seek)]
+    pub position: f32,
     pub src: String,
     #[cfg(exact_audio_level)]
     pub id: String,
@@ -202,6 +204,9 @@ pub struct Mirror {
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
     #[cfg(all(exact_native, exact_native_views))]
     pub native_views: Option<exact_android::native_views::NativeViewTail>,
+    /// The views whose colours the last delta sent: whether each is dark, and its authored accent.
+    #[cfg(all(exact_native, exact_native_views))]
+    pub native_colours: Vec<(u32, bool, Option<u32>)>,
 }
 
 pub(super) fn field_hints_len(bytes: &[u8]) -> usize {
@@ -793,6 +798,8 @@ impl Mirror {
                         flags: r.u32(),
                         volume: r.f32(),
                         rate: r.f32(),
+                        #[cfg(exact_media_seek)]
+                        position: r.f32(),
                         src: r.string(),
                         #[cfg(exact_audio_level)]
                         id: r.string(),
@@ -855,6 +862,9 @@ impl Mirror {
                         for _ in 0..r.u32() {
                             let _length = r.f32();
                         }
+                    }
+                    if pflags & 32 != 0 {
+                        let _place = [r.u32(), r.u32(), r.u32()];
                     }
                 }
             }
@@ -938,6 +948,16 @@ impl Mirror {
         #[cfg(all(exact_native, exact_native_views))]
         {
             self.native_views = None;
+            self.native_colours.clear();
+            let colours = exact_android::native_views::NATIVE_COLOURS_TAIL_MAGIC.to_le_bytes();
+            if bytes[r.at..].starts_with(&colours) {
+                r.at += 4;
+                for _ in 0..r.u32() {
+                    let (node, flags, argb) = (r.u32(), r.u8(), r.u32());
+                    let accent = (flags & 2 != 0).then_some(argb);
+                    self.native_colours.push((node, flags & 1 != 0, accent));
+                }
+            }
             if r.at + 4 <= bytes.len()
                 && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap())
                     == NATIVE_VIEW_TAIL_MAGIC

@@ -59,6 +59,7 @@ pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD
 pub mod dataset;
 mod decorations;
 mod disabled_look;
+mod drawn;
 pub mod editor_grammar;
 mod edits;
 mod entry;
@@ -152,6 +153,7 @@ pub use timers::timer_interval;
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
+mod transform_motion;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
@@ -323,7 +325,7 @@ pub(crate) struct Lowerer<'a> {
     /// The `keyframes` declarations, by name, with what each animates (LLP 1055 D5).
     pub keyframes: BTreeMap<String, Vec<exact_motion::Property>>,
     /// The `keyframes` that set `transform`, which is no [`exact_motion::Property`].
-    pub transform_keyframes: std::collections::BTreeSet<String>,
+    pub transform_motion: transform_motion::TransformMotion,
     /// The file's `fn` declarations, by name, expanded inline at each call
     /// (LLP 1017 P5), each with its body's repeated calls bound once.
     pub fns: BTreeMap<&'a str, (&'a FnDecl, &'a Expr)>,
@@ -557,7 +559,7 @@ fn lower_with_sites(
         atoms: BTreeMap::new(),
         atom_scopes: file.atom_scopes.clone(),
         keyframes: BTreeMap::new(),
-        transform_keyframes: Default::default(),
+        transform_motion: Default::default(),
         fns: file
             .fns
             .iter()
@@ -736,6 +738,7 @@ fn lower_body<'a>(
         sites.access_details = references.details;
         sites.slider_marks = references.marks;
         sites.field_suggestions = references.suggestions;
+        sites.date_suggestions = references.dates;
         sites.picker_suggestions = references.picker;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
@@ -1098,6 +1101,7 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.bake_texts()?;
+    l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.
     if !l.errors.is_empty() {
         return Err(Vec::new());

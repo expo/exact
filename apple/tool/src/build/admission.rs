@@ -106,7 +106,11 @@ pub(super) fn admit(
         own.config.event_streams = (manifest.native_streams(&compiled.0, standalone, development))
             .map_err(|why| Failure::finding(why, &fix))?;
         let bytes = compiled.0.encode();
-        if origin.as_ref().is_none_or(|o| o.account_sources) {
+        if !shared_host {
+            own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
+                .map_err(|why| Failure::finding(why, &fix))?;
+        }
+        if own.config.queries.is_none() && origin.as_ref().is_none_or(|o| o.account_sources) {
             app_bytecode = app_bytecode::resolve(
                 app_dir,
                 &compiled.0,
@@ -180,10 +184,13 @@ pub(super) fn admit(
             app_dir,
             has_canvas,
             has_world,
-            (origin.is_none() && (has_canvas || has_world)).then_some(manifest),
+            (origin.is_none() && has_canvas).then_some(manifest),
             refusals,
             &check,
         )?;
+        own.packages
+            .check_widget_product(manifest)
+            .map_err(Failure::check)?;
         own.packages
             .select_share_claim(&compiled.0, &manifest.json, origin.is_some())
             .map_err(Failure::check)?;

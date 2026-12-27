@@ -5,6 +5,7 @@ pub(crate) mod admission;
 mod bootstrap;
 #[path = "control/facts.rs"]
 mod facts;
+mod inert;
 pub(crate) use facts::unconditional;
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
@@ -19,7 +20,8 @@ mod adopt;
 #[path = "control/doors.rs"]
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
-pub(crate) use facts::Inert;
+pub(crate) use facts::holds_dialog;
+pub(crate) use inert::Inert;
 #[path = "control/ordinary.rs"]
 mod ordinary;
 #[path = "control/submit.rs"]
@@ -777,7 +779,7 @@ impl Hooks {
         format!(
             "n.oninput=e=>{{{reader}{observed}\
              if(n.composing&&!e.isComposing)return finish(e);\
-             if(typeof n._ending==='string'){{const end=n._ending;n._ending=false;if(n.value===end)return}}\
+             const end=n._ending;n._ending=false;if(n.value===end)return;\
              return controlRun(n,e,n._input);}};"
         )
     }
@@ -808,7 +810,7 @@ impl Hooks {
         let hold = self.activates_early();
         #[rustfmt::skip]
         let postpone = if (plain || input_writes) && hold {
-            "if(n.composing||n._hold){return}"
+            "if(n.composing||n._hold)return;"
         } else if hold {
             "if(n.composing||n._hold){if(write)n._owed=true;return}"
         } else if text_offer || self.editable {
@@ -884,9 +886,14 @@ impl Hooks {
             "if(n.type==='range'){const p=r._picks?.held.get(n);if(p?.input&&p.at===p.site(n._k??n.dataset.k??n.dataset.x))return;}",
         );
         let [typing, outside] = self.typing();
+        let unchanged = if has_debt || self.range {
+            &format!("{{{clear_owed}{record}return}}")
+        } else {
+            "return;"
+        };
         let writer = format!(
             "function controlRepair(n,write=false){{{replay}{postpone}{click}{typing}{select}{checked}{paint}}}\
-             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{drag}{outside}{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
+             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{drag}{outside}{supersede}if(n._reading===value{same_shape}){unchanged}{invalidate}{publish_repair}}}"
         );
         let offer = pick(self.change, "function controlOffer(n,p){n._offer=p;if(p)controlOffers.add(n);else controlOffers.delete(n);}function controlRetire(n){if(n._offer){n._ended=n._edit;controlOffer(n,null);}}");
         let retire = pick(self.change, "controlRetire(n);");
@@ -1101,6 +1108,14 @@ impl Hooks {
             pick(send, "function controlSend(n,type,p,early){return controlRun(n,{type,early,stopPropagation(){}},early||n['_'+type],p);}"),
             &writer, &events, &early_activate,
         ].concat();
+        // Some pages repair a control only when it differs, whoever asks.
+        let script = if writer.replace("writeTextarea", "").matches("write").count() == 1 {
+            script
+                .replace("(n,write=false)", "(n)")
+                .replace("controlRepair(n,true)", "controlRepair(n)")
+        } else {
+            script
+        };
         Ok(owned(&script).into_owned())
     }
 
@@ -1365,12 +1380,16 @@ impl Hooks {
 }
 
 fn compact_parts(template: &str, parts_: &[(&str, &str)]) -> Result<String, String> {
+    // A part can end in `else `, so the end of a line keeps its space.
     Ok(parts(template, parts_)?
         .lines()
         .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
         .collect())
 }
 
+#[cfg(test)]
+mod inert_tests;
 #[cfg(test)]
 #[path = "control_hooks_tests.rs"]
 mod tests;

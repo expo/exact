@@ -19,7 +19,8 @@ nothing.
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| `copyText` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `copyText` | Not with account operations | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Plain and module apps](#copy-text) | Yes |
+| [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -193,7 +194,9 @@ instead of reading it. Standalone iOS, macOS and Android apps without
 collections can also follow the network with `networkChanges()` from
 [`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
 reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
-also omit Canvas drawers, `surfaces` and `worlds`.
+also omit Canvas drawers in `data/`. For iOS and macOS, build an app with
+`surfaces` or `worlds` [from an Exact
+checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 
 On iOS, `visibilityState` is `"hidden"` while the window's
 [scene](https://developer.apple.com/documentation/uikit/uiscene/activationstate-swift.enum)
@@ -461,6 +464,15 @@ component App:
 completes. Add the `clipboard.write` grant to `app.json`. The app does not
 need to list `@exact/clipboard`.
 
+The web refuses `copyText` alongside account operations. iOS refuses it with
+`surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
+`collection`. On Linux, an app that uses `copyText` can have
+plain views, text fields, HTTP requests, context menus, a status item and
+`local/*` modules. `exact check linux` refuses it beside a `collection`,
+`app.ts`, Rust queries, reminders, motion, `openWindow`, `exactPage()`, live
+activities, signed updates, games, and controls such as `select` or a
+checkbox.
+
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
 text of the copy in progress.
@@ -486,6 +498,8 @@ component App:
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
+iOS and macOS apps with a `collection` refuse it, as do iOS apps with
+`surfaces`, `worlds` or a `canvas` drawer.
 
 ```contract
 component App:
@@ -745,7 +759,7 @@ and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
 On the web, in a standalone iOS or Mac app and on Android, a `video`
-reports `play`, `pause`, `ended`, `error`, `timeupdate` and
+reports `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and
 `durationchange`. They also fire when the viewer uses the playback
 controls:
 
@@ -765,13 +779,43 @@ component App:
       text `${seconds} s`
 ```
 
+`playing` fires each time the picture begins to run: after a start, a wait
+for data and a move. Its action can take the position in seconds.
+
+The system's controls on iOS and macOS have a speed menu, as some browsers
+do. `ratechange` gives the action the speed that the viewer chose, also
+while the video is paused. Bind it to `playbackRate`, and the next video
+starts at that speed too:
+
+```contract
+component App:
+  state lesson = 1
+  state speed = 1
+  action changed(rate: number):
+    speed = rate
+  action next:
+    lesson = lesson + 1
+  view:
+    column:
+      video src=`https://example.com/lesson-${lesson}.mp4` controls=true playbackRate=speed ratechange=changed
+      text `${speed}×`
+      button "Next" press=next
+```
+
+`ratechange` also fires when the app itself sets another speed. It works on
+the web and in a standalone iOS or Mac app. Android's playback controls have
+no speed menu, so `exact check android` refuses it.
+
+Between your own changes, the player keeps what the viewer chose. A new
+`loop` leaves a video paused or muted, and at its speed and volume.
+
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
 accept `disablepictureinpicture`, and Android also accepts `poster`.
 
-`startTime` and `endTime` play one part of a file on the web and in a
-standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
+`startTime` and `endTime` play one part of a video on the web and in a
+standalone iOS, Mac or Android app. Linux and Windows refuse both settings.
 A character can keep all its moves in one file and go from one to the next.
 
 ```contract
@@ -805,11 +849,15 @@ show the whole file.
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
 iOS and macOS keep the last valid selection (initially the whole file)
-without sending an error. They treat a nonfinite time as an omitted bound.
+without sending an error. Android plays the whole file for an invalid
+range, including a start at or beyond the end of the file. A development
+build logs a warning once per video. The native hosts treat a nonfinite
+time as an omitted bound.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
-  Before any other part, the last frame can stay for a frame or two.
+  Before any other part, the last frame can stay for a frame or two. On
+  Android it stays until the player has found the new place, also in a loop.
 - To start the new part at once, also call `fastSeek` with a time in it.
 - `loop=true` repeats the part until you set a new one.
 - `ended` fires each time a part ends and does not repeat. If no other
@@ -821,9 +869,43 @@ other apps on the web, iOS and macOS.
 
 The `audio` element plays sound on the web, in standalone iOS apps and on
 Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
-`volume`, `playbackRate` and `currentTime`, and handle `play`, `pause`,
-`ended`, `error`, `timeupdate` and `durationchange`. On iOS and Android,
-either omit `controls` or set it to the literal `false`.
+`volume`, `playbackRate` and `currentTime`, and handle `play`, `playing`,
+`pause`, `ended`, `error`, `timeupdate` and `durationchange`. On iOS and
+Android, either omit `controls` or set it to the literal `false`.
+
+`playing` fires each time the sound begins to run: after a start, a wait
+for data and a move. Its action can take the position in seconds. `play`
+can fire earlier, while the sound still loads.
+
+In a standalone iOS app, give `audio` a `startTime` and an exclusive
+`endTime` in seconds. The player stops there and sends `ended`, even at
+half speed or during background playback. Changing the times replaces
+the current sentence immediately. Use `fastSeek` to replay the same
+sentence while it plays.
+
+```contract
+component App:
+  state paused = true
+  state from = 12.4
+  state until = 13.05
+  action replay:
+    paused = false
+    fastSeek("lesson", from)
+  action nextLine:
+    from = 14
+    until = 14.6
+    paused = false
+  action halted:
+    paused = true
+  view:
+    column:
+      audio "assets/chapter.wav" id="lesson" startTime=from endTime=until playbackRate=0.5 paused=paused pause=halted ended=halted
+      button "Replay" press=replay
+      button "Next line" press=nextLine
+```
+
+Seeks stay inside the range. Omit both times for normal playback and
+set `currentTime` to the position where the lesson should resume.
 
 On iOS and the web, use `waiting=waitForData playing=resume` to show
 a spinner while the sound buffers. A slow start sends `play`, then
@@ -889,11 +971,10 @@ changes and when a new `src` is ready. Keep it apart from the state that
 player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `metadata`. Omit `waiting` and `playing` there. `exact check`
-refuses `currentTime` there. Call `fastSeek` instead, also before the
-sound has loaded. Playback pauses while another page covers the element,
-and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
-in a `dialog` plays only while the dialog is open.
+`playbackRate`, `currentTime` and `metadata`. Omit `waiting`. `fastSeek` also
+works before the sound has loaded. Playback pauses while another page
+covers the element, and `pause` does not fire. A modal sheet leaves it
+playing, and an `audio` in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 On the web, iOS and Android, a level bar or a mouth can

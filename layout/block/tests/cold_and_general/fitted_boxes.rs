@@ -116,3 +116,43 @@ fn a_button_that_nothing_gives_a_width_is_as_wide_as_its_title() {
         assert_boxes(node(button(display), vec![words]), &expected);
     }
 }
+
+/// A `max-content` width on either box keeps the text on one line, however narrow the room is.
+#[test]
+fn a_box_as_wide_as_another_that_fits_its_content_holds_it() {
+    let keywords = [SizeKeyword::FitContent, SizeKeyword::MaxContent].map(LengthValue::Keyword);
+    let unbroken = (220., 200., 16.);
+    for display in KINDS {
+        for outer_width in keywords {
+            for inner_width in keywords {
+                for (width, broken) in [
+                    (320., unbroken),
+                    (150., (150., 130., 32.)),
+                    (50., (60., 40., 80.)),
+                ] {
+                    let fits = [outer_width, inner_width] == [keywords[0]; 2];
+                    let (w, title, h) = if fits { broken } else { unbroken };
+                    let mut outer = fitted(Display::Block);
+                    outer.size[0] = outer_width;
+                    outer.padding = [0., 4., 0., 4.].map(px);
+                    let mut inner = fitted(display);
+                    inner.size[0] = inner_width;
+                    inner.padding = [0., 6., 0., 6.].map(px);
+                    let mut page = style(Display::Block);
+                    page.size[0] = px(width);
+                    let button = node(inner, vec![text(style(Display::Block))]);
+                    let tree = node(page, vec![node(outer, vec![button, box_of(40., 16.)])]);
+                    assert_cold_with_blocks(&tree);
+                    let expected = [
+                        [0., 0., width, h + 16.],
+                        [0., 0., w, h + 16.],
+                        [4., 0., w - 8., h],
+                        [6., 0., title, h],
+                        [4., h, 40., 16.],
+                    ];
+                    assert_boxes(tree, &expected);
+                }
+            }
+        }
+    }
+}
