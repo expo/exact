@@ -157,6 +157,13 @@ fn seeded_sources(
         "a limited textarea must insert its own paste",
     );
     seed(
+        "split-grapheme",
+        "FieldGraphemes.swift",
+        "guard events & 32 != 0",
+        "guard !$active, events & 32 != 0",
+        "paste Aか\u{3099} kept Aか",
+    );
+    seed(
         "late-mark",
         "Links.swift",
         "limitMark { super.setMarkedText($0, selectedRange: $1) }",
@@ -374,6 +381,14 @@ fn seeded_sources(
         "($active ? .left : textAlignment($0.alignment - 1))",
         ("alignment", "textarea lost its right alignment"),
         ("field-alignment", "field lost its right alignment"),
+    );
+    editor(
+        "Links.swift",
+        "input",
+        "oldView !== inputView",
+        "!$active && oldView !== inputView",
+        ("input-mode", "textarea missed the switch to keyboard 1"),
+        ("field-input-mode", "input missed the switch to keyboard 1"),
     );
     editor(
         "Links.swift",
@@ -724,7 +739,10 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     .map(|file| swift.join(file))
     .to_vec();
     sources.push(manifest.join("../keyboard/LeavingField.swift"));
+    sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
+    sources.push(manifest.join("../controls/FieldLimit.swift"));
+    sources.push(manifest.join("../controls/FieldGraphemes.swift"));
     sources.push(manifest.join("../controls/FieldPaste.swift"));
     sources.push(manifest.join("tests/s2_textarea/Length.swift"));
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));

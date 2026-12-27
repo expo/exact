@@ -820,7 +820,9 @@ impl Model {
             };
             let keys = self.keyboard.as_ref().map(|k| k.held()).unwrap_or_default();
             let border = [x - p.rect.x as f32, y - p.rect.y as f32];
-            let release = keys.release([x, y], Some(border), self.clicks.count);
+            let mut release = keys.release([x, y], Some(border), self.clicks.count);
+            let locks = self.keyboard.as_ref().map_or(0, |map| map.locks());
+            release.modifiers |= self.clicks.pointer() | locks;
             let _ = self.input.send(Action::Click(t, release));
             return;
         }
@@ -857,6 +859,7 @@ impl Model {
             self.clicks = Default::default();
         }
         self.clicks.begin(target, x, y, Instant::now());
+        self.clicks.touch = self.touch.is_some();
         self.start_selection(x, y);
         if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
             // Pointer focus in a compiled list has no focus ring. A duplicate

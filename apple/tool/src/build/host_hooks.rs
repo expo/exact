@@ -433,7 +433,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str(if self.frame_timers {
                 include_str!("../../../swift/FrameWake.swift")
             } else {
-                "struct FrameWake {\n  @inline(__always) func present(_: SessionView, _: UnsafeMutableRawPointer) {}\n  @inline(__always) func wakes(_: SessionView, _: WakeArm, leeway: Double) -> Bool { false }\n}\n"
+                "struct FrameWake {\n  @inline(__always) func present(_: SessionView, _: UnsafeMutableRawPointer) {}\n  @inline(__always) func applied(_: () -> Void) {}\n  @inline(__always) func wakes(_: SessionView, _: WakeArm, leeway: Double) -> Bool { false }\n}\n"
             });
         }
         if self.clock {

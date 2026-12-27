@@ -23,6 +23,8 @@
 -keep class exact.android.TogglesKt
 -keep class exact.android.SliderKt
 -keep class exact.android.SpinbuttonKt
+-keep class exact.android.StateWordsKt
+-keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost
@@ -143,6 +145,13 @@
 }
 -keep class dev.exact.shell.ExactWorldGlyphs {
     *;
+}
+-keep class dev.exact.shell.ExactAppSurface {
+    private static native <methods>;
+    private void onNativeMessage();
+}
+-keep class exact.android.SurfaceNative {
+    public static native <methods>;
 }
 -keep class exact.android.ExactNativeViewHost
 -keep class exact.android.ExactModule

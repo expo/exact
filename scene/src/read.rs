@@ -4,6 +4,7 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
+use exact_sort::SmallSort;
 
 /// Each scroller's live offset, which the platform owns while it scrolls.
 pub type Offset<'a> = &'a dyn Fn(u32) -> (f32, f32);
@@ -755,7 +756,7 @@ impl Snapshot {
     }
 
     #[inline]
-    fn paint_rank(&self, node: u32) -> i64 {
+    pub(crate) fn paint_rank(&self, node: u32) -> i64 {
         self.row::<PaintOrder>(node).map_or(0, |(r, _)| r.rank)
     }
 
@@ -785,7 +786,7 @@ impl Snapshot {
             spill.extend(children.iter().map(|&c| (self.paint_rank(c), c)));
             spill.as_mut_slice()
         };
-        ranked.sort_by_key(|&(rank, _)| rank);
+        ranked.small_sort_by_key(|&(rank, _)| rank);
         Some(ranked)
     }
 

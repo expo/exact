@@ -16,6 +16,8 @@ macro_rules! reject_if {
 
 mod activity;
 mod build;
+mod canvas_capture;
+pub use canvas_capture::canvas_capture;
 pub mod command;
 mod delivery;
 mod game;
@@ -141,7 +143,8 @@ pub use native_views::{
     check_manifests, library::build_rust_modules, stage_android_native_views, stage_hybrid,
 };
 pub use world_table::{
-    generate_world_table, parse_app_worlds, world_stem, Baker, GeneratedWorldTable, WorldSpec,
+    generate_world_table, parse_app_worlds, surfaces, world_stem, Baker, GeneratedWorldTable,
+    WorldSpec,
 };
 
 impl Sizes {

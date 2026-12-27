@@ -32,6 +32,7 @@
 extern crate alloc;
 
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
+use exact_sort::SmallSort;
 mod answers;
 mod components;
 mod defaults;
@@ -964,7 +965,7 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 
 pub use sources::{
     account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, RUNNER_OWNED_SOURCES,
+    ResourceSource, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {
@@ -1231,7 +1232,7 @@ impl Plan {
                     }
                 }
             });
-            found.sort_unstable();
+            found.small_sort();
             found.dedup();
         }
         found

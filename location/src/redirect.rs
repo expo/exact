@@ -84,9 +84,8 @@ impl<'a> RedirectTable<'a> {
                 }
             }
             let target = routes.row(rule.to_route)?;
-            let target_captures: BTreeSet<&str> = parts(target.pattern)
-                .filter_map(|s| s.strip_prefix(':'))
-                .collect();
+            let target_captures =
+                exact_sort::small_set(parts(target.pattern).filter_map(|s| s.strip_prefix(':')));
             let mut mapped = BTreeSet::new();
             for &(dst, src) in rule.param_map {
                 if !captures.contains(src) || !target_captures.contains(dst) || !mapped.insert(dst)

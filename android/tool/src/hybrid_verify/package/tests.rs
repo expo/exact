@@ -689,7 +689,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
         let bit = u8::from(enabled);
         let probe = format!(
             r#"root=$1 stage=$2 nv_stage=$2/modules
-world_game="" android_jar="" kotlin_stdlib=""
+drawn="" android_jar="" kotlin_stdlib=""
 has_frame_tabs=0 has_local_calls=0
 has_image_sizes={bit} has_frames={bit} has_placement={bit}
 has_field_commands={bit} has_list_reveals={bit} has_native_views={bit}
@@ -735,6 +735,7 @@ unzip -q "$stage/app-classes.jar" -d "$stage/archive"
     assert!(plain.contains("ElementActionsStubKt"));
     assert!(plain.contains("AccessSetsStubKt"));
     assert!(plain.contains("ButtonValueStubKt"));
+    assert!(plain.contains("DescriptionStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {

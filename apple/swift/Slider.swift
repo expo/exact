@@ -86,11 +86,31 @@ final class SceneSlider: UISlider {
   /// A slider on screen keeps its old fill until its style or its size changes.
   private func redrawTrack() {
     guard #available(iOS 26, *) else { return }
-    sliderStyle = .thumbless
-    sliderStyle = .default
+    let style: UISlider.Style = linksSliderThumbless() ? sliderStyle : .default
+    sliderStyle = style == .thumbless ? .default : .thumbless
+    sliderStyle = style
   }
 
   @objc private func begin() { drag = Drag(start: lastValue) }
+
+  fileprivate func syncThumb(_ form: ExactSceneFormControl) {
+    guard linksSliderThumbless(), #available(iOS 26, *) else { return }
+    let style: UISlider.Style = form.flags & (1 << 3) != 0 ? .thumbless : .default
+    if sliderStyle != style { sliderStyle = style }
+  }
+
+  private func finishDrag() -> Drag? {
+    let ended = drag
+    drag = nil
+    // The latest face can arrive before the scene echoes the last input.
+    if linksSliderThumbless(), ended?.deferred == true,
+      let scene = host?.snapshot, scene.node(identity.node)?.generation == identity.generation,
+      let form: ExactSceneFormControl = scene.row(identity.node, .formcontrol)
+    {
+      syncThumb(form)
+    }
+    return ended
+  }
 
   private func matchesLastValue(_ x: Float) -> Bool {
     guard let steps else { return x == lastValue }
@@ -99,8 +119,11 @@ final class SceneSlider: UISlider {
 
   @objc private func moved() {
     if isTracking && drag == nil { begin() }
-    let next = steps?.snapped(value) ?? value
-    if steps != nil {
+    var next = steps?.snapped(value) ?? value
+    if let limits = sliderLimits(host?.snapshot, identity.node) {
+      next = limits.min > limits.max ? lastValue : min(limits.max, max(limits.min, next))
+    }
+    if steps != nil || next != value {
       // UIKit can read back a different Float even after setting the exact maximum.
       value = next
     }
@@ -113,8 +136,7 @@ final class SceneSlider: UISlider {
   }
 
   @objc private func end() {
-    guard let ended = drag else { return }
-    drag = nil
+    guard let ended = finishDrag() else { return }
     if !matchesLastValue(ended.start) {
       send(.controlchange)
     } else if ended.deferred && !ended.sentInput {
@@ -123,8 +145,7 @@ final class SceneSlider: UISlider {
   }
 
   @objc private func cancel() {
-    guard let start = drag?.start else { return }
-    drag = nil
+    guard let start = finishDrag()?.start else { return }
     let changed = !matchesLastValue(start)
     value = start
     lastValue = start
@@ -151,6 +172,7 @@ extension SessionView {
       slider.drag?.deferred = true
       return
     }
+    slider.syncThumb(form)
     slider.minimumValue = form.min
     slider.maximumValue = form.max
     slider.steps = form.step > 0 ? RangeSteps(form) : nil

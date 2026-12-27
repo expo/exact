@@ -9,6 +9,7 @@ use crate::asm::{Asm, Expansion};
 use crate::generated::*;
 use crate::value::Value;
 use crate::{Bytes, Code, Plan, PlanError, StrId};
+use exact_sort::SmallSort;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -1043,7 +1044,7 @@ impl PlanBuilder {
     /// [`LooksRow::held`] and [`LooksRow::up`] read the state.
     pub fn set_looks(&mut self, id: NodesId, looks: &[(u8, Vec<BindingsRow>)]) {
         let mut looks: Vec<_> = looks.iter().collect();
-        looks.sort_by_key(|(state, _)| *state);
+        looks.small_sort_by_key(|(state, _)| *state);
         for (state, bindings) in looks {
             let bstart = self.plan.bindings.len() as u32;
             self.plan.bindings.to_mut().extend_from_slice(bindings);

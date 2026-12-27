@@ -70,7 +70,8 @@ pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 pub use control_hooks::{
-    length_override, standalone_search_hooks, text_input_hints, HEADER_SELECTION,
+    emit_slider_limits, length_override, standalone_search_hooks, text_input_hints,
+    HEADER_SELECTION,
 };
 pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
 #[path = "field_hooks.rs"]
@@ -389,6 +390,8 @@ pub(super) struct SwiftHooks {
     pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub slider_thumbless: bool,
+    pub slider_limits: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -653,6 +656,14 @@ impl SwiftHooks {
         if self.snap {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
+        }
+        if self.scroll
+            && self.owner.element_scroll
+            && (self.owner.resize_end || self.owner.reloadable)
+        {
+            let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
+            out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
+            scroll = "ResizeScroll";
         }
         let row_reveal = self.owner.smooth_row || self.owner.reloadable;
         let end_reveal =

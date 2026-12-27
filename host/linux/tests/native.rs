@@ -612,3 +612,47 @@ fn a_framed_field_keeps_the_ink_of_its_own_ground_without_a_label_painter() {
     let declined = paint_native(&view, Surface::default(), &mut |_, _, _| false);
     assert!(declined.frame == paint(&view).frame);
 }
+
+#[test]
+fn a_host_that_lays_the_backdrop_itself_gets_a_clear_page() {
+    use exact_linux::paint::{paint_native, Native, Surface, SCRIM};
+
+    struct Layers(bool);
+    impl Native for Layers {
+        fn veils(&self) -> bool {
+            self.0
+        }
+    }
+
+    let page = |rows: &str| {
+        let source = format!(
+            r##"component App:
+  view:
+    column width="100%" height="100%" background-color="#ff0000":
+      button "Ask" command="show-modal" commandfor="sure" autofocus=true
+      dialog id="sure" width=40 height=20 aria-label="Sure":
+{rows}        text "Sure?"
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut host = Host::boot(plan, "/", (), (), (160, 120)).unwrap();
+        host.frame().unwrap();
+        host.pointer_down(4., 4.).unwrap();
+        host.pointer_up(4., 4.).unwrap();
+        host.frame().unwrap();
+        [false, true].map(|layers| {
+            let painted = paint_native(&host.view(), Surface::default(), &mut Layers(layers));
+            *painted.frame.pixels.last().unwrap()
+        })
+    };
+    let over_red = |rgba: u32| {
+        let alpha = rgba & 255;
+        let mix = |shift: u32, below: u32| {
+            (((rgba >> shift) & 255) * alpha + below * (255 - alpha) + 127) / 255
+        };
+        0xff00_0000 | mix(24, 255) << 16 | mix(16, 0) << 8 | mix(8, 0)
+    };
+    let backdrop = "        ::backdrop:\n          background-color=\"#0000ff80\"\n";
+    assert_eq!(page(backdrop), [over_red(0x0000_ff80), 0xffff_0000]);
+    assert_eq!(page(""), [over_red(SCRIM); 2]);
+}

@@ -3,6 +3,7 @@ use crate::vocab::{float, PropId};
 use alloc::borrow::{Cow, ToOwned};
 use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
 use exact_core::scene_delta::StringProperty;
+use exact_core::SmallSort;
 use exact_core::{CoreFault, Ordered, SlotId, TimeWrite, Turn};
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
 use exact_schema::bars::TIME_FORMATS;
@@ -437,7 +438,7 @@ impl LiveTimes {
                 }
             }
         }
-        dirty.sort_unstable();
+        dirty.small_sort();
         dirty.dedup();
         let now = context.epoch_at_zero + now_ms;
         for id in dirty {

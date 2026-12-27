@@ -400,7 +400,8 @@ impl Prepared {
         };
         let mut run_payload_bytes: usize = 0;
         let mut prefix = crate::work::filled(work, 0., cells + 1).await;
-        let strut = shaper.metrics(styles[0].font.font);
+        let primary = shaper.primary(&styles[0].font);
+        let strut = shaper.metrics(primary);
         let mut metrics = Vec::new();
         let mut tabs = vec![];
         let mut spaced_hyphens = Vec::new();
@@ -540,7 +541,10 @@ impl Prepared {
         }
         let style_fonts = crate::work::collect(
             work,
-            later.iter().map(|style| shaper.metrics(style.font.font)),
+            later.iter().map(|style| {
+                let primary = shaper.primary(&style.font);
+                shaper.metrics(primary)
+            }),
         )
         .await;
         let has_edges = !itemization.edges.is_empty();

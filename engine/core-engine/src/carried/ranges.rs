@@ -82,6 +82,38 @@ pub(in super::super) fn sanitize_range_value(
     tidy(snapped).clamp(min, max)
 }
 
+/// Keep the step grid anchored at the track minimum. An inverted pair disables selection.
+#[cfg(all(exact_native, exact_slider_limits))]
+pub(in super::super) fn slider_limits(properties: &Properties) -> Option<(f64, f64)> {
+    let set = properties.carried()?;
+    let low = range_number(set.as_ref(), PropId::EnabledMin);
+    let high = range_number(set.as_ref(), PropId::EnabledMax);
+    if low.is_none() && high.is_none() {
+        return None;
+    }
+    let (min, max, step) = range_bounds_from_props(properties);
+    let low = low.unwrap_or(min).max(min);
+    let high = high.unwrap_or(max).min(max);
+    let snap = |x| sanitize_range_value(min, max, step, x);
+    let first = snap(low);
+    let last = snap(high);
+    let stride = step.unwrap_or(0.);
+    let first = if first < low {
+        snap(first + stride)
+    } else {
+        first
+    };
+    let last = if last > high {
+        snap(last - stride)
+    } else {
+        last
+    };
+    if first < low || last > high || first > last {
+        return Some((1., 0.));
+    }
+    Some((first, last))
+}
+
 /// Shared form-control row and authored state for native controls
 /// (`LLP 1258.001` D1, `P11`). Emits nothing for unpresented `Radio`.
 #[cfg(exact_native)]
@@ -131,6 +163,9 @@ pub(in super::super) fn form_control_row(
             };
             range_position(value, min, max, authored_state);
             let flags = 1 << 2;
+            #[cfg(any(not(exact_core_product), exact_slider_thumbless))]
+            let flags = flags
+                | (u32::from(properties.flag(PropId::SliderThumbless as u16) == Some(true)) << 3);
             #[cfg(any(not(exact_core_product), exact_slider_neutral))]
             let flags = flags | neutral_flags(properties, min, max);
             Some(FormControl::new(

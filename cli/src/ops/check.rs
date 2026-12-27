@@ -491,12 +491,14 @@ fn widgets(
 ) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
     let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
     let timelines = contract::snapshot::timelines(&entries, plan)?;
+    contract::snapshot::row_lists(manifest, plan)?;
     let product = if collection {
         Some("a collection")
     } else {
         exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
             .then_some("canvas drawers")
     };
+    contract::placed_widgets(manifest, plan, product.is_none())?;
     let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
     let missing = entries.iter().filter(|(kind, _)| !valued(kind));
     Ok(missing
@@ -786,8 +788,10 @@ fn check_report(
                     findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                 }
             }
-            let world = manifest.json.pointer("/worlds/world").is_some();
-            match exact_android_tool::minimum_sdk(&manifest.json, world) {
+            let surfaces = manifest.json["surfaces"].as_object();
+            let draws = manifest.json.pointer("/worlds/world").is_some()
+                || surfaces.is_some_and(|rows| !rows.is_empty());
+            match exact_android_tool::minimum_sdk(&manifest.json, draws) {
                 // Packaging checks these alongside the libraries produced by Gradle.
                 Ok(api) if request.verb == "check" || request.flags.get("plan") == Some(&true) => {
                     if let Err(message) = exact_android_tool::check_manifests(&plan, app_dir, api) {
@@ -1000,7 +1004,13 @@ fn check_report(
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
                     // The repair for every other host follows.
                     (_, "android", "value.style.fit") => None,
-                    _ => exact_macos::format_refusal_guidance(k).1,
+                    (_, "ios", _) => {
+                        ios::refusal_guidance(&plan, k, remaining.into_iter().flatten())
+                    }
+                    (_, "macos", _) => {
+                        exact_macos::refusal_guidance(&plan, k, remaining.into_iter().flatten())
+                    }
+                    _ => ios::format_refusal_guidance(k).1,
                 },
                 &mut findings,
             );
@@ -1182,6 +1192,11 @@ fn check_report(
                     files,
                 );
             }
+            if !is_origin {
+                if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {
+                    refuse(refusal.message, Some(refusal.key.into()), None, [].into());
+                }
+            }
             if let Some((key, message)) = android_url {
                 if is_origin || key != "command.openURL.reply" {
                     refuse(message, Some(key.into()), None, [].into());
@@ -1255,6 +1270,7 @@ fn check_report(
                 warned.extend(ios::development_styles(&plan, false));
                 let manifest = map.admitted_manifest().map(|(m, _)| m);
                 warned.extend(ios::unplaced_tabs(&plan, manifest));
+                warned.extend(ios::unread_menu_images(&plan));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = contract::by_message(warned).into_iter();
@@ -1263,6 +1279,11 @@ fn check_report(
                 let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
                 warning.range = ranges.next();
                 findings.push(ranges.fold(warning, |w, range| w.related(range, "Here too.")));
+            }
+            for (range, message) in map.backdrop_notes(host) {
+                let mut note = Diagnostic::new(ids::CHECK_WARNING, message);
+                note.range = Some(range);
+                findings.push(note);
             }
         }
     }

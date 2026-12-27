@@ -42,6 +42,23 @@ fn lower(plan: &Plan, fetch: Option<FetchLink>) -> Box<dyn Book> {
 }
 
 #[test]
+fn geometry_readers_choose_their_threshold_independently() {
+    for first in [1, 2] {
+        let mut b = PlanBuilder::new(0, 0);
+        let string = b.primitive(TypeKind::String);
+        let number = b.primitive(TypeKind::Number);
+        let ty = b.record("Seen", &[]);
+        let target = b.constant(&Value::str("words"));
+        let half = b.constant(&Value::Number(0.5));
+        let params = [string, number];
+        b.source("exactGeometry", &params[..first], ty);
+        b.resource("any", "exactGeometry", &[target], ty, None);
+        b.resource("half", "exactGeometry", &[target, half], ty, None);
+        lower(b.plan(), None);
+    }
+}
+
+#[test]
 fn only_scalar_module_calls_track_stream_samples() {
     use exact_core_data::{DataLink, DYNAMIC, HTTP_SENDS, READS};
     use exact_core_eval::lower;

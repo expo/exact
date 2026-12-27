@@ -1,6 +1,6 @@
 //! The extension that draws the `widgets` and `live_activities` of app.json (LLP 1126.000).
 use super::*;
-use contract::snapshot::{compile_drawn, timelines, Declaration, Entry};
+use contract::snapshot::{compile_drawn, row_lists, timelines, Declaration, Entry};
 use exact_apple_stamp::plist::{Entitlements, PlistOptions};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -38,7 +38,11 @@ fn activities(entries: &Entries) -> String {
 }
 
 /// The `WidgetBundle` that names each entry of app.json.
-fn bundle(widgets: &[&contract::Widget], activities: &str) -> String {
+fn bundle(
+    widgets: &[&contract::Widget],
+    kinds: &[contract::EntityKind],
+    activities: &str,
+) -> String {
     let hidden = exact_scene::state::HIDDEN;
     let mut swift =
         format!("import SwiftUI\nimport WidgetKit\nlet hiddenState: UInt32 = {hidden}\n");
@@ -46,6 +50,9 @@ fn bundle(widgets: &[&contract::Widget], activities: &str) -> String {
         swift += "import AppIntents\n";
     } else {
         swift += "struct WidgetSelection { func apply(_ session: UnsafeMutableRawPointer) -> Bool { true } }\n";
+    }
+    for kind in kinds {
+        swift += &choices::entity(kind, widgets);
     }
     for (index, widget) in widgets.iter().enumerate() {
         let words = || title(&widget.kind);
@@ -55,7 +62,7 @@ fn bundle(widgets: &[&contract::Widget], activities: &str) -> String {
         let families = families.collect::<Vec<_>>().join(", ");
         let kind = &widget.kind;
         let source = if let Some(configuration) = &widget.configuration {
-            swift += &choices::swift(widget, configuration);
+            swift += &choices::swift(widget, configuration, kinds);
             let intent = choices::intent(widget);
             format!("AppIntentConfiguration(kind: {kind:?}, intent: {intent}.self, provider: ChoicesProvider<{intent}>(kind: {kind:?}))")
         } else {
@@ -148,8 +155,11 @@ pub(crate) fn digests(
     return_if!(keys.iter().all(|(key, _)| manifest.json[key].get(0).is_none()) => Ok(Vec::new()));
     let manifest = crate::build::activities::for_plan(manifest, app, false);
     let entries = entries(app_dir, &manifest)?;
-    let saved = timelines(&entries, app)
-        .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
+    let refused = |errors: Vec<_>| Failure::check(contract::format_compile_errors(&errors));
+    let saved = timelines(&entries, app).map_err(refused)?;
+    let widgets = manifest.widgets()?;
+    let kinds = manifest.entity_kinds(&widgets)?;
+    let lists = row_lists(&manifest, app).map_err(refused)?;
     let declared = keys.iter().flat_map(|(key, name)| {
         let rows = manifest.json[key].as_array().into_iter().flatten();
         rows.map(move |widget| (name, widget))
@@ -158,7 +168,16 @@ pub(crate) fn digests(
         let kind = widget["kind"].as_str()?;
         let saved = saved.iter().find(|row| row.kind == kind);
         let saved = saved.map(|row| (&row.value, &row.resources));
-        let mut digest = Sha256::new_with_prefix(json!([widget, saved]).to_string());
+        // Without a row of the app the digest is that of an entry alone.
+        let mut binary = vec![json!(widget), json!(saved)];
+        let widget = widgets.iter().find(|widget| widget.kind == kind);
+        for (kind, list) in kinds.iter().zip(&lists) {
+            if widget.is_some_and(|widget| widget.offers(&kind.kind)) {
+                let words = (&kind.kind, &kind.title, &kind.within);
+                binary.push(json!([words, list.value, list.resources]));
+            }
+        }
+        let mut digest = Sha256::new_with_prefix(json!(binary).to_string());
         digest.update(plan(entries.get(kind)?));
         let digest = digest.finalize();
         Some(format!("{name}{kind}#{digest:x}"))
@@ -170,6 +189,7 @@ pub(crate) fn digests(
 fn module(
     work: &Path,
     entries: &Entries,
+    kinds: &[contract::EntityKind],
     sdk_name: &str,
     sdk: &str,
     triple: &str,
@@ -180,7 +200,7 @@ fn module(
     fs::write(work.join("Scene.swift"), scene)?;
     let widgets = widgets(entries);
     let activities = activities(entries);
-    let bundle = bundle(&widgets, &activities);
+    let bundle = bundle(&widgets, kinds, &activities);
     fs::write(work.join("Declared.swift"), bundle)?;
 
     let mut args = strings(&["--sdk", sdk_name]);
@@ -197,6 +217,9 @@ fn module(
     let choices = chooses(&widgets);
     if choices {
         optional.push("widget/WidgetChoices");
+    }
+    if !kinds.is_empty() {
+        optional.push("widget/WidgetRows");
     }
     if !activities.is_empty() {
         optional.extend(["activities/Attributes", "widget/ActivityView"]);
@@ -260,7 +283,8 @@ pub(super) fn package(
 
     let work = ctx.out.join("widgets");
     let triple = ctx.triple.replace(ctx.minimum_os, minimum_os);
-    let (mut args, choices) = module(&work, &entries, ctx.sdk_name, ctx.sdk, &triple)?;
+    let kinds = ctx.manifest.entity_kinds(&ctx.manifest.widgets()?)?;
+    let (mut args, choices) = module(&work, &entries, &kinds, ctx.sdk_name, ctx.sdk, &triple)?;
     let session = session(ctx.options.simulator, declared("live_activities"))?;
     args.push(session.display().to_string());
     if choices {

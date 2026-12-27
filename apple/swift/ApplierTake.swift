@@ -389,6 +389,10 @@ extension SessionView {
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
     publication.unapplied = false
     setViewportAck(self, acknowledge)
+    #if CLOCK && CAPTURED_CLOCK
+      let observer = acknowledgement
+      wake.applied { acknowledge(observer, .beforeWaiting) }
+    #endif
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
     if flushOwnerLayout(self, revision) || resizingDialog {

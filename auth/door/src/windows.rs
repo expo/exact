@@ -66,10 +66,15 @@ impl Engines for BTreeMap<u64, AccountEngine> {
     }
 }
 
+#[cfg(exact_root_settings)]
+pub(crate) type OpenSettings = fn(&str) -> Arc<dyn RootSettings>;
+
 /// An account's partition as an engine opens over it: the account, and its kept answers.
 pub struct Account<'a> {
     pub key: &'a str,
     pub kept: &'a [u8],
+    #[cfg(exact_root_settings)]
+    pub(crate) settings: Option<OpenSettings>,
 }
 
 /// The windows of an app that shows a login, and how each gets its engine.
@@ -140,6 +145,10 @@ impl Windows for One {
         _: Select<'_>,
         account: &Account<'_>,
     ) -> Result<(), String> {
+        #[cfg(exact_root_settings)]
+        if let Some(store) = account.settings {
+            engine.0.set_root_settings(store(account.key));
+        }
         let opened = (engine.0).open_kept_for_account(&self.url, account.key, account.kept);
         opened.map(drop).map_err(|why| format!("{why:?}"))
     }
@@ -189,20 +198,6 @@ struct Shared {
     outside: Arc<Settings>,
 }
 
-impl Shared {
-    fn engine(
-        &self,
-        settings: &Arc<Settings>,
-        id: u64,
-        selection: SelectedCollection,
-        launched: Launched,
-    ) -> Result<AccountEngine, String> {
-        let mut engine = (self.opener)(id, selection, launched)?;
-        engine.share_settings(self.app.clone(), settings.clone());
-        Ok(engine)
-    }
-}
-
 /// The engines of an app with several windows, which share one [`Home`] over a partition.
 pub struct Many {
     shared: Shared,
@@ -237,7 +232,8 @@ impl Many {
         let selection = select()?;
         let launched = unlaunched(&selection);
         let shared = &self.shared;
-        let mut engine = shared.engine(&shared.outside, id, selection, launched)?;
+        let mut engine = (shared.opener)(id, selection, launched)?;
+        engine.share_settings(shared.app.clone(), shared.outside.clone());
         engine.open(url).map_err(|why| format!("{why:?}"))?;
         Ok(engine)
     }
@@ -261,7 +257,7 @@ impl Windows for Many {
         move |launched, selection| {
             let mut home = Home::new(shared.app.clone(), selection.plan(), launched.epoch)?;
             let first = first.ok_or("no window is open")?;
-            let engine = shared.engine(&shared.inside, first, selection, launched)?;
+            let engine = (shared.opener)(first, selection, launched)?;
             home.attach(first, Engine(engine));
             Ok(home)
         }
@@ -286,11 +282,16 @@ impl Windows for Many {
                 let epoch = home.epoch();
                 let launched = Launched { app_id, epoch };
                 let shared = &self.shared;
-                let engine = shared.engine(&shared.inside, id, selection, launched)?;
+                let engine = (shared.opener)(id, selection, launched)?;
                 home.attach(id, Engine(engine));
             }
             let waiting = home.engine(id).filter(|engine| !engine.0.is_open());
             if let Some(engine) = waiting {
+                let shared = &self.shared;
+                let settings: Arc<dyn RootSettings> = shared.inside.clone();
+                #[cfg(exact_root_settings)]
+                let settings = account.settings.map_or(settings, |open| open(account.key));
+                engine.0.share_settings(shared.app.clone(), settings);
                 let open = engine
                     .0
                     .open_kept_for_account(url, account.key, account.kept);

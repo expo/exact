@@ -8,6 +8,7 @@ final class FrameWake {
   private var lent: UnsafeMutableRawPointer?
   private weak var host: SessionView?
   private var arm: WakeArm?
+  private var settle: (() -> Void)?
 
   deinit { link?.invalidate() }
 
@@ -19,6 +20,13 @@ final class FrameWake {
     guard exact_session_present_frames(session, interval) else { return }
     (frameMs, lent) = (interval, session)
     link?.preferredFrameRateRange = range
+  }
+
+  /// The revision just applied waits for `settle`. The run loop calls it before it sleeps, and a
+  /// run loop whose turns fill the frame does not sleep. The next frame calls it then: a turn that
+  /// runs before it cannot show its result.
+  func applied(_ settle: @escaping () -> Void) {
+    if arm != nil { self.settle = settle }
   }
 
   /// Take a frame timer's wake, whose leeway is one frame. Any other wake keeps its timer.
@@ -49,7 +57,11 @@ final class FrameWake {
       return
     }
     let now = hostNow()
-    if now >= arm.due { host.wake.fire(host, arm, now: now) }
+    guard now >= arm.due else { return }
+    let settle = settle
+    self.settle = nil
+    settle?()
+    host.wake.fire(host, arm, now: now)
   }
 }
 

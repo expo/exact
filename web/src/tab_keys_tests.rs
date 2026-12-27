@@ -172,6 +172,7 @@ fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
         (toolbar("button \"One\"\n        button \"Two\"\n        input aria-label=\"Find\" keydown=hear"), true, false),
         (toolbar(&format!("column keydown=hear:\n          {}", two.replace('\n', "\n  "))), false, false),
         (toolbar(two).replace("role=", "keydown=hear role="), false, false),
+        (toolbar(&format!("{two}\n        column popover=\"auto\":\n          column role=\"grid\" keydown=hear:\n            text \"One\" role=\"gridcell\"")), true, false),
         (toolbar(two).replace("\"toolbar\"", "\"group\""), false, false),
         (grid("text \"One\" role=\"gridcell\""), true, true),
         (grid("text \"One\" role=\"rowheader\" keydown=hear"), false, false),
@@ -188,9 +189,78 @@ fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
         assert_eq!(marked.count(), usize::from(widgets), "{view}");
         let page = install(script, false);
         assert_eq!(page.contains("data-exact-arrows"), widgets, "{view}");
+        assert!(!page.contains("cancelBubble"), "{view}");
         assert_eq!(page.contains("gridcell"), grids, "{view}");
         // A line comment would hide the rest of the script, whose lines are joined.
         assert!(!page.contains("/*") && !page.contains("//"), "{view}");
+    }
+}
+
+#[test]
+fn authored_widgets_need_no_grid_boundary() {
+    let compiled = group_beside_a_radio(
+        r#"row role="toolbar" keydown=hear:
+        button "First"
+        button "Next"
+        column role="grid" keydown=hear:
+          button "Cell" role="gridcell""#,
+    );
+    let page = install(select(&Plan::new(&compiled)).script.unwrap(), false);
+    assert!(!page.contains("\"grid\""), "{page}");
+}
+
+#[test]
+fn a_single_wrapped_button_needs_no_local_listener() {
+    for role in ["menu", "toolbar"] {
+        let compiled = group_beside_a_radio(&format!(
+            r#"column keydown=hear:
+        row role="{role}":
+          button "Only""#,
+        ));
+        assert!(
+            !select(&Plan::new(&compiled)).script.unwrap().own_groups,
+            "{role}"
+        );
+    }
+}
+
+#[test]
+fn only_a_group_inside_a_keydown_action_hears_the_arrows_itself() {
+    for (around, list, item, local) in [
+        (" keydown=hear", "", "", true),
+        ("", "", "", false),
+        (" keyup=hear", "", "", false),
+        (" keydown=hear", " keydown=hear", "", false),
+        (" keydown=hear", "", " keydown=hear", false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state key = ""
+  action hear(value: string):
+    key = value
+  view:
+    column{around}:
+      List()
+      text key
+component List:
+  state key = ""
+  action hear(value: string):
+    key = value
+  view:
+    row role="tablist"{list}:
+      button "One" role="tab"{item}
+      button "Two" role="tab"{item}
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script;
+        assert_eq!(
+            script.is_some_and(|s| s.own_groups),
+            local,
+            "{around} {list} {item}"
+        );
+        let listens = |s| install(s, false).contains("cancelBubble");
+        assert_eq!(script.is_some_and(listens), local, "{around} {list} {item}");
     }
 }
 
@@ -453,6 +523,8 @@ component Item:
         menu_ends: true,
         widgets: false,
         grid: false,
+        own_grid: false,
+        own_groups: false,
         press: false,
     };
     assert_eq!(script, Some(expected));

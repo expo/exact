@@ -202,7 +202,7 @@ pub(crate) fn control_paint(
         let tuples = crate::mode::control_tuples(plan, exact_plan::NodesId(site as u32));
         let (css, _) =
             crate::mode::leaf(plan, &b, &value, &tuples, census).map_err(|why| (site, why))?;
-        census.paired_paint |= css.paired;
+        census.sides |= css.sides;
         if selector == "::before" {
             let (_, length) = css
                 .text
