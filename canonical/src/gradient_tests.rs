@@ -90,12 +90,15 @@ fn a_gradients_pixels_hold_the_colours_at_their_middles() {
 fn a_gradient_is_drawn_over_the_background_and_under_the_border() {
     let colour = 0x000000ff;
     let drawing = Drawing {
-        gradient: Some(Box::new(exact_painted::Gradient {
-            line: [0.5, 0., 0.5, 1.],
-            stops: [
-                vec![(0., 0xff0000ff), (1., 0x00ff00ff)],
-                vec![(0., 0x0000ffff), (1., 0xffffffff)],
-            ],
+        decor: Some(Box::new(Decor {
+            shadows: vec![],
+            gradient: Some(exact_painted::Gradient {
+                line: [0.5, 0., 0.5, 1.],
+                stops: [
+                    vec![(0., 0xff0000ff), (1., 0x00ff00ff)],
+                    vec![(0., 0x0000ffff), (1., 0xffffffff)],
+                ],
+            }),
         })),
         ..boxed(Paint {
             background_light: 0x112233ff,

@@ -103,6 +103,24 @@ pub struct Gradient {
     pub stops: [Vec<(f32, u32)>; 2],
 }
 
+/// A shadow that a box casts outside itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub offset: [f32; 2],
+    pub blur: f32,
+    pub spread: f32,
+    /// In the scene's light and dark column.
+    pub colours: [u32; 2],
+}
+
+/// What a box has around and over its background colour. Few boxes do.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Decor {
+    pub gradient: Option<Gradient>,
+    /// The first is nearest the reader.
+    pub shadows: Vec<Shadow>,
+}
+
 /// One node in paint order, including structural nodes with no drawing facts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
@@ -110,7 +128,7 @@ pub struct Drawing {
     pub rectangle: Frame,
     pub paint: Option<Paint>,
     pub patterns: u32,
-    pub gradient: Option<Box<Gradient>>,
+    pub decor: Option<Box<Decor>>,
     pub text: Option<String>,
     /// The lines of a text that the engine laid out itself, from the box's top left corner.
     pub glyphs: Option<Box<ExglDocument>>,
@@ -245,7 +263,7 @@ impl Accum {
             rectangle,
             paint: s.row::<Paint>(node).map(|(r, _)| *r),
             patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| r.styles),
-            gradient: gradient(s, node).map(Box::new),
+            decor: decor(s, node).map(Box::new),
             text,
             glyphs,
             font: s
@@ -269,7 +287,8 @@ impl Accum {
 
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
-/// [`Drawing::unread`] of a box with a shadow.
+/// [`Drawing::unread`] of a box with a shadow that [`Shadow`] does not hold: one inside the box, or
+/// that of its text or its content.
 pub const SHADOW: &str = "a shadow";
 
 fn unread(s: &Snapshot, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
@@ -306,7 +325,10 @@ fn hidden(s: &Snapshot, node: u32) -> bool {
 fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
     use exact_scene::*;
     [
-        (s.row::<BoxShadow>(node).is_some(), SHADOW),
+        (
+            s.row::<BoxShadow>(node).is_some() && shadows(s, node).is_none(),
+            SHADOW,
+        ),
         (s.row::<ForegroundBlur>(node).is_some(), "a blur"),
         (s.row::<KeyframeAnim>(node).is_some(), "an animation"),
         (layered(s, node), "a radial gradient or one over another"),
@@ -316,6 +338,22 @@ fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(shown, what)| shown.then_some(what))
+}
+
+/// All the shadows of a node, or none if one of them is of another kind.
+#[cfg(exact_native)]
+fn shadows(s: &Snapshot, node: u32) -> Option<Vec<Shadow>> {
+    let (_, wire) = s.row::<exact_scene::BoxShadow>(node)?;
+    let layers = exact_scene::shadow::decode_base64_wire(wire).ok()?;
+    let outside = |layer: &exact_scene::shadow::ShadowLayer| {
+        (!layer.inset && !layer.drop && !layer.glyph).then_some(Shadow {
+            offset: [layer.offset_x, layer.offset_y],
+            blur: layer.blur,
+            spread: layer.spread,
+            colours: [layer.light_rgba, layer.dark_rgba],
+        })
+    };
+    layers.iter().map(outside).collect()
 }
 
 #[cfg(exact_native)]
@@ -329,8 +367,17 @@ fn gradient(s: &Snapshot, node: u32) -> Option<Gradient> {
     Some(Gradient { line, stops })
 }
 
+#[cfg(exact_native)]
+fn decor(s: &Snapshot, node: u32) -> Option<Decor> {
+    let decor = Decor {
+        gradient: gradient(s, node),
+        shadows: shadows(s, node).unwrap_or_default(),
+    };
+    (decor != Decor::default()).then_some(decor)
+}
+
 #[cfg(not(exact_native))]
-fn gradient(_: &Snapshot, _: u32) -> Option<Gradient> {
+fn decor(_: &Snapshot, _: u32) -> Option<Decor> {
     None
 }
 
@@ -795,8 +842,8 @@ impl Read {
             push_opt(&mut out, " paint=", &d.paint);
             out.push_str(" patterns=");
             push_u32(&mut out, d.patterns);
-            if let Some(gradient) = &d.gradient {
-                write!(out, " gradient={gradient:?}").unwrap();
+            if let Some(decor) = &d.decor {
+                write!(out, " decor={decor:?}").unwrap();
             }
             if let Some(t) = &d.text {
                 out.push_str(" text=Some(");

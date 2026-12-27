@@ -2,6 +2,8 @@
 mod gradients;
 #[path = "picture_tests.rs"]
 mod pictures;
+#[path = "shadow_tests.rs"]
+mod shadows;
 #[path = "tiles_tests.rs"]
 mod tiles;
 
@@ -15,7 +17,7 @@ use exact_gpu_device::*;
 use exact_layout::{
     BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, Shaper,
 };
-use exact_painted::{Clip, Clipper, Drawing, Faded, Figure};
+use exact_painted::{Clip, Clipper, Decor, Drawing, Faded, Figure};
 use exact_scene::{
     Paint, Role, TextColour,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
@@ -28,7 +30,7 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         rectangle: (10., 20., 100., 40.),
         paint: Some(paint),
         patterns: 0,
-        gradient: None,
+        decor: None,
         text: None,
         glyphs: None,
         font: None,

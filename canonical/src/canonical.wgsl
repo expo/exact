@@ -27,7 +27,9 @@ struct Quad {
     @location(6) colour: vec4f,
     // A glyph's texel for the first pixel, x in the low half and y in the high; or NO_MASK,
     // PICTURE or DRAWN. A gradient has that of its ramp's first entry, the line of its entries
-    // in hole_x and their number in hole_y.x.
+    // in hole_x and their number in hole_y.x. A shadow has that of its first cell, the column and
+    // the row that repeat and how often in outer_x, and in outer_y.x the pixels to a cell's side.
+    // Of what has a mask, only a shadow has a hole.
     @location(7) mask: u32,
     @location(8) group: u32,
 }
@@ -156,6 +158,16 @@ fn fs_main(in: Fragment) -> @location(0) vec4f {
     if in.mask == PICTURE {
         ink = vec4<u32>(textureLoad(texels, first, 0) * 255.0 + 0.5);
         part = coverage(centre, in.outer, in.outer_x, in.outer_y);
+    } else if in.mask != NO_MASK && in.hole.z > in.hole.x {
+        let cell = first / u32(in.outer_y.x);
+        let stretch = vec4<u32>(in.outer_x);
+        // The cells after those that repeat, and those are the last of them.
+        let after = max(cell, stretch.zw) - stretch.zw;
+        let texel = min(cell, max(stretch.xy, after))
+            + vec2<u32>(in.mask & 0xffffu, in.mask >> 16u);
+        let covered = u32(textureLoad(texels, texel, 0).r * 255.0 + 0.5);
+        part = f32((covered * u32(in.colour.a * 255.0 + 0.5) + 127u) / 255u) / 255.0;
+        part *= max(1.0 - coverage(centre, in.hole, in.hole_x, in.hole_y), 0.0);
     } else if in.mask != NO_MASK && in.hole_y.x > 0.0 {
         let line = vec4<i32>(in.hole_x);
         let at = vec2<i32>(first);

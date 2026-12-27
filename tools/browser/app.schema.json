@@ -1611,7 +1611,27 @@
                     "web"
                   ]
                 },
-                "description": "The doors that offer it. Defaults to every door, or apple alone for a destroys tool."
+                "description": "The doors that offer it. Defaults to every door, or apple alone for a destroys tool, which can add web with `confirm`."
+              },
+              "confirm": {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": false,
+                "description": "What a web page asks the person before a destroys tool runs. The approving button has the tool's title.",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The question. The page shows the call's arguments under it."
+                  },
+                  "cancel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The label of the button that refuses. Defaults to Cancel."
+                  }
+                }
               }
             }
           }

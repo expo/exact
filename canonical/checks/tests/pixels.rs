@@ -33,7 +33,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 15] = [
+const OWN: [Own; 17] = [
     Own {
         name: "text",
         page: "text",
@@ -67,6 +67,8 @@ const OWN: [Own; 15] = [
     cut("cut-end", &[[0; 2], [0; 2], [0; 2], [0; 2], [0, -48]]),
     gradient("gradient", &[]),
     gradient("gradient-end", &[[0, -46]]),
+    shadow("shadow", &[]),
+    shadow("shadow-end", &[[0, -52]]),
     fade("fade", &[]),
     fade("fade-end", &[[0; 2], [0, -41]]),
 ];
@@ -84,6 +86,15 @@ const fn gradient(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
         name,
         page: "gradient",
         size: [200, 246],
+        moved,
+    }
+}
+
+const fn shadow(name: &'static str, moved: &'static [[i32; 2]]) -> Own {
+    Own {
+        name,
+        page: "shadow",
+        size: [200, 238],
         moved,
     }
 }
@@ -414,6 +425,10 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     frames.push(vec![item]);
                 }
                 Item::Image(_) | Item::Gradient(_) => frames.push(vec![item]),
+                Item::Shadow(shadow) => {
+                    shadow.colour = [255; 4];
+                    frames.push(vec![item]);
+                }
                 Item::Outlined(outlined) => {
                     outlined.colour = [255; 4];
                     frames.push(vec![item]);
@@ -602,6 +617,19 @@ fn seeded_gradient_two_pixels_along_its_line_is_refused() {
         }
     };
     refused("gradient", |_| (), along);
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_shadow_a_pixel_low_is_refused() {
+    let low = |page: &mut Page| {
+        for item in &mut page.items {
+            if let Item::Shadow(shadow) = item {
+                shadow.origin[1] += 1;
+            }
+        }
+    };
+    refused("shadow", |_| (), low);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use crate::{
-    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shape,
+    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shadow, Shape,
     atlas::{Atlas, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
 };
@@ -109,6 +109,25 @@ impl Gradient {
             },
             group: self.group,
             colour: [255; 4],
+        }
+    }
+}
+
+impl Shadow {
+    /// Which cells repeat and how large a cell is are in place of the corners.
+    fn quad(&self) -> Quad {
+        let ([column, row], [across, down]) = (self.middle, self.again);
+        Quad {
+            outer: Shape {
+                edges: self.edges(),
+                corners: Corners {
+                    x: [column, row, across, down].map(|cells| cells as f32),
+                    y: [self.cell as f32, 0., 0., 0.],
+                },
+            },
+            hole: self.hole,
+            group: self.group,
+            colour: self.colour,
         }
     }
 }
@@ -271,6 +290,14 @@ fn hash(item: &Item) -> u64 {
             Quad {
                 group: 0,
                 ..gradient.quad()
+            }
+            .write(0, &mut bytes);
+        }
+        Item::Shadow(shadow) => {
+            shadow.mask.hash(&mut out);
+            Quad {
+                group: 0,
+                ..shadow.quad()
             }
             .write(0, &mut bytes);
         }
@@ -451,7 +478,10 @@ impl<'a> Instances<'a> {
             (Item::Gradient(gradient), Some(Some(place))) => {
                 (gradient.quad(), place.at[0] | place.at[1] << 16)
             }
-            (Item::Glyph(_) | Item::Outlined(_) | Item::Gradient(_), None) => {
+            (Item::Shadow(shadow), Some(Some(place))) => {
+                (shadow.quad(), place.at[0] | place.at[1] << 16)
+            }
+            (Item::Glyph(_) | Item::Outlined(_) | Item::Gradient(_) | Item::Shadow(_), None) => {
                 unreachable!("they have masks")
             }
         };

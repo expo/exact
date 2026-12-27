@@ -5,8 +5,9 @@ use crate::{plan::Plan, resource, routes::select_template};
 use exact_plan::{ActionsId, DerivesId};
 use serde_json::Value;
 
-/// Each tool that the web offers: its row in the plan, and what the browser is told of it.
-pub(crate) type Offered = Vec<(usize, Value)>;
+/// Each tool that the web offers: its row in the plan, what the browser is told of it, and what
+/// the page asks the person first.
+pub(crate) type Offered = Vec<(usize, Value, Option<Value>)>;
 
 fn offered<'a>(plan: &'a Plan) -> &'a Result<Offered, String> {
     plan.facts.web_tools.get_or_init(|| {
@@ -19,7 +20,7 @@ fn offered<'a>(plan: &'a Plan) -> &'a Result<Offered, String> {
             let tool = entry["tool"].take();
             let named = |t: &exact_plan::ToolsRow| tool["name"] == plan.str(t.name);
             let index = plan.tools.iter().position(named);
-            index.map(|index| (index, tool))
+            index.map(|index| (index, tool, entry.get("confirm").cloned()))
         };
         Ok(tools.into_iter().filter_map(row).collect())
     })
@@ -32,14 +33,20 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
         .map_or(true, |tools| !tools.is_empty())
 }
 
+/// Whether the page asks the person before a tool runs.
+pub(crate) fn confirms(plan: &Plan) -> bool {
+    let mut tools = offered(plan).iter().flatten();
+    tools.any(|(_, _, confirm)| confirm.is_some())
+}
+
 pub(crate) fn actions<'a>(plan: &'a Plan) -> impl Iterator<Item = ActionsId> + 'a {
     let tools = offered(plan).iter().flatten();
-    tools.map(|(index, _)| plan.tools[*index].action)
+    tools.map(|(index, ..)| plan.tools[*index].action)
 }
 
 pub(crate) fn runtime(plan: &Plan) -> Result<String, String> {
     let mut rows = String::new();
-    for (index, tool) in offered(plan).as_ref().map_err(String::clone)? {
+    for (index, tool, confirm) in offered(plan).as_ref().map_err(String::clone)? {
         let row = &plan.tools[*index];
         let action = plan.action(row.action);
         let mut scope = Scope::default();
@@ -55,6 +62,10 @@ pub(crate) fn runtime(plan: &Plan) -> Result<String, String> {
             params.join(","),
             crate::window_mode::argument(plan),
         ));
+        if let Some(confirm) = confirm {
+            let confirm = crate::sanitize::escape_inline_script(&confirm.to_string());
+            rows.push_str(&format!(",confirm:{confirm}"));
+        }
         let mut clause = |name: &str, id: Option<DerivesId>| -> Result<(), String> {
             if let Some(id) = id {
                 let value = resource::expr(plan, plan.derive(id).body)?;
@@ -77,6 +88,7 @@ pub(crate) fn runtime(plan: &Plan) -> Result<String, String> {
         ("reads", reads),
         ("writes", writes),
         ("work", reads || writes),
+        ("confirms", confirms(plan)),
     ] {
         source = select_template(&source, part, kept);
     }

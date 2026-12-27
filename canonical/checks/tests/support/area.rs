@@ -111,6 +111,21 @@ impl Seen<'_> {
                 quad.outer.edges.map(f64::from),
                 &|moved, x, y| covered(&quad.outer, moved, x, y) - covered(&quad.hole, moved, x, y),
             ),
+            Item::Shadow(shadow) => {
+                let mask = shadow.mask.mask();
+                let [x, y] = shadow.origin;
+                let side = |axis: usize| {
+                    ((shadow.mask.size[axis] + shadow.again[axis]) * shadow.cell) as i32
+                };
+                let edges = [x, y, x + side(0), y + side(1)].map(f64::from);
+                part(shadow.group, edges, &|moved, column, row| {
+                    let from =
+                        |at: u32, axis: usize| (f64::from(at) - moved[axis] - edges[axis]) as u32;
+                    let [cell, line] = shadow.at(from(column, 0), from(row, 1));
+                    let held = mask.coverage[(line * mask.width + cell) as usize];
+                    f64::from(held) / 255. * (1. - covered(&shadow.hole, moved, column, row))
+                })
+            }
             Item::Gradient(gradient) => part(
                 gradient.group,
                 gradient.shape.edges.map(f64::from),
@@ -151,6 +166,7 @@ impl Seen<'_> {
             Item::Quad(quad) => quad.colour,
             Item::Glyph(glyph) => glyph.colour,
             Item::Outlined(outlined) => outlined.colour,
+            Item::Shadow(shadow) => shadow.colour,
             Item::Image(_) | Item::Gradient(_) => [0; 4],
         };
         let alpha = f64::from(colour[3]);
