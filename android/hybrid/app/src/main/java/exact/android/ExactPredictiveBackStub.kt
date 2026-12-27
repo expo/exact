@@ -161,6 +161,7 @@ internal class ExactPredictiveBackRenderer(
 ) {
     val stepRunnable: Runnable = Runnable {}
     val recording get() = false
+    var takesTouch = false
 
     fun drawIncomingPreview(
         canvas: Canvas,

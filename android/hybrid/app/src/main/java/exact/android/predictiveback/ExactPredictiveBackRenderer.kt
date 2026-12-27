@@ -37,6 +37,9 @@ internal class ExactPredictiveBackRenderer(
     var recording = false
         private set
 
+    /** The touch began on a page that was going away. */
+    var takesTouch = false
+
     private var exitSnapshot: RenderNode? = null
     private var exitHasSnapshot: Boolean = false
     private var exitAbsX: Float = 0f

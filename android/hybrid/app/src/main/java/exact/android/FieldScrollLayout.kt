@@ -299,6 +299,9 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (ExactPredictiveBack.ENABLED) {
+            for (i in 0 until childCount) if ((getChildAt(i) as? ExactCanvasView)?.oldPageTakes(event) == true) return true
+        }
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) contact = null
         val c = contact ?: return super.dispatchTouchEvent(event)

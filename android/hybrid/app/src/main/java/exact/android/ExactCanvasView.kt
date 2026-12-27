@@ -179,7 +179,7 @@ class ExactCanvasView(
     private val rippleLayer = object : View(context) {
         override fun onDraw(canvas: Canvas) { ripple.drawForTarget(canvas, scene, renderRootOverride, primitives) }
     }
-    private val ripple: PressRipple = PressRipple(rippleLayer, density)
+    internal val ripple: PressRipple = PressRipple(rippleLayer, density)
     private val press = if (PRESS_FEEDBACK) {
         pressFeedback(this, scene) {
             if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
@@ -263,7 +263,8 @@ class ExactCanvasView(
             activeScrollId = 0
             activeScrollAxis = SCROLL_AXIS_NONE
         }
-        ripple.dropDeadTarget(scene, renderRootOverride)
+        // A finished press can go along with its page. The next draw knows whether that slides.
+        if (!ExactPredictiveBack.ENABLED || !ripple.released) ripple.dropDeadTarget(scene, renderRootOverride)
         if (PRESS_FEEDBACK) press?.sceneUpdated()
         if (HOVER_LOOK) hover?.sceneUpdated()
         if (SNAP_CHANGES) snaps?.noteStarts()
@@ -285,10 +286,9 @@ class ExactCanvasView(
 
     /** The ripple draws on a layer of its own over the page. */
     private fun followRipple() {
-        if (ripple.targetId != 0) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
+        if (ExactPredictiveBack.ENABLED && ripple.leaves) return ripple.moveLeaving(oldPage())
+        if (!ripple.dropDeadTarget(scene, renderRootOverride)) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
     }
-
-    private val recordsPage get() = ExactPredictiveBack.ENABLED && pbRender?.recording == true
 
     internal fun commitGesture(id: Int, kind: Int, payload: String) {
         // A long press can remove its recognizer before the matching Up.

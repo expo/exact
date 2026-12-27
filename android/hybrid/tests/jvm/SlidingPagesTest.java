@@ -27,6 +27,7 @@ final class SlidingPagesTest {
     private final ExactCanvasView canvas;
     private int now = 1000;
     private final List<Integer> heard = new ArrayList<>();
+    private final List<Integer> pressed = new ArrayList<>();
     private final Context context = new Context();
 
     private final int width;
@@ -47,9 +48,13 @@ final class SlidingPagesTest {
         context.getResources().getDisplayMetrics().density = 1;
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
+                (revision, id, generation) -> {
+                    pressed.add(id);
+                    return Unit.INSTANCE;
+                }, (id, y) -> Unit.INSTANCE,
                 (revision, id, generation, kind, value) -> {
-                    heard.add(kind);
+                    if (kind == 0) pressed.add(id);
+                    else heard.add(kind);
                     return Unit.INSTANCE;
                 }, () -> Unit.INSTANCE);
         canvas.setSizeForTest(400, 700);
@@ -556,11 +561,140 @@ final class SlidingPagesTest {
         trial.rests(RED, "closed");
     }
 
+    private void button(int page) {
+        scene.getNodes().get(page * 10).setKind(KIND_PRESSABLE);
+        scene.getNodes().get(page * 10).setFlags(FLAG_PRESSABLE);
+    }
+
+    private void tap(FieldScrollLayout root, float x, float y) {
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            root.dispatchTouchEvent(MotionEvent.obtain(now, now, action, x, y, 0));
+        }
+    }
+
+    /** Taps on the old page do nothing until it is gone, neither to it nor to what is in its place. */
+    private static void keepsTouchesFromTheOldPage() {
+        for (boolean over : new boolean[]{false, true}) for (boolean closing : new boolean[]{false, true}) {
+            var why = (closing ? "closes" : "opens") + (over ? " over a page with a view" : "");
+            var trial = new SlidingPagesTest(80, 240, 0);
+            var root = new FieldScrollLayout(trial.context);
+            root.addView(trial.canvas);
+            var touched = new int[1];
+            var field = new android.view.View(trial.context) {
+                @Override public boolean onTouchEvent(MotionEvent event) {
+                    touched[0]++;
+                    return true;
+                }
+            };
+            trial.page(3, GREEN);
+            trial.button(2);
+            trial.button(3);
+            if (over) trial.view(2, KIND_FIELD);
+            if (closing) {
+                trial.change(new int[0], 2, 3);
+                trial.rests(GREEN, "open");
+            }
+            trial.tap(root, 100, 50);
+            same(List.of(closing ? 30 : 20), trial.pressed, why + " on a tap");
+            if (closing) trial.change(new int[]{3, 30}, 2);
+            else trial.change(new int[0], 2, 3);
+            same(true, trial.slides(), why);
+            root.addView(field);
+            for (int later : new int[]{0, 60, 40}) {
+                trial.after(later);
+                trial.tap(root, 100, 50);
+            }
+            same(List.of(1, 0), List.of(trial.pressed.size(), touched[0]), why + ", and hears no second tap");
+            same(true, trial.slides(), why + ", and goes on");
+            trial.tap(root, 40, 50);
+            same(2, touched[0], why + ", and leaves what is beside the page alone");
+            root.removeView(field);
+            trial.after(20);
+            trial.tap(root, 100, 50);
+            same(List.of(closing ? 30 : 20, closing ? 20 : 30), trial.pressed, why + ", and then the new page hears a tap");
+        }
+    }
+
+    /** The wave of the tap that closes or opens a page goes along with it, and presses nothing again. */
+    private static void takesTheRippleAlong() {
+        for (boolean over : new boolean[]{false, true}) for (boolean closing : new boolean[]{false, true}) {
+            var why = (closing ? "closes" : "opens") + (over ? " over a page with a view" : "");
+            var trial = new SlidingPagesTest();
+            var root = new FieldScrollLayout(trial.context);
+            root.addView(trial.canvas);
+            trial.page(3, GREEN);
+            trial.button(2);
+            trial.button(3);
+            if (over) trial.view(2, KIND_FIELD);
+            if (closing) {
+                trial.change(new int[0], 2, 3);
+                trial.rests(GREEN, "open");
+            }
+            var layer = trial.canvas.getChildAt(0);
+            trial.tap(root, 100, 50);
+            trial.after(80);
+            int whole = wave(layer);
+            same(true, whole > 0, "a wave");
+            if (closing) trial.change(new int[]{3, 30}, 2);
+            else trial.change(new int[0], 2, 3);
+            trial.after(0);
+            same(List.of(whole, 0f), List.of(wave(layer), layer.getTranslationX() + 0f), why + " with its wave");
+            trial.after(50);
+            float x = layer.getTranslationX();
+            same(true, wave(layer) > 0 && wave(layer) < whole && (closing ? x > 5 : x < -5), why + ", and the wave goes along by " + x);
+            trial.after(60);
+            same(0, wave(layer), why + ", and the wave is gone with the page");
+            same(1, trial.pressed.size(), why + " once");
+            trial.after(300);
+            trial.tap(root, 100, 50);
+            same(true, wave(layer) > 0 && layer.getTranslationX() == 0, "the next wave after it " + why);
+        }
+        // A change that keeps the page still, or takes its button away, ends the wave.
+        var trial = new SlidingPagesTest();
+        var root = new FieldScrollLayout(trial.context);
+        root.addView(trial.canvas);
+        trial.page(3, GREEN);
+        trial.button(2);
+        trial.tap(root, 100, 50);
+        trial.change(true, new int[0], 2, 3);
+        trial.after(0);
+        same(0, wave(trial.canvas.getChildAt(0)), "a wave on a page that went at once");
+    }
+
+    /** The opacity of the wave that a layer draws, or 0. */
+    private static int wave(android.view.View layer) {
+        var draw = new Canvas();
+        layer.draw(draw);
+        return draw.ops.stream().filter(op -> op.op.equals("drawCircle")).mapToInt(op -> op.color >>> 24).findFirst().orElse(0);
+    }
+
+    /** Someone who explores the screen by touch finds each page where it stays, and Back closes the same page. */
+    private static void staysStillForTouchExploration() {
+        var trial = new SlidingPagesTest();
+        var manager = trial.context.getAccessibilityManagerForTest();
+        manager.setEnabledForTest(true);
+        manager.setTouchExplorationEnabledForTest(true);
+        trial.open();
+        trial.rests(GREEN, "opens");
+        onPredictiveBackStarted(trial.canvas, 0, 0, false);
+        onPredictiveBackProgressed(trial.canvas, 0.6f, 0, 0);
+        same(false, trial.canvas.getPredictiveBack$main().isActive(), "follows a finger");
+        long token = onPredictiveBackInvoked(trial.canvas);
+        same(3L, lastPredictiveBackExpectedVisit(trial.canvas), "the page that Back closes");
+        trial.close();
+        onPredictiveBackCommitSettled(trial.canvas, token, false);
+        same(false, trial.slides(), "slides");
+        trial.rests(RED, "closes");
+    }
+
     static void run() {
         goesOverAPageWithAView();
         takesNoPictureOfAField();
         leavesAfterASwipeThatShowedNothing();
         goesOnAfterASwipeWithAField();
+        keepsTouchesFromTheOldPage();
+        takesTheRippleAlong();
+        staysStillForTouchExploration();
         opens();
         closes();
         turnsRoundOnTheWay();

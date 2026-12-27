@@ -1,6 +1,7 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.graphics.RectF
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -108,7 +109,7 @@ internal fun ExactCanvasView.onPredictiveBackStarted(swipeEdge: Int, touchYPx: F
     if (pb.phase != ExactPredictiveBack.Phase.COMMITTING) {
         pbRender?.discardExitSnapshot()
     }
-    val started = pb.onStarted(scene, swipeEdge, touchYPx, ExactPredictiveBack.isReducedMotion(), hasOpenDialog)
+    val started = pb.onStarted(scene, swipeEdge, touchYPx, keepsPagesStill(), hasOpenDialog)
     if (wheeling && pb.inProgress) stopScroll()
     if (started) {
         if (SHARED_ELEMENTS) scene.shared.land(scene)
@@ -209,8 +210,11 @@ internal fun ExactCanvasView.lastPredictiveBackExpectedVisit(): Long =
         ExactPredictiveBack.UNSET_VISIT
     }
 
+/** A person who explores the screen by touch needs each element where it will stay. */
+private fun ExactCanvasView.keepsPagesStill() = ExactPredictiveBack.isReducedMotion() || ax.isTouchExplorationActive()
+
 private fun ExactCanvasView.movesPages() =
-    isShown && windowVisibility == View.VISIBLE && isHardwareAccelerated && !ExactPredictiveBack.isReducedMotion()
+    isShown && windowVisibility == View.VISIBLE && isHardwareAccelerated && !keepsPagesStill()
 
 /** A change is about to remove these nodes. Keep how the top page looks if it is one of them and slides away. */
 internal fun ExactCanvasView.keepLeavingPage(removed: IntArray) {
@@ -219,6 +223,7 @@ internal fun ExactCanvasView.keepLeavingPage(removed: IntArray) {
     val page = pb.leavingPage(scene, removed, density) ?: return
     if (isOutOfPlace(page.id)) return pb.forgetLeavingPage()
     record(page, pb.leavesOver)
+    leaveRipple(page.id)
 }
 
 /** The picture of a page has neither its turn nor its offset. */
@@ -232,10 +237,50 @@ private fun ExactCanvasView.record(page: SceneNode, over: Boolean) {
     }
 }
 
+internal val ExactCanvasView.recordsPage get() = ExactPredictiveBack.ENABLED && pbRender?.recording == true
+
+/** `page` goes away, and the ripple of a finished press in it goes along. */
+private fun ExactCanvasView.leaveRipple(page: Int) {
+    if (ripple.released && ExactPredictiveBack.isDescendantOrSelf(scene, ripple.targetId, page)) ripple.leave(pageBox(page))
+}
+
 /** Draw what is left of the old page over the new one, which is in its place. */
 internal fun ExactCanvasView.drawOldPage(canvas: Canvas, pb: PredictiveBackController) {
     if (!pb.slidesOver) pbRender?.drawCommitExitOverlay(canvas, density, pb)
     else currentPredictiveBackFrame()?.let { pbRender?.drawOver(canvas, scene, pb.incomingNodeId, it) }
+}
+
+/** The old page of a slide while it still shows: how far it has moved, in px, and its opacity. */
+internal fun ExactCanvasView.oldPage(): Pair<Float, Float>? {
+    val pb = predictiveBack?.takeIf { it.sliding } ?: return null
+    val frame = currentPredictiveBackFrame() ?: return null
+    val old = if (pb.outgoingNodeId == 0) frame.outgoingTxPx to frame.outgoingAlpha else frame.incomingTxPx to frame.incomingAlpha
+    return old.takeIf { it.second > 0f }
+}
+
+/** The box of a page in the canvas, in px. */
+internal fun ExactCanvasView.pageBox(id: Int): RectF {
+    val page = scene.nodes[id] ?: return RectF()
+    val origin = ExactPredictiveBack.absOriginPx(scene, id, density)
+    val x = ExactPredictiveBack.unpackOriginX(origin)
+    val y = ExactPredictiveBack.unpackOriginY(origin)
+    return RectF(x, y, x + page.shownWidth * density, y + page.shownHeight * density)
+}
+
+/**
+ * Whether the touch began on a page that was going away. Neither that page nor the fields and views of
+ * the next one hear it, so a second tap does nothing.
+ */
+internal fun ExactCanvasView.oldPageTakes(event: MotionEvent): Boolean {
+    val render = pbRender ?: return false
+    val action = event.actionMasked
+    if (action == MotionEvent.ACTION_DOWN) {
+        render.takesTouch = oldPage() != null &&
+            pageBox(predictiveBack?.incomingNodeId ?: 0).contains(event.x - left, event.y - top)
+    }
+    val takes = render.takesTouch
+    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) render.takesTouch = false
+    return takes
 }
 
 internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean) {
@@ -265,7 +310,10 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
             pb.suppressVisualPreviewKeepSwipe()
         } else {
             if (pressedId != 0 || draggingScroll) cancelActiveInteractionForPredictiveBack()
-            if (pb.slidesOver && old != null) record(old, over = true)
+            if (old != null) {
+                if (pb.slidesOver) record(old, over = true)
+                leaveRipple(old.id)
+            }
             postOnAnimation(ensurePbRender().stepRunnable)
         }
     }
