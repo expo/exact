@@ -82,7 +82,8 @@ final class Snapshot {
   var names: [UInt32: String] = [:]
   var paint: [UInt32: ExactScenePaint] = [:]
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
-  func parent(_: UInt32) -> Int64 { -1 }
+  var parents: [UInt32: Int64] = [:]
+  func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func name(_ id: UInt32) -> String { names[id] ?? "Sheet" }
@@ -211,7 +212,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let rootVC = ObservingRootVC()
     let host = SessionView(frame: window.bounds)
     host.session = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
-    rootVC.view = host
+    let column = UIView(frame: window.bounds)
+    rootVC.view.addSubview(column)
+    column.addSubview(host)
     window.rootViewController = rootVC
     window.makeKeyAndVisible()
     self.window = window
@@ -286,13 +289,28 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       registerSheet(2)
       s.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 0)
       s.paint[2] = ExactScenePaint(background_light: 255)
+      registerSheet(1)
       d.refresh(replaced: [], animated: false)
-      install([home, modalA], animate: false)
-      check(
-        await waitUntil {
-          guard let sheet = host.modals.navigation[150] else { return false }
-          return sheet.viewIfLoaded?.window != nil && !sheet.isBeingPresented
-        }, "route missing")
+      func cover() async {
+        install([home, modalA], animate: false)
+        check(
+          await waitUntil {
+            guard let sheet = host.modals.navigation[150] else { return false }
+            return sheet.viewIfLoaded?.window != nil && !sheet.isBeingPresented
+          }, "route missing")
+      }
+      func uncover(_ presenter: UIViewController) async {
+        install([home], animate: false)
+        check(
+          await waitUntil { presenter.presentedViewController == nil },
+          "route stayed open")
+        await drain()
+      }
+      d.show(2, animated: false)
+      check(d.banners(over: nil) == [2] && d.exposesLiveText(2), "page lost its banner")
+      await cover()
+      check(!d.exposesLiveText(2), "page banner could speak under a route")
+      d.close(2)
       d.show(2, animated: false)
       check(d.banners(over: modalA.node) == [2], "route lost its banner")
       check(d.banners(over: nil).isEmpty, "page listed the route’s banner")
@@ -306,8 +324,38 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       check(!d.hearsShortcuts(2), "covered route kept its banner shortcut")
       check(!d.exposesLiveText(2), "covered route could announce a banner update")
       d.close(2)
-      install([home], animate: false)
-      check(await waitUntil { rootVC.presentedViewController == nil }, "routes stayed open")
+      await uncover(rootVC)
+
+      // The session fills the trailing column. Its frame starts at zero in that column.
+      let column = host.superview!
+      column.frame = window.bounds.divided(atDistance: 40, from: .minXEdge).remainder
+      host.frame = column.bounds
+      s.parents[2] = 1
+      d.show(1, animated: false)
+      let dialog = d.controllers[1]!
+      check(await waitUntil { dialog.viewIfLoaded?.window != nil && d.settled }, "dialog missing")
+      d.show(2, animated: false)
+      check(d.banners(over: 1) == [2] && d.exposesLiveText(2), "dialog lost its banner")
+      func checkFrame() {
+        guard let banner = d.controllers[2]?.viewIfLoaded, let container = banner.superview else {
+          return check(false, "missing dialog banner")
+        }
+        let expected = column.convert(column.bounds, to: container)
+        check(banner.frame.equalTo(expected), "banner at \(banner.frame), expected \(expected)")
+      }
+      checkFrame()
+      column.frame.origin.x += 12
+      d.refresh(replaced: [], animated: false)
+      checkFrame()
+      await cover()
+      check(!d.exposesLiveText(2), "dialog banner could speak under a route")
+      await uncover(dialog)
+      check(d.exposesLiveText(2), "uncovered dialog banner stayed silent")
+      d.close(1)
+      check(await waitUntil { rootVC.presentedViewController == nil }, "dialog stayed open")
+      s.parents[2] = nil
+      column.frame = window.bounds
+      host.frame = column.bounds
     }
 
     if shouldRun("modal_skips_retiring_dialog") {

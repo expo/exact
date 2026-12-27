@@ -449,15 +449,6 @@
     {
       "file": "../accessibility/Accessibility.swift",
       "seeds": [
-        "banner-repeats-announcement"
-      ],
-      "infrastructure": false,
-      "find": "          postLiveText(text, urgent: urgent)\n",
-      "replace": "          postLiveText(text, urgent: urgent)\n          if seeded(\"banner-repeats-announcement\") { postLiveText(text, urgent: false) }\n"
-    },
-    {
-      "file": "../accessibility/Accessibility.swift",
-      "seeds": [
         "closed-dialog-reachable"
       ],
       "infrastructure": false,
@@ -1106,6 +1097,15 @@
       "infrastructure": false,
       "find": "      #if IMAGES\n        if let image = view as? SceneImageView {\n          image.scopeTint = tint\n",
       "replace": "      #if IMAGES\n        if let image = view as? SceneImageView, !seeded(\"scope-erases-symbol-ink\") {\n          image.scopeTint = tint\n"
+    },
+    {
+      "file": "Dialogs.swift",
+      "seeds": [
+        "banner-repeats-announcement"
+      ],
+      "infrastructure": false,
+      "find": "      !(controller.viewIfLoaded is Banner && stands(id)),\n",
+      "replace": "      !(controller.viewIfLoaded is Banner && stands(id)\n        && host?.seeded(\"banner-repeats-announcement\") != true),\n"
     },
     {
       "file": "Dialogs.swift",

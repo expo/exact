@@ -47,7 +47,12 @@ fn a_banner_is_reachable_beside_what_it_covers() -> Result<()> {
             if dialogs {
                 assert_eq!(
                     announcements(&device.id, &token)?,
-                    ["Card saved", "Settings were reset", "Settings were reset"]
+                    [
+                        "Card saved",
+                        "Settings were reset",
+                        "Settings were reset",
+                        "Up to date"
+                    ]
                 );
                 assert_eq!(
                     announcements(&device.id, &format!("{token}-repeat"))?,

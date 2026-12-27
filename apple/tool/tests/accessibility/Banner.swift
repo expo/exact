@@ -84,7 +84,10 @@ final class Observe: XCTestCase {
     ]
     app.launch()
     app.buttons["Save"].tap()
-    shows(app.buttons["Undo"], "the banner with its status repeated")
+    shows(app.buttons["Undo"], "the open banner")
+    app.buttons["Show again"].tap()
+    app.buttons["Undo"].tap()
+    shows(app.staticTexts["Undone 1, restored 0"], "the banner after another show request")
   }
 
   @MainActor func testBanner() {
@@ -100,6 +103,7 @@ final class Observe: XCTestCase {
     shows(app.staticTexts["Card saved"], "its text")
     shows(app.buttons["Details"], "the page beside its banner")
     app.buttons["Save"].tap()
+    if dialogs { app.buttons["Show again"].tap() }
     undo.tap()
     shows(app.staticTexts["Undone 1, restored 0"], "the press of the banner's button")
     if dialogs { openDialog() }
@@ -107,6 +111,14 @@ final class Observe: XCTestCase {
     app.buttons["Hide"].tap()
     hides(undo, "a hidden banner")
 
+    if dialogs {
+      app.buttons["Sync"].tap()
+      let label = app.staticTexts["Up to date"]
+      shows(label, "the label of a banner without children")
+      XCTAssertEqual(app.staticTexts.matching(identifier: "Up to date").count, 1)
+      app.buttons["Sync"].tap()
+      hides(label, "the hidden status")
+    }
     app.buttons["Details"].tap()
     shows(app.staticTexts["Every detail"], "an automatic popover")
     if dialogs { checkFaults() }

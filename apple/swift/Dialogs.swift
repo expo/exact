@@ -146,13 +146,35 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       return container !== host && container.tag == Int(root)
     }
   }
+  private func bannerPlacement(_ id: UInt32, in host: SessionView, on owner: UIViewController)
+    -> (UIView, CGRect)?
+  {
+    var parent = host.snapshot?.parent(id) ?? -1
+    while let node = UInt32(exactly: parent) {
+      // A queued show can outlive its dialog. Never move that banner onto the page.
+      if let panel = controllers[node], !(panel.viewIfLoaded is Banner) {
+        guard stands(node), let surface = panel.presentationController?.containerView else {
+          return nil
+        }
+        // The sheet clips its content. Its presentation container spans the document.
+        return (surface, host.convert(host.contentRect, to: surface))
+      }
+      parent = host.snapshot?.parent(node) ?? -1
+    }
+    if let page = (owner as? UINavigationController)?.topViewController?.viewIfLoaded
+      as? SceneContent, page.host === host
+    {
+      return (page, page.bounds)
+    }
+    return (host, host.bounds)
+  }
   /// A rotation moves the document in the window. The scene for its new size comes after that.
-  private func placeBanners(_ host: UIView) {
+  private func placeBanners(_ host: SessionView) {
     for id in presented.keys {
       guard let banner = controllers[id]?.viewIfLoaded as? Banner, let container = banner.superview,
         dialog(around: container) != nil
       else { continue }
-      banner.frame = host.frame
+      banner.frame = host.convert(host.contentRect, to: container)
     }
   }
   private func banners() -> [UInt32] {
@@ -387,11 +409,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     guard let controller = controllers[id], !(controller is UIAlertController),
       let view = controller.viewIfLoaded, view.window != nil
     else { return false }
-    if let banner = view as? Banner {
-      if banner.superview is SceneContent { return frontmost(banner) }
-      guard let owner = bannerOwner(banner, starting: false) else { return false }
-      return !coversAccessibility(of: owner)
-    }
+    if let banner = view as? Banner { return frontmost(banner) }
     return controller.presentingViewController != nil && !controller.isBeingDismissed
   }
   private func hasActiveDismiss(_ controller: UIViewController) -> Bool {
@@ -981,19 +999,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     clearDismissEpoch(for: ObjectIdentifier(controller))
     let animate = shouldAnimateTransition(requestedAnimated, in: owner.viewIfLoaded)
     if let banner = controller.viewIfLoaded as? Banner {
-      let page =
-        (owner as? UINavigationController)?.topViewController?.viewIfLoaded as? SceneContent
-      // UIKit scales and clips the sheet. Its presentation container spans the screen, so the
-      // banner can use the session’s frame in the root controller without the sheet’s transform.
-      let ancestors = sequence(first: id) { node in
-        host.snapshot.flatMap { UInt32(exactly: $0.parent(node)) }
+      guard let (container, frame) = bannerPlacement(id, in: host, on: owner) else {
+        removePendingShow(id)
+        return publishRetiredStack()
       }
-      let front = rawChain().last { ancestors.contains($0.0) }?.1.presentationController?
-        .containerView
-      let container: UIView = front ?? page.flatMap { $0.host === host ? $0 : nil } ?? host
+      banner.frame = frame
       // A page and its controls can rank as high as twice a signed 32-bit z-index.
       banner.layer.zPosition = CGFloat(1 << 34)
-      banner.frame = front == nil ? container.bounds : host.frame
       banner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       container.addSubview(banner)
       announceBanner(host, id)

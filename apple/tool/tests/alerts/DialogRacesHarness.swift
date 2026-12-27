@@ -228,7 +228,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       d.close(3)
       check(await waitUntil { d.hearsShortcuts(2) }, "outer banner lost its shortcut")
       d.close(1)
-      check(await waitUntil { d.presentedChain().isEmpty }, "closed sheet kept its banner")
+      d.show(2, animated: false)
+      check(await waitUntil { d.settled }, "dialog never finished closing")
+      check(d.presentedChain().isEmpty, "closed sheet kept its banner")
       check(!d.hearsShortcuts(2), "closed banner kept its shortcut")
     }
 

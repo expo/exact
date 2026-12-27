@@ -273,14 +273,17 @@ import UIKit
           let children = { accessContent(snapshot.children(id)) }
           // UIKit owns the presented subtree. A sheet asks for its own contents.
           if id != banner, nativeDialogOwnsAccessibility(id) { return id == root ? children() : [] }
-          // A live banner groups speech. Its children are the individual VoiceOver stops.
+          // Read a live banner by its children, or by its own label when it has none.
           if id == banner, role == .alert || role == .status, snapshot.text(id).isEmpty {
-            if let view = views[id], view.isAccessibilityElement {
-              view.isAccessibilityElement = false
-              view.accessibilityTraits = []
+            let items = children()
+            let named = items.isEmpty && !snapshot.name(id).isEmpty
+            if let view = views[id], view.isAccessibilityElement != named {
+              view.isAccessibilityElement = named
+              if named { presentAccess(view, id) } else { view.accessibilityTraits = [] }
             }
-            return identifiedContainer(id, forAutomation: forAutomation, children: children)
-              ?? children()
+            if !named {
+              return identifiedContainer(id, forAutomation: forAutomation) { items } ?? items
+            }
           }
           if spokenByParagraph(self, id, forAutomation) { return children() }
           if role == .separator && accessState(id) & SceneState.valued == 0
