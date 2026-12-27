@@ -591,7 +591,7 @@ fn a_slider_without_a_height_fits_its_thumb_beside_a_collection() {
                 font,
                 channels,
                 false,
-                #[cfg(feature = "notifications")]
+                #[cfg(any(feature = "script", feature = "notifications"))]
                 None,
             )
         })
