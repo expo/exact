@@ -585,7 +585,7 @@ for (const engine of engines) test(`${engine}: an early choice runs what its con
     const range = async (html, early) => (await see(html, early, [drop])).map(shown => shown.slice(0, 5));
     expect(await range(html, [drag]), name).toEqual([held, dragged]);
     expect((await range(html, [drag, drop, drag]))[0], name).toEqual(dragged);
-    expect(await range(once(html, "['input','change'])if(p[type]", "['change'])if(p[type]"), [drag]), 'a drag that is dropped')
+    expect(await range(once(html, "p[type]=picks.wake=1", "picks.wake=1"), [drag]), 'a drag that is dropped')
       .not.toEqual([held, dragged]);
     const [other] = await see(html, [space('on'), keys('at', 'ArrowUp'), keys('draft')]);
     expect(other[5]).not.toBe('2026-01-02T03:04');

@@ -6,7 +6,7 @@ function deliverPicks(){
     p.run?.();
     p.run=null;
     for(const type of ['input','change'])if(p[type]&&n['on'+type]&&r.contains(n)/*control.same*/){
-      n[p.key]=p.value;
+      if(n[p.key]!==p.value)n[p.key]=p.value;
       n.dispatchEvent(new Event(type,{bubbles:true}));
     }
   }
