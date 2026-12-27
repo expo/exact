@@ -220,6 +220,13 @@ after it.
 An app with an account collection reads the scene state each time it mounts
 a view and follows that scene while the view is open.
 
+On Android, `visibilityState` is `"hidden"` after
+[`onStop`](https://developer.android.com/guide/components/activities/activity-lifecycle#onstop):
+the person went to the Home Screen or another app, or turned the screen off.
+`hasFocus` is also `false` while the notification shade covers the app. A
+`change` on either field runs at once, before Android can end the process, and
+a state with `persist` that its action sets is saved.
+
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
 

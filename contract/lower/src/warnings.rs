@@ -48,6 +48,7 @@ mod saved_size;
 mod screens;
 mod scroll_bound;
 mod shared_then;
+mod shared_twice;
 mod signed_out_answer;
 mod sounds;
 mod stale_answer;
@@ -246,6 +247,7 @@ pub(crate) fn with_text_styles(
     unheard_failure::check(checked, &mut out);
     byte_bound::check(checked, &mut out);
     shared_then::check(checked, &mut out);
+    shared_twice::check(&root.view, &checked.file.styles, &mut out);
     lowest_param::check(checked, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
     width::width_padding(&root.view, &styles, &calls, &mut out);
