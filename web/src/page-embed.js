@@ -1,6 +1,6 @@
 const __page={
   get top(){return scrollY+r.getBoundingClientRect().top;},
-  at(n){return n>0?this.top+n:Math.min(scrollY,this.top);},
+  at(n){return n>0?this.top+Math.min(n,this.scrollHeight-this.clientHeight):Math.min(scrollY,this.top);},
   get scrollTop(){return Math.max(0,Math.min(scrollY-this.top,this.scrollHeight-this.clientHeight));},
   set scrollTop(n){document.scrollingElement.scrollTop=this.at(n);},
   get scrollLeft(){return scrollX;},

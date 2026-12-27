@@ -116,6 +116,8 @@ component App:
     heard = \`\${y}\`
   action further:
     place = 700
+  action last:
+    place = 1000000
   action by:
     scrollBy(0, 100)
   action measure:
@@ -124,6 +126,7 @@ component App:
     column height="100%":
       header height=120:
         button "Further" press=further
+        button "Last" press=last
         button "By" press=by
         button "Measure" press=measure
         text \`\${heard} \${read}\` testId="said" height=20
@@ -170,6 +173,10 @@ component App:
       await agrees(page);
       await press(page, 'Measure');
       expect(await text(page, 'said')).toMatch(/^(\d+) \1 true$/);
+      // An offset past the end stops there, although the page around the app goes on.
+      await press(page, 'Last');
+      await frames(page);
+      expect(await page.locator('#host').evaluate(node => Math.round(node.getBoundingClientRect().bottom - innerHeight))).toBe(0);
       // Above the app the page is at its start.
       await page.evaluate(() => scrollTo(0, 0));
       await said(/^0 /);
