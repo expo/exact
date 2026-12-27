@@ -1374,9 +1374,13 @@ pub(super) fn display_fields(
         }
     }
     // The label row of an option carries its value. An accessible name follows it after a NUL.
-    // A product without selects has no option to find under a name.
     if kind == Kind::Text
-        && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
+        && (fields.label.is_none()
+            || cfg!(any(
+                not(exact_core_product),
+                exact_select_control,
+                exact_suggestions
+            )))
         && row
             .properties
             .string(StringProperty::SemanticTag)

@@ -136,6 +136,112 @@ fn a_file_of_points_has_to_be_in_the_app() {
     check_manifests(&android_plan(&app), &app, 29).unwrap();
 }
 
+/// The paths of `src` are what the plan writes, joined or not. The map reports the others when it
+/// opens them.
+#[test]
+fn each_file_that_a_map_can_choose_has_to_be_in_the_app() {
+    const EAST: &str = r#"["assets/east.geojson"]"#;
+    const BOTH: &str = r#"["assets/east.geojson", "assets/west.geojson"]"#;
+    const WEST: Option<&str> = Some("Add \"assets/west.geojson\" to `assets`");
+    let choice = r#"("assets/" + (kind == "" ? "east.geojson" : "west.geojson"))"#;
+    let part = "`assets/${side}.geojson`";
+    let twice = r#"("assets/" + (kind == "" ? "east/" : "west/") + (kind == "" ? "east" : "west") + ".geojson")"#;
+    for (src, assets, missing) in [
+        (choice, EAST, WEST),
+        (choice, BOTH, None),
+        (
+            r#"("assets/" + (kind == "" ? "east.geojson" : "../app.json"))"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../app.json\""),
+        ),
+        (
+            r#"("assets/" + "../missing.json")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../missing.json\""),
+        ),
+        (
+            r#"("assets/" + "./west.geojson")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/./west.geojson\""),
+        ),
+        (
+            r#"("assets/" + "/west.geojson")"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets//west.geojson\""),
+        ),
+        (
+            r#"("assets/" + "dir\\west.geojson")"#,
+            r#"["assets"]"#,
+            Some(r#"Invalid map-points path "assets/dir\\west.geojson""#),
+        ),
+        (
+            r#"("assets/" + (kind == "" ? "east.geojson" : "../secret.txt"))"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../secret.txt\""),
+        ),
+        (r#"("assets/" + area)"#, EAST, None),
+        // The condition keeps the empty start of `area` out of this path.
+        (
+            r#"(area == "" ? "assets/east.geojson" : `assets/${area}/west.geojson`)"#,
+            r#"["assets/east.geojson", "assets/west"]"#,
+            None,
+        ),
+        (part, EAST, WEST),
+        (part, BOTH, None),
+        ("(\"assets/\" + file)", EAST, WEST),
+        ("(\"assets/\" + file)", BOTH, None),
+        (
+            r#"("assets/" + (kind == "" ? "east" : "north") + ".geojson")"#,
+            r#"["assets"]"#,
+            Some("no file \"assets/north.geojson\""),
+        ),
+        // Both choices follow `kind`, so no path mixes the two sides.
+        (twice, "[\"assets/east\", \"assets/west\"]", None),
+        // The condition can keep the start of `side` out of this path.
+        (
+            r#"(side == "east" ? "assets/east.geojson" : `assets/${side}/shops.geojson`)"#,
+            EAST,
+            None,
+        ),
+        // Nothing in the plan says which file it is.
+        ("(\"assets/\" + typed)", EAST, None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path(), "points.contract", STYLE, assets);
+        for side in ["east", "west"] {
+            let points = app.join("assets/places.geojson");
+            fs::copy(&points, app.join(format!("assets/{side}.geojson"))).unwrap();
+            fs::create_dir(app.join("assets").join(side)).unwrap();
+            fs::copy(&points, app.join(format!("assets/{side}/{side}.geojson"))).unwrap();
+        }
+        let entry = app.join("app.contract");
+        let mut source = fs::read_to_string(&entry).unwrap();
+        for (from, to) in [
+            ("src=\"assets/places.geojson\"", &*format!("src={src}")),
+            (
+                "  state kind = \"\"\n",
+                "  state kind = \"\"\n  state side = \"east\"\n  state area = \"\"\n  state typed = \"\"\n  derive file = (kind == \"\" ? \"east.geojson\" : \"west.geojson\")\n  action turn:\n    side = \"west\"\n    area = \"west\"\n",
+            ),
+            (
+                "      text selected\n",
+                "      text selected\n      input bind=typed aria-label=\"File\"\n      button \"Turn\" press=turn\n",
+            ),
+        ] {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            source = source.replace(from, to);
+        }
+        fs::write(&entry, source).unwrap();
+        let checked = check_manifests(&android_plan(&app), &app, 29);
+        match missing {
+            Some(expected) => {
+                let error = checked.unwrap_err();
+                assert!(error.contains(expected), "{src} {assets}: {error}");
+            }
+            None => checked.unwrap_or_else(|error| panic!("{src} {assets}: {error}")),
+        }
+    }
+}
+
 /// Each edit removes one rule of the view. The test refuses it with the message.
 const SEEDS: &[(&str, &str, &str, &str)] = &[
     (

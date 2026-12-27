@@ -189,3 +189,34 @@ fn a_selection_action_gives_the_range_to_the_handler_that_takes_one() {
     assert_eq!(help.0, Verdict::Accepted);
     assert_eq!(app.log(), "stale, stale, stale, at 30, stale, stale, ");
 }
+
+#[test]
+fn enclosing_offsets_keep_the_edit_name_and_never_round_or_clip() {
+    let request = |start, end| {
+        let args = Value::list(vec![
+            range([4, 5], "8.9.7"),
+            Value::NONE,
+            Value::Number(start),
+            Value::Number(end),
+        ]);
+        let commit = RangeCommit::new(11, &args.to_bytes()).unwrap();
+        assert_eq!(commit.text, [8, 9, 7]);
+        assert_eq!(commit.ticket, 11);
+        assert!(commit.replacement.is_none());
+        commit.offsets
+    };
+    assert_eq!(request(3., 6.), [3, 6]);
+    assert_eq!(request(4., 5.), [4, 5]);
+    for (start, end) in [
+        (5., 6.),
+        (3., 4.),
+        (5., 3.),
+        (-1., 5.),
+        (3.5, 5.),
+        (3., 5.5),
+        (0., u32::MAX as f64 + 1.),
+    ] {
+        let [a, b] = request(start, end);
+        assert!(a > b, "{start}..{end} became {a}..{b}");
+    }
+}
