@@ -77,22 +77,32 @@ struct PickedFiles: Sendable {
     let suffix: String
     let fields: [String]
 
+    // Picked.size crosses the engine boundary as an exact integer in a Double.
+    static func checkedSize(_ size: Int?) throws -> Int {
+      guard let size, (0..<(1 << 53)).contains(size) else { throw CocoaError(.fileReadUnknown) }
+      return size
+    }
+
     init(_ url: URL, at index: Int, in directory: URL) throws {
       let manager = FileManager.default
+      let name = url.lastPathComponent
       let attributes = try url.resourceValues(forKeys: [
-        .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey,
+        .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey, .fileSizeKey,
       ])
-      guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
+      guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+        !name.isEmpty, !name.contains("/")
+      else {
         throw CocoaError(.fileReadUnsupportedScheme)
       }
+      _ = try Self.checkedSize(attributes.fileSize)
       let destination = directory.appendingPathComponent(String(index))
       try manager.copyItem(at: url, to: destination)
       let stored = try destination.resourceValues(forKeys: [.fileSizeKey])
-      guard let size = stored.fileSize else { throw CocoaError(.fileReadUnknown) }
+      let size = try Self.checkedSize(stored.fileSize)
       let mime = attributes.contentType?.preferredMIMEType ?? "application/octet-stream"
       path = "app:/tmp/picked/\(directory.lastPathComponent)/\(index)"
       suffix = url.pathExtension
-      fields = [path, url.lastPathComponent, mime, String(size)]
+      fields = [path, name, mime, String(size)]
     }
   }
 

@@ -1,16 +1,18 @@
 import UIKit
 import UniformTypeIdentifiers
+import os
 
 @MainActor final class FileDrop {
   private static let key = NSObject()
+  fileprivate static let address = UnsafeRawPointer(Unmanaged.passUnretained(key).toOpaque())
   let item = LocalLinkTransfer(type: "Files", data: "x-exact/file")
   let directory = PickedFiles.directory(under: FileManager.default.temporaryDirectory)
   private var parts: [PickedFiles.Part?] = []
   private var pending = 0
+  weak var host: SessionView?
 
   static func transfer(_ session: UIDropSession) -> FileDrop? {
     guard session.localDragSession == nil else { return nil }
-    let address = UnsafeRawPointer(Unmanaged.passUnretained(key).toOpaque())
     let previous = objc_getAssociatedObject(session, address) as? FileDrop
     // UIKit ends the interaction before providers finish. The copy owns the preview now.
     if let previous, !previous.parts.isEmpty || previous.item.ended { return nil }
@@ -28,20 +30,19 @@ import UniformTypeIdentifiers
   private static func representation(_ item: UIDragItem) -> String? {
     let provider = item.itemProvider
     let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
-    let fileURL = types.contains(.fileURL)
-    if !fileURL && types.contains(where: { $0.conforms(to: .url) }) { return nil }
-    if let file = types.first(where: {
-      $0.conforms(to: .data) && !$0.conforms(to: .url) && !$0.conforms(to: .text)
-    }) {
-      return file.identifier
-    }
-    if fileURL { return UTType.fileURL.identifier }
-    // UIKit can synthesize a file from an inline text or HTML selection.
-    guard
-      provider.preferredPresentationStyle == .attachment
-        || !provider.registeredTypeIdentifiers(fileOptions: .openInPlace).isEmpty
+    if types.contains(.fileURL) { return UTType.fileURL.identifier }
+    guard !types.contains(where: { $0.conforms(to: .url) }),
+      let file = types.first(where: { $0.conforms(to: .data) })
     else { return nil }
-    return types.first { $0.conforms(to: .text) }?.identifier
+    // UIKit can synthesize a file from an inline text or HTML selection.
+    if types.contains(where: { $0.conforms(to: .text) }) {
+      guard provider.preferredPresentationStyle != .inline,
+        provider.preferredPresentationStyle == .attachment
+          || !provider.registeredTypeIdentifiers(fileOptions: .openInPlace).isEmpty
+          || provider.suggestedName.map({ !($0 as NSString).pathExtension.isEmpty }) == true
+      else { return nil }
+    }
+    return file.identifier
   }
 
   func load(_ items: [UIDragItem], deliver: @escaping @MainActor (PickedFiles) -> Bool) {
@@ -50,27 +51,40 @@ import UniformTypeIdentifiers
     let directory = directory
     // UIKit grants access during performDrop. Each URL lasts only through its callback.
     for (index, drag) in items.enumerated() {
-      let copy: @Sendable (URL?) -> Void = { url in
-        let part = try? url.map {
-          try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-          return try PickedFiles.Part($0, at: index, in: directory)
-        }
-        DispatchQueue.main.async { self.received(part, index, deliver) }
-      }
       guard let type = Self.representation(drag) else {
         received(nil, index, deliver)
         continue
       }
-      if type == UTType.fileURL.identifier {
-        drag.itemProvider.loadObject(ofClass: NSURL.self) { value, _ in
-          guard let url = value as? URL, url.isFileURL else { return copy(nil) }
-          let scoped = url.startAccessingSecurityScopedResource()
-          defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-          copy(url)
+      let fileURL = type == UTType.fileURL.identifier
+      let answered = OSAllocatedUnfairLock(initialState: false)
+      let copy: @Sendable (URL?) -> Void = { url in
+        let duplicate = answered.withLock { seen in
+          defer { seen = true }
+          return seen
         }
+        guard !duplicate else { return }
+        let part = try? url.map { source in
+          guard source.isFileURL, ["", "localhost"].contains(source.host ?? "") else {
+            throw CocoaError(.fileReadUnsupportedScheme)
+          }
+          let scoped = fileURL && source.startAccessingSecurityScopedResource()
+          defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+          try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+          return try PickedFiles.Part(source, at: index, in: directory)
+        }
+        DispatchQueue.main.async { self.received(part, index, deliver) }
+      }
+      if fileURL {
+        drag.itemProvider.loadObject(ofClass: NSURL.self) { value, _ in copy(value as? URL) }
       } else {
         drag.itemProvider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in copy(url) }
       }
+    }
+  }
+
+  private func detach() {
+    if let host, objc_getAssociatedObject(host, Self.address) as? FileDrop === self {
+      objc_setAssociatedObject(host, Self.address, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
   }
 
@@ -82,14 +96,22 @@ import UniformTypeIdentifiers
     guard pending == 0 else { return }
     let files = parts.compactMap { $0 }
     if files.count == parts.count, deliver(PickedFiles(directory: directory, parts: files)) {
+      detach()
       return
     }
     Task {
       await Task.detached { [directory] in try? FileManager.default.removeItem(at: directory) }
         .value
+      detach()
       if !item.ended { item.end()?.finish() }
     }
   }
+}
+
+@MainActor func finishCopyPreview(_ host: SessionView) {
+  guard let copying = objc_getAssociatedObject(host, FileDrop.address) as? FileDrop else { return }
+  objc_setAssociatedObject(host, FileDrop.address, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  copying.item.preview?.finish()
 }
 
 @MainActor func fileItem(_ host: SessionView, _ session: UIDropSession) -> LocalLinkTransfer? {
@@ -101,10 +123,15 @@ import UniformTypeIdentifiers
   _ scene: Snapshot
 ) {
   guard let visit = path.receiver, let view = host.views[visit.row.node], let window = view.window,
-    let drop = FileDrop.transfer(session)
+    let drop = FileDrop.transfer(session), drop.item === item
   else {
     item.end()?.finish()
     return
+  }
+  finishCopyPreview(host)
+  if item.preview != nil {
+    drop.host = host
+    objc_setAssociatedObject(host, FileDrop.address, drop, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   let header = scene.header
   drop.load(session.items) { [weak host, weak view, weak window] files in

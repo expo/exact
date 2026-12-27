@@ -128,13 +128,40 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   let isRestrictedToDraggingApplication = true
   var items = [UIDragItem(itemProvider: NSItemProvider())]
   var point = CGPoint(x: 70, y: 140)
-  func location(in view: UIView) -> CGPoint { point }
+  var hitTab = false
+  var locations = 0
+  func location(in view: UIView) -> CGPoint {
+    locations += 1
+    return point
+  }
   func hasItemsConforming(toTypeIdentifiers: [String]) -> Bool { false }
   func canLoadObjects(ofClass: NSItemProviderReading.Type) -> Bool { false }
   func loadObjects(
     ofClass: NSItemProviderReading.Type, completion: @escaping ([NSItemProviderReading]) -> Void
   ) -> Progress {
     fatalError("local release requested provider data")
+  }
+}
+
+@MainActor func tabDropPath(
+  _ host: SessionView, _ item: LocalLinkTransfer, _ session: UIDropSession, _ scene: Snapshot,
+  drops: Bool
+) -> DropPath? {
+  guard (session as? HeldDrop)?.hitTab == true else { return nil }
+  var path = DropPath()
+  path.include(9, scene, item, client: .zero) { .zero }
+  return path
+}
+
+final class RepeatingProvider: NSItemProvider, @unchecked Sendable {
+  var source: URL!
+  override func loadFileRepresentation(
+    forTypeIdentifier typeIdentifier: String,
+    completionHandler: @escaping @Sendable (URL?, Error?) -> Void
+  ) -> Progress {
+    completionHandler(source, nil)
+    completionHandler(nil, CocoaError(.fileReadUnknown))
+    return Progress(totalUnitCount: 1)
   }
 }
 
@@ -196,6 +223,40 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   for snippet in [text, html, link] {
     precondition(!host.dropInteraction(destination, canHandle: external([snippet])), "snippet")
   }
+  let suffixes = ["txt", "csv", "json", "md"]
+  let documents = suffixes.map { suffix in
+    let name = "books." + suffix
+    let url = root.appendingPathComponent(name)
+    try! Data(suffix.utf8).write(to: url)
+    let provider = NSItemProvider()
+    provider.suggestedName = name
+    provider.registerFileRepresentation(
+      forTypeIdentifier: UTType(filenameExtension: suffix)!.identifier,
+      fileOptions: [], visibility: .all
+    ) { done in
+      done(url, false, nil)
+      return nil
+    }
+    return UIDragItem(itemProvider: provider)
+  }
+  let named = external(documents)
+  precondition(host.dropInteraction(destination, canHandle: named), "named text files")
+  text.itemProvider.suggestedName = "note.txt"
+  text.itemProvider.preferredPresentationStyle = .inline
+  precondition(!host.dropInteraction(destination, canHandle: external([text])), "inline text")
+  let tab = external([drop.items[1]])
+  tab.hitTab = true
+  tab.point = CGPoint(x: -1, y: -1)
+  scene.observeDrops = true
+  let proposal = host.dropInteraction(destination, sessionDidUpdate: tab)
+  precondition(proposal.operation == .forbidden && host.actions.isEmpty, "native tab")
+  scene.observeDrops = false
+
+  let changedDuringScroll = external([drop.items[1]])
+  host.pendingScroll = { changedDuringScroll.items = [text] }
+  host.dropInteraction(destination, performDrop: changedDuringScroll)
+  precondition(changedDuringScroll.locations == 0, "hit tested invalidated transfer")
+
   let mixed = external([drop.items[1]])
   let changed = FileDrop.transfer(mixed)!
   mixed.items.append(text)
@@ -247,6 +308,21 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
 
   host.actions.removeAll()
   host.selection = nil
+  let copying = external([drop.items[1]])
+  let earlier = FileDrop.transfer(copying)!
+  _ = host.dropInteraction(destination, sessionDidUpdate: copying)
+  host.dropInteraction(destination, performDrop: copying)
+  let newer = external([drop.items[1]])
+  _ = host.dropInteraction(destination, sessionDidUpdate: newer)
+  precondition(host.actions == [.localover, .localleave, .localover], "overlapping previews")
+  wait(earlier)
+  precondition(host.actions.last == .localdrop && host.selection == earlier.directory)
+  host.dropInteraction(destination, sessionDidExit: newer)
+  precondition(host.actions.last == .localleave)
+  try! FileManager.default.removeItem(at: earlier.directory)
+  host.selection = nil
+  host.actions.removeAll()
+
   let refused = external([drop.items[1]])
   let rejected = FileDrop.transfer(refused)!
   host.refuseDrop = true
@@ -271,9 +347,46 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   host.actions.removeAll()
 
   let url = root.appendingPathComponent("second.epub")
-  let file = external([
-    UIDragItem(itemProvider: NSItemProvider(item: url as NSURL, typeIdentifier: "public.file-url"))
+  let textFiles = FileDrop.transfer(named)!
+  host.dropInteraction(destination, performDrop: named)
+  wait(textFiles)
+  precondition(host.selection == textFiles.directory && host.actions == [.localdrop])
+  for (index, suffix) in suffixes.enumerated() {
+    let data = try! Data(contentsOf: textFiles.directory.appendingPathComponent(String(index)))
+    precondition(host.lastValue.contains("books." + suffix) && data == Data(suffix.utf8))
+  }
+  try! FileManager.default.removeItem(at: textFiles.directory)
+  host.selection = nil
+  host.actions.removeAll()
+
+  let twice = RepeatingProvider(item: Data() as NSData, typeIdentifier: "public.data")
+  twice.source = url
+  let repeated = external([UIDragItem(itemProvider: twice), drop.items[1]])
+  let once = FileDrop.transfer(repeated)!
+  host.dropInteraction(destination, performDrop: repeated)
+  wait(once)
+  precondition(
+    host.selection == once.directory && host.actions == [.localdrop], "duplicate callback")
+  try! FileManager.default.removeItem(at: once.directory)
+  host.selection = nil
+  host.actions.removeAll()
+
+  let remote = URL(string: "file://example.org" + url.path)!
+  let foreign = external([
+    UIDragItem(
+      itemProvider: NSItemProvider(item: remote as NSURL, typeIdentifier: "public.file-url"))
   ])
+  let denied = FileDrop.transfer(foreign)!
+  host.dropInteraction(destination, performDrop: foreign)
+  wait(denied, cleaned: true)
+  precondition(host.actions.isEmpty && host.selection == nil, "remote file")
+
+  let provider = NSItemProvider(item: url as NSURL, typeIdentifier: "public.file-url")
+  provider.registerDataRepresentation(forTypeIdentifier: "public.data", visibility: .all) { done in
+    done(Data("preview".utf8), nil)
+    return nil
+  }
+  let file = external([UIDragItem(itemProvider: provider)])
   precondition(host.dropInteraction(destination, canHandle: file), "file URL")
   let byURL = FileDrop.transfer(file)!
   host.dropInteraction(destination, performDrop: file)
