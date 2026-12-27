@@ -1,7 +1,7 @@
 //! Measure the currently mounted wrappers before exchanging their window. A refused
 //! layout restores the measurement index and the previously installed rows. A width
-//! or body font change invalidates all measurements. A change in port height also
-//! invalidates rows that take a percentage of that height.
+//! or body font change invalidates all measurements. A change in content height
+//! also invalidates rows that take a percentage of that height.
 use super::*;
 use crate::lists::{directional_lead, jumps_window, WindowTarget, QUIET_MARGIN};
 
@@ -824,7 +824,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let index = list.index.borrow();
         if height <= 0.
             || (last_h - height).abs() > 0.5
-            || list.options.row_height.is_some() && last_h != height
+            || list.options.percentage_height && last_h != height
             || last_w != row_width(&port)
             || last_body != self.core.body_font()
             || index.leading() != f64::from(port.padding[0])
@@ -1051,9 +1051,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 index.set_padding(leading, trailing);
             }
             let previous_leading = index.leading();
+            let padding_changed = previous_leading != leading || index.trailing() != trailing;
             if old.port != Some((height, width, body))
-                || previous_leading != leading
-                || index.trailing() != trailing
+                || padding_changed
                 || !shift_at_edges
                 || is_teleport
             {
@@ -1075,13 +1075,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             index.set_padding(leading, trailing);
             // After a width change mounted rows still have the old width.
-            // After a font or port height change they already have new frames,
+            // After a font or content height change they already have new frames,
             // so measure them before they leave the window.
             let new_width = old.port.is_none_or(|s| s.1 != width);
             let new_body = old.port.is_some_and(|s| s.2 != body);
             let reading = next.read_section(&index, offset - previous_leading);
-            let new_height =
-                old.options.row_height.is_some() && old.port.is_some_and(|s| s.0 != height);
+            let new_height = old.options.percentage_height
+                && (padding_changed || old.port.is_some_and(|s| s.0 != height));
             if new_width || new_body || new_height {
                 next.invalidate(&mut index)?
             }

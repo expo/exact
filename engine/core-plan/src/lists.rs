@@ -524,7 +524,7 @@ pub(crate) enum Follow<'a> {
 #[derive(Clone)]
 pub(crate) struct Options {
     pub estimate: f64,
-    pub row_height: Option<Rc<Value>>,
+    pub percentage_height: bool,
     pub initial: usize,
     pub margin: Margin,
     pub follow_end: bool,
@@ -558,12 +558,11 @@ impl Options {
 
         let mut opt = Self {
             estimate: 32.0,
-            row_height: single_row_template(p, id)
+            percentage_height: single_row_template(p, id)
                 .ok()
                 .and_then(|(_, row)| unique_style_binding(p, row, StyleId::Height))
                 .and_then(|b| unthemed_literal(p, &b))
-                .filter(|v| v.as_str().is_some_and(|s| s.ends_with('%')))
-                .map(Rc::new),
+                .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
             initial: 0,
             margin: Margin::default(),
             follow_end: false,

@@ -951,6 +951,21 @@ fn a_half_point_resize_ends_quiet_travel_for_percentage_rows() {
 fn percentage_rows_measure_the_margin_box_after_clamping() {
     for (style, top, height, extent) in [
         ("margin-bottom=8", 0, 150, 632.),
+        ("padding=12", 0, 174, 696.),
+        (r#"border-width=4 border-style="solid""#, 0, 158, 632.),
+        ("padding=12 max-height=80", 0, 104, 416.),
+        (
+            r#"padding=12 box-sizing="border-box" max-height=80"#,
+            0,
+            80,
+            320.,
+        ),
+        (
+            r#"padding=12 box-sizing="border-box" max-height=12"#,
+            0,
+            24,
+            96.,
+        ),
         ("max-height=80", 0, 80, 320.),
         ("min-height=160 margin-top=4", 4, 160, 656.),
     ] {
@@ -976,4 +991,40 @@ fn percentage_rows_measure_the_margin_box_after_clamping() {
         );
         assert_eq!(s.window_extent(id), Some(extent), "{style}");
     }
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn percentage_rows_use_the_current_content_height_after_padding_changes() {
+    let source = HALF_ROWS
+        .replace(
+            "  view:",
+            "  state inset = 0\n  action pad:\n    inset = 50\n  view:",
+        )
+        .replace(
+            "list virtualized",
+            r#"list box-sizing="border-box" padding-bottom=inset virtualized"#,
+        );
+    let (mut s, id) = uikit_list(&source, 250);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1600.);
+    assert!(!mounted_rows(&s, id).contains(&0));
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(125.));
+    s.action(ActionsId(0), &[]).unwrap();
+    drain(&mut s);
+    settle(&mut s, id, 1600.);
+    assert!(!s.list(id).unwrap().index.borrow().range_measured(0..1));
+    settle(&mut s, id, 0.);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(100.));
+}
+
+#[test]
+fn hidden_percentage_rows_leave_no_gap() {
+    let source = HALF_ROWS
+        .replace("range(80)", "range(4)")
+        .replace("view height", r#"view display="none" height"#);
+    let mut s = boot(&source);
+    let id = s.target("window").unwrap();
+    settle(&mut s, id, 0.);
+    assert_eq!(s.window_extent(id), Some(0.));
 }
