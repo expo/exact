@@ -676,7 +676,27 @@ To show the action in that menu alone, write `selection only`, as in `button "Lo
 
 - The page has no button and no gap for it. Tab and VoiceOver do not find one there.
 - A shortcut in the button's `aria-keyshortcuts` still runs the action.
-- The button cannot take `display`. To make the action unavailable, set `disabled`, which dims it in the menu. An `if` around the button alone is refused, because the field has to come directly before it. Put both in the `if`.
+- To leave the action out of the menu, give the button a `display` that is `"none"` at the time. Its shortcut does nothing then. Any other value brings the action back. The field keeps its focus, selection and Undo history.
+- To dim the action in the menu instead, set `disabled`.
+- An `if` around the button alone is refused, because the field has to come directly before it.
+
+This card offers **Edit Reading** only while the selection stays inside the first two characters, 東京:
+
+```contract
+component App:
+  state line = "東京に行く"
+  state last = 0
+  state asked = ""
+  action select(e: InputEvent):
+    last = e.selectionEnd
+  action ask(range: TextRange):
+    asked = `${range.start} to ${range.end}`
+  view:
+    column gap=8:
+      textarea id="line" bind=line selectionchange=select aria-label="Line"
+      button "Edit Reading" aria-controls="line" -exact-menu="selection only" display=(last <= 2 ? "flex" : "none") press=ask
+      text asked
+```
 
 With `-exact-menu="selection"`, a button that `display="none"` hides is not in the menu either.
 
