@@ -46,3 +46,86 @@ fn seeded_background_modes_without_host_code_are_refused_at_their_lines() {
         );
     }
 }
+
+#[test]
+fn seeded_pictures_that_a_native_build_refuses_are_named_by_the_check() {
+    let app = TempDir::new().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = app.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.pictures","name":"Pictures"},"host":{"ios":{},"macos":{}}}"#,
+    );
+    write(
+        "app.contract",
+        r#"use Card from "@acme/one"
+use Tile from "@acme/two"
+component App
+  view
+    column
+      image "assets/plain.svg" alt="Plain"
+      image "assets/wide.svg" alt="Wide"
+      Card()
+      Tile()
+"#,
+    );
+    let drawing = |width: u32| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="9"><path d="M0 0h9v9Z"/></svg>"#
+        )
+    };
+    write("assets/plain.svg", &drawing(4096));
+    let icon = |shape: &str| format!(r#"<svg viewBox="0 0 9 9"><path d="{shape}"/></svg>"#);
+    for (package, view) in [("one", "Card"), ("two", "Tile")] {
+        let file = |name: &str| format!("node_modules/@acme/{package}/{name}");
+        write(
+            &file("package.json"),
+            &format!(r#"{{"name":"@acme/{package}","exports":{{".":"./index.contract"}}}}"#),
+        );
+        write(
+            &file("index.contract"),
+            &format!(
+                "component {view}\n  view\n    image \"symbol:{package}.star\" alt=\"Star\"\n"
+            ),
+        );
+        write(
+            &file(&format!("{package}.forma")),
+            &format!("forma {package}\n\nicons\n  {package}.star = icon(svg \"star.svg\")\n"),
+        );
+    }
+    write("node_modules/@acme/one/assets/star.svg", &icon("M0 0h9v9Z"));
+    write("node_modules/@acme/two/assets/star.svg", &icon("M0 0h4v4Z"));
+    write("assets/other.svg", &icon("M0 0h4v4Z"));
+    for (width, icons, expected) in [
+        (
+            4097,
+            "",
+            vec![
+                vec!["assets/wide.svg", "4096"],
+                vec!["one.star", "two.star", "star.svg"],
+            ],
+        ),
+        // Both remedies.
+        (
+            4096,
+            "\nicons\n  two.star = icon(svg \"other.svg\")\n",
+            vec![],
+        ),
+    ] {
+        write("assets/wide.svg", &drawing(width));
+        write("app.forma", &format!("forma pictures\n{icons}"));
+        for host in ["ios", "macos"] {
+            let refused = findings(app.path(), host);
+            assert_eq!(refused.len(), expected.len(), "{host}: {refused:?}");
+            for (finding, names) in refused.iter().zip(&expected) {
+                assert!(
+                    names.iter().all(|name| finding.message.contains(name)),
+                    "{host}: {finding:?}"
+                );
+            }
+        }
+    }
+}

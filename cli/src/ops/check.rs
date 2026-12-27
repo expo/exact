@@ -866,10 +866,18 @@ fn check_report(
             calculations(&ctx, &mut findings);
         }
         let mut ios_refusals = Vec::new();
+        // Prepared archives supply their own Info.plist and pictures, checked at export.
+        let from_source = request.verb == "check"
+            || (request.verb == "build" && request.string("store-input").is_none());
+        if from_source && matches!(host, "ios" | "macos") {
+            let refused = exact_apple_stamp::stamp::picture_refusals(app_dir, &plan, map);
+            findings.extend(
+                refused
+                    .into_iter()
+                    .map(|message| Diagnostic::new(ids::CHECK_FINDING, message)),
+            );
+        }
         if host == "ios" {
-            // Prepared archives supply their own Info.plist, checked at export.
-            let from_source = request.verb == "check"
-                || (request.verb == "build" && request.string("store-input").is_none());
             if let Some((manifest, _)) = map
                 .admitted_manifest()
                 .filter(|(m, _)| from_source && exact_apple_stamp::icons::has_alternates(&m.json))
