@@ -120,7 +120,7 @@ fn a_static_swipe_cell_keeps_the_list_inset_inside_the_content() {
     removed = true
   view:
     list width=390 height=200:
-      row width="100%" height=48 delete=remove testId="row-a":
+      row width="100%" box-sizing="content-box" height=48 delete=remove testId="row-a":
         text "Alpha" testId="label"
 "#,
     );
