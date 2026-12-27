@@ -492,6 +492,13 @@ pub(crate) fn view_region_styles(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a list asks for the readable guide of its view.
+pub(crate) fn readable_rows(plan: &Plan) -> bool {
+    style_reads(plan, |_, _, text| {
+        text == exact_kernel_style::style::metrics::READABLE_ROW_INSET
+    })
+}
+
 pub(crate) fn group_opacity(plan: &Plan) -> bool {
     container_nodes(plan).any(|id| {
         let node = plan.node(id);
@@ -1106,6 +1113,13 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .iter()
             .filter(|b| b.is_prop(PropId::AccessibilityRole))
             .any(|b| may_name_role(plan, &b, &names))
+}
+
+/// Whether an element can be a toolbar or a grid that the arrow keys move in.
+pub fn key_groups(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::AccessibilityRole) && may_name_role(plan, &b, &["toolbar", "grid"])
+    })
 }
 
 /// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.

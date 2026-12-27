@@ -2,7 +2,8 @@
 //! without them (LLP 1187.001 B4). Every choice takes the lookup as an argument.
 use std::{
     ffi::{CStr, c_void},
-    mem::transmute,
+    marker::PhantomData,
+    mem::transmute_copy,
     ptr::NonNull,
 };
 
@@ -16,6 +17,44 @@ type Index = unsafe extern "C" fn(*const c_void) -> usize;
 type Time = unsafe extern "C" fn(*const c_void, usize) -> i64;
 type SetRate = unsafe extern "C" fn(*mut c_void, f32, i8) -> i32;
 
+/// A function of the NDK: its name, the API level that added it, and its signature.
+struct Function<F>(&'static CStr, u32, PhantomData<F>);
+
+const POST: Function<Post> = Function(c"AChoreographer_postVsyncCallback", 33, PhantomData);
+const LENGTH: Function<Index> = Function(
+    c"AChoreographerFrameCallbackData_getFrameTimelinesLength",
+    33,
+    PhantomData,
+);
+const PREFERRED: Function<Index> = Function(
+    c"AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex",
+    33,
+    PhantomData,
+);
+const DEADLINE: Function<Time> = Function(
+    c"AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos",
+    33,
+    PhantomData,
+);
+const TARGET: Function<Time> = Function(
+    c"AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos",
+    33,
+    PhantomData,
+);
+const POST_FRAME: Function<PostFrame> =
+    Function(c"AChoreographer_postFrameCallback64", 29, PhantomData);
+const SET_RATE: Function<SetRate> = Function(c"ANativeWindow_setFrameRate", 30, PhantomData);
+
+impl<F: Copy> Function<F> {
+    fn find(&self, symbol: &impl Fn(&CStr, u32) -> Found) -> Result<F, String> {
+        const { assert!(size_of::<F>() == size_of::<NonNull<c_void>>()) };
+        let found = symbol(self.0, self.1)?;
+        // SAFETY: The constants above are the only values, and each has the function pointer
+        // type that the NDK declares for its name.
+        Ok(unsafe { transmute_copy::<NonNull<c_void>, F>(&found) })
+    }
+}
+
 pub(super) struct Timeline {
     pub post: Post,
     pub length: Index,
@@ -26,22 +65,12 @@ pub(super) struct Timeline {
 
 impl Timeline {
     fn find(symbol: &impl Fn(&CStr, u32) -> Found) -> Result<Self, String> {
-        let find = |name| symbol(name, 33);
-        let post = find(c"AChoreographer_postVsyncCallback")?;
-        let length = find(c"AChoreographerFrameCallbackData_getFrameTimelinesLength")?;
-        let preferred = find(c"AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex")?;
-        let deadline = find(c"AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos")?;
-        let target =
-            find(c"AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos")?;
-        // SAFETY: The names have these signatures in the API 33 NDK.
-        Ok(unsafe {
-            Self {
-                post: transmute::<NonNull<c_void>, Post>(post),
-                length: transmute::<NonNull<c_void>, Index>(length),
-                preferred: transmute::<NonNull<c_void>, Index>(preferred),
-                deadline: transmute::<NonNull<c_void>, Time>(deadline),
-                target: transmute::<NonNull<c_void>, Time>(target),
-            }
+        Ok(Self {
+            post: POST.find(symbol)?,
+            length: LENGTH.find(symbol)?,
+            preferred: PREFERRED.find(symbol)?,
+            deadline: DEADLINE.find(symbol)?,
+            target: TARGET.find(symbol)?,
         })
     }
 }
@@ -59,11 +88,7 @@ impl Choreographer {
         if let Ok(timeline) = Timeline::find(&symbol) {
             return Ok(Self::Timeline(timeline));
         }
-        let post = symbol(c"AChoreographer_postFrameCallback64", 29)?;
-        // SAFETY: The name has this signature in the API 29 NDK.
-        Ok(Self::Frame(unsafe {
-            transmute::<NonNull<c_void>, PostFrame>(post)
-        }))
+        POST_FRAME.find(&symbol).map(Self::Frame)
     }
 }
 
@@ -77,11 +102,11 @@ pub(super) unsafe fn set_rate(
     hz: u32,
     symbol: impl Fn(&CStr, u32) -> Found,
 ) -> Result<(), String> {
-    let Ok(set) = symbol(c"ANativeWindow_setFrameRate", 30) else {
+    let Ok(set) = SET_RATE.find(&symbol) else {
         return Ok(());
     };
-    // SAFETY: The name has this signature in the API 30 NDK, and the caller keeps the window.
-    let result = unsafe { transmute::<NonNull<c_void>, SetRate>(set)(window, hz as f32, 0) };
+    // SAFETY: The caller keeps the window live.
+    let result = unsafe { set(window, hz as f32, 0) };
     if result == 0 {
         Ok(())
     } else {
@@ -92,5 +117,4 @@ pub(super) unsafe fn set_rate(
 }
 
 #[cfg(test)]
-#[path = "../../tests/support/platform.rs"]
 mod tests;
