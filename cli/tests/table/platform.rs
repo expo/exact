@@ -502,6 +502,32 @@ fn the_declared_platforms_include_the_target_even_if_no_read_is_left() {
     }
 }
 
+#[test]
+fn a_native_host_tells_how_to_repair_a_timer_with_a_tolerance() {
+    let source = "component App:
+  state n = 0
+  action tick:
+    n = n + 1
+  task clock mount:
+    every(1000ms, tick, tolerance=400)
+  view:
+    text `${n}`
+";
+    for host in ["ios", "macos", "android"] {
+        let out = run_app(&format!("exact check {host}"), source);
+        let [finding] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings);
+        };
+        assert!(
+            finding.message.contains("Remove `tolerance=`"),
+            "{finding:?}"
+        );
+        let source = source.replace(", tolerance=400", "");
+        let out = run_app(&format!("exact check {host}"), &source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+}
+
 /// The files of the site that `source` publishes, or what the publisher prints as it refuses.
 fn publish(source: &str) -> Result<BTreeMap<OsString, Vec<u8>>, String> {
     let dir = tempfile::tempdir().unwrap();
