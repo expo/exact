@@ -589,6 +589,20 @@ pub(super) fn keyed_translation(plan: &exact_plan::Plan) -> bool {
 }
 
 impl CoreArchivePlan {
+    pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
+        self.file_picker = hooks.file_picker;
+        self.mac_file_drops = hooks.file_drops;
+        self.file_cancel = hooks.file_cancel;
+        self.slider_text = hooks.slider_text;
+        self.slider_neutral = hooks.slider_neutral;
+        self.select_push = hooks.select_push;
+        self.uikit.slider_thumbless = hooks.slider_thumbless;
+        self.slider_limits = hooks.slider_limits;
+        self.suggestions = hooks.suggestions;
+        self.date_picker = hooks.date_picker.any();
+        self.color_well = hooks.color_well;
+    }
+
     /// Read the stacking requirement from the same selection the engine will open.
     pub fn emit_links(
         &mut self,
