@@ -361,6 +361,7 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
     for (body, text, neutral) in [
         (slider(""), false, false),
         (slider(r#"aria-valuetext="Half""#), true, false),
+        (slider("-exact-enabled-max=75"), false, false),
         (slider("-exact-neutral-value=50"), false, true),
         (group.to_owned(), false, false),
         (group.replace("group", "spinbutton"), true, false),
@@ -393,6 +394,7 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             hooks.emit(&mut swift);
             own.config.slider_text = hooks.slider_text;
             own.config.slider_neutral = hooks.slider_neutral;
+            own.config.slider_limits = hooks.slider_limits;
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
             // Only a slider has Swift code that asks. An own spinbutton needs the engine's part.
@@ -400,6 +402,11 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             for (name, cfg, written) in [
                 ("Text", "exact_slider_text", text),
                 ("Neutral", "exact_slider_neutral", neutral),
+                (
+                    "Limits",
+                    "exact_slider_limits",
+                    body.contains("-exact-enabled-"),
+                ),
             ] {
                 let expected = reload || written;
                 let hook = format!("linksSlider{name}() -> Bool {{ {expected} }}");

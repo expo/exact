@@ -6,6 +6,7 @@ extension ExactMacAppDelegate {
       let refine = scene.order.first(where: { scene.name($0) == "Refine" }),
       let anyStep = scene.order.first(where: { scene.name($0) == "Any step" }),
       let lock = scene.order.first(where: { scene.name($0) == "Lock" }),
+      let extend = scene.order.first(where: { scene.name($0) == "Extend" }),
       let plain = scene.order.first(where: { scene.name($0) == "Plain" })
     else { fatalError("missing range controls") }
     let slider = range.slider
@@ -31,6 +32,15 @@ extension ExactMacAppDelegate {
       }
     }
     fills(from: 100)
+    check("100", 0)
+    _ = cell.accessibilityPerformIncrement()
+    check("100", 0)
+    arrow(NSRightArrowFunctionKey, 124)
+    check("100", 0)
+    slider.doubleValue = 180
+    precondition(slider.sendAction(slider.action, to: slider.target))
+    check("100", 0)
+    precondition(slider.maxValue == 200 && host.performAccessiblePress(extend))
     check("100", 0)
     _ = cell.accessibilityPerformIncrement()
     check("105", 1)

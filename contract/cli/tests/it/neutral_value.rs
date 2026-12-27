@@ -10,10 +10,24 @@ const PLAYER: &str = r#"component App:
 
 #[test]
 fn only_apple_sliders_fill_from_a_neutral_value() {
+    apple_only(PLAYER, "-exact-neutral-value");
+}
+
+#[test]
+fn enabled_limits_are_apple_only() {
+    for name in ["-exact-enabled-min", "-exact-enabled-max"] {
+        apple_only(
+            &PLAYER.replace("-exact-neutral-value=1", &format!("{name}=speed")),
+            name,
+        );
+    }
+}
+
+fn apple_only(source: &str, name: &str) {
     let path = std::path::Path::new("app.contract");
-    let (plan, map) = contract::compile_path_source_mapped(path, PLAYER).unwrap();
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     let mut session = contract::CompileSession::new();
-    session.set_contract_overlay(path, PLAYER);
+    session.set_contract_overlay(path, source);
     for &host in contract::MODULE_TARGETS {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
@@ -26,7 +40,7 @@ fn only_apple_sliders_fill_from_a_neutral_value() {
         }
         let refusal = &checked.err().unwrap()[0];
         assert_eq!(refusal.span.line, 6);
-        assert!(refusal.message.contains("Remove `-exact-neutral-value`"));
+        assert!(refusal.message.contains(name));
         assert_eq!(saved.unwrap_err()[0].message, refusal.message);
         assert_eq!(built.unwrap_err()[0].message, refusal.message);
     }

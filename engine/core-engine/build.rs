@@ -63,6 +63,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_own_spinbutton)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");
+    println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
@@ -199,6 +200,7 @@ fn sides_visit() -> String {
         let cfg = if t["sparse_extension"] == true {
             match t["feature"].as_str() {
                 None => "#[cfg(not(any(target_os = \"ios\", exact_no_scene_colours)))] ".into(),
+                Some("native") if name == "SliderLimits" => "#[cfg(all(exact_native, any(not(exact_core_product), exact_slider_limits, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("sdui") => {
                     "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
                 }
@@ -232,7 +234,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(not(exact_core_product), exact_slider_limits)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

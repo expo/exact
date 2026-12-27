@@ -235,7 +235,7 @@ impl SwiftHooks {
         swift_sources! { out;
             self.file_picker => [&flag("FileCancel", self.file_cancel)];
             self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
-            self.slider => [&flag("SliderNeutral", self.slider_neutral)];
+            self.slider => [&flag("SliderNeutral", self.slider_neutral), &flag("SliderLimits", self.slider_limits)];
             self.select_control => [
                 &flag("LiveOptions", self.live_options),
                 &flag("OptionGroups", self.option_groups),

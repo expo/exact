@@ -75,9 +75,14 @@ pub(crate) fn control_args(
             let sanitized = properties()
                 .map(|row| {
                     let (min, max, step) = crate::carried::range_bounds_from_props(&row);
-                    crate::carried::sanitize_range_value(min, max, step, parsed)
+                    let value = crate::carried::sanitize_range_value(min, max, step, parsed);
+                    #[cfg(all(exact_native, any(not(exact_core_product), exact_slider_limits)))]
+                    if let Some((low, high)) = crate::carried::slider_limits(&row) {
+                        return (low <= high).then(|| value.clamp(low, high));
+                    }
+                    Some(value)
                 })
-                .unwrap_or(parsed);
+                .unwrap_or(Some(parsed))?;
             let sanitized = if sanitized == 0.0 { 0.0 } else { sanitized };
             let text = Value::str(&format!("{sanitized}"));
             (Value::Number(sanitized), control_event(&text, false))

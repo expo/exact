@@ -139,6 +139,7 @@ fn slider_delivers_snapped_input_then_one_change() {
             "start != lastValue",
             46,
         ),
+        seed(&source, "if linksSliderLimits(),", "if false,", 48),
         seed(&source, "slider.fill(form)", "", 43),
         seed(
             &source,

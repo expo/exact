@@ -778,6 +778,11 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/ColorWell.swift")
             ];
         }
+        swift.push_str(if selected.archive_plan.slider_limits {
+            "@inline(__always) func linksSliderLimits() -> Bool { true }\n"
+        } else {
+            "@inline(__always) func linksSliderLimits() -> Bool { false }\n"
+        });
         swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
             else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
         swift_sources!(swift; selected.range_text => [include_str!("../swift/SliderText.swift")]

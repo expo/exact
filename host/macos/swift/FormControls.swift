@@ -411,6 +411,20 @@ final class SceneRangeView: MacFormView, MacRangeControl {
   }
 
   @objc private func sliderChanged() {
+    if linksSliderLimits(),
+      let limits: ExactSceneSliderLimits = host?.snapshot?.row(nodeId, .sliderlimits)
+    {
+      let shown: ExactSceneFormControl? = host?.snapshot?.row(nodeId, .formcontrol)
+      let previous = Double(shown?.value ?? 0)
+      let proposed = slider.doubleValue
+      let next =
+        limits.min > limits.max
+        ? previous : min(Double(limits.max), max(Double(limits.min), proposed))
+      if proposed != next {
+        slider.doubleValue = next
+        if next == previous { return }
+      }
+    }
     let event = NSApp.currentEvent?.type
     let commit = event == .leftMouseUp || event == .keyDown || event == nil
     send(String(slider.doubleValue), commit: commit)
