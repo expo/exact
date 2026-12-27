@@ -462,9 +462,88 @@ The texture follows the window after its size stays the same for 100 ms.
   The result is `Ok(Some(kept))` after a GPU copy of the valid area,
   `Ok(None)` when both slots are full or an error if the copy fails.
 
+  For hardware HEVC on Windows, set `default = ["hevc"]` under `[features]`
+  in the installed `rust/Cargo.toml`. In `rust/session.rs`, define
+  `fn receive(sample: encoder::Sample)` and replace the probe in `capture` with
+
+  ```rust
+  let mut consumer = encoder::WindowEncoder::start(&native, receive)?;
+  ```
+
+  Startup fails if the capture adapter has no hardware HEVC encoder.
+  The GPU fits the valid rectangle into 1920 × 1080 with black bars and
+  converts it to NV12 before `consume` returns. Both `keep()` slots stay free.
+  The output worker calls `receive` with compressed `data`, codec configuration
+  in `config` and the original capture `time`. To start a segment, call
+  `consumer.request_key_frame()` before lending a frame and wait for
+  `is_key_frame`. Return promptly from `receive`. With eight frames in flight
+  the encoder drops the next frame. Each sample reports encoder drops in
+  `dropped`, separate from capture's `skipped`. The worker calls `finish`
+  to drain accepted frames even if capture failed. A custom Rust consumer
+  returns `Result<()>` from both `consume` and `finish`. An error from either
+  ends the stream with `failed`, even if the window closes at the same time.
+  The encoder reports an error if the drain takes longer than five seconds.
+
 Finish reading before `consume` returns or hold a `KeptWindowFrame` until
 the GPU or encoder finishes, even across a resize or stop. Each session
 can keep two frames. Releasing a kept frame frees its slot.
+
+### Encode the window on macOS
+
+Rename `macos/Encoder.swift.in` to `macos/Encoder.swift` in the installed
+module. Leaving the file as installed keeps the encoder out of the app.
+The encoder expects Rec. 709 pixels. In `macos/Provider.swift`, set
+`options.colorSpaceName = CGColorSpace.itur_709` in `WindowSize.configuration`
+so ScreenCaptureKit converts the display colors even on a Display P3 screen.
+
+Supply two functions for the recording. `receive(_ sample: WindowEncoder.Sample)`
+runs off the main actor. `finish(_ error: Error?)` closes the segment after
+the last sample or handles a failure. In `windowCapture`, replace the lines
+from `let frames =` up to, but excluding, `capture.choose()` with this code.
+
+```swift
+let encoder: WindowEncoder
+do {
+  encoder = try WindowEncoder(output: receive)
+} catch {
+  reader.yield(.init(state: "ended", reason: "failed", skipped: 0))
+  reader.finish()
+  return
+}
+let frames = WindowFrames(device: device, consumer: encoder, reader: reader)
+let capture = WindowSession(picker: picker, frames: frames)
+session = capture
+reader.onTermination = { [weak capture, weak frames, worker = frames.output] _ in
+  frames?.end("stopped")
+  Task { @MainActor in capture?.stop() }
+  Task {
+    do {
+      try await encoder.stop(after: worker)
+      finish(nil)
+    } catch {
+      finish(error)
+    }
+  }
+}
+```
+
+`WindowEncoder` throws at startup if hardware HEVC is unavailable.
+It fits each frame's `validRect` into 1920 × 1080
+with black bars and converts to NV12 before `consume` returns, leaving
+both `keep()` slots available to the app.
+
+Each sample carries the compressed `buffer`, capture `time` and codec
+configuration in `format`. To start a segment, call
+`encoder.requestKeyFrame()` and wait for a sample marked `isKeyFrame`.
+The encoder calls `receive` on a serial queue. A frame stays in flight
+until `receive` returns. With eight in flight, the encoder drops the next
+frame. A sample's `dropped` counts all encoder drops when VideoToolbox
+emits that sample. This can include a later frame. Capture reports
+`skipped` separately.
+
+`stop(after:)` runs behind the capture worker's last submission. It waits
+for pending samples to reach `receive` and releases the encoder's buffers.
+Let `receive` return before waiting for `finish`.
 
 ### Move the window and hold its shape
 
@@ -861,7 +940,7 @@ across logins. Keep credentials in the account host.
 
 ### Share files between iOS apps
 
-In both apps, name the same [App Group](../contract/reference/APP-JSON.md)
+In both apps, name the same [App Group](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#share-files-between-ios-apps)
 and grant its root in `app.json`. The identifier includes the `group.`
 prefix.
 
@@ -4362,8 +4441,10 @@ A new container requires a new native release.
 
 A Swift provider that reads and writes files in an app's
 [iCloud Documents](https://developer.apple.com/documentation/foundation/filemanager/url(forubiquitycontaineridentifier:))
-container on iOS declares `requires device.icloud-documents`. The app grants it,
-and names the container unless it is `iCloud.` and the iOS bundle ID:
+container on iOS or macOS declares `requires device.icloud-documents`. The app
+grants it and can name one container. The default is `iCloud.` followed by
+the bundle ID used for signing. On the Mac, `--bundle-id` overrides `app.id`.
+To share a container across two bundle IDs, name it explicitly.
 
 ```json
 {
@@ -4386,23 +4467,34 @@ and names the container unless it is `iCloud.` and the iOS bundle ID:
 ```
 
 [`NSUbiquitousContainers`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsubiquitouscontainers)
-is optional: it shows the container's `Documents` folder in the Files app. The
-build refuses it for a container that the grant does not name.
+is optional. To show the container's `Documents` folder in Files on iOS or
+iCloud Drive on the Mac, set it under `host.ios.infoPlist` or
+`host.macos.infoPlist` respectively. Both builds refuse an ungranted container.
+On the Mac, a build compares the key with the container of its own bundle ID, and
+`exact check macos` with that of `app.id`. Name the container in the grant to
+satisfy both when you pass `--bundle-id`.
 
 The app is signed for the `CloudDocuments` service, the container and its
-environment, which follows the signature as for CloudKit. An app can use both
+environment. On iOS the environment follows the signature. An iOS app can use both
 grants, with the same container or with two. To see what the build requests, run
 `exact build ios --plan --json` and read `entitlements`. Before you sign, turn
 on iCloud for the App ID, assign it the container and regenerate the
 provisioning profile. Signing refuses a profile that lacks a value, and names
 the container.
 
+On the Mac, inspect `entitlements` in `exact build macos --unsigned --plan --json`.
+Run the same command without `--plan` to write the app and the plist at
+`entitlements_path`. The plist requests `Development` by default and
+`Production` with `--release`. Have your signer verify that the profile allows
+the container, service and environment, embed it as
+`Contents/embedded.provisionprofile` and sign with the generated entitlements.
+Exact cannot check an outside signer's profile.
+
 In Swift, call `FileManager.default.url(forUbiquityContainerIdentifier:)` off
 the main thread, because it can take a while. It returns `nil` when nobody is
 signed in to iCloud. The provider downloads files and coordinates access to
-them itself. No other host accepts the grant: there, select a module without it,
-which can read a file that the person picks. A new container requires a new
-native release.
+them itself. A new container requires a new native release. On other hosts,
+select a module without this requirement. It can read a file the person picks.
 
 A Swift provider that starts its own
 [Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares

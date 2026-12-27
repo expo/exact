@@ -433,7 +433,7 @@ component App:
 | `source` | The whole token as the Markdown writes it. Equal tokens share a face. |
 | `label` | The text in the pill. `""` keeps the link's own text. |
 | `icon` | An image source, or `""` for none. A symbol takes the label's colour. A picture keeps its own colours, and the pill holds its place while it loads. |
-| `color`, `backgroundColor` | An sRGB colour, a `light-dark()` pair or a fixed theme colour. `""` keeps the declaration's colour. |
+| `color`, `backgroundColor` | An sRGB colour, a `light-dark()` pair or a theme colour that no mode or run-time dial changes. `""` keeps the declaration's colour. |
 | `direction` | `"ltr"`, `"rtl"` or `""` for the direction of the line. |
 | `ariaLabel` | What a screen reader reads in place of `label`. |
 | `title` | Not used. |
@@ -835,7 +835,7 @@ component App:
 - `every` and `after` can compute their milliseconds, as in `every(pace, poll)`. They read the number when the timer starts and when `key=` changes, never while the timer runs. To slow a poller down, use `key=pace`. The number cannot read `performanceNow()`.
 - A computed number rounds up to a whole millisecond. It must be finite and at most 4,294,967,295. `every` also needs at least 1, and `after` runs a number below 1 as 1. Any other number refuses the action that starts the timer, and undoes its writes.
 - `change(act)` calls the action when the component appears and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
-- `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
+- `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. So far only macOS runs `wait=update`, and `exact check` refuses the other three on every host. To act on the next frame, use `every(frame, …)` with a `when` that the action ends. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
 
 ### Sequences and tools
 
@@ -934,6 +934,7 @@ component App:
 - On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time. `delete=ask` on that `list` runs the action for the selected rows on macOS: Edit > Delete and the two Delete keys send it.
 - `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
   - Declare an optional state that starts as `none` in the same component, such as `state pending: string? = none`, without `persist`. Give each dialog its own state, and put the dialog outside repeated rows.
+  - A `button` in it with `value="remove"`, `commandfor` and `command="close"` gives that value to the dialog's `close` action, as in `action finish(choice: string?)`. Any other close gives `none`.
 - A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.
@@ -1092,6 +1093,8 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. Check the contents before importing.
 
 On macOS, a file input is a button with the title from `aria-label`, or "Choose File" without one. It opens the file panel as a sheet on its own window, so two windows can pick files at the same time. The app gets copies, which last until the window closes. The macOS view of an Origin app refuses the input.
+
+On Linux, a file input's `cancel` action runs once when the person closes the file dialog without a choice, or presses the button again to stop an import. The button keeps the name of the earlier selection, and `input`, `change` and `error` do not run. An input that the app removes while its dialog is open sends nothing.
 
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
@@ -1358,7 +1361,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. | All five |
-| `video` | A video. | Web, iOS, macOS, Android |
+| `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. `poster` on the web and Android. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, Android, and in a `video` on macOS. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. | Web and standalone iOS and Android apps. Omit `controls` on iOS and Android. Android refuses `currentTime` and takes `fastSeek`. For background audio, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Linux and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Android and Windows refuse `surfaces`, and Windows refuses `canvas`. |
@@ -1704,8 +1707,8 @@ Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Windows: any element but a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
-| `pointercancel` | Any element | | `PointerEvent` | Web. Windows: as `pointerdown`. Linux: on an `input` with `type="range"` |
+| `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
+| `pointercancel` | Any element | | `PointerEvent` | Web. Android and Windows: as `pointerdown`. Linux: on an `input` with `type="range"` |
 | `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. Windows refuses it on text inside other text. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
@@ -2266,7 +2269,7 @@ and returns immediately.
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |
-| `setDial(name, value)` | Sets a [dial that `app.forma` declares with `runtime`](forma.md#let-a-person-change-a-dial). `dial(name)` reads it in any expression. The name is a string literal. | Web, Linux |
+| `setDial(name, value)` | Sets a [dial that `app.forma` declares with `runtime`](forma.md#let-a-person-change-a-dial). `dial(name)` reads it in any expression. The name is a string literal. | Web, Linux, Android, Windows |
 | `setPageZoom(factor)` | Zooms the window's content. | macOS |
 | `setLocale(tag)` | Chooses a language for `t`. A native app that can save [`persist` state](data.md#save-a-small-value) opens in that language from then on, and a web page does when browser storage is available. Browser tabs that are already open keep their own language. Pass `""` to follow the system or browser language again. Requires string tables. | All six. On the web, live standalone pages. |
 

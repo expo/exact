@@ -26,6 +26,7 @@ read_plan_features() {
         has_context:--has-context-menus \
         has_date_picker:--has-date-picker \
         has_dialogs:--has-dialogs \
+        has_dials:--has-dials \
         has_disclosures:--has-disclosures \
         has_drag_timelines:--has-drag-timelines \
         has_exit_motion:--has-exit-motion \
@@ -70,6 +71,7 @@ read_plan_features() {
         has_pan:--has-pan \
         has_paragraphs:--has-paragraphs \
         has_player_events:--has-player-events \
+        has_pointer_events:--has-pointer-events \
         has_popover_anchor:--has-popover-anchor \
         has_popovers:--has-popovers \
         has_press_detail:--has-press-detail \
@@ -98,9 +100,11 @@ read_plan_features() {
         has_snap_changes:--has-snap-changes \
         sound_session:--has-sounds= \
         has_status_bar:--has-status-bar-style \
+        has_swipe_rows:--has-swipe-rows \
         has_swipe_toggles:--has-swipe-toggles \
         has_text_box:--has-text-box \
         has_text_decoration:--has-text-decoration \
+        has_text_groups:--has-text-groups \
         has_text_language:--has-text-language \
         has_text_selection:--has-text-selection \
         has_tile_reorder:--has-tile-reorder \
@@ -114,6 +118,7 @@ read_plan_features() {
         has_video_controls:--has-video-controls \
         has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
+        has_video_poster:--has-video-poster \
         has_wakelock:--has-wakelock \
         has_wall_clock:--has-wall-clock \
         material_sp:--material-sp \

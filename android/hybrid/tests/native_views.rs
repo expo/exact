@@ -959,6 +959,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var passThroughUnclaimedTouches = false
     internal var videoPaint: VideoPaint? = null
+    internal var filmShows: ((Int) -> Boolean)? = null
     var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     var nativeViewAncestorCheck: ((Int) -> Boolean)? = null
     var nativeViewSpecAncestorCheck: ((Int) -> Boolean)? = null
@@ -1020,7 +1021,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/TextLanguageStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollClipStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextGroupsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ContextPressStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PointerInputStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Toggles.kt"))
             .arg(root.join("app/src/main/java/exact/android/SliderStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
@@ -1049,6 +1052,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CanvasTouchMath.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactVideoHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/VideoAlphaStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/VideoPosterStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactFrameHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldScrollLayout.kt"))
             .arg(root.join("app/src/main/java/exact/android/pan/LayoutPan.kt"))
@@ -1156,6 +1160,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeModuleContextTest.kt"))
             .arg(root.join("tests/jvm/NativeViewOcclusionAndLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
+            .arg(root.join("tests/jvm/NativeOcclusionTest.kt"))
             .arg(root.join("tests/jvm/NativeViewImages.kt"))
             .arg(root.join("app/src/main/java/exact/android/images/ImageResults.kt"))
             .arg(root.join("tests/jvm/NativeHandoffTest.kt"))

@@ -787,6 +787,7 @@ has_hover_look=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_video_poster=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0
@@ -1019,6 +1020,12 @@ echo "$f"
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
         ),
+        ("SwipeRowsStub.kt", "has_swipe_rows", "scroll/SwipeRows.kt"),
+        (
+            "PointerInputStub.kt",
+            "has_pointer_events",
+            "press/PointerInput.kt",
+        ),
         (
             "TileReorderStub.kt",
             "has_tile_reorder",
@@ -1221,6 +1228,7 @@ printf '%s' "$rustflags""#
         "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-text-groups",
         "--has-resize",
         "",
     ]
@@ -1240,6 +1248,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""
         ]

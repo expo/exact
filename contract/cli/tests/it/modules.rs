@@ -91,7 +91,7 @@ export function probe() { return typeof fetch; }"#,
         );
     }
     app.write("http.ts", r#"export { fetch } from "exact:http";"#);
-    for module in ["exact:http", "./http"] {
+    for module in ["exact:http", "./http", "exact:fetch"] {
         app.write(
             "app.ts",
             &format!(

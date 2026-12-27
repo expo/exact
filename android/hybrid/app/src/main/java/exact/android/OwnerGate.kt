@@ -175,12 +175,13 @@ internal inline fun publishAppliedScene(
         commitPlacement()
         applyAuthoredScroll()
     }
-    syncImages()
     // The first video projection needs the same translation sample as the canvas.
     val syncPlain = !isPosOnly && !hasNativeViews
     if (syncPlain) syncGestures()
     syncVideo()
     if (syncPlain) syncDialogs()
+    // Image demand uses the opacity sampled by the canvas that draws each box.
+    syncImages()
     if (hasFields) syncFields()
     if (!isPosOnly && hasCommands) applyCommands()
     registerSplashExit()
