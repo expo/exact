@@ -295,6 +295,7 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         ),
         (r#"text "Price" line-height=24"#, false),
         (r#"text "Price" text-decoration="none""#, false),
+        ("column user-select=\"text\":\n      text \"Price\"", false),
         (r#"text "Price" user-select="text""#, false),
         (
             r#"text "Price" user-select="text" overflow-wrap="anywhere""#,
@@ -312,6 +313,13 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         );
         assert_eq!(has("TextDecoration.kt"), selected, "{body}");
         assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
+        let group = body.starts_with("column user-select");
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_android_groups"),
+            group
+        );
+        assert_eq!(has("TextGroups.kt"), group);
+        assert_eq!(has("TextGroupsStub.kt"), !group);
         let selects = body.contains("user-select");
         assert_eq!(
             features

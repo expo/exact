@@ -29,7 +29,7 @@ nothing.
 | `orientationlock` attribute | No | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | No | No | No |
-| Live activities | No | [Push-to-start token](#start-an-activity-by-push-on-ios) | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
+| Live activities | No | [Built from source](#show-a-live-activity) | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
 
 ## Read the time, the screen and the page
@@ -701,7 +701,7 @@ component App:
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
-accept only `disablepictureinpicture`.
+accept `disablepictureinpicture`, and Android also accepts `poster`.
 
 `startTime` and `endTime` play one part of a file on the web and in a
 standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
@@ -896,9 +896,113 @@ A live activity shows the state of a task, such as the next train, outside
 the app. Declare each kind under `live_activities` in `app.json`, with the
 component that draws it and the shape of its state. Start, update and end
 an activity with `startActivity`, `updateActivity` and `endActivity`, and
-read the running activities with `exactActivities()`. Linux shows each
-local (non-push) activity in a desktop window. The [Caltrain
+read the running activities with `exactActivities()`. An iPhone with iOS 17
+or later shows the activity on the Lock Screen and in the Dynamic Island.
+Linux shows each local (non-push) activity in a desktop window. The [Caltrain
 example](../apps/caltrain/app.contract) uses all four.
+
+```json
+"data": ["privacy"],
+"live_activities": [
+  {
+    "kind": "fast",
+    "component": "FastActivity",
+    "state": "Fast",
+    "preview": { "endsAt": 1798761600000, "done": 0.25 }
+  }
+]
+```
+
+```contract
+type Fast = { endsAt: number, done: number }
+type Started = { id: string }
+type Running = { id: string, kind: string, activityState: string }
+type Activities = { activities: Running[] }
+type Clock = { epochAtZero: number }
+
+component App:
+  resource clock = exactTime() as shape Clock
+  resource running = exactActivities() as shape Activities
+  state endsAt = 0 persist
+  mutation sent as shape Started
+  derive shown = first(running.activities.slice(0, 32).filter(a => a.kind == "fast" && a.activityState == "active"))
+  derive id = match shown { case some(a) => a.id, case none => "" }
+  derive why = match failure(sent) { case some(f) => f.message, case none => "" }
+  action start:
+    let goal = clock.epochAtZero + performanceNow() + 7 * 3600000
+    endsAt = goal
+    send sent = startActivity("fast", Fast(endsAt=goal, done=0))
+  action halfway:
+    send sent = updateActivity(id, Fast(endsAt=endsAt, done=0.5), some("Half of your fast is done"))
+  action stop:
+    send sent = endActivity(id, Fast(endsAt=endsAt, done=1), "immediate")
+  view:
+    column gap=8:
+      if id == "":
+        button "Start" press=start
+      else:
+        button "Halfway" press=halfway
+        button "Stop" press=stop
+      text why
+
+component FastActivity:
+  props:
+    endsAt: number
+    done: number
+  view:
+    view slot="lockScreen" data-privacy="public":
+      column gap=8:
+        text "Fasting" font-weight=600
+        time datetime=endsAt format="countdown" font-size=28
+        progress value=done max=1 width="100%"
+    view slot="compactLeading" data-privacy="public":
+      image "symbol:sf/timer" width=18 height=18
+    view slot="compactTrailing" data-privacy="public":
+      time datetime=endsAt format="countdown"
+    view slot="minimal" data-privacy="public":
+      image "symbol:sf/timer" width=18 height=18
+    view slot="expanded":
+      view slot="leading" data-privacy="public":
+        image "symbol:sf/timer" width=24 height=24
+      view slot="trailing" data-privacy="public":
+        time datetime=endsAt format="countdown"
+      view slot="center" data-privacy="public":
+        text "Fasting" font-weight=600
+      view slot="bottom" data-privacy="public":
+        progress value=done max=1 width="100%"
+```
+
+- A component has one `view` for each of the eight places. On iOS each place
+  draws what [an iPhone widget](../contract/reference/APP-JSON.md#iphone-widgets)
+  draws, and `exact check ios` names the line of anything else. A tap opens the
+  first `link` of the place.
+- A locked phone hides a place without `data-privacy="public"`.
+- The background of the `lockScreen` view fills the whole banner. A text
+  without a color is white in the Dynamic Island.
+- Pass the record type named by `state` in `app.json` to all three calls.
+  For a literal kind, `exact check` points to a mismatch in `startActivity`.
+  With a computed kind or an activity id, iOS returns `encoding` and leaves
+  the activity unchanged.
+- `updateActivity` takes an alert and a stale date after the state. The alert
+  opens the Dynamic Island and plays a sound. After the stale date, in Unix
+  milliseconds, `activityState` is `"stale"`.
+- `endActivity` takes `"immediate"`, `"default"`, which leaves the activity on
+  the Lock Screen for up to four hours, or the Unix time in milliseconds at
+  which it goes.
+- iOS ends an activity after eight hours. For a longer task, start a new one
+  when the person opens the app, or by push.
+- On iOS, `failure(sent)` tells why a send did nothing. Its `code` is
+  `denied` when Live Activities are off for the app, `visibility` when the app
+  is not in front, `limit` when too many activities are running, `size` when the
+  attributes and state together exceed 4 KB, `encoding` if they cannot be
+  written as JSON or the state type differs, `unknown` for an unrecognized
+  kind or id, or `unsupported` before iOS 17.
+- An update of the app that changes the `state` type cannot draw an older
+  activity. It shows the app's name until the next `updateActivity`.
+
+Build the iPhone app from source with `exact build ios --sdk simulator`, or
+with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
+activity. An iOS app that declares an origin collection cannot start one yet.
 
 ### Start an activity by push on iOS
 
@@ -906,10 +1010,6 @@ A server can ask iOS to start a Live Activity while the app is closed. It
 needs the app's push-to-start token and the names of what it starts. Add
 `"push": true` to the entry in `live_activities`, and read both with
 `exactActivities()`.
-
-An iOS build does not contain what draws an activity yet, so an activity
-that a push starts shows nothing, and `linked` is `false`. Use the token to
-prepare your server.
 
 ```contract
 type PushStart = {

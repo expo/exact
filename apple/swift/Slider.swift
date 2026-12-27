@@ -12,7 +12,8 @@ final class SceneSlider: UISlider {
     super.init(frame: frame)
     addTarget(self, action: #selector(begin), for: .touchDown)
     addTarget(self, action: #selector(moved), for: .valueChanged)
-    addTarget(self, action: #selector(end), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+    addTarget(self, action: #selector(end), for: [.touchUpInside, .touchUpOutside])
+    addTarget(self, action: #selector(cancel), for: .touchCancel)
   }
 
   required init?(coder: NSCoder) { preconditionFailure("create sliders programmatically") }
@@ -108,6 +109,15 @@ final class SceneSlider: UISlider {
     let start = dragStart
     dragStart = nil
     if let start, !matchesLastValue(start) { send(.controlchange) }
+  }
+
+  @objc private func cancel() {
+    guard let start = dragStart else { return }
+    dragStart = nil
+    let changed = !matchesLastValue(start)
+    value = start
+    lastValue = start
+    if changed { send(.controlinput) }
   }
 }
 
