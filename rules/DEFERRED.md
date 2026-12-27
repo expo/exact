@@ -592,7 +592,8 @@ than the beta still needs that reason answered.
   with single-source `background_tasks` manifest declarations, opt-in iOS pre-scene
   `BGTaskScheduler` registration and bundled zero-argument handler dispatch, Android `WorkManager`
   scheduling, macOS `NSBackgroundActivityScheduler` coordination, and the Windows/Linux
-  `AppBackgroundScheduler` / `DesktopBackgroundHost` state machine, preserving `+0 B` and zero
+  `AppBackgroundScheduler` / `DesktopBackgroundHost` state machine. The owner waiver of 2026-12-23
+  also covers scheduling and stopping these tasks from Contract on iOS. All of it preserves `+0 B` and zero
   background plist keys or symbols on plain apps (`P9`, `P12`).
 
 ## Named debt carried past M2

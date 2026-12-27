@@ -493,6 +493,8 @@ The share goes to the inbox as with `open` when the secret is missing, nobody is
 
 On iOS, background tasks require a standalone app. Handlers run only bundled bytecode, so the build refuses tasks in an app with `delivery.json`. Declare each handler in Contract with a return type of `unit`, `bool` or `string` and export it from `app.ts`. Return `null`, `true` or `"done"`, respectively, to complete the task. For a task of kind `refresh` or `processing`, returning `false` or any other string requests a retry.
 
+A task of kind `refresh` or `processing` runs after the app calls [`registerSync` or `requestSync`](../../modules/PACKAGES.md#exactbackground) with its `id`. Until then nothing is scheduled.
+
 Exact does not retry a task of kind `module`. Instead, `runBackgroundTask` returns `false` to [the module that ran it](../../modules/AUTHORING.md#read-new-health-samples-while-the-app-is-closed), which can run the task again.
 
 An iOS background handler can await an `async` operation from a `local/*` package. Background calls carry no user activation, so Exact refuses `present` operations. If the task expires, Exact cancels pending calls.
