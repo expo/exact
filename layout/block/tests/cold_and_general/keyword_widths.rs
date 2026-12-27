@@ -52,6 +52,11 @@ fn items() -> Vec<BoxStyle> {
             second(&mut s);
             out.push(s);
         }
+        out.extend([Display::Block, Display::Grid].map(|display| {
+            let mut s = style(display);
+            first(&mut s);
+            s
+        }));
     }
     out
 }
@@ -203,7 +208,7 @@ fn brief(container: &BoxStyle, item: &BoxStyle) -> String {
     let flex = [item.flex_grow, item.flex_shrink];
     let edges = (item.margin, item.padding[0], item.overflow[0]);
     format!(
-        "{c:?}, item {:?} {limits:?} {flex:?} {edges:?}",
-        item.size[0]
+        "{c:?}, item {:?} {:?} {limits:?} {flex:?} {edges:?}",
+        item.display, item.size[0]
     )
 }
