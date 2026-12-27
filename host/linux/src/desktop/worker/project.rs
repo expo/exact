@@ -43,6 +43,7 @@ impl Inner {
             Box::new(Self {
                 clip,
                 text: text.unwrap_or_default(),
+                ..Default::default()
             })
         })
     }
@@ -354,13 +355,15 @@ pub(super) fn project<const MOTION: bool>(
         });
         let multiline =
             flags & flag::FIELDMULTILINE != 0 || meta.semantic_tag.as_deref() == Some("textarea");
-        let inner = if whole {
+        let mut inner = if whole {
             Inner::read(host, item.node, background)
         } else if kind == Kind::Field && multiline {
-            companion
-                .insets
-                .get(&node)
-                .map(|&text| Box::new(Inner { clip: None, text }))
+            companion.insets.get(&node).map(|&text| {
+                Box::new(Inner {
+                    text,
+                    ..Default::default()
+                })
+            })
         } else {
             None
         };
@@ -400,7 +403,15 @@ pub(super) fn project<const MOTION: bool>(
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
             if let Some(&child) = shown.next() {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, child, &mut text);
+                runs = text::runs(
+                    scene,
+                    companion,
+                    palette,
+                    child,
+                    &mut text,
+                    target.visit,
+                    &mut Vec::new(),
+                );
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
@@ -426,7 +437,9 @@ pub(super) fn project<const MOTION: bool>(
             Kind::NativeView => String::new(),
             Kind::Text => {
                 let mut text = String::new();
-                runs = text::runs(scene, companion, palette, node, &mut text);
+                let mut spans=Vec::new();
+                runs = text::runs(scene, companion, palette, node, &mut text,target.visit,&mut spans);
+                if !spans.is_empty(){ inner.get_or_insert_with(Default::default).spans=spans; }
                 if scene.row::<exact_scene::Label>(node).is_none() {
                     name = scene
                         .row::<Text>(node)

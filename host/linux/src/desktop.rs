@@ -47,6 +47,7 @@ mod ground;
 mod heif;
 mod height;
 mod hint;
+mod inline;
 pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]

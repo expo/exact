@@ -209,6 +209,7 @@ fn push_insets(css: &mut String, p: &exact_scene::Paint) {
 }
 
 pub(super) struct Native {
+    spans: Option<Rc<Vec<inline::Span>>>,
     #[cfg(feature = "providers")]
     pub child: Option<views::Mount>,
     pub widget: Widget,
@@ -543,7 +544,8 @@ impl Native {
         }
         let canvas =
             cfg!(any(feature = "canvas-trial", feature = "surfaces")) && c.kind == Kind::Canvas;
-        self.menu == c.menu
+        self.spans.as_deref().map_or(&[][..], Vec::as_slice) == inline::spans(c)
+            && self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
@@ -774,6 +776,10 @@ impl Native {
         if c.meta.semantic_tag.as_deref() == Some("label") {
             forms::label_click(&widget);
         }
+        let spans = (!inline::spans(c).is_empty()).then(|| Rc::new(inline::spans(c).to_vec()));
+        if let (Some(label), Some(spans)) = (widget.downcast_ref::<Label>(), &spans) {
+            inline::attach(label, motion.clone(), spans.clone());
+        }
         if c.meta.has_hover {
             let controller = gtk4::EventControllerMotion::new();
             let enter = motion.clone();
@@ -805,6 +811,7 @@ impl Native {
             widget.set_accessible_role(role);
         }
         Ok(Self {
+            spans,
             #[cfg(feature = "providers")]
             child,
             #[cfg(feature = "reader")]

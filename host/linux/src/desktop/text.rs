@@ -30,19 +30,42 @@ pub(super) fn runs(
     palette: crate::paint::Palette,
     node: u32,
     title: &mut String,
+    visit: u64,
+    spans: &mut Vec<inline::Span>,
 ) -> Vec<Run> {
     let owners = |id| native::hover::ink_owners(scene, companion, id);
     let own = owners(node);
     let mut runs = Vec::new();
-    let mut first = Some((node, palette));
+    let mut first = Some((node, palette, None::<usize>));
     let mut stack = Vec::new();
-    while let Some((id, inherited)) = first.take().or_else(|| stack.pop()) {
+    while let Some((id, inherited, close)) = first.take().or_else(|| stack.pop()) {
+        if let Some(i) = close {
+            spans[i].end = title.len() as i32;
+            continue;
+        }
         let Some(item) = scene.item(id) else { continue };
         if id != node && scene.display_none(id) {
             continue;
         }
         let palette = inherited.enter(companion, id);
-        stack.extend(item.children.iter().rev().map(|&id| (id, palette)));
+        if id != node
+            && companion
+                .nodes
+                .get(&id)
+                .is_some_and(|m| m.has_hover && !m.pointer_ignored)
+        {
+            stack.push((id, palette, Some(spans.len())));
+            spans.push(inline::Span {
+                target: Target {
+                    node: id,
+                    visit,
+                    generation: item.node.generation,
+                },
+                start: title.len() as i32,
+                end: 0,
+            });
+        }
+        stack.extend(item.children.iter().rev().map(|&id| (id, palette, None)));
         let Some((_, raw)) = scene.row::<Text>(id) else {
             continue;
         };

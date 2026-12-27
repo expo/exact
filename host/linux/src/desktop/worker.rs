@@ -96,8 +96,9 @@ pub(super) struct Control {
 
 /// Where a box shows its content, as whole-pixel or authored insets from its
 /// top, right, bottom and left edges.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
+    pub spans: Vec<inline::Span>,
     /// Set when the box clips what it contains.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.

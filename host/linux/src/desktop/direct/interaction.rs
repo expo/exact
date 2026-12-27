@@ -749,25 +749,28 @@ impl Model {
         if let Some(p) = at.and_then(|(x, y)| self.topmost(x, y)) {
             for p in self.lineage(p) {
                 let c = &self.frame.controls[p.index];
+                let spans = inline::spans(c);
+                if !spans.is_empty() {
+                    let studio = self.studio.borrow();
+                    if let Some(caption) =
+                        studio.kept.get(&c.target).and_then(|a| a.caption.as_ref())
+                    {
+                        let (x, y) = at.unwrap();
+                        for (line, dx, baseline) in &caption.lines {
+                            let origin = (
+                                f64::from(p.rect.x + caption.origin.0) + dx,
+                                f64::from(p.rect.y + caption.origin.1) + baseline,
+                            );
+                            inline::hit(spans, line, origin, (x.into(), y.into()), &mut next);
+                        }
+                    }
+                }
                 if c.meta.has_hover {
                     next.push((c.target, p.rect));
                 }
             }
         }
-        for (t, _) in self
-            .hovered
-            .iter()
-            .filter(|(t, _)| !next.iter().any(|(n, _)| n == t))
-        {
-            let _ = self.input.send(Action::Hover(*t, None));
-        }
-        for (t, r) in next.iter().filter(|t| !self.hovered.contains(t)) {
-            let _ = self.input.send(Action::Hover(
-                *t,
-                Some([r.x, r.y, r.w, r.h].map(|v| v as f32)),
-            ));
-        }
-        self.hovered = next;
+        inline::crossing(&self.input, &mut self.hovered, next);
     }
     /// Whether the pointer at a point would edit or select text, or open a link.
     pub(super) fn aims(&self, x: f32, y: f32) -> Aim {

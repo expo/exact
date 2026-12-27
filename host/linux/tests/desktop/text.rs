@@ -296,6 +296,8 @@ fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
             Default::default(),
             host.find(id).unwrap(),
             &mut title,
+            0,
+            &mut Vec::new(),
         );
         (title, styles)
     };
@@ -392,7 +394,15 @@ fn a_text_has_the_glyphs_that_pango_picks_for_its_language() {
         let node = host.find(id).unwrap();
         let mut title = String::new();
         let palette = Default::default();
-        let [run] = runs(view.snapshot, view.companion, palette, node, &mut title)[..] else {
+        let [run] = runs(
+            view.snapshot,
+            view.companion,
+            palette,
+            node,
+            &mut title,
+            0,
+            &mut Vec::new(),
+        )[..] else {
             panic!("{id} has one run");
         };
         let measurer = || {
