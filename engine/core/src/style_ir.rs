@@ -723,7 +723,7 @@ pub struct ComputedStyle {
     pub mode: u8,
     /// The token `color` was read from, one-based, or zero for a colour no mode changes.
     #[cfg(exact_theme_modes)]
-    ink: u16,
+    pub(crate) ink: u16,
     pub font_size: i32,
     pub direction: Direction,
     pub display: Display,

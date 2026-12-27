@@ -584,6 +584,8 @@ impl Lowerer<'_> {
             }
             None => (expanded, children),
         };
+        let estimated = self.derived_estimate(tag, expanded, children);
+        let expanded = estimated.as_deref().unwrap_or(expanded);
         tags::validate_list(tag, expanded, *span)?;
         let grouped_list = grouped.is_some();
         self.check_collection(tag, expanded, children, *span, scope, grouped_list)?;
