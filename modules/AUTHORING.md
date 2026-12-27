@@ -1068,7 +1068,10 @@ component App:
   `createDocument(name=, mime=)` from a button press in Contract. Each
   answers a list, which is empty if the person cancels. `types` takes MIME
   types and file name endings, and an empty list allows every file. An
-  ending that Android does not know also allows every file.
+  ending that Android does not know also allows every file. Pass
+  `startIn=folder.id` to open a picker in a folder that the person chose
+  before, or `startIn=document.id` for the folder of a document. If the app
+  can no longer reach it, the picker opens where the person last used it.
 - **Read and write.** Use `readText` and `writeText` for UTF-8 text and
   `readBytes` and `writeBytes` for other files. A read fails above 16 MiB.
   `readText` fails for text in another encoding, since saving it again would

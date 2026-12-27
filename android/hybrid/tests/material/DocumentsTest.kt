@@ -221,7 +221,7 @@ class DocumentsTest {
     }
     private fun pickFolder(name: String): ChosenDocument {
         answer = Intent().setData(DocumentsContract.buildTreeDocumentUri(AUTHORITY, name))
-        return call(::openFolder).single()
+        return call { openFolder(it) }.single()
     }
 
     @Test
@@ -258,7 +258,7 @@ class DocumentsTest {
         call { openDocuments(it, listOf("text/plain", ".unknown-ending"), false) }
         assertEquals("*/*", asked.last().type)
         assertFalse(asked.last().hasExtra(Intent.EXTRA_MIME_TYPES))
-        assertEquals(emptyList<ChosenDocument>(), call(::openFolder))
+        assertEquals(emptyList<ChosenDocument>(), call { openFolder(it) })
         assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, asked.last().action)
 
         answer = Intent().apply {
@@ -270,6 +270,39 @@ class DocumentsTest {
         assertEquals("a.md", call { createDocument(it, "Note.md", "text/markdown") }.single().name)
         assertEquals("Note.md", asked.last().getStringExtra(Intent.EXTRA_TITLE))
         assertEquals("text/markdown", asked.last().type)
+    }
+
+    @Test
+    fun `a picker opens in a folder that the app can still reach`() {
+        file("notes/deep/a.md"); file("secret/b.md"); file("near.md")
+        val folder = pickFolder("notes")
+        val deep = call { listFolder(it, folder.id) }.documents.single()
+        val near = pick("near.md")
+        val pickers = listOf<suspend (ExactModuleContext, String?) -> List<ChosenDocument>>(
+            { context, place -> openDocuments(context, emptyList(), false, place) },
+            { context, place -> openFolder(context, place) },
+            { context, place -> createDocument(context, "Note.md", "text/markdown", place) },
+        )
+        answer = null
+        fun starts(place: String?) = pickers.map { picker ->
+            assertEquals(emptyList<ChosenDocument>(), call { picker(it, place) })
+            @Suppress("DEPRECATION")
+            asked.last().getParcelableExtra<Uri>(DocumentsContract.EXTRA_INITIAL_URI)?.toString()
+        }
+        for (place in listOf(folder.id, deep.id, near.id)) assertEquals(List(3) { place }, starts(place))
+        val nowhere = List(3) { null }
+        assertEquals(nowhere, starts(null))
+        val secret = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "secret")
+        val stranger = DocumentsContract.buildDocumentUriUsingTree(secret, "secret").toString()
+        for (place in listOf(stranger, "", "nowhere")) assertEquals(place, nowhere, starts(place))
+        refused { listFolder(it, stranger) }
+
+        File(shelf.root, "notes").deleteRecursively()
+        assertEquals(nowhere, starts(folder.id))
+        // After a relaunch the app has only what it kept.
+        relaunch()
+        assertEquals(nowhere, starts(near.id))
+        refused { readText(it, near.id) }
     }
 
     @Test

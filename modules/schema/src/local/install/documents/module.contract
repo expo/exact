@@ -5,10 +5,10 @@ type FolderListing = { documents: ChosenDocument[], loading: bool }
 
 module:
   requires storage.documents
-  // A picker answers an empty list when the person cancels.
-  present openDocuments(types: string[], multiple: bool) -> ChosenDocument[]
-  present openFolder() -> ChosenDocument[]
-  present createDocument(name: string, mime: string) -> ChosenDocument[]
+  // A picker answers an empty list when the person cancels. `startIn` is the `id` of a chosen folder or document.
+  present openDocuments(types: string[], multiple: bool, startIn: string?) -> ChosenDocument[]
+  present openFolder(startIn: string?) -> ChosenDocument[]
+  present createDocument(name: string, mime: string, startIn: string?) -> ChosenDocument[]
   async describeDocument(id: string) -> ChosenDocument
   async readText(id: string) -> string
   async writeText(id: string, text: string) -> bool

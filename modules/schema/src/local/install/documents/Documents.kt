@@ -41,8 +41,13 @@ private val COLUMNS = arrayOf(
     Document.COLUMN_FLAGS, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED,
 )
 
-/** `types` takes MIME types and file name endings such as ".md". An empty list allows every file. */
-suspend fun openDocuments(context: ExactModuleContext, types: List<String>, multiple: Boolean): List<ChosenDocument> {
+/**
+ * `types` takes MIME types and file name endings such as ".md". An empty list allows every file. Each picker
+ * opens in `startIn`, a chosen folder or the folder of a chosen document, for as long as the app can reach it.
+ */
+suspend fun openDocuments(
+    context: ExactModuleContext, types: List<String>, multiple: Boolean, startIn: String? = null,
+): List<ChosenDocument> {
     val mimes = types.map { type ->
         if (!type.startsWith(".")) type
         else MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.drop(1).lowercase()) ?: "*/*"
@@ -52,19 +57,21 @@ suspend fun openDocuments(context: ExactModuleContext, types: List<String>, mult
         .setType(mimes.singleOrNull() ?: "*/*")
         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
     if (mimes.size > 1 && "*/*" !in mimes) request.putExtra(Intent.EXTRA_MIME_TYPES, mimes.toTypedArray())
-    return context.choose(request)
+    return context.choose(request, startIn)
 }
 
-suspend fun openFolder(context: ExactModuleContext): List<ChosenDocument> =
-    context.choose(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
+suspend fun openFolder(context: ExactModuleContext, startIn: String? = null): List<ChosenDocument> =
+    context.choose(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), startIn)
 
-suspend fun createDocument(context: ExactModuleContext, name: String, mime: String): List<ChosenDocument> =
-    context.choose(
-        Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(mime)
-            .putExtra(Intent.EXTRA_TITLE, name),
-    )
+suspend fun createDocument(
+    context: ExactModuleContext, name: String, mime: String, startIn: String? = null,
+): List<ChosenDocument> = context.choose(
+    Intent(Intent.ACTION_CREATE_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType(mime)
+        .putExtra(Intent.EXTRA_TITLE, name),
+    startIn,
+)
 
 suspend fun describeDocument(context: ExactModuleContext, id: String): ChosenDocument =
     context.work(id) { describe(Uri.parse(id)) }
@@ -307,7 +314,11 @@ private class Changes : ContentObserver(null) {
     }
 }
 
-private suspend fun ExactModuleContext.choose(request: Intent): List<ChosenDocument> {
+private suspend fun ExactModuleContext.choose(request: Intent, startIn: String?): List<ChosenDocument> {
+    // Without a place to start in, the picker opens where the person last used it.
+    if (startIn != null && describeDocument(this, startIn).access != "none") {
+        request.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(startIn))
+    }
     val answer = present(request)
     val data = answer.data
     if (answer.resultCode != Activity.RESULT_OK || data == null) return emptyList()
