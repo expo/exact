@@ -1,8 +1,10 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.graphics.Outline
 import android.graphics.Rect
 import android.view.View
+import android.view.ViewOutlineProvider
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -425,4 +427,40 @@ internal fun picturePlace(view: View, w: Int, h: Int, clip: Rect?, fit: Int, vw:
     view.getLocationInWindow(at)
     place.offset(at[0], at[1])
     return place
+}
+
+internal fun computeVideoAncestors(scene: SceneState, videoIds: Set<Int>): HashSet<Int> {
+    val next = HashSet<Int>(videoIds.size.coerceAtLeast(4) * 4)
+    for (vid in videoIds) {
+        var cur = scene.nodes[vid]?.parentId ?: 0
+        var depth = 0
+        while (cur != 0 && depth < MAX_SCENE_DEPTH) {
+            if (!next.add(cur)) break
+            cur = scene.nodes[cur]?.parentId ?: 0
+            depth++
+        }
+    }
+    return next
+}
+
+internal fun SceneNode.videoRadius(density: Float): Float {
+    // The canvas clips asymmetric corners through the hole it clears.
+    val uniform = abs(radiusTL - radiusTR) < 0.01f &&
+        abs(radiusTR - radiusBR) < 0.01f &&
+        abs(radiusBR - radiusBL) < 0.01f
+    return if (uniform) radiusTL * density else 0f
+}
+
+internal fun View.applyVideoOutline(radiusPx: Float) {
+    if (radiusPx > 0.5f) {
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+            }
+        }
+        clipToOutline = true
+    } else {
+        clipToOutline = false
+        outlineProvider = ViewOutlineProvider.BACKGROUND
+    }
 }
