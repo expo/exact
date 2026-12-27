@@ -936,7 +936,7 @@ component Slides:
 - "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
 - `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
 - An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
-- The web, macOS and iOS send `intersect`. `exact check` refuses it for Android, Linux and Windows, and for an iOS app with a `canvas` drawer or `worlds`. `exact test` accepts it and never runs its action.
+- The web, macOS and iOS send `intersect`. `exact check` refuses it for Android, Linux and Windows, and for an iOS app with a `canvas` drawer or `worlds`. For the rows of a list on Android, [read their keys](#know-which-rows-show). `exact test` accepts it and never runs its action.
 
 ### Pull to refresh
 
@@ -948,7 +948,7 @@ For a screen shared with Linux or Windows, omit both attributes and use a button
 
 ## Long and grouped lists
 
-A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. An optional `estimated-item-height` tells the list how much space to reserve for each item before measuring it. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
+A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. A list needs a height for each item before it measures it. It takes the numeric `height`, `min-height` and `max-height` of the element under the `for`, combined as CSS combines them. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
 ```contract
 type Item = {
@@ -962,7 +962,7 @@ component Feed:
   action more:
     asked = asked + 1
   view:
-    list virtualized=true height=400 estimated-item-height=48 reachend=more:
+    list virtualized=true height=400 reachend=more:
       for i in items key=i.id:
         row height=48:
           text i.title
@@ -997,7 +997,7 @@ component Cards:
     column:
       button "Select" press=choose
       button "Done" press=finish
-      list virtualized=true bind=selected height=200 estimated-item-height=48:
+      list virtualized=true bind=selected height=200:
         for card in cards key=card:
           button card press=open(card) height=48
 ```
@@ -1031,7 +1031,7 @@ component Notes:
     notes = notes.filter(note => !selected.includes(note))
   view:
     column:
-      list virtualized=true bind=selected delete=ask height=200 estimated-item-height=48:
+      list virtualized=true bind=selected delete=ask height=200:
         for note in notes key=note:
           button note height=48
       dialog id="confirm" role="alertdialog" aria-label="Delete the selected notes?":
@@ -1050,7 +1050,7 @@ component Move:
   state destination: string? = none
   view:
     column:
-      list virtualized=true bind=destination height=200 estimated-item-height=48:
+      list virtualized=true bind=destination height=200:
         for deck in decks key=deck:
           button deck height=48 background-color=(destination == some(deck) ? "-exact-fill" : "transparent")
       button "Move" disabled=(destination == none)
@@ -1084,6 +1084,33 @@ component Groceries:
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
 - To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
+
+### Know which rows show
+
+On the web and Android, `exactGeometry` reports the keys of the rows that show in a virtualized list. Use it to mark messages as read or to fetch the details of the rows on the screen:
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+
+component Words:
+  state words = ["apple", "bread", "cheese", "dates"]
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    column gap=8:
+      text (seen.scroll?.visibleKeys ?? []).join(", ")
+      list id="words" virtualized=true height=120 estimated-item-height=40:
+        for word in words key=word:
+          text word
+```
+
+- The first argument is the `id` of the list. `threshold` is the share of a row's area that has to show, a number from 0 to 1 written in place. Without it, any part of a row counts.
+- The keys are in the order of the list. They change when a row comes into view or leaves it, by a scroll, an edit or a change of size. The first keys come with the first layout, and `scroll` is `none` until then and while the list is not in the view.
+- A row shows where neither the list nor a scroller or a clipping box around it cuts it off. A row without height never shows, and neither does one that the list only holds ready.
+- Android does not count a `transform` on a row, on the list or on a box around it. The row counts where the layout put it.
+- Declare `visibleKeys` as `string[]`, or as `number[]` for a `for` with number keys. `exact check` compares the two if the `id` of the list is written in place. Read other fields of `scroll` with a second resource.
+- `exact test` has no layout. `scroll` is `none` there.
+- `exact check` refuses `visibleKeys` for iOS, macOS, Linux and Windows. On iOS and macOS, put [`intersect`](#know-when-an-element-comes-into-view) on each row. On Linux, the `scroll` event reports the first row as `firstVisibleKey`.
 
 ### Let people swipe a card to delete it
 
@@ -1441,6 +1468,23 @@ While the editor is open, no line stands between it and its deck. The other line
 ## Drag and drop
 
 A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+
+To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
+
+```contract
+component App:
+  view:
+    link href="/report" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a81f.pdf"], names=["Report.pdf"]):
+      text "Report.pdf"
+```
+
+- On Linux, `files` takes paths below `app:/data/` in an app whose `app.ts` uses `exact:http`. Its `grants` need an `fs.read` line that covers them, such as `fs.read app:/data/mail`. Write each path exactly, without `..`, `%` or `\`. One drag carries at most 20 of these files and 512 MiB.
+- On iOS, macOS and Linux, `files` takes JPEG and PNG pictures below `assets/`.
+- `exact check` refuses any other path that it can read in the source, and `exact check android` refuses `files`.
+- The other app always gets a copy. The app's own file stays as it is.
+- If a file is missing on Linux when the drag starts, nothing is dragged. The log of the app names the path.
+
+On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools).
 
 On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 

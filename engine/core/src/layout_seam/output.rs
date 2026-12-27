@@ -25,6 +25,10 @@ pub struct LayoutOutput {
     /// The box's mode, outside the layout wire format: its paint can read it.
     #[cfg(exact_theme_modes)]
     pub mode: u8,
+    /// Zero until a dial of the design changes the box's paint, and another value after each
+    /// change, outside the layout wire format.
+    #[cfg(exact_dials)]
+    pub(super) dial: u8,
     pub text: crate::style_ir::TextPresentation,
     pub appearance: u8,
     pub relative: bool,
@@ -112,6 +116,13 @@ const _: () =
     assert!(core::mem::size_of::<LayoutOutput>() <= if cfg!(exact_item_order) { 96 } else { 88 });
 
 impl LayoutOutput {
+    /// Whether a dial has changed the box's paint, which no other field shows.
+    pub(crate) fn dialled(&self) -> bool {
+        #[cfg(exact_dials)]
+        return self.dial != 0;
+        #[cfg(not(exact_dials))]
+        false
+    }
     // Bits 4 and 5 distinguish ordinary sticky boxes, a field at zero top,
     // and a box that also meets the drawn header constraints (LLP 1263.004).
     pub(super) const STICKY: u8 = 1 << 4;
