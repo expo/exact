@@ -25,7 +25,7 @@ mod windows;
 pub(crate) use kinds::native_kind;
 pub(super) use masking::MASKED;
 #[cfg(any(exact_native, exact_engine_development))]
-pub(crate) use masking::{SecureEdit, mask};
+pub(crate) use masking::{mask, SecureEdit};
 pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
