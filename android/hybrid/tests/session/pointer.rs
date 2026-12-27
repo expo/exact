@@ -141,7 +141,7 @@ fn a_hold_reports_the_finger_and_ends_with_a_release_or_a_cancel() {
 }
 
 #[test]
-fn a_hold_ends_once_on_an_element_that_the_app_disabled_or_covered() {
+fn a_hold_ends_once_on_an_element_that_the_app_disabled_covered_or_hid() {
     for (change, kind) in [
         ("lock", UP),
         ("lock", CANCEL),
@@ -156,8 +156,11 @@ fn a_hold_ends_once_on_an_element_that_the_app_disabled_or_covered() {
         assert_eq!(app.heard(""), "cancel 5 0;", "{change} {kind:?}");
         assert!(app.send(plain, kind, LIFTED), "{change} {kind:?}");
         assert_eq!(app.heard("cancel 5 0;"), "up 5 0;", "{change} {kind:?}");
-        // It starts no other press, and an element without an action hears nothing.
-        app.send(talk, DOWN, HELD);
+        // It starts no other press, and an element without an action hears nothing. The canvas
+        // finds no hidden element under a finger.
+        if change != "hide" {
+            app.send(talk, DOWN, HELD);
+        }
         app.send(tap, kind, LIFTED);
         assert_eq!(app.heard("cancel 5 0;up 5 0;"), "", "{change} {kind:?}");
     }
