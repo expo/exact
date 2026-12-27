@@ -18,8 +18,14 @@ component App:
   resource nonce = issue() as shape Challenge else empty()
   resource request = prepare(nonce.challenge) as shape Request else empty()
   mutation signed as shape PasskeyResult then consume
+    on failed(e):
+      refresh nonce
   mutation assertion as shape Assertion then submit
+    on failed(e):
+      refresh nonce
   mutation verified as shape Verification then nextChallenge
+    on failed(e):
+      refresh nonce
   derive busy = pending(signed) || pending(assertion) || pending(verified)
   derive unavailable = pending(nonce) || failed(nonce) || pending(request) || failed(request) || request.options == "" || nonce.challenge == used
   derive status = match signed { case some(s) => s.status, case none => "" }
@@ -41,7 +47,7 @@ component App:
       if busy:
         text "Signing…"
       elif failed(nonce) || failed(request) || failed(signed) || failed(assertion) || failed(verified):
-        text "Could not sign. Reload to try again." role="status"
+        text "Could not sign." role="status"
       elif status == "completed":
         text (match assertion { case some(a) => a.keyId, case none => "" }) testId="key"
         text (match verified { case some(v) => v.accepted ? "Verified" : "Rejected", case none => "" }) testId="result"

@@ -2343,8 +2343,7 @@ string before it calls the library.
 
 To run TypeScript on both sides of the press, see the
 [signing example](packages/passkeys/tests/signing/app.contract) and its
-[app.ts](packages/passkeys/tests/signing/app.ts). Run it with
-`exact test modules/packages/passkeys/tests/signing` from the repository root.
+[app.ts](packages/passkeys/tests/signing/app.ts).
 
 1. Load a fresh challenge from the server. A resource calls `prepare` in
    TypeScript to build the request options. Enable the button when the
@@ -2357,8 +2356,9 @@ To run TypeScript on both sides of the press, see the
    sends the original response to the server for verification. Keep
    `prf` on the device.
 4. For another assertion, prepare the next challenge and wait for another
-   press. The example disables signing while verification is pending and
-   while the server still returns the previous challenge.
+   press. If signing, reading the assertion or verification fails, the
+   example requests a fresh challenge. Signing stays disabled until a
+   different challenge is ready.
 
 In an app, options need `rp.id` for `create` and `rpId` for `get`, because an
 app has no page address to take them from. Apple's passkeys use ES256 (`-7`).
