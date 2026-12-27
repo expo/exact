@@ -121,24 +121,29 @@ pkg=$(printf '%s' "${pkg:-$app_id}" | tr '-' '_')
 app_name="${app_name:-${settings#*:*:*:}}"
 
 android_recipe() {
+    # An app with sounds has a second library beside the first.
+    sound=""
+    [ "$has_sounds" = 0 ] || sound="${1%/*}/libexact_sound.so"
     # The version script's contents matter. Its absolute producer path does not.
-    python3 -I - "$stage" "$1" "$links" "$profile" "$rustflags" "$cargo_feature_flags" "$api_level" <<'PYEOF'
+    python3 -I - "$stage" "$1" "$sound" "$links" "$profile" "$rustflags" "$cargo_feature_flags" "$api_level" <<'PYEOF'
 from hashlib import sha256
 from pathlib import Path
 import sys
 stage = Path(sys.argv[1])
 key = sha256()
-key.update(b"product" if sys.argv[3] else b"dynamic")
-for arg in sys.argv[4:-1]:
+sound, links = sys.argv[3:5]
+key.update(b"product" if links else b"dynamic")
+for arg in sys.argv[5:-1]:
     key.update(arg.encode() + b"\0")
 # Preserve the published API 29 host recipes.
 minimum = sys.argv[-1]
 if minimum != "29":
     key.update(b"min-sdk=" + minimum.encode() + b"\0")
-if sys.argv[3]:
-    key.update(sha256(Path(sys.argv[3]).read_bytes()).digest())
-for path in (stage / "jni.map", Path(sys.argv[2])):
-    key.update(sha256(path.read_bytes()).digest())
+if links:
+    key.update(sha256(Path(links).read_bytes()).digest())
+for path in (stage / "jni.map", sys.argv[2], sound):
+    if path:
+        key.update(sha256(Path(path).read_bytes()).digest())
 print(key.hexdigest())
 PYEOF
 }
@@ -148,8 +153,10 @@ select_android_library() (
     for dir in "$1"/*; do
         lib="$dir/libexact_android.so"
         [ -f "$lib" ] || continue
+        [ "$has_sounds" = 0 ] || [ -f "$dir/libexact_sound.so" ] || continue
         if [ "$(android_recipe "$lib")" = "${dir##*/}" ]; then
             cp "$lib" "$2" || exit 1
+            [ "$has_sounds" = 0 ] || cp "$dir/libexact_sound.so" "${2%/*}/" || exit 1
             [ "$(android_recipe "$2")" = "${dir##*/}" ] && exit 0
             exit 1
         fi
@@ -954,11 +961,7 @@ else
     )
 fi
 [ "$installed" = 1 ] || { : > "$compiled" && cp "$stage/features" "$storage/features"; }
-if [ -x "$strip_bin" ]; then
-    "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_android.so" "$stage/unstripped/libexact_android.so"
-else
-    cp "$stage/unstripped/libexact_android.so" "$stage/lib/arm64-v8a/libexact_android.so"
-fi
+strip_library android
 
 delivery_library
 sound_library
