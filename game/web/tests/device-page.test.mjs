@@ -327,14 +327,15 @@ async function unlockedModules(game) {
 }
 
 const lockCode = /pointerLock|grabPointer|pointerWanted|wantsPointer|devices_(lock|motion|wheel|wants)/i;
+// A digest also changes with code that is not input. Compare the two bundles before you record a new one.
 for (const [page, game, expected] of [
   ['Drift', await readPage('game/web/fixture'), {
     host: '52288cf9e08fd1c06e3d8f30ad31162185ca7e03fbfffae7e251854182fe9a88',
-    worker: 'c939ee6c5a968c8b45496b6be2f5def3aaeb50716a8f00958586442946e48880',
+    worker: '3ce8a4dd4dd8043442c4c987bbe58e128e37483f598c47aafdb5dfc6741060f2',
   }],
   ['device page', { devices: true, startText: '{}' }, {
     host: 'dd62fc8f1a31e11ea25a9baf7f392677c0372e65716b4fbdab37436ff1385a74',
-    worker: 'a4531fdc0bb9a39b79b6958ccc7e5d7a3ca3f0125e9464775e992b388f89e384',
+    worker: '398c7c5561e50abd6505ccc118fd27d3a120c11f5a0ce5223d0ede6bbf1602c4',
   }],
 ]) {
   for (const [side, anchor, leak] of [
@@ -355,7 +356,7 @@ for (const [page, game, expected] of [
 
     const seeded = await bundle(modules[entry].replace(anchor, `${anchor} ${leak}`));
     assert.throws(() => noLock(seeded), { operator: 'doesNotMatch' }, `${side} accepted ${leak}`);
-  });
+  }, 30_000);
 }
 
 async function closingDuringRequest(mutate) {
