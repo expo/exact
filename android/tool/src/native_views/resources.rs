@@ -291,12 +291,15 @@ impl Receipt {
         let Some(bytes) = manifest else {
             let sounds = format!("res/raw/{}", super::channels::SOUND);
             let icon = format!("/{}.", super::channels::ICON);
+            // A gradient written inside the vector drawable.
+            let nested = format!("/${}__", super::channels::ICON);
             let own = |name: &String| {
                 name == "resources.arsc"
                     || name == super::network::FILE
                     || name.contains("/exact_app_icon.")
                     || name.starts_with(&sounds)
                     || name.contains(&icon)
+                    || name.contains(&nested)
             };
             if !self.files.keys().all(own) {
                 return Err("Android library resources require ExactResources.json".into());
