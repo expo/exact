@@ -2327,7 +2327,10 @@ After a signed-in user changes their login on your server, call
 and on the web, include both names as in the
 [account update example](packages/passkeys/tests/details/app.contract).
 On iOS and macOS 26 and later, omit `displayName`. The system accepts only
-the login name. `exact check` flags the wrong fields at the call.
+the login name. Run `exact check <host>` to check the names in Contract
+and in TypeScript calls with an object literal. In TypeScript, `undefined`
+omits the display name. When a variable or spread supplies the fields,
+the host answers `"unknown"` if it cannot send those names.
 
 `status` is `"submitted"` when the system accepted the signal. Each password
 manager decides whether to apply it. A rejected update answers `"refused"`.

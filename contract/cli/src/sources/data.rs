@@ -1185,15 +1185,24 @@ fn passkey_names<'a>(
                 continue;
             };
             let mut known = Some(false);
-            for field in &obj.properties {
-                match field {
-                    ObjectPropertyKind::ObjectProperty(p) if !p.computed => {
-                        if p.key.static_name().is_some_and(|key| key == "displayName") {
-                            known = Some(true);
-                            break;
-                        }
-                    }
-                    _ => known = None,
+            // A later spread or computed key can override an earlier display name.
+            for field in obj.properties.iter().rev() {
+                let ObjectPropertyKind::ObjectProperty(p) = field else {
+                    known = None;
+                    break;
+                };
+                if p.computed {
+                    known = None;
+                    break;
+                }
+                if p.key.static_name().is_some_and(|key| key == "displayName") {
+                    let value = p.value.get_inner_expression();
+                    let absent = value.is_null()
+                        || value.is_void()
+                        || (value.is_undefined()
+                            && semantic.is_unresolved_reference(value.node_id()));
+                    known = Some(!absent);
+                    break;
                 }
             }
             if let Some(message) = known.and_then(|present| passkeys::name_refusal(host, present)) {

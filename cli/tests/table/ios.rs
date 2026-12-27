@@ -1330,6 +1330,19 @@ export async function change() {
     says("exact check ios", &ts, "Remove `displayName`");
     let (out, _) = run("exact check android", &ts);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for absent in ["null", "undefined"] {
+        let code = String::from_utf8_lossy(update).replace(r#""New name""#, absent);
+        let ts = [
+            ACCOUNT[0],
+            ("app.contract", &page[..]),
+            ("app.ts", code.as_bytes()),
+        ];
+        says("exact check web", &ts, "Supply `displayName`");
+        if absent == "undefined" {
+            let (out, _) = run("exact check ios", &ts);
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        }
+    }
     let details = include_str!("../../../modules/packages/passkeys/tests/details/app.contract");
     let name = details.replace(", displayName=\"New name\"", "");
     for (host, accepted, refused, remedy) in [
