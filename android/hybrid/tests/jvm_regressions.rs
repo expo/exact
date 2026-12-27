@@ -216,6 +216,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/FieldGeometryTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/MotionPositionsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/StillUpdateTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
