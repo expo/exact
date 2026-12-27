@@ -52,11 +52,6 @@ impl Hooks {
             "const edited=r._draftEdits?.();"
         });
         let restored = persisted("edited&&n.hasAttribute('data-exact-persist')?!edited.has(n):");
-        // Writing the initial value under a held thumb cancels WebKit's change on release.
-        let drag = pick(
-            self.picks && self.range,
-            "if(n.type==='range'&&n.oninput&&r._picks?.get(n)?.input){n.model=value;continue;}",
-        );
         let discrete = pick(
             self.checked || self.range || self.calendar || self.select,
             "if(n._control!==2){controlPublish(n,value,shape);continue;}",
@@ -105,7 +100,7 @@ impl Hooks {
                {read}\
                const active=document.activeElement,reads=items.map(([n,v,s])=>[n,v,s,controlRead(n)]),deliveries=[];let last;\
                for(const [n,value,shape,p]of reads){{\
-                 {drag}{discrete}\
+                 {discrete}\
                  n.model=value;const cur=p.value,cold=n.defaultValue;\
                  {lookup}\
                  if({open}{restored}cur===cold{close}){{if({bound_val}cur!==value)controlRepair(n,true);continue;}}\
