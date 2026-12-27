@@ -594,7 +594,9 @@ export class RingDevice {
       work.objects=staged;work.ready=false;
       if(work.encoded){
         const frame=work.frame=this.#encodedFrame(work);
-        if(!frame.plan)this.#preflightDirect(frame);
+        // Only creations touch the device during decoding. Other commands wait
+        // until the entire frame has passed the direct reader's checks.
+        if(frame.staging)this.#preflightDirect(frame);
         if(frame.plan)work.resume=frame.plan.run;
         work.previous=frame.plan===this.#plan?this.#previous:this.#plan;
         this.#plan=this.#previous=null;this.#finish(work);return;
