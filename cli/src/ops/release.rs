@@ -566,9 +566,10 @@ fn build_admitted(request: &Request) -> Outcome {
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
         || host_str == "ios"
             && (!release && exact_apple_tool::build::keeps_secrets(&request.cwd)
-                || manifest
-                    .as_ref()
-                    .is_ok_and(|m| draws_with_providers(request, m)));
+                || manifest.as_ref().is_ok_and(|m| {
+                    exact_apple_tool::build::queries::package(&request.cwd, m).is_some()
+                        || draws_with_providers(request, m)
+                }));
     if standalone {
         let mut target = request.clone();
         target.host = Some(host_str);

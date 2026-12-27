@@ -38,13 +38,12 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     let root = ctx.map.compiled_app_root();
     let entry = root.join("app.ts");
     if !entry.is_file() {
-        if matches!(ctx.host, "ios" | "android") && !root.join("app.ibc").is_file() {
+        if ctx.host == "android" && !root.join("app.ibc").is_file() {
             let (manifest, _) = ctx.map.admitted_manifest()?;
             let package = manifest.json.pointer("/rust/module/package")?.as_str()?;
             let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
             return Some(Diagnostic::new(ids::CHECK_FINDING, format!(
-                "{} cannot run live Rust queries from rust.module.package `{package}`. Export {sources} from app.ts or call Rust through a local module.",
-                ctx.host
+                "Android cannot run live Rust queries from rust.module.package `{package}`. Export {sources} from app.ts or call Rust through a local module."
             )).actual("rust.module.package"));
         }
         return None;

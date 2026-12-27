@@ -631,7 +631,7 @@ exact-data-seam={path="../../sdk/data/seam"}"#;
 }
 
 #[test]
-fn live_rust_queries_need_a_provider_on_mobile() {
+fn live_rust_queries_require_a_linked_provider() {
     let contract = br#"component App:
   state page = 1
   resource count = articles(page) as shape number
@@ -639,19 +639,56 @@ fn live_rust_queries_need_a_provider_on_mobile() {
     text count.toString()
 "#;
     let app = br#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
-    let files = live_files(contract, app);
-    for host in ["ios", "android"] {
-        let (answer, _) = run(&format!("exact check {host}"), &files);
-        assert_ne!(answer.exit_code, 0, "{host}");
+    let mut files = live_files(contract, app);
+    let (android, _) = run("exact check android", &files);
+    assert_ne!(android.exit_code, 0);
+    assert!(
+        android.findings.iter().any(|d| [
+            "rust.module.package",
+            "sample-logic",
+            "articles",
+            "app.ts"
+        ]
+        .iter()
+        .all(|part| d.message.contains(part))),
+        "{:?}",
+        android.findings
+    );
+    for host in ["ios", "macos"] {
+        let (pack, _) = run(&format!("exact check {host} --host-pack pack"), &files);
+        assert_ne!(pack.exit_code, 0);
         assert!(
-            answer.findings.iter().any(|d| [
-                "rust.module.package",
-                "sample-logic",
-                "articles",
-                "app.ts"
-            ]
-            .iter()
-            .all(|part| d.message.contains(part))),
+            pack.findings
+                .iter()
+                .any(|d| d.message.contains("rust.module.package")
+                    && d.message.contains("standalone")),
+            "{:?}",
+            pack.findings
+        );
+    }
+
+    for command in [
+        "exact check macos",
+        "exact check ios",
+        "exact build ios --sdk simulator --plan",
+    ] {
+        let (answer, dir) = run(command, &files);
+        assert_eq!(answer.exit_code, 0, "{command}: {:?}", answer.findings);
+        assert!(!dir.0.join("target").exists());
+        if command.contains("build") {
+            assert_eq!(answer.result["build_mode"], "local-xcode");
+        }
+    }
+    files.last_mut().unwrap().1 = b"exact_logic_abi::export!(other::Queries,other::Queries);";
+    for command in ["exact check ios", "exact check macos"] {
+        let (answer, _) = run(command, &files);
+        assert_ne!(answer.exit_code, 0, "{command}");
+        assert!(
+            answer
+                .findings
+                .iter()
+                .any(|d| d.message.contains("logic/src/lib.rs")
+                    && d.message.contains("sample-logic")),
             "{:?}",
             answer.findings
         );

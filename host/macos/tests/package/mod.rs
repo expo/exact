@@ -709,3 +709,88 @@ fn localized_window(declarations: &str, list: &str) {
 }
 
 mod helpers;
+
+#[test]
+#[ignore = "builds a linked data crate and presses a button in AppKit"]
+fn live_rust_queries_keep_one_source_per_window() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let write = |file: &str, text: &str| {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.queries","name":"Queries"},"rust":{"module":{"package":"reader-logic"}}}"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource title = article(page) as shape string
+  view:
+    column:
+      text title
+      button "Next" press=next testId="next"
+"#,
+    );
+    let sdk = workspace_root();
+    write(
+        "logic/Cargo.toml",
+        &format!(
+            r#"[package]
+name = "reader-logic"
+version = "0.1.0"
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+reader-data = {{ path = "../data" }}
+exact-logic-abi = {{ path = {:?} }}
+"#,
+            sdk.join("logic/abi")
+        ),
+    );
+    write(
+        "logic/src/lib.rs",
+        "exact_logic_abi::export!(reader_data::Reader, Default::default());",
+    );
+    write(
+        "data/Cargo.toml",
+        &format!(
+            r#"[package]
+name = "reader-data"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+exact-data-seam = {{ path = {:?} }}
+"#,
+            sdk.join("data/seam")
+        ),
+    );
+    write(
+        "data/src/lib.rs",
+        r#"use exact_data_seam::{DataSource, DataError, Value};
+#[derive(Default)]
+pub struct Reader(u32);
+impl DataSource for Reader {
+    fn query(&mut self, name: &str, args: &[Value]) -> Result<Value, DataError> {
+        self.0 += 1;
+        let page = args[0].as_number().unwrap();
+        Ok(Value::str(&format!("{name} {page} call {}", self.0)))
+    }
+}
+"#,
+    );
+    let product = build_app(dir, &MacosBuildOptions::default()).unwrap();
+    let report = dir.join("probe.json");
+    for (script, expected) in [
+        (None, "article 1 call 1"),
+        (Some("press:next"), "article 2 call 2"),
+    ] {
+        let probe = run_with_probe_and_script(&product.executable, &report, script);
+        assert!(probe_texts(&probe).contains(&expected), "{probe}");
+    }
+}

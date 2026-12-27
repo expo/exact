@@ -82,6 +82,19 @@ fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
+        if let Some((manifest, _)) = map
+            .admitted_manifest()
+            .filter(|(m, _)| exact_apple_tool::build::queries::package(root, m).is_some())
+        {
+            if host == "ios" && !source_ios {
+                return Err(prebuilt("Live queries from rust.module.package"));
+            }
+            if host == "macos" && !standalone && manifest.json["host"]["macos"]["store"] != true {
+                return Err(exact_apple_tool::build::queries::MAC_STANDALONE.into());
+            }
+        }
+    }
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);

@@ -673,6 +673,9 @@ pub fn check_ios_plan(
             refusals.push(error);
         }
     }
+    if let Err(message) = build::queries::ios(app_dir, &manifest, plan, is_origin) {
+        refusals.push(app_error(Some("rust.module.package".into()), message, None));
+    }
     let has_world = manifest.draws_in_rust();
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;

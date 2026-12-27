@@ -2164,7 +2164,10 @@ store, all ordinary app calls go to the store. With both a store and
 subset of the app's sources. These names are fixed in the archive. All
 remaining app sources must have exactly one TypeScript export. An error
 never retries through the other provider. Origin collections use a separate
-archive. A standalone `rust.module` does not provide a Mac call handler.
+archive. A standalone app with a live `rust.module.package` can instead link
+the `data/` crate through the export in `logic/` (LLP 1172.005 E20).
+The app worker runs queries for one window. A host pack and the shared
+development host cannot supply the app's compiled Rust code.
 
 With both `host.macos.store` and `rust.module.package`, the store can import
 the named package's Rust library by its crate name. Declare the package

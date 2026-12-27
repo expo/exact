@@ -246,10 +246,6 @@ pub(super) fn prepare(
     )?;
     push_own_std(&mut args, target, development);
     push_quick(&mut args, development && simulator);
-    // The Canvas product unwinds, so that a panic of the app's drawer does not end the app.
-    for arg in args.iter_mut().filter(|arg| **arg == catalogue::OWN_STD[1]) {
-        arg.push_str("panic-unwind");
-    }
     let cargo = shim.cargo(&target_dir, &mut args)?;
     let output = catalogue::run_recipe_command(&shim.data, cargo, "cargo", &args)?;
     let archive = out.join("libexact_canvas_product.a");
@@ -265,12 +261,12 @@ pub(super) fn prepare(
     })
 }
 
-/// The generated package that links an app's data crate into the Canvas product.
-struct Shim {
-    manifest: PathBuf,
-    features: &'static [&'static str],
-    data: PathBuf,
-    inputs: Inputs,
+/// A generated package that links an app's data crate into an Apple product.
+pub(super) struct Shim {
+    pub(super) manifest: PathBuf,
+    pub(super) features: &'static [&'static str],
+    pub(super) data: PathBuf,
+    pub(super) inputs: Inputs,
 }
 
 impl Shim {
@@ -333,12 +329,15 @@ pub unsafe extern "C" fn exact_host_canvas_session(
     }
 
     /// Cargo for `args` where the app's configuration applies, with the lock written.
-    fn cargo(&self, target_dir: &Path, args: &mut Vec<String>) -> Result<Command> {
+    pub(super) fn cargo(&self, target_dir: &Path, args: &mut Vec<String>) -> Result<Command> {
         let shim = self
             .manifest
             .parent()
-            .ok_or("canvas manifest needs a folder")?;
+            .ok_or("generated manifest needs a folder")?;
         self.inputs.lock(shim, target_dir)?;
+        for arg in args.iter_mut().filter(|arg| **arg == catalogue::OWN_STD[1]) {
+            arg.push_str("panic-unwind");
+        }
         args.extend(self.inputs.options());
         let flags = self.join_flags(shim, args)?;
         let mut rustc = tool_command("rustc");
@@ -386,7 +385,12 @@ pub unsafe extern "C" fn exact_host_canvas_session(
                 flags.extend(build.rustflags);
                 kept.pop();
             } else if arg == recipe {
-                kept.push(profiles.to_str().ok_or("canvas path is not UTF-8")?.into());
+                kept.push(
+                    profiles
+                        .to_str()
+                        .ok_or("generated path is not UTF-8")?
+                        .into(),
+                );
             } else {
                 kept.push(arg);
             }
@@ -397,7 +401,7 @@ pub unsafe extern "C" fn exact_host_canvas_session(
 }
 
 /// Cargo also runs in the app's folder, so name the file by its whole path.
-fn release_config() -> String {
+pub(super) fn release_config() -> String {
     root().join(catalogue::RELEASE_CONFIG).display().to_string()
 }
 

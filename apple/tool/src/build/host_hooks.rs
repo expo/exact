@@ -302,7 +302,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         window_hooks::emit_owner_hooks(out, self);
         out.when(
-            self.ibex_carrier && !self.app_http,
+            (self.ibex_carrier || self.rust_queries) && !self.app_http,
             crate::build::APP_HTTP_STUB,
         );
         out.when(
