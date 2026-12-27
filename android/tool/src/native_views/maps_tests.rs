@@ -1,6 +1,6 @@
 //! The map's staging, and its view over doubles of MapLibre's classes.
 
-use super::{android_plan, set_link_inputs, stage_package, tools};
+use super::{android_plan, ran_with_kotlin, stage_package, tools};
 use crate::native_views::{check_manifests, push, stage_android_native_views};
 use std::collections::BTreeSet;
 use std::fs;
@@ -704,6 +704,9 @@ const POINT_SEEDS: &[(&str, &str, &str, &str)] = &[
 #[test]
 #[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
 fn the_view_follows_the_app_and_frees_its_surface() {
+    if ran_with_kotlin("native_views_tests::maps::the_view_follows_the_app_and_frees_its_surface") {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     // A map without markers and paths leaves their code out.
     let camera = staged(dir.path(), "camera.contract", "[]");
@@ -732,6 +735,11 @@ fn the_view_follows_the_app_and_frees_its_surface() {
 #[test]
 #[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
 fn the_points_of_a_file_follow_the_filter_and_take_presses() {
+    if ran_with_kotlin(
+        "native_views_tests::maps::the_points_of_a_file_follow_the_filter_and_take_presses",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let points = staged(
         dir.path(),
@@ -743,7 +751,6 @@ fn the_points_of_a_file_follow_the_filter_and_take_presses() {
 
 /// The Kotlin sources and libraries of an example app.
 fn staged(dir: &Path, source: &str, assets: &str) -> PathBuf {
-    set_link_inputs();
     let out = dir.join(source);
     let parent = dir.join(format!("{source}.app"));
     stage_package(&app(&parent, source, STYLE, assets), &out);

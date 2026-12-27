@@ -492,16 +492,15 @@ fi
 if [ "$has_text_decoration" = 1 ]; then
     rustflags="--cfg exact_text_decoration $rustflags"
 fi
-if [ "$has_hover_look" = 1 ]; then
-    rustflags="--cfg exact_hover_look $rustflags"
-fi
+# Scene rows that the app and its link tool are both built with.
+scene_cfg=""
+if [ "$has_hover_look" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_hover_look"; fi
 if [ "$has_text_language" = 1 ]; then
     has_font_typography=1
-    rustflags="--cfg exact_text_language $rustflags"
+    scene_cfg="$scene_cfg --cfg exact_text_language"
 fi
-if [ "$has_scroll_clip" = 1 ]; then
-    rustflags="--cfg exact_scroll_clip $rustflags"
-fi
+if [ "$has_scroll_clip" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_scroll_clip"; fi
+rustflags="$rustflags$scene_cfg"
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
     has_images=1
@@ -817,9 +816,7 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-if [ "$has_hover_look" = "1" ]; then
-    link_cfg="$link_cfg --cfg exact_hover_look"
-fi
+link_cfg="$link_cfg$scene_cfg"
 selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_hover_look}-${has_placement}"
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"

@@ -32,26 +32,53 @@ pub(super) fn folded(scene: &Snapshot) -> HashMap<u32, u32> {
     out
 }
 
-/// Selects again what is selected in `field` now. GTK drops the selection of an editor that
-/// leaves its window. A detached editor takes it back without claiming PRIMARY.
-pub(super) fn selection(field: &Widget) -> impl FnOnce() {
-    let line = field.downcast_ref::<Entry>().and_then(|e| e.delegate());
-    let line = line.and_downcast::<gtk4::Text>().and_then(|text| {
-        // `position` is the end of a selection. The cursor is the end that is not the anchor.
-        let ((start, end), anchor) = (text.selection_bounds()?, text.selection_bound());
-        Some((anchor, start + end - anchor, text))
-    });
-    let area = native::editor(field).map(|view| {
+/// The anchor and the cursor of an editor, or `None` for a line without a selection.
+fn ends(field: &Widget) -> Option<(i32, i32)> {
+    if let Some(view) = native::editor(field) {
         let b = view.buffer();
-        let bound = b.iter_at_mark(&b.selection_bound()).offset();
-        (b.cursor_position(), bound, b)
-    });
-    move || {
-        if let Some((anchor, cursor, text)) = line {
-            text.select_region(anchor, cursor);
+        let anchor = b.iter_at_mark(&b.selection_bound()).offset();
+        return Some((anchor, b.cursor_position()));
+    }
+    let line = field.downcast_ref::<Entry>()?.delegate();
+    let line = line.and_downcast::<gtk4::Text>()?;
+    // `position` is the end of a selection. The cursor is the end that is not the anchor.
+    let ((start, end), anchor) = (line.selection_bounds()?, line.selection_bound());
+    Some((anchor, start + end - anchor))
+}
+
+fn select(field: &Widget, (anchor, cursor): (i32, i32)) {
+    if let Some(view) = native::editor(field) {
+        let b = view.buffer();
+        b.select_range(&b.iter_at_offset(cursor), &b.iter_at_offset(anchor));
+    } else if let Some(line) = field.downcast_ref::<Entry>().and_then(|e| e.delegate()) {
+        line.select_region(anchor, cursor);
+    }
+}
+
+/// Selects again what the `editors` of the window lose while some of them leave it. GTK drops
+/// the selection of an editor that leaves. A detached editor takes it back without claiming
+/// PRIMARY.
+pub(super) fn selections<'a>(editors: impl Iterator<Item = &'a Native>) -> impl FnOnce() {
+    let fields = editors.filter(|n| n.holds_text()).map(|n| &n.widget);
+    let held: Vec<_> = fields
+        .filter_map(|field| Some((field.clone(), ends(field)?)))
+        .collect();
+    // An editor that leaves the window gives up PRIMARY if it has it. On X11 the news arrives
+    // later and would clear the restored selection. Without a release there is no such news.
+    // GTK does not say which editor has PRIMARY. One that stays selects again and so claims it.
+    if let Some((field, _)) = held.iter().find(|(_, (a, z))| a != z) {
+        let primary = field.primary_clipboard();
+        let of_editor = |c: gdk::ContentProvider| c.type_().name().starts_with("GtkText");
+        if primary.content().is_some_and(of_editor) {
+            let nothing = gdk::ContentProvider::new_union(&[]);
+            let _ = primary.set_content(Some(&nothing));
         }
-        if let Some((cursor, bound, b)) = area {
-            b.select_range(&b.iter_at_offset(cursor), &b.iter_at_offset(bound));
+    }
+    move || {
+        for (field, at) in held {
+            if ends(&field) != Some(at) {
+                select(&field, at);
+            }
         }
     }
 }

@@ -614,9 +614,7 @@ fn table_crate_with_dirs(
     fs::write(dir.join("Cargo.toml"), written)?;
     fs::write(dir.join("lib.rs"), table_source(worlds)?)?;
     if let Some(lock) = lock {
-        if !dir.join("Cargo.lock").exists() {
-            fs::copy(&lock, dir.join("Cargo.lock"))?;
-        }
+        surface::refresh_lock(&lock, &dir)?;
     }
     Ok((dir.join("Cargo.toml"), world_dirs))
 }
@@ -788,7 +786,7 @@ pub(super) fn build_archive_with_options(
     let crate_dir = manifest.parent().unwrap();
     let (baked, baked_assets, mut verified_bundles) =
         bake_and_verify_world_shaders(root, worlds, &world_dirs, target, crate_dir)?;
-    let lock = crate_dir.join("Cargo.lock");
+    let lock = crate_dir.join(surface::APP_LOCK);
     let lock = lock.is_file().then_some(lock.as_path());
     let surfaces = surface::bake(
         root,

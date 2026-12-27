@@ -21,6 +21,12 @@ internal const val SLIDERS = true
 private const val CONTROL_INPUT = 19
 private const val CONTROL_CHANGE = 20
 
+/** The parts that a slider's app styles. The platform's look stands for each that is null. Sizes are in dp. */
+internal class SliderParts(
+    val track: Int? = null, val fill: Int? = null, val thumb: Int? = null,
+    val trackHeight: Float? = null, val thumbWidth: Float? = null,
+)
+
 // The handle, its distance from the track and the track, in dp (m3.material.io/components/sliders/specs).
 private const val HANDLE_WIDTH = 4f
 private const val HANDLE_HEIGHT = 44f
@@ -35,6 +41,11 @@ internal class Slider(val generation: Int) {
 
     /** 0 for a range without stops. */
     var step = 0.0
+
+    var parts = SliderParts()
+
+    /** How wide the thumb is in a box of this width. A styled width makes it round. */
+    fun thumb(width: Float) = minOf(parts.thumbWidth ?: HANDLE_WIDTH, width)
 
     /** The person's value, until the app has answered to it. */
     var moved: Float? = null
@@ -59,14 +70,16 @@ internal class Slider(val generation: Int) {
         return (min + steps * step).coerceIn(min, max).toFloat()
     }
 
-    /** The middle of the handle, from the left of a box that is as wide as this. */
+    /** The middle of the thumb, from the left of a box that is as wide as this. */
     fun place(width: Float, mirrored: Boolean): Float {
         val way = if (span > 0.0) ((shown - min) / span).toFloat() else 0f
-        return HANDLE_WIDTH / 2f + (width - HANDLE_WIDTH) * if (mirrored) 1f - way else way
+        val thumb = thumb(width)
+        return thumb / 2f + (width - thumb) * if (mirrored) 1f - way else way
     }
 
     fun at(place: Float, width: Float, mirrored: Boolean): Float {
-        val way = (place - HANDLE_WIDTH / 2f) / (width - HANDLE_WIDTH).coerceAtLeast(1f)
+        val thumb = thumb(width)
+        val way = (place - thumb / 2f) / (width - thumb).coerceAtLeast(1f)
         return stop(min + span * if (mirrored) 1f - way else way)
     }
 
@@ -123,6 +136,10 @@ internal fun SceneState.readSlider(node: SceneNode, buf: ByteBuffer): FieldHints
     slider.step = buf.decimal()
     check(slider.min <= slider.max && slider.value >= slider.min.toFloat() && slider.value <= slider.max.toFloat() &&
         slider.step >= 0.0) { "invalid range" }
+    val styled = buf.get().toInt()
+    fun colour(part: Int) = if (styled and part != 0) buf.int else null
+    fun size(part: Int) = if (styled and part != 0) buf.float else null
+    slider.parts = SliderParts(colour(1), colour(2), colour(4), size(8), size(16))
     return null
 }
 
@@ -133,14 +150,21 @@ internal fun SceneState.forgetSlider(node: SceneNode) {
 
 internal fun Canvas.drawSlider(scene: SceneState, node: SceneNode, w: Float, h: Float, density: Float, paint: Paint) {
     val slider = scene.sliders[node] ?: return
-    // A box lower than the handle shrinks what is drawn in it.
-    val dp = minOf(density, h / HANDLE_HEIGHT)
+    val parts = slider.parts
+    val wide = slider.thumb(w / density)
+    val high = if (parts.thumbWidth == null) HANDLE_HEIGHT else wide
+    val thick = parts.trackHeight ?: TRACK
+    // A box lower than the slider shrinks what is drawn in it.
+    val dp = minOf(density, h / maxOf(high, thick, 1f))
     val mirrored = node.isMirrored
     val handle = slider.place(w / density, mirrored) * density
     val middle = h / 2f
-    val round = TRACK / 2f * dp
-    val gap = (HANDLE_WIDTH / 2f + GAP) * dp
+    val round = thick / 2f * dp
+    // The track runs on under a round thumb.
+    val gap = if (parts.thumbWidth == null) (HANDLE_WIDTH / 2f + GAP) * dp else 0f
     val ink = node.textColor
+    // As on the web, a disabled slider keeps only the colour of its track.
+    val fill = parts.fill?.takeIf { !node.isDisabled } ?: ink
     fun track(from: Float, to: Float, colour: Int) {
         if (to <= from) return
         val save = save()
@@ -149,13 +173,15 @@ internal fun Canvas.drawSlider(scene: SceneState, node: SceneNode, w: Float, h: 
         drawRoundRect(0f, middle - round, w, middle + round, round, round, paint)
         restoreToCount(save)
     }
-    val rest = (ink and 0xffffff) or (((ink ushr 24) / 5) shl 24)
-    track(0f, handle - gap, if (mirrored) rest else ink)
-    track(handle + gap, w, if (mirrored) ink else rest)
-    paint.color = ink
+    val rest = parts.track ?: ((ink and 0xffffff) or (((ink ushr 24) / 5) shl 24))
+    track(0f, handle - gap, if (mirrored) rest else fill)
+    track(handle + gap, w, if (mirrored) fill else rest)
+    paint.color = fill
     // A dot marks the end of the rest.
     val end = if (mirrored) round else w - round
-    if (abs(end - handle) > gap + round) drawCircle(end, middle, 2f * dp, paint)
+    if (abs(end - handle) > gap + round) drawCircle(end, middle, minOf(2f * dp, round), paint)
+    paint.color = parts.thumb?.takeIf { !node.isDisabled } ?: ink
+    if (parts.thumbWidth != null) return drawCircle(handle, middle, wide / 2f * dp, paint)
     val thin = (if (scene.slide?.slider === slider) HANDLE_WIDTH / 4f else HANDLE_WIDTH / 2f) * dp
     val tall = HANDLE_HEIGHT / 2f * dp
     drawRoundRect(handle - thin, middle - tall, handle + thin, middle + tall, thin, thin, paint)
