@@ -363,3 +363,38 @@ fn a_client_shell_with_one_route_has_no_route_loading_result() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     assert!(result.result["route_loading"].is_null());
 }
+
+/// A document per route keeps its provider in the page's own script, or splits when the policy of
+/// the split page admits the provider's code.
+#[test]
+fn documents_per_route_split_with_a_provider_that_their_policy_admits() {
+    use serde_json::json;
+    for (code, whole) in [
+        ("'rung'", false),
+        ("new Function('return `rung`')()", true),
+        ("eval('`rung`')", true),
+        ("String(await WebAssembly.compile(new Uint8Array(8)))", true),
+    ] {
+        let app = local_routes(false, 48);
+        let parts = [
+            "use ring, Bell from \"local/bell\"\n",
+            "  mutation bell as shape Bell\n  action press:\n    send bell = ring()\n",
+            "      button \"Ring\" press=press\n",
+        ];
+        shell_with(&app, json!({"packages": ["local/bell"]}), parts);
+        let module = app.path().join("modules/bell");
+        std::fs::create_dir_all(module.join("web")).unwrap();
+        let declaration = "type Bell = {\n  sound: string,\n}\n\nmodule:\n  async ring() -> Bell\n";
+        std::fs::write(module.join("module.contract"), declaration).unwrap();
+        let provider = format!("export async function ring() {{ return {{ sound: {code} }}; }}\n");
+        std::fs::write(module.join("web/index.mjs"), provider).unwrap();
+        let dir = app.path().to_str().unwrap();
+        let (result, _temp) = publish(dir, ColdEntries::Automatic, Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(result.result["regions"].is_null(), whole, "{code}");
+        if whole {
+            let why = json!([crate::route_loading::MODULE_POLICY]);
+            assert_eq!(result.result["route_loading"]["blocked_by"], why);
+        }
+    }
+}
