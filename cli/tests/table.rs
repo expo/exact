@@ -1520,7 +1520,7 @@ component App:
 
 #[test]
 fn ios_drag_handle_refusals_locate_the_authored_properties() {
-    let source = b"component App:\n  view:\n    column:\n      button transformDragFor=\"missing\":\n        text \"Photo\"\n      button heightDragFor=\"missing\":\n        text \"Sheet\"\n";
+    let source = b"component App:\n  view:\n    column:\n      button id=\"photo\" transformDragFor=\"missing\":\n        text \"Photo\"\n      button id=\"sheet\" heightDragFor=\"missing\":\n        text \"Sheet\"\n";
     let (check, _) = run(
         "exact check ios app.contract",
         &[
