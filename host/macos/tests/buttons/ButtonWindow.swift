@@ -240,6 +240,28 @@ extension ExactMacAppDelegate {
       precondition(checked ? indigo > 15 : indigo == 0, "activity palette pixels \(indigo)")
     }
     let badgeFace = face(badge)
+    let playerId = host.testIds.first { $0.value == "player" }!.key
+    let player = host.views[playerId] as! SceneImageView
+    func glyph(_ parent: NSView) -> NSImageView {
+      let images = parent.subviews.compactMap { $0 as? NSImageView }
+      precondition(images.count == 1 && !images[0].frame.isEmpty)
+      precondition(!images[0].isAccessibilityElement() && images[0].hitTest(.zero) == nil)
+      return images[0]
+    }
+    let icon = glyph(badgeFace)
+    let playing = glyph(player)
+    func checkReplacement(_ change: Bool) {
+      let before = [icon.image!, playing.image!]
+      if change {
+        precondition(badge.accessibilityPerformPress())
+      } else {
+        host.refreshAllAppearances()
+      }
+      window.layoutIfNeeded()
+      precondition(icon === glyph(face(control("badge"))) && playing === glyph(player))
+      precondition((icon.image !== before[0]) == change && (playing.image !== before[1]) == change)
+    }
+    checkReplacement(false)
     let split = control("split")
     let spelling = control("spelling")
     func intrinsicWidth(_ cell: NSButtonCell) -> CGFloat {
@@ -384,7 +406,8 @@ extension ExactMacAppDelegate {
     capture("dark.png")
     let bezels = host.buttonBezels
     for open in [true, false] {
-      precondition(badge.accessibilityPerformPress())
+      checkReplacement(true)
+      checkReplacement(false)
       precondition(
         badge === control("badge") && trail === control("trail") && park === control("park"))
       precondition(badge.accessibilityLabel() == (open ? "Close" : "Badges"))

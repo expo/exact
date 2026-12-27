@@ -1202,6 +1202,12 @@ pub fn face_options(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::FontVariantCaps) || b.is_style(StyleId::AllowsTightening))
 }
 
+pub fn symbol_replace(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::SymbolEffect) && b.direct_text(plan) != Some("none"))
+}
+
 /// Whether a symbol can take the filled form of its name.
 pub fn symbol_variants(plan: &Plan) -> bool {
     plan.bindings

@@ -77,6 +77,8 @@ final class SceneImageView: UIImageView {
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
   var loadedKind: UInt32 { kind }
+  var symbolSource: String { source }
+  var symbolFace: UIImageView { backdrop?.1 ?? self }
   private var symbolFont: UIFont?
   private var pixels = CGSize.zero, natural = CGSize.zero
   var nearbySpec: (url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat)? {

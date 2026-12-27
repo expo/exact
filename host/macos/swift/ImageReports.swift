@@ -26,6 +26,7 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   let hadImage = cell.image != nil
   if id != nil || hadImage { view.invalidateDisplay() }
   guard let id, let node = snapshot.node(id) else {
+    _ = macReplacingSymbol(view, cell, nil, nil, 0, 0, nil)
     _ = macButtonSpinner(view, "")
     cell.image = nil
     cell.imagePosition = .noImage
@@ -48,12 +49,29 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   }
   let spinner = macButtonSpinner(view, source)
   defer { placeMacButtonSpinner(view) }
-  cell.image =
+  var resolved: String?
+  let image =
     source.isEmpty
     ? nil
     : spinner ?? macTemplateIcon(source, points, tint: tint)
-      ?? symbolNamed(source) { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
-      .withSymbolConfiguration(config).map { view.isRtl ? macRightToLeft($0) : $0 }
+      ?? symbolNamed(source) { candidate in
+        resolved = candidate
+        return NSImage(systemSymbolName: candidate, accessibilityDescription: nil)?
+          .withSymbolConfiguration(config)
+      }
+  cell.image = image.map { view.isRtl && resolved != nil ? macRightToLeft($0) : $0 }
+  defer {
+    if macReplacingSymbol(
+      view, cell, image, (style?.symbol_rendering ?? 0) & 4 != 0 ? resolved : nil, id,
+      node.generation, nil),
+      let image
+    {
+      // A transparent image keeps the cell's title, bezel and intrinsic measurements.
+      let slot = NSImage(size: image.size)
+      slot.alignmentRect = image.alignmentRect
+      cell.image = slot
+    }
+  }
   if cell.image == nil {
     cell.imagePosition = .noImage
   } else if cell.title.isEmpty {

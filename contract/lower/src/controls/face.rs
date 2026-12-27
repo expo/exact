@@ -144,6 +144,7 @@ pub(crate) fn face_counts(
                                         | StyleId::FontSize
                                         | StyleId::FontWeight
                                         | StyleId::SymbolRendering
+                                        | StyleId::SymbolEffect
                                         | StyleId::SymbolPalette
                                         | StyleId::SymbolVariant
                                 )

@@ -1,5 +1,5 @@
 {
-  "version": 322,
+  "version": 350,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -2411,9 +2411,9 @@
           "u32",
           [
             0,
-            3
+            7
           ],
-          "Kernel SymbolRendering for an SF Symbol."
+          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes."
         ],
         [
           "palette_count",
@@ -5598,6 +5598,7 @@
     ],
     "images": [
       "object_fit",
+      "symbol_effect",
       "symbol_palette",
       "symbol_rendering",
       "symbol_variant",
@@ -6167,7 +6168,7 @@
     }
   ],
   "core_version": 309,
-  "typography_version": 311,
+  "typography_version": 351,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -6188,8 +6189,8 @@
   "field_decorations_version_bit": 2097152,
   "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 346,
-  "admission_version": 347,
+  "native_version": 354,
+  "admission_version": 355,
   "field_traits": {
     "content": [
       [
@@ -6979,10 +6980,10 @@
       }
     ]
   },
-  "vector_version": 338,
-  "typography_vector_version": 339,
-  "native_vector_version": 348,
-  "admission_vector_version": 349,
+  "vector_version": 352,
+  "typography_vector_version": 353,
+  "native_vector_version": 356,
+  "admission_vector_version": 357,
   "vector_kinds": [
     {
       "name": "Svg",

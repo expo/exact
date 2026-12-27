@@ -1211,7 +1211,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             // A container declaration needs inherited invalidation on all its symbol descendants.
             if name != Some("Image")
-                && (b.is_style(StyleId::SymbolRendering) || b.is_style(StyleId::SymbolPalette))
+                && matches!(
+                    b.style_id(),
+                    Some(StyleId::SymbolRendering | StyleId::SymbolPalette | StyleId::SymbolEffect)
+                )
             {
                 mark(location, &format!("value.{bname}"), true);
             }

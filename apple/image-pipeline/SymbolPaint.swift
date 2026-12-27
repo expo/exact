@@ -31,7 +31,8 @@ func symbolForeground(_ style: ExactSceneImageStyle?) -> SymbolInk? {
 }
 
 func symbolPaint(_ style: ExactSceneImageStyle?, _ tint: SymbolInk?) -> SymbolConfig? {
-  guard let s = style, let mode = SceneKernelSymbolRendering(rawValue: s.symbol_rendering) else {
+  guard let s = style, let mode = SceneKernelSymbolRendering(rawValue: s.symbol_rendering & 3)
+  else {
     return nil
   }
   switch mode {
