@@ -668,3 +668,26 @@ component Picker:
         .collect();
     assert_eq!(unsafe_sites, [Site::Derive(DerivesId(4))]);
 }
+
+#[test]
+fn a_derive_keeps_its_type_when_the_record_exceeds_the_join_budget() {
+    let fields: String = (0..64).map(|i| format!("  f{i}: number,\n")).collect();
+    let args: String = (0..64).map(|i| format!(", f{i}=0")).collect();
+    let plan = compile(&format!(
+        r#"
+type Row = {{
+  name: string,
+{fields}}}
+
+component Picker:
+  state saved: Row? = none
+  derive chosen = saved ?? Row(name="default"{args})
+  derive named = chosen.name.includes("a")
+  view:
+    text (named ? "Yes" : "No")
+"#
+    ));
+    assert!(termination_bounds(&plan)
+        .iter()
+        .all(|site| site.holds_for_all_admitted_values()));
+}
