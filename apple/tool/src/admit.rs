@@ -440,6 +440,8 @@ pub struct Playback {
     pub video_reports: bool,
     pub video_ticks: bool,
     pub video_policy: bool,
+    /// A video plays the part of its file between `startTime` and `endTime`.
+    pub part: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
     pub picture: bool,
     pub background: bool,
@@ -454,9 +456,14 @@ impl Playback {
         self.video_seek || self.video_reports
     }
 
+    /// Whether a player answers the app on its own.
+    pub(crate) fn reports(self) -> bool {
+        self.audio_reports || self.video_reports || self.picture
+    }
+
     /// Whether a host that several apps share lacks this playback.
     pub(crate) fn needs_own_app(self) -> bool {
-        self.audio || self.video_policy || self.picture || self.drives_video()
+        self.audio || self.video_policy || self.part || self.picture || self.drives_video()
     }
 }
 
@@ -479,8 +486,8 @@ pub(crate) fn playback(
     standalone: bool,
 ) -> Result<Playback, (&'static str, &'static str)> {
     use exact_apple_stamp::classify::{
-        unlinked_audio, unlinked_video_events, unlinked_video_picture, unlinked_video_policy,
-        unlinked_video_seek,
+        unlinked_audio, unlinked_video_events, unlinked_video_part, unlinked_video_picture,
+        unlinked_video_policy, unlinked_video_seek,
     };
     let mode = modules::requests_background_audio(manifest);
     if mode && !standalone {
@@ -502,9 +509,15 @@ pub(crate) fn playback(
         .map_err(|repair| ("module.playbackLevel", repair))?;
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
+    let part = unlinked_video_part(plan);
     let picture = unlinked_video_picture(plan);
     let button = mode && exact_core_plan::native_tables::picture_button(plan, false);
-    let reason = policy.or(audio).or(video_seek).or(events).or(picture);
+    let reason = policy
+        .or(audio)
+        .or(video_seek)
+        .or(events)
+        .or(part)
+        .or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
     if picture.is_some() {
         picture_refusal(plan).map_or(Ok(()), Err)?;
@@ -544,6 +557,7 @@ pub(crate) fn playback(
         video_reports: events.is_some(),
         video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
         video_policy: policy.is_some(),
+        part: part.is_some(),
         picture: picture.is_some() || button,
         background,
         exclusive: mode && session == Some("playback"),
@@ -671,6 +685,7 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::unlinked_atom_faces(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
         check(exact_apple_stamp::classify::unlinked_pane_choice(plan));
+        check(exact_apple_stamp::classify::unlinked_reader(plan));
     }
     if is_origin {
         refusals.extend(
@@ -694,6 +709,30 @@ pub fn check_ios_plan(
             guidance: Some(message.into()),
             ..Default::default()
         });
+    }
+    if exact_core_plan::opens_find(plan) && !exact_core_link::reader::selected(plan) {
+        refusals.push(app_error(
+            Some("command.openFind".into()),
+            "On iOS, `openFind` needs an `iframe` in the app.".into(),
+            Some("Add an `iframe` with the requested id or remove `openFind`.".into()),
+        ));
+    }
+    if standalone {
+        if let Err(message) = build::reader::uikit_documents(plan, app_dir) {
+            let nodes = plan.nodes.iter().enumerate();
+            let frames = nodes.filter(|(_, n)| n.node_type == NodeType::WebView as u8);
+            refusals.push(IosAdmissionRefusal {
+                // The message speaks of one of them.
+                nodes: match frames.map(|(id, _)| NodesId(id as u32)).collect::<Vec<_>>() {
+                    one if one.len() == 1 => one,
+                    _ => Vec::new(),
+                },
+                key: Some("host.ios.unpresented-iframe".into()),
+                message,
+                guidance: Some(FRAME_HINT.into()),
+                ..Default::default()
+            });
+        }
     }
     refusals.extend(paste_refusals(plan, canvas, is_origin));
     refusals.extend(inspect_scene(plan, canvas, has_world).refusals);
@@ -919,6 +958,9 @@ fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
                 })
         })
 }
+
+/// What to do about an `iframe` that iOS cannot show.
+const FRAME_HINT: &str = "iOS shows documents of the app without scripts. For scripts, messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
 /// A field reports a paste only where the app links its own editor for it.
 fn paste_refusals(

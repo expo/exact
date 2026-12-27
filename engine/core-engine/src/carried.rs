@@ -253,12 +253,16 @@ pub(super) fn publish_media(
         _ => String::new(),
     };
     let flags = video_flags(set.as_ref(), &src);
+    #[cfg(any(exact_now_playing, exact_video_part))]
+    let (mut src, mut flags) = (src, flags);
     #[cfg(exact_now_playing)]
-    let (src, flags) = {
-        let mut src = src;
-        let extra = append_metadata(&mut src, set.as_ref())?;
-        (src, flags | extra)
-    };
+    {
+        flags |= append_metadata(&mut src, set.as_ref())?;
+    }
+    #[cfg(exact_video_part)]
+    if !audio {
+        flags |= append_part(&mut src, set.as_ref());
+    }
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
     crate::publication::insert(sides, media, src);
     Ok(())
@@ -281,6 +285,25 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
         }
     }
     Ok(128)
+}
+
+/// The part of its file that a video plays: `startTime` and `endTime`, each as the hexadecimal bits
+/// of a double, or empty.
+#[cfg(any(test, exact_video_part))]
+fn append_part(src: &mut String, set: &dyn Set) -> u32 {
+    let times = [PropId::StartTime, PropId::EndTime].map(|id| number(set, id));
+    if times == [None; 2] {
+        return 0;
+    }
+    for time in times {
+        src.push('\0');
+        let Some(time) = time else { continue };
+        for shift in (0..64).step_by(4).rev() {
+            let digit = (time.to_bits() >> shift) as u32 & 15;
+            src.push(char::from_digit(digit, 16).unwrap());
+        }
+    }
+    1 << 10
 }
 
 /// The volume and the speed.
@@ -1022,6 +1045,7 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
 pub(super) fn keyboard_hints(
     carried: &dyn Set,
     node: u32,
+    role: u32,
     sides: &mut exact_scene::Sides,
 ) -> Result<(), exact_core::CoreFault> {
     let get = |id: PropId| carried.get(id as u16);
@@ -1040,6 +1064,15 @@ pub(super) fn keyboard_hints(
     };
     let search = crate::native::search_control(Some(carried));
     let flags = explicit | (u32::from(search) << 5) | (u32::from(retain) << 1) | (activation << 2);
+    #[cfg(exact_mac_key_groups)]
+    let flags = {
+        let vertical = matches!(get(PropId::AccessibilityOrientation), Some(Value::Str(way))
+            if way.with_str(|way| way.eq_ignore_ascii_case("vertical")));
+        let toolbar = role == exact_scene::Role::Toolbar as u32;
+        flags | (u32::from(vertical && toolbar) << 6)
+    };
+    #[cfg(not(exact_mac_key_groups))]
+    let _ = role;
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
     if let Some(reading) =

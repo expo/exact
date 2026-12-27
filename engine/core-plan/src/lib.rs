@@ -161,7 +161,7 @@ pub use queries::{
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
     paste_html_required, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
-    sounds_required, surface_resource_reads, uses_media_seek, uses_motion_transaction,
+    shows_time, sounds_required, surface_resource_reads, uses_media_seek, uses_motion_transaction,
     uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
@@ -658,6 +658,11 @@ pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
 }
 
+/// Whether a `scroll` lets a person zoom its child.
+pub fn max_zoom(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::MaxZoom)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     plan.bindings
         .iter()
@@ -1039,7 +1044,7 @@ impl Links {
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
-                    "command.openFind" => appkit && support::FIND_ROWS,
+                    "command.openFind" => apple && support::FIND_ROWS,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

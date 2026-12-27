@@ -115,6 +115,41 @@ final class FadedHolesTest {
             if (c != null) c.drawRect(0f, 0f, w, h, paint);
             return node == list;
         }));
+        var seen = shown();
+        test.expect(seen.equals(List.of("layer", "layer", "ff00ffff", "ff123456", "ffff0000")), "a stacked video: " + seen);
+    }
+
+    /** A poster takes the video's place, over its background and in its fade, until the film shows. */
+    void poster(boolean stacked) {
+        var box = scene.getNodes().get(1);
+        box.setOpacity(0.5f);
+        list.setKind(KIND_VIDEO);
+        list.setFlags(0);
+        list.setOpacity(0.5f);
+        list.setBgColor(0xff00ffff);
+        list.setImageUrl("assets/cover.png");
+        list.setObjectFit(SceneMetadataKt.FIT_CONTAIN);
+        canvas.setVideoAncestorCheck(id -> id == 1);
+        canvas.setVideoVisibleCheck$main(id -> true);
+        canvas.setVideoPreLayerPunch((c, node, w, h, d, vh, hidden, transform, punch) -> punch.invoke(c, list, 400f, 700f));
+        var frames = new int[1];
+        if (stacked) canvas.setVideoPaint$main(new VideoPaint((node, c, w, h) -> Unit.INSTANCE, () -> Unit.INSTANCE, (node, c, w, h) -> {
+            if (c != null) frames[0]++;
+            return node == list;
+        }));
+        var film = new boolean[1];
+        canvas.setFilmShows$main(id -> film[0]);
+        test.expect(shown().equals(List.of("layer", "layer", "ff00ffff", "picture")), "a poster: " + shown());
+        test.expect(!stacked || frames[0] > 0, "a stacked view under a poster is never drawn, so it never gets a frame");
+        film[0] = true;
+        test.expect(shown().equals(stacked ? List.of("layer", "layer", "ff00ffff") : List.of("hole", "layer", "hole")),
+                "a film after its poster: " + shown());
+        film[0] = false;
+        list.setImageUrl("");
+        test.expect(!shown().contains("picture"), "a video without a poster: " + shown());
+    }
+
+    private List<String> shown() {
         var draw = new android.graphics.Canvas();
         canvas.draw(draw);
         var seen = new ArrayList<String>();
@@ -122,8 +157,9 @@ final class FadedHolesTest {
             if (op.isClear) seen.add("hole");
             else if (op.op.startsWith("saveLayer")) seen.add("layer");
             else if (op.op.equals("drawRect")) seen.add(Integer.toHexString(op.color));
+            else if (op.op.equals("drawBitmap")) seen.add("picture");
         }
-        test.expect(seen.equals(List.of("layer", "layer", "ff00ffff", "ff123456", "ffff0000")), "a stacked video: " + draw.ops);
+        return seen;
     }
 
     /** The holes in the page, then in each recording, for a view in a faded row of a list on a faded page. */

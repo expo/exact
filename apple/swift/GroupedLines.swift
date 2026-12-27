@@ -26,7 +26,7 @@ import UIKit
 // Moving the scroll view or its adjusted edge never moves individual lines.
 @MainActor final class GroupedLines {
   let sidebars = SidebarLists()
-  private var shapes: [UInt32: CAShapeLayer] = [:]
+  private(set) var shapes: [UInt32: CAShapeLayer] = [:]
 
   func retire(_ id: UInt32, _ departing: Bool) {
     let old = shapes.removeValue(forKey: id)
@@ -94,9 +94,12 @@ import UIKit
         #endif
         let frame = row.frame
         let rtl = row.flags & SceneFlag.layoutRtl != 0
-        let lead = contentEdge(groupedCell(snapshot, row), snapshot, rtl)
-        let left = frame.minX + (rtl ? groupedSeparatorEnd : lead)
-        let right = frame.maxX - (rtl ? lead : groupedSeparatorEnd)
+        let (cell, end) =
+          site.grouped_edges & 8 == 0
+          ? (row, groupedSeparatorEnd) : readableLine(host, snapshot, card, row, rtl)
+        let lead = contentEdge(groupedCell(snapshot, cell), snapshot, rtl)
+        let left = frame.minX + (rtl ? end : lead)
+        let right = frame.maxX - (rtl ? lead : end)
         guard right > left else { continue }
         let line = CGRect(x: left, y: frame.maxY - 1, width: right - left, height: 1)
         pending = snapshot.pixelRect(line, in: Int64(card))
@@ -146,3 +149,6 @@ import UIKit
 @inline(__always) private func sidebarCard<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func updateSidebars<T: UIView>(_: T, _: Set<UInt32>, _: Set<UInt32>) {}
 @inline(__always) private func groupedCell<T>(_: Snapshot, _ row: T) -> T { row }
+@inline(__always) private func readableLine<T: UIView>(
+  _: T, _: Snapshot, _: UInt32, _ row: ExactSceneNode, _: Bool
+) -> (ExactSceneNode, CGFloat) { (row, groupedSeparatorEnd) }

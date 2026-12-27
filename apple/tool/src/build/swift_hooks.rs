@@ -372,6 +372,7 @@ pub(super) struct SwiftHooks {
     pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
+    pub reader: Option<super::reader::Reader>,
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,

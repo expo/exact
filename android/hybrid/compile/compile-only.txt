@@ -79,6 +79,7 @@ SceneOverflowStubKt.class
 ScrollClipStubKt.class
 ScrollDragsStubKt.class
 ScrollSnapStubKt.class
+ScrollZoomStubKt.class
 SelectMenuStubKt.class
 SettingsStubKt.class
 ShapedSelectionStubKt.class
@@ -103,6 +104,7 @@ TogglesStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
 VideoPictureStubKt.class
+VideoPosterStubKt.class
 VirtualHitTestStubKt.class
 WheelScrollStubKt.class
 WindowSchemeStubKt.class
