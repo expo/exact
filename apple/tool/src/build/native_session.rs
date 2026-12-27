@@ -154,6 +154,9 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        if selection::scroll_drag_end(plan) {
+            return Err(Failure::check(sharing::SCROLL_DRAG_END_REFUSAL));
+        }
         if selection::accessibility_focus(plan) {
             return Err(Failure::check(
                 "accessibilityfocuschange requires the iOS product builder to link the observer and receiver",
@@ -374,6 +377,10 @@ impl Host {
                 .apple_backdrop
                 .then_some("exact_apple_backdrop")
                 .into_iter()
+                .chain(
+                    exact_core_plan::presentation::conditional_pan(plan)
+                        .then_some("exact_layout_pan"),
+                )
                 .collect(),
             gesture_header: link_or(hooks.gestures, GESTURE_BRIDGE_C_HEADER, ""),
         };

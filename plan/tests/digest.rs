@@ -163,7 +163,10 @@ fn origin_archives_select_the_date_reader_by_use() {
 
 #[test]
 fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
-    use exact_plan::code_links::Archive;
+    use exact_plan::code_links::{Archive, FIXED_BOXES};
+    for code in ["flat", "paged"] {
+        assert!(!Archive::parse(code).unwrap().links(FIXED_BOXES));
+    }
     if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
         assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));

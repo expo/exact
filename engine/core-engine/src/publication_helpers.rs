@@ -363,7 +363,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 continue;
             };
             let (kind, site) = self.site(core, row.id)?;
-            let next = Self::stacking_inputs(core, row, kind, site);
+            let next = self.stacking_inputs(core, row, kind, site);
             if next == *held {
                 continue;
             }
@@ -429,7 +429,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         for &id in &change.created {
             let row = reader.get(id)?;
             let (kind, site) = self.site(core, id)?;
-            let inputs = Self::stacking_inputs(core, &row, kind, site);
+            let inputs = self.stacking_inputs(core, &row, kind, site);
             if inputs.has_effect() {
                 return None;
             }

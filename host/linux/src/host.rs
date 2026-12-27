@@ -1275,26 +1275,6 @@ impl<
         self.leave = Some(leave);
     }
 
-    /// Ok on the field `field`: put the system's keyboard up for it, titled with the
-    /// field's name. The keys are the keyboard's until it gives its text.
-    fn ask_keyboard(&mut self, field: u32) {
-        let Some(keyboard) = self.keyboard.as_mut().filter(|_| self.typing.is_none()) else {
-            return;
-        };
-        let Some(item) = self.snapshot.item(field) else {
-            return;
-        };
-        let title = self.snapshot.name(field).unwrap_or_default();
-        let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
-        self.typing = Some(Box::new(typing::Asked {
-            field,
-            generation: item.node.generation,
-            text: text.to_string(),
-            reply: None,
-        }));
-        keyboard(&title, text, Typed::into(self.mailbox.clone()));
-    }
-
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
     pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))

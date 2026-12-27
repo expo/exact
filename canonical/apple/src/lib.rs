@@ -3,14 +3,18 @@
 #![cfg(target_vendor = "apple")]
 #![allow(clippy::missing_safety_doc)] // `include/Canonical.h` says what a caller keeps to.
 
+mod encoded;
 pub mod layers;
 mod view;
 mod workers;
 
-use exact_canonical::{Picture, Scheme};
+use encoded::Encoded;
+use exact_canonical::Scheme;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
 use objc2::rc::Retained;
+use objc2_core_foundation::CFRetained;
+use objc2_core_graphics::CGImage;
 use objc2_quartz_core::CALayer;
 use std::{ffi::c_void, slice};
 use view::View;
@@ -101,17 +105,13 @@ pub unsafe extern "C" fn exact_canonical_picture(
     view: *mut c_void,
     source: *const u8,
     count: usize,
-    pixels: *const u8,
-    width: u32,
-    height: u32,
+    image: *mut c_void,
 ) {
-    let (source, pixels) = unsafe {
-        let pixels = bytes(pixels, width as usize * height as usize * 4);
-        (bytes(source, count), pixels.to_vec())
-    };
-    let size = [width, height];
-    if let (Ok(source), false) = (std::str::from_utf8(source), size.contains(&0)) {
-        unsafe { held(view) }.picture(source, Picture { size, pixels });
+    let image = std::ptr::NonNull::new(image.cast::<CGImage>());
+    let image = image.map(|image| unsafe { CFRetained::retain(image) });
+    let source = std::str::from_utf8(unsafe { bytes(source, count) });
+    if let (Ok(source), Some(image)) = (source, image.and_then(Encoded::new)) {
+        unsafe { held(view) }.picture(source, image);
     }
 }
 
