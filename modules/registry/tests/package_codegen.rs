@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 /// Roster packages that declare more than one slice.
 const MULTI_SLICE_PACKAGES: usize = 10;
 /// Roster slices whose siblings reach a type they do not.
-const SLICES_WITH_FOREIGN_TYPES: usize = 21;
+const SLICES_WITH_FOREIGN_TYPES: usize = 22;
 
 fn slices(schema: &ModuleSchema) -> Vec<&str> {
     schema.slices.iter().map(|s| s.name.as_str()).collect()
@@ -289,6 +289,7 @@ fn every_single_slice_file_declares_exactly_what_its_slice_reaches_and_owns() {
         "@exact/webview:embed",
         "@exact/webview:partitioned",
         "@exact/webview:browser",
+        "@exact/notifications:settings",
         "@exact/media:camera",
     ] {
         assert!(with_foreign.iter().any(|s| s == slice), "{slice}");

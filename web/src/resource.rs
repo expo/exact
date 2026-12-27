@@ -423,6 +423,9 @@ impl<'a> NodeContext<'a> {
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
         }
+        if crate::text_fit::wraps(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::text_fit::ATTRIBUTE));
+        }
         if crate::scroll_clip::margin(plan, &node).is_some() {
             attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
         }
@@ -613,6 +616,14 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
+                        if split::asks_over_loops(plan, node_site)
+                            && (!split || plan.route_splits.is_empty())
+                        {
+                            // The key can be another text than the visit's id, such as its URL.
+                            let entry = split::visit_entry(plan, scope, node.arm);
+                            let id = entry.map_or_else(|| key.into(), |item| format!("{item}[0]"));
+                            attrs.push(format!("'data-exact-visit':{id}"));
+                        }
                         let covered = format!("{key}!=={top}");
                         inert = format!(",inert:{covered}");
                         always_shown = outlet_literal
@@ -1374,6 +1385,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         page.cold.sent() + crate::preview::attached(plan),
         crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
+        page.cold.inert,
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     if plan

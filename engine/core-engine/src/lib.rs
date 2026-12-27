@@ -1384,13 +1384,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
     fn next_limit(&mut self) -> Option<String> {
-        self.log.refused.iter().find_map(|(_, reason)| {
+        let limits = self.log.refused.iter().filter_map(|(_, reason)| {
             let refusal::Reason::Action(action) = reason else {
                 return None;
             };
-            let why = action.message(&self.plan);
-            (why.contains("IterationLimit") && self.log.limits.insert(why.clone())).then_some(why)
-        })
+            Some(action.message(&self.plan)).filter(|why| why.contains("IterationLimit"))
+        });
+        let session = self.session.iter();
+        let mut lines = limits.chain(session.flat_map(|s| s.visible_keys_mismatches()));
+        lines.find(|why| self.log.limits.insert(why.clone()))
     }
 
     fn retire_step(&mut self) -> bool {

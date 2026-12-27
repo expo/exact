@@ -253,3 +253,55 @@ fn the_dock_tile_shows_and_clears_the_number() {
     let err = run_slice_probe("badge", &seeded, DOCK_PROBE, "zero").unwrap_err();
     assert!(err.contains("zero stayed on the tile"), "{err}");
 }
+
+#[test]
+#[ignore = "hourly: compiles SettingsProvider.swift with swiftc"]
+fn settings_read_each_choice_again_without_writing() {
+    // The double exposes only a read. A request for authorization or a write cannot compile.
+    let adapter = include_str!("../swift/SettingsProvider.swift")
+        .replace("import ExactAppModules\n", "")
+        .replace("UNUserNotificationCenter.current()", "center");
+    let probe = r#"
+import ExactModules
+import UserNotifications
+
+@MainActor final class ExactNotificationsModule {
+  let center = Center()
+}
+
+@MainActor final class Center {
+  var authorizationStatus = UNAuthorizationStatus.notDetermined
+  var alertSetting = UNNotificationSetting.notSupported
+  var badgeSetting = UNNotificationSetting.disabled
+  func notificationSettings() async -> Center { self }
+}
+
+@main struct Probe {
+  @MainActor static func main() async throws {
+    let module = ExactNotificationsModule()
+    let call = CallContext(
+      sessionId: 1, generation: 1, owner: 0, requestId: 1, origin: .app,
+      userActivation: false, foreground: true)
+    func read() async throws -> NotificationSettings {
+      try await module.notificationSettings(context: call, args: .init())
+    }
+    let fresh = try await read()
+    precondition(fresh.authorizationStatus == "undetermined" && fresh.alertSetting == "notSupported")
+    module.center.authorizationStatus = .authorized
+    module.center.alertSetting = .enabled
+    module.center.badgeSetting = .enabled
+    let both = try await read()
+    precondition(both.badgeSetting == "enabled")
+    module.center.badgeSetting = .disabled
+    let changed = try await read()
+    precondition(changed.authorizationStatus == "authorized" && changed.alertSetting == "enabled")
+    precondition(changed.badgeSetting == "disabled", "badge choice lost")
+    print("ok")
+  }
+}
+"#;
+    run_slice_probe("settings", &adapter, probe, "settings").unwrap();
+    let seeded = adapter.replace("settings.badgeSetting", "settings.alertSetting");
+    let error = run_slice_probe("settings", &seeded, probe, "coupled").unwrap_err();
+    assert!(error.contains("badge choice lost"), "{error}");
+}

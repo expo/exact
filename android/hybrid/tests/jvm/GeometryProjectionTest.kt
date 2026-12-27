@@ -225,6 +225,73 @@ private fun checkClippedTextButton() {
     expect(82.5f, 27.5f, true)
 }
 
+/** A 100 by 40 box around (100, 100) that holds a button around (130, 100), and is turned or scaled as a whole. */
+internal class TurnedGroup {
+    val sample = GestureController.TransformState()
+    val transformFor: (Int) -> GestureController.TransformState? = { id -> sample.takeIf { id == 2 } }
+    val scene = SceneState().apply { roots = intArrayOf(1) }
+    val box = add(2, 1, 50f, 80f, 100f, 40f, 3)
+    val button = add(3, 2, 60f, 10f, 40f, 20f).apply { flags = FLAG_PRESSABLE; role = ROLE_BUTTON; kind = KIND_TEXT; text = "Go" }
+
+    init {
+        add(1, 0, 0f, 0f, 200f, 200f, 2)
+    }
+
+    private fun add(id: Int, parent: Int, x: Float, y: Float, w: Float, h: Float, vararg children: Int) = SceneNode(id).also {
+        it.parentId = parent
+        it.x = x
+        it.y = y
+        it.width = w
+        it.height = h
+        it.children = children
+        scene.nodes[id] = it
+        if (id == 2) scene.markAncestors(3)
+    }
+}
+
+/** At 90 degrees around the middle of the box, the button stands around (100, 130). */
+internal fun testTurnedGroup() = with(TurnedGroup()) {
+    fun expect(x: Float, y: Float, hit: Boolean) {
+        requireHybridEquals(hit, hitTestScene(scene, 0, transformFor, x, y).pressableId == 3, "press at ($x, $y)")
+        for (native in listOf(false, true)) {
+            val id = CanvasAccessibility.hitVirtualAt(scene, x, y, 200f, 200f, transformFor, nativeViewsEnabled = native)
+            requireHybridEquals(hit, id == 3, "exploration at ($x, $y) with native views $native")
+        }
+    }
+    fun around() = FieldPlacement(turns = true).run {
+        check(resolve(scene, button, 0, 1f, transformFor))
+        around(0f, 0f, 40f, 20f).run { listOf(left, top, right, bottom).map { Math.round(it * 100f) / 100f } }
+    }
+    expect(130f, 100f, true)
+    expect(100f, 130f, false)
+    sample.rotateDeg = 90f
+    expect(130f, 100f, false)
+    expect(100f, 130f, true)
+    expect(92f, 148f, true)
+    expect(88f, 130f, false)
+    expect(100f, 152f, false)
+    requireHybridEquals(listOf(90f, 110f, 110f, 150f), around(), "the box around the button")
+    // The turned box cuts what is past its own edge: 20 of the button's 40 stay.
+    box.clipEnabled = true
+    box.clipW = 80f
+    box.clipH = 40f
+    expect(100f, 128f, true)
+    expect(100f, 132f, false)
+    box.clipEnabled = false
+
+    // `transform-origin="top left"` with `scale="0.5 2"`: that corner stays at (50, 80).
+    sample.rotateDeg = 0f
+    sample.scale = 0.5f
+    sample.scaleY = 2f
+    sample.tx = -25f
+    sample.ty = 20f
+    requireHybridEquals(listOf(80f, 100f, 100f, 140f), around(), "the button from the corner")
+    expect(81f, 101f, true)
+    expect(79f, 101f, false)
+    expect(99f, 139f, true)
+    expect(101f, 139f, false)
+}
+
 /** A 100 by 60 box around (70, 60) that `scale="1 0.5"` halves around its centre. */
 internal fun testScaleForEachAxis() {
     val sample = GestureController.TransformState().apply { scaleY = 0.5f }
@@ -1045,6 +1112,7 @@ internal fun testFieldPlacement() = with(NestedField()) {
         check(port == inner.id && portX == 12f && portY == 4f)
         check(x == 72f && y == 44f)
         check(left == 8f && top == 12f && right == 88f && bottom == 48f)
+        requireNoAllocation("a field in two scrollers") { resolve(scene, field, 0, 2.5f) }
         check(resolve(scene, field, inner.id, 2.5f))
         check(x == -8f && y == 4f && left == 8f && top == 0f && right == 108f)
         outer.scrollY = 96f

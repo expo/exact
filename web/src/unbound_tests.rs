@@ -7,17 +7,18 @@ const BROWSER: &str =
     "AbortController AbortSignal Array ArrayBuffer BigInt BigUint64Array Blob Boolean \
     BroadcastChannel CSS CustomEvent DOMException DataView Date Element Error ErrorEvent Event File \
     Float32Array Float64Array FontFace Function HTMLDialogElement HTMLElement Headers Image \
-    Infinity InputEvent Int32Array IntersectionObserver Intl JSON Map Math MessageChannel \
-    MessageEvent MouseEvent MutationObserver NaN Node Number Object OffscreenCanvas Promise \
-    RangeError ReadableStream Reflect RegExp Request ResizeObserver Response Set ShadowRoot \
-    String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams Uint32Array Uint8Array \
-    WeakMap WeakSet WebAssembly WebSocket WheelEvent Worker addEventListener arguments atob btoa \
-    caches cancelAnimationFrame clearInterval clearTimeout clients console crypto customElements \
-    decodeURIComponent devicePixelRatio document encodeURIComponent eval fetch getComputedStyle \
-    getSelection globalThis history innerHeight innerWidth isFinite localStorage location \
-    matchMedia navigation navigator onmessage parseFloat parseInt performance postMessage \
-    queueMicrotask registration removeEventListener requestAnimationFrame screen scrollTo scrollX \
-    scrollY self sessionStorage setInterval setTimeout structuredClone undefined window";
+    Infinity InputEvent Int32Array IntersectionObserver Intl JSON Map Math MediaMetadata \
+    MessageChannel MessageEvent MouseEvent MutationObserver NaN Node Number Object \
+    OffscreenCanvas Promise RangeError ReadableStream Reflect RegExp Request ResizeObserver \
+    Response Set ShadowRoot String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams \
+    Uint32Array Uint8Array WeakMap WeakSet WebAssembly WebSocket WheelEvent Worker \
+    addEventListener arguments atob btoa caches cancelAnimationFrame clearInterval clearTimeout \
+    clients console crypto customElements decodeURIComponent devicePixelRatio document \
+    encodeURIComponent eval fetch getComputedStyle getSelection globalThis history innerHeight \
+    innerWidth isFinite localStorage location matchMedia navigation navigator onmessage \
+    parseFloat parseInt performance postMessage queueMicrotask registration removeEventListener \
+    requestAnimationFrame screen scrollTo scrollX scrollY self sessionStorage setInterval \
+    setTimeout structuredClone undefined window";
 /// Functions and tables of the runtime that a page can leave out, although a function that nothing
 /// calls or a branch that its rows never take still names them. An expression of the app names none.
 const RUNTIME: &str =

@@ -18,17 +18,30 @@ let moved=0,clockScript;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
 const session=randomBytes(6).readUIntBE(0,6),emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const call=(method,params={},timeoutMs)=>cdp.send(method,params,page,timeoutMs);
+const LEFT='The page shows a document without the app. ';
+const NO_APP=LEFT+(authored?'A test goes on only in the pages of the app.':
+  'Run `exact back web`, or `exact close web` and open a URL again.');
+const NO_SURFACE='The destination has no development session surface; reopen the page';
 async function evaluate(expression,contextId,timeoutMs){
   const result=await call('Runtime.evaluate',{expression,contextId,awaitPromise:true,returnByValue:true},timeoutMs);
+  const why=result.exceptionDetails?.exception?.description;
+  if(why?.startsWith('Error: '+NO_APP))throw new NoApp(NO_APP);
+  if(why?.startsWith('Error: '+NO_SURFACE))throw new NoSurface(NO_SURFACE);
   if(result.exceptionDetails)throw Error(result.exceptionDetails.text+': '+JSON.stringify(result.exceptionDetails.exception));
   return result.result.value;
 }
-const surface='document.body.sessionHost';
+const surface='exactSessionSurface()';
 async function settle(){
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   return evaluate(surface+'.frame()');
 }
-function coldDocument(held,authored){
+function coldDocument(held,authored,origin,noApp,noSurface){
+  self.exactSessionSurface=()=>{
+    const host=document.body?.sessionHost;
+    // A page of the app that did not start is broken. It is not a page outside the app.
+    if(!host)throw Error(location.origin===origin?noSurface:noApp);
+    return host;
+  };
   if(held)self.exactSessionHeld=true;
   self.exactSessionDocument=crypto.randomUUID();
   self.exactSessionCold=true;
@@ -36,137 +49,6 @@ function coldDocument(held,authored){
   self.fetch=(url,options)=>new Promise((resolve,reject)=>{
     options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
   });
-}
-// Runs in the page of an authored test. A request stays here, in the order the app made it,
-// until the test has its reply. Only then does the browser send it.
-function holdRequests(){
-  const {fetch:load,Worker}=self,rows=[];
-  // Calls, and requests that the app has no record of, have no tickets of the app's.
-  let next=0,calls=2**40;
-  const requests=()=>document.body?.sessionHost?.frame().requests??[];
-  const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  const login=({state,subject})=>state==='signed-in'?'exact-test-login-0000000'+
-    [...new TextEncoder().encode(subject)].map(byte=>byte.toString(16).padStart(2,'0')).join(''):'none';
-  // The app's own record of a request, which one row takes.
-  const claim=(method,href)=>requests().find(w=>w.method===method&&new URL(w.url,location).href===href&&
-    !rows.some(r=>r.record?.ticket===w.ticket));
-  // The test answers the source `name`, or its own function runs. `caller` has the name of the
-  // mutation and says whether the app still waits.
-  const call=(name,run,caller)=>new Promise((resolve,reject)=>
-    rows.push({caller,ticket:calls++,run,resolve,reject,method:'call',url:name,headers:[],body:''}));
-  // The page asks who is signed in, or signs a person in or out.
-  function account(name,method,href){
-    let record;
-    queueMicrotask(()=>record=claim(method,href));
-    return call(name,()=>({state:'signed-out',subject:'',error:''}),
-      {get target(){return record?.target??'';},get ticket(){return record?.ticket;},live:()=>!record||requests().some(w=>w.ticket===record.ticket)});
-  }
-  function hold(row){
-    // The app has a record of each request it makes once the turn ends, except for a stream and for
-    // a request that one of its functions makes. The page loads its own files, such as texts,
-    // without one.
-    queueMicrotask(()=>{
-      const {method,href,stream}=row,{origin,protocol}=new URL(href);
-      const record=claim(method,href);
-      if(record||stream)rows.push({...row,record});
-      else if(origin===location.origin||!protocol.startsWith('http'))row.send();
-      else rows.push({...row,bare:{awaited:!!self.exactCase?.busy()},record:{ticket:calls++}});
-    });
-  }
-  // The requests without a record that will still get a reply.
-  const open=()=>rows.filter(r=>r.bare&&!r.bare.done&&!r.bare.skipped&&!r.signal?.aborted);
-  self.exactRequests={
-    // The addresses that sign a person in and out, and the calls that wait: each one, or named sources.
-    accounts:[],
-    calls:[],
-    // The oldest request the test has not read.
-    async next(){
-      const row=rows[next];
-      if(!row)return null;
-      next++;
-      const {signal,stream=false,method,bare}=row;
-      const body=typeof row.body==='string'?row.body:[...new Uint8Array(await row.body.arrayBuffer())];
-      const {ticket=0,target='',forced=false,headers=row.headers}=
-        row.caller?{ticket:row.ticket,target:row.caller.target}:row.record??{};
-      // The test server's port is not the app's. A source of the page's origin declares a path.
-      const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
-      return {live:!signal?.aborted,stream,imported:!!row.caller?.imported,awaited:bare?.awaited,work:{ticket,target,method,url,body,headers,forced:!!forced}};
-    },
-    waiting:()=>next<rows.length,
-    open:()=>open().length>0,
-    skip(ticket){rows.find(r=>r.record?.ticket===ticket).bare.skipped=true;},
-    unanswered:()=>rows.filter(r=>r.stream||r.bare?.skipped).map(r=>r.method+' '+r.href),
-    // Empty if the app cancelled the request.
-    url(ticket){
-      const {signal,href}=rows.find(r=>r.record?.ticket===ticket);
-      return signal?.aborted?'':href.split('#')[0];
-    },
-    // The app has the reply once the request leaves its list, and a function once its `fetch` ends.
-    async send(ticket,failure){
-      const {bare,send,reject}=rows.find(r=>r.record?.ticket===ticket);
-      if(bare){
-        bare.done=true;
-        if(!failure)await send();
-        else reject(failure.kind==='Timeout'?new DOMException(failure.message,'TimeoutError'):new TypeError(failure.message));
-      }else if(failure)document.body.sessionHost.reply(ticket,failure);
-      else send();
-      do await painted();while(requests().some(w=>w.ticket===ticket));
-    },
-    // Run the call's own function, or give the app a result.
-    async call({ticket,run,value,failure}){
-      const row=rows.find(r=>r.ticket===ticket);
-      if(run){
-        row.own=new Promise(done=>done(exactCase.run(row.url,row.run)));
-        row.own.catch(()=>{});
-      }else if(failure)row.reject(Object.assign(Error(failure.message),{code:failure.code}));
-      else row.resolve(value===undefined?row.own:value);
-      await painted();
-    },
-    live:()=>[...requests(),...rows.filter(r=>r.caller?.live()),...open().map(r=>r.record)].map(w=>w.ticket),
-    // The runner knows a call by the ticket of its row.
-    failed:found=>found.map(({read,...f})=>({...f,ticket:rows.find(({caller})=>caller&&
-      (f.ticket?caller.ticket===f.ticket:read&&caller.read===read))?.ticket??f.ticket})),
-  };
-  self.fetch=(url,options)=>new Promise((resolve,reject)=>{
-    const whole=url instanceof Request,sent=new Request(whole?url.clone():url,options);
-    const {method,url:href}=sent,given=[...sent.headers],signal=options?.signal??(whole?url.signal:undefined);
-    signal?.throwIfAborted();
-    signal?.addEventListener('abort',()=>reject(signal.reason));
-    const asked=exactRequests.accounts.find(a=>a.method===method&&new URL(a.url,location).href===href);
-    if(asked)return account(asked.name,method,href).then(value=>{
-      const [,sent]=given.find(([name])=>name==='exact-login')??[];
-      resolve(Response.json(value,{headers:{'Exact-Login':sent??login(value),'Cache-Control':'no-store'}}));
-    },reject);
-    hold({url:whole?href:String(url),href,method,headers:given,signal,reject,
-      body:typeof options?.body==='string'?options.body:sent.body?sent:'',
-      stream:!!options?.eventStream,
-      send:()=>load(url,options).then(resolve,reject)});
-  });
-  // A socket stays unconnected.
-  self.WebSocket=class{
-    static OPEN=1;
-    readyState=0;
-    constructor(url){hold({url,href:new URL(url,location).href,method:'GET',headers:[],body:'',stream:true});}
-    close(){}
-  };
-  // A public client keeps its tokens in this worker and sends the app's requests from there.
-  self.Worker=function(url,options){
-    if(url!=='/exact-oauth-worker.js')return new Worker(url,options);
-    return {postMessage({check,change,login:sent,url,method,headers,body},[port]=[]){
-      if(!port)return;
-      const cancel=new AbortController(),name=check?'exactAccount':change;
-      port.onmessage=()=>cancel.abort();
-      const failed=()=>port.postMessage({failed:true});
-      if(name)return account(name,method,new URL(url,location).href)
-        .then(record=>port.postMessage({login:sent??login(record),record}),failed);
-      self.fetch(url,{method,headers,body,signal:cancel.signal}).then(
-        ({status,body})=>port.postMessage({login:sent,status,stream:body},body?[body]:[]),failed);
-    }};
-  };
-  self.__exactSourceCall=(name,args,run,entry)=>{
-    const {calls}=exactRequests;
-    return calls===true||calls.includes(name)?call(name,run,entry):exactCase.run(name,run);
-  };
 }
 const FIRE_LIMIT='The clock step exceeded the limit of 4096 timer fires. Split the advance into smaller `clock +N` steps.';
 // `Date` at the time that `now` answers.
@@ -305,21 +187,22 @@ async function fresh(carried=0){
   await call('Runtime.enable');
   await call('Runtime.addBinding',{name:'exactSessionRestore'});
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`+
-    (authored?`;(${holdRequests})()`:'')});
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored},`+
+    `${JSON.stringify('http://127.0.0.1:'+server.address().port)},${JSON.stringify(NO_APP)},${JSON.stringify(NO_SURFACE)})`+
+    (authored?`;(${(await import('./requests.mjs')).holdRequests})()`:'')});
   clockScript=undefined;
   if(!authored)await carryClock(carried);
   booted=false;documentId=undefined;at={applied:0,presented:0};gesture=undefined;
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[]},origin,movableDate,fireLimit){
+function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=[]},origin,movableDate,fireLimit){
   if(location.origin!==origin||self!==top)return;
-  Object.assign(exactRequests,{accounts,calls:waits});
+  Object.assign(exactRequests,{accounts,calls:waits,local});
   const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
   // The browser's own timers count up from 1.
   let time=0,serial=2**40;
-  function set(task,delay){tasks.set(++serial,{task,at:time+Math.max(0,delay)});return serial;}
+  function set(task,delay,at=time+Math.max(0,delay)){tasks.set(++serial,{task,at});return serial;}
   self.exactClock={timeZone:zone,now:()=>time,set,clear(id){tasks.delete(id);}};
   // Work that waits for time waits for the test. Work without a delay follows its turn.
   self.setTimeout=(task,delay,...args)=>delay>0?set(()=>task(...args),delay):later(task,delay,...args);
@@ -456,6 +339,8 @@ async function stop(){
   }
   closing=true;
 }
+class NoSurface extends Error {}
+class NoApp extends NoSurface {}
 class InputRefusal extends Error {
   constructor(verb,id,reason,missing){
     super(verb+' `'+id+'`: '+reason);
@@ -624,20 +509,30 @@ function readCheck(host,question,textGeometry){
   return {found:{Ok:kind==='name'||node===document.activeElement}};
 }
 async function check(question){
-  const {found,unavailable}=await observe('check',question);
-  if(question.name===undefined||found.Err)return {found,unavailable};
-  const {result}=await call('Runtime.evaluate',{expression:`${surface}.node(${JSON.stringify(question.name)})`});
-  try{
-    const {nodes:[{ignored,name}]}=await call('Accessibility.getPartialAXTree',{objectId:result.objectId,fetchRelatives:false});
-    return {found:!ignored&&name?.value?{Ok:name.value}:
-      {Err:'no accessible control has test ID '+JSON.stringify(question.name)}};
-  }finally{await call('Runtime.releaseObject',{objectId:result.objectId});}
+  const id=JSON.stringify(question.name);
+  for(let attempt=0;attempt<8;attempt++){
+    const {found,unavailable}=await observe('check',question);
+    if(question.name===undefined||found.Err)return {found,unavailable};
+    const {result:{objectId}}=await call('Runtime.evaluate',{expression:`${surface}.node(${id})`});
+    if(!objectId)continue;
+    try{
+      const tree=await call('Accessibility.getPartialAXTree',{objectId,fetchRelatives:false}).catch(error=>({error}));
+      // The name belongs to the target only if the page still shows this node.
+      const {result:{value:current}}=await call('Runtime.callFunctionOn',{objectId,
+        functionDeclaration:`function(){return exactSessionSurface().node(${id})===this}`,returnByValue:true});
+      if(!current)continue;
+      if(tree.error)throw tree.error;
+      const [{ignored,name}]=tree.nodes;
+      return {found:!ignored&&name?.value?{Ok:name.value}:{Err:'no accessible control has test ID '+id}};
+    }finally{await call('Runtime.releaseObject',{objectId});}
+  }
+  throw Error('The page replaced the node with test ID '+id+' during each of 8 readings');
 }
 
 // Take the reading synchronously with the revision that qualifies it. Wait
 // for presentation, never for a particular assertion value.
 async function presented(documentId,op,value,check,textGeometry){
-  const host=document.body.sessionHost;
+  const host=exactSessionSurface();
   // Even a synchronous export needs its module graph on first use.
   if(host.waitForAppModule)await host.waitForAppModule();
   for(let attempt=0;attempt<8;attempt++){
@@ -811,8 +706,8 @@ async function keepEdit(op,value){
   const selection=value.held_selection?selectedFrame:null;
   selectedFrame=undefined;
   awaitingEdit={id:value.offer,document:documentId};
-  const applied=await evaluate(`(()=>{const host=document.body?.sessionHost;
-    if(self.exactSessionDocument!==${JSON.stringify(documentId)}||!host)return false;
+  const applied=await evaluate(`(()=>{const host=${surface};
+    if(self.exactSessionDocument!==${JSON.stringify(documentId)})return false;
     const entry=navigation.currentEntry?.id;
     if(${!!value.held_selection}){
       const selected=${JSON.stringify(selection??null)},at=host.selectionRevision();
@@ -820,7 +715,10 @@ async function keepEdit(op,value){
         ||selected.at.applied!==at.applied||selected.at.presented!==at.presented)return false;
     }
     host.setTokens(${JSON.stringify(styles)},${JSON.stringify(sites)},${awaitingEdit.id},${JSON.stringify(css)},${JSON.stringify(dialSites)});
-    return {entry};})()`);
+    return {entry};})()`).catch(error=>{
+      if(error instanceof NoSurface)awaitingEdit=undefined;
+      throw error;
+    });
   if(!applied){
     awaitingEdit=undefined;
     if(value.held_selection){
@@ -995,7 +893,9 @@ async function settleTraversal(destination){
     }catch(error){if(!documentMoved(error))throw error;}
     await new Promise(resolve=>setTimeout(resolve,10));
   }
-  throw Error('The destination has no development session surface; reopen the page');
+  // A timer can lead out of the app.
+  if(!destination)await evaluate(surface+'.frame()');
+  throw new NoSurface(NO_SURFACE);
 }
 // `false` if the app has no entry so far from the current one.
 async function traverse(by){
@@ -1018,8 +918,7 @@ async function selectNode(candidate){
   if(!booted)return {at,result:{Ok:{selection_read:{Err:'not_mounted'}}}};
   selectedFrame=undefined;
   const picked=await evaluate(`(async()=>{
-    const host=document.body?.sessionHost;
-    if(!host)return null;
+    const host=${surface};
     const before=host.selectionRevision();
     if(before.applied!==before.presented)
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -1194,7 +1093,7 @@ async function act(record,receipt){
     const {verdict}=await evaluate(surface+'.frame()');
     return {input:{verdict,through:'platform'}};
   }
-  const kind=op==='type'?'input':'click',before=(await evaluate(surface+'.frame()')).input?.[kind]?.serial||0;
+  const kind=op==='type'?'input':'click',before=op==='back'?0:(await evaluate(surface+'.frame()')).input?.[kind]?.serial||0;
   let secureType;
   switch(op){
     case 'scroll': {
@@ -1216,7 +1115,12 @@ async function act(record,receipt){
       break;
     }
     case 'back': {
-      if(!await traverse(-1))return {input:{verdict:'Accepted',through:{engine:'No previous app entry exists in browser history; no input was dispatched'}}};
+      if(!await traverse(-1)){
+        await evaluate(surface+'.frame()').catch(error=>{
+          throw error instanceof NoApp?new NoApp(LEFT+'The browser history has no page of the app before it. Run `exact close web` and open a URL again.'):error;
+        });
+        return {input:{verdict:'Accepted',through:{engine:'No previous app entry exists in browser history; no input was dispatched'}}};
+      }
       break;
     }
     case 'selected': return evaluate(`(${readSelected})(${surface},${JSON.stringify(value)},
@@ -1405,6 +1309,11 @@ try{
         emit({answered:true});
         continue;
       }
+      if(authored&&record.play_stream){
+        await evaluate(`exactRequests.play(${JSON.stringify(record.play_stream)})`);
+        emit({played:true});
+        continue;
+      }
       if(authored&&record.skip_request){
         await evaluate(`exactRequests.skip(${record.skip_request})`);
         emit({skipped:true});
@@ -1488,7 +1397,7 @@ try{
       if(closing)break;
     }catch(error){
       if(error instanceof InputRefusal)emit({inputRefusal:error.message,missingInput:error.missing,at,...receipt});
-      else emit({error:String(error),setting:error.setting,at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
+      else emit({error:String(error),noApp:error instanceof NoApp||undefined,setting:error.setting,at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
     }
   }
 }catch(error){emit({error:String(error)});process.exitCode=1;}

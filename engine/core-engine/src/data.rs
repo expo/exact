@@ -553,7 +553,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     number = n.to_le_bytes();
                     ("number", &number)
                 }
-                Value::Bool(_) => ("boolean", &[]),
+                Value::Bool(value) => ("boolean", if *value { &[1] } else { &[0] }),
                 Value::Option(_) => ("value that may be absent", &[]),
                 Value::List(_) => ("list", &[]),
                 Value::Record(_) => ("record", &[]),

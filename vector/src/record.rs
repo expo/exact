@@ -234,6 +234,19 @@ impl Dynamic {
             | Self::Dashes(n) => Some(n),
         }
     }
+
+    /// The same value of the shape that `place` gives for its own.
+    pub(crate) fn moved(self, place: impl Fn(u16) -> u16) -> Self {
+        match self {
+            Self::Fill | Self::Stroke | Self::Color => self,
+            Self::Path(n) => Self::Path(place(n)),
+            Self::Radius(n) => Self::Radius(place(n)),
+            Self::StrokeWidth(n) => Self::StrokeWidth(place(n)),
+            Self::StrokeOpacity(n) => Self::StrokeOpacity(place(n)),
+            Self::DashOffset(n) => Self::DashOffset(place(n)),
+            Self::Dashes(n) => Self::Dashes(place(n)),
+        }
+    }
 }
 
 const KAPPA: f32 = 0.552_284_8;
@@ -346,7 +359,7 @@ pub struct Stop {
 /// gradient := target:u16 radial:u8 stops:u16 matrix:6f32 (offset:f32 opacity:f32 paint)*
 /// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips | 16 gradients | 32 system colours
 ///            (8, 16 and 32 UIKit catalogue only)
-/// align   := (0 none | 1 + x + 3y (x, y in 0..3)) | 128 parts of loops (Apple catalogues only)
+/// align   := (0 none | 1 + x + 3y (x, y in 0..3)) | 128 parts of loops (baked catalogues only)
 /// part    := node:u16 nodes:u8 site:u32
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
@@ -725,11 +738,15 @@ pub fn validate_runtime_wire(bytes: &[u8]) -> Result<(), &'static str> {
 
 /// Decodes and validates a binary vector record against runtime security ceilings without panicking.
 pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
-    parse_runtime::<true, false>(bytes).map(|r| r.expect("record built").0)
+    parse_runtime::<true, false>(bytes).map(|r| r.expect("record built").record)
 }
 
-/// A record with the `pathLength` of its shapes that follow state.
-type Baked = (Record, Vec<(u16, f32)>);
+/// A record with the `pathLength` of its shapes that follow state, and the parts of its loops.
+pub(crate) struct Baked {
+    pub record: Record,
+    pub path_lengths: std::collections::BTreeMap<u16, f32>,
+    pub parts: Vec<Part>,
+}
 
 /// Reads a record of an app's own catalogue, which can bind its shapes, under the same ceilings.
 pub(crate) fn decode_drawing(bytes: &[u8]) -> Result<Baked, &'static str> {
@@ -771,7 +788,9 @@ fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<
         v.is_finite().then_some(v).ok_or("non-finite float")
     };
     let flags = u8r(&mut at)?;
-    let align = match (if SHAPES { flags & !128 } else { flags }, u8r(&mut at)?) {
+    let align = u8r(&mut at)?;
+    let loops = SHAPES && align & 128 != 0;
+    let align = match (if SHAPES { flags & !128 } else { flags }, if loops { align & !128 } else { align }) {
         (0..=7, 0) => Align::None,
         (0..=7, b @ 1..=9) => Align::Fit((b - 1) % 3, (b - 1) / 3),
         _ => return Err("unknown flags or alignment"),
@@ -951,15 +970,22 @@ fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<
             rows.push(Row { site, what });
         }
     }
-    let mut path_lengths = Vec::new();
+    let mut path_lengths = std::collections::BTreeMap::new();
     if flags & 128 != 0 {
         for _ in 0..u16r(&mut at)? {
             let (n, units) = (u16r(&mut at)?, f32r(&mut at)?);
             if !rows.iter().any(|row: &Row| row.what.shape() == Some(n)) || units <= 0.0 {
                 return Err("a path length for no bound shape");
             }
-            path_lengths.push((n, units));
+            path_lengths.insert(n, units);
         }
+    }
+    let mut parts = Vec::new();
+    if loops {
+        for _ in 0..u16r(&mut at)? {
+            parts.push(Part { node: u16r(&mut at)?, nodes: u8r(&mut at)?, site: u32r(&mut at)? });
+        }
+        check_parts(&parts, &nodes, &rows)?;
     }
     if at != bytes.len() {
         return Err("trailing bytes");
@@ -968,7 +994,34 @@ fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<
     if SHAPES && moving != record.live_dashes() {
         return Err("moving dashes need a row of their shape");
     }
-    Ok(BUILD.then_some((record, path_lengths)))
+    Ok(BUILD.then_some(Baked { record, path_lengths, parts }))
+}
+
+/// Each part is a node in a group with the shapes it splits into. Its rows name only those.
+fn check_parts(parts: &[Part], nodes: &[Node], rows: &[Row]) -> Result<(), &'static str> {
+    let mut inside = vec![false; nodes.len()];
+    let mut end = 0;
+    for part in parts {
+        let (first, next) = (usize::from(part.node), usize::from(part.node) + usize::from(part.nodes));
+        if part.nodes == 0 || first < end || next > nodes.len() || nodes[first].parent.is_none() {
+            return Err("a part of a loop outside its group");
+        }
+        if nodes[first + 1..next].iter().any(|n| n.parent != Some(part.node)) {
+            return Err("a part of a loop with nodes of another");
+        }
+        let own = |n: u16| (first..next).contains(&usize::from(n));
+        if rows.iter().any(|r| r.what.shape().is_some_and(|n| own(n) != (r.site == part.site))) {
+            return Err("a row for a shape of another part");
+        }
+        inside[first..next].fill(true);
+        end = next;
+    }
+    let strays = nodes.iter().enumerate().any(|(i, n)| !inside[i] && n.parent.is_some_and(|p| inside[usize::from(p)]));
+    if strays {
+        Err("a node inside a loop belongs to no part")
+    } else {
+        Ok(())
+    }
 }
 
 /// `o` starts with the flags of the record.

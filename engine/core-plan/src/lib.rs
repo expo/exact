@@ -285,7 +285,7 @@ pub fn unmounted_geometry(
     geometry::checked(plan, row, Some(geometry::project))
 }
 
-pub use state::geometry::visible_rows;
+pub use state::geometry::{visible_keys_mismatch, visible_rows};
 
 /// Maximum number of due items a single clock advance may fire.
 pub const TIMER_FIRE_LIMIT: usize = 4096;
@@ -581,16 +581,23 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
+/// Whether a date picker limits selection to the listed days.
+pub fn list_only(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ListOnly)
+}
+
 /// The control that presents a datalist.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionKind {
     Range,
     Text,
+    Date,
     Picker,
 }
 
 pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
     use crate::vocab::PropId;
+    use exact_core::layout_seam::LayoutKind;
     plan.nodes.iter().any(|n| {
         if !n
             .bindings
@@ -599,14 +606,16 @@ pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
         {
             return false;
         }
-        let presenter = if range_input(plan, &n) {
-            SuggestionKind::Range
-        } else if n.node_type == exact_schema::NodeType::Control as u8
-            || literal_text(plan, &n, PropId::Type).is_some_and(|v| v.eq_ignore_ascii_case("color"))
-        {
-            SuggestionKind::Picker
-        } else {
-            SuggestionKind::Text
+        let presenter = match sites::form_control(plan, &n) {
+            Some(LayoutKind::Range) => SuggestionKind::Range,
+            Some(LayoutKind::Date) => SuggestionKind::Date,
+            _ if n.node_type == exact_schema::NodeType::Control as u8
+                || literal_text(plan, &n, PropId::Type)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("color")) =>
+            {
+                SuggestionKind::Picker
+            }
+            _ => SuggestionKind::Text,
         };
         presenter == kind
     })
@@ -1120,6 +1129,7 @@ impl Links {
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
                         || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
+                .or_else(|| metadata(players && apple && key == native_tables::SPEED_EVENT.1))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
