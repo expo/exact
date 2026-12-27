@@ -131,7 +131,8 @@ function encodeArgs(values) {
   const fields=kinds.flatMap(([name,known],i)=>{
     // JSON has no NaN and writes null for it.
     const given=values[i]??NaN,kind=known||typeof given;
-    const value=kind==='number'?new Uint8Array(new Float64Array([given]).buffer):encoder.encode(given);
+    const value=kind==='number'?new Uint8Array(new Float64Array([given]).buffer):
+      typeof given==='boolean'?Uint8Array.of(Number(given)):encoder.encode(given);
     return [encoder.encode(name),encoder.encode(kind),value];
   });
   const bytes=new Uint8Array(fields.reduce((n,field)=>n+4+field.length,0));

@@ -63,6 +63,8 @@ macOS, and an app can have both there. The adapter links no game session. `toolc
   uploaded.
 - When the display skips a picture, the adapter presents it again. The author does not see it.
 
+A canvas passes numbers, strings and booleans by name. The build checks each known type against
+`ARGS`. Native hosts and the web worker encode a boolean as one byte, 0 for false or 1 for true.
 The engine evaluates the arguments of each mounted `canvas` after every turn. The mount holds the
 newest set and drops one that equals the last, so a turn that changes none costs the surface
 nothing. The adapter hands a set over at the start of a frame, and before each input, so a message

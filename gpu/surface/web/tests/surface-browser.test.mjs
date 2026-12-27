@@ -211,7 +211,7 @@ test('the mouse, the wheel, keys and focus arrive in their order',using('probe',
   await page.says('heard','KeyA true');
   await page.evaluate(`document.activeElement.blur()`);
   await page.says('heard','KeyA false');
-  expect(await page.heard()).toEqual(['args é 0.5','Hover 0 0 [10.0, 20.0]','Down 0 2 [10.0, 20.0]','Move 0 2 [30.0, 40.0]',
+  expect(await page.heard()).toEqual(['args é 0.5 true','Hover 0 0 [10.0, 20.0]','Down 0 2 [10.0, 20.0]','Move 0 2 [30.0, 40.0]',
     'Up 0 2 [30.0, 40.0]','Wheel [0.0, 120.0] false','KeyA true','KeyA false']);
 }));
 
