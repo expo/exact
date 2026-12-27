@@ -434,3 +434,17 @@ internal fun NativeViewHostSlot.observeNativeUpdates(
         measure { handle -> shared.sizes.send(handle, rev, size) }
     }
 }
+
+/**
+ * Assign strictly increasing negative z-order behind the canvas (z == 0f) in the scene's one paint
+ * order of videos and native views. Overlapping underlays then stack consistently without a surface
+ * being detached or lifted above the canvas or a field. Window overlays keep the same order above all.
+ */
+internal fun Map<Int, Float>.stack(visibleIds: List<Int>, bindings: Map<Int, NativeBinding>) {
+    for (id in visibleIds) {
+        val binding = bindings[id] ?: continue
+        val underlayZ = this[id] ?: continue
+        val targetZ = if (binding.isOverlay) underlayZ + size + 1f else underlayZ
+        if (binding.viewport.z != targetZ) binding.viewport.z = targetZ
+    }
+}

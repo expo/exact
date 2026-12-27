@@ -217,7 +217,7 @@ component App:
 
 ### Use another file on one platform
 
-For a few lines, a condition is enough. In a view or an action, a build for another platform leaves out what stands under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
+For a few lines, a condition is enough. In a view or an action, a build for another platform leaves out what stands under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). It keeps both sides of a condition that also needs a value of the running app, such as `page.platform == "ios" || busy`. [`exact why ios/platform`](../../@main/cli/REFERENCE.md#why) lists these conditions and names that value.
 
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 

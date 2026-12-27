@@ -807,6 +807,29 @@ mod tests {
     }
 
     #[test]
+    fn seeded_keyframe_with_two_transforms_is_refused() {
+        let mut list = exact_motion::Animations::parse("k 1s").unwrap();
+        list.0[0].keyframes = exact_motion::Keyframes::parse("0%{transform:none}").unwrap();
+        let mut writer = Writer::new();
+        writer.animations(&list);
+        let bytes = writer.into_vec();
+        let (rest, value) = bytes.split_at(bytes.len() - 9);
+        assert_eq!(value, [TRANSFORM, 4, 0, 0, 0, b'n', b'o', b'n', b'e']);
+        let (count, frame) = rest.split_last().unwrap();
+        assert_eq!(*count, 1);
+        for (count, values, decodes) in [(1, value.to_vec(), true), (2, value.repeat(2), false)] {
+            let bytes = [frame, &[count], &values].concat();
+            let read = Reader::new(&bytes).animations();
+            assert_eq!(
+                read,
+                decodes
+                    .then(|| list.clone())
+                    .ok_or(DecodeError::BadAnimation)
+            );
+        }
+    }
+
+    #[test]
     fn scalars_round_trip() {
         let mut w = Writer::new();
         w.u8(7);

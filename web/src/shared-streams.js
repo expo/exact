@@ -4,7 +4,6 @@ const moduleStreams=new Map();
 // The resources that the last turn refreshed, by their index in the plan.
 let moduleRefreshed=new Set();
 const moduleReads=entry=>resources[entry.resource]?.active===entry;
-function moduleRefuse(entry,error){complete(entry.capability,{kind:'Refused',message:String(error?.message??error)});}
 // Commit one value for all `readers` in one turn. If that turn is refused, each takes it alone, as it
 // takes a failure.
 // Return those that cannot, each with its error.

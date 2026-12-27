@@ -43,7 +43,7 @@ extension ExactMacAppDelegate {
       while !ready() {
         if Date() > deadline {
           fatalError(
-            "waiting for \(label), log \(text("log")), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail")), local \(text("local"))"
+            "waiting for \(label), observed \(text("observed")), log \(text("log")), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail")), local \(text("local"))"
           )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -52,6 +52,40 @@ extension ExactMacAppDelegate {
     until("divider") { find("divider") != nil }
     if !window.isKeyWindow { window.becomeKey() }
     guard let strip = host.views[find("divider")!] else { fatalError("divider has no hit surface") }
+    do {
+      let guide = host.views[find("guide")!]!
+      let down = NSEvent.mouseEvent(
+        with: .leftMouseDown, location: guide.convert(NSPoint(x: 10, y: 8), to: nil),
+        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      guard let link = host.contentHit(at: down.locationInWindow) as? MacLinkControl,
+        !host.routePointer(down, from: window)
+      else { fatalError("the link lost its drag to a pointer listener") }
+      var visits: [String] = []
+      host.externalLinks.open = { url in
+        visits.append(url.absoluteString)
+        return true
+      }
+      link.mouseDown(with: down)
+      let up = NSEvent.mouseEvent(
+        with: .leftMouseUp, location: down.locationInWindow, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 2, clickCount: 1, pressure: 0)!
+      precondition(!host.routePointer(up, from: window))
+      link.mouseUp(with: up)
+      until("one link activation") { visits == ["https://example.org/guide"] }
+      precondition(!host.routePointer(down, from: window))
+      link.mouseDown(with: down)
+      let lift = NSPoint(x: down.locationInWindow.x + 5, y: down.locationInWindow.y)
+      let drag = NSEvent.mouseEvent(
+        with: .leftMouseDragged, location: lift, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 3, clickCount: 1, pressure: 1)!
+      precondition(!host.routePointer(drag, from: window))
+      guard let item = link.takeLinkDrag(at: lift)?.item as? NSPasteboardItem,
+        item.string(forType: .URL) == "https://example.org/guide"
+      else { fatalError("missing link drag item") }
+    }
     func point(_ x: CGFloat, _ y: CGFloat = 25) -> NSPoint {
       host.convert(NSPoint(x: x, y: y), to: nil)
     }
@@ -88,6 +122,30 @@ extension ExactMacAppDelegate {
         fatalError("wrong cursor over \(name) at \(x): \(NSCursor.current)")
       }
       return p
+    }
+    func click(_ name: String, drift: CGFloat = 0, over end: String? = nil) {
+      let start = midpoint(host.views[find(name)!]!)
+      let finish =
+        end.map { midpoint(host.views[find($0)!]!) }
+        ?? NSPoint(x: start.x + drift, y: start.y)
+      send(.leftMouseDown, start.x, y: start.y)
+      if drift != 0 { send(.leftMouseDragged, finish.x, y: finish.y) }
+      send(.leftMouseUp, finish.x, y: finish.y)
+    }
+    let save = host.views[find("save")!] as! SceneControlView
+    let savePoint = midpoint(save)
+    let away = midpoint(host.views[find("lift")!]!)
+    send(.leftMouseDown, savePoint.x, y: savePoint.y)
+    precondition(save.pressed)
+    send(.leftMouseDragged, away.x, y: away.y)
+    let stuck = save.pressed
+    send(.leftMouseUp, away.x, y: away.y)
+    click("save")
+    click("watch", drift: 5)
+    click("watch", over: "lift")
+    click("save")
+    until("link, nested releases and drift, button stuck outside = \(stuck)") {
+      text("observed") == "XYXYDMLUDUCdDuUPdDLuUDUC" && !stuck
     }
     checkCursor("inbox", 8, .crosshair)
     checkCursor("box", 8, .pointingHand)

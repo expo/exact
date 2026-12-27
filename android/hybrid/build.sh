@@ -307,17 +307,16 @@ fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
-# The rows of `event_streams` in `app.json`, which the engine links. Cargo compiles it again for others.
+# The rows of `event_streams` in `app.json`. The APK carries them, so one host serves every app with
+# the same features.
 EXACT_EVENT_STREAMS=$(host_tool exact-android-tool event-streams "$stage/assets/app.plan" "$app_dir")
-export EXACT_EVENT_STREAMS
 has_event_streams=0
 if [ -n "$EXACT_EVENT_STREAMS" ]; then
     has_event_streams=1
-    if [ "$installed$export_kit" != 0 ]; then
-        echo "event_streams needs an Android host of its own. Build this app from an Exact checkout without EXACT_ANDROID_EXPORT." >&2
-        exit 2
-    fi
+    printf '%s' "$EXACT_EVENT_STREAMS" > "$stage/assets/event-streams"
 fi
+has_socket_streams=0
+if printf '%s\n' "$EXACT_EVENT_STREAMS" | grep -q ' socket$'; then has_socket_streams=1; fi
 host_tool exact-android-tool \
     gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" "$EXACT_EVENT_STREAMS" >/dev/null
 
@@ -535,7 +534,8 @@ fi
 for option in \
     "$has_catalogs:--cfg exact_localized" \
     "$has_wall_clock:--cfg exact_wall_clock" \
-    "$has_event_streams:--cfg exact_event_streams" \
+    "$has_event_streams:--cfg exact_event_streams --cfg exact_packaged_streams" \
+    "$has_socket_streams:--cfg exact_socket_streams" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
@@ -1240,6 +1240,10 @@ esac
 if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi
+case $has_event_streams$has_socket_streams in
+    10) set -- "$@" "$host_dir/streams/SocketStreamStub.kt" ;;
+    11) set -- "$@" "$host_dir/streams/SocketStream.kt" ;;
+esac
 if [ "$has_wall_clock" = "1" ]; then
     case $(sed -n 's/^offset_wake=//p' "$stage/providers.meta") in
         1) set -- "$@" "$host_dir/clock/OffsetWake.kt" ;;

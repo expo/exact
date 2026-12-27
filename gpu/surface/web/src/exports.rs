@@ -61,6 +61,8 @@ exports! {
     /// Sets the time at which the display shows the next frame, in milliseconds since the worker
     /// started. A browser can give the first frame a time before that.
     fn clock(s, now: f64) { s.now = Duration::from_secs_f64((now / 1000.0).max(0.0)); }
+    /// 1 when the frame at the time of `clock` is to be left out.
+    fn early(s) -> u32 { s.early().into() }
     /// Encodes a frame: 0 draws and presents, 1 draws, and 2 presents what 1 drew. Answers 1
     /// for a refusal, whose reason is in `text`.
     fn frame(s, what: u32, _phase: f32) -> u32 {

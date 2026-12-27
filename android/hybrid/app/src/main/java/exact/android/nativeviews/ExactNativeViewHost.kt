@@ -1301,10 +1301,8 @@ internal class ExactNativeViewHost private constructor(
 
     private fun traversalAnchorFor(nodeId: Int): NativeViewProjection.TraversalAnchor {
         if (lastVisibleOrder.isEmpty()) return NativeViewProjection.TraversalAnchor()
-        val exposedNativeOrder = ArrayList<Int>(lastVisibleOrder.size)
-        for (id in lastVisibleOrder) {
-            val b = bindings[id]
-            if (b != null && !b.isHidden && !b.isInert && !b.isAxHidden) exposedNativeOrder.add(id)
+        val exposedNativeOrder = lastVisibleOrder.filter { id ->
+            bindings[id]?.run { !isHidden && !isInert && !isAxHidden } == true
         }
         if (exposedNativeOrder.isEmpty()) return NativeViewProjection.TraversalAnchor()
         return traversalCache.lookup(
@@ -1341,18 +1339,7 @@ internal class ExactNativeViewHost private constructor(
             }
             cachedZPlan
         }
-        // Assign strictly increasing negative z-order behind ExactCanvasView (z == 0f) using the
-        // unified video + native-view scene paint order so overlapping underlays stack consistently
-        // without detaching surfaces or lifting above Contract overlays or floating EditText fields.
-        // Window overlays keep the same order above all of these.
-        for (id in visibleIds) {
-            val binding = bindings[id] ?: continue
-            val underlayZ = zPlan[id] ?: continue
-            val targetZ = if (binding.isOverlay) underlayZ + zPlan.size + 1f else underlayZ
-            if (binding.viewport.z != targetZ) {
-                binding.viewport.z = targetZ
-            }
-        }
+        zPlan.stack(visibleIds, bindings)
     }
 
     private fun cleanupMountedView(
