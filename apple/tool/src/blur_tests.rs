@@ -95,7 +95,7 @@ fn a_standalone_build_keeps_each_calculation_and_its_repair() {
     assert!(findings.iter().any(|d| d.message.contains("filter")));
     for (finding, (name, function, hint)) in findings
         .iter()
-        .zip([("width", "min()", "0px"), ("left", "calc()", "one numeric")])
+        .zip([("width", "min()", "0px"), ("left", "calc()", "one live number")])
     {
         let range = finding.range.as_ref().unwrap();
         assert_eq!(&source[range.start..range.end], name);
