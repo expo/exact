@@ -79,6 +79,7 @@ struct MacScrollReport {
 }
 
 final class MacScrollReports {
+  let drag = MacScrollDrag()
   var textImages: MacRowImages?
   var deferredDocuments: [ObjectIdentifier: FlippedDocumentView] = [:]
 
@@ -256,6 +257,9 @@ extension SessionView {
       } else {
         scroll.inspectorReader.moved(scroll.contentView)
       }
+    }
+    if interactive && abs(delta) > 1e-7 && MacScrollDrag.moved(scroll) {
+      guard views[id] === scroll, scroll.nodeGeneration == node.generation else { return }
     }
     // Keep pending motion live across repeated changes of geometry during a drag.
     let reports = scrollReports

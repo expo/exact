@@ -320,3 +320,22 @@ component App:
         "{refusals:?}"
     );
 }
+
+#[test]
+fn macos_links_scroll_drags_for_either_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = crate::MacosAppConfig::defaults_for("drag");
+    for binding in ["", "scrolldragstart=tick", "scrolldragend=tick"] {
+        let plan = contract::compile(&format!(
+            "component App\n  state n = 0\n  action tick\n    n = n + 1\n  view\n    scroll height=120 {binding}\n      text `${{n}}` height=300\n"
+        )).unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        let selected = crate::build::select_for_plan(&plan, &config, true);
+        let (_, links) = crate::build::emit_links(&selected);
+        assert_eq!(links.contains("class MacScrollDrag"), !binding.is_empty());
+        assert_eq!(selected.archive_plan.scroll_drags, !binding.is_empty());
+        if !binding.is_empty() {
+            assert!(selected.native_events);
+        }
+    }
+}

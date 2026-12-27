@@ -223,8 +223,10 @@ fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
         )
         .0
     };
-    let android = check("android", &list);
-    assert!(android.findings.is_empty(), "{:?}", android.findings);
+    for host in ["android", "macos"] {
+        let result = check(host, &list);
+        assert!(result.findings.is_empty(), "{host}: {:?}", result.findings);
+    }
     let column = check("android", &app("column"));
     for event in ["scrolldragstart", "scrolldragend"] {
         assert!(
@@ -238,11 +240,7 @@ fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
         "handlers.event.scrolldragend",
     );
     assert!(finding(&check("ios", &list), start).is_none());
-    for (host, keys) in [
-        ("ios", &[end][..]),
-        ("macos", &[start, end]),
-        ("linux", &[start, end]),
-    ] {
+    for (host, keys) in [("ios", &[end][..]), ("linux", &[start, end])] {
         let out = check(host, &list);
         for key in keys {
             let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();

@@ -705,6 +705,9 @@ extension MacTextBox {
 }"#];
         "freeTestIdentifierCursor(_ cursor: OpaquePointer?)" => "if let cursor { exact_identifier_cursor_free(cursor) }";
     }
+    swift_sources!(swift; selected.archive_plan.scroll_drags => [include_str!("../swift/ScrollDrag.swift")]
+        else "@inline(__always) func monitorMacScrollDrag(_ host: SessionView, _ event: NSEvent) -> Bool { false }\n";
+        selected.scroll && !selected.archive_plan.scroll_drags => [include_str!("../swift/NoScrollDrag.swift")]);
     swift_sources!(swift; selected.scroll && selected.refresh => [include_str!("../swift/MacRefresh.swift")]);
     swift_sources!(swift; selected.scroll && selected.scroll_positions => [
         include_str!("../../../apple/swift/ScrollPositionAxes.swift"),

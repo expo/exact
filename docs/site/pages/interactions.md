@@ -929,11 +929,15 @@ component Photos:
 - A wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
 - If the list leaves the page during the drag, no `scrolldragend` runs.
 
-A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
+On macOS, a trackpad gesture, a mouse wheel or a scroll bar drag sends `scrolldragstart` before the first `scroll` on the view that moves. In a nested list, the outer view starts only when it takes the input and moves. AppKit keyboard scrolling counts when it starts a live scroll. A selectable list also counts Home, End, Page Up and Page Down when they move it. A button that calls `scrollIntoView`, a write to `scrollTop` and a change of layout send neither drag event.
+
+The Mac sends one `scrolldragend` on release or when a wheel without phases comes to rest. Check `e.settling` for momentum or a snap. AppKit supplies no release velocity or final momentum destination. The velocity fields are zero and the target is the release position or the snap target.
+
+A standalone iOS app sends `scrolldragstart` only. The web, Linux and Windows send neither event. On the web, a wheel event alone cannot tell whether a view moved or when the reader released the wheel.
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On iOS and Android, `scrolldragstart` can, because only a finger sends it:
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On iOS, Android and macOS, `scrolldragstart` tells you when a person starts scrolling:
 
 ```contract
 component Transcript:

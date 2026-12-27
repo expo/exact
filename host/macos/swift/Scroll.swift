@@ -432,6 +432,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         target.scrollWheel(with: event)
         return
       }
+      MacScrollDrag.wheel(self, event)
       if !isLiveScrolling { handleWillStartLiveScroll(nil) }
       if coarse {
         let wheel = lineWheel ?? MacLineWheel(self)
@@ -484,6 +485,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       target.scrollWheel(with: event)
       return
     }
+    MacScrollDrag.wheel(self, event)
     super.scrollWheel(with: event)
     if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { lineWheel?.stop() }
     pull?.update(event)
@@ -651,6 +653,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
     if window == nil {
+      MacScrollDrag.finish(self, cancelled: true)
       pull?.cancel()
       swipe.close(self)
       if isLiveScrolling { isLiveScrolling = false }
@@ -846,6 +849,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     settleTimer = nil
     if !endsByTimer { beginScrollGesture() }
     let event = NSApp.currentEvent
+    if notification != nil && event?.type != .scrollWheel { MacScrollDrag.arm(self) }
     let holdsKnob = event?.type == .leftMouseDown && !pagesFromScrollbar
     endsByTimer =
       notification == nil
@@ -1032,6 +1036,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let target = canRestoreKnob ? knob?.target(contentView) : nil
     knob = nil
     if let target { moveClip(to: target) }
+    MacScrollDrag.finish(self)
     if macosHasSnap, let time = glideToStop(self), time > 0 {
       endsByTimer = true
       return scheduleDeferredSettle(time + 0.07)
