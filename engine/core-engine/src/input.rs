@@ -476,7 +476,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .find(|&kind| session.handler(id, kind).is_some())
     }
 
-    #[cfg(any(not(exact_native), not(exact_core_product)))]
     pub(super) fn hostless_input(&self) -> bool {
         !cfg!(exact_native) || self.authored_test()
     }
