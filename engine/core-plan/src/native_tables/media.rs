@@ -265,8 +265,11 @@ pub fn media_parts(
 pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
     node.node_type == NodeType::Video as u8
-        && events
-            .any(|event| event == EventKind::Error || event == SPEED_EVENT.0 || player_event(event))
+        && events.any(|event| {
+            event == EventKind::Error
+                || player_event(event)
+                || event == SPEED_EVENT.0 && !is_audio(plan, node)
+        })
 }
 
 /// Whether a video or an audio of the app has a handler.

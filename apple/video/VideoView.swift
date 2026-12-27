@@ -26,7 +26,7 @@ final class SceneVideoView: UIView {
   private var isLooping = false
   private var isMuted = true
   private var volume: Float = 1
-  private var rate: Float = 1
+  private(set) var authoredRate: Float = 1
   private var position: Float = -1
   /// The last time the app asked for, also after it cleared `currentTime`.
   private var requested = CMTime.invalid
@@ -151,12 +151,12 @@ final class SceneVideoView: UIView {
     let pausedChanged = self.isPaused != paused
     let mutedChanged = self.isMuted != muted
     let volumeChanged = self.volume != volume
-    let rateChanged = self.rate != rate
+    let rateChanged = authoredRate != rate
     let part = sourceChanged ? nil : changePart(self, paused: paused || self.isPaused)
     let positioned = position >= 0 && self.position != position
     let seeks = positioned || part != nil
 
-    (self.volume, self.rate, self.position) = (volume, rate, position)
+    (self.volume, authoredRate, self.position) = (volume, rate, position)
     if sourceChanged || positioned {
       requested =
         position >= 0 ? CMTime(seconds: Double(position), preferredTimescale: 600) : .invalid
@@ -175,7 +175,11 @@ final class SceneVideoView: UIView {
       rebuildPlayer(seekTo: seeks ? requested : resumeAt)
     } else if let player {
       let atEnd = isAtEnd()
-      if relooped { requeue(player, seeks: seeks) }
+      if relooped {
+        // The replacement item starts at zero and may not know its duration yet.
+        let replay = atEnd && pausedChanged && !paused && !loop
+        requeue(player, keepTime: !seeks && !replay)
+      }
       if mutedChanged {
         player.isMuted = muted
       }
@@ -199,7 +203,7 @@ final class SceneVideoView: UIView {
           player.pause()
         } else {
           // A requested frame just before the end is where Play starts.
-          if !loop && !seeks && isAtEnd(within: 0.05),
+          if !relooped && !loop && !seeks && isAtEnd(within: 0.05),
             let item = player.currentItem,
             partRests(self) == true || requested >= item.duration
               || (resumeAt == nil && item.currentTime() != requested)
@@ -306,7 +310,7 @@ final class SceneVideoView: UIView {
     isPaused = true
     isLooping = false
     isMuted = true
-    (volume, rate, position, requested) = (1, 1, -1, .invalid)
+    (volume, authoredRate, position, requested) = (1, 1, -1, .invalid)
     fit = 0
     accessibilityLabel = nil
     isAccessibilityElement = false
@@ -534,7 +538,7 @@ final class SceneVideoView: UIView {
 
   /// Replaces the items for another `loop`. The player keeps its speed, sound and play state, which
   /// the person can have changed in the system controls.
-  private func requeue(_ player: AVQueuePlayer, seeks: Bool) {
+  private func requeue(_ player: AVQueuePlayer, keepTime: Bool) {
     guard let url = resolveURL() else { return }
     let time = resumeAt ?? player.currentTime()
     looper?.disableLooping()
@@ -542,7 +546,7 @@ final class SceneVideoView: UIView {
     player.removeAllItems()
     fillQueue(player, url)
     watchVideo(self, player, source, looper)
-    if !seeks && time.isNumeric { seek(player, to: time) }
+    if keepTime && time.isNumeric { seek(player, to: time) }
     // The end of the last seek went with its item.
     if playsAfterSeek {
       playsAfterSeek = false
@@ -556,7 +560,7 @@ final class SceneVideoView: UIView {
     queuePlayer.isMuted = isMuted
     queuePlayer.volume = volume
     // `play()` starts at this speed.
-    queuePlayer.defaultRate = rate
+    queuePlayer.defaultRate = authoredRate
     player = queuePlayer
     enterPart(self, queuePlayer)
     watchVideo(self, queuePlayer, source, looper)

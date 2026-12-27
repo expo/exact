@@ -17,6 +17,7 @@ component App:
     film = film + 1
   action rewind:
     film = 0
+    speed = 1.25
   action ran:
     log = `${log} play`
   action halted:

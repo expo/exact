@@ -18,6 +18,7 @@ pub(crate) struct Media {
     pub(crate) enabled: bool,
     pub(crate) recorded: Recorded,
     picture_events: bool,
+    rate_events: bool,
     /// A player names what the system's controls show.
     metadata: bool,
     /// A video plays one part of its file.
@@ -47,6 +48,7 @@ impl Media {
             media.background |= media.sounds
                 || props::has_prop(plan, site, PropId::AudiovisualBackgroundPlaybackPolicy);
             for event in plan.events(&node) {
+                media.rate_events |= event == EventKind::Ratechange;
                 if matches!(
                     event,
                     EventKind::Enterpictureinpicture
@@ -428,6 +430,7 @@ impl ColdControls {
         let read = [
             ("timeupdate", "currentTime"),
             ("durationchange", "duration"),
+            ("ratechange", "playbackRate"),
             ("error", "error"),
         ]
         .into_iter()
@@ -534,6 +537,7 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let source = crate::routes::select_template(&source, "media.seek", selected.media_seek);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
     let media = &plan.facts.media;
+    let source = crate::routes::select_template(&source, "media.rate", media.rate_events);
     let source = crate::routes::select_template(&source, "media.part", media.parts);
     let sounds = pick(media.sounds, "el.localName==='audio'||");
     let source = crate::routes::select_template(&source, "media.listed", media.listed);

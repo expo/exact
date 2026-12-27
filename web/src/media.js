@@ -514,8 +514,11 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
     if (!changed(name)) continue;
     const v = Number(props[name] ?? 1);
     if (v >= least && v <= most) {
-      // A new source starts at the default speed.
-      if (name === 'playbackRate') el.defaultPlaybackRate = v;
+      if (name === 'playbackRate') {
+        // The first write can precede the listener. A new source starts at the default speed.
+        /*media.rate{*/if (prev === mediaInitial) el._initialRate = el.playbackRate;/*}else{*//*}media.rate*/
+        el.defaultPlaybackRate = v;
+      }
       mediaSet(el, name, v);
     }
     else mediaInvalid(el, name, props[name]);

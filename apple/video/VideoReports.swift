@@ -31,8 +31,7 @@ private final class PlayerObservers {
   private var length = 0.0
   /// The time that the app knows.
   private var time = 0.0
-  /// The speed that the app knows.
-  private var speed: Float = 1
+  private var speed: Float?
 
   private init(
     _ view: SceneVideoView, _ report: @escaping (SceneNativeEvent, Double, String) -> Void
@@ -60,7 +59,7 @@ private final class PlayerObservers {
   /// Changing `loop` replaces the queued items on the same player. Keep the reports for that source.
   func watch(_ player: AVPlayer?, _ source: String, _ looper: AVPlayerLooper?) {
     if !self.source.utf8.elementsEqual(source.utf8) {
-      (running, ended, failed, length, time) = (false, false, false, 0, 0)
+      (running, ended, failed, length, time, speed) = (false, false, false, 0, 0, nil)
     }
     (self.player, self.source, self.looper) = (player, source, looper)
     let observers = PlayerObservers()
@@ -180,8 +179,11 @@ private final class PlayerObservers {
   }
 
   private func speedChanged() {
-    guard let rate = player?.defaultRate, rate != speed else { return }
+    guard let rate = player?.defaultRate else { return }
+    // On a new source the app already knows the speed it requested.
+    let previous = speed ?? view?.authoredRate
     speed = rate
+    guard rate != previous else { return }
     // The shortest decimal of the speed: 1.1, not 1.10000002.
     send(.ratechange, Double(rate.description) ?? Double(rate))
   }

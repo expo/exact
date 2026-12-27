@@ -105,7 +105,7 @@ const TRANSFORM_GEOMETRY_ARGS: &[&str] =
 const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]", "e.detail.slice(2,5)"];
 const MEDIA_TIME_ARGS: &[&str] = &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"];
 const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.target.duration:0"];
-const MEDIA_RATE_ARGS: &[&str] = &["e.target.playbackRate"];
+const MEDIA_RATE_ARGS: &[&str] = &["(e._media??e.target).playbackRate"];
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
 // Dispatch on the handler so the browser inverts the entire transform chain,
 // even when a descendant received the click.
@@ -1368,12 +1368,13 @@ fn runtime_for(
     }
     // The attachments finish first.
     out.push_str(&hooks.early_media);
-    // Setting playbackRate and the default for the next source can queue two
-    // events. Report each distinct speed once, even when the app writes it back.
+    // The two rate setters can queue two events for one speed. Replay starts
+    // at the HTML default, since the element may already reflect a later choice.
     out.push_if(
         kinds.contains(&EventKind::Ratechange),
-        "if(row.event[0]==='ratechange'){let rate;n.addEventListener('ratechange',e=>{\
-         if(rate!==n.playbackRate){rate=n.playbackRate;run(e)}});return;}",
+        "if(row.event[0]==='ratechange'){const initial=n._initialRate??n.playbackRate;let rate;\
+         n.addEventListener('ratechange',e=>{const next=(e._media??n).playbackRate;\
+         rate??=e._media?1:initial;if(rate!==next){rate=next;run(e)}});return;}",
     );
     out.push_str("n.addEventListener(row.event[0],");
     // A short key handler stops propagation implicitly. A stopped key still

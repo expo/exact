@@ -280,13 +280,26 @@ struct VideoReportsProbe {
     shown.play()
     wait("no pass after the end") { (0.1..<3).contains(shown.currentTime().seconds) }
 
+    session.log = []
+    author(paused: false, position: 7.6, controls: true)
+    wait("no end before Repeat") { session.log.last == "ended" }
+    author(paused: true, loop: true, controls: true)
+    holds("Repeat at the end") { shown.rate == 0 && shown.currentTime().seconds > 7.9 }
+    author(paused: false, loop: false, controls: true)
+    wait("Play with Repeat off did not restart the video") {
+      shown.rate == 1 && (0.1..<3).contains(shown.currentTime().seconds)
+    }
+
     // Another source starts at the speed that the app has by then.
     session.log = []
     author(paused: true, rate: 1.1, controls: true, "broken")
     author(paused: true, rate: 1.1, controls: true)
     wait("no next video") { session.log.contains("durationchange 8.0") }
-    precondition(session.log.filter { $0.hasPrefix("ratechange") } == ["ratechange 1.1"])
     precondition(shown.defaultRate == 1.1, state())
+    choose(1.5)
+    wait("no speed on the next video") { session.log.contains("ratechange 1.5") }
+    precondition(
+      session.log.filter { $0.hasPrefix("ratechange") } == ["ratechange 1.5"], "\(session.log)")
     print("video reports passed")
   }
 }

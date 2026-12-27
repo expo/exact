@@ -469,6 +469,9 @@ test('ratechange hands over the speed that the listener chose, and the next sour
       document.querySelector('[data-testid="changes"]').textContent
     ]`)).toEqual([`${lesson}: ${rate}`, rate, true, counts]);
   };
+  // A change to the next source's default leaves the current speed alone.
+  await evaluate(`document.querySelector('video').defaultPlaybackRate = 2`);
+  await check(1, 1, '0/0');
   // The video action takes the speed and writes it back. The audio action takes no argument.
   await evaluate(`document.querySelector('video').playbackRate = 1.5`);
   await check(1, 1.5, '1/1');

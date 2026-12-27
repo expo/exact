@@ -126,6 +126,7 @@ extension ExactMacAppDelegate {
       if loops {
         press("rewind")
         expect(["length", "8"], "a video after a broken one")
+        precondition(player().defaultRate == 1.25)
         press("loop")
       }
     }
