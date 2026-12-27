@@ -215,7 +215,6 @@ impl Recipe {
             (!canvas, "exact_live_options"),
             (!canvas, "exact_slider_limits"),
             (!canvas, "exact_switch_control"),
-            (!canvas, "exact_slider_limits"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
             (!canvas, "exact_context_events"),
