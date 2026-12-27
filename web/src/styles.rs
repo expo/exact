@@ -211,8 +211,7 @@ impl super::Page {
         self.dialog_display |= dialog && display(true);
         if dialog && props::literal(plan, site, AccessibilityRole).as_deref() == Some("alertdialog")
         {
-            let rules = include_str!("alert.css").lines().skip(1).collect();
-            plan.facts.part_rules.borrow_mut().insert(rules);
+            add_alert_rules(plan);
         }
         if !props::has_prop(plan, site, Popover) {
             return;
@@ -224,6 +223,11 @@ impl super::Page {
             || super::nodes::plan_element(plan, &node)
                 .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
     }
+}
+
+pub(crate) fn add_alert_rules(plan: &crate::plan::Plan) {
+    let rules = include_str!("alert.css").lines().skip(1).collect();
+    plan.facts.part_rules.borrow_mut().insert(rules);
 }
 
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =

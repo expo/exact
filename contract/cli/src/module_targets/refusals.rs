@@ -70,6 +70,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::select_wheel,
+        site: |sites| sites.select_wheel,
+        message: "cannot show a select as a wheel. Remove `appearance=\"-exact-wheel\"` to show the menu",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::slider_thumbless,
         site: |sites| sites.slider_thumbless,
         message: "does not support `-exact-thumbless`. Remove `appearance` from this range",
@@ -221,8 +227,9 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "android" | "linux") && local::routed_reminders(plan) {
-        format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
+    let message = if !matches!(target, "ios" | "android" | "linux") && local::routed_reminders(plan)
+    {
+        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, Android and Linux open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
         let shows_at_once = matches!(target, "linux" | "web");
@@ -249,15 +256,20 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     {
         return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
     }
+    if package == local::background::PACKAGE_ID
+        && local::background::CALLS.contains(&operation)
+        && matches!(target, "macos" | "android" | "linux" | "windows")
+    {
+        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on iOS. Put the part of the page that calls it in `if page.platform == \"ios\":`."));
+    }
     if package != CLIPBOARD {
         return None;
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
-        "ios" | "macos" | "android" | "web" => {
-            "always show the button that pastes, and call `readText` from it"
-        }
+        "android" | "web" => "always show the button that pastes, and call `readText` from it",
         "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
+        // iOS and macOS answer every call.
         _ => return None,
     };
     let copy = match target {
@@ -265,13 +277,13 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML | WRITE_URL, "web" | "linux") | (CHANGES, "linux") => return None,
-        (WRITE_HTML, "android") | (HAS_WEB_URL, "ios" | "macos") => return None,
+        (WRITE_HTML, "android" | "linux" | "web") => return None,
+        (WRITE_URL, "linux" | "web") | (CHANGES, "linux") => return None,
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML, _) => ("Android, Linux and the web", copy),
-        (WRITE_URL, _) => ("Linux and the web", copy),
-        (CHANGES, _) => ("Linux", paste),
+        (WRITE_HTML, _) => ("iOS, macOS, Android, Linux and the web", copy),
+        (WRITE_URL, _) => ("iOS, macOS, Linux and the web", copy),
+        (CHANGES, _) => ("iOS, macOS and Linux", paste),
         _ => return None,
     };
     let yet = match target {
@@ -304,7 +316,7 @@ pub(crate) fn option_refusals<'a>(
                 (option, "ios") if local::media::VIDEO_OPTIONS.contains(&option) => "it works on Android. iOS records with the front camera at 640 × 480 until `stopVideoRecording`".into(),
                 (option, _) if local::media::VIDEO_OPTIONS.contains(&option) => return None,
                 (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
-                (EXPIRES_IN, "ios") => "Exact cannot set an expiry on iOS yet".into(),
+                (EXPIRES_IN, "ios") => return None,
                 (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),
                 (SENSITIVE, "ios" | "macos") => format!("Exact cannot mark a copy as sensitive on `{target}` yet. It works on Android. It has no effect on Linux, Windows and the web"),
                 _ => return None,

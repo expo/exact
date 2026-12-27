@@ -249,6 +249,7 @@ fn only_a_standalone_app_that_hears_its_video_links_the_reports() {
         ("play=stop", false),
         ("pause=stop", false),
         ("ended=stop", false),
+        ("seeked=stop", false),
         ("error=told", false),
         ("durationchange=sized", false),
         ("ratechange=sized", false),
@@ -280,8 +281,15 @@ fn only_a_standalone_app_that_hears_its_video_links_the_reports() {
             (playback.video_reports, playback.video_ticks),
             (hears, ticks)
         );
+        assert_eq!(links.contains("videoSeeked = true"), event == "seeked=stop");
         assert_eq!(links.contains("videoTicks = true"), ticks, "{event}");
     }
+    let mixed = app(
+        "    column seeked=stop:\n      video src=\"https://media.example/clip.mp4\" pause=stop\n",
+    );
+    let selected = select_for_plan(&mixed, &MacosAppConfig::defaults_for("Clips"), true);
+    assert!(selected.video_reports && !selected.archive_plan.playback.video_seeked);
+    assert!(admit_plan(&mixed, dir.path(), false).is_err());
     let stray = app("    column pause=stop:\n      video src=\"https://media.example/clip.mp4\"\n");
     let refusals = admit_plan(&stray, dir.path(), false).unwrap_err();
     assert_eq!(refusals[0].key.as_deref(), Some("handlers.player-target"));

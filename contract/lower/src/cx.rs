@@ -12,6 +12,7 @@ use crate::theme::rows::{Left, Row};
 use crate::var_tokens::Noted as NotedDesign;
 use contract_syntax::Span;
 use exact_forma as forma;
+use exact_kernel_style::style::{GridLine, GridPlacement};
 use exact_kernel_style::{StyleId, StyleProps, StyleValue, StyleValueError};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -48,8 +49,8 @@ pub struct LowerOptions {
     pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
-    /// Recheck named paths after expansion for opted-in web tables.
-    pub reserve_literals: bool,
+    /// The routes to check a named path against, if a path can open another one of them.
+    pub reserved_routes: Option<exact_route::Table>,
     /// Declared package views for this compilation, keyed by tag.
     pub declared_views: BTreeMap<String, DeclaredView>,
     /// Optional early-stop mode for design-server builds.
@@ -159,7 +160,7 @@ pub(crate) struct LowerCx {
     pub ios_target: bool,
     pub web_target: bool,
     pub native_scene: bool,
-    pub reserve_literals: bool,
+    pub reserved_routes: Option<exact_route::Table>,
     /// The alerts whose first text is their name on this target.
     pub titled_alerts: std::collections::BTreeSet<Span>,
     pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
@@ -248,7 +249,7 @@ impl LowerCx {
             android_target: options.android_target,
             ios_target: options.ios_target,
             web_target: options.web_target,
-            reserve_literals: options.reserve_literals,
+            reserved_routes: options.reserved_routes,
             icon_paths: options.observe_icon_paths.then(Vec::new),
             reads: options.record_reads.then(LowerReads::default),
             declared_views: options.declared_views,
@@ -296,6 +297,43 @@ impl LowerCx {
     }
 }
 
+/// The grid solver's limit on the tracks of one axis (LLP 1186). A computed line is refused by
+/// the solver.
+const GRID_TRACKS: u32 = 4096;
+
+fn check_extent(row: StyleId, text: &str) -> Result<(), StyleValueError> {
+    let placement = matches!(row, StyleId::GridColumn | StyleId::GridRow);
+    match placement.then(|| GridPlacement::parse(text)).flatten() {
+        Some(placed) if placement_extent(&placed) > GRID_TRACKS => {
+            Err(StyleValueError::BadGridPlacement { style: row })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The fewest tracks of one axis that hold an item, however many of them the container's template
+/// gives.
+fn placement_extent(GridPlacement { start, end }: &GridPlacement) -> u32 {
+    use GridLine::*;
+    // A line and how far it is from its own edge of the explicit grid, or a span.
+    let line = |line: &GridLine| match line {
+        Line(n) | NamedLine(_, n) if *n != 0 => Some((*n, u32::from(n.unsigned_abs()) - 1)),
+        _ => None,
+    };
+    let span = |line: &GridLine| match line {
+        Span(n) | NamedSpan(_, n) => u32::from(*n).max(1),
+        _ => 1,
+    };
+    match (line(start), line(end)) {
+        (Some((a, from)), Some((b, to))) if a != b => from.max(to),
+        (Some((a, from)), _) if a > 0 => from + span(end),
+        (Some((_, from)), _) => from.max(span(end)),
+        (None, Some((b, to))) if b > 0 => to.max(span(start)),
+        (None, Some((_, to))) => to + span(start),
+        (None, None) => span(start).max(span(end)),
+    }
+}
+
 /// Only the kernel's row grammar is independent of the node's fonts and scope.
 #[derive(Default)]
 pub(crate) struct StyleValidationCache {
@@ -322,6 +360,7 @@ impl StyleValidationCache {
                 let key = (row, n.to_bits());
                 if !self.numbers.contains(&key) {
                     probe.set_dynamic(row, value)?;
+                    check_extent(row, &n.to_string())?;
                     self.numbers.insert(key);
                 }
             }
@@ -329,6 +368,7 @@ impl StyleValidationCache {
                 let valid = self.strings.entry(row).or_default();
                 if !valid.contains(text.as_ref()) {
                     probe.set_dynamic(row, value)?;
+                    check_extent(row, text)?;
                     valid.insert(text.as_ref().into());
                 }
             }

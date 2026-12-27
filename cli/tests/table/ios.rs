@@ -1,5 +1,7 @@
 use super::{finding, finding_sites, run, with_android_driver, Files};
 
+#[path = "ios/background.rs"]
+mod background;
 #[path = "ios/events.rs"]
 mod events;
 
@@ -41,7 +43,7 @@ fn native_targets_report_each_unlinked_gap_at_its_authored_span() {
 fn native_targets_shrink_one_line_of_plain_text() {
     let source = |view: &str| format!("component App:\n  view:\n    {view}\n");
     let line = source(r#"text "A" white-space="nowrap" text-fit="shrink 90%""#);
-    let title = source(r#"button "A" white-space="nowrap" text-fit="shrink 90%""#);
+    let title = source(r#"button "A" id="a" white-space="nowrap" text-fit="shrink 90%""#);
     for host in ["ios", "android", "macos", "linux", "windows"] {
         let check = |source: &str| {
             run(
@@ -170,7 +172,7 @@ fn a_line_is_cut_in_its_middle_where_the_target_can_draw_it() {
     };
     let line = source(r#"text "lesson-01.pdf" white-space="nowrap""#);
     let paragraph = source(r#"text "lesson-01.pdf" line-clamp=1"#);
-    let title = source(r#"button "lesson-01.pdf" white-space="nowrap""#);
+    let title = source(r#"button "lesson-01.pdf" id="lesson" white-space="nowrap""#);
     let nowrap = r#"`white-space="nowrap"`"#;
     let other = "a `text` of its own";
     for (host, line_repair, repair) in [

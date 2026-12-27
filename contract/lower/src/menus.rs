@@ -6,7 +6,8 @@
 //! none.
 
 use crate::{err, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, Node, Span};
+use contract_syntax::{Attr, BinOp, Expr, Node, Span};
+use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
 
 /// LLP 1253.001 D1. Spaces inside a menu title belong to that title. The answer names the menu
@@ -27,7 +28,12 @@ pub(crate) fn menu_placement(
         )
     };
     let Expr::Str(value, span) = &attr.value else {
-        return invalid();
+        // `menu_only` computes the placement of a selection action that comes and goes.
+        return if attr.written {
+            invalid()
+        } else {
+            Ok(attr.clone())
+        };
     };
     let mut rest = value.trim();
     let link = tag == "link";
@@ -616,13 +622,16 @@ pub(crate) fn implied_closedby(
 }
 
 /// With `only` the menu item takes the button's place, and the page draws none (LLP 1253.001 D1).
-/// A menu of the bar does so on the Mac alone.
+/// A menu of the bar does so on the Mac alone. In the menu of selected text, `display` shows and
+/// hides the item: without `only` a button that `display` hides is not in that menu.
 pub(crate) fn menu_only(
+    lowerer: &Lowerer,
     tag: &str,
     attrs: &[Attr],
     span: Span,
-    host: Option<&str>,
+    scope: &Scope,
 ) -> Result<Option<Vec<Attr>>, LowerError> {
+    let host = lowerer.cx.shortcut_platform;
     let placement = literal(attrs, "-exact-menu").filter(|_| tag == "button");
     let Some(placement) = placement.filter(|placement| {
         let (_, words) = contract_syntax::menu_words(placement);
@@ -631,18 +640,43 @@ pub(crate) fn menu_only(
         return Ok(None);
     };
     let mut attrs = attrs.to_vec();
-    if placement != "selection only" {
-        // The other hosts draw the button, so its styles can say how.
-        for display in attrs.iter_mut().filter(|a| a.name == "display") {
-            display.value = Expr::Str("none".into(), display.span);
-        }
-    } else if let Some(display) = attrs.iter().find(|a| a.name == "display") {
-        return err(
-            "lower-menu-placement",
-            "a button with `-exact-menu=\"selection only\"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`",
-            display.span,
-        );
+    let shown = attrs.iter().rev().find(|a| a.name == "display").cloned();
+    if let Some(display) = shown.filter(|_| placement == "selection only") {
+        let ty = scope.probe(&display.value, &lowerer.types.shapes);
+        let ty = ty.unwrap_or(Ty::Unknown);
+        lowerer.check_style(&display, &[StyleId::Display], &ty, &[], scope)?;
+        let word = |word: &str| Box::new(Expr::Str(word.into(), display.span));
+        let value = match &display.value {
+            Expr::Str(value, _) if value != "none" => {
+                return err(
+                    "lower-menu-placement",
+                    "a button with `-exact-menu=\"selection only\"` has no box, so this `display` has no effect. Remove it. To leave the action out of the menu at times, write a condition, as in `display=(ready ? \"flex\" : \"none\")`",
+                    display.span,
+                );
+            }
+            Expr::Str(..) => *word("selection"),
+            shown => Expr::Ternary(
+                Box::new(Expr::Binary(
+                    BinOp::Eq,
+                    Box::new(shown.clone()),
+                    word("none"),
+                    display.span,
+                )),
+                word("selection"),
+                word("selection only"),
+                display.span,
+            ),
+        };
+        attrs.retain(|a| a.name != "-exact-menu");
+        attrs.push(Attr {
+            name: "-exact-menu".into(),
+            value,
+            span: display.span,
+            written: crate::IMPLIED,
+        });
     }
+    // The other hosts draw a button of the menu bar, so its styles can say how.
+    attrs.retain(|a| a.name != "display");
     attrs.push(Attr {
         name: "display".into(),
         value: Expr::Str("none".into(), span),

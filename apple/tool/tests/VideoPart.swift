@@ -2,7 +2,7 @@ import AVFoundation
 import UIKit
 
 enum SceneNativeEvent {
-  case play, pause, ended, mediaerror, timeupdate, durationchange, ratechange
+  case play, playing, pause, ended, mediaerror, timeupdate, durationchange, ratechange, seeked
 }
 let videoReturns: Notification.Name? = nil
 @MainActor func pausedByLeaving(_: AVPlayer?) -> Bool { false }
@@ -130,7 +130,7 @@ let videoReturns: Notification.Name? = nil
         return
       }
       if event == .ended { ends.append(updates.last ?? -1) }
-      if event != .durationchange { log.append("\(event)") }
+      if event != .durationchange && event != .playing { log.append("\(event)") }
     }
 
     // The system pauses a muted player in the background. On return it must keep repeating

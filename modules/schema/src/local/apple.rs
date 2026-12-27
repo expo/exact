@@ -661,7 +661,9 @@ pub fn apple_provider(
         local_network_schema,
         location_schema,
         passkeys_schema,
+        background_schema,
     ): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -731,7 +733,8 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if let package @ (clipboard::PACKAGE_ID
+    } else if let package @ (background::PACKAGE_ID
+    | clipboard::PACKAGE_ID
     | contacts::PACKAGE_ID
     | device::PACKAGE_ID
     | dictionary::PACKAGE_ID
@@ -741,6 +744,7 @@ pub fn apple_provider(
     | passkeys::PACKAGE_ID) = provider_interface(id)
     {
         let schema = match package {
+            background::PACKAGE_ID => background_provider(plan, id, background_schema()),
             clipboard::PACKAGE_ID => clipboard_provider(plan, id, clipboard_schema(), target),
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
@@ -803,13 +807,13 @@ pub fn apple_provider(
         let folder = root.join("modules/packages/notifications/swift");
         let calls = |name| schema.operations.iter().any(|op| op.name == name);
         let mut sources = if calls(SCHEDULE) {
-            vec![
-                folder.join("ExactNotifications.swift"),
-                folder.join("NotificationProvider.swift"),
-            ]
+            vec![folder.join("ExactNotifications.swift")]
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if calls(SCHEDULE) || calls(SUBSCRIBE) {
+            sources.push(folder.join("NotificationPath.swift"));
+        }
         if calls(NOTIFICATION_SETTINGS) {
             sources.push(folder.join("SettingsProvider.swift"));
         }
@@ -818,6 +822,7 @@ pub fn apple_provider(
         }
         if calls(SUBSCRIBE) {
             sources.push(folder.join("PushProvider.swift"));
+            sources.push(folder.join("PushRequest.swift"));
         }
         if schema.slices.iter().any(|slice| slice.name == BADGE.0) {
             sources.push(folder.join(match target {

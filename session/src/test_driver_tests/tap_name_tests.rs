@@ -291,6 +291,22 @@ fn a_command_that_only_a_menu_shows_is_tapped_by_its_test_id() {
         (failures, log),
         (missing("Look Up").to_vec(), String::new())
     );
+    // Its own `display` takes it out of the menu, and brings it back.
+    let conditional = app
+        .replace(
+            "press=look",
+            r#"display=(log == "" ? "flex" : "none") press=look"#,
+        )
+        .replace(
+            "      input",
+            "      button \"Clear\" press=clear testId=\"clear\"\n      input",
+        )
+        .replace("  view:", "  action clear:\n    log = \"\"\n  view:");
+    let (failures, log) = tapped(&conditional, "  tap \"look\"\n  tap \"look\"\n");
+    assert_eq!(failures, ["the Contract test's Tap was refused"]);
+    assert_eq!(log, "look ");
+    let again = "  tap \"look\"\n  tap \"clear\"\n  tap \"look\"\n";
+    assert_eq!(pressed(&conditional, again), "look ");
 }
 
 #[test]

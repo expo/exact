@@ -143,7 +143,7 @@ fn inspect(
     inspect_selected::<true, { u32::MAX }, false>(
         p.into(),
         lookup,
-        links.admission_host(),
+        Links::admission_host,
         scan,
         links,
         |_, _| {},
@@ -940,7 +940,10 @@ fn image_errors_require_a_provider_and_an_image_target() {
         let refused = inspect(&file).missing;
         assert_eq!(
             refused.contains_key("handlers.file-error"),
-            !matches!(host, AdmissionHost::Gtk | AdmissionHost::AppKit)
+            !matches!(
+                host,
+                AdmissionHost::Gtk | AdmissionHost::AppKit | AdmissionHost::UIKit
+            )
         );
         assert!(!refused.contains_key("handlers.error-target"));
         let draws = host != AdmissionHost::Portable;
@@ -1426,15 +1429,18 @@ fn a_percent_knee_is_found_without_a_handler_and_in_text_that_the_app_puts_toget
 
 #[test]
 fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
-    use crate::presentation::swipes;
-    for (spec, found) in [
-        ("swipe(both, knee=64)", true),
-        ("tap(taps=2); swipe(left); exclusive(0, 1)", true),
-        ("tap(taps=2);swipe(left)", true),
-        ("pan", false),
-        ("detents(translate, 0, 300)", false),
-        ("", false),
+    use crate::presentation::drag_clauses;
+    for (spec, swipe, pan) in [
+        ("swipe(both, knee=64)", true, false),
+        ("tap(taps=2); swipe(left); exclusive(0, 1)", true, false),
+        ("tap(taps=2);swipe(left)", true, false),
+        ("tap(taps=2), swipe(left)", true, false),
+        ("tap(taps=2), pan(x)", false, true),
+        ("swipe(right); pan(y)", true, true),
+        ("pan", false, true),
+        ("detents(translate, 0, 300)", false, false),
+        ("", false, false),
     ] {
-        assert_eq!(swipes(spec), found, "{spec}");
+        assert_eq!(drag_clauses(spec), (swipe, pan), "{spec}");
     }
 }

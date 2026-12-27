@@ -62,14 +62,14 @@ const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
-pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` and `playing` on an `audio` in a standalone iOS app or on the web. Remove them from other native elements.";
+pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
-        ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
+        ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` without insets to follow the animated view, or give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
         ("style.scroll_timeline_name", SCROLL_HINT),
@@ -94,8 +94,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
         ("value.style.border_style-run", "Give the border of an element inside a paragraph a literal `solid`, `inset` or `none` line style."),
-        ("handlers.hover-event", "Take only `inside: bool` in this action. The web, iOS and macOS send a `HoverEvent`."),
-        ("nodes.image-in-text", "On iOS and macOS an `image` inside a `text` is a literal `symbol:` with a `width` and a `height` in pixels, and takes `color`, a label and no handler. Put any other image beside the `text`."),
+        ("handlers.hover-event", "Take only `inside: bool` in this action. The web, iOS, macOS and Linux send a `HoverEvent`."),
+        ("nodes.image-in-text", "On iOS, macOS and Linux an `image` inside a `text` is a literal `symbol:` with a `width` and a `height` in pixels, and takes `color`, a label and no handler. Put any other image beside the `text`."),
         ("handlers.contextmenu-conditional", "AppKit must decide whether to show the text menu before `contextmenu` runs. Move `preventDefault()` before any branch or omit it."),
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
@@ -107,6 +107,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
         ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, use `files` for any Finder file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
@@ -468,6 +469,7 @@ pub struct Playback {
     pub video_seek: bool,
     pub video_reports: bool,
     pub video_ticks: bool,
+    pub video_seeked: bool,
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
@@ -516,7 +518,7 @@ pub(crate) fn playback(
 ) -> Result<Playback, (&'static str, &'static str)> {
     use exact_apple_stamp::classify::{
         unlinked_audio, unlinked_video_events, unlinked_video_part, unlinked_video_picture,
-        unlinked_video_policy, unlinked_video_seek,
+        unlinked_video_policy, unlinked_video_seek, video_handles,
     };
     let mode = modules::requests_background_audio(manifest);
     if mode && !standalone {
@@ -592,14 +594,17 @@ pub(crate) fn playback(
             }),
         audio_ticks: players().any(|n| ticks(&n)),
         audio_buffering: players()
-            .any(|n| n.handlers.iter().map(|id| plan.handler(id)).any(buffering)),
+            .flat_map(|n| n.handlers.iter())
+            .map(|id| plan.handler(id))
+            .any(|h| buffering(h) || h.event == exact_plan::EventKind::Playing),
         remote_seek: background
             && session == Some("playback")
             && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
         audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),
-        video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
+        video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
+        video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
         part: part.is_some(),
         picture: picture.is_some() || button,
@@ -674,6 +679,9 @@ pub fn check_ios_plan(
             refusals.push(error);
         }
     }
+    if let Err(message) = build::queries::ios(app_dir, &manifest, plan, is_origin) {
+        refusals.push(app_error(Some("rust.module.package".into()), message, None));
+    }
     let has_world = manifest.draws_in_rust();
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
@@ -718,6 +726,7 @@ pub fn check_ios_plan(
     };
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if canvas || is_origin {
+        check(selection::unlinked_file_drops(plan));
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
     if canvas || has_world {

@@ -304,7 +304,7 @@ fn update_kinds() {
                 .expect("read the generated core links")
                 .contains(product::code_links::KINDS)
         }
-        None => env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none(),
+        None => opens_any_plan(),
     };
     if linked {
         println!("cargo:rustc-cfg=exact_update_kinds");
@@ -316,7 +316,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
-    println!("cargo:rustc-check-cfg=cfg(exact_file_input)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");

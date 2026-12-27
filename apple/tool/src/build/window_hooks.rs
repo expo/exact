@@ -849,13 +849,13 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.menu_interactions || (hooks.hrefs && hooks.drag_links) => [include_str!("../../../swift/LinkPreview.swift")];
+        drag || hooks.file_drops => [include_str!("../../../motion/LocalTransfer.swift")];
         drag => [
-            include_str!("../../../motion/LocalTransfer.swift"),
             include_str!("../../../swift/LinkOffer.swift"),
             include_str!("../../../swift/DragLinks.swift")
         ] else "@inline(__always) func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
         hooks.menu_interactions && !drag => ["@inline(__always) func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIPreviewParameters? { nil }\n"];
-        hooks.hrefs && hooks.local_drops => [
+        hooks.file_drops || (hooks.hrefs && hooks.local_drops) => [
             include_str!("../../../motion/LocalDrop.swift"),
             include_str!("../../../motion/DropLinks.swift")
         ] else "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n";
@@ -939,12 +939,15 @@ func lendPixels(_ view: UIView, from source: UIView) {
     }
     let needs_credit = live
         || (hooks.gestures && policy.reorder_credit)
-        || ((hooks.snap || hooks.field) && insets.scroll_credit)
+        || ((hooks.snap || hooks.field || hooks.view_timelines) && insets.scroll_credit)
         || (policy.element_scroll && (insets.padding || insets.scroll_credit));
     let viewport = hooks.scroll && hooks.viewport;
     let credit = needs_credit && viewport;
-    let credit_reader =
-        hooks.gestures || policy.element_scroll || hooks.snap || (hooks.field && hooks.scroll);
+    let credit_reader = hooks.gestures
+        || policy.element_scroll
+        || hooks.snap
+        || hooks.view_timelines
+        || (hooks.field && hooks.scroll);
     swift_sources! { out;
         credit => [r#"struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
 @MainActor func reorderCredit(_ view: SessionView, _ id: UInt32) -> UIEdgeInsets {

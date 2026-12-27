@@ -1,5 +1,7 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/agreement.rs"]
+mod agreement;
 #[path = "web_tests/function_requests.rs"]
 mod function_requests;
 #[path = "web_tests/gestures.rs"]
@@ -12,6 +14,8 @@ mod replies;
 mod routes;
 #[path = "web_tests/streams.rs"]
 mod streams;
+#[path = "web_tests/waits.rs"]
+mod waits;
 #[path = "web_tests/web_only.rs"]
 mod web_only;
 
@@ -149,6 +153,9 @@ test "above"
   pick "go" "../../../../../../../../../../etc/hosts"
 test "elsewhere"
   tap "go" drop file "/etc/hosts"
+test "late" on web
+  resize 390x844
+  prefer pointer coarse
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
@@ -161,6 +168,7 @@ test "elsewhere"
         (7, "ios"),
         (10, "../etc/hosts"),
         (12, "/etc/hosts"),
+        (15, "Move it to the launch lines"),
     ];
     assert_eq!(out.findings.len(), refused.len());
     for (i, (line, reason)) in refused.into_iter().enumerate() {
@@ -420,8 +428,8 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
-/// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
-/// warning about a reply that the app cannot use names no line.
+/// Both commands report the lines marked `// wrong`, and no others. Returns their messages,
+/// and those of the warnings.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
     wrong_lines_fail(BOTH, manifest, app, module, suite)
 }
@@ -971,8 +979,8 @@ test "light":
 
 #[test]
 #[ignore = "launches a browser"]
-fn a_web_test_opens_for_a_finger_or_a_mouse() {
-    let app = br#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string }
+fn a_test_opens_for_a_finger_or_a_mouse() {
+    let app = r#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string, anyPointer: string[], anyHover: string }
 component App:
   resource screen = exactViewport() as shape Screen
   state taps = 0
@@ -981,11 +989,13 @@ component App:
   view:
     column:
       text `${screen.pointer} ${screen.hover}` testId="screen"
+      text `${screen.anyPointer.join(",")} ${screen.anyHover}` testId="any"
       button `Taps ${taps}` press=press height=(screen.pointer == "coarse" ? 48 : 20) testId="go"
 "#;
     let suite = r#"test "finger":
   prefer pointer coarse
   expect text "screen" == "coarse none"
+  expect text "any" == "coarse none"
   expect layout "go" height == 48
   tap "go"
   reload
@@ -996,22 +1006,14 @@ component App:
 test "mouse":
   prefer pointer fine
   expect text "screen" == "fine hover"
+  expect text "any" == "fine hover"
   expect layout "go" height == 20
   expect layout "go" height == 48 // wrong
 test "no preference":
   expect text "screen" == "fine hover"
   expect text "screen" == "coarse none" // wrong
 "#;
-    let files: super::Files = &[
-        ("app.json", MANIFEST.as_bytes()),
-        ("app.contract", app),
-        ("app.test.contract", suite.as_bytes()),
-    ];
-    let (out, _) = run("exact test web", files);
-    let lines: Vec<_> = (out.findings.iter())
-        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
-        .collect();
-    assert_eq!(lines, wrong_lines(suite), "{:#?}", out.findings);
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
 
 #[test]

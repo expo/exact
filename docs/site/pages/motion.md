@@ -44,7 +44,7 @@ component Card:
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Yes |
 
 - `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. Use one number on a box with a `gesture` and in an `:active` block. A factor of zero hides the box, and it takes no press.
-- `transform` takes CSS's list of 2D functions, for a shear or for functions in another order: `transform="skewX(-3deg) scaleY(1.06)"`. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. Give both ends of a transition the same functions in the same order, or `none`. For a percentage, use the `translate` property. Every host draws a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when it stands alone on a box that does not animate `transform`. The web alone draws the others, and `exact check` refuses them for other hosts. There, use the three properties by name.
+- `transform` takes CSS's list of 2D functions, for a shear or for functions in another order: `transform="skewX(-3deg) scaleY(1.06)"`. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. Give both ends of a transition the same functions in the same order, or `none`. For a percentage, use the `translate` property. Every host draws a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when nothing else transforms the box: no `translate`, `rotate` or `scale` of its own and no transition of `transform`. The web alone draws the others, and `exact check` refuses them for other hosts. There, use the three properties by name.
 - macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center, also while the box moves, scales or changes size. Each property keeps its own timing, and any of them can be a spring.
 - During a `height` transition on macOS, the boxes and texts around the box move with it, and a box around it grows with it. On iOS only the box itself changes over time, and what stands below takes its new place at once.
@@ -217,7 +217,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-On the web, a keyframe also takes a `transform` list. Give each stop the same functions in the same order, or `none`. This awning hangs from its top edge and settles with a shear:
+A keyframe also takes a `transform` list. Give each stop the same functions in the same order, or `none`. Every host that plays `keyframes` also plays a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when nothing else transforms the boxes that play it: no `transform`, `translate`, `rotate` or `scale` of their own, no `gesture` and no other animation that sets different ones. The app must also not use `reorderdrop`, `reorderFor`, `transformDragFor` or a state block that scales a named child, because each can move any box. A computed `animation`, such as a template with a duration, can name any keyframes, so an app with one keeps the list too. The web alone plays the others. This awning hangs from its top edge and settles with a shear:
 
 ```contract
 keyframes awningSway:
@@ -241,7 +241,7 @@ Android check and build point to `animation` or `-exact-exit-animation` if the p
 
 ### Animation clocks
 
-An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS can follow a [named scroller](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag), as can Android. macOS and Linux refuse `animation-timeline`.
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS and the web can follow [a named scroller or an element inside it](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag), as can Android. macOS and Linux refuse `animation-timeline`.
 
 ```contract
 keyframes slide:
@@ -295,9 +295,23 @@ component App:
 | `animation-timeline` | The animated element | `scroll()`, `view()`, a `--name`, or `auto` for the document's clock |
 | `animation-range` | The animated element | The part of the trip to play over, such as `entry` or `0% 50%` |
 
-`animation-timeline="view()"` follows the element itself as it crosses the visible area, with no name.
+On iOS and the web, `animation-timeline="view()"` follows the element through its nearest scroller. The animation starts when the top of the element reaches the bottom of the visible area and ends when its bottom reaches the top. Each row has its own progress, even if text above it wraps onto another line. This label has opacity 0.8 when centred. It needs no scroll handler.
 
-- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. It ignores a range name such as `entry`, and refuses `view-timeline`, `scroll()` and `view()`. Android accepts `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuses `scroll-timeline`. macOS and Linux refuse all of them.
+```contract
+keyframes fade:
+  from opacity=0.6
+  to opacity=1
+
+component App:
+  view:
+    scroll height=240:
+      box height=300
+      text "Example" animation="fade 1s linear both" animation-timeline="view()"
+      box height=300
+```
+
+- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. For `view()`, use `view(x)` or `view(inline)` to follow a horizontal scroller. The default is vertical (`view(y)` or `view(block)`). iOS ignores a range name such as `entry` and refuses `view-timeline`, `scroll()` and explicit lengths or percentages inside `view()`.
+- Android accepts `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuses `scroll-timeline`, `scroll()` and `view()`. macOS and Linux refuse all of them.
 - A name that nothing declares passes the check, and the animation never moves.
 - Keyframes on a timeline can change `opacity`, `translate`, `scale`, `rotate`, colours and `box-shadow`, but not a size (`lower-timeline-row`). That is why the bar slides into view rather than growing wider.
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
@@ -753,7 +767,7 @@ On a pushed iOS page, a horizontal drag that starts on the element beyond that s
 
 The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can supply the `web-motion` part. In a checkout, `exact check web` and web builds reuse a compatible runtime or build it offline with Cargo for `wasm32-unknown-unknown`. You can also set `EXACT_WEB_MOTION_WASM` to a matching `exact_web_motion.wasm`. See [Publish gestures](../../@main/web/AUTHORING.md#publish-gestures).
 
-On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS runs a gesture that has a `swipe(...)` clause and calls only `swipeleft` and `swiperight`. It sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
+On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS runs a mouse drag with `swipe(...)` or `pan(...)` and calls `swipeleft`, `swiperight` or `panrelease`. It sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
 
 Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
 
@@ -791,7 +805,7 @@ simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exc
 
 A one-finger drag then runs `panrelease` before `transformrelease`. A pinch runs only `transformrelease`, even if it ends at the original scale.
 
-A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it only with `long-press(...); pan; sequence(0, 1)`. macOS and Windows refuse it.
+A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it only with `long-press(...); pan; sequence(0, 1)`. On macOS a mouse drag reports the winning pan and its travel. Windows refuses the record.
 
 ## Drag handles
 
@@ -887,7 +901,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
 | `style.animation_timeline` | macOS, Linux | `animation-timeline` with any value. |
-| `value.style.animation_timeline` | iOS, Android | `animation-timeline` with `scroll()` or `view()`. |
+| `value.style.animation_timeline` | iOS, Android | `scroll()` on either host, `view()` on Android or a length or percentage inside `view()` on iOS. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion` | All but the web and Android | `motion(transition="none")`. |
 | `command.motion.then` | All but the web | `motion("card", then=advance)`. |

@@ -55,7 +55,7 @@ pub fn requests_for_product<const ROUTED: bool, const TABLES: u128>(
     set.rows
         .iter()
         .filter_map(|row| {
-            #[cfg(exact_event_streams)]
+            #[cfg(all(exact_event_streams, not(exact_packaged_streams)))]
             if streams(&row.resource) {
                 return None;
             }
@@ -66,7 +66,7 @@ pub fn requests_for_product<const ROUTED: bool, const TABLES: u128>(
 }
 
 /// Whether `event_streams` declares this resource. The host opens it after the session does.
-#[cfg(exact_event_streams)]
+#[cfg(all(exact_event_streams, not(exact_packaged_streams)))]
 fn streams(resource: &str) -> bool {
     env!("EXACT_EVENT_STREAMS")
         .lines()

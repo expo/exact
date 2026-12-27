@@ -11,7 +11,8 @@ use crate::{
     plan::Plan,
     regions, resource,
     route_loading::{
-        holding, PANES, READER, ROUTE_TESTS, RUN_TIME_DIAL, SURFACE, TOOLS, WEIGHT, WINDOW_MODE,
+        holding, MODULE_POLICY, PANES, READER, ROUTE_TESTS, RUN_TIME_DIAL, SURFACE, TOOLS, WEIGHT,
+        WINDOW_MODE,
     },
     routes, tab_keys,
 };
@@ -190,6 +191,7 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
         (plan.facts.replies.enabled(), READER),
         (routes::split::selected(plan), PANES),
         (plan.facts.drawings.enabled(), SURFACE),
+        (!plan.facts.modules.fits_policy(plan), MODULE_POLICY),
         (crate::window_mode::enabled(plan), WINDOW_MODE),
         (crate::dial::enabled(plan), RUN_TIME_DIAL),
         (crate::webmcp::enabled(plan), TOOLS),

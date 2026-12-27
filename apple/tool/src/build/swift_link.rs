@@ -21,8 +21,8 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background || self.picture;
-        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioPart = {}\n  static let audioReports = {}\n  static let audioBuffering = {}\n  static let remoteSeek = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_part, self.audio_reports, self.audio_buffering, self.remote_seek, self.audio_ticks, self.video_ticks, self.audio_level);
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioPart = {}\n  static let audioReports = {}\n  static let audioBuffering = {}\n  static let remoteSeek = {}\n  static let audioTicks = {}\n  static let videoSeeked = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_part, self.audio_reports, self.audio_buffering, self.remote_seek, self.audio_ticks, self.video_seeked, self.video_ticks, self.audio_level);
         crate::swift_sources! { out;
             self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
             else "import AVFoundation
@@ -134,7 +134,9 @@ impl swift_hooks::SwiftHooks {
         let enabled = required
             || self.apple_backdrop
             || self.colour_scopes
+            || self.file_drops
             || self.hover
+            || self.pointer_events
             || self.context_events
             || self.material
             || self.transform
@@ -310,6 +312,7 @@ pub(super) fn context_sources(
     character: bool,
     tier2: bool,
 ) {
+    sources.swift(hooks.pointer_events, "swift/PointerInput");
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
     if hooks.context_events && character {
@@ -348,20 +351,29 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
         dialogs
+            || self.file_drops
             || self.native_views
             || self.reader.is_some()
             || self.playback.reports()
+            || self.pointer_events
             || self.context_events
+    }
+
+    pub(super) fn reads_input_rows(&self) -> bool {
+        self.press_detail
+            || self.alerts
+            || self.hrefs
+            || self.file_drops
+            || self.hover
+            || self.pointer_events
+            || self.context_events
+            || self.refresh
+            || self.input_controls()
     }
 
     /// Presenters on the main thread read rows of the native scene catalogue.
     pub(super) fn reads_native_rows(&self) -> bool {
-        self.press_detail
-            || self.alerts
-            || self.hrefs
-            || self.hover
-            || self.context_events
-            || self.refresh
+        self.reads_input_rows()
             || self.box_shadow
             || self.motion
             || self.native_tab_bar
@@ -372,7 +384,6 @@ impl swift_hooks::SwiftHooks {
             || self.video
             || self.reader.is_some()
             || self.select_control
-            || self.input_controls()
             || self.scroll_edge
     }
 
@@ -413,6 +424,7 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
@@ -456,6 +468,7 @@ pub(super) fn select_opt_in_hosts(
         color_well: selection::color_well(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
+        file_drops: !canvas && (reloadable || selection::file_drops(plan)),
         file_picker: selection::file_picker(plan, canvas, reloadable),
         picked_files: own.packages.picked_files && own.packages.calls,
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
@@ -476,6 +489,9 @@ pub(super) fn select_opt_in_hosts(
     hooks.select_push =
         hooks.select_control && (reloadable || exact_core_plan::pushes_select(plan));
     sources.swift(hooks.select_push, "controls/NavigationPicker");
+    hooks.select_wheel =
+        hooks.select_control && (reloadable || exact_core_plan::select_wheel(plan));
+    sources.swift(hooks.select_wheel, "select-wheel/WheelSelect");
     sources.swift(hooks.slider || hooks.stepper, "swift/RangeSteps");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
@@ -501,11 +517,16 @@ pub(super) fn select_opt_in_hosts(
     );
     sources.swift(hooks.color_well, "scene/ColorChoice");
     sources.swift(hooks.color_well, "swift/ColorWell");
-    hooks.file_cancel = hooks.file_picker
-        && (reloadable
-            || exact_core_plan::file_inputs(plan)
-                .any(|id| handles(plan, &plan.node(id), exact_plan::EventKind::Cancel)));
-    sources.swift(hooks.file_picker, "scene/PickedFiles");
+    let file_listener = |event| {
+        hooks.file_picker
+            && (reloadable
+                || exact_core_plan::file_inputs(plan)
+                    .any(|id| handles(plan, &plan.node(id), event)))
+    };
+    hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_error = file_listener(exact_plan::EventKind::Error);
+    sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
+    sources.swift(hooks.file_drops, "motion/FileDrop");
     sources.swift(hooks.file_picker, "swift/FilePicker");
     sources.swift(hooks.date_picker.any(), "scene/PickerValue");
     sources.swift(hooks.date_picker.day, "swift/DatePicker");
@@ -527,20 +548,23 @@ pub(super) fn select_opt_in_hosts(
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
-        hooks.scroll_timelines = reloadable
-            || animations
-                && plan.bindings.iter().any(|b| {
-                    b.is_style(exact_schema::StyleId::AnimationTimeline)
-                        && b.direct_text(plan)
-                            .is_none_or(|v| v.trim().starts_with("--"))
-                });
-        hooks.drag_timelines = hooks.scroll_timelines
+        let (named, view) = if reloadable {
+            (true, true)
+        } else if animations {
+            super::motion::timelines(plan)
+        } else {
+            (false, false)
+        };
+        hooks.view_timelines = view;
+        hooks.scroll_timelines = named || view;
+        hooks.drag_timelines = named
             && (reloadable
                 || plan.bindings.iter().any(|b| {
                     b.is_style(exact_schema::StyleId::DragTimeline)
                         && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
                 }));
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
+        sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
@@ -614,8 +638,12 @@ pub(super) fn deployment_target(
         Some(manifest) => minimum_os(manifest, Some(FLOOR)).map_err(|error| error.to_string())?,
         None => FLOOR.into(),
     };
+    Ok((triple(simulator, &minimum_os), minimum_os))
+}
+
+pub(super) fn triple(simulator: bool, minimum_os: &str) -> String {
     let suffix = if simulator { "-simulator" } else { "" };
-    Ok((format!("arm64-apple-ios{minimum_os}{suffix}"), minimum_os))
+    format!("arm64-apple-ios{minimum_os}{suffix}")
 }
 
 /// The Swift conditions of the presenters that a host links.

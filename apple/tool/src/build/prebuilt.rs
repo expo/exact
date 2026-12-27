@@ -202,6 +202,7 @@ impl Recipe {
             (shared || app.access_focus, "exact_access_focus"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
+            (shared || app.modal_panels, "exact_popovers"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.background_layers, "exact_background_layers"),
@@ -209,16 +210,19 @@ impl Recipe {
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
+            (!canvas, "exact_mac_file_drops"),
             (!canvas, "exact_tab_images"),
             (!canvas, "exact_vectors"),
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
+            (!canvas, "exact_show_picker"),
             (!canvas, "exact_live_options"),
             (!canvas, "exact_suggestions"),
             (!canvas, "exact_slider_limits"),
             (!canvas, "exact_switch_control"),
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
+            (!canvas, "exact_pointer_events"),
             (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
             (shared || app.page, "exact_page"),
@@ -771,6 +775,7 @@ pub(super) fn stamp_with<'a>(
     )?;
     if app.join("assets").is_dir() {
         resident::copy(&app.join("assets"), &bundle.join("assets"))?;
+        manifest.omit_assets(app, "ios", &bundle, &plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&bundle, &map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }

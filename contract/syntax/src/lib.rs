@@ -83,6 +83,7 @@ pub use parser::{
 };
 pub use platform_arms::{
     compares_platform, platform_closes, platform_view, select_platform, select_platform_files,
+    undecided_platform, UndecidedPlatform,
 };
 pub use sequence::Sequence;
 pub use share::share_calls;
@@ -235,6 +236,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `clearStorageData(id)`: the cookies and storage of that frame's partition.
+    "clearStorageData",
     // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
     "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:
@@ -268,7 +271,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // @ref LLP 1121 D5 — `setMode("dark-style", "dim")`: the window's app
     // modes, as `setScheme` is its scheme. The runner's own.
     "setMode",
-    // @ref LLP 1069.002 D2 — `HTMLInputElement.showPicker()` on a file input.
+    // @ref LLP 1069.002 D4
     "showPicker",
     // `startTrace_EXPERIMENTAL()` records the display link's callbacks until
     // `stopTrace_EXPERIMENTAL()`, which puts the trace on the clipboard as JSON

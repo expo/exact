@@ -38,11 +38,10 @@ internal class SnapChanges(
         if (node.id in rests) moved.add(node.id)
     }
 
-    /** Runs before the `scrollend` of the same movement. */
-    fun rested() {
-        if (moved.isEmpty()) return
-        val ids = moved.toList()
-        moved.clear()
+    /** Runs before the `scrollend` of the same movement, which can be that of [only] one scroller. */
+    fun rested(only: Int = 0) {
+        val ids = moved.filter { (only == 0 || it == only) && it !in scene.unrested }
+        moved.removeAll(ids)
         for (id in ids) {
             val node = scene.nodes[id] ?: continue
             val was = rests[id]?.takeIf { it.generation == node.generation } ?: continue

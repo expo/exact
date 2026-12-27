@@ -1396,6 +1396,21 @@ The web, iOS, macOS and Android builds package every file in the list, of any
 type, except names that start with a dot. `exact check` refuses a path that
 does not exist. The Linux and Windows desktop builds do not package the list.
 
+To package a file for one platform only, list it in `assets` under that
+platform's `host` key instead: `web`, `ios`, `macos` or `android`.
+
+```json
+{
+  "app": {"name": "Words", "id": "org.example.words"},
+  "packages": ["local/speaker"],
+  "host": {"web": {"assets": ["assets/words"]}}
+}
+```
+
+The iOS, macOS and Android apps then leave the file out unless they list it
+too. `exact check` and `exact build` refuse such an app when its Contract source
+names the file.
+
 Read `assets/words/en.wav` on each platform like this:
 
 | Host | Address |
@@ -3280,6 +3295,16 @@ private fun picked(name: String, step: Int) {
 
 `picked(mark: Mark)` sends a record, here `type Mark = { name: string, step: number }`,
 as a `JSONObject`. Send a list as a `JSONArray`. Both are in `org.json`.
+
+A view on Android draws its own colors, so the host tells it those of the page
+around it. Override `setColors` to follow them. `accent` is `null` where the app
+sets no `accent-color`; use the accent of the system there.
+
+```kotlin
+override fun setColors(dark: Boolean, accent: Int?) {
+    dial.setTheme(dark, accent ?: systemAccent(dark))
+}
+```
 
 For a command, implement `command(name, args)` on web,
 `override fun command(name: String, arguments: Map<String, Any?>)` on

@@ -184,7 +184,7 @@ clear-ground = []
 # A frame records where it was drawn on, for a painter that uses its memory again.
 drawn-tiles = []
 # Frames that another Rust program draws into its own picture (LLP 1231 D2).
-frames = ["clear-ground", "smooth-pictures", "dep:pango", "dep:pangocairo", "exact-core-engine/painted-motion"]
+frames = ["clear-ground", "dialogs", "smooth-pictures", "dep:pango", "dep:pangocairo", "exact-core-engine/painted-motion"]
 reorder-steps = []
 signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]
@@ -231,8 +231,8 @@ transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact
 # Pages in an `iframe`. WebKitGTK opens with the first one (LLP 1231.000 D20).
 reader = ["desktop", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
 # Canvases that the app's own Rust types draw, from the library that the build puts beside the
-# app (LLP 1009).
-surfaces = ["desktop", "exact-linux-api/surfaces", "dep:libloading"]
+# app (LLP 1009). It adds no dependency, so the lock files of the provider SDK stay as they are.
+surfaces = ["desktop", "exact-linux-api/surfaces"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop"]

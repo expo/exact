@@ -224,9 +224,13 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         }
         swift_sources!(swift; selected.archive_plan.writing_suggestions => [include_str!("../swift/WritingSuggestions.swift")]
             else include_str!("../swift/WritingSuggestionsStub.swift"));
-        swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
+        let observes = selected.marked_input || selected.archive_plan.composition;
+        swift_sources!(swift; observes => [include_str!("../swift/Composition.swift")]
             else include_str!("../swift/CompositionStub.swift"));
-        if selected.archive_plan.composition {
+        if observes {
+            swift_sources!(swift; selected.archive_plan.composition => [
+                include_str!("../swift/CompositionEvents.swift")
+            ] else include_str!("../swift/CompositionEventsStub.swift"));
             swift_sources!(swift; selected.composition_start => [
                 include_str!("../../../apple/scene/ComposedDraft.swift"),
                 include_str!("../swift/CompositionStart.swift")
@@ -452,7 +456,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         }
         if selected.worker_engine && selected.dialogs {
             header.push_str(
-                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t);\n",
+                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n",
             );
             swift.push_str(include_str!("../swift/WorkerDialogs.swift"));
         } else if commands {

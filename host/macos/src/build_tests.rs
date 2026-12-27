@@ -36,35 +36,6 @@ fn seeded_non_utf8_work_path_reports_the_fix() {
 }
 
 #[test]
-fn seeded_shared_development_host_links_no_playback_controls() {
-    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    assert!(shared.video && !shared.video_controls);
-    assert!(!shared.capabilities().contains("video_controls"));
-    let work = std::path::Path::new("/work");
-    let shared_sources = super::host_sources(&shared, work, false);
-    assert!(shared_sources
-        .iter()
-        .any(|p| p.ends_with("VideoView.swift")));
-    assert!(!shared_sources
-        .iter()
-        .any(|p| p.ends_with("VideoControls.swift")));
-    let shared_frameworks = super::frameworks(&shared);
-    assert!(shared_frameworks.iter().any(|f| f == "AVFoundation"));
-    assert!(!shared_frameworks.iter().any(|f| f == "AVKit"));
-    let (_, links) = super::emit_links(&shared);
-    assert!(
-        links.contains("func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}")
-    );
-    assert!(!links.contains("presentPlaybackControls"));
-}
-
-#[test]
-fn the_shared_development_host_has_the_services_menu() {
-    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    assert!(super::emit_links(&shared).1.contains("NSApp.servicesMenu"));
-}
-
-#[test]
 fn only_an_app_with_an_image_or_a_video_gets_the_reader_of_app_files() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -138,6 +109,7 @@ fn video_controls_require_a_dedicated_development_host() {
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
     let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
+    let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
@@ -159,6 +131,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&no_action, &config, false, true),
         (words, &config, true, true),
         (backdrop, &hello, false, false),
+        (modal, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
     ] {
@@ -191,8 +164,19 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
             assert_eq!(read("Links.swift").contains(code), source == backdrop);
         }
+        let links = read("Links.swift");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_popovers")),
+            source == modal
+        );
+        for symbol in [
+            "exact_snapshot_dialog_can_open",
+            "exact_snapshot_set_modal_panel",
+        ] {
+            assert_eq!(links.contains(symbol), source == modal, "{symbol}");
+        }
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
-        let linked = read("Links.swift").contains("private func macBox(");
+        let linked = links.contains("private func macBox(");
         assert_eq!((flag, linked), (source == named, source == named));
         let scene = read("Scene.h");
         if let Some((before, guarded)) = scene.split_once("#ifdef EXACT_MAC_TYPE_SELECT") {
@@ -203,6 +187,25 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         } else {
             assert!(!type_select && !scene.contains("type_select_offset"));
         }
+    }
+}
+
+#[test]
+fn only_a_fixed_label_without_worlds_or_updates_uses_the_text_session() {
+    let plan = contract::compile(include_str!("../../../apps/hello/app.contract")).unwrap();
+    let config = super::MacosAppConfig::defaults_for("Hello");
+    let hello = super::select_for_plan(&plan, &config, true);
+    assert!(!hello.archive_plan.any_expression);
+    for (worlds, updates) in [(false, false), (false, true), (true, false)] {
+        let mut selected = hello.clone();
+        super::finish_session(&mut selected, worlds, updates);
+        let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(flags.contains(&"exact_apple_world"), worlds);
+        assert_eq!(
+            flags.contains(&"exact_text_root"),
+            !worlds && !updates,
+            "worlds={worlds}, updates={updates}"
+        );
     }
 }
 

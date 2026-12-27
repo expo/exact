@@ -113,7 +113,7 @@ struct Session<'a, B: LeasedBackend + 'static> {
     authorize: Authorize,
     asking: Option<(SignInTicket, Cancellable)>,
     transport: Transport,
-    endpoint: String,
+    issuer: String,
     agent: ureq::Agent,
     dev: bool,
     prompt: u64,
@@ -219,7 +219,10 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         }
         let mut again = false;
         for work in outbound.requests {
-            if work.method() != "GET" || work.url() != self.endpoint || !work.body().is_empty() {
+            if work.method() != "GET"
+                || !api::account::at_issuer(&self.issuer, work.url())
+                || !work.body().is_empty()
+            {
                 return Err("Unsupported account request".into());
             }
             let subject = self.door.snapshot().subject.clone();
@@ -564,7 +567,7 @@ fn run<B: LeasedBackend + 'static>(
     #[cfg(feature = "script")] calls: Option<Calls>,
 ) -> Result<(), String> {
     let transport = Transport::for_issuer(&config.auth.issuer)?;
-    let endpoint = format!("{}/api/me", config.auth.issuer);
+    let issuer = config.auth.issuer.clone();
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let row = font.row;
@@ -607,7 +610,7 @@ fn run<B: LeasedBackend + 'static>(
         authorize,
         asking: None,
         transport,
-        endpoint,
+        issuer,
         agent: reads::agent(),
         dev,
         prompt: 0,

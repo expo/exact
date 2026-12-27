@@ -1,7 +1,7 @@
 let regionScope;
 function turn(...a){
   if(traversing==='link'&&turn.waits?.arrival)return 'Deferred';
-  const v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;
+  const v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;/*login{*/turn.bare=false;/*}else{*//*}login*/
   /*field-retry{*/if(routeBlur.field&&(p||v==='Accepted'))routeBlur.steps.push(()=>turn(...a));/*}else{*//*}field-retry*/
   if(!p){regionSeen();return v;}
   /*field-retry{*/if(routeBlur.field){routeBlur.pending={regionPending:p,again:routeBlur.steps};return v;}/*}else{*//*}field-retry*/

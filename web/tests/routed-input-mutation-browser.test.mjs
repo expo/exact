@@ -1460,3 +1460,29 @@ test('editor steps use their own list on cold entry, app Back and dismissal', ()
       await show(list === 'cards' ? 'Cards' : 'Archive');
     }
   }, {...edits, web_routes:{client_shell:true}}), 30000);
+
+test('a unit mutation settles as some for null and refuses any other reply', async () => {
+  const source = `source touch(id: string) -> unit:
+  url "https://app.test/notes/{id}"
+  method "PATCH"
+component App:
+  mutation saved as shape unit
+  action save(id: string):
+    send saved = touch(id)
+  view:
+    column:
+      button "Valid" press=save("valid")
+      button "Invalid" press=save("invalid")
+      text \`\${failure(saved)?.code ?? "no failure"}, \${saved == none ? "none" : "some"}\` testId="result"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.route('https://app.test/notes/*', route =>
+      route.fulfill({json: route.request().url().endsWith('/valid') ? null : {id: 1}}));
+    await page.goto('https://app.test/');
+    await show('no failure, none');
+    await click('Invalid');
+    await show('shape, none');
+    await click('Valid');
+    await show('no failure, some');
+  });
+}, 45000);

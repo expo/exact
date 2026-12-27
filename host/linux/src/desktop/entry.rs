@@ -4,12 +4,30 @@ use std::ffi::OsString;
 
 /// Immutable launch input. The running engine owns the current URL.
 #[derive(Clone, Default)]
-pub struct LaunchUrl(Option<String>);
+pub struct LaunchUrl {
+    path: Option<String>,
+    /// What later launches ask, until the first window takes it.
+    #[cfg(feature = "tray")]
+    launches: std::sync::Arc<std::sync::Mutex<Option<super::tray::Launches>>>,
+}
 
 impl LaunchUrl {
     #[cfg(feature = "notifications")]
     pub(crate) fn reminder(path: &str) -> Self {
-        Self(Some(path.to_owned()))
+        Self::at(path)
+    }
+
+    /// Open at the URL of `other`.
+    #[cfg(feature = "notifications")]
+    pub(super) fn turn(&mut self, other: Self) {
+        self.path = other.path;
+    }
+
+    fn at(path: &str) -> Self {
+        Self {
+            path: Some(path.to_owned()),
+            ..Self::default()
+        }
     }
 
     pub fn split(args: &[OsString]) -> Result<(Self, &[OsString]), String> {
@@ -24,16 +42,42 @@ impl LaunchUrl {
         if flag != "--url" || !api::origin::local_path(path) {
             return Err(usage.into());
         }
-        Ok((Self(Some(path.into())), &[]))
+        Ok((Self::at(path), &[]))
     }
 
-    #[cfg(any(feature = "signed-updates", feature = "notifications"))]
+    #[cfg(any(
+        feature = "signed-updates",
+        feature = "notifications",
+        feature = "tray"
+    ))]
     pub fn explicit(&self) -> bool {
-        self.0.is_some()
+        self.path.is_some()
+    }
+
+    /// Nothing when an app with a status item runs already, and its window shows. Ask before the
+    /// app opens a store or asks for a folder, because the running copy holds them.
+    pub(super) fn first(
+        self,
+        _plan: &exact_plan::Plan,
+        _dev: bool,
+    ) -> Result<Option<Self>, String> {
+        #[cfg(feature = "tray")]
+        if !_dev && api::status_item(_plan) {
+            let Some(launches) = super::tray::Launches::first(self.explicit())? else {
+                return Ok(None);
+            };
+            *self.launches.lock().unwrap() = launches;
+        }
+        Ok(Some(self))
+    }
+
+    #[cfg(feature = "tray")]
+    pub(super) fn launches(&self) -> Option<super::tray::Launches> {
+        self.launches.lock().unwrap().take()
     }
 
     pub fn url(&self) -> &str {
-        self.0.as_deref().unwrap_or("/")
+        self.path.as_deref().unwrap_or("/")
     }
 
     /// Check the URL against the plan that the process opens, and load the plan's fonts. All text
@@ -44,7 +88,7 @@ impl LaunchUrl {
     }
 
     pub fn check(&self, plan: &exact_plan::Plan) -> Result<(), String> {
-        let Some(path) = self.0.as_deref() else {
+        let Some(path) = self.path.as_deref() else {
             return Ok(());
         };
         if plan.router.is_none() {
@@ -182,8 +226,10 @@ pub(super) fn package_for<const MOTION: bool>(
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if args.len() == 1 && args[0] == "--verify" {
         #[cfg(feature = "queries")]
-        let queries =
-            || api::live::decode(&bytes, &path.with_file_name(api::live::FILE), provider).map(drop);
+        let queries = || {
+            let file = path.with_file_name(api::live::FILE);
+            check_surfaces(&api::live::decode(&bytes, &file, provider)?.0)
+        };
         match provider {
             #[cfg(feature = "script-http")]
             p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),

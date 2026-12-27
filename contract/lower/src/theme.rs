@@ -428,9 +428,18 @@ impl Lowerer<'_> {
         // A synthetic token from a literal no colour row is known to read
         // (a `fn`'s, a state's) is dropped when it does not fold.
         let mut refused: Vec<(forma::Diagnostic, Vec<scan::Synthetic>)> = Vec::new();
-        let folding = fold(&design, &mut said.synthetic, &mut |d, synthetic| {
+        let mut folding = fold(&design, &mut said.synthetic, &mut |d, synthetic| {
             refused.push((d.clone(), synthetic.to_vec()))
         });
+        let named =
+            |(d, _): &(forma::Diagnostic, _)| d.line >= SYNTHETIC || d.id == "forma-name-reserved";
+        if folding.is_none() && refused.iter().all(named) {
+            // Bind the other tokens, so that their uses are not refused too. A use of the reserved
+            // name is the CSS word.
+            let at: Vec<_> = refused.iter().map(|(d, _)| (d.line, d.col)).collect();
+            (design.tokens).retain(|t| !at.contains(&(t.name.line, t.name.col)));
+            folding = fold(&design, &mut said.synthetic, &mut |_, _| {});
+        }
         for (d, synthetic) in &refused {
             self.design_refusal(d, &origin, synthetic);
         }

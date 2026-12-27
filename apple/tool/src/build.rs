@@ -69,8 +69,8 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, crates as surface_crates, drawn_selector, given as given_to_surfaces,
-    has_drawer, hears_surfaces, linux_library, swift_hooks as surface_swift_hooks,
+    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
+    linux_library, repairs as surface_repairs, swift_hooks as surface_swift_hooks,
     web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
 };
 mod canonical;
@@ -81,7 +81,7 @@ pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::build_target_world_archive_with_options;
-pub(crate) mod button_metrics;
+pub mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
@@ -89,6 +89,7 @@ mod catalogue;
 mod core_archive;
 mod core_product;
 pub mod mac_store;
+pub mod queries;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
     build_dev_device, build_observed_pair, build_path, build_simulator_app,
@@ -433,21 +434,12 @@ fn build_at(
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
-        own.config.file_picker = hooks.file_picker;
-        own.config.file_cancel = hooks.file_cancel;
-        own.config.slider_text = hooks.slider_text;
-        own.config.slider_neutral = hooks.slider_neutral;
-        own.config.select_push = hooks.select_push;
-        own.config.uikit.slider_thumbless = hooks.slider_thumbless;
-        own.config.slider_limits = hooks.slider_limits;
-        own.config.suggestions = hooks.suggestions;
+        own.config.select_controls(&hooks);
         own.config.bound_path = plan
             .nodes
             .iter()
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
-        own.config.date_picker = hooks.date_picker.any();
-        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
@@ -525,6 +517,7 @@ fn build_at(
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_html = commands.share_html;
+        own.config.uikit.show_picker = commands.show_picker;
         own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
@@ -595,19 +588,13 @@ fn build_at(
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
-        let direct_input = hooks.press_detail
-            || hooks.alerts
-            || hooks.hrefs
-            || hooks.hover
-            || hooks.context_events
-            || hooks.refresh
-            || own.config.list_selection;
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            direct_input
+            hooks.reads_input_rows()
+                || own.config.list_selection
                 || keys
                 || hooks.gesture_commits
                 || search
@@ -623,8 +610,7 @@ fn build_at(
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.text_ranges
-                || own.config.atom_press
-                || hooks.input_controls(),
+                || own.config.atom_press,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
@@ -731,7 +717,6 @@ fn build_at(
         };
         let reports = enabled(selection::reports);
         let scroll = reloadable || selection::native(&plan, "Scroll");
-        sources.swift(scroll || app == "notes", "list-placement/ReadingPosition");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
@@ -816,6 +801,7 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            rust_queries: own.config.queries.is_some(),
             app_http,
             app_upload,
             app_download,
@@ -853,6 +839,7 @@ fn build_at(
             && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
+            && !commands.show_picker
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)
@@ -886,13 +873,8 @@ fn build_at(
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
         if own.config.uikit.button_metrics {
-            button_metrics::emit(
-                &plan,
-                worker_engine,
-                &mut sources,
-                &mut header,
-                &mut registry,
-            );
+            let buttons = button_metrics::content(&plan);
+            buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
         let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
@@ -1014,7 +996,8 @@ fn build_at(
             registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
         }
         if companion {
-            let (image_header, image_swift) = images::image_api(flags.scene_admission)?;
+            let (image_header, image_swift) =
+                images::image_api(flags.scene_admission, own.config.modal_panels)?;
             header += &image_header;
             registry += &image_swift;
         }
@@ -1262,11 +1245,15 @@ fn build_at(
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
-        if own.packages.push_notifications() {
-            let environment = swift(simulator || development, "sandbox", "production");
-            registry += &format!("let exactPushEnvironment = {environment:?}\n");
-            sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
-        }
+        let sandbox = simulator || development;
+        own.packages.link_notifications(
+            sandbox,
+            &plan,
+            manifest.json["quiet_push_when_shown"] == true,
+            &mut registry,
+            &mut sources,
+        );
+        sources.applier_sources(&hooks, app == "notes");
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
@@ -1326,7 +1313,7 @@ fn build_at(
         images::refresh_assets(
             &bundle,
             app_dir,
-            &map,
+            (&plan, &map),
             images
                 || canvas
                 || media

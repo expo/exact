@@ -14,6 +14,7 @@ pub(crate) fn is_host_asset(entry: &str) -> bool {
         HYBRID_IBC,
         HYBRID_LAUNCH_EXLS,
         HYBRID_FONT_STACKS,
+        STREAMS_ASSET,
         WORLD_NAME_ASSET,
         ORIGIN_ASSET,
         INVENTORY,
@@ -28,6 +29,33 @@ pub(crate) fn is_host_asset(entry: &str) -> bool {
         || entry.starts_with(BUNDLED_ASSET_PREFIX)
         || entry.ends_with(".shaders")
         || entry.ends_with(".assets")
+}
+
+/// Refuse the videos in the app's folder that no APK can hold, before a build packages them.
+pub fn check_videos(app: &Path, plan: &exact_plan::Plan) -> Result<()> {
+    if !exact_core_link::plan_uses_video(plan) {
+        return Ok(());
+    }
+    let manifest = contract::Manifest::read(app)?;
+    // An APK can hold a listed file of any size.
+    let listed = &manifest.assets(app, "android")? | &manifest.omitted_assets(app, "android")?;
+    let size = |bytes: u64| (bytes * 10).div_ceil(MIB) as f64 / 10.0;
+    let ([clip, clips], mut total) = (VIDEO_MIB, 0);
+    let repair = "Use smaller files, or play a video from a web address.";
+    for (name, path) in crate::delivery::files(&app.join("assets"))? {
+        let name = format!("assets/{name}");
+        let packaged = is_bundled_asset(&format!("assets/app_{name}"), &BUNDLED_VIDEO_EXTS);
+        if packaged && !listed.contains(&name) {
+            // A build packages no link.
+            let len = path.symlink_metadata().map_or(0, |file| file.len());
+            reject_if!(len > clip * MIB =>
+                "{name} takes {} MiB, and an APK holds videos of up to {clip} MiB each. {repair}", size(len));
+            total += len;
+            reject_if!(total > clips * MIB =>
+                "The videos up to {name} take {} MiB, and an APK holds up to {clips} MiB of videos. {repair}", size(total));
+        }
+    }
+    Ok(())
 }
 
 /// `found` has each asset that the host does not have itself. Only an asset with a name in the

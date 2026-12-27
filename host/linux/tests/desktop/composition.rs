@@ -1045,6 +1045,7 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
         c.inner = Some(Box::new(crate::desktop::worker::Inner {
             clip: None,
             text: [top, right, bottom, left].map(|v| v as f32),
+            ..Default::default()
         }));
         native.apply(c, 0, &mut Default::default());
         let (ink, min, max) = inked();
