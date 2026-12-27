@@ -3,7 +3,8 @@ import UIKit
 final class SceneSlider: UISlider {
   fileprivate weak var host: SessionView?
   fileprivate var identity: (node: UInt32, generation: UInt32) = (0, 0)
-  fileprivate var step: Float = 0
+  fileprivate var steps: RangeSteps?
+  private var step: Float { steps.map { Float($0.step) } ?? 0 }
   fileprivate var lastValue: Float = 0
   fileprivate var dragStart: Float?
 
@@ -84,25 +85,15 @@ final class SceneSlider: UISlider {
 
   @objc private func begin() { dragStart = lastValue }
 
-  private func tick(_ x: Float) -> Float { ((x - minimumValue) / step).rounded() }
-
   private func matchesLastValue(_ x: Float) -> Bool {
-    step > 0 ? tick(x) == tick(lastValue) : x == lastValue
+    guard let steps else { return x == lastValue }
+    return steps.tick(x) == steps.tick(lastValue)
   }
 
   @objc private func moved() {
     if isTracking && dragStart == nil { begin() }
-    var next = value
-    if step > 0 {
-      // Adding a negative minimum can turn one ulp of the span into several at the endpoint.
-      let index = tick(value)
-      let distance = index * step
-      let span = maximumValue - minimumValue
-      if distance > span.nextUp {
-        next = minimumValue + (index - 1) * step
-      } else {
-        next = distance >= span ? maximumValue : minimumValue + distance
-      }
+    let next = steps?.snapped(value) ?? value
+    if steps != nil {
       // UIKit can read back a different Float even after setting the exact maximum.
       value = next
     }
@@ -138,7 +129,7 @@ extension SessionView {
     guard slider.dragStart == nil else { return }
     slider.minimumValue = form.min
     slider.maximumValue = form.max
-    slider.step = form.step
+    slider.steps = form.step > 0 ? RangeSteps(form) : nil
     if linksSliderNeutral(), #available(iOS 26, *) { slider.fill(form) }
     slider.value = form.value
     slider.lastValue = form.step > 0 ? form.value : slider.value
