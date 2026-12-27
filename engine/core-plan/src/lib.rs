@@ -176,13 +176,14 @@ pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
-    alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
-    cuts_middle, disclosures, enclosing_row, file_input, file_inputs, follows_box_around,
-    gaps_lines, handles, hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal,
-    mount_parents, names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
-    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
-    pressed_look, pressed_row, pressed_rows, range_input, range_inputs, scroll_drags,
-    shrinks_one_line, sizing_titles, snap_changes, vertical_input, BindingKey, Site,
+    alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
+    clock_minutes, cuts_middle, disclosures, enclosing_row, file_input, file_inputs,
+    follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton, key_surfaces,
+    keyboard_dismissal, mount_parents, names_shortcut, needs_clips, needs_date_picker,
+    needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
+    own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
+    range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles, snap_changes,
+    vertical_input, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -543,6 +544,15 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
+}
+
+/// Whether a range, or a text field, names suggestions with `list`.
+pub fn suggests(plan: &Plan, range: bool) -> bool {
+    plan.nodes.iter().any(|n| {
+        let control = n.node_type == exact_schema::NodeType::Control as u8;
+        control == range
+            && (n.bindings.iter()).any(|id| plan.binding(id).is_prop(crate::vocab::PropId::List))
+    })
 }
 
 /// Whether an element offers the presses of other buttons to assistive technology.
@@ -972,8 +982,7 @@ impl Links {
                 .or_else(|| metadata(uikit && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
-                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.compositionstart"))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))
@@ -990,6 +999,8 @@ impl Links {
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
                 .or_else(|| metadata(authored && key == "handlers.event.pointercancel"))
+                // A list with `bind`, which the other hosts refuse, has it.
+                .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 // A range tells the start and the end of a press. The walk refuses other elements.
                 .or_else(|| metadata(host == AdmissionHost::Gtk && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointerup" | "handlers.event.pointercancel")))

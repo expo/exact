@@ -879,9 +879,9 @@ case "$3" in
     image-events) has_images=1; has_image_events=1 ;;
 esac
 case "$3" in
-    chart) bound="bound_shapes=1 bound_outlines=1" ;;
-    gauge) bound="bound_shapes=1 bound_outlines=0" ;;
-    *) bound="bound_shapes=0 bound_outlines=0" ;;
+    chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1" ;;
+    gauge) bound="bound_shapes=1 bound_dashes=1 bound_outlines=0" ;;
+    *) bound="bound_shapes=0 bound_dashes=0 bound_outlines=0" ;;
 esac
 has_fonts=0
 has_font_typography=0
@@ -1043,18 +1043,23 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
-    for (assets, shapes, outlines) in [
-        ("chart", true, true),
-        ("gauge", true, false),
-        ("", false, false),
+    for (assets, shapes, dashes, outlines) in [
+        ("chart", true, false, true),
+        ("gauge", true, true, false),
+        ("", false, false, false),
     ] {
         let out = select("release", "text_root=0", "gestures=0", assets, plain);
         assert!(out.status.success(), "{out:?}");
         let flags = String::from_utf8(out.stdout).unwrap();
         let linked = |flag: &str| flags.contains(&format!("--cfg {flag} "));
         assert_eq!(
-            (linked("exact_bound_shapes"), linked("exact_bound_path")),
-            (shapes, outlines),
+            [
+                "exact_bound_shapes",
+                "exact_bound_dashes",
+                "exact_bound_path"
+            ]
+            .map(linked),
+            [shapes, dashes, outlines],
             "{assets}"
         );
     }
@@ -1446,6 +1451,38 @@ test ! -e app_assets
     assert!(status.success());
 }
 
+/// The markers of a map take their pictures from the APK, also in an app without an `image`.
+#[cfg(unix)]
+#[test]
+fn a_map_with_markers_packages_the_pictures() {
+    let script = include_str!("../package-apk.sh");
+    let (_, pictures) = script.split_once("has_pictures=$has_images\n").unwrap();
+    let (pictures, _) = pictures
+        .split_once("# The files that `assets` in app.json lists")
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let probe = format!(
+        r#"set -eu
+app_dir=$1/app stage=$1/stage nv_stage=$1/nv
+has_images=0 has_video=0 has_audio=0 has_fonts=0 has_sounds=0 has_background_playback=0 has_media_artwork=0
+mkdir -p "$app_dir/assets" "$nv_stage/src"
+touch "$app_dir/assets/shop.png" "$app_dir/assets/notes.txt"
+has_pictures=$has_images
+{pictures}
+test ! -e "$stage"
+touch "$nv_stage/src/MapLayers.kt"
+{pictures}
+test "$(ls "$stage/assets/app_assets")" = shop.png
+"#
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe, "sh"])
+        .arg(root.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[cfg(unix)]
 #[test]
 fn only_a_development_host_has_features_that_the_plan_does_not_use() {
@@ -1456,10 +1493,19 @@ fn only_a_development_host_has_features_that_the_plan_does_not_use() {
         .unwrap();
     let probe = format!(
         r#"set -eu
-all_features=$1 profile=$2 has_tier2=$3 root=$4 installed=0 world_game= export_kit= sound_session=0
-for name in $(grep -o '^    has_[a-z_]*' "$root/android/hybrid/plan-features.sh"); do
-    [ $name = has_tier2 ] || eval "$name=0"
-done
+all_features=$1 profile=$2 tier=$3 root=$4 installed=0 world_game= export_kit=
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+app_dir='app with spaces'
+plan_answers() {{
+    for arg do
+        case "$arg" in
+            --tier2-text) echo "$tier" ;;
+            --*) printf '0 ' ;;
+        esac
+    done
+}}
+. "$root/android/hybrid/plan-features.sh"
 app_ibc=$has_ibc{take}
 set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
     );
@@ -1469,7 +1515,10 @@ set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
             .args(["-c", &probe, "sh", all, profile, tier2, root])
             .output()
             .unwrap();
-        assert!(output.stderr.is_empty(), "{output:?}");
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
         String::from_utf8(output.stdout).unwrap()
     };
     let every = taken("1", "host-dev", "0");
