@@ -61,8 +61,10 @@ sha2 = "0.10"
 [target.'cfg(windows)'.dependencies]
 exact-filesystem = { path = "../filesystem" }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(any(unix, windows))'.dependencies]
 exact-session = { path = "../session" }
+
+[target.'cfg(unix)'.dependencies]
 exact-session-host-engine = { path = "../session/host/engine" }
 exact-session-verify = { path = "../session/verify" }
 exact-session-ios = { path = "../session/ios" }
