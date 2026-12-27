@@ -175,17 +175,8 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
                 gYOff[i] = -gy
                 pen += adv
             }
-            // Font fallback shapes left to right. Interpolating across a surrogate
-            // pair can put the next face on the same character and erase the first.
-            val gUtf16 = if (!isRtl && faces.size > 1) {
-                val units = FloatArray(safeLen)
-                measure(units)
-                mixedFontClusters(safeStart, FloatArray(count) { shaped.getGlyphX(it) }, units)
-            } else {
-                IntArray(count) { i ->
-                    val frac = i * safeLen / count
-                    safeStart + if (isRtl) safeLen - 1 - frac else frac
-                }
+            val gUtf16 = glyphUnits(safeStart, FloatArray(count) { shaped.getGlyphX(it) }, safeLen, faces.size, isRtl) {
+                FloatArray(safeLen).also(::measure)
             }
             return packRun(totalAdvance, faces, gIds, gFaces, gAdv, gXOff, gYOff, gUtf16)
         }
@@ -207,12 +198,19 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
         return packRun(total, faces, gIds, gFaces, advances, gXOff, gYOff, gUtf16)
     }
 
-    // PositionedGlyphs has no source indices. Paint assigns the cluster's width to
-    // its first UTF-16 unit, so the sums of those widths are where the clusters begin.
+    // PositionedGlyphs has no source indices. One font with a glyph for each UTF-16 unit
+    // needs no widths. Otherwise a ligature, a mark or a surrogate pair shifts the glyphs
+    // behind it. Paint assigns the cluster's width to its first unit, so the sums of those
+    // widths, from the left, are where the clusters begin.
     // A glyph belongs to the cluster that begins nearest to it. Do not go by advances:
     // a mark can come before its letter and to its right, as in pointed Hebrew, and
     // the glyph before the mark then seems to reach into that letter.
-    internal fun mixedFontClusters(start: Int, x: FloatArray, units: FloatArray): IntArray {
+    internal fun glyphUnits(
+        start: Int, x: FloatArray, length: Int, fonts: Int, rtl: Boolean, widths: () -> FloatArray,
+    ): IntArray {
+        fun source(unit: Int) = start + if (rtl) length - 1 - unit else unit
+        if (fonts == 1 && x.size == length) return IntArray(length, ::source)
+        val units = widths().also { if (rtl) it.reverse() }
         val edges = FloatArray(units.size)
         for (i in 1..units.lastIndex) edges[i] = edges[i - 1] + units[i - 1]
         var unit = 0
@@ -224,7 +222,7 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             ) {
                 unit++
             }
-            start + unit
+            source(unit)
         }
     }
 
