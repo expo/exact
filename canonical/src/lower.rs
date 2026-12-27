@@ -1,5 +1,6 @@
+use exact_canonical_text::{Face, GlyphKey};
 use exact_painted::{Clip, Drawing};
-use exact_scene::Paint;
+use exact_scene::{Paint, exgl::ExglDocument};
 
 /// Which of the scene's two colour columns is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,27 @@ pub struct Quad {
     /// Red, green, blue and alpha, not premultiplied.
     pub colour: [u8; 4],
 }
+
+/// One glyph, with its origin on a whole device pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glyph {
+    pub key: GlyphKey,
+    /// Where the pen stands on the baseline, right and down.
+    pub origin: [i32; 2],
+    pub clip: [f32; 4],
+    /// Red, green, blue and alpha, not premultiplied.
+    pub colour: [u8; 4],
+}
+
+/// One thing drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Item {
+    Quad(Quad),
+    Glyph(Glyph),
+}
+
+/// The tallest font drawn from the atlas, in device pixels. A larger glyph would fill it.
+const TALLEST: f32 = 512.;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
 const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
@@ -97,11 +119,66 @@ impl Shape {
     }
 }
 
-/// The fills of a display list in paint order, at `scale` device pixels a point.
+/// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
+/// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
+/// keep their spacing and share a sharp baseline.
+fn glyphs(
+    text: &ExglDocument,
+    corner: [f32; 2],
+    scale: f32,
+    clip: [f32; 4],
+    colour: [u8; 4],
+    out: &mut Vec<Item>,
+) -> Result<(), String> {
+    for run in text.lines.iter().flat_map(|line| &line.runs) {
+        let face = Face::of(run.face_index);
+        if let Some(absent) = face.absent() {
+            return Err(format!("text {absent}"));
+        }
+        if run.decorations != 0 {
+            return Err("underlined or struck text".into());
+        }
+        if f32::from_bits(run.size_bits) * scale > TALLEST {
+            return Err(format!("text taller than {TALLEST} device pixels"));
+        }
+        let colour = match run.color_rgba {
+            0 => colour,
+            own => own.to_be_bytes(),
+        };
+        for glyph in &run.glyphs {
+            if glyph.gid == 0 {
+                let missing = text.source_text[glyph.source_start as usize..]
+                    .chars()
+                    .next();
+                match missing.filter(|ch| !ch.is_whitespace() && !ch.is_control()) {
+                    Some(ch) => return Err(format!("{ch:?}, which its font does not hold,")),
+                    None => continue,
+                }
+            }
+            let quarters = ((corner[0] + glyph.x) * scale * 4. + 0.5).floor() as i32;
+            let baseline = ((corner[1] + glyph.y) * scale + 0.5).floor() as i32;
+            out.push(Item::Glyph(Glyph {
+                key: GlyphKey {
+                    face,
+                    glyph: glyph.gid,
+                    size: run.size_bits,
+                    scale: scale.to_bits(),
+                    quarter: quarters.rem_euclid(4) as u8,
+                },
+                origin: [quarters.div_euclid(4), baseline],
+                clip,
+                colour,
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// What a display list draws, in paint order, at `scale` device pixels a point.
 ///
 /// Refuses, by node, what this renderer does not draw yet, so that no page is drawn with a
 /// part silently missing.
-pub fn lower(list: &[Drawing], scheme: Scheme, scale: f32) -> Result<Vec<Quad>, String> {
+pub fn lower(list: &[Drawing], scheme: Scheme, scale: f32) -> Result<Vec<Item>, String> {
     let mut out = Vec::new();
     for drawing in list {
         // Every field is named, so a new fact in the list fails to compile here.
@@ -111,77 +188,108 @@ pub fn lower(list: &[Drawing], scheme: Scheme, scale: f32) -> Result<Vec<Quad>, 
             paint,
             patterns,
             text,
+            glyphs: lines,
             font: _,
             heading: _,
-            colour: _,
+            colour,
             drawn_by_role,
             clip,
         } = drawing;
         let refuse = |what: &str| {
-            Err(format!(
+            format!(
                 "node {node}: the canonical renderer does not draw {what} yet; \
                  fix: draw this page with the platform's renderer"
-            ))
+            )
         };
-        if text.as_ref().is_some_and(|text| !text.is_empty()) {
-            return refuse("text");
-        }
         if let Some(control) = drawn_by_role {
-            return refuse(&format!("a control ({:?})", control.role));
+            return Err(refuse(&format!("a control ({:?})", control.role)));
         }
         let clip = match *clip {
             Clip::Unclipped => UNCLIPPED,
             Clip::Rectangle((x, y, w, h)) => [x, y, x + w, y + h].map(|edge| edge * scale),
-            Clip::Unspecified => return refuse("inside a clip the scene does not state"),
+            Clip::Unspecified => return Err(refuse("inside a clip the scene does not state")),
         };
-        let Some(paint) = paint else { continue };
-        let outer = Shape::border_box(*rectangle, paint, scale);
-        if outer.is_empty() {
-            continue;
+        if let Some(paint) = paint {
+            fills(*rectangle, paint, *patterns, scheme, scale, clip, &mut out).map_err(refuse)?;
         }
-        let (background, sides) = match scheme {
-            Scheme::Light => (
-                paint.background_light,
-                [
-                    paint.top_light,
-                    paint.right_light,
-                    paint.bottom_light,
-                    paint.left_light,
-                ],
-            ),
-            Scheme::Dark => (
-                paint.background_dark,
-                [
-                    paint.top_dark,
-                    paint.right_dark,
-                    paint.bottom_dark,
-                    paint.left_dark,
-                ],
-            ),
-        };
-        let mut fill = |hole: Shape, colour: u32| {
-            if colour & 0xff != 0 {
-                out.push(Quad {
-                    outer,
-                    hole,
-                    clip,
-                    colour: colour.to_be_bytes(),
-                });
+        // A paragraph of several runs has lines and no text of its own.
+        let Some(lines) = lines else {
+            if text.as_ref().is_some_and(|text| !text.is_empty()) {
+                return Err(refuse("text that the engine did not lay out"));
             }
+            continue;
         };
-        fill(Shape::default(), background);
-        let widths = [paint.top, paint.right, paint.bottom, paint.left];
-        let mut drawn = (0..4)
-            .filter(|&side| widths[side] > 0.)
-            .map(|side| sides[side]);
-        let Some(colour) = drawn.next() else { continue };
-        if *patterns != 0 {
-            return refuse("a dashed or dotted border");
-        }
-        if drawn.any(|side| side != colour) {
-            return refuse("a border whose sides differ in colour");
-        }
-        fill(outer.inset(widths.map(|width| width * scale)), colour);
+        let colour = match (colour, scheme) {
+            (Some(colour), Scheme::Light) => colour.light,
+            (Some(colour), Scheme::Dark) => colour.dark,
+            (None, Scheme::Light) => 0x000000ff,
+            (None, Scheme::Dark) => 0xffffffff,
+        };
+        let corner = [rectangle.0, rectangle.1];
+        glyphs(lines, corner, scale, clip, colour.to_be_bytes(), &mut out)
+            .map_err(|what| refuse(&what))?;
     }
     Ok(out)
+}
+
+/// The background of a box and its border.
+fn fills(
+    rectangle: exact_painted::Frame,
+    paint: &Paint,
+    patterns: u32,
+    scheme: Scheme,
+    scale: f32,
+    clip: [f32; 4],
+    out: &mut Vec<Item>,
+) -> Result<(), &'static str> {
+    let outer = Shape::border_box(rectangle, paint, scale);
+    if outer.is_empty() {
+        return Ok(());
+    }
+    let (background, sides) = match scheme {
+        Scheme::Light => (
+            paint.background_light,
+            [
+                paint.top_light,
+                paint.right_light,
+                paint.bottom_light,
+                paint.left_light,
+            ],
+        ),
+        Scheme::Dark => (
+            paint.background_dark,
+            [
+                paint.top_dark,
+                paint.right_dark,
+                paint.bottom_dark,
+                paint.left_dark,
+            ],
+        ),
+    };
+    let mut fill = |hole: Shape, colour: u32| {
+        if colour & 0xff != 0 {
+            out.push(Item::Quad(Quad {
+                outer,
+                hole,
+                clip,
+                colour: colour.to_be_bytes(),
+            }));
+        }
+    };
+    fill(Shape::default(), background);
+    let widths = [paint.top, paint.right, paint.bottom, paint.left];
+    let mut drawn = (0..4)
+        .filter(|&side| widths[side] > 0.)
+        .map(|side| sides[side]);
+    let Some(colour) = drawn.next() else {
+        return Ok(());
+    };
+    if patterns != 0 {
+        return Err("a dashed or dotted border");
+    }
+    if drawn.any(|side| side != colour) {
+        return Err("a border whose sides differ in colour");
+    }
+    fill(outer.inset(widths.map(|width| width * scale)), colour);
+    Ok(())
 }

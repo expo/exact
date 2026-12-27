@@ -4,9 +4,7 @@
 
 Draw a voice note's waveform and a chat bubble's tail, each as one `svg` in the row.
 
-**Targets** Web, iOS, macOS, Linux
-
-Android refuses an `svg` path that comes from data. Write `d` as a literal there.
+**Targets** Web, iOS, Android, macOS, Linux
 
 The waveform is one `path` that `app.ts` writes, not 40 boxes.
 

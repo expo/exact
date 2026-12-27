@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.view.Gravity
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -747,6 +748,7 @@ internal class ExactVideoHost(
             binding.widthPx = wPx
             binding.heightPx = hPx
             val lp = FrameLayout.LayoutParams(wPx, hPx)
+            lp.gravity = Gravity.LEFT or Gravity.TOP
             lp.leftMargin = lPx
             lp.topMargin = tPx
             binding.view.layoutParams = lp

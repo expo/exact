@@ -426,12 +426,24 @@ impl<
         let hit = controls.rposition(|c| c.covers(x, y));
         let hit = hit.map(|at| (at, frame.controls[at].node));
         #[cfg(feature = "toggles")]
-        let hit = hit.or_else(|| {
-            let label = frame.labels.iter().rfind(|c| c.covers(x, y))?;
-            let mut controls = frame.controls.iter();
-            let at =
-                controls.position(|c| !c.pointer_ignored && self.inside(c.node, label.node))?;
-            Some((at, label.node))
+        let hit = hit.filter(|&(_, node)| !self.container(node)).or_else(|| {
+            // A box or a text that only takes the focus leaves a press to the label that is
+            // in it or around it.
+            let near = |label: u32| {
+                hit.is_none_or(|(_, node)| {
+                    label == node || self.inside(label, node) || self.inside(node, label)
+                })
+            };
+            let mut labels = frame.labels.iter();
+            let label = labels.rfind(|c| c.covers(x, y) && near(c.node));
+            let labelled = label.and_then(|label| {
+                let mut controls = frame.controls.iter();
+                let at = controls.position(|c| {
+                    !c.pointer_ignored && !self.container(c.node) && self.inside(c.node, label.node)
+                })?;
+                Some((at, label.node))
+            });
+            labelled.or(hit)
         });
         #[cfg(feature = "pointer-events")]
         let hit = hit.filter(|&(at, node)| {
