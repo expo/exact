@@ -42,15 +42,15 @@ const FOUND: [(u64, Draw); 8] = [
 const TURNS: usize = 48;
 
 /// The first sequences are the fixed ones, and each day has as many of its own: each number
-/// is drawn without the edits of a host's pages and with them, and every fourth also from a
-/// long list.
+/// is drawn without the edits of a host's pages and with them, and of every four one also from
+/// a long list and one as boxes that move.
 fn seeds(day: u64) -> impl Iterator<Item = (u64, Draw)> {
     (day * SEQUENCES + 1..=(day + 1) * SEQUENCES).flat_map(|i| {
         let bits = i.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        let list = (i % 4 == 0).then_some((bits, Draw::Lists));
+        let fourth = [Draw::Lists, Draw::Moves].get(i as usize % 4);
         [(bits, Draw::Boxes), (bits, Draw::Pages)]
             .into_iter()
-            .chain(list)
+            .chain(fourth.map(|&draw| (bits, draw)))
     })
 }
 
@@ -127,7 +127,7 @@ fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
             "a refusal a fresh session does not make",
         ),
     ] {
-        for draw in [Draw::Boxes, Draw::Pages, Draw::Lists] {
+        for draw in [Draw::Boxes, Draw::Pages, Draw::Lists, Draw::Moves] {
             let drawn = |s| sequence(s, seed, TURNS, false, draw, &mut Coverage::default());
             let refused = (1..=SEQUENCES)
                 .find_map(|s| drawn(s).err())
