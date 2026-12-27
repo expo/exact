@@ -54,19 +54,20 @@ static void drop(void) {
       }));
 }
 
-static void hide(void) {
+static void hide(NSString *hidden) {
   SEL read = @selector(animationForKey:);
   Method method = class_getInstanceMethod(CALayer.class, read);
   id (*original)(id, SEL, id) = (void *)method_getImplementation(method);
   method_setImplementation(method, imp_implementationWithBlock(^id(CALayer *layer, NSString *key) {
-                             return [key isEqual:travel] ? nil : original(layer, read, key);
+                             return [key isEqual:hidden] ? nil : original(layer, read, key);
                            }));
 }
 
 + (void)load {
   NSArray *arguments = NSProcessInfo.processInfo.arguments;
   if ([arguments containsObject:@"--drop"]) drop();
-  if ([arguments containsObject:@"--hide"]) hide();
+  if ([arguments containsObject:@"--hide"]) hide(travel);
+  if ([arguments containsObject:@"--hide-resize"]) hide(@"bounds.origin");
   probe = [Reveal new];
   probe->rows = [NSMutableArray new];
   [NSNotificationCenter.defaultCenter addObserver:probe
@@ -104,10 +105,12 @@ static void hide(void) {
   [[self button:name in:window] sendActionsForControlEvents:UIControlEventTouchUpInside];
 }
 
-// Moves the finger down by four points in each frame.
+// Pause before lifting on dismissal so momentum cannot carry the list back into range.
 - (void)drag {
   UITouchPhase phase = UITouchPhaseMoved;
-  finger += 4;
+  BOOL closing = step == 2;
+  // Cross the pan threshold in one move while the field is still in flight.
+  if (!closing || frames < 14) finger += closing && frames == 1 ? 14 : 4;
   frames++;
   if (!touch) {
     phase = UITouchPhaseBegan;
@@ -117,8 +120,9 @@ static void hide(void) {
     touch.view = [window hitTest:CGPointMake(200, finger) withEvent:nil];
     touch.tapCount = 1;
     [touch _setIsFirstTouchForView:YES];
-  } else if (frames == 40) {
-    phase = UITouchPhaseEnded;
+  } else if (frames == (closing ? 26 : 40)) {
+    phase = [NSProcessInfo.processInfo.arguments containsObject:@"--cancel"] ? UITouchPhaseCancelled
+                                                                          : UITouchPhaseEnded;
   }
   [touch _setLocationInWindow:CGPointMake(200, finger) resetPrevious:phase == UITouchPhaseBegan];
   touch.phase = phase;
@@ -141,6 +145,8 @@ static void hide(void) {
     [rows addObject:@{
       @"step" : @(step), @"gap" : @(top - end), @"top" : @(top),
       @"masked" : port.layer.mask ? @YES : @NO, @"shown" : @(list.bounds.origin.y),
+      @"limit" : @(port.contentSize.height + port.adjustedContentInset.bottom
+                   - port.bounds.size.height),
       @"finger" : @(finger), @"dragging" : @(port.isDragging), @"acted" : frames > 0 ? @YES : @NO
     }];
   }
@@ -179,14 +185,23 @@ static void hide(void) {
     step = 2;
     rest = top;
     [window endEditing:YES];
-  } else if (frames == 0 && fabs(top - rest) < 100) {
+  } else if (frames == 0 && fabs(top - rest) < ([arguments containsObject:@"--early"] ? 1 : 100)) {
     return;
   } else if ([arguments containsObject:@"--send"]) {
     if (frames == 0) [self press:@"send"];
     if (++frames == 40) [self finish];
   } else {
+    if (touch && (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled)) {
+      if (port.isDragging || port.isDecelerating || port.layer.animationKeys.count) {
+        still = 0;
+      } else if (++still >= 3) {
+        [self finish];
+      }
+      return;
+    }
+    still = 0;
     [self drag];
-    if (touch.phase == UITouchPhaseEnded) [self finish];
+    if (step == 1 && touch.phase == UITouchPhaseEnded) [self finish];
   }
 }
 

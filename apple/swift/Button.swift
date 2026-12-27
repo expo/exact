@@ -129,6 +129,7 @@ extension SessionView {
       let textRow = textStyle(titleNode)
       signature.textStyle = textRow
     #endif
+    defer { shrinkButtonTitle(self, button, id) }
     if button.configuration != nil, button.faceSignature == signature { return }
     button.faceSignature = signature
     var config = buttonConfiguration(style: style, size: size)
@@ -230,6 +231,9 @@ extension SessionView {
   _: T, _: UInt32, _: ExactSceneNode?, _: Bool
 ) -> ButtonInkKeep? { nil }
 @MainActor @inline(__always) private func refreshButtonInk<T: UIView>(_: T) {}
+@MainActor @inline(__always) private func shrinkButtonTitle<T: UIView>(
+  _: T, _: UIButton, _: UInt32
+) {}
 @MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}
 #if IMAGES
   @MainActor @inline(__always) private func showButtonSpinner<T: UIView>(

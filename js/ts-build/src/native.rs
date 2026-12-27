@@ -15,6 +15,16 @@ pub fn stateless_product(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<Prod
     product(req, env, Publication::Stateless, None, None)
 }
 
+/// As [`stateless_product`], for a host with a secret store: the bytecode carries the
+/// `secret.keep` lines that no name in `reserved` takes.
+pub fn stateless_product_keeping_secrets(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+    reserved: &exact_js_admit::secrets::Reservations,
+) -> Result<Product, BuildError> {
+    product(req, env, Publication::Stateless, None, Some(reserved))
+}
+
 type Product = (Option<String>, String, Vec<u8>);
 
 pub fn native_product(

@@ -154,7 +154,9 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
             "set `controls=false` or remove `controls` in a macOS Origin app",
         );
         let file_target = |b: BindingsRow| {
-            b.is_prop(PropId::DropAccept) && b.direct_text(plan) == Some("x-exact/file")
+            b.is_prop(PropId::DropAccept)
+                && b.direct_text(plan)
+                    .is_some_and(exact_core_plan::file_drop_filter)
         };
         report(
             (0..)
@@ -164,7 +166,7 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
                 .collect(),
             "host.macos.file-drops",
             "A macOS Origin app cannot receive files that a person drags from Finder.",
-            "Remove `dropAccept=\"x-exact/file\"`, or receive the files in an app without a collection.",
+            "Remove the file drop target or receive files in an app without an Origin collection.",
         );
     }
     let mut wheels = BTreeSet::new();

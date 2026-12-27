@@ -76,9 +76,9 @@
 -keep class exact.android.SchemeNative {
     public static native <methods>;
 }
--keep class exact.modules.exact_clipboard.ExactClipboardSanitizer {
-    public static native byte[] sanitizeHtml(byte[]);
-    public static native byte[] plainText(byte[]);
+# Keep the names that JNI finds, of the methods that the app calls.
+-keepclasseswithmembernames class exact.modules.exact_clipboard.ExactClipboardSanitizer {
+    native <methods>;
 }
 -keep class exact.android.ClipboardNative {
     public static native <methods>;
@@ -167,6 +167,10 @@
     private native <methods>;
 }
 -keep class exact.android.app.GeneratedLocalCalls {
+    public <init>();
+}
+-keep class exact.android.LaunchingApplication
+-keep class exact.android.app.GeneratedLaunch {
     public <init>();
 }
 -keep class exact.android.app.ExactModuleRelease_*
