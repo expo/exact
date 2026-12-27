@@ -542,7 +542,7 @@ component App:
 
     #[cfg(all(exact_native, exact_local_calls, feature = "app-modules"))]
     #[test]
-    fn a_refused_permission_keeps_its_code_through_typescript() {
+    fn a_failure_keeps_its_code_through_typescript() {
         use super::wire;
         use exact_plan::Value;
 
@@ -598,6 +598,7 @@ export function __exactLocalPump() {
         for (answer, text) in [
             (Ok(Value::from("A").to_bytes()), "A no code"),
             (Err(Some("PermissionDenied")), "A PermissionDenied"),
+            (Err(Some("Unavailable Try later")), "A Unavailable"),
         ] {
             let node = mirror.by_test_id("ask").unwrap();
             let generation = mirror.nodes[&node].generation;

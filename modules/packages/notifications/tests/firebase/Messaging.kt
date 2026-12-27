@@ -8,10 +8,12 @@ object FirebaseMessaging {
     /** The token of this installation, or null while Firebase cannot be reached. */
     var current: String? = "first"
     var asked = 0
+    /** Why Firebase gives no token. */
+    var refusal = Exception()
 
     fun getInstance() = apply { check(FirebaseApp.starts > 0) { "Default FirebaseApp is not initialized" } }
     val token: Task<String>
-        get() = Task(runCatching { checkNotNull(current) { "SERVICE_NOT_AVAILABLE" } }).also { asked++ }
+        get() = Task(runCatching { current ?: throw refusal }).also { asked++ }
     fun deleteToken(): Task<Void?> = Task<Void?>(Result.success(null)).also { current = null }
 }
 

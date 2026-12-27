@@ -1176,8 +1176,15 @@ message `native provider declined the request`.
 
 On Android, a Kotlin operation can throw
 `exact.android.ExactPermissionDenied(message)` for a refused permission. The
-app gets the code `PermissionDenied` and the message
-`Android module operation failed`. Your own message stays private.
+app gets the code `PermissionDenied`. Your own message stays private. For another
+failure that the app can act on, throw
+`exact.android.ExactCallFailure(code, reason)`, as in
+`ExactCallFailure("Unavailable", "The meter is off. Turn it on and try again")`.
+The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
+`code` and `message` from the error, and Contract reads them from
+`failure(value)`. The app can show or log the reason, so put no token or address
+in it. Any other exception gives the message `Android module operation failed`
+and no code of its own.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
