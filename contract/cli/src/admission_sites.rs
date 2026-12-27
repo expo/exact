@@ -830,7 +830,7 @@ impl SourceMap {
         for (word, &span) in &sites.list_looks {
             errors.extend(list_look_error(target, word, span));
         }
-        for only in &crate::module_targets::APPLE_ONLY {
+        for only in crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
         if let Some(span) = sites

@@ -20,7 +20,7 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 15] = [
+pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::button_role,

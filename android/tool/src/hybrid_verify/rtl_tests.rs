@@ -58,7 +58,6 @@ fn an_apk_supports_right_to_left_layouts_exactly_with_the_language() {
             surfaces: false,
             min_sdk: 29,
             allow_cleartext: false,
-            surfaces: false,
         };
         let mut tools = MockTools::plain(&exp.package, false);
         for name in ["create", "refresh"] {
