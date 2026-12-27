@@ -81,6 +81,11 @@ private class ShapedLines(
         return rtl(unitAt(glyphs.start))
     }
 
+    override fun line(y: Float, out: RectF) {
+        val line = (GlyphTextRenderer.clusterAt(doc, 0f, y / density) ?: return out.setEmpty()).line
+        out.set(line.originX * density, line.originY * density, (line.originX + line.used) * density, (line.originY + line.height) * density)
+    }
+
     override fun highlight(start: Int, end: Int, out: Path) {
         out.reset()
         val boxes = GlyphTextRenderer.selectionRects(doc, byteAt(start), byteAt(end), ::edge)

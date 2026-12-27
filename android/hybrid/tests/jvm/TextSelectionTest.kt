@@ -23,9 +23,10 @@ private const val FIELD = 5
 private const val PARAGRAPH = 6
 private const val GUIDE = 8
 
-/** A canvas with its clipboard, the presses that it sent and what a screen reader hears. */
+/** A canvas with its clipboard, the presses that it sent, what a screen reader hears and what the app hears of a selection. */
 internal class SelectionDesk(
     val canvas: ExactCanvasView, val copied: () -> String?, val presses: List<Int>, val events: MutableList<AccessibilityEvent>,
+    val reports: MutableList<String>,
 )
 
 private fun range(text: String, at: Int) = checkNotNull(SelectedText.word(text, at)) { "no word at $at of $text" }
@@ -86,10 +87,13 @@ private class Reader(create: (SceneState) -> SelectionDesk) {
         for ((id, words) in listOf(7 to "Read ", GUIDE to "the guide", 9 to " now")) scene.nodes.getValue(id).text = words
     }
 
-    private val made = create(scene)
+    val made = create(scene)
     val canvas = made.canvas
     val copied get() = made.copied()
     val presses get() = made.presses
+
+    /** What the app heard of selections since the last time. */
+    fun reports() = made.reports.map { it.replace(".0", "") }.also { made.reports.clear() }
     val selected get() = scene.selection?.range?.toString()
     val menu get() = canvas.javaClass.getField("menuForTest").get(canvas) as ActionMode?
 
@@ -449,6 +453,41 @@ private fun Reader.accents() {
     expect("the handle was at the letter", "x")
 }
 
+/** The app hears each new range of a paragraph once, with the text that a copy gives. */
+private fun Reader.reported() {
+    val words = "Read the \ud83d\ude42 now"
+    scene.nodes.getValue(GUIDE).text = "the \ud83d\ude42"
+    canvas.primitives.drawParagraph(null, scene, scene.nodes.getValue(PARAGRAPH), 200f, 0)
+    hold(30, 310)
+    requireHybridEquals(listOf("6 0 4 none change 20 300 40 20\nRead"), reports(), "a word")
+    menuAt()
+    down(65, 330)
+    move(125, 330)
+    val moved = scene.selection!!.range!!
+    requireHybridEquals(words.substring(0, 11), "$moved", "the end takes all of the emoji")
+    requireHybridEquals(listOf("6 0 11 none change 20 300 110 20\n$moved"), reports(), "a range over two runs")
+    made.events.clear()
+    move(126, 330)
+    up(126, 330)
+    requireHybridEquals(emptyList<String>(), reports(), "the same range again")
+    requireHybridEquals(0, made.events.size, "a screen reader hears no more either")
+    choose(android.R.id.copy)
+    requireHybridEquals(words.substring(0, 11), copied, "the copy")
+    requireHybridEquals(listOf("6 0 0 none change\n"), reports(), "nothing is selected")
+    check(set(5, 14, PARAGRAPH))
+    requireHybridEquals(listOf("6 5 14 none change 70 300 90 20\n${words.substring(5, 14)}"), reports(), "a screen reader selects")
+    requireHybridEquals(listOf(5 to 14), heard(AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED), "and hears it")
+    check(scene.endSelection(canvas))
+    reports()
+
+    // The second line is cut at the edge of the page. The stand-in has one box around the lines.
+    write("Copy this whole note and this")
+    scene.nodes.getValue(PAGE).height = 130f
+    check(set(5, 24))
+    val lines = "20 100 30 20 20 120 30 10"
+    requireHybridEquals(listOf("2 5 24 none change $lines\nthis whole note and"), reports(), "a box for each line")
+}
+
 /** Draw [count] frames of 16 ms, or fewer when the canvas asks for no more. */
 private fun Reader.frames(count: Int): Int {
     val asked = canvas.javaClass.getField("frameForTest")
@@ -633,6 +672,7 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
     reader { screenReader() }
     reader { recycled() }
     reader { pastTheEdge() }
+    reader { reported() }
     reader {
         hold(140)
         expect("a long press on a word", "note")

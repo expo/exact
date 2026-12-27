@@ -34,10 +34,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let (field, secure) = match self.view.sites.site(session.core(), slot) {
             Some((Kind::Field, site)) => (true, self.is_secure_slot(session, slot, site)),
-            Some((Kind::Text, _)) if cfg!(exact_host_appkit) => (false, false),
+            Some((Kind::Text, _)) if cfg!(any(exact_host_appkit, exact_android_canvas)) => {
+                (false, false)
+            }
             _ => return Verdict::Dropped,
         };
-        if !current && (kind != EventKind::Selectionchange || !field || secure) {
+        // An Android canvas reports from its own thread, so the app's answer to one range can
+        // overtake the next. It also reports the end of a selection whose text has changed.
+        let overtaken = cfg!(exact_android_canvas) && !field;
+        if !current && !overtaken && (kind != EventKind::Selectionchange || !field || secure) {
             return Verdict::Dropped;
         }
         let Some(sample) =
@@ -49,7 +54,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         // The host reports a change once. Its offsets survive a new scene
         // only while the field still contains the reported text.
-        if !current {
+        if !current && field {
             let value = session
                 .reader()
                 .get(slot)
@@ -59,7 +64,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let session = self.session.as_mut().unwrap();
-        if !session.observe_selection(revision) {
+        // The canvas posts its reports in order, without numbers.
+        if !cfg!(exact_android_canvas) && !session.observe_selection(revision) {
             return Verdict::Dropped;
         }
         if session.handler(slot, kind).is_none() {

@@ -991,6 +991,13 @@ pub fn scroll_drags(p: &Plan) -> bool {
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
 }
 
+/// Whether an element hears its selection change.
+pub fn selection_events(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Selectionchange)
+}
+
 /// Whether an element hears a pointer go down, move, lift or be taken away.
 pub fn pointer_events(p: &Plan) -> bool {
     use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};

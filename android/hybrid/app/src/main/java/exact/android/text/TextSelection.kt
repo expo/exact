@@ -115,6 +115,9 @@ internal interface ShownLines {
     fun caret(gap: Int, leading: Boolean, out: RectF): Boolean
 
     fun highlight(start: Int, end: Int, out: Path)
+
+    /** Put the box of the line at [y] into [out]. */
+    fun line(y: Float, out: RectF)
 }
 
 private class PlatformLines(private val layout: Layout) : ShownLines {
@@ -146,6 +149,11 @@ private class PlatformLines(private val layout: Layout) : ShownLines {
     }
 
     override fun highlight(start: Int, end: Int, out: Path) = layout.getSelectionPath(start, end, out)
+
+    override fun line(y: Float, out: RectF) {
+        val line = layout.getLineForVertical(y.toInt())
+        out.set(layout.getLineLeft(line), layout.getLineTop(line).toFloat(), layout.getLineRight(line), layout.getLineBottom(line).toFloat())
+    }
 }
 
 /** A range of UTF-16 offsets in one text. Neither end splits a character or an atom, or crosses the other. */
@@ -275,6 +283,7 @@ internal class TextSelection(
     private var anchor = 0
     private var reportedStart = 0
     private var reportedEnd = 0
+    private val reports = if (SELECTION_EVENTS) SelectionReports(canvas) else null
 
     private fun collect() {
         if (TEXT_GROUPS && document == null) document = scene.selectionOwner(node)?.let { Document(it, scene) }
@@ -466,9 +475,10 @@ internal class TextSelection(
         changed()
     }
 
-    /** Draw the new range and tell a screen reader about it. */
+    /** Draw the new range and tell a screen reader and the app about it. */
     private fun changed() {
         tellSelection()
+        if (SELECTION_EVENTS) reports?.report()
         redraw()
     }
 
@@ -726,6 +736,12 @@ internal class TextSelection(
         scene.tellSelection(canvas, node)
     }
 
+    private fun SelectionReports.report() {
+        val shown = scene.selection === this@TextSelection
+        val parts = if (shown) document?.blocks?.keys ?: setOf(node) else emptySet()
+        for (part in told + parts) tell(scene, part, if (shown) local(part) else null, toView, clip) { lines(part) }
+    }
+
     private fun redraw() {
         if (TEXT_GROUPS && document != null) {
             for (part in document!!.blocks.keys) scene.markEnclosingRowDirty(part.id)
@@ -744,6 +760,7 @@ internal class TextSelection(
         if (Build.VERSION.SDK_INT >= 33) back?.let { canvas.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(it) }
         back = null
         tellSelection()
+        if (SELECTION_EVENTS) reports?.report()
         redraw()
     }
 

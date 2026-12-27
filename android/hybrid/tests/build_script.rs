@@ -1247,6 +1247,7 @@ printf '%s' "$rustflags""#
         "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-selection-events",
         "--has-text-groups",
         "--has-resize",
         "",
@@ -1267,6 +1268,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_selection_events ",
             "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""
