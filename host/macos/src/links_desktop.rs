@@ -305,7 +305,7 @@ struct MacExportCommand {
         else "let macMouseActivation: UInt32? = nil\n");
     emit_window_page(selected, header, swift);
     emit_video_and_world_links(selected, swift);
-    emit_form_control_links(selected, swift);
+    emit_form_control_links(selected, header, swift);
     emit_box_shadow_links(selected, swift);
     swift_sources!(swift; selected.archive_plan.inline_atoms => [
         include_str!("../../../apple/fonts/AtomPill.swift"),
@@ -733,7 +733,7 @@ struct MacVideoSeek {{
     }
 }
 
-fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
+fn emit_form_control_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources!(swift; selected.archive_plan.select_control => [r#"let macTracksSelectPicks = macCoreOffMain
 typealias MacSelectPicks = Set<UInt32>
 
@@ -778,11 +778,13 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/ColorWell.swift")
             ];
         }
-        swift.push_str(if selected.archive_plan.slider_limits {
-            "@inline(__always) func linksSliderLimits() -> Bool { true }\n"
-        } else {
-            "@inline(__always) func linksSliderLimits() -> Bool { false }\n"
-        });
+        swift.push_str(include_str!("../../../apple/swift/RangeSteps.swift"));
+        exact_apple_tool::build::emit_slider_limits(
+            selected.archive_plan.slider_limits,
+            false,
+            header,
+            swift,
+        );
         swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
             else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
         swift_sources!(swift; selected.range_text => [include_str!("../swift/SliderText.swift")]

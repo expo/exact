@@ -83,7 +83,7 @@ pub(in super::super) fn sanitize_range_value(
 }
 
 /// Keep the step grid anchored at the track minimum. An inverted pair disables selection.
-#[cfg(all(exact_native, any(not(exact_core_product), exact_slider_limits)))]
+#[cfg(all(exact_native, exact_slider_limits))]
 pub(in super::super) fn slider_limits(properties: &Properties) -> Option<(f64, f64)> {
     let set = properties.carried()?;
     let low = range_number(set.as_ref(), PropId::EnabledMin);

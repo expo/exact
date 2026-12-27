@@ -199,7 +199,6 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
             (plan.slider_neutral, "exact_slider_neutral"),
-            (plan.slider_limits, "exact_slider_limits"),
             (plan.bound_path, "exact_bound_path"),
             (plan.uikit.vector_clips, "exact_vector_clips"),
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
@@ -688,6 +687,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
+        (plan.slider_limits, "exact_slider_limits"),
     ])
 }
 

@@ -89,3 +89,41 @@ fn a_neutral_value_is_a_number_on_a_range() {
         assert!(error.contains(named), "{to}: {error}");
     }
 }
+
+#[test]
+fn enabled_limits_take_numbers_only_on_sliders() {
+    for (name, alias) in [
+        ("-exact-enabled-min", "enabledMin"),
+        ("-exact-enabled-max", "enabledMax"),
+    ] {
+        let slider = PLAYER.replace("-exact-neutral-value", name);
+        for (source, expected) in [
+            (
+                slider.replace(&format!("{name}=1"), &format!("{name}=true")),
+                "takes a number",
+            ),
+            (
+                slider.replace(&format!("{name}=1"), &format!("{name}=\"bad\"")),
+                "takes a number",
+            ),
+            (slider.replace(name, alias), name),
+            (
+                slider.replace(
+                    "type=\"range\"",
+                    "type=\"range\" appearance=\"-exact-stepper\"",
+                ),
+                "on an `input type=\"range\"`",
+            ),
+            (
+                PLAYER.replace("`${speed}×`", &format!("\"Speed\" {name}=1")),
+                "on an `input type=\"range\"`",
+            ),
+        ] {
+            let error = contract::compile(&source).unwrap_err().to_string();
+            assert!(
+                error.contains(name) && error.contains(expected) && !error.contains("between"),
+                "{error}"
+            );
+        }
+    }
+}

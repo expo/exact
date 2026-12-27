@@ -151,7 +151,7 @@ fn range_actions_follow_the_authored_step() {
     locked = !locked
   view:
     column:
-      input type="range" min=50 max=200 step=stride value=level input=preview change=commit disabled=locked -exact-enabled-max=available -exact-neutral-value=normal aria-label="Level" width=240 height=28
+      input type="range" min=50 max=200 step=stride value=level input=preview change=commit disabled=locked -exact-enabled-max=available -exact-neutral-value=normal aria-label="Level" lang="fr" width=240 height=28
       button "Extend" press=extend aria-label="Extend"
       button "Refine" press=setStep("0.25") aria-label="Refine"
       button "Any step" press=setStep("any") aria-label="Any step"

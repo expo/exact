@@ -94,9 +94,7 @@ final class SceneSlider: UISlider {
   @objc private func moved() {
     if isTracking && dragStart == nil { begin() }
     var next = steps?.snapped(value) ?? value
-    if linksSliderLimits(),
-      let limits: ExactSceneSliderLimits = host?.snapshot?.row(identity.node, .sliderlimits)
-    {
+    if let limits = sliderLimits(host?.snapshot, identity.node) {
       next = limits.min > limits.max ? lastValue : min(limits.max, max(limits.min, next))
     }
     if steps != nil || next != value {

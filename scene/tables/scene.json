@@ -5461,8 +5461,8 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["min", "f32"],
-        ["max", "f32"]
+        ["min", "f32", "finite"],
+        ["max", "f32", "finite"]
       ]
     }
   ],

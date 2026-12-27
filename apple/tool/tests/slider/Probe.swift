@@ -1,19 +1,20 @@
 import UIKit
 
 func linksSliderText() -> Bool { true }
-func linksSliderLimits() -> Bool { true }
+func sliderLimits(_ scene: Snapshot?, _ id: UInt32) -> (min: Float, max: Float)? {
+  id == 7 ? scene?.limits : nil
+}
 func linksSliderNeutral() -> Bool { true }
 
 final class Snapshot {
   var item = ExactSceneNode()
   var form = ExactSceneFormControl(node: 7, flags: 4, value: 4, min: 2, max: 9, step: 2)
-  var limits: ExactSceneSliderLimits?
+  var limits: (min: Float, max: Float)?
   var valueText = ""
   var blocked = false
   var revision: UInt64 = 1
   func node(_ id: UInt32) -> ExactSceneNode? { id == 7 ? item : nil }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    if id == 7 && table == .sliderlimits { return limits as? T }
     return id == 7 && table == .formcontrol ? form as? T : nil
   }
   func name(_ id: UInt32) -> String { "Level" }
@@ -306,7 +307,7 @@ struct Probe {
     }
 
     snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 120, min: 0, max: 600, step: 1)
-    snap.limits = ExactSceneSliderLimits(node: 7, min: 0, max: 180)
+    snap.limits = (0, 180)
     host.syncSliderFace(7)
     let beforeLimits = host.values.count
     snap.limits?.max = 240
@@ -319,10 +320,27 @@ struct Probe {
     fire(.touchDown)
     slider.value = 500
     fire(.valueChanged)
+    slider.value = 500
+    fire(.valueChanged)
+    fire(.touchUpInside)
+    fire(.touchDown)
+    slider.value = 500
+    fire(.valueChanged)
     fire(.touchUpInside)
     slider.accessibilityIncrement()
-    guard slider.value == 180, Array(host.values.dropFirst(beforeLimits)) == [180, 180] else {
+    guard Array(host.events.dropFirst(beforeLimits)) == [.controlinput, .controlchange],
+      slider.value == 180, Array(host.values.dropFirst(beforeLimits)) == [180, 180]
+    else {
       exit(48)
     }
+    snap.form.value = 180
+    snap.form.step = 5
+    snap.limits?.min = 1
+    snap.limits?.max = 0
+    host.syncSliderFace(7)
+    slider.value = 500
+    fire(.valueChanged)
+    slider.accessibilityDecrement()
+    guard slider.value == 180, host.values.count == beforeLimits + 2 else { exit(48) }
   }
 }

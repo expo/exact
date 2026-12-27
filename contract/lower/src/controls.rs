@@ -260,7 +260,7 @@ pub(crate) fn check_slider_values(
         if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
             return err(
                 "lower-attr-value",
-                format!("`{}` takes a number between `min` and `max`", a.name),
+                format!("`{}` takes a number", a.name),
                 a.span,
             );
         }
