@@ -49,3 +49,30 @@ fn the_icon_shows_the_number_only_with_the_permission() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "taps a local reminder on an owned iOS simulator"]
+fn reminder_opens_the_import() -> Result<()> {
+    let app = root().join("modules/packages/notifications/tests/route/app.contract");
+    let product = build::build_simulator_app("reminder-route", &app)?;
+    let out = build::product_directory("ui-tests").join("reminder-route");
+    let pin = pin();
+    let phone = Phone(simctl(&[
+        "create",
+        "exact3-g-notif-route",
+        pin.device_type,
+        pin.runtime,
+    ])?);
+    simctl(&["bootstatus", &phone.0, "-b"])?;
+    observer::install(&phone.0, &product.bundle)?;
+    let source = include_str!("app_badge/Home.swift")
+        .replace("BUNDLE_ID", &product.identifier)
+        .replace("func reminderRoute", "func test_reminderRoute");
+    let log = observer::observe(&phone.0, &out, &source, "Test Case")?;
+    assert!(
+        log.lines()
+            .any(|line| line.contains("reminderRoute") && line.contains("passed")),
+        "{log}"
+    );
+    Ok(())
+}

@@ -810,7 +810,7 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 accept `disablepictureinpicture`, and Android also accepts `poster`.
 
 `startTime` and `endTime` play one part of a video on the web and in a
-standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
+standalone iOS, Mac or Android app. Linux and Windows refuse both settings.
 A character can keep all its moves in one file and go from one to the next.
 
 ```contract
@@ -844,11 +844,15 @@ show the whole file.
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
 iOS and macOS keep the last valid selection (initially the whole file)
-without sending an error. They treat a nonfinite time as an omitted bound.
+without sending an error. Android plays the whole file for an invalid
+range, including a start at or beyond the end of the file. A development
+build logs a warning once per video. The native hosts treat a nonfinite
+time as an omitted bound.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
-  Before any other part, the last frame can stay for a frame or two.
+  Before any other part, the last frame can stay for a frame or two. On
+  Android it stays until the player has found the new place, also in a loop.
 - To start the new part at once, also call `fastSeek` with a time in it.
 - `loop=true` repeats the part until you set a new one.
 - `ended` fires each time a part ends and does not repeat. If no other
@@ -958,11 +962,11 @@ changes and when a new `src` is ready. Keep it apart from the state that
 player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `metadata`. Omit `waiting` and `playing` there. `exact check`
-refuses `currentTime` there. Call `fastSeek` instead, also before the
-sound has loaded. Playback pauses while another page covers the element,
-and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
-in a `dialog` plays only while the dialog is open.
+`playbackRate`, `currentTime` and `metadata`. Omit `waiting` and `playing`
+there. `fastSeek` also works before the sound has loaded. Playback pauses while
+another page covers the element, and `pause` does not fire. A modal sheet
+leaves it playing, and an `audio` in a `dialog` plays only while the dialog
+is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 On the web, iOS and Android, a level bar or a mouth can

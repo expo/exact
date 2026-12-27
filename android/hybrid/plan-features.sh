@@ -86,6 +86,7 @@ read_plan_features() {
         has_pull_refresh:--has-pull-refresh \
         has_reduced_motion:--has-reduced-motion \
         has_resize:--has-resize \
+        has_reveal_results:--has-reveal-results \
         has_root_settings:--has-root-settings \
         has_rounded_clips:--has-rounded-clips \
         has_route_sheets:--has-route-sheets \
@@ -124,6 +125,7 @@ read_plan_features() {
         has_video:--has-video \
         has_video_alpha:--has-video-alpha \
         has_video_controls:--has-video-controls \
+        has_video_part:--has-video-part \
         has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
         has_video_poster:--has-video-poster \

@@ -54,6 +54,7 @@ fn layout_pan_selects_captured_input_without_pointer_handlers() {
         )).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.pointer && selected.native_hints);
+        assert!(!selected.archive_plan.gestures);
         assert!(selected.captured.is_some_and(|inputs| inputs.shown));
         exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission).unwrap();
     }

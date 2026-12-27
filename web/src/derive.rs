@@ -136,7 +136,9 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                 Opcode::LoadSlot => scope.slot(
                     plan,
                     id,
-                    slots(plan).binary_search(&id).map_err(|_| "derive slot")?,
+                    slots(plan)
+                        .binary_search(&id)
+                        .map_err(|_| crate::bindings::missing::why(plan, id, code))?,
                 ),
                 Opcode::LoadDerive
                     if scope

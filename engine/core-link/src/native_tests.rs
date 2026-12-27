@@ -328,7 +328,11 @@ fn android_moves_a_video_or_an_audio_and_refuses_fast_seek_without_one() {
         .unwrap()
     };
     for target in android_targets() {
-        for player in ["audio \"song.mp3\"", "video \"clip.mp4\""] {
+        for player in [
+            "audio \"song.mp3\"",
+            "audio \"song.mp3\" currentTime=3",
+            "video \"clip.mp4\"",
+        ] {
             let plan = plan(&format!("      {player} id=track\n"));
             require_presenters(&plan, Some(target)).unwrap();
             let checked = crate::DYNAMIC
@@ -338,6 +342,15 @@ fn android_moves_a_video_or_an_audio_and_refuses_fast_seek_without_one() {
         }
         let error = require_presenters(&plan(""), Some(target)).unwrap_err();
         assert!(error.contains("`fastSeek` needs a `video`"), "{error}");
+    }
+    for (player, moves) in [
+        ("audio \"song.mp3\"", false),
+        ("audio \"song.mp3\" currentTime=3", true),
+        ("video \"clip.mp4\" currentTime=3", false),
+    ] {
+        let source = format!("component App\n  view\n    {player}\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(exact_core_plan::uses_media_seek(&plan), moves, "{player}");
     }
 }
 

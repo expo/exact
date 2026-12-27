@@ -61,6 +61,10 @@ fn select_checks_the_child_in_an_inactive_arm() {
             .unwrap();
         assert_eq!(admission.missing.get("select.child"), Some(&1));
         assert_eq!(sites, [AdmissionSite::Node(NodesId(outside as u32))]);
+        let flat = DYNAMIC
+            .admit_linked_on::<true, { !exact_core_plan::COMPONENTS }>(host, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(flat.missing, admission.missing);
     }
 }
 

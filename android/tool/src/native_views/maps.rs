@@ -146,7 +146,9 @@ pub(super) fn style(config: &serde_json::Value, app: &Path) -> Result<String> {
 }
 
 fn packed(config: &serde_json::Value, file: &str) -> Result<()> {
-    let mut listed = config["assets"].as_array().into_iter().flatten();
+    let own = config["host"]["android"]["assets"].as_array();
+    let all = config["assets"].as_array().into_iter().chain(own);
+    let mut listed = all.flatten();
     let packed = listed.any(|name| {
         name.as_str()
             .is_some_and(|name| Path::new(file).starts_with(Path::new(name.trim_end_matches('/'))))

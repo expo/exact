@@ -347,6 +347,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/KeyboardDismissalTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollDragsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/SnapChangesTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/InterruptedScrollTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/RevealResultsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/TileReorderTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
@@ -496,6 +498,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "ImageDataStub.kt"
                                 // It needs the page of an iframe.
                                 | "FrameTabsStub.kt"
+                                // It stands in for a part of EventStreams.kt.
+                                | "SocketStreamStub.kt"
                                 // Only a linear gradient needs the alias for its single ramp.
                                 | "BackgroundLayersStub.kt"
                                 // They stand in for parts of SelectMenu.kt.
@@ -789,6 +793,7 @@ object PlainStubParityTest {
         "PressFeedbackStubKt.class",
         "ProgressStubKt.class",
         "PullRefreshStubKt.class",
+        "RevealResultsStubKt.class",
         "RoundedClipsStubKt.class",
         "SceneOverflowStubKt.class",
         "ScrollClipStubKt.class",
@@ -1224,6 +1229,8 @@ object PlainStubParityTest {
     );
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
+    stub_video_kt
+        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoPositions.kt"));
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
     stub_video_kt.push(java.join("media/PlaybackServiceStub.kt"));

@@ -68,6 +68,7 @@
 -keep class exact.android.StreamNative {
     public static native <methods>;
 }
+-keep class exact.android.SocketStream
 -keep class exact.android.PageNative {
     public static native <methods>;
 }

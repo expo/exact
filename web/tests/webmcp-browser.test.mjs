@@ -89,9 +89,10 @@ const standIn = page => page.addInitScript(() => {
   };
   globalThis.agent = {
     list: () => [...tools.values()].map(({tool, options}) => ({...tool, options})),
-    start(name, input) {
+    // `client` has what else this browser passes to a call.
+    start(name, input, client) {
       const control = new AbortController();
-      const answer = tools.get(name).execute(input, {signal: control.signal});
+      const answer = tools.get(name).execute(input, {signal: control.signal, ...client});
       return calls.push({control, answer}) - 1;
     },
     cancel: call => calls[call].control.abort(),
@@ -124,7 +125,7 @@ async function describes(page) {
   await standIn(page);
   await page.goto('https://app.test/');
   const tools = await page.evaluate(() => agent.list());
-  // `destroys` has no web face, and no option offers a tool to another origin.
+  // `clearList` has no web face, and no option offers a tool to another origin.
   expect(tools.map(tool => [tool.name, tool.title, tool.options])).toEqual([
     ['listItems', 'List Items', ['signal']],
     ['addItem', 'Add Item', ['signal']],
@@ -585,6 +586,133 @@ test('a browser without WebMCP and an app without a web face stay silent', async
   }, manifest(Object.fromEntries(apple)));
 }, 60000);
 
+const deleting = `component App:
+  state items: string[] = ["Milk", "Eggs"]
+  state deleted = 0
+  tool remove destroys "Remove an item for good." = remove
+    returns deleted
+    available when items.length > 0
+  tool count reads "Count the items." = count
+    returns items.length
+  action remove(name: string):
+    items = items.filter(i => i != name)
+    deleted = deleted + 1
+  action count
+  view:
+    column:
+      button "Clear" press=remove("Eggs")
+      text \`Deleted: \${deleted}\`
+      for i in items key=i:
+        text i
+`;
+const deletingFaces = {
+  remove: {title:'Remove Item', doors:['web'], parameters:{name:{title:'Name'}},
+    confirm:{message:'Remove this item for good?', cancel:'Keep it'}},
+  count: {title:'Count'},
+};
+const question = page => page.getByRole('alertdialog', {name:'Remove Item'});
+const declined = refused('declined', 'The person did not approve it');
+const open = async (page, input = {name:'Milk'}) => {
+  const started = await start(page, 'remove', input);
+  await question(page).waitFor();
+  return started;
+};
+const press = (page, name) => question(page).getByRole('button', {name, exact:true}).click();
+const untouched = async page => {
+  expect(await question(page).count()).toBe(0);
+  await page.getByText('Deleted: 0', {exact:true}).waitFor();
+  await page.getByText('Milk', {exact:true}).waitFor();
+};
+
+/** Each way in which the person refuses. */
+async function declines(page) {
+  await standIn(page);
+  await page.goto('https://app.test/');
+  for (const refuse of [() => press(page, 'Keep it'), () => page.keyboard.press('Escape'), () => page.keyboard.press('Enter')]) {
+    const started = await open(page);
+    await refuse();
+    expect(await answer(page, started)).toEqual(declined);
+    await untouched(page);
+  }
+}
+
+/** Each way in which the page cannot ask. */
+async function unasked(page) {
+  await standIn(page);
+  await page.goto('https://app.test/');
+  const silent = refused('person-required', 'The page could not ask the person');
+  // A browser's own answer is no approval.
+  for (const request of ['async () => true', "async () => { throw Error('no') }"]) {
+    expect(await page.evaluate(request => agent.answer(
+      agent.start('remove', {name:'Milk'}, {requestUserInteraction: (0, eval)(request)})), request)).toEqual(silent);
+    await untouched(page);
+  }
+  await page.evaluate(() => { delete HTMLDialogElement.prototype.showModal; });
+  expect(await call(page, 'remove', {name:'Milk'})).toEqual(silent);
+  await untouched(page);
+}
+
+test('a tool that destroys runs once the person approves it', () =>
+  exerciseSource(deleting, both, async (page, {show}) => {
+    await declines(page);
+    const [tool] = await page.evaluate(() => agent.list());
+    expect(tool.annotations).toMatchObject({readOnlyHint:false, destructiveHint:true, consequentialHint:true});
+    expect(tool.confirm).toBeUndefined();
+
+    // A call that cannot run asks nothing.
+    expect(await call(page, 'remove', {})).toEqual(refused('arguments', '`name` is missing'));
+
+    // The person sees the arguments that run, whatever the caller does to its object, and a later call waits.
+    await page.evaluate(() => { globalThis.sent = {name:'Milk'}; globalThis.asked = agent.start('remove', sent); });
+    await question(page).waitFor();
+    expect(await question(page).getByText('Name: Milk', {exact:true}).count()).toBe(1);
+    const description = await question(page).evaluate(node => document.getElementById(node.getAttribute('aria-describedby')).textContent);
+    expect(description).toContain('Remove this item for good?');
+    await page.evaluate(() => { sent.name = 'Eggs'; });
+    const later = await start(page, 'count');
+    await show('Deleted: 0');
+    await question(page).getByRole('button', {name:'Remove Item'}).evaluate(node => { node.click(); node.click(); });
+    expect(await answer(page, await page.evaluate(() => asked))).toEqual(ok(1));
+    expect(await answer(page, later)).toEqual(ok(1));
+    await show('Deleted: 1');
+    await show('Eggs');
+    expect(await question(page).count()).toBe(0);
+  }, manifest(deletingFaces)), 60000);
+
+test('a call that asks the person ends with its caller and with the page', () =>
+  exerciseSource(deleting, both, async page => {
+    await standIn(page);
+    await page.goto('https://app.test/');
+    const cancelled = await open(page);
+    await cancel(page, cancelled);
+    expect(await answer(page, cancelled)).toEqual(refused('cancelled', 'The caller cancelled it before it ran'));
+    await untouched(page);
+    const left = await open(page);
+    await page.evaluate(() => document.body.dispatchEvent(new Event('exact-retire')));
+    expect(await answer(page, left)).toEqual(refused('unavailable', 'The page has closed'));
+    await untouched(page);
+  }, manifest(deletingFaces)), 60000);
+
+test('the page asks inside the interaction that the browser grants, and never runs unasked', () =>
+  exerciseSource(deleting, [[]], async (page, {show}) => {
+    await unasked(page);
+    await page.reload();
+    const granted = await page.evaluate(() => {
+      globalThis.interactions = [];
+      return agent.start('remove', {name:'Milk'}, {async requestUserInteraction(ask) {
+        interactions.push('began');
+        await ask();
+        interactions.push('ended');
+      }});
+    });
+    await question(page).waitFor();
+    expect(await page.evaluate(() => interactions)).toEqual(['began']);
+    await press(page, 'Remove Item');
+    expect(await answer(page, granted)).toEqual(ok(1));
+    expect(await page.evaluate(() => interactions)).toEqual(['began', 'ended']);
+    await show('Deleted: 1');
+  }, manifest(deletingFaces)), 60000);
+
 /** Serve the published page with `from` replaced, and expect the check to refuse it. */
 const seeded = (name, source, faces, from, to, check) => test('seeded: ' + name, () =>
   exerciseSource(source, [[]], async (page, {file}) => {
@@ -600,3 +728,7 @@ seeded('a tool registered without its schema', shopping, shoppingFaces,
 seeded('a cancelled call that runs all the same', saving, savingFaces,
   "waiting.splice(at, 1);answer(call, 'refused', 'none', 'cancelled', null, 'The caller cancelled it before it ran');",
   '', cancels);
+seeded('a tool that deletes when the person refuses', deleting, deletingFaces,
+  'keep.onclick = dialog.onclose = decline;', 'keep.onclick = dialog.onclose = () => decide();', declines);
+seeded('a tool that deletes when the page cannot ask', deleting, deletingFaces,
+  '.then(unasked, unasked)', '.then(() => decide(), () => decide())', unasked);

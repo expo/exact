@@ -45,7 +45,7 @@ component App:
     )
     .unwrap();
     let cases = [
-        ("notes", "/notes/42", "42"),
+        ("notes", "/notes/42#cards", "42"),
         ("upgrade", "/removed", "Home"),
     ];
     for (name, _, _) in cases {

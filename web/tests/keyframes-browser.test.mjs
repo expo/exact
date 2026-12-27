@@ -651,6 +651,9 @@ const awning = `keyframes awningSway:
   35% transform="skewX(2deg) scaleY(1)"
   65% transform="skewX(-1deg) scaleY(1)"
   100% transform="skewX(0deg) scaleY(1)"
+keyframes settle:
+  from transform="translate(40px, 0) rotate(90deg) scale(2)"
+  to transform="none"
 component App:
   state taps = 0
   action tap:
@@ -661,6 +664,7 @@ component App:
       button "Sheet" appearance="none" width=100 height=100 testId="sheet" press=tap transform="skewX(30deg) scaleY(1.2)"
       text taps.toString() testId="taps"
       box width=100 height=100 testId="moves" transform=(taps == 0 ? "none" : "skewX(45deg)") transition="transform 200ms linear"
+      box width=100 height=100 testId="settles" animation="settle 1000ms linear both paused"
 `;
 
 async function checkTransform(page) {
@@ -700,6 +704,11 @@ async function checkTransform(page) {
   const sway = rows.filter(row => row[2] === rows[0][2] && row[0] !== 0.75);
   expect(sway.map(row => row[0])).toEqual([0, 0.25, 0.5, 1]);
   for (const [at, matrix] of sway) close(await box('awning', at * 1500), rect(200, 80, [100, 0], matrix));
+  // Such a list plays as the individual properties, to the same places.
+  for (const [ms, x, angle, scale] of [[0, 40, 90, 2], [500, 20, 45, 1.5], [1000, 0, 0, 1]]) {
+    const [cos, sin] = [Math.cos, Math.sin].map(f => scale * f(angle * Math.PI / 180));
+    close(await box('settles', ms), rect(100, 100, [50, 50], [cos, sin, -sin, cos, x, 0]));
+  }
   const tan = Math.tan(Math.PI / 6);
   close(await box('sheet'), rect(100, 100, [50, 50], [1, 0, 1.2 * tan, 1.2, 0, 0]));
   const sheet = await page.getByTestId('sheet').boundingBox();

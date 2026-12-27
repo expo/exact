@@ -84,6 +84,7 @@ PressDetailStubKt.class
 PressFeedbackStubKt.class
 ProgressStubKt.class
 PullRefreshStubKt.class
+RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class
 RouteZoomStubKt.class
@@ -103,6 +104,7 @@ SharedElementsStubKt.class
 ShortcutsStubKt.class
 SliderStubKt.class
 SnapChangesStubKt.class
+SocketStreamStubKt.class
 SoundsStubKt.class
 SpinbuttonStubKt.class
 StateWordsStubKt.class
@@ -121,6 +123,7 @@ TogglesStubKt.class
 VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
+VideoPartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class
 VirtualHitTestStubKt.class
