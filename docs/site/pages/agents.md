@@ -123,7 +123,7 @@ component App:
 
 Give each tool a title under `intents.tools` in `app.json`. Here is the complete file for the shopping list.
 
-```json
+```json app.json
 {
   "name": "Shopping",
   "app": { "id": "com.example.shopping", "name": "Shopping" },
