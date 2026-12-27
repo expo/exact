@@ -185,7 +185,10 @@ fn run_slice_probe(slice: &str, adapter: &str, probe: &str, tag: &str) -> Result
         )
     })
     .and_then(|()| {
-        let out = Command::new(tmp.join("probe")).output().unwrap();
+        let out = Command::new(tmp.join("probe"))
+            .arg("--exact-background")
+            .output()
+            .unwrap();
         if out.status.success() && out.stdout == b"ok\n" {
             Ok(())
         } else {
@@ -428,4 +431,12 @@ fn a_tap_opens_its_page_on_a_mac() {
     assert_eq!(sources.matches(anchor).count(), 1);
     let error = run_slice_probe("local", &sources.replace(anchor, ""), &probe, "mac-lost");
     assert!(error.unwrap_err().contains("the tap opened no page"));
+    let anchor = "contains(\"--exact-background\")";
+    assert_eq!(sources.matches(anchor).count(), 1);
+    let asks = sources.replace(anchor, "contains(\"--none\")");
+    let error = run_slice_probe("local", &asks, &probe, "mac-asks").unwrap_err();
+    assert!(
+        error.contains("a hidden run asked for the permission"),
+        "{error}"
+    );
 }

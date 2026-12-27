@@ -36,6 +36,21 @@ import UserNotifications
     precondition(app.opened.isEmpty, "a dismissal opened a page")
     await deliver("/timers/1", action: UNNotificationDefaultActionIdentifier, to: center)
     precondition(app.opened == ["/timers/1"], "the tap opened no page")
+
+    // The test starts this program with `--exact-background`.
+    let call = CallContext(
+      sessionId: 7, generation: 1, owner: 0, requestId: 1, origin: .userGesture,
+      userActivation: true, foreground: true)
+    let note = ExactNotifications_ScheduleLocalArgs(
+      id: "tea", title: "Tea", requestPermission: true)
+    do {
+      try await session.scheduleLocal(context: call, args: note)
+      fatalError("a hidden run asked for the permission")
+    } catch ModuleCallError.permissionDenied {
+      precondition(center.prompts == 0)
+    } catch { fatalError("unexpected refusal") }
+    center.status = .authorized
+    try! await session.scheduleLocal(context: call, args: note)
     await session.destroy().value
     print("ok")
   }
