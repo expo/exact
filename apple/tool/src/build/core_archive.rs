@@ -130,6 +130,10 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (streams, "exact_event_streams"),
+        (
+            super::streams::sockets(&plan.event_streams),
+            "exact_socket_streams",
+        ),
         (plan.tier2, TIER2_TEXT),
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
