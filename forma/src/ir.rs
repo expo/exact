@@ -207,6 +207,10 @@ fn body(f: &Folding) -> String {
                     None => body.push_str("null"),
                 }
             }
+            if let Some(role) = &icon.role {
+                body.push_str(", \"role\": ");
+                string(role, &mut body);
+            }
             body.push('}');
         }
         body.push_str("\n  ]");
