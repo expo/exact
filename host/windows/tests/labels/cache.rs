@@ -123,14 +123,63 @@ fn seeded_a_kept_label_shows_what_a_new_window_draws() {
 
 #[test]
 fn seeded_a_label_larger_than_the_frame_is_drawn_without_being_kept() {
-    let source = r#"component App:
+    // Some lines have ink at both edges of the frame, so a run could go on into the next line.
+    for (ink, dpi) in [("#223344", 96), ("#22334480", 96), ("#223344", 192)] {
+        let source = format!(
+            r#"component App:
   view:
     column width=200 height=120:
-      text "Wagon" font-size=72 line-height="100px"
-"#;
-    let [short, tall] = [40, 120].map(|height| open(source, (200, height), 96));
-    assert!(kept(&short).is_empty() && kept(&tall).len() == 1);
-    let [short, tall] = [&short, &tall].map(|d| &d.host.presented().unwrap().frame.pixels);
-    assert!(short.iter().any(|&p| p != short[0]));
-    assert!(short[..] == tall[..short.len()]);
+      text "mil ———" font-size=72 line-height="60px" white-space="nowrap" color="{ink}"
+"#
+        );
+        let [short, tall] =
+            [50, 120].map(|height| open(&source, (200 * dpi / 96, height * dpi / 96), dpi));
+        assert!(kept(&short).is_empty() && kept(&tall).len() == 1);
+        let [short, tall] = [&short, &tall].map(|d| &d.host.presented().unwrap().frame.pixels);
+        assert!(short.iter().any(|&p| p != short[0]));
+        assert!(short[..] == tall[..short.len()], "{ink} at {dpi}");
+    }
+}
+
+#[test]
+fn seeded_the_quick_blend_gives_the_pixels_of_the_exact_one() {
+    for alpha in 0..=255 {
+        for under in 0..=255 {
+            for ink in [
+                alpha << 24,
+                alpha * 0x0101_0101,
+                alpha << 24 | alpha / 2 << 8,
+            ] {
+                let pixel = 0xff00_0000 | under << 16 | (255 - under) << 8 | under;
+                let mut exact = pixel;
+                super::blend(&mut exact, ink, 255);
+                assert_eq!(super::cover(pixel, ink), exact, "{ink:x} over {pixel:x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_the_labels_that_enter_take_one_drawing() {
+    // The CPU draws the button itself, and the walk records the labels after it.
+    let source = r##"component App:
+  view:
+    column width=300 height="100%":
+      text "Head"
+      button "Next" width=80 height=30
+      list flex-grow=1 flex-basis=0:
+        for n in range(200) key=n:
+          li height=24:
+            text `Message ${n}` white-space="nowrap"
+"##;
+    let mut display = open(source, (300, 400), 96);
+    let drawings = |display: &Display| {
+        let labels = display.view.labels.as_ref().unwrap();
+        labels.software.as_ref().unwrap().drawings
+    };
+    let before = (kept(&display).len(), drawings(&display));
+    let wheel = Wheel(100, 200, 96.);
+    display.dispatch(wheel, |f, _| Ok(f)).unwrap();
+    assert!(kept(&display).len() >= before.0 + 4);
+    assert_eq!(drawings(&display), before.1 + 1);
 }

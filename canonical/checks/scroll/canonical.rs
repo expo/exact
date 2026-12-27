@@ -1,8 +1,12 @@
 //! A list of product cards, drawn by the canonical renderer in a Mac window and scrolled by a
 //! script. `README.md` says what it measures. Elsewhere it only says what the page takes.
+#[cfg(target_os = "macos")]
+mod layers;
 mod list;
 #[path = "../../../painted/tests/support/mod.rs"]
 mod support;
+#[cfg(target_os = "macos")]
+mod tiled;
 #[cfg(target_os = "macos")]
 mod window;
 

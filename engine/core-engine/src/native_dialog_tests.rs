@@ -311,6 +311,72 @@ component App:
     assert_eq!(host.engine.url(), "/next");
 }
 
+/// A hint of styled runs leaves its siblings where a page without it has them, and keeps the
+/// width of its runs for the panel that shows it.
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_hint_of_styled_runs_takes_no_room_closed_or_open() {
+    use exact_engine_api::{DialogAction, DialogCommands};
+    let page = |hint: &str| {
+        presented(&format!(
+            r#"component App:
+  action show:
+    showPopover("tip", source="show")
+  action hide:
+    hidePopover("tip")
+  view:
+    column gap=8:
+      button "Show" id="show" press=show testId="show"
+      button "Hide" press=hide testId="hide"
+      text "Before" testId="before"
+{hint}
+      text "After" testId="after"
+      column id="other" popover="auto":
+        text "Panel"
+"#
+        ))
+    };
+    let frames = |host: &mut Host| {
+        ["before", "after"].map(|name| {
+            let id = host.node(name);
+            let node = host.scene.item(id).unwrap().node;
+            [node.x, node.y, node.width, node.height]
+        })
+    };
+    let runs = |name: &str| {
+        format!(
+            r#"      {name} id="tip" popover="hint" testId="tip":
+        text "More " font-weight=700
+        text "about this" font-style="italic""#
+        )
+    };
+    let plain = r#"      column id="tip" popover="hint" testId="tip":
+        text "More about this""#;
+    let without = frames(&mut page(plain));
+    for name in ["text", "p"] {
+        let mut host = page(&runs(name));
+        let tip = host.node("tip");
+        for (press, action) in [
+            (None, None),
+            (Some("show"), Some(DialogAction::Show)),
+            (Some("hide"), Some(DialogAction::Hide)),
+        ] {
+            if let Some(press) = press {
+                assert!(host.apply(&Op::Press(press)).contains("Accepted"));
+                host.apply(&Op::Take);
+                let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+                let sent: Vec<_> = commands.iter().map(|c| (c.target, c.action)).collect();
+                assert_eq!(sent, [(tip, action.unwrap())], "{name}");
+                let open = if press == "show" { &[tip][..] } else { &[] };
+                host.engine.set_presented_dialogs(open);
+            }
+            assert_eq!(frames(&mut host), without, "{name} {press:?}");
+            // 15 characters at half of 16 points.
+            assert_eq!(host.scene.item(tip).unwrap().node.width, 120., "{name}");
+        }
+    }
+}
+
 #[test]
 fn repeated_targets_belong_to_the_invoking_row() {
     let mut host = presented(

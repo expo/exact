@@ -893,7 +893,7 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
 /// the document's own activation: the monolithic publication's script, its statements each
 /// where the split moved it, bound to the boot in place of `document.currentScript`. What the
 /// cold entry reads from its URL (a query, a malformed escape) is therefore read by the same
-/// code.
+/// code. Only a page with split views sends reads early.
 #[test]
 fn a_route_module_and_the_library_are_the_monolithic_activation() {
     for app in [NOTES, ROUTED, READ] {
@@ -917,6 +917,25 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
         let library = unwrapped(statements(library_of(&runtime).unwrap()));
         let templates = regions["templates"].as_object().unwrap().values();
         let views = views(templates.map(|path| read(path.as_str().unwrap())));
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(app);
+        let (plan, _) = contract::compile_path_mapped(&source.join("app.contract")).unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let early = crate::routes::requests::split_reads(&plan);
+        let early = [(false, false), (false, true), (true, false), (true, true)].map(
+            |(launch, startup)| {
+                let transport = crate::routes::requests::Transport {
+                    startup,
+                    mutations: !plan.mutations.is_empty(),
+                    split_reads: &early,
+                    ..Default::default()
+                };
+                crate::routes::requests::split_read_parts(launch, transport)
+            },
+        );
+        let without_early = |text: String| {
+            let parts = early.iter().flatten().filter(|(_, part)| !part.is_empty());
+            parts.fold(text, |text, (_, part)| text.replace(part, ""))
+        };
         let mut compared = 0;
         for (file, entry) in regions["entries"].as_object().unwrap() {
             let module = read(entry["template"].as_str().unwrap());
@@ -954,7 +973,7 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .iter()
                 .chain(&library)
                 .chain(&views)
-                .map(|s| unhandled(s).trim_end_matches(';').to_owned())
+                .map(|s| without_early(unhandled(s)).trim_end_matches(';').to_owned())
                 .collect();
             let mut monolithic: Vec<String> = statements(body)
                 .iter()

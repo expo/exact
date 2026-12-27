@@ -1,5 +1,6 @@
 //! Native gesture registration and style observation (LLP 1215.002).
 
+use super::program::SwipeHaptic;
 use super::{GestureDsl, GestureError, GestureRuntime, ProgramId};
 use crate::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -38,6 +39,17 @@ impl GestureRuntime {
         node: u64,
         dsl: &str,
     ) -> Result<(Vec<ProgramId>, GestureDsl), GestureError> {
+        self.register_host_with_default(engine, node, dsl, SwipeHaptic::Outward)
+    }
+
+    /// A host that plays cues only on request supplies its default for each unnamed choice.
+    pub fn register_host_with_default(
+        &mut self,
+        engine: &mut Engine,
+        node: u64,
+        dsl: &str,
+        default: SwipeHaptic,
+    ) -> Result<(Vec<ProgramId>, GestureDsl), GestureError> {
         let now = engine.now();
         for property in [
             Property::Translate,
@@ -59,6 +71,6 @@ impl GestureRuntime {
             );
             let _ = engine.set_transitions(node, Transitions(vec![spring]));
         }
-        self.register_dsl_with_clauses(node, dsl)
+        self.register_dsl_with_clauses(node, dsl, default)
     }
 }

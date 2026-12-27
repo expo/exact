@@ -33,6 +33,9 @@ impl Shaper for LateShaper {
         }
         m
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        self.with_shaper(|s| s.borrow_mut().primary(style))
+    }
     fn fallback(
         &mut self,
         text: &str,

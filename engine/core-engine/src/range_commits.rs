@@ -28,11 +28,26 @@ impl RangeCommit {
         let Ok(Value::List(args)) = Value::from_bytes(args) else {
             return None;
         };
-        let [Value::Record(range), Value::Option(replacement)] = args.as_slice() else {
+        let [Value::Record(range), Value::Option(replacement), bounds @ ..] = args.as_slice()
+        else {
             return None;
         };
         let [start, end, text] = range.as_slice() else {
             return None;
+        };
+        let saved = [start.as_number()? as u32, end.as_number()? as u32];
+        let offsets = match bounds {
+            [] => saved,
+            [Value::Number(a), Value::Number(b)] => {
+                let (start, end) = (*a as u32, *b as u32);
+                if start as f64 == *a && end as f64 == *b && start <= saved[0] && end >= saved[1] {
+                    [start, end]
+                } else {
+                    // A reversed range lets the editor check the text name before reporting invalid.
+                    [1, 0]
+                }
+            }
+            _ => return None,
         };
         // A press without an editor gives a range without a text, which every editor refuses.
         let mut words = text.as_str()?.split('.').map(|word| word.parse().ok());
@@ -40,7 +55,7 @@ impl RangeCommit {
         Some(Self {
             ticket,
             text: [word(), word(), word()],
-            offsets: [start.as_number()? as u32, end.as_number()? as u32],
+            offsets,
             replacement: (replacement.as_ref()).and_then(|text| text.as_str().map(Into::into)),
         })
     }

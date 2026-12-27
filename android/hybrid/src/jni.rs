@@ -73,6 +73,8 @@ mod dynamic_colours;
 mod exit;
 #[cfg(not(exact_no_gestures))]
 mod gestures;
+#[cfg(exact_app_secrets)]
+mod kept_secrets;
 #[cfg(exact_layout_motion)]
 mod layout;
 #[cfg(exact_orientationlock)]

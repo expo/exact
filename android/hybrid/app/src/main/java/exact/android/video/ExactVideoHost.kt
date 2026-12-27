@@ -538,6 +538,11 @@ internal class ExactVideoHost(
         }
     }
 
+    /** The bars of the controls lie above the canvas. Each comes into view as the old page over it goes. */
+    fun syncBars() {
+        for (binding in bindings.values) binding.controls?.syncGeometry(binding.view, binding.clipRect)
+    }
+
     private fun watchPlayback(binding: VideoBinding, spec: VideoSpec, forceRebuild: Boolean) {
         if (PLAYER_REPORTS && binding.spec !== spec) {
             reports?.watch(binding.nodeId, binding.generation, spec.src, spec.flags) { playhead(binding.nodeId) }

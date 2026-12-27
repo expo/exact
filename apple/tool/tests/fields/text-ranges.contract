@@ -32,6 +32,15 @@ component App:
         send result = commitTextRange(range=range, replacement=some(text))
       none:
         answer = "nothing"
+  action example:
+    note = "今日と今日"
+  action convert(start: number, reading: string?):
+    asked = asked + 1
+    match pending:
+      some(saved):
+        send result = commitTextRange(range=saved, start=start, end=saved.end, replacement=reading)
+      none:
+        answer = "nothing"
   action arm:
     armed = true
   action late:
@@ -59,9 +68,18 @@ component App:
     shown = shown == "a" ? "b" : "a"
   view:
     column padding=80 gap=8 width="100%":
-      textarea id="note" bind=note readonly=locked aria-label="Note" testId="note" width=240 height=60
+      textarea id="note"
+        bind=note
+        readonly=locked
+        aria-label="Note"
+        testId="note"
+        width=240
+        height=60
       button "Edit Reading" aria-controls="note" -exact-menu="selection" press=keep testId="edit"
-      button "Keep" aria-controls="note" -exact-menu="selection only" press=keep testId="keep"
+      button "Convert to kana" aria-controls="note"
+        -exact-menu="selection only"
+        press=keep
+        testId="keep"
       for card in [current] key=card.id:
         Word(card=card, keep=keep, spell=spell)
       button "Put" press=put("せ\nい") testId="put"
@@ -72,9 +90,22 @@ component App:
       button "Rewrite" press=write("生と生。") testId="rewrite"
       button "Restore" press=write("生と生") testId="restore"
       button "Turn" press=turn testId="turn"
+      row:
+        button "Example" press=example testId="example"
+        button "Outside" press=convert(5, some("きょう")) testId="outside"
+        button "Preview" press=convert(3, none) testId="preview"
+        button "Apply" press=convert(3, some("きょう")) testId="apply"
       text said testId="said"
       text answer testId="answer"
       text `tick ${ticks}` testId="ticks"
 component Word(card: Card, keep: action(TextRange), spell: action(string)):
   view:
-    input id="word" value=card.word input=spell selectionchange=keep aria-label="Word" testId="word" padding=6 width=240 height=40
+    input id="word"
+      value=card.word
+      input=spell
+      selectionchange=keep
+      aria-label="Word"
+      testId="word"
+      padding=6
+      width=240
+      height=40

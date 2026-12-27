@@ -68,6 +68,23 @@ fn seeded_account_packages_bind_the_declared_login() {
     rejected(|a| a.project = Some("a".repeat(64)));
     rejected(|a| a.envelope.clear());
 
+    // The window answers `exactViewport` itself. Its focus stays with an ordinary page.
+    let reads = |source: &str, field: &str| {
+        let project = tempfile::tempdir().unwrap();
+        let app = std::fs::read_to_string(root.join("app.contract")).unwrap();
+        let read = format!(
+            "type Seen = {{ {field} }}\ncomponent Notes:\n  resource seen = {source}() as shape Seen"
+        );
+        std::fs::copy(root.join("app.json"), project.path().join("app.json")).unwrap();
+        let path = project.path().join("app.contract");
+        std::fs::write(&path, app.replacen("component Notes:", &read, 1)).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        package::describe(&root, compiled.envelope, login.clone(), false)
+            .and_then(|(app, p)| package::decode(&encode(&app, &p)?))
+    };
+    reads("exactViewport", "width: number").unwrap();
+    assert!(reads("exactPage", "hasFocus: bool").is_err());
+
     // A password sign-in has its own storage and package, with no browser settings.
     let mut password = saved.clone();
     let Some(Payload::Account(record)) = &mut password.payload else {
@@ -299,7 +316,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v7"));
+            .ends_with("/origin-commands-v8"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     }
     for source in [&source, &menu] {
@@ -312,7 +329,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v7"));
+            .ends_with("/origin-commands-v8"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     }
     for dialog in [
@@ -326,7 +343,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v7"));
+            .ends_with("/origin-commands-v8"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
         assert!(origin::decode(&encode(&ordinary, &plan).unwrap()).is_err());
     }
@@ -377,7 +394,7 @@ fn seeded_device_routes_keep_the_origin_boundary() {
     assert!(linked
         .provider(&routes)
         .protocol()
-        .ends_with("/origin-commands-v7"));
+        .ends_with("/origin-commands-v8"));
     origin::decode(&encode(&linked, &routes).unwrap()).unwrap();
     app.payload = Some(Payload::Device(link));
     assert!(origin::decode(&encode(&app, &plan).unwrap()).is_err());
@@ -389,9 +406,9 @@ fn seeded_collection_markdown_picks_an_editor_before_the_first_visit() {
         (
             "fixtures/local",
             Provider::OriginCommands,
-            "/origin-commands-v7",
+            "/origin-commands-v8",
         ),
-        ("release", Provider::AccountCommands, "/account-commands-v7"),
+        ("release", Provider::AccountCommands, "/account-commands-v8"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../apps/notes")
@@ -494,8 +511,18 @@ fn seeded_device_script_checks_the_envelope_and_exports_on_each_load() {
     assert!(package::decode(&package).is_err());
     assert!(exact_linux_api::script::decode(&package).is_err());
 
+    // A module that sends needs the presenter with a client.
+    assert_eq!(app.provider(&plan), Provider::OriginScript);
+    let sends = crate::script_requests::sends("heading");
+    let (sending, _) = origin::describe_script(dir, bytes.clone(), false, sends).unwrap();
+    assert_eq!(sending.provider(&plan), Provider::OriginScriptHttp);
+    let package = encode(&sending, &plan).unwrap();
+    origin::decode_sending(&package).unwrap();
+    assert!(origin::decode_script(&package).is_err());
+
     // A fresh digest cannot make the wrong export or collection usable.
     for payload in [
+        Payload::DeviceScript(bytes.clone(), crate::script_requests::sends("other")),
         Payload::DeviceScript(bytes.clone(), module("other")),
         Payload::DeviceScript(bytes.clone(), Vec::new()),
         Payload::DeviceScript(compile(&source), module("heading")),
@@ -533,7 +560,7 @@ fn seeded_account_script_binds_its_worker_without_changing_the_login_namespace()
         .unwrap()
         .bytes
     };
-    let prepare = |bytes, module| package::prepare(dir, bytes, login(dir), false, module);
+    let prepare = |bytes, module| package::prepare(dir, bytes, login(dir), false, module, "");
     assert!(prepare(bytes.clone(), None).is_err());
     assert!(prepare(plain.clone(), Some(code("heading"))).is_err());
     assert!(prepare(bytes.clone(), Some(code("whoAmI"))).is_err());

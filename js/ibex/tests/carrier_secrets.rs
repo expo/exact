@@ -179,6 +179,15 @@ fn send(carrier: &mut IbexAppCarrier, source: &str) -> String {
     call(carrier, source, source, args)
 }
 
+/// A host gives a call that may send `exact:http` requests to its HTTP worker. Keeping a secret
+/// sends nothing, so an action's send stays with the carrier that answers it.
+#[test]
+fn a_module_that_only_keeps_secrets_sends_no_request() {
+    let (carrier, _) = carrier();
+    let sent = issued("add", "add", vec![Value::str("entry")]);
+    assert!(!carrier.sends(&sent, sent.capability.kind()));
+}
+
 #[test]
 fn module_evaluation_reads_nothing_and_a_send_changes_the_store() {
     let (mut carrier, store) = carrier();

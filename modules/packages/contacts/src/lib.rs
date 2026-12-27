@@ -60,11 +60,10 @@ pub fn schema() -> ModuleSchema {
             }
         })
         .collect();
-    let text = || {
-        list(TypeRef::String {
-            max_bytes: Some(4096),
-        })
+    let part = || TypeRef::String {
+        max_bytes: Some(4096),
     };
+    let text = || list(part());
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -72,18 +71,53 @@ pub fn schema() -> ModuleSchema {
         doc: "Let a person choose contacts in the system's picker.".into(),
         allowed_profiles: vec![],
         coordinators: vec![],
-        shapes: vec![ShapeDecl {
-            name: "ContactInfo".into(),
-            fields: vec![
-                field("name", text(), false, "Display names."),
-                field("email", text(), false, "Email addresses."),
-                field("tel", text(), false, "Telephone numbers as written."),
-            ],
-            doc: "The requested properties of one contact. The others are empty.".into(),
-        }],
+        shapes: vec![
+            ShapeDecl {
+                name: "ContactAddress".into(),
+                fields: vec![
+                    field("addressLine", text(), false, "The street, one line each."),
+                    field(
+                        "dependentLocality",
+                        part(),
+                        false,
+                        "A district of the city.",
+                    ),
+                    field("city", part(), false, "The city."),
+                    field("region", part(), false, "The state or province."),
+                    field("postalCode", part(), false, "The postal code."),
+                    field(
+                        "country",
+                        part(),
+                        false,
+                        "The ISO 3166-1 code, or the name as written.",
+                    ),
+                ],
+                doc: "A postal address. A part that the contact does not have is empty.".into(),
+            },
+            ShapeDecl {
+                name: "ContactInfo".into(),
+                fields: vec![
+                    field("name", text(), false, "Display names."),
+                    field("email", text(), false, "Email addresses."),
+                    field("tel", text(), false, "Telephone numbers as written."),
+                    field(
+                        "address",
+                        list(named("ContactAddress")),
+                        false,
+                        "Postal addresses.",
+                    ),
+                ],
+                doc: "The requested properties of one contact. The others are empty.".into(),
+            },
+        ],
         enums: vec![EnumDecl {
             name: "ContactProperty".into(),
-            members: vec!["name".into(), "email".into(), "tel".into()],
+            members: vec![
+                "name".into(),
+                "email".into(),
+                "tel".into(),
+                "address".into(),
+            ],
             doc: "What the app receives of each contact.".into(),
         }],
         slices: vec![SliceDecl {
