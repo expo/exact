@@ -252,6 +252,17 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             0,
         ),
         (
+            &["apple-native-control-sequences", "defects-ios-simulator"],
+            r#"directory="$CARGO_TARGET_DIR/rust-native-keys"
+snapshot="$CARGO_TARGET_DIR/remap-rustc-$digest"
+mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
+  --target-dir "$directory" --config toolchain/device/release.toml \
+  --config "build.rustflags=['--cfg','exact_key_routes']" \
+  --config "build.build-dir='$directory/inputs-$digest'" --config "build.rustc-wrapper='$snapshot'""#,
+            0,
+        ),
+        (
             &["apple-tool-product-paths-ignored"],
             r#"directory="$CARGO_TARGET_DIR/rust-defaults"
 snapshot="$directory/remap-rustc-$digest"
