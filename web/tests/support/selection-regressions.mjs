@@ -666,6 +666,40 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       expect(gap).toBeLessThanOrEqual(4);
       expect(moved).toBe(0);
     });
+    // The zoom turns 0.4px into a border of a third of a pixel. The outer and client widths then round to the same number.
+    const keepsEdges = seed => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const sheet = document.createElement('style');
+      sheet.textContent = '#entry.bar::-webkit-scrollbar{width:15px}';
+      document.head.append(sheet);
+      document.body.style.zoom = '3';
+      const kept = {};
+      for (const [name, edge] of [['hairline', 'border:0.4px solid;scrollbar-width:none'], ['scrollbar', 'border:0']]) {
+        entry.className = name === 'scrollbar' ? 'bar' : '';
+        // A row fits exactly without the edge and wraps with it.
+        entry.style.cssText = 'box-sizing:border-box;width:24ch;height:100px;font:16px/20px monospace;padding:0;overflow-wrap:anywhere;' + edge;
+        entry.focus();
+        entry.setSelectionRange(${text.length - 1}, ${text.length - 1});
+        entry.scrollTop = entry.scrollHeight;
+        await frame();
+        const taken = entry.offsetWidth - entry.clientWidth;
+        entry.style.width = '12ch';
+        await frame();
+        kept[name] = [taken, entry.scrollHeight - entry.scrollTop - entry.clientHeight <= 4];
+        entry.blur();
+      }
+      return kept;
+    })()`), seed && {seed});
+    test(`${mode} a resized textarea keeps the caret beside a border or a scrollbar`, async () => {
+      expect(await keepsEdges()).toEqual({hairline:[0, true], scrollbar:[15, true]});
+    });
+    for (const [name, part, lost] of [
+      ['border', "&&style.borderInlineWidth==='0px'", 'hairline'],
+      ['scrollbar', 'width===n.offsetWidth&&', 'scrollbar'],
+    ]) test(`${mode} seed: a copy that ignores the ${name}`, async () => {
+      const kept = await keepsEdges(patch(part, ''));
+      expect(Object.keys(kept).filter(key => !kept[key][1])).toEqual([lost]);
+    });
     test(`${mode} a zoomed textarea keeps a visible caret deep in the draft`, async () => {
       const lines = 2048;
       const scroll = await resizeProbe(`
