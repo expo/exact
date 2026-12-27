@@ -462,6 +462,7 @@ fn loaded_scroll_policies_require_a_capable_template() {
                 ("", r#"status-bar-animation="fade""#),
                 (bars, r#"status-bar-style="auto""#),
                 (bars, "system-bars-hidden=false"),
+                (bars, r#"-exact-defer-system-gestures="bottom""#),
                 (scroll, r#"-exact-scroll-content-inset="12px 0 -3px""#),
                 (scroll, r#"-exact-scroll-inset-adjustment="never""#),
                 (scroll, r#"-exact-scroll-indicator-adjustment="none""#),

@@ -172,6 +172,52 @@ fn system_bars_follow_the_visible_route_and_presentation() -> Result<()> {
 }
 
 #[test]
+#[ignore = "reads UIKit controller preferences on an owned simulator"]
+fn fullscreen_defers_only_the_bottom_gesture_until_dismissed() -> Result<()> {
+    prepare_native()?;
+    let contract = super::fixture_attributes(
+        include_str!("painted_fullscreen.contract"),
+        r#"navigationPresentation="fullscreen""#,
+        r#"-exact-defer-system-gestures="bottom""#,
+    )
+    .unwrap();
+    let app = "gesture-edges";
+    let product = build::build_app_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        app,
+        &fixture(app, &contract),
+    )?;
+    let mut device = Simulator::named(&format!("gesture-edges-{}", std::process::id()))?;
+    let record = super::walk(
+        &mut device,
+        &product,
+        "/",
+        &[json!({"press":"Show overlay"}), json!({"press":"Dismiss"})],
+        "",
+    );
+    device.delete()?;
+    let record = record?;
+    let states = record["walk"].as_array().unwrap();
+    assert_eq!(states.len(), 3);
+    for (i, state) in states.iter().enumerate() {
+        assert_eq!(state["refusal"], "", "step {i}");
+        assert_eq!(state["gestureEdges"], 0, "presenter at step {i}");
+        assert_eq!(
+            state["sheetEdges"].as_u64(),
+            (i == 1).then_some(4),
+            "step {i}"
+        );
+    }
+    assert_eq!(states[1]["sheetHomeHidden"], false);
+    assert_eq!(states[1]["sheetBarsHidden"], false);
+    Ok(())
+}
+
+#[test]
 fn status_bar_sheet_text_clears_the_local_corners() {
     use exact_engine_api::*;
     // Shrink the label against each side so its intrinsic size exposes that side's padding.

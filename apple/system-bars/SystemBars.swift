@@ -5,6 +5,7 @@ import UIKit
 private struct BarChoice {
   var style: UIStatusBarStyle?
   var hidden: Bool?
+  var edges: UIRectEdge?
   var styleFade = false
   var hiddenFade = false
 }
@@ -17,6 +18,7 @@ extension BarOwner {
   fileprivate func install(_ next: BarChoice) {
     let previous = choice
     choice = next
+    if previous.edges != next.edges { setNeedsUpdateOfScreenEdgesDeferringSystemGestures() }
     let style = previous.style != next.style
     let hidden = previous.hidden != next.hidden
     guard style || hidden else { return }
@@ -34,6 +36,9 @@ extension BarOwner {
 private final class BarScreen: ScreenController, BarOwner {
   var choice = BarChoice()
   var declarations = Set<UInt32>()
+  override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+    choice.edges ?? super.preferredScreenEdgesDeferringSystemGestures
+  }
   override var preferredStatusBarStyle: UIStatusBarStyle {
     choice.style ?? super.preferredStatusBarStyle
   }
@@ -66,6 +71,12 @@ private final class BarScreen: ScreenController, BarOwner {
 
   private final class BarStack: BarStackBase, BarOwner {
     var choice = BarChoice()
+    override var childForScreenEdgesDeferringSystemGestures: UIViewController? {
+      choice.edges == nil ? super.childForScreenEdgesDeferringSystemGestures : nil
+    }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+      choice.edges ?? super.preferredScreenEdgesDeferringSystemGestures
+    }
     override var childForStatusBarStyle: UIViewController? {
       choice.style == nil ? super.childForStatusBarStyle : nil
     }
@@ -124,8 +135,10 @@ private final class BarScreen: ScreenController, BarOwner {
 @MainActor private struct BarWinners {
   var style: BarCandidate?
   var hidden: BarCandidate?
+  var edges: BarCandidate?
 
   mutating func add(_ next: BarCandidate) {
+    if next.row.deferred_edges != 0 && next.above(edges) { edges = next }
     if next.row.style != 0 && next.above(style) { style = next }
     if next.row.visibility != 0 && next.above(hidden) { hidden = next }
   }
@@ -133,6 +146,7 @@ private final class BarScreen: ScreenController, BarOwner {
   var choice: BarChoice {
     BarChoice(
       style: style?.style, hidden: hidden.map { $0.row.visibility == 2 },
+      edges: edges.map { UIRectEdge(rawValue: UInt($0.row.deferred_edges - 1)) },
       styleFade: style?.row.fade == 1, hiddenFade: hidden?.row.fade == 1)
   }
 }
