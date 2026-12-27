@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.net.Uri
 import android.util.Log
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
@@ -340,7 +341,7 @@ internal class ExactFrameHost(
             if (layoutParams.width == w && layoutParams.height == h) return
             // The engine drops a report for a width that it has left.
             if (layoutParams.width != w) fitted = ""
-            layoutParams = LayoutParams(w, h)
+            layoutParams = LayoutParams(w, h, Gravity.LEFT or Gravity.TOP)
             radii[0] = Float.NaN
         }
 

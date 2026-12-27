@@ -111,10 +111,11 @@ internal fun SceneState.showMenu(
     anchor.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     canvas.addView(anchor)
     anchor.layout(bounds.left, bounds.top, bounds.right, bounds.bottom)
+    // The menu opens at the leading edge of the anchor and reads in its direction.
+    val rtl = nodes.getValue(id).flags and FLAG_LAYOUT_RTL != 0
+    anchor.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
     val theme = if (dark) android.R.style.Theme_DeviceDefault else android.R.style.Theme_DeviceDefault_Light
     if (OPTION_LINES && hasLines(choices)) {
-        val rtl = nodes.getValue(id).flags and FLAG_LAYOUT_RTL != 0
-        anchor.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         menu.dismiss = showRows(
             ContextThemeWrapper(activity, theme), anchor, choices,
             { index -> choose(menu, choices, index, commit) }, { closed(menu, canvas, anchor) },

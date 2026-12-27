@@ -1,5 +1,6 @@
 package exact.android;
 
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.View.MeasureSpec;
@@ -62,7 +63,8 @@ final class FrameFitTest {
 
     private void layout() {
         host.sync();
-        var size = mount().getLayoutParams();
+        var size = (FrameLayout.LayoutParams) mount().getLayoutParams();
+        check(size.gravity == (Gravity.LEFT | Gravity.TOP), "a right-to-left window mirrors the frame's place");
         mount().measure(
                 MeasureSpec.makeMeasureSpec(size.width, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(size.height, MeasureSpec.EXACTLY));

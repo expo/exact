@@ -972,6 +972,7 @@ internal class ExactFieldHost(
                 ?: FrameLayout.LayoutParams(wPx, hPx)
             lp.width = wPx
             lp.height = hPx
+            lp.gravity = Gravity.LEFT or Gravity.TOP
             lp.leftMargin = lPx
             lp.topMargin = tPx
             // Measuring an editor scrolls its text back to the caret. A move alone does not need it.

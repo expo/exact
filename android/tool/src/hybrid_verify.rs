@@ -30,7 +30,7 @@ use exact_module_schema::{local, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+    check_cleartext, component_tree, rtl_locale, rtl_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1362,6 +1362,11 @@ pub(crate) fn verify_hybrid_with(
         "PlaybackService in DEX disagrees with the background playback of the plan. Rebuild the APK.");
     let tree = if playback {
         playback_tree(&tree)?
+    } else {
+        tree
+    };
+    let tree = if rtl_locale(&decoded_plan) {
+        rtl_tree(&tree)?
     } else {
         tree
     };

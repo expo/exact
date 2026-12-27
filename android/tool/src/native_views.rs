@@ -455,7 +455,8 @@ pub fn stage_hybrid(
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let plain_http = network::sends(module)?;
-    let needs_activity = orientation.is_some() || open_url.is_some() || folds || plain_http;
+    let rtl = crate::hybrid_verify::rtl_locale(plan);
+    let needs_activity = orientation.is_some() || open_url.is_some() || folds || plain_http || rtl;
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
@@ -785,7 +786,7 @@ pub fn stage_hybrid(
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
-    let (mut contributions, package) = libraries.publish(dir, permissions, playback)?;
+    let (mut contributions, package) = libraries.publish(dir, permissions, playback, rtl)?;
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
     }
@@ -888,6 +889,12 @@ pub fn stage_hybrid(
         let class = libraries::release_source(&marker, &contributions);
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
+    }
+    if rtl {
+        // After the preview, so that the release covers only what a library adds.
+        let rtl = "<application android:supportsRtl=\"true\"";
+        let manifest = manifest.replacen("<application", rtl, 1);
+        write(dir, "AndroidManifest.xml", &manifest)?;
     }
     fs::rename(dir, out).map_err(|e| format!("cannot publish Android sources: {e}"))?;
     Ok((sources, min_sdk))
