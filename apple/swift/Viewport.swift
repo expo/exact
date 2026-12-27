@@ -20,6 +20,11 @@ import UIKit
   class ViewportScroll: ViewportScrollBase {
     fileprivate weak var insetOwner: SessionView?
 
+    override func setContentOffset(_ offset: CGPoint, animated: Bool) {
+      cancelWidthReader(self)
+      super.setContentOffset(offset, animated: animated)
+    }
+
     private func horizontalTravel(_ inset: UIEdgeInsets) -> CGFloat {
       max(0, contentSize.width + inset.left + inset.right - bounds.width)
     }
@@ -451,6 +456,7 @@ import UIKit
         strip.rememberStripReader(.init(strip, destination: destination))
       }
       if axes & 2 != 0 {
+        cancelWidthReader(scroll)
         if scrollInsets.inspectorReader?.id == id { scrollInsets.inspectorReader = nil }
         // A new bottom request can coincide with UIKit’s clamp before the keyboard arrives.
         scrollInsets.floatingSearch[id] = nil
@@ -488,6 +494,7 @@ import UIKit
     }
     func retireScrollInset(_ id: UInt32, _ view: UIView?, keepingDisplay: Bool) {
       let port = view as? ViewportScroll
+      if let port { cancelWidthReader(port) }
       port?.insetOwner = nil
       port?.stripReader = nil
       let old = scrollInsets.remove(id)
@@ -1192,6 +1199,9 @@ extension SessionView {
 
   func scheduleViewportUpdate() {
     #if SCROLL
+      if safeAreaInsets != viewportInsets || contentRect.width != viewport.width {
+        rememberWidthReaders(self)
+      }
       // UIKit can move any port with native adjustment before the window
       // sample settles. Keep the first position of each padded document.
       if usesScrollPadding(self), !scrollInsets.applied.isEmpty,

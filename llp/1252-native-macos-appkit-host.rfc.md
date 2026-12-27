@@ -1773,17 +1773,20 @@ clip at 360.
 #### Reading across a width change
 
 When a resting list changes width away from either end, keep its first
-visible text at the same height in the viewport. For a paragraph that
-starts above the clip, follow the character near the horizontal centre
-of the first visible line through wrapping. Use the label's own layout.
+visible text at the same height in the viewport. In a plain list keep
+the distance into the label, up to its last visible pixel. In a windowed
+list, if a paragraph starts above the clip, follow the character near
+the horizontal centre of the first visible line through wrapping.
+Use the label's own layout.
 Ignore nested scroll views, and leave a position that the inspector
 reader holds to that reader. Only restore the same mounted label with
 unchanged text and row count. Apply authored positions and explicit
 reveals afterward.
 
-The Mail placement tests narrow and widen one row, rewrap a plain and a
-shaped paragraph, then resize at the end. Check the text position and the
-end on both session owners.
+The Mail placement tests narrow and widen a plain list seven points
+into a row, rewrap a plain and a shaped paragraph in windowed lists,
+then resize at the end. Check the text position and the end on both
+session owners.
 
 #### Jumping to the end of a list
 

@@ -742,6 +742,7 @@ fn build_at(
         };
         let reports = enabled(selection::reports);
         let scroll = reloadable || selection::native(&plan, "Scroll");
+        sources.swift(scroll || app == "notes", "list-placement/ReadingPosition");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }

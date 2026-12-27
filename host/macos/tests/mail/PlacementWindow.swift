@@ -168,12 +168,23 @@ extension ExactMacAppDelegate {
       let text = host.views[find("reading")!]!
       return text.convert(text.bounds, to: chat).minY
     }
+    let plain = list("plain")
+    let reply = host.views[find("plain-10")!]!
+    move("plain", 207)
+    wait("plain list settlement") { !plain.isLiveScrolling }
+    settle()
+    func checkReply(_ height: CGFloat) {
+      let box = reply.convert(reply.bounds, to: plain)
+      check(box.height == height && abs(box.minY + 7) <= 1, "plain reply moved to \(box)")
+    }
+    checkReply(20)
     let top = readingY()
     check(abs(top - 24) <= 1, "expected text near the top, got \(top)")
     for width: CGFloat in [180, 320] {
       press("side")
       wait("chat resized") { chat.frame.width == width }
       settle()
+      checkReply(width == 180 ? 40 : 20)
       check(abs(readingY() - top) <= 1, "text moved from \(top) to \(readingY()) on resize")
     }
     rest(at: 750)

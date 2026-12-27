@@ -5,7 +5,11 @@ fn scroll_methods() -> String {
     let source = include_str!("../../../swift/Applier.swift");
     let start = source.find("  #if SCROLL || NOTES").unwrap();
     let end = source.rfind("#if SCROLL && VIEWPORT").unwrap();
-    format!("extension SessionView {{\n{}\n", &source[start..end])
+    let reader = include_str!("../../../list-placement/ReadingPosition.swift");
+    format!(
+        "{reader}\nextension SessionView {{\n{}\n",
+        &source[start..end]
+    )
 }
 
 /// Compile the production `ApplierApply.swift` + `FoldHost.swift` mount/reversal probe and its
@@ -77,9 +81,15 @@ pub fn compile_applier_probe(
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
         (
+            "skip_width_reader",
+            "resizedReaders[n.node] = readingPosition(n.node, resizing: true)",
+            "",
+            "width 867.0 showed row",
+        ),
+        (
             "skip_reader_capture",
-            "whole ? [] : revision.scroll_extents.compactMap(readingPosition)",
-            "[ReadingPosition]()",
+            "resizedReaders[extent.node] == nil ? readingPosition(extent) : nil",
+            "nil as ReadingPosition?",
             "reply growth moved the next row",
         ),
         (

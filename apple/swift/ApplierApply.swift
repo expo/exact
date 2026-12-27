@@ -88,6 +88,7 @@ extension SessionView {
     #endif
     #if SCROLL || NOTES
       var translated = Set<UInt32>()
+      var resizedReaders: [UInt32: ReadingPosition] = [:]
     #endif
     var moving = false
     let shapeFlags = viewShapeFlags() | SceneFlag.stickyTopHeader
@@ -112,6 +113,9 @@ extension SessionView {
       let children = revision.children[start..<(start + Int(n.children_count))]
       let sameChildren = oldKids.elementsEqual(children)
       #if SCROLL || NOTES
+        if !whole, !shape, n.flags & SceneFlag.scrolls != 0, old?.width != n.width {
+          resizedReaders[n.node] = readingPosition(n.node, resizing: true)
+        }
         // A moving inset can translate direct rows without changing their content.
         if !whole, !shape, let old, old.x != n.x || old.y != n.y,
           old.width == n.width, old.height == n.height,
@@ -222,7 +226,12 @@ extension SessionView {
     #if SCROLL || NOTES
       var leftward = LeftwardScrolls(self, snapshot, revision, replaced)
       var rests = SnapRests(self, snapshot, revision)
-      let readers = whole ? [] : revision.scroll_extents.compactMap(readingPosition)
+      let readers =
+        whole
+        ? []
+        : revision.scroll_extents.compactMap { extent in
+          resizedReaders[extent.node] == nil ? readingPosition(extent) : nil
+        }
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
     #endif
     let trackReadouts = chromeReadoutsEnabled(self)
@@ -811,6 +820,7 @@ extension SessionView {
       #endif
     #endif
     #if SCROLL || NOTES
+      for reader in resizedReaders.values { reader.restore(in: self) }
       for reader in readers { reader.restore(in: self) }
       followCaret?()
       placeField?()
