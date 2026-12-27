@@ -105,6 +105,10 @@ person's own choice in system settings. Android, Linux and the web follow
 `formatLocale`, which includes that choice on Android 14 and later. A
 browser that does not report week data gives 7.
 
+An iOS app with an account collection reads the local clock, time zone and
+calendar settings each time it mounts a view, including after a change of
+account. Changes to those settings take effect on the next mount.
+
 ### Viewport fields
 
 | Field | Type | Measured on | Value elsewhere |
@@ -192,8 +196,8 @@ On iOS, `visibilityState` is `"hidden"` while the window's
 is in the background: the person went to the Home Screen or another app, or
 locked the screen. `hasFocus` is `true` while the scene is active. A call or
 Control Center over the app makes it `false` and leaves the page `"visible"`.
-In an iOS app that declares an origin collection, both keep the value in the
-last column.
+An app with an account collection reads the scene state each time it mounts
+a view and follows that scene while the view is open.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
@@ -472,6 +476,29 @@ component App:
   view:
     button "Copy code" press=copy
 ```
+
+## Copy a picture
+
+On iOS and macOS, `copyImage("#chart")` copies the same picture as
+`share(files=["#chart"])` without opening the share sheet. Add
+`"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
+
+```contract
+component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    column:
+      scroll height=100:
+        column id="chart" height=240 flex-shrink=0:
+          text "12 reviewed"
+      button "Copy Chart" -exact-menu="edit" press=copy
+```
+
+Give the ID to the content inside the scroller. The PNG includes the whole
+mounted element, even the part below the scroll area. The menu command stays
+outside the picture. If the element is hidden, missing or no longer mounted,
+the previous clipboard item stays in place.
 
 ## Read the HTML of a paste
 

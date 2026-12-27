@@ -318,6 +318,7 @@ pub(super) fn open(
     for id in node.style.mask.iter() {
         page.sides |= styles::row_sides(node.style, id, node.style.written.has(id));
     }
+    page.sides.pair |= crate::live_replies::pairs_face_colors(plan, site.0 as usize);
     if *live && !page.sides.pair && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }

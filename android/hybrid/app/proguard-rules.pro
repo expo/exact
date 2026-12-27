@@ -146,6 +146,13 @@
 -keep class dev.exact.shell.ExactWorldGlyphs {
     *;
 }
+-keep class dev.exact.shell.ExactAppSurface {
+    private static native <methods>;
+    private void onNativeMessage();
+}
+-keep class exact.android.SurfaceNative {
+    public static native <methods>;
+}
 -keep class exact.android.ExactNativeViewHost
 -keep class exact.android.ExactModule
 -keep class exact.android.ExactNativeInstance

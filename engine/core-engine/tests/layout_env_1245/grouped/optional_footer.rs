@@ -3,6 +3,9 @@ use super::windowed::{extent, frame, send, started};
 use super::*;
 use exact_engine_api::{Event, ScrollMotion};
 
+// Leave sections outside the scroll buffer even at the compact row height.
+const PORT: f32 = 300.;
+
 fn source(list: &str, section: &str, footer: &str) -> String {
     format!(
         r#"component App:
@@ -20,7 +23,7 @@ fn source(list: &str, section: &str, footer: &str) -> String {
       button "Fewer" testId="fewer" press=fewer
       button "Middle" testId="choose-12" press=choose(12)
       button "Last" testId="choose-29" press=choose(29)
-      list {list} height=500 testId="days":
+      list {list} height={PORT} testId="days":
         for day in range(days) key=day:
           section {section} testId=`day-${{day}}`:
 {footer}
@@ -94,7 +97,7 @@ fn agree(
 /// Passes the whole list and stops at its end, where the last section stays mounted.
 fn compare(whole: &mut (CoreEngine, Snapshot), window: &mut (CoreEngine, Snapshot), at: &str) {
     let total = extent(&mut whole.0, &whole.1);
-    let end = total - 500.;
+    let end = total - PORT;
     let mut offset = 0.;
     loop {
         scroll(window, offset);
@@ -102,7 +105,7 @@ fn compare(whole: &mut (CoreEngine, Snapshot), window: &mut (CoreEngine, Snapsho
         if offset == end {
             break;
         }
-        offset = (offset + 300.).min(end);
+        offset = (offset + 0.6 * PORT).min(end);
     }
     assert_eq!(extent(&mut window.0, &window.1), total, "{at}");
 }

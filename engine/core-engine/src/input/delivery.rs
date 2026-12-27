@@ -9,9 +9,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         id: SlotId,
         kind: EventKind,
-        (key, record): (String, Value),
+        (key, mut record): (String, Value),
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        if exact_core_plan::EVENT_FACTS {
+            if let Some(session) = &self.session {
+                record = session.mark_prevented(record);
+            }
+        }
         let Some(handler) = self.session.as_ref().and_then(|s| s.handler_row(id, kind)) else {
             return Verdict::Dropped;
         };

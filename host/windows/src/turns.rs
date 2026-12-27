@@ -338,7 +338,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             break;
         }
         due = false;
-        const LIMIT: usize = 2 * 1024 * 1024;
+        // The most pixels to keep for the next frame, enough for a window of 5120 by 2880.
+        const LIMIT: usize = 16 * 1024 * 1024;
         let (width, height) = if native { dest } else { host.size() };
         let count = width as usize * height as usize;
         let limit = LIMIT.min(count.saturating_mul(2));

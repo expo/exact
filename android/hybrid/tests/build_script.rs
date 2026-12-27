@@ -1052,6 +1052,17 @@ echo "$f"
             "keyboard/KeySurface.kt",
         ),
         (
+            "EventFactsStub.kt",
+            "has_event_facts",
+            "press/EventFacts.kt",
+        ),
+        (
+            "FocusStopsStub.kt",
+            "has_key_routes",
+            "keyboard/FocusStops.kt",
+        ),
+        ("FocusStopsStub.kt", "has_slider", "keyboard/FocusStops.kt"),
+        (
             "FocusPairsStub.kt",
             "has_focus_pairs",
             "fields/FocusPairs.kt",
@@ -1067,6 +1078,11 @@ echo "$f"
             "fields/Disclosure.kt",
         ),
         (
+            "DialogBackdropStub.kt",
+            "has_dialog_backdrop",
+            "dialogs/DialogBackdrop.kt",
+        ),
+        (
             "RouteSheetsStub.kt",
             "has_route_sheets",
             "dialogs/RouteSheets.kt",
@@ -1078,7 +1094,10 @@ echo "$f"
             let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &select])
                 .env("base", base)
-                .envs([("has_keyboard", "0"), ("has_frames", "0")])
+                .envs(
+                    ["has_keyboard", "has_frames", "has_key_routes", "has_slider"]
+                        .map(|f| (f, "0")),
+                )
                 .env(flag, value)
                 .output()
                 .unwrap();
@@ -1202,7 +1221,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_audio_level=0 has_event_streams=0
+rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_canvas_capture=0
 {questions}
 {flags}
 done
@@ -1419,7 +1438,7 @@ fn only_a_development_host_has_features_that_the_plan_does_not_use() {
         .unwrap();
     let probe = format!(
         r#"set -eu
-all_features=$1 profile=$2 tier=$3 root=$4 installed=0 world_game= export_kit=
+all_features=$1 profile=$2 tier=$3 root=$4 installed=0 drawn= export_kit=
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir='app with spaces'

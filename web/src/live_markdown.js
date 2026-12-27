@@ -6,7 +6,7 @@ function readerUnavailable(){
   if(!readerWarning)console.warn('Exact could not load live Markdown. Showing literal text.');
   readerWarning=true;
 }
-Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))
+/*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.arrayBuffer()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
   .then(({instance})=>{
     if(hidden)return;
     liveReader=instance.exports;
@@ -33,8 +33,8 @@ function readerPart(text,limit){
 function pushRest(rows,text,end,key){
   const table=rows.at(-1)?.tag==='div';
   let last=rows;
-  // An item without text has only its marker, a `span`.
-  while(last.at(-1)?.children&&last.at(-1).tag!=='span')last=last.at(-1).children;
+  // An item without text has only its marker, a `span`. A link does not take the line break.
+  while(last.at(-1)?.children&&!/^(a|span)$/.test(last.at(-1).tag))last=last.at(-1).children;
   const attrs={style:'white-space:pre-wrap;'};
   if(!table)last.push({tag:'span',key:'break-'+key,attrs,text:'\n',range:[end,end+1]});
   rows.push({tag:'div',key:'rest-'+key,attrs,text:text.slice(end+1),range:[end+1,text.length]});
@@ -148,9 +148,8 @@ function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
 /*atoms{*/// Only a face whose source is in the text can change the labels.
 function atomTables(text,kinds,faces,press){
   const rows=(faces??[]).filter(([source])=>text.includes(source));
-  /*theme{*/const ink={/*ink*/},css=color=>ink[color.trim()]??color;/*}else{*//*}theme*/
   return [kinds,JSON.stringify(rows.map(([source,label,,title,color,backgroundColor,direction,ariaLabel])=>
-    ({source,label,title,color:/*theme{*/css(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/css(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press];
+    ({source,label,title,color:/*theme{*/atomColor(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/atomColor(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press];
 }/*}else{*//*}atoms*/function liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables,cell/*}else{*//*}editor*//*atoms{*/,atoms,base=0/*}else{*//*}atoms*/){
   try{
     const bytes=new TextEncoder().encode(text);
@@ -182,7 +181,8 @@ function atomTables(text,kinds,faces,press){
         }
         if(flags===128){
           const size=view.getUint32(pos+1,true);
-          const [tag,attrs]=JSON.parse(decode.decode(new Uint8Array(view.buffer,start+pos+5,size)));
+          let [tag,attrs]=JSON.parse(decode.decode(new Uint8Array(view.buffer,start+pos+5,size)));
+          /*editor{*/if(tag==='a'){attrs=markdownLink(attrs.href);if(!attrs)[tag,attrs]=['span',{}];}/*}else{*//*}editor*/
           // A patch keeps an attribute that a row no longer has. Only a number and a style can go.
           const row={tag,attrs:{style:'',...attrs},children:[],key:'m'+tag+(attrs.value?'v':'')+children.length+'-'+parent};
           children.push(row);open.push([children,parent]);
@@ -195,7 +195,7 @@ function atomTables(text,kinds,faces,press){
         /*ranges{*//*mapped{*/let range;if(mapped){/*}else{*//*}mapped*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
         pos+=8;/*mapped{*/range=a<0?[]:[a,b];}/*}else{*//*}mapped*//*}else{*//*}ranges*//*editor{*/
         let link;
-        if(links>1){
+        if(links>2){
           const size=view.getUint32(pos,true);pos+=4;
           if(size)link=markdownLink(decode.decode(new Uint8Array(view.buffer,start+pos,size)));
           pos+=size;
@@ -218,7 +218,7 @@ function atomTables(text,kinds,faces,press){
         if(atom){
           atom.style=style+atom.style;
           shape='p'+['role','aria-label','title','dir'].map(name=>+(name in atom)).join('');
-        }/*}else{*//*}atoms*/children.push({tag:/*editor{*/link?'a':/*}else{*//*}editor*/'span',key:'m'+/*editor{*/(link?'a':'')+/*}else{*//*}editor*//*atoms{*/shape+/*}else{*//*}atoms*/children.length+'-'+parent,attrs:{style/*editor{*/,...link/*}else{*//*}editor*//*atoms{*/,...atom/*}else{*//*}atoms*/},
+        }/*}else{*//*}atoms*/children.push({tag:'span',key:'m'+/*atoms{*/shape+/*}else{*//*}atoms*/children.length+'-'+parent,attrs:{style/*editor{*/,...link/*}else{*//*}editor*//*atoms{*/,...atom/*}else{*//*}atoms*/},
           /*editor{*/range:a<0?[]:[a,b],/*}else{*//*}editor*//*mapped{*/range,/*}else{*//*}mapped*/text:decode.decode(new Uint8Array(view.buffer,start+pos,len))});
         pos+=len;
       }

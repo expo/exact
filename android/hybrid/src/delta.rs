@@ -1370,6 +1370,8 @@ impl Session {
         self.encode_seeks(&mut buf);
         #[cfg(exact_video_picture)]
         self.encode_picture(&mut buf);
+        #[cfg(all(exact_native, exact_canvas_capture))]
+        self.encode_captures(&mut buf);
         #[cfg(all(exact_native, exact_android_frames))]
         self.encode_frames(&mut buf, node_entries);
         #[cfg(exact_vectors)]
@@ -1418,6 +1420,7 @@ impl Session {
             &self.snapshot,
             &self.test_ids,
             &mut self.dialogs,
+            self.dark,
         );
         #[cfg(exact_motion_transaction)]
         if std::mem::take(&mut self.still) {

@@ -85,15 +85,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn show_feeds(&mut self, hidden: bool, focused: bool) -> bool {
         let now = self.now_ms;
         let moved = (self.data_mut()).is_some_and(|data| data.show_feeds(hidden, focused, now));
-        while let Some(index) = self
-            .data()
-            .filter(|_| hidden)
-            .and_then(|data| data.feed_held())
-        {
+        if hidden {
+            self.pause_feeds();
+        }
+        moved
+    }
+
+    pub(super) fn pause_feeds(&mut self) {
+        while let Some(index) = self.data().and_then(|data| data.feed_held()) {
             if self.send_feed(index, None).is_err() {
                 break;
             }
         }
-        moved
     }
 }

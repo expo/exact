@@ -60,13 +60,15 @@ function pressPointer(node,handlers,start,run){
   }
   run(start);
 }
-function attachPointer(node,type,run){
+function attachPointer(node,type,run/*every{*/,every/*}else{*//*}every*/){
   let handlers=pointerHandlers.get(node);
   if(!handlers)pointerHandlers.set(node,handlers={});
   handlers[type]=run;
   node.addEventListener(type,e=>{
     if(handlers.stopped===e)return e.stopPropagation();
-    if(!e.isPrimary||node._retired||(draggedNode&&draggedNode!==node))return;
+/*every{*/    // Another finger starts no hold and no drag. The browser sends the rest of it to this node.
+    if(every&&!e.isPrimary&&!node._retired)return run(e);
+/*}else{*//*}every*/    if(!e.isPrimary||node._retired||(draggedNode&&draggedNode!==node))return;
     if(type==='pointermove')return handlers.press&&handlers.press.id!==e.pointerId?undefined:run(e);
     if(type==='pointerup'||type==='pointercancel')return handlers.pointerdown?undefined:run(e);
     const held=handlers.press;

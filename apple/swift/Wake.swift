@@ -82,6 +82,7 @@ final class Wake {
     source.resume()
   }
   #if CAPTURED_CLOCK
+    func applied(_ settle: @escaping () -> Void) { frames.applied(settle) }
     private(set) var arm: WakeArm?
     private let frames = FrameWake()
     #if ACCEPTANCE

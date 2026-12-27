@@ -5,6 +5,7 @@ use crate::{sources::Sources, BakeError, CompileError, RelatedLocation};
 use contract_lower::{CaptureSites, Declared, Origin, Sites};
 use contract_syntax::Span;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -37,6 +38,10 @@ pub fn paint_row(a: &contract_syntax::Attr) -> bool {
     let rows = contract_lower::tags::rows(a);
     !rows.is_empty() && !rows.iter().any(|r| r.affects_layout())
 }
+
+/// The name and the type of each argument, for every canvas that names a surface. A type that
+/// the compiler does not know is empty.
+pub type SurfaceCalls = BTreeMap<String, BTreeSet<Vec<(String, String)>>>;
 
 /// The table of the plan that a declaration belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -474,6 +479,26 @@ impl SourceMap {
             .as_ref()?
             .get(&surface.0)
             .map(Vec::as_slice)
+    }
+
+    /// The arguments that each canvas passes to its surface, for a host that builds the app's own
+    /// drawers (LLP 1009).
+    pub fn surface_calls(&self, plan: &exact_plan::Plan) -> SurfaceCalls {
+        const CANVAS: u8 = exact_kernel_style::NodeType::Canvas as u8;
+        let mut calls = SurfaceCalls::new();
+        let canvases = plan.nodes.iter().filter(|n| n.node_type == CANVAS);
+        for id in canvases.filter_map(|n| n.surface) {
+            let surface = plan.surface(id);
+            let types = self.surface_signature(id).unwrap_or_default();
+            let args = surface.args.iter().enumerate().map(|(index, arg)| {
+                let kind = types.get(index).map_or("", |ty| ty.word());
+                (plan.str(plan.surface_arg(arg).name).into(), kind.into())
+            });
+            let call = args.collect();
+            let name = plan.str(surface.name).to_owned();
+            calls.entry(name).or_default().insert(call);
+        }
+        calls
     }
 
     /// A producer compiled a verified copy of the app tree. Restore its original

@@ -1,6 +1,6 @@
 //! The saving of the values that `refresh` names, linked into the app (LLP 1126.000 D8).
 use super::{BuildAction, Own, Selected};
-use crate::build::widgets::declared;
+use crate::build::widgets::{choices, declared};
 use crate::{Failure, Result};
 use contract::snapshot::{row_lists, timelines};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ impl Selected {
 
     /// Link what the app sends its watch app and its widgets.
     pub(in crate::build) fn link_companions(
-        &self,
+        &mut self,
         app_dir: &Path,
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
@@ -41,6 +41,8 @@ impl Selected {
         sources: &mut Vec<PathBuf>,
     ) -> Result<()> {
         self.link_watch_state(registry, sources);
+        let placed = contract::placed_widgets(manifest, plan, self.config.uikit.widget_values)
+            .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
         return_if!(!self.config.uikit.widget_values => Ok(()));
         let entries = declared::entries(app_dir, manifest)?;
         let rows = timelines(&entries, plan)
@@ -63,6 +65,21 @@ impl Selected {
         }
         *registry += "]\n";
         sources.push(crate::root().join("apple/widgets/Values.swift"));
+        if !placed.is_empty() {
+            let kinds = manifest.entity_kinds(&widgets)?;
+            let read = widgets
+                .iter()
+                .filter(|widget| placed.contains(&widget.kind));
+            let read: Vec<_> = read.collect();
+            if kinds
+                .iter()
+                .any(|kind| read.iter().any(|widget| widget.offers(&kind.kind)))
+            {
+                sources.push(crate::root().join("apple/widget/WidgetRows.swift"));
+            }
+            self.placed_widgets = Some(choices::placed(&read, &kinds));
+            sources.push(crate::root().join("apple/widgets/Placed.swift"));
+        }
         Ok(())
     }
 }

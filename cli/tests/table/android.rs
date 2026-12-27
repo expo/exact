@@ -1012,9 +1012,11 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
     last = ""
   view:
     main keycapture=pressed:
-      input keydown=pressed submit=done aria-label="Guess"
+      input keydown=pressed keyup=pressed submit=done aria-label="Guess"
       button "Hold" press=done keyup=pressed
       column role="spinbutton" tabindex=0 keydown=pressed aria-label="Boxes" aria-valuenow="1"
+      view tabindex=0 keyup=pressed role="group" aria-label="Hint"
+      input type="checkbox" keydown=pressed aria-label="Loud"
       text last
 "#;
     let warned = |command| {
@@ -1027,8 +1029,8 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
         };
         out.findings.iter().map(read).collect::<Vec<_>>()
     };
-    // The spinbutton takes keys, so the `keycapture` around it runs.
-    let expected = [(9, "keydown"), (10, "keyup")];
+    // A field takes keys, so the `keycapture` around it runs.
+    let expected = [(10, "keyup"), (13, "keydown")];
     let expected = expected.map(|(line, event)| (line, event.to_owned()));
     assert_eq!(warned("exact check android"), expected);
     assert!(warned("exact check macos").is_empty());
@@ -1113,10 +1115,10 @@ fn android_check_names_a_keyboard_event_once_with_its_places() {
     column keyup=named:
       Field(name="One", value=code, type=type, named=named)
       Field(name="Two", value=code, type=type, named=named)
-      input value=code input=type keydown=named aria-label="Place"
+      button "Place" press=type("") keydown=named
 component Field(name: string, value: string, type: action(string), named: action(string)):
   view:
-    input value=value input=type keydown=named aria-label=name
+    button name press=type(value) keydown=named
 "#;
     let out = run_app("exact check android", source);
     let lines = |f: &exact_diag::Diagnostic| -> Vec<usize> {

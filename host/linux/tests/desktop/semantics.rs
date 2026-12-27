@@ -1131,6 +1131,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         body: gtk4::ScrolledWindow::new(),
         card: Rc::new(native::DialogSlot::new(&root)),
         card_background: Default::default(),
+        veil: Default::default(),
         mounts: Default::default(),
         return_to: None,
         back: None,

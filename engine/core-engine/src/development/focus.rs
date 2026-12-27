@@ -64,7 +64,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         let (key, record) = crate::carried::keyboard_event(key, None);
-        let event = (key.to_owned(), record);
+        let session = self.session.as_mut().unwrap();
+        // The answer to an earlier key says nothing about this one.
+        session.drain_named_commands("preventDefault");
+        let facts = session.key_facts(Some(id), 0);
+        let event = (key.to_owned(), exact_core_plan::with_facts(record, facts));
         let mut route = self.key_route(id).into_iter().peekable();
         if route.peek().is_none() {
             return self.deliver_key(id, EventKind::Key, event, writes);

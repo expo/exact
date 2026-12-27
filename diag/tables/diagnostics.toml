@@ -41,7 +41,8 @@
 # 65: Offline release key generation and signing (LLP 1172.014 E5).
 # 66: A Mac signing input needs a separate recovery step when its digest cannot be verified.
 # 67: A plain text field that UIKit leaves blank gets a warning naming its fix.
-ids = 67
+# 68: The native compiler can locate a mistake in an app module.
+ids = 68
 
 # The reference page's sections, in order. A section lists the ids that start
 # with each of its prefixes, in prefix order then table order. Every id matches
@@ -887,6 +888,19 @@ title = "The candidate fails OTA persisted-state compatibility"
 rule = """
 The recovery generation must be able to read the candidate's state.
 The finding identifies the incompatible surface.
+"""
+
+[[diagnostic]]
+id = "build.module-error"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "An app module failed to compile"
+rule = """
+The platform compiler found an error in the app's Swift, Kotlin or Rust
+source or a local Rust dependency. Correct the code at the reported line
+and run the command again. For a missing method, check the receiver's type
+and the method name and arguments.
 """
 
 [[diagnostic]]
