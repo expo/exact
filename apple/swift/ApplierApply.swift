@@ -582,9 +582,11 @@ extension SessionView {
       orderIndex = [:]
       orderKeeps.removeAll(keepingCapacity: true)
       var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
-      for id in mountOrder(
+      let order = mountOrder(
         movingMountRoots(self, ordered + tailOrdered + frames, moving, !movedRoots.isEmpty))
-      where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
+      let groups = prepareSheetRows(self, order, orderSet, tailSet)
+      defer { withExtendedLifetime(groups) {} }
+      for id in order where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
         let framing = frameSet.contains(id)
         #if SCROLL || NOTES
           let mounting = views[id]
@@ -960,3 +962,7 @@ private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 /// An app with `lang` links the concrete overload.
 private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
+
+private func prepareSheetRows(
+  _: some UIView, _: [UInt32], _: Set<UInt32>, _: Set<UInt32>
+) -> [UIView] { [] }

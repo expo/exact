@@ -273,6 +273,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         self.image_events.emit(out);
         out.when(self.later_rows, LATER_ROWS_HOOK);
+        if self.later_rows && self.modal_sheets {
+            out.push_str(include_str!("../../../page/SheetRows.swift"));
+            out.when(
+                !self.appearance,
+                "extension SessionView { func independentPaint(_: UInt32) -> CALayer? { nil } }\n",
+            );
+        }
         out.when(self.worker_engine, row_raster::WORKER_ENGINE_HOOKS);
         if self.row_raster {
             row_raster::emit_row_raster_hooks(out, self);
