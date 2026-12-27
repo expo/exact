@@ -330,7 +330,7 @@ component App:
 
 The options can come from state or a `resource` through a `for`. Give an `option` a `value` when the field should hold something else than its text. A field with `type="password"` takes no `list`.
 
-On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and choose the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. On macOS, Escape dismisses the list and keeps the draft. Disabled options remain visible and cannot be chosen. The browser chooses how to show suggestions on the web.
+On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and choose the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. On iOS, an app with a `canvas` drawn by `data/` offers no field suggestions. On macOS, Escape dismisses the list and keeps the draft. Disabled options remain visible and cannot be chosen. The browser chooses how to show suggestions on the web.
 
 On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Android, Linux and Windows refuse `list` on a text or date field. macOS also refuses it on a date field. Show a `button` for each suggestion below the field there.
 

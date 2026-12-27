@@ -90,7 +90,7 @@ pub(super) fn link_and_finalize(
     }
     // The deferred registry entry is private to standalone app construction.
     let exports_restricted =
-        !development && !has_app_swift(&ctx.own.packages, false) && ctx.app_worlds.is_empty();
+        !development && restrict_ios_exports(&ctx.own.packages, !ctx.app_worlds.is_empty());
     if !reference && ctx.resident.is_none() && !exports_restricted {
         args.extend(swift_args(
             "-Xlinker",
@@ -118,14 +118,9 @@ pub(super) fn link_and_finalize(
         ctx.origin.is_some_and(|origin| origin.account.is_some()) || ctx.own.config.app_secrets,
     );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
-    world::link_if_selected(
-        &root(),
-        ctx.app_dir,
-        (ctx.app_worlds, ctx.given),
-        simulator,
-        ctx.out,
-        &mut args,
-    )?;
+    if let Some(archive) = &ctx.world_archive {
+        world::link(archive, &mut args);
+    }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;
     args.push("-liconv".into());
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,

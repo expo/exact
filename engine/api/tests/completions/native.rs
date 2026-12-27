@@ -159,6 +159,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::Playing
             | NativeEvent::Seeked
             | NativeEvent::DurationChange
+            | NativeEvent::RateChange
             | NativeEvent::PictureEnter
             | NativeEvent::PictureLeave
             | NativeEvent::PictureError => continue,

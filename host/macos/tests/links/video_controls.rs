@@ -252,6 +252,8 @@ fn only_a_standalone_app_that_hears_its_video_links_the_reports() {
         ("seeked=stop", false),
         ("error=told", false),
         ("durationchange=sized", false),
+        ("ratechange=sized", false),
+        ("ratechange=stop", false),
         ("timeupdate=sized", true),
     ] {
         let plan = contract::compile(&format!(

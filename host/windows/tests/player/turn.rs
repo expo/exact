@@ -151,7 +151,7 @@ fn seeded_speed_refusal_only_reaches_the_current_request_and_does_not_seek() {
     assert!(state.rate_result(state.load, 1., true));
     assert!(matches!(
         state.take_event(true),
-        Some(AudioEvent::RateChanged)
+        Some(AudioEvent::RateChanged(1.))
     ));
 }
 

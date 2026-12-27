@@ -187,7 +187,7 @@ pub(crate) fn aliases(
             platform.push(LowerError {
                 id: "lower-symbol-platform",
                 message: format!(
-                    "symbol `sf/{sf}` draws only on Apple, and the app ships {}, where it is blank. {role} an icon token for them: in app.forma's `icons` (a new app.forma's first line is `forma <name>`), `icon.{token} = icon(sf \"{sf}\", svg \"icons/{token}.svg\")`, with `assets/icons/{token}.svg` drawn as {} (a Material Symbols SVG is), and write `symbol:icon.{token}`{}",
+                    "symbol `sf/{sf}` draws only on Apple, and the app ships {}, where it is blank. {role} an icon in app.forma's `icons` block, for example `icon.{token} = icon(sf \"{sf}\", role \"pencil\")`. Choose a role from `contract vocab symbol` or replace `role \"pencil\"` with `svg \"icons/{token}.svg\"` and draw `assets/icons/{token}.svg` as {}. Use `symbol:icon.{token}`{}",
                     targets.iter().map(|t| t.described()).collect::<Vec<_>>().join(" and "),
                     crate::icons::TEMPLATE,
                     if stop.is_empty() { String::new() } else { format!("; {}", stop.join("; ")) }

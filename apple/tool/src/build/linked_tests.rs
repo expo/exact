@@ -99,6 +99,26 @@ fn a_build_takes_the_last_link_only_while_every_input_is_the_same() {
 }
 
 #[test]
+fn a_provider_reuses_only_the_same_rust_drawing() {
+    let dir = tempfile::tempdir().unwrap();
+    let object = dir.path().join("world-table-isolated.o");
+    fs::write(&object, "first").unwrap();
+    let inputs = || drawing_inputs(true, true, Some(&object));
+    let first = slot(dir.path(), "first");
+    link(&first, &inputs().unwrap(), "executable");
+    let same = slot(dir.path(), "same");
+    assert_eq!(same.restore(&inputs()).unwrap(), None);
+    fs::write(&object, "second").unwrap();
+    let next = slot(dir.path(), "changed");
+    assert_eq!(
+        next.restore(&inputs()).unwrap().as_deref(),
+        Some("the Rust drawing changed")
+    );
+    assert!(drawing_inputs(true, false, Some(&object)).is_err());
+    assert!(drawing_inputs(true, true, None).is_err());
+}
+
+#[test]
 fn a_file_saved_during_the_link_leaves_no_record() {
     let read = |text| Ok(digests(&[("Meter.swift", text)]));
     let denied = || Err("Meter.swift: denied".into());

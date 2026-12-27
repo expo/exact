@@ -48,6 +48,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     var bundled: Bool { flags & (1 << 4) != 0 }
   }
   private var playback = Playback()
+  var authoredRate: Float { playback.rate }
   private var resolvedAssetURL: URL?
   private var boxPaint: ExactScenePaint?
   private var boxDark: Bool?

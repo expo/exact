@@ -4,46 +4,87 @@ use crate::Refusal;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Arg {
     pub name: &'static str,
-    pub text: bool,
+    kind: Kind,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Number,
+    String,
+    Boolean,
 }
 impl Arg {
     pub const fn number(name: &'static str) -> Self {
-        Self { name, text: false }
+        Self {
+            name,
+            kind: Kind::Number,
+        }
     }
     pub const fn string(name: &'static str) -> Self {
-        Self { name, text: true }
+        Self {
+            name,
+            kind: Kind::String,
+        }
+    }
+    pub const fn boolean(name: &'static str) -> Self {
+        Self {
+            name,
+            kind: Kind::Boolean,
+        }
     }
     fn kind(&self) -> &'static str {
-        if self.text { "string" } else { "number" }
+        match self.kind {
+            Kind::Number => "number",
+            Kind::String => "string",
+            Kind::Boolean => "boolean",
+        }
     }
 }
 
 /// The values of [`Surface::ARGS`](crate::Surface::ARGS), by name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Args {
-    numbers: Vec<(&'static str, f64)>,
-    strings: Vec<(&'static str, String)>,
+    values: Vec<(&'static str, Value)>,
+}
+#[derive(Clone, Debug, PartialEq)]
+enum Value {
+    Number(f64),
+    String(String),
+    Boolean(bool),
 }
 impl Args {
+    pub fn with_boolean(mut self, name: &'static str, value: bool) -> Self {
+        self.values.push((name, Value::Boolean(value)));
+        self
+    }
+    pub fn boolean(&self, name: &str) -> Result<bool, Refusal> {
+        match self.values.iter().find(|(n, _)| *n == name) {
+            Some((_, Value::Boolean(value))) => Ok(*value),
+            _ => Err(missing(name, "boolean")),
+        }
+    }
     pub fn with_number(mut self, name: &'static str, value: f64) -> Self {
-        self.numbers.push((name, value));
+        self.values.push((name, Value::Number(value)));
         self
     }
     pub fn with_string(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.strings.push((name, value.into()));
+        self.values.push((name, Value::String(value.into())));
         self
     }
     pub fn number(&self, name: &str) -> Result<f64, Refusal> {
-        let row = self.numbers.iter().find(|(n, _)| *n == name);
-        row.map(|(_, v)| *v).ok_or_else(|| missing(name, "number"))
+        match self.values.iter().find(|(n, _)| *n == name) {
+            Some((_, Value::Number(value))) => Ok(*value),
+            _ => Err(missing(name, "number")),
+        }
     }
     pub fn string(&self, name: &str) -> Result<&str, Refusal> {
-        let row = self.strings.iter().find(|(n, _)| *n == name);
-        row.map(|(_, v)| v.as_str())
-            .ok_or_else(|| missing(name, "string"))
+        match self.values.iter().find(|(n, _)| *n == name) {
+            Some((_, Value::String(value))) => Ok(value),
+            _ => Err(missing(name, "string")),
+        }
     }
     /// Reads what a host's engine wrote: the name, the type and the value of each argument,
     /// each a little-endian `u32` length and that many bytes. A number's value is its `f64`.
+    /// A boolean is one byte, 0 for false or 1 for true.
     #[doc(hidden)]
     pub fn read(surface: &str, declared: &[Arg], mut bytes: &[u8]) -> Result<Self, Refusal> {
         let mut fields = Vec::new();
@@ -65,10 +106,23 @@ impl Args {
         for arg in declared {
             let value = rows.iter().find(|row| text(row[0]) == arg.name);
             let value = value.map_or(&[][..], |row| row[2]);
-            args = match value.try_into() {
-                Ok(number) if !arg.text => args.with_number(arg.name, f64::from_le_bytes(number)),
-                _ if arg.text => args.with_string(arg.name, text(value)),
-                _ => return Err(missing(arg.name, "number")),
+            args = match arg.kind {
+                Kind::Number => {
+                    let bytes = value.try_into().map_err(|_| missing(arg.name, "number"))?;
+                    args.with_number(arg.name, f64::from_le_bytes(bytes))
+                }
+                Kind::String => args.with_string(arg.name, text(value)),
+                Kind::Boolean => match value {
+                    [0] => args.with_boolean(arg.name, false),
+                    [1] => args.with_boolean(arg.name, true),
+                    _ => {
+                        return Err(format!(
+                            "Invalid boolean for {surface}.{}. Expected one byte, 0 or 1.",
+                            arg.name
+                        )
+                        .into());
+                    }
+                },
             };
         }
         Ok(args)

@@ -37,9 +37,19 @@ fn source(view: &str) -> String {
 }
 
 fn published(source: &str, development: bool, fragment: Option<&str>) -> String {
+    published_with(source, development, fragment, false)
+}
+
+fn published_with(
+    source: &str,
+    development: bool,
+    fragment: Option<&str>,
+    mounted_references: bool,
+) -> String {
     let dir = tempfile::tempdir().unwrap();
     let manifest = serde_json::json!({
         "name": "Dialog popovers",
+        "web_mounted_references": mounted_references,
         "app": {"id": "dev.exact.fixture.dialog-popovers", "name": "Dialog popovers"},
     });
     std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
@@ -352,5 +362,67 @@ fn a_page_without_a_bound_dialog_omits_its_script() {
             shipped(&page(" bind=pending", "", exit, development)),
             [true; 3]
         );
+    }
+}
+
+#[test]
+fn only_a_dialog_with_copies_ships_the_copy_lookup() {
+    let card = "component Card
+  state pending: string? = none
+  action ask
+    pending = some(\"a\")
+  action finish
+    pending = none
+  view
+    column
+      button \"Ask\" press=ask
+      dialog id=\"remove\" bind=pending close=finish aria-label=\"Remove\"
+        button \"Cancel\" commandfor=\"remove\" command=\"close\"
+";
+    for (cards, copied) in [(1, false), (2, true)] {
+        let source = format!(
+            "component App\n  view\n    column\n{}{card}",
+            "      Card()\n".repeat(cards)
+        );
+        for development in [false, true] {
+            let html = published_with(&source, development, None, true);
+            let page = format!("{cards} copies, development {development}");
+            assert_eq!(html.contains("data-exact-copy"), copied, "{page}");
+            assert_eq!(html.contains("exactCopy"), copied, "{page}");
+            assert_eq!(html.contains("id=\"remove\""), !copied, "{page}");
+        }
+    }
+}
+
+#[test]
+fn a_close_command_names_the_dialog_of_the_component_that_wrote_it() {
+    let source = "component App
+  state pending: string? = none
+  action stop
+    close(\"remove\")
+  view
+    dialog id=\"remove\" bind=pending aria-label=\"Outer\"
+      Child(stop=stop)
+component Child
+  props
+    stop: action
+  state pending: string? = none
+  action both
+    stop()
+  action own
+    close(\"remove\")
+  view
+    dialog id=\"remove\" bind=pending aria-label=\"Inner\"
+      button \"Stop\" press=stop
+      button \"Both\" press=both
+      button \"Own\" press=own
+";
+    for development in [false, true] {
+        let html = published_with(source, development, None, true);
+        let closes = |site: usize| {
+            let command = format!("[mountedDialog,['close',\"remove\",{site}],k]");
+            html.matches(&command).count()
+        };
+        assert_eq!([closes(0), closes(1)], [2, 1], "development {development}");
     }
 }
