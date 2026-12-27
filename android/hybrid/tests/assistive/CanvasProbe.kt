@@ -1179,13 +1179,13 @@ private fun checkBoxClips(context: Context) {
     check(CanvasAccessibility.hitVirtualAt(scene, 32f, 32f, 64f, 64f) == 9)
 
     // The window can reuse its pixels after the page shrinks above the keyboard.
-    val page = SceneNode(16).apply {
-        width = 384f
+    val page = SceneNode(21).apply {
+        width = pixels.width / density
         height = 32f
         bgColor = Color.WHITE
-        children = intArrayOf(17)
+        children = intArrayOf(22)
     }
-    val composer = SceneNode(17).apply {
+    val composer = SceneNode(22).apply {
         parentId = page.id
         width = 64f
         height = 16f
