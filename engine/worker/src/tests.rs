@@ -103,11 +103,13 @@ impl Engine for Probe {
     }
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
         let revision = self.revisions.try_recv().ok();
-        if revision.as_ref().is_some_and(|r| r.utf8 == b"hold take") {
+        let holds = |name: &[u8]| revision.as_ref().is_some_and(|r| r.utf8 == name);
+        let empty = holds(b"hold empty take");
+        if empty || holds(b"hold take") {
             self.entered.send(()).unwrap();
             self.release.recv_timeout(Duration::from_secs(2)).unwrap();
         }
-        Ok(revision)
+        Ok(revision.filter(|_| !empty))
     }
     fn take_work(&mut self) -> Vec<Work<u64>> {
         vec![]
@@ -248,9 +250,28 @@ fn geometry_admission_is_fenced_from_the_start_of_a_take_until_drain() {
     barrier(&h.worker);
     assert_eq!(sample(), Ok(ordinary + 1));
     barrier(&h.worker);
+    // A refused sample also gets its wake when that take finds no revision.
+    h.sibling
+        .send(Revision {
+            utf8: b"hold empty take".to_vec(),
+            ..Revision::default()
+        })
+        .unwrap();
+    h.worker.mailbox().request_revision();
+    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(sample(), Err(Verdict::Dropped));
+    h.release.send(()).unwrap();
+    h.wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(h.worker.drain().revision.unwrap().is_none());
+    assert_eq!(sample(), Ok(ordinary + 2));
+    barrier(&h.worker);
     assert_eq!(
         h.log.try_iter().collect::<Vec<_>>(),
-        ["Press { node: 1 }", "Press { node: 2 }"]
+        [
+            "Press { node: 1 }",
+            "Press { node: 2 }",
+            "Press { node: 2 }"
+        ]
     );
 }
 
