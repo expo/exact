@@ -137,7 +137,7 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
-fn seeded_window_capture_requires_its_own_grant_on_macos() {
+fn seeded_window_capture_requires_its_own_grant_on_macos_and_windows() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let manifest = app.join("app.json");
@@ -154,14 +154,30 @@ fn seeded_window_capture_requires_its_own_grant_on_macos() {
     let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
     doc["grants"] = serde_json::json!(["device.screen-capture"]);
     fs::write(&manifest, doc.to_string()).unwrap();
-    let out = check("macos");
-    assert_ne!(out.verdict, Verdict::Pass);
-    assert!(format!("{:?}", out.findings).contains("device.window-capture"));
+    for host in ["macos", "windows"] {
+        let out = check(host);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        assert!(
+            format!("{:?}", out.findings).contains("device.window-capture"),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
     doc["grants"] = serde_json::json!(["device.window-capture"]);
     fs::write(&manifest, doc.to_string()).unwrap();
-    let out = check("macos");
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    assert_ne!(check("ios").verdict, Verdict::Pass);
+    for host in ["macos", "windows"] {
+        let out = check(host);
+        assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+    }
+    for host in ["linux", "ios", "web", "android"] {
+        let out = check(host);
+        let why = format!("{:?}", out.findings);
+        assert!(why.contains("window-capture"), "{host}: {why}");
+        if host != "web" {
+            assert!(why.contains("macOS or Windows"), "{host}: {why}");
+        }
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+    }
 }
 
 #[test]

@@ -198,6 +198,7 @@
     "reports-reset-offset",
     "resets-tab-stack",
     "restarts-composition",
+    "reveal-ignores-progress",
     "root-paint-clears-nonfill",
     "root-paint-dropped",
     "root-paint-excess-work",
@@ -2353,6 +2354,15 @@
       "replace": "    if let view, var from = origin, !seeded(\"snap-ignores-flick\") {\n"
     },
     {
+      "file": "Reveal.swift",
+      "seeds": [
+        "reveal-ignores-progress"
+      ],
+      "infrastructure": false,
+      "find": "distance * edge / left",
+      "replace": "distance * (seeded(\"reveal-ignores-progress\") ? 1 : edge / left)"
+    },
+    {
       "file": "Style.swift",
       "seeds": [
         "hit-ignores-clip"
@@ -2387,8 +2397,8 @@
         "moves-scroll-clip"
       ],
       "infrastructure": false,
-      "find": "        if border > 0 || full,\n",
-      "replace": "        if border > 0 || full, !seeded(\"moves-scroll-clip\"), !seeded(\"always-masks-paint\"),\n"
+      "find": "      if border > 0 || full,\n",
+      "replace": "      if border > 0 || full, !seeded(\"moves-scroll-clip\"), !seeded(\"always-masks-paint\"),\n"
     },
     {
       "file": "Style.swift",
