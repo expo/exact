@@ -1010,7 +1010,7 @@ impl Links {
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
-                .or_else(|| metadata(apple && VIDEO_PICTURE
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((appkit || authored) && matches!(key,
@@ -1028,7 +1028,7 @@ impl Links {
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.motion" => support::MOTION_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion.then" => support::MOTION_RESULTS,
-                    "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
+                    "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,

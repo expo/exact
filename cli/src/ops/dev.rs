@@ -14,7 +14,7 @@ use exact_apple_tool::{
 };
 use exact_diag::{ids, Diagnostic};
 use exact_macos::build::{self, BuildError};
-use exact_op::{Outcome, Request, Verdict};
+use exact_op::{Next, Outcome, Request, Verdict};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
@@ -373,15 +373,17 @@ fn stamp_ios_once(
         let _ = interactive::write_remembered(app, &sim.udid);
     }
     let target = simulator_label(sim);
-    let mut text = format!("exact dev --once: iOS build passed for {target}. ");
-    text += &match stays {
-        Some(bundle) => format!(
-            "To install and open the app, leave out --once.\nApp: {}\n",
-            bundle.display()
-        ),
-        None => "It keeps no app: one under .exact/dev-ios is from an earlier run. To install and open this one, leave out --once.\n".into(),
-    };
-    dev_result(Some("ios"), None, 1, Some(sim), false, text)
+    let mut text = format!("exact dev --once: iOS build passed for {target}. It installed no app: one on the Simulator or under .exact/dev-ios/run-* is from an earlier run.\n");
+    if let Some(bundle) = stays {
+        text += &format!("App: {}\n", bundle.display());
+    }
+    let mut out = dev_result(Some("ios"), None, 1, Some(sim), false, text);
+    out.next.push(Next {
+        argv: ["exact", "dev", "ios"].map(String::from).to_vec(),
+        why: "Build, install and open the app".into(),
+        applicability: exact_diag::Applicability::None,
+    });
+    out
 }
 
 // A cancelled picker returns None. Only an explicit choice should be remembered.
@@ -422,6 +424,7 @@ struct IosRunner {
     generation: u64,
     current: Option<Publication>,
     modules: ios::Modules,
+    watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
     /// What the running app was built into.
     running: Option<String>,
@@ -443,6 +446,7 @@ impl IosRunner {
             generation: 0,
             current: None,
             modules: ios::Modules::default(),
+            watch: interactive::WatchApp::default(),
             current_dir: None,
             running: None,
             active_sim: None,
@@ -538,9 +542,10 @@ impl IosRunner {
         let built = bundle_digest(&bundle);
         let open = self.launched_pid.is_some_and(pid_alive);
         if open && built.is_some() && built == self.running {
+            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+            self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
-            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
             return Ok(());
         }
         interactive::boot_and_raise(&sim)?;
@@ -560,7 +565,16 @@ impl IosRunner {
             self.restart_logs()?;
         }
         eprintln!("{}", running_ios(&identifier, &sim, pid));
+        self.follow_watch(&sim, &bundle);
         Ok(())
+    }
+
+    fn follow_watch(&mut self, sim: &HumanSimulator, phone: &Path) {
+        let out = self.run_root.join("watch");
+        let line = self.watch.follow(&self.app, sim, phone, &out, pid_alive);
+        if let Some(line) = line {
+            eprintln!("exact dev (iOS): {line}");
+        }
     }
 
     fn toggle_logs(&mut self) -> Result<(), String> {

@@ -720,15 +720,10 @@ fn link_product<const EMIT: bool>(
                 && (plan_uses_element_scroll(p)
                     || leaves_app
                     || has("command.fastSeek")
-                    || has("command.motion"))
-            || apple
-                && [
-                    "command.requestPictureInPicture",
-                    "command.exitPictureInPicture",
-                    "send.commitTextRange",
-                ]
-                .into_iter()
-                .any(has)
+                    || has("command.motion")
+                    || has("command.requestPictureInPicture")
+                    || has("command.exitPictureInPicture"))
+            || apple && has("send.commitTextRange")
             || apple && plan::document_commands_required(p)
             || host == AdmissionHost::AppKit
                 && (has("command.saveFile.text")
