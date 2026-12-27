@@ -221,7 +221,7 @@ fn process(
         AppPlan::Collection(mut prepared) => {
             prepared.offline_images = build.offline_images;
             let start = carriers.origin.ok_or(carried::COLLECTION_LINK)?;
-            return start(begun, &app, prepared, carriers);
+            return start(begun, &app, prepared, carriers, build);
         }
     };
     if !matches!(mode, CompileMode::Authored) {

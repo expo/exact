@@ -156,6 +156,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
                 "apple-tool-duo-sheets", "apple-tool-tab-phase", "apple-tool-simulator-share",
                 "apple-tool-canvas-registry-links", "apple-tool-delivery-simulator",
                 "apple-tool-modal-dialog-animations-ignored", "apple-tool-native-bar-ignored",
+                "apple-tool-text-styles-ignored", "apple-tool-core-products",
             ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
@@ -270,7 +271,7 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             0,
         ),
         (
-            &["apple-tool-product-paths-ignored"],
+            &["apple-tool-product-paths-ignored", "apple-tool-core-products"],
             r#"directory="$CARGO_TARGET_DIR/rust-defaults"
 snapshot="$directory/remap-rustc-$digest"
 mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&

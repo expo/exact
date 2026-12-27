@@ -1,5 +1,13 @@
 use super::*;
 
+// These cases use copyText to require a link against the module SDK.
+fn without_writer(sdk: SdkTarget) -> HostPackManifest {
+    let mut pack = HostPackManifest::default_for(sdk);
+    pack.hosts[0].clipboard_writer = false;
+    pack.hosts[0].clipboard_pictures = false;
+    pack
+}
+
 const MENU: &str = r#"column:
       button "Add" popovertarget="picker"
       column id="picker" popover="auto" role="menu":
@@ -34,7 +42,7 @@ component App:
         );
         fs::write(app.path().join("app.contract"), source).unwrap();
         for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-            let mut host = HostPackManifest::default_for(sdk);
+            let mut host = without_writer(sdk);
             // A pack can carry a template with every reader beside an older module SDK.
             for (template, module) in [(true, true), (true, false), (false, true), (false, false)] {
                 host.hosts[0].gesture_bridge = template;
@@ -224,7 +232,7 @@ component App:
     )
     .unwrap();
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        let mut host = HostPackManifest::default_for(sdk);
+        let mut host = without_writer(sdk);
         assert!(classify_template(app.path(), sdk, &host).module_link);
         host.hosts[0].module_readers = false;
         let result = classify_template(app.path(), sdk, &host);
@@ -308,7 +316,7 @@ fn module_link_names_readers_that_require_a_standalone_build() {
     )] {
         fs::write(app.path().join("app.contract"), contract).unwrap();
         for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
-            let host = HostPackManifest::default_for(sdk);
+            let host = without_writer(sdk);
             let result = classify_template(app.path(), sdk, &host);
             assert!(!result.module_link);
             assert!(
@@ -393,7 +401,7 @@ fn native_tabs_run_on_both_hosts_with_and_without_a_module_link() {
             write_hello_app(app.path(), manifest);
             let source = TABS.replace("COPY", call);
             fs::write(app.path().join("app.contract"), source).unwrap();
-            let mut wire = serde_json::to_value(HostPackManifest::default_for(sdk)).unwrap();
+            let mut wire = serde_json::to_value(without_writer(sdk)).unwrap();
             let host = serde_json::from_value(wire.clone()).unwrap();
             let result = classify_template(app.path(), sdk, &host);
             let reasons = &result.native_reasons;

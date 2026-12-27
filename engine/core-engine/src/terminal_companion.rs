@@ -327,6 +327,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
+                    #[cfg(any(exact_show_picker, not(exact_core_product)))]
+                    ShowPicker(_) => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
@@ -725,8 +727,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Contextmenu, None)
     }
 
-    pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
-        self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
+    pub fn terminal_hover(&mut self, node: u32, bounds: Option<[f32; 4]>) -> Result<(), String> {
+        self.companion_dispatch(
+            node,
+            EventKind::Hover,
+            None,
+            &crate::input::mouse_hover(bounds),
+        )
     }
 
     /// Send a mouse event to the element that the host chose.
@@ -748,7 +755,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let id = self.view.numbers.resolve(&session.reader(), node);
         let facts = id.map_or_else(Vec::new, |id| session.pointer_facts(id, [0.; 2]));
         let record = super::input::pointer_record(
-            "mouse",
+            ("mouse", 1.),
             sample.border.map(f64::from),
             sample.client.map(f64::from),
             button,

@@ -903,10 +903,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Cancel,
                 );
-            let file_error = cfg!(all(
-                exact_host_appkit,
-                any(not(exact_core_product), exact_file_input)
-            )) && kind == Kind::File
+            let file_error = cfg!(any(not(exact_core_product), exact_file_error))
+                && kind == Kind::File
                 && exact_core_plan::handles(
                     &self.plan,
                     &self.plan.node(exact_plan::NodesId(site.declaration)),

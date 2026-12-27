@@ -942,6 +942,13 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if !template.show_picker && exact_core_plan::any_command(plan, |name, _| name == "showPicker") {
+        contract_reason(
+            reasons,
+            "show_picker_unlinked",
+            "For showPicker, update the iOS host pack or build the app from source.",
+        );
+    }
     if let Some(message) = crate::popovers::inspect(plan, |_, _| false).message() {
         contract_reason(reasons, "uikit_popover_unsupported", message);
     }

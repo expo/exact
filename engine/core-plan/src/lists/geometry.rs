@@ -157,6 +157,25 @@ fn full_column_height<const COMPONENTS: bool>(
         })
 }
 
+// Eager rows are normal children of the scrollport. Block layout supplies its
+// content height, or treats the percentage as auto when the height is indefinite.
+fn direct_row_height<const COMPONENTS: bool>(p: &Plan, port: NodesId, id: NodesId) -> bool {
+    use StyleId::*;
+    matches!(
+        NodeType::from_wire(p.node(id).node_type),
+        Some(NodeType::View | NodeType::Text)
+    ) && flow_block::<COMPONENTS>(p, port)
+        && (p.node(port).arm.is_none() || crate::sites::enclosing(p, port).is_some())
+        && bindings(p, id).all(|b| match b.style_id() {
+            Some(Height) => local_values::<COMPONENTS>(p, id, &b, |v| eager_height_value(v, &[])),
+            Some(PositionType) => local_values::<COMPONENTS>(p, id, &b, |v| {
+                matches!(v.as_str(), Some("static" | "relative"))
+            }),
+            Some(SafeArea) => false,
+            _ => b.is_prop(PropId::SemanticTag) || placed_by_parent(&b),
+        })
+}
+
 fn exact_eager_height<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> bool {
     use StyleId::*;
     if p.node(id).node_type != NodeType::View as u8 || !flow_block::<COMPONENTS>(p, id) {
@@ -632,7 +651,8 @@ pub(super) fn row_geometry<const COMPONENTS: bool>(
                                     && full_strip_height(p, port, id, styles)
                         })
                         && (key != Height
-                            || !exact_eager_height::<COMPONENTS>(p, id)
+                            || !(root && direct_row_height::<COMPONENTS>(p, port, id))
+                                && !exact_eager_height::<COMPONENTS>(p, id)
                                 && !full_column_height::<COMPONENTS>(p, id, fixed_children)) =>
                 {
                     "list.row-percentage-height"
