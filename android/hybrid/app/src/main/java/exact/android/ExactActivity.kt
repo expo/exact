@@ -169,7 +169,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         }
 
         darkMode = isNightMode(resources.configuration)
-        themeState.initFrom(this)
+        val bootPalette = themeState.initFrom(this)
         scene.tier2.seedConfig(
             resources.configuration.fontScale,
             resources.configuration.locales.toLanguageTags(),
@@ -254,7 +254,7 @@ open class ExactActivity : PlaybackLevelActivity() {
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
-                themeState.applyToSession(h)
+                themeState.bootSession(h, bootPalette)
                 val initialWorld = worldHost.latestRecord()
                 if (initialWorld != null) {
                     try {
@@ -673,9 +673,9 @@ open class ExactActivity : PlaybackLevelActivity() {
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
         if (DATE_PICKERS) namePickers()
-        val paletteChanged = themeState.updateFrom(this)
-        if (VIEWPORT_SCHEME || paletteChanged) {
-            requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
+        val palette = themeState.sampleFrom(this)
+        if (VIEWPORT_SCHEME || palette != null) {
+            requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, palette)
         }
         syncAuthFenceAsync()
     }
@@ -886,25 +886,28 @@ open class ExactActivity : PlaybackLevelActivity() {
         }
     }
 
-    private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
+    // The scene has its role colours resolved, so a new palette waits for the scene drawn with it.
+    private fun requestTheme(nextDark: Boolean, palette: IntArray?) {
         val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
         if (!VIEWPORT_SCHEME && !APP_SCHEME) {
-            if (!darkChanged && !paletteChanged) return
-            showTheme(nextDark, syncingDialogs = false)
+            if (!darkChanged && palette == null) return
+            if (darkChanged) showTheme(nextDark, palette = null, syncingDialogs = false)
         }
-        themeState.sampleScheme(nextDark, paletteChanged) { dark ->
+        themeState.sampleScheme(nextDark, palette != null) { dark ->
             owner.execute {
                 val h = sessionHandle
                 if (h == 0L) return@execute
-                val palette = paletteChanged && themeState.applyToSession(h)
-                val changed = if (VIEWPORT_SCHEME) themeState.requestScheme(dark, palette)
-                    else ((APP_SCHEME || darkChanged) && Native.setDark(h, dark)) || palette
-                if (changed) drainOwner()
+                val paletteChanged = palette != null && themeState.applyToSession(h, palette)
+                val schemeChanged = if (VIEWPORT_SCHEME) themeState.requestScheme(dark)
+                    else (APP_SCHEME || darkChanged) && Native.setDark(h, dark)
+                if (schemeChanged || paletteChanged) drainOwner()
             }
         }
     }
 
-    private fun showTheme(nextDark: Boolean, syncingDialogs: Boolean) {
+    private fun showTheme(scheme: Boolean?, palette: IntArray?, syncingDialogs: Boolean) {
+        val nextDark = scheme ?: darkMode
+        if (palette != null) themeState.present(palette)
         val darkChanged = nextDark != darkMode
         darkMode = nextDark
         if (::canvasView.isInitialized) {
@@ -933,7 +936,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         if (SELECT_MENUS) scene.dismissMenu()
         updateRefreshRate(displayChanged = true)
         windowInsets.resample()
-        requestTheme(isNightMode(newConfig), themeState.updateFrom(this))
+        requestTheme(isNightMode(newConfig), themeState.sampleFrom(this))
         if (EXACT_WALL_CLOCK) wallClock?.onConfigurationChanged()
         if (DATE_PICKERS) namePickers()
         if (DATE_PICKERS) scene.turnPicker(this)
@@ -1128,6 +1131,7 @@ open class ExactActivity : PlaybackLevelActivity() {
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
             val scheme = if (APP_SCHEME) takeScheme(h) else if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
+            val palette = themeState.takePalette(whole)
             val layoutWindow = sized
             postOwnerResult {
                 if (activityDestroyed) return@postOwnerResult
@@ -1136,7 +1140,7 @@ open class ExactActivity : PlaybackLevelActivity() {
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
                 val nvHost = if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost else null
                 var applied = true
-                val commands = decodeScene(scheme, { scene.applyDelta(delta) }, ::showTheme) { e ->
+                val commands = decodeScene(scheme, palette, { scene.applyDelta(delta) }, ::showTheme) { e ->
                     android.util.Log.e("Exact", "scene applyDelta failed seq=$flightSeq rev=$rev gen=$gen whole=$whole", e)
                     if (e is PositionsRefused) {
                         // Nothing changed, so local scroll offsets stay while whole recovery runs.
@@ -1290,8 +1294,10 @@ open class ExactActivity : PlaybackLevelActivity() {
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
-        if (VIEWPORT_SCHEME && !APP_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
-            postOwnerResult { if (!activityDestroyed) showTheme(scheme, syncingDialogs = false) }
+        val scheme = if (VIEWPORT_SCHEME && !APP_SCHEME) themeState.takeScheme(!withheld) else null
+        val palette = themeState.takePalette(!withheld)
+        if (scheme != null || palette != null) {
+            postOwnerResult { if (!activityDestroyed) showTheme(scheme, palette, syncingDialogs = false) }
         }
         if (!withheld && settledFlightSeq > 0L) {
             val releaseSeq = settledFlightSeq + 1L

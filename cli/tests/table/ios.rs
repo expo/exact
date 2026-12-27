@@ -684,6 +684,40 @@ component App:
     assert!(finding(&out, microphone).is_some());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn an_app_that_no_prebuilt_host_runs_is_told_the_command_that_does() {
+    let source = br#"use allowed from "local/where"
+component App:
+  mutation answer as shape bool
+  action locate:
+    send answer = allowed()
+  view:
+    column wakelock="screen":
+      button "Locate" press=locate
+"#;
+    let files: super::Files = &[
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app": {"id": "com.example.map", "name": "Map"}, "packages": ["local/where"]}"#,
+        ),
+        (
+            "modules/where/module.contract",
+            b"module:\n  async allowed() -> bool\n",
+        ),
+        ("modules/where/ios/Where.swift", b""),
+    ];
+    let (out, _) = run("exact check ios", files);
+    let warning = finding(&out, "modules").unwrap();
+    assert!(warning.message.contains("Omit `wakelock`"), "{warning:?}");
+    let commands: Vec<_> = warning.fixes.iter().map(|fix| format!("{fix:?}")).collect();
+    let [fix] = &commands[..] else {
+        panic!("{commands:?}");
+    };
+    assert!(fix.contains(r#"["exact", "dev", "ios"]"#), "{fix}");
+}
+
 #[test]
 fn stateless_fetch_grant_is_one_warning_for_checks_and_mobile_builds() {
     let contract = b"component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
