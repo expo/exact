@@ -744,6 +744,27 @@ fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
 }
 
 #[test]
+fn a_page_reads_the_pointer_that_a_test_prefers() {
+    let source = r#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string, anyPointer: string[], anyHover: string }
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    text `${screen.pointer} ${screen.hover} ${screen.anyPointer.join(",")} ${screen.anyHover}` testId="screen"
+"#;
+    passes(
+        source,
+        r#"test "finger":
+  prefer pointer coarse
+  expect text "screen" == "coarse none coarse none"
+  prefer pointer fine
+  expect text "screen" == "fine hover fine hover"
+test "no preference":
+  expect text "screen" == "fine hover fine hover"
+"#,
+    );
+}
+
+#[test]
 fn a_key_a_tap_and_a_drag_say_what_they_were_meant_for() {
     let source = r#"component App:
   state log = ""

@@ -489,7 +489,7 @@ impl CoreEngine {
 
     /// Preserve the live viewport and unrelated host facts across authored changes.
     pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
-        use exact_plan_analysis::viewport::Preferences;
+        use exact_plan_analysis::viewport::{Hover, Pointer, Preferences};
         let mut sample = self.viewport_sample();
         let mut media = Preferences::from_bits(sample.preferences);
         let before = media.bits();
@@ -498,6 +498,12 @@ impl CoreEngine {
                 media.reduced_motion = value == "reduce"
             }
             ("prefers-color-scheme", "dark" | "light") => media.dark = value == "dark",
+            ("pointer", "coarse" | "fine") => {
+                (media.pointer, media.hover) = match value {
+                    "coarse" => (Pointer::Coarse, Hover::None),
+                    _ => (Pointer::Fine, Hover::Hover),
+                };
+            }
             ("root-font-size", size) => {
                 let Ok(font) = size.strip_suffix("px").unwrap_or(size).parse() else {
                     return Verdict::AppRefused;
