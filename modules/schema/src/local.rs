@@ -33,7 +33,7 @@ pub use apple::{
     AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 mod info_keys;
-pub use info_keys::info_keys;
+pub use info_keys::{info_keys, LOCALIZATIONS};
 pub mod install;
 pub mod linked;
 mod linux;
@@ -557,6 +557,18 @@ fn add_sources(
             match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
+                Ok(files)
+                    if target != Target::Windows
+                        && files == [rust::ENTRY]
+                        && schema.package_id == "local/window-capture"
+                        && schema.streams.iter().any(|s| s.name == "windowCapture") =>
+                {
+                    refusal = Some(format!(
+                        "The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.",
+                        target.as_str()
+                    ));
+                    vec![]
+                }
                 Ok(files) => files,
                 Err(reason) if targets.len() > 1 => {
                     refusal = Some(reason);
