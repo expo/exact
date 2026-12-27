@@ -86,6 +86,12 @@ component App:
       view width=320:
         view testId="indefinite" width=40 height=`calc(0% + ${gap}px)`:
           view height=32
+        view testId="zero-percent" width=40 height=`calc(${gap - 2}% + 10px)`:
+          view height=32
+        view testId="zero-scaled" width=40 height=`calc(2 * ${gap - 2}% + 10px)`:
+          view height=32
+        view testId="bare-percent" width=40 height=`${gap - 2}%`:
+          view height=32
         view testId="title" width=40 height=`calc(0% + env(titlebar-area-width, 0px) + ${gap}px)`:
           view height=32
       view testId="inner" width=`calc(max(0px, 50% - ${edge}) + 16px)` height=10
@@ -98,6 +104,9 @@ component App:
       view testId="percent" width=`calc(${gap * 5}% - 2px)` height=10
       view testId="rem" width=`calc(${gap}rem - 2px)` height=10
       view testId="viewport" width=`${gap}vw` height=10
+      view testId="points" width=`calc(${gap}pt + 1px)` height=10
+      view testId="lines" width=`calc(${gap}lh + 1px)` height=10
+      view testId="columns" width=`${gap}ch` height=10
       view testId="quotient" width=`calc(100% / ${gap})` height=10
       view testId="factor" width=`calc(${gap} * 8px)` height=10
       column width=100:

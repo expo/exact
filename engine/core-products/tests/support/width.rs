@@ -128,6 +128,12 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
             ("percent", [30., 238.]),
             ("rem", [32., 253.]),
             ("viewport", [7.796875, 58.5]),
+            ("points", [3.65625, 21.]),
+            ("lines", [41.796875, 307.]),
+            ("columns", [16., 120.]),
+            ("zero-percent", [40., 40.]),
+            ("zero-scaled", [40., 40.]),
+            ("bare-percent", [40., 40.]),
             ("quotient", [160., 21.328125]),
             ("factor", [16., 120.]),
             ("margin", [92., 105.]),
@@ -149,7 +155,9 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
             match id {
                 "call" => assert_eq!(got[..2], [[150.796875, 1.], [18.296875, -131.5]][step]),
                 "zero" => assert_eq!(got[3], [16., 19.][step]),
-                "indefinite" | "title" => assert_eq!(got[3], 32.),
+                "indefinite" | "title" | "zero-percent" | "zero-scaled" | "bare-percent" => {
+                    assert_eq!(got[3], 32.)
+                }
                 "bounds" => assert_eq!(got[3], [8., 15.][step]),
                 "compare" => assert_eq!(got[3], [9.1875, 141.6875][step]),
                 _ => {}

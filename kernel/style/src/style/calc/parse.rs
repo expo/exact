@@ -170,7 +170,10 @@ pub fn font_size_template(prefix: &str, suffix: &str) -> Option<Node> {
 }
 
 fn font_tree(text: &str, id: crate::StyleId, input: Option<usize>) -> Option<Node> {
-    math_function(text)?;
+    // A live amount needs a reader in every unit, a written one only in a function.
+    if input.is_none() {
+        math_function(text)?;
+    }
     let tree = parse_tree(text, true, Mode::Font, input).ok()?;
     tree.font_operands(id)
         .then(|| super::simplify::simplify(tree))

@@ -818,7 +818,11 @@ mod tests {
                 ]))
             );
         }
+        let width = Node::Env(EnvTerm::Input(Unit::Viewport(ViewportUnit::Vw)));
+        assert_eq!(font_size_template("", "vw"), Some(width));
         for (prefix, suffix) in [
+            ("1", "vw"),
+            ("", "cqw"),
             ("calc(1", "px)"),
             ("min(0px, ", "em)"),
             ("min(0px, ", "cqw)"),

@@ -165,6 +165,14 @@ fn a_live_number_is_linked_in_each_unit() {
         assert!(links.contains(&format!("Op::{op}(")), "{value}");
         assert!(links.contains("Op::Input("), "{value}");
     }
+    for (value, refused) in [
+        ("`${n}vw`", 0),
+        ("`calc(${n}cqw + 1px)`", 1),
+        ("`calc(${n}lh + 1px)`", 1),
+    ] {
+        let plan = compile(value, "font-size", "", "");
+        assert_eq!(refusals(&plan).len(), refused, "{value}");
+    }
     // Both calculations begin alike.
     let value = "(n == 0 ? `calc(10vw + ${n}px)` : `calc(10vw + ${n}rem)`)";
     let links = exact_core_link::emit(&compile(value, "width", "", "")).unwrap();
@@ -471,6 +479,30 @@ component Pick(end: string, pick: action(string)):
         if refused == 0 {
             let links = exact_core_link::emit(&plan).unwrap();
             assert!(links.contains("\"calc(2vw - \", \"px)\""));
+        }
+    }
+}
+
+/// The host passes the reply of a mutation, so the source does not write every text.
+#[test]
+fn a_length_joined_with_a_reply_is_refused() {
+    let reply = r#"component App:
+  state size = "1px"
+  mutation saved as shape string then landed
+  action save:
+    send saved = store()
+  action landed(end: string):
+    size = "calc(2vw - " + end
+  view:
+    column height=size:
+      button "Save" press=save
+"#;
+    // A press that writes its text does not answer for the reply.
+    let both = reply.to_owned() + "      button \"Set\" press=landed(\"4px)\")\n";
+    for source in [reply, &both] {
+        for (end, refused) in [("+ end", 1), ("+ \"4px)\"", 0)] {
+            let plan = contract::compile(&source.replace("+ end", end)).unwrap();
+            assert_eq!(refusals(&plan).len(), refused, "{source}");
         }
     }
 }

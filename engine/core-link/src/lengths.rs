@@ -272,8 +272,10 @@ fn suppliers(plan: &Plan, op: Op, id: u32, scope: Scope) -> (Vec<Body>, bool) {
                         }
                     }
                 }
+                // The host supplies the arguments of these actions.
                 if plan.tools.iter().any(|t| t.action == action)
                     || plan.module_events.iter().any(|e| e.action == action)
+                    || plan.mutations.iter().any(|m| m.then == Some(action))
                 {
                     add(None, Output::Returned, scope);
                 }
