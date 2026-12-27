@@ -336,3 +336,112 @@ fn a_button_keeps_its_caption_when_the_box_around_it_gains_a_role() {
     let name = "disclosure::tests::a_button_keeps_its_caption_when_the_box_around_it_gains_a_role";
     in_window(name, plan(REGROUPED), regroup());
 }
+
+const MOVED: &str = r#"component App:
+  state grouped = false
+  state open = true
+  state turns = 0
+  state log = ""
+  state draft = "Oats"
+  state place = "Shelf"
+  state notes = "Two bags"
+  state agree = false
+  action turn:
+    grouped = !grouped
+    turns = turns + 1
+  action leave:
+    grouped = !grouped
+    turns = turns + 1
+    blur()
+  action unfold(e: ToggleEvent):
+    open = e.newState == "open"
+  action enter:
+    log = log + "F"
+  action exit:
+    log = log + "B"
+  view:
+    column width=360 height=400:
+      button "Turn" press=turn
+      button "Leave" press=leave
+      text `${turns} turns, ${log}`
+      text (agree ? "Agreed" : "Not agreed")
+      column role=(grouped ? "list" : "group") aria-label="Fields" width="100%":
+        input bind=draft focus=enter blur=exit aria-label="Draft"
+        column role="group" aria-label="Inner":
+          input bind=place aria-label="Place"
+          textarea bind=notes aria-label="Notes" height=60
+      column role=(grouped ? "group" : "none") aria-label="More" width="100%":
+        details open=open toggle=unfold width="100%":
+          summary:
+            row role="group" aria-label="Terms":
+              text "Terms"
+              input type="checkbox" bind=agree aria-label="Agree"
+          text "Content"
+"#;
+
+async fn move_what_is_inside() {
+    let hand = Hand::opened("Terms").await;
+    let root = hand.0.clone().upcast::<Widget>();
+    let press = |text: &str| {
+        let button = labelled(&root, text).unwrap();
+        let button = button.ancestor(Button::static_type()).unwrap();
+        button.downcast::<Button>().unwrap().emit_clicked();
+    };
+    let line = |text: &str| labelled(&root, text).and_downcast::<gtk4::Text>().unwrap();
+
+    // The focus stays in the field, so the app hears of no other focus.
+    line("Oats").grab_focus();
+    for turns in 1..4 {
+        press("Turn");
+        hand.shows(&format!("{turns} turns, F")).await;
+        assert!(line("Oats").has_focus());
+    }
+    // The app takes the focus away while the field moves. The next turn shows what it heard.
+    press("Leave");
+    hand.shows("4 turns, FB").await;
+    press("Turn");
+    hand.shows("5 turns, FB").await;
+    assert!(!line("Oats").has_focus());
+
+    // A box that moves takes the selections in it along.
+    let place = line("Shelf");
+    place.grab_focus();
+    place.select_region(3, 1);
+    press("Turn");
+    hand.shows("6 turns, FB").await;
+    assert_eq!(line("Shelf"), place);
+    assert_eq!(place.selection_bounds(), Some((1, 3)));
+    assert_eq!(place.selection_bound(), 3);
+    assert!(place.has_focus());
+    let notes = first::<TextView>(&root).unwrap();
+    notes.grab_focus();
+    let buffer = notes.buffer();
+    buffer.select_range(&buffer.iter_at_offset(2), &buffer.iter_at_offset(5));
+    press("Turn");
+    hand.shows("7 turns, FB").await;
+    let selected = buffer.selection_bounds();
+    let selected = selected.map(|(a, z)| (a.offset(), z.offset()));
+    assert_eq!(selected, Some((2, 5)));
+    assert!(notes.has_focus());
+
+    // A checkbox deep in a summary takes its own click in the summary's new widget too.
+    let agree = first::<gtk4::CheckButton>(&root).unwrap();
+    for _ in 0..250 {
+        // Before its layout, the new summary is at the top of the window.
+        if agree.compute_bounds(&root).unwrap().y() > 0. {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    hand.click_in("1", agree.upcast_ref(), 0.5).await;
+    hand.shows("Agreed").await;
+    assert!(labelled(&root, "Content").is_some());
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_box_that_changes_its_role_keeps_the_edits_and_clicks_inside() {
+    let name = "disclosure::tests::a_box_that_changes_its_role_keeps_the_edits_and_clicks_inside";
+    in_window(name, plan(MOVED), move_what_is_inside());
+}

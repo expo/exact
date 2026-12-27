@@ -255,7 +255,7 @@ impl Pad {
                 // The gap keeps a trigger that is held half way from pressing again.
                 if travel > 2 * quarter {
                     self.set(kind, code, name, true)
-                } else if travel < quarter {
+                } else if travel <= quarter {
                     self.set(kind, code, name, false)
                 } else {
                     None

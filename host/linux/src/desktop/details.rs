@@ -37,6 +37,8 @@ pub(super) fn read(surface: &backend::Surface<'_>, controls: &mut [Control]) -> 
 }
 
 /// Show a screen reader the list inside its merged element, except what the app hides in it.
+/// Lowering can also hide a box around the list, when that box has a name, so this shows a list
+/// in a hidden box too.
 fn uncover(scene: &exact_scene::Snapshot, controls: &mut [Control], owner: usize, list: usize) {
     let (concealed, owner) = (controls[owner].hidden, controls[owner].target.node);
     let root = controls[list].target.node;
@@ -51,8 +53,10 @@ fn uncover(scene: &exact_scene::Snapshot, controls: &mut [Control], owner: usize
     for c in &mut controls[list..] {
         let node = c.target.node;
         if up(node).any(|node| node == root) {
-            // A picture without a name is decoration.
-            let decoration = (c.graphic.is_some() || c.photo.is_some()) && c.name.is_empty();
+            // A picture without a name is decoration, but not on a button.
+            let button = matches!(c.kind, Kind::Pressable | Kind::Button);
+            let picture = c.graphic.is_some() || c.photo.is_some();
+            let decoration = picture && !button && c.name.is_empty();
             let mut inside = up(node).take_while(|&node| node != root);
             c.hidden = concealed || decoration || inside.any(hides);
         }

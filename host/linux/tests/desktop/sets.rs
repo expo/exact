@@ -260,3 +260,59 @@ fn a_row_leads_to_the_lists_of_its_details() {
     }
     state.window.destroy();
 }
+
+#[test]
+fn details_show_a_button_with_a_picture_and_a_list_in_a_box_with_a_name() {
+    let source = r#"component App:
+  state step = 0
+  action act:
+    step = step + 1
+  view:
+    column width=240 height=300:
+      column role="group" a11y-merge=true aria-details="seen named":
+        text "Cat"
+        dl id="seen" aria-label="Seen" margin=0:
+          dt:
+            text "Seen"
+          dd margin=0:
+            button testId="drawn" aria-label=(step == 9 ? "Draw" : "") press=act width=20 height=20:
+              svg viewBox="0 0 10 10" width=10 height=10:
+                path d="M0 0H10V10Z" fill="red"
+        column aria-label="Facts":
+          dl id="named" aria-label="Named" margin=0:
+            dt:
+              text "Named"
+            dd margin=0:
+              text "Never"
+"#;
+    let (_, catalogue) = vector::tests::open(source);
+    let plan = contract::compile(source).unwrap();
+    let host = Host::boot(plan, "/", (), (), (240, 300)).unwrap();
+    let drawn = target(&host, "drawn");
+    let actions = [Action::Presented(1), Action::End];
+    let frames = worker_frames(Options::default(), actions, |channels| {
+        drive::<false, _>(
+            host,
+            Interactions::default(),
+            catalogue,
+            api::Images::default(),
+            16.,
+            Instant::now(),
+            channels,
+            #[cfg(feature = "signed-live")]
+            None,
+        )
+    });
+    let frame = &frames.unwrap()[0];
+    let hidden = |name: &str| {
+        let mut texts = frame.controls.iter();
+        texts.find(|c| c.title == name).unwrap().hidden
+    };
+    assert!(!hidden("Seen"));
+    assert!(!hidden("Named"), "a list in a box with a name");
+    let drawn = frame.controls.iter().find(|c| c.target == drawn).unwrap();
+    assert!(drawn.graphic.is_some() && drawn.name.is_empty());
+    assert!(!drawn.hidden, "a button that a person can press");
+    assert_eq!(frame.details.len(), 1);
+    assert_eq!(frame.details[0].1.len(), 2);
+}

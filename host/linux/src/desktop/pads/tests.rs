@@ -174,6 +174,13 @@ fn a_controller_reports_each_press_by_the_name_of_its_button() {
     for (value, pressed) in travel {
         assert_eq!(xbox.event(ABS, ABS_Z, value), pressed, "{value}");
     }
+    // A trigger that only reports up and down.
+    let keys = bits::<96>(&[BTN_SOUTH]);
+    let mut short = Pad::new(&keys, &bits::<8>(&axes), 0, |_| Some([0, 1])).unwrap();
+    for pressed in [left, left] {
+        assert_eq!(short.event(ABS, ABS_Z, 1), pressed);
+        assert_eq!(short.event(ABS, ABS_Z, 0), None);
+    }
     // The D-pad goes from one side to the other in one event.
     assert_eq!(xbox.event(ABS, ABS_HAT0X, -1), Some("GamepadDPadLeft"));
     assert_eq!(xbox.event(ABS, ABS_HAT0X, 1), Some("GamepadDPadRight"));
