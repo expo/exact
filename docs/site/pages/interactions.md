@@ -401,11 +401,24 @@ Keep the button horizontal. On iOS, `exact check` refuses a pull-down opener wit
 To switch to an icon in a narrow row, use the same boolean for the indicator and the button's content. Make one `if` the button's only child, with the icon in one branch and the text in the other. You can negate the name with `!`. For a compound condition, derive a boolean first. Omit `-exact-sizing-titles` when the symbol changes. Give the button a name that works at either width.
 
 ```contract
-button aria-label="Group by" popovertarget="choices" -exact-menu-indicator=(compact ? "hidden" : "visible"):
-  if compact:
-    image "symbol:sf/square.stack"
-  else:
-    text "Frequency"
+component App:
+  state compact = false
+  state group = "Frequency"
+  action pick(value: string):
+    group = value
+  action resize:
+    compact = !compact
+  view:
+    column gap=8:
+      button "Change width" press=resize
+      button aria-label="Group by" popovertarget="choices" -exact-menu-indicator=(compact ? "hidden" : "visible"):
+        if compact:
+          image "symbol:sf/square.stack"
+        else:
+          text group
+      column id="choices" popover="auto" role="menu":
+        button "Frequency" press=pick("Frequency") popovertarget="choices" popovertargetaction="hide"
+        button "Date" press=pick("Date") popovertarget="choices" popovertargetaction="hide"
 ```
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
