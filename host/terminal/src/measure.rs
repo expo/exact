@@ -153,11 +153,11 @@ pub(crate) fn rows(
 }
 
 /// Whether a line of `raw` may end after a cluster, given the cluster and its end offset
-/// (LLP 1211 D2): after a space in ASCII, and where UAX #14 allows in other text.
-/// Kept spaces take columns, so a line may also end between two of them. Text that does
-/// not wrap skips the search for UAX #14 opportunities, which it has no use for.
+/// (LLP 1211 D2): where UAX #14 allows. Kept spaces take columns, so a line may
+/// also end between two of them. Text that does not wrap skips the search for UAX #14
+/// opportunities, which it has no use for.
 fn line_ends(raw: &str, wraps: bool, preserve_ws: bool) -> impl Fn(&str, usize) -> bool + '_ {
-    let breaks = (wraps && !raw.is_ascii()).then(|| exact_text::linebreak::boundaries(raw));
+    let breaks = (wraps && !ends_at_spaces(raw)).then(|| exact_text::linebreak::boundaries(raw));
     move |g, at| match &breaks {
         None => g == " ",
         Some(breaks) => {
@@ -165,6 +165,21 @@ fn line_ends(raw: &str, wraps: bool, preserve_ws: bool) -> impl Fn(&str, usize) 
                 || preserve_ws && g == " " && raw[at..].starts_with(' ')
         }
     }
+}
+
+/// Whether UAX #14 allows a line of `raw` to end after its spaces and nowhere else, as in
+/// most plain English. The search is slower than this test.
+fn ends_at_spaces(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let is_space = |at: usize| bytes.get(at).is_none_or(|&b| b == b' ');
+    bytes.iter().enumerate().all(|(at, b)| match b {
+        b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b' ' | b'"' | b'\'' | b'_' => true,
+        // No line ends before one of these. After a word they change nothing.
+        b'.' | b',' | b':' | b';' | b'!' | b'?' | b')' => {
+            at > 0 && !is_space(at - 1) && is_space(at + 1)
+        }
+        _ => false,
+    })
 }
 
 /// The columns of the widest piece of `text` between two places where a line may end
@@ -283,6 +298,7 @@ mod tests {
         assert_eq!(cells("日本語", Anywhere, WhiteSpace::Normal), [2., 3.]);
         assert_eq!(cells("日本。", Normal, WhiteSpace::Normal), [4., 2.]);
         assert_eq!(cells("é well-known", Normal, WhiteSpace::Normal), [5., 3.]);
+        assert_eq!(cells("a well-known", Normal, WhiteSpace::Normal), [5., 3.]);
         // A space before a line break or a zero-width space ends its line.
         assert_eq!(cells("éa \r\na a", Normal, WhiteSpace::Normal), [2., 3.]);
         assert_eq!(
@@ -312,10 +328,10 @@ mod tests {
         assert_eq!(wide[1].cols(), 2);
     }
 
-    /// A line that is not plain ASCII ends where UAX #14 allows: between ideographs or
-    /// emoji after a space, after a hyphen, and never before closing punctuation.
+    /// A line ends where UAX #14 allows: between ideographs or emoji after a space, after a
+    /// hyphen, and never before closing punctuation.
     #[test]
-    fn a_line_that_is_not_ascii_ends_where_uax14_allows() {
+    fn a_line_ends_where_uax14_allows() {
         assert_eq!(texts("aa 日本語日本", 8), ["aa 日本", "語日本"]);
         assert_eq!(texts("aa 😀😀😀😀", 7), ["aa 😀😀", "😀😀"]);
         assert_eq!(texts("xy 日本。", 7), ["xy 日", "本。"]);
@@ -323,7 +339,16 @@ mod tests {
         assert_eq!(texts("日本語日本", 4), ["日本", "語日", "本"]);
         assert_eq!(texts("本é-x c", 4), ["本é-", "x c"]);
         assert_eq!(texts("日xb 。x", 6), ["日", "xb 。x"]);
-        assert_eq!(texts("a well-knownxx", 7), ["a", "well-kn", "ownxx"]);
+        for (ascii, accented) in [("abc-defgh", "ábc-defgh"), ("a b-c/d (e)", "á b-c/d (e)")] {
+            for cols in 1..12 {
+                let accented: Vec<_> = (texts(accented, cols).iter())
+                    .map(|row| row.replace('á', "a"))
+                    .collect();
+                assert_eq!(texts(ascii, cols), accented, "{cols} columns");
+            }
+        }
+        assert_eq!(texts("abc-defgh", 6), ["abc-", "defgh"]);
+        assert_eq!(texts("a well-knownxx", 7), ["a well-", "knownxx"]);
         assert_eq!(texts("é well-knownxx", 7), ["é well-", "knownxx"]);
         assert_eq!(texts("ab cd\u{200B}ef", 6), ["ab cd", "ef"]);
         // Nothing before the zero-width space is painted, so no row ends there.
@@ -337,6 +362,34 @@ mod tests {
     fn text_that_does_not_wrap_skips_the_uax14_search() {
         assert!(line_ends("日本", true, false)("日", 3));
         assert!(!line_ends("日本", false, false)("日", 3));
+    }
+
+    #[test]
+    fn plain_words_end_where_uax14_allows_without_the_search() {
+        const WORDS: &[u8] = b"a1 _\"'.,:;!?)-(/$%";
+        let count = WORDS.len();
+        let mut plain = 0;
+        for n in 0..count.pow(4) {
+            let text: String = (0..4)
+                .map(|at| WORDS[n / count.pow(at) % count] as char)
+                .collect();
+            if ends_at_spaces(&text) {
+                plain += 1;
+                let mut ends = exact_text::linebreak::boundaries(&text);
+                ends.pop();
+                let spaces = (1..4).filter(|&at| text[..at].ends_with(' '));
+                let spaces: Vec<_> = spaces.filter(|&at| !text[at..].starts_with(' ')).collect();
+                assert_eq!(ends, spaces, "{text:?}");
+            }
+        }
+        assert!(plain > 1000, "{plain}");
+        for (text, skips) in [
+            ("Unbroken0123456789", true),
+            ("Hello, world. It's \"fine\"!", true),
+            ("well-known", false),
+        ] {
+            assert_eq!(ends_at_spaces(text), skips, "{text}");
+        }
     }
 
     /// A word that fills the row ends it, and the space after it hangs past the edge, as
