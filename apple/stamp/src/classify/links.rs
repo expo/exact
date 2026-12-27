@@ -80,6 +80,12 @@ pub fn unlinked_video_seek(plan: &Plan) -> Option<(&'static str, &'static str)> 
     ))
 }
 
+pub fn video_handles(plan: &Plan, event: exact_plan::EventKind) -> bool {
+    plan.nodes
+        .iter()
+        .any(|n| is_video(plan, &n) && exact_core_plan::handles(plan, &n, event))
+}
+
 /// A shared host reports no playback of a video.
 pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)> {
     let hears = |n: &_| exact_core_plan::native_tables::hears_player(plan, n) && is_video(plan, n);

@@ -110,9 +110,8 @@ abstract class LanguageMeasurer {
     internal fun breakAfter(text: CharSequence, paint: TextPaint, from: Int): Int {
         var at = from
         while (at < text.length) {
-            val run = (text as? Spanned)?.getSpans(at, at + 1, InlineStyle::class.java)?.firstOrNull()
-            val end = (text as? Spanned)?.nextSpanTransition(at, text.length, InlineStyle::class.java) ?: text.length
-            val locale = (run?.style ?: paint).textLocale
+            val end = text.nextInlineChange(at)
+            val locale = (text.inlinePaintAt(at) ?: paint).textLocale
             val rules = breaks.getOrPut(locale) { Breaks(locale) }
             if (rules.text !== text) {
                 rules.iterator.setText(text)

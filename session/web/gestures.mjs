@@ -201,7 +201,8 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
       await drag('drop',point,offer);
       offered=undefined;
     }],
-    type:['input',async(point,{target,text,append,refused})=>{
+    // A field can cancel the browser's edit and make its own, so its `input` is no proof.
+    type:['beforeinput',async(point,{target,text,append,refused})=>{
       const before=append?await evaluate(`${surface}.node(${JSON.stringify(target)}).value`):'';
       await enter(target,append?'moveToEndOfDocument':'selectAll');
       await typeText(text);

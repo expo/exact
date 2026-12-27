@@ -266,7 +266,14 @@ component App:
         withdraw()?;
         assert!(calls.try_recv().is_err());
         let mut routed = |key| {
-            let result = submit(&mut session, key, "one", "Review", None, Some("/notes/42"));
+            let result = submit(
+                &mut session,
+                key,
+                "one",
+                "Review",
+                None,
+                Some("/notes/42#cards"),
+            );
             session.flush_reminders();
             result().unwrap();
             let (posted, fields) = next("AddNotification")
@@ -284,7 +291,7 @@ component App:
         let take = |token: &str, session: &str| notifications::consume(root, token, Some(session));
         assert_eq!(take(&old, &id), None);
         assert_eq!(take(&token, "other"), None);
-        assert_eq!(take(&token, &id).as_deref(), Some("/notes/42"));
+        assert_eq!(take(&token, &id).as_deref(), Some("/notes/42#cards"));
         assert_eq!(take(&token, &id), None);
         assert_eq!(take("../other", &id), None);
         let (_, withdrawn) = routed(3);
@@ -296,7 +303,12 @@ component App:
         let repeat = cancel(&mut session, 5, "one");
         session.flush_reminders();
         repeat()?;
-        for bad in ["https://example.org", "//example.org", "/missing"] {
+        for bad in [
+            "https://example.org",
+            "//example.org",
+            "/missing",
+            "#/notes/42",
+        ] {
             let args = Fields::from([("id".into(), "one".into()), ("tapUrl".into(), bad.into())]);
             assert!(
                 notifications::validate(&args, Some(&plan)).is_err(),

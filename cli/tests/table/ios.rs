@@ -1,5 +1,7 @@
 use super::{finding, finding_sites, run, with_android_driver, Files};
 
+#[path = "ios/background.rs"]
+mod background;
 #[path = "ios/events.rs"]
 mod events;
 
