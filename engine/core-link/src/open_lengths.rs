@@ -121,7 +121,7 @@ pub(crate) fn open_lengths<'a>(
                 read.insert(form);
             } else {
                 function |= names_function(&sample);
-                missed.push((head, form));
+                missed.push(text);
             }
         }
         if !missed.is_empty() && !function {
@@ -131,9 +131,10 @@ pub(crate) fn open_lengths<'a>(
             return false;
         }
         // A guard excuses a calculation that it supplies, or one with another text to choose.
-        let refused =
-            |(_, form): &&(&String, &String)| !kept && names_function(form) && !read.contains(form);
-        if let Some((head, _)) = missed.iter().find(refused) {
+        let refused = |text: &&Text| {
+            text.page_result || !kept && names_function(&text.form) && !read.contains(&text.form)
+        };
+        if let Some(Text { head, .. }) = missed.into_iter().find(refused) {
             out.unread
                 .push((Cow::Owned(head.to_string()), Missing::Invalid));
         }

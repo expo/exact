@@ -677,3 +677,60 @@ component App:
     assert!(links.contains("LengthRamp("));
     assert!(links.contains("WITH_LENGTHS") || links.contains("LENGTHS_ONLY"));
 }
+
+#[test]
+fn a_picker_result_must_have_a_length_reader_before_the_box_mounts() {
+    let source = r#"routes nav:
+  home "/" Home:
+    picker "/picker" Picker
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  state edge = "0px"
+  action choose(value: string):
+    edge = value
+  action pick:
+    nav = push(nav, path("picker"), result=choose)
+  view:
+    column:
+      button "Pick" press=pick
+      if edge != "0px":
+        view width=`calc(10vw + ${edge})`
+component Picker:
+  action choose:
+    nav = back(nav, result="4em")
+  view:
+    button "Choose" press=choose
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(refusals(&plan).len(), 1);
+    let plan = contract::compile(&source.replace("4em", "4px").replace("0px", "")).unwrap();
+    assert!(refusals(&plan).is_empty());
+    assert!(exact_core_link::emit(&plan)
+        .unwrap()
+        .contains("calc(10vw + 4px)"));
+}
+
+#[test]
+fn a_copied_field_uses_only_records_written_to_its_slot() {
+    let source = r#"type Size = { edge: string }
+component App:
+  state box = Size(edge="12px")
+  state other = Size(edge="0px")
+  state width = "0px"
+  action copy:
+    width = box.edge
+    other = Size(edge="calc(1em + 3vw)")
+    box = Size(edge="calc(10vw + 2px)")
+  view:
+    column width=width:
+      button "Copy" press=copy
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert!(refusals(&plan).is_empty());
+    assert!(exact_core_link::emit(&plan)
+        .unwrap()
+        .contains("calc(10vw + 2px)"));
+}

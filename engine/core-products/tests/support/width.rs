@@ -402,3 +402,71 @@ fn a_sum_of_two_live_numbers_follows_both() {
     .unwrap();
     assert_eq!(trace(product, &presses, &ids, width), expected);
 }
+
+fn copied_length(mut engine: impl Engine, steps: &[(&[&str], f32)]) {
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    drain_scene(&mut engine, &mut scene);
+    for &(presses, x) in steps {
+        for id in presses {
+            let node = find(&mut engine, id);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted, "{id}");
+            drain_scene(&mut engine, &mut scene);
+        }
+        let mut bounds = |id: &str| {
+            let b = scene.item(find(&mut engine, id)).unwrap().node;
+            [b.x, b.y, b.width, b.height]
+        };
+        let literal = bounds(&format!("literal-{x}"));
+        assert_eq!(literal[0], x);
+        assert_eq!(bounds("box"), literal);
+    }
+}
+
+fn data_insets() -> impl Engine {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/copied-insets.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/copied-insets.plan"
+    )))
+    .unwrap();
+    CoreEngine::<{ L.data.is_some() }, { edits(&L) }, { routes(&L) }, { L.selection() }>::product(
+        &plan,
+        7,
+        measured(),
+        L,
+    )
+    .unwrap()
+}
+
+#[test]
+fn copied_length_from_record() {
+    copied_length(data_insets(), &[(&["record"], 40.), (&["record"], 41.)]);
+}
+
+#[test]
+fn copied_length_from_list() {
+    copied_length(data_insets(), &[(&["list"], 42.), (&["list"], 43.)]);
+}
+
+#[test]
+fn copied_length_from_picker() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/picker-inset.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/picker-inset.plan"
+    )))
+    .unwrap();
+    let product = CoreEngine::<
+        { L.data.is_some() },
+        { edits(&L) },
+        { routes(&L) },
+        { L.selection() },
+    >::product(&plan, 7, measured(), L)
+    .unwrap();
+    copied_length(
+        product,
+        &[(&["pick", "first"], 44.), (&["pick", "second"], 45.)],
+    );
+}
