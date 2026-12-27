@@ -21,6 +21,7 @@ extension SessionView {
   // An outer scroll view needs the inner destination even during an animation.
   @discardableResult private func moveScroll(
     _ scroll: UIScrollView, id: UInt32, kind: UInt32 = 0,
+    requireOverflow: Bool = false,
     measure: ((UInt32, CGPoint) -> Void)? = nil,
     aim: @escaping () -> CGPoint? = { nil },
     target: (CGPoint, CGSize, UIEdgeInsets) -> (CGFloat?, CGFloat?)
@@ -37,8 +38,8 @@ extension SessionView {
     }
     var next = clamp(CGPoint(x: x ?? current.x, y: y ?? current.y))
     // Nearest leaves an already visible axis alone, even during a bounce.
-    if x == nil { next.x = current.x }
-    if y == nil { next.y = current.y }
+    if x == nil || (requireOverflow && size.width <= port.width) { next.x = current.x }
+    if y == nil || (requireOverflow && size.height <= port.height) { next.y = current.y }
     if let measure {
       measure(id, next)
       return next
@@ -137,6 +138,7 @@ extension SessionView {
       rect.size.height = max(0, rect.height + margin.top + margin.bottom)
     }
 
+    var placed = false
     var parent = snapshot.parent(id)
     while let key = UInt32(exactly: parent) {
       guard self.snapshot === snapshot, let ancestor = snapshot.node(key) else { return }
@@ -160,7 +162,12 @@ extension SessionView {
           }
           return aim
         }
-        let next = moveScroll(scroll, id: key, kind: kind, measure: measure, aim: aim) {
+        // The inner list can use its insets to clear a bar. A page that fits around
+        // it must not move by its own safe area to align the same row again.
+        let requireOverflow = placed || !scroll.isScrollEnabled || !scroll.isUserInteractionEnabled
+        let next = moveScroll(
+          scroll, id: key, kind: kind, requireOverflow: requireOverflow, measure: measure, aim: aim
+        ) {
           current, port, inset in
           let (left, top) = (inset.left + credit.left, inset.top + credit.top)
           let x = revealOffset(
@@ -171,6 +178,7 @@ extension SessionView {
             padding.top, padding.bottom, local.minY, local.maxY, kind & 3)
           return (x, y)
         }
+        placed = true
         rect = rect.offsetBy(dx: -next.x, dy: -next.y)
       }
       rect = rect.offsetBy(dx: CGFloat(ancestor.x), dy: CGFloat(ancestor.y))

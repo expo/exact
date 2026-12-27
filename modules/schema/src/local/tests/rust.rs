@@ -486,11 +486,12 @@ fn a_provider_reads_only_the_canonical_text_of_bytes() {
         (&[251, 255], "+/8="),
         (&[251, 255, 254], "+//+"),
     ] {
-        assert_eq!(Json::from(bytes.to_vec()), Json::String(text.into()));
+        assert_eq!(runtime::base64(bytes), text);
         assert_eq!(read(text).unwrap(), bytes);
     }
     for length in 0..=all.len() {
         let bytes = &all[all.len() - length..];
+        assert_eq!(read(&runtime::base64(bytes)).unwrap(), bytes);
         assert_eq!(Json::from(bytes.to_vec()).to_bytes().unwrap(), bytes);
     }
     let others = "A AA AAA AAA== = == ==== A=== AA=A AA==AAAA AB== AAB= -_-_ éé".split(' ');
