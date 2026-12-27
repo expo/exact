@@ -8,6 +8,7 @@ BorderPatternStubKt.class
 BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
+ButtonValueStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
 ChildOrderStubKt.class
@@ -35,6 +36,7 @@ FieldCommandsStubKt.class
 FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
+FocusPairsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
 HitSlopStubKt.class
