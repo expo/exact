@@ -153,6 +153,7 @@
     "keeps-first-action-button",
     "keeps-first-language",
     "keeps-first-spoken",
+    "keeps-former-draft",
     "keeps-inactive-dialog",
     "keeps-outgoing-backing",
     "keeps-outlet",
@@ -2542,6 +2543,15 @@
       "infrastructure": false,
       "find": "        mark.heard || current.flags & SceneFlag.disabled == 0",
       "replace": "        mark.heard && !self.seeded(\"hides-end-from-disabled\") || current.flags & SceneFlag.disabled == 0"
+    },
+    {
+      "file": "CompositionStart.swift",
+      "seeds": [
+        "keeps-former-draft"
+      ],
+      "infrastructure": false,
+      "find": "    objc_setAssociatedObject(input, CompositionStart.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)\n",
+      "replace": "    if seeded(\"keeps-former-draft\") { return }\n    objc_setAssociatedObject(input, CompositionStart.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)\n"
     },
     {
       "file": "CompositionStart.swift",

@@ -1174,6 +1174,7 @@ fn a_composition_tells_uikit_its_start_once() -> Result<()> {
             ("forgets-composed-draft", "Word over a selection"),
             ("hides-end-from-disabled", "Word in Lock"),
             ("composes-in-read-only", "Word in Hold"),
+            ("keeps-former-draft", "Word as another field"),
         ] {
             let told = check_editors(&mut device, &app, suite, seed)?;
             assert!(told[0].starts_with(fault), "{seed}: {told:?}");

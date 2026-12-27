@@ -820,6 +820,14 @@ final class FieldChecks {
         press("Unlock")
         await expect("unlocked") { shows(log) && editor.textInputIsEnabled }
       }
+      // A reused view does not keep the text of its former field.
+      editor.selectedTextRange = editor.textInputRange(
+        NSRange(location: 0, length: editor.textInputText.utf16.count))
+      host.forgetMarkedRange(editor)
+      mark("か")
+      await hear("start |;input か;", "\(name) as another field")
+      editor.unmarkText()
+      await hear("end か|か;", "\(name) as another field")
       if #available(iOS 18.0, *) {
         let (typing, tools) = (editor.inlinePredictionType, editor.writingToolsBehavior)
         let off = name == "Word"

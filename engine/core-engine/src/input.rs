@@ -373,6 +373,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
+            // A disabled search still owes the end even though its native header covers it.
+            E::CompositionEnd if self.ends_composition(target, kind) => native_kind(kind),
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -435,9 +437,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || field_event && node.kind == Kind::Field as u32;
             // A view reports on its own, so another page over it does not stop the report.
             // A search can also close after its field was disabled.
-            (node.flags & exact_scene::flag::DISABLED == 0
-                || kind == E::Toggle
-                || self.ends_composition(*t, kind))
+            (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
                 && (!scene.inert(t.node)
                     || chrome && scene.accepts_target(t)
                     || matches!(kind, E::Load | E::Message)
