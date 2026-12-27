@@ -515,11 +515,11 @@ internal object VideoPlaybackTest {
         clip.told("volume 1.0,1.0 seek 2000 closest", "the start")
         clip.player.finishSeek(2_000)
         clip.told("start", "the player is at the start")
-        check(clip.waits == 2_958L) { "the end is ${clip.waits} ms away" }
+        check(clip.waits == 2_900L) { "the end is ${clip.waits} ms away" }
         clip.reach(4_000)
-        check(clip.waits == 958L) { "after a pause for data the end is ${clip.waits} ms away" }
+        check(clip.waits == 900L) { "after a pause for data the end is ${clip.waits} ms away" }
         clip.told("", "the middle")
-        clip.reach(4_960)
+        clip.reach(4_900)
         clip.told("pause", "the end")
         clip.row(PLAYING or TICKS, part = 2.0..5.0)
         clip.told("", "the video rests at the end")
@@ -544,9 +544,9 @@ internal object VideoPlaybackTest {
         clip.told("seek 2000 closest", "a loop that is turned on at the end")
         clip.player.finishSeek(2_000)
         check(clip.player.take().startsWith("start")) { "the loop plays" }
-        check(!clip.player.isLooping && clip.waits == 1_458L) { "at double speed the end is ${clip.waits} ms away" }
+        check(!clip.player.isLooping && clip.waits == 1_400L) { "at double speed the end is ${clip.waits} ms away" }
         for (turn in 1..2) {
-            clip.reach(4_920)
+            clip.reach(4_800)
             clip.told("pause seek 2000 closest", "turn $turn")
             check(clip.waits == null) { "the host looks for the end before the player is back" }
             clip.player.finishSeek(2_000)
@@ -573,7 +573,7 @@ internal object VideoPlaybackTest {
         clip.reach(9_960)
         clip.reach(10_003)
         clip.told("", "a part that starts at the end of the last one")
-        check(clip.waits == 1_955L) { "the end of the third part is ${clip.waits} ms away" }
+        check(clip.waits == 1_897L) { "the end of the third part is ${clip.waits} ms away" }
         heard.expect("timeupdate 10.0, ended", "the end of the second part")
 
         clip.row(PLAYING or TICKS, part = 20.0..22.0)
@@ -613,12 +613,12 @@ internal object VideoPlaybackTest {
         clip.player.finishSeek(2_000)
         clip.player.take()
         clip.host.onPause()
-        clip.reach(4_960)
+        clip.reach(4_900)
         clip.told("pause", "Home")
         clip.player.position = 3_000
         clip.host.onResume()
         clip.told("start", "the return to the app")
-        check(clip.waits == 1_958L) { "after the return the end is ${clip.waits} ms away" }
+        check(clip.waits == 1_900L) { "after the return the end is ${clip.waits} ms away" }
 
         clip.row(PLAYING or TICKS, part = 8.0..10.0)
         clip.leaveAndReturn()
@@ -626,7 +626,7 @@ internal object VideoPlaybackTest {
         clip.told("volume 1.0,1.0 seek 3000 closest", "the return to the page")
         clip.player.finishSeek(3_000)
         clip.told("start", "the player is back at its place")
-        clip.reach(4_960)
+        clip.reach(4_900)
         clip.told("pause seek 8000 closest", "the part that waited")
         clip.player.finishSeek(8_000)
         clip.player.take()
@@ -671,7 +671,7 @@ internal object VideoPlaybackTest {
         clip.player.take()
         clip.row(LOOP or TICKS)
         check(!clip.player.isLooping)
-        clip.reach(4_960)
+        clip.reach(4_900)
         clip.told("pause seek 0", "the whole file follows the part")
         clip.player.finishSeek(0)
         check(clip.player.isLooping && clip.waits == null) { "the player should loop the whole file" }

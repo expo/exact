@@ -8,8 +8,9 @@ import kotlin.math.roundToInt
 
 internal const val VIDEO_PART = true
 
-/** `MediaPlayer` has no end to set, and hands its pictures over two frames before they show. */
-private const val LEAD_MS = 42
+/** Allow for queued frames and the main thread dispatching the pause. At 30 fps on
+ * Android 17 a two-frame lead still showed the first frame past the part. */
+private const val LEAD_MS = 100
 
 /** Milliseconds of a file, without the last one. */
 internal data class Span(val start: Int, val end: Int) {
