@@ -46,6 +46,14 @@ pub(super) fn selection(field: &Widget) -> impl FnOnce() {
         let bound = b.iter_at_mark(&b.selection_bound()).offset();
         (b.cursor_position(), bound, b)
     });
+    // An editor that leaves the window gives up PRIMARY if it has it. On X11 the news arrives
+    // later and would clear the restored selection. Without a release there is no such news.
+    let marked = line.is_some() || area.as_ref().is_some_and(|(a, z, _)| a != z);
+    let primary = field.primary_clipboard();
+    if marked && primary.is_local() {
+        let nothing = gdk::ContentProvider::new_union(&[]);
+        let _ = primary.set_content(Some(&nothing));
+    }
     move || {
         if let Some((anchor, cursor, text)) = line {
             text.select_region(anchor, cursor);
