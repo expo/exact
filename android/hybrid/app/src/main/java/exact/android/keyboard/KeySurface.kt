@@ -110,7 +110,7 @@ internal fun KeyEditText.hearKeys(canvas: ExactCanvasView, id: Int) {
 }
 
 /** The view that has Android's focus for whichever element of the scene takes the keys. */
-abstract class KeyCanvas(context: Context) : ControlCanvas(context) {
+abstract class KeyCanvas(context: Context) : StopCanvas(context) {
     internal val keys = KeyFocus(this)
 
     override fun dispatchKeyEvent(event: KeyEvent) = keys.hears(event) || super.dispatchKeyEvent(event)
@@ -143,20 +143,22 @@ internal fun ExactCanvasView.keysNode(left: Boolean): Int? = if (left) keys.left
 
 internal fun ExactCanvasView.syncKeys() = keys.sync()
 
-/** Tab waits for the app's answer and moves the focus only if the app let it. */
+/** Tab moves the focus, and Enter and Space press the element, once the app has let them. */
 internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long, node: Int, gen: Int, key: String) {
     checkInputFrame()
     owner.execute {
         val h = sessionHandle
         if (h == 0L) return@execute
         val taken = KeyNative.send(h, rev, node, gen, key, nowMs())
-        val step = when {
-            key.endsWith(RELEASED) -> 0
-            key.startsWith("Tab\n") -> View.FOCUS_FORWARD
-            key.startsWith("Shift+Tab\n") -> View.FOCUS_BACKWARD
-            else -> 0
+        val after: (KeyFocus.() -> Unit)? = if (taken || key.endsWith(RELEASED)) null else when {
+            key.startsWith("Tab\n") -> { { moveOn(node, View.FOCUS_FORWARD) } }
+            key.startsWith("Shift+Tab\n") -> { { moveOn(node, View.FOCUS_BACKWARD) } }
+            "\ntrue\n" in key -> null
+            key.startsWith("Enter\n") -> { { press(node) } }
+            key.startsWith(" \n") -> { { press(node, space = true) } }
+            else -> null
         }
-        if (step != 0 && !taken) postOwnerResult { canvas.keys.moveOn(node, step) }
+        if (after != null) postOwnerResult { canvas.keys.after() }
         drainOwner()
     }
 }
@@ -189,6 +191,7 @@ internal class KeyFocus(private val view: KeyCanvas) {
 
     fun focus(id: Int): Boolean {
         val node = target(id) ?: return false
+        view.stops.leave()
         this.id = id
         generation = node.generation
         scene.accent = 0
@@ -252,6 +255,11 @@ internal class KeyFocus(private val view: KeyCanvas) {
     fun moveOn(from: Int, direction: Int) {
         if (current()?.id != from) return
         view.focusSearch(direction)?.takeIf { it !== view }?.requestFocus(direction)
+    }
+
+    fun press(from: Int, space: Boolean = false) {
+        val node = current() ?: return
+        if (node.id == from && node.isPressable && !(space && node.role == ROLE_LINK)) view.stops.press(from)
     }
 
     fun connect(attributes: EditorInfo): InputConnection? {

@@ -376,9 +376,26 @@ class KeySurfaceTest {
         canvas.focusKeys(2)
         canvas.keys.moveOn(3, View.FOCUS_FORWARD)
         assertTrue(canvas.isFocused)
+        assertEquals(2, canvas.keysNode(left = false))
         canvas.keys.moveOn(2, View.FOCUS_FORWARD)
+        assertEquals("the next element with keys", 3, canvas.keysNode(left = false))
+        canvas.keys.moveOn(3, View.FOCUS_FORWARD)
         idle()
         assertTrue(edit.isFocused)
+    }
+
+    @Test fun enterAndSpacePressTheElementThatHeardThem() {
+        canvas.focusKeys(3)
+        canvas.keys.press(3)
+        assertEquals("nothing to press", emptyList<Int>(), pressed)
+        update { box.flags = KEYS or FLAG_PRESSABLE; box.bgColor = -1; scene.revision++ }
+        canvas.keys.press(3)
+        canvas.keys.press(3, space = true)
+        canvas.keys.press(2)
+        assertEquals(listOf(3, 3), pressed)
+        box.role = ROLE_LINK
+        canvas.keys.press(3, space = true)
+        assertEquals("Space presses no link", listOf(3, 3), pressed)
     }
 
     @Test fun aKeyboardWaitsForTheWindow() {

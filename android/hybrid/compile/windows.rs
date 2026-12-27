@@ -357,6 +357,7 @@ impl Features {
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
+            (self.key_routes || self.slider, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (
                 self.key_routes || self.key_shortcuts,

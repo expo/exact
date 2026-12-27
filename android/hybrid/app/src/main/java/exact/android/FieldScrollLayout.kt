@@ -119,7 +119,7 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
 
     private inline fun fit(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
         val field = scene.nodes[id] ?: return false
-        if (!field.isEditable || field.isDisabled || field.width <= 0f || field.height <= 0f ||
+        if (field.isDisabled || field.width <= 0f || field.height <= 0f ||
             !isCanvasTargetLive(scene, id, generation, root)
         ) return false
         val above = (field.fieldHints?.scrollMarginTop ?: 0f).coerceAtLeast(0f)

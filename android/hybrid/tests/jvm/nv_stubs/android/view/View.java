@@ -256,6 +256,11 @@ public class View {
         focused = value;
         onFocusChanged(value, 0, null);
     }
+    public static final int FOCUS_FORWARD = 2;
+    public static final int FOCUSABLES_ALL = 0;
+    public static final int FOCUSABLES_TOUCH_MODE = 1;
+    public void addFocusables(ArrayList<View> views, int direction, int mode) {}
+    public boolean requestFocus(int direction, Rect from) { return requestFocus(); }
     public boolean requestFocus() {
         setFocusedForTest(true);
         return true;

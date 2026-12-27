@@ -654,6 +654,7 @@ object PlainStubParityTest {
         "FieldDecorationsStubKt.class",
         "FieldSchemeStubKt.class",
         "FocusPairsStubKt.class",
+        "FocusStopsStubKt.class",
         "HapticsStubKt.class",
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",
@@ -736,6 +737,7 @@ object PlainStubParityTest {
                 "trackRing",
                 "TogglesStubKt",
                 "KeySurfaceStubKt",
+                "FocusStopsStubKt",
                 "ShortcutsStubKt",
                 "pressShortcut",
                 "takesKeys",
@@ -1097,6 +1099,7 @@ object PlainStubParityTest {
     assert!(!plain_video.contains("VideoPictureStubKt."));
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/FocusStopsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();

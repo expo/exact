@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
@@ -21,6 +22,7 @@ final class KeySurfaceTest {
 
     private final InputMethodManager manager = new InputMethodManager();
     private final List<String> heard = new ArrayList<>();
+    private final List<Integer> pressed = new ArrayList<>();
     private final SceneState scene = new SceneState();
     private final ExactCanvasView canvas;
 
@@ -33,7 +35,10 @@ final class KeySurfaceTest {
         scene.setRoots(new int[]{1});
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
+                (revision, id, generation) -> {
+                    pressed.add(id);
+                    return Unit.INSTANCE;
+                }, (id, y) -> Unit.INSTANCE,
                 (revision, id, generation, kind, value) -> {
                     heard.add(id + " " + value.replace('\n', '|'));
                     return Unit.INSTANCE;
@@ -132,7 +137,43 @@ final class KeySurfaceTest {
         test.expect("2 a|KeyA|false|false");
     }
 
+    /** The drawn buttons of a page, before its canvas and its box. */
+    private static void drawnButtonsAreStops() {
+        var test = new KeySurfaceTest();
+        for (int id = 4; id <= 5; id++) {
+            var button = test.node(id, FLAG_PRESSABLE | (id == 5 ? FLAG_DISABLED : 0));
+            button.setKind(KIND_PRESSABLE);
+            button.setBgColor(-1);
+            button.setLabel("Button " + id);
+            button.setY(id * 20);
+            button.setHeight(20);
+            button.setParentId(1);
+        }
+        test.scene.getNodes().get(1).setChildren(new int[]{4, 5, 2, 3});
+        test.scene.setRevision(1);
+        test.scene.setAxTopologyChanged(true);
+        test.canvas.onSceneUpdated();
+        var stops = new ArrayList<View>();
+        test.canvas.addFocusables(stops, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
+        var ids = stops.stream().map(View::getTag).toList();
+        check(ids.equals(List.of(4, 2, 3)), "stops " + ids);
+        check(stops.get(0).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus");
+        for (int key : new int[]{KEYCODE_ENTER, KEYCODE_SPACE}) {
+            check(test.press(key, 0, 0) && test.press(key, 1, 0) && test.pressed.isEmpty(), "a press before the release");
+            check(test.canvas.dispatchKeyEvent(new KeyEvent(ACTION_UP, key)), "the release went on");
+            check(test.pressed.equals(List.of(4)), "pressed " + test.pressed);
+            test.pressed.clear();
+        }
+        test.press(KEYCODE_ENTER, 0, 0);
+        check(stops.get(2).requestFocus(View.FOCUS_FORWARD, null), "the box takes no focus");
+        test.canvas.dispatchKeyEvent(new KeyEvent(ACTION_UP, KEYCODE_ENTER));
+        check(test.pressed.isEmpty(), "the button of an earlier focus was pressed");
+        test.press(KEYCODE_A, 0, 0);
+        test.expect("3 a|KeyA|false|false");
+    }
+
     static void run() {
+        drawnButtonsAreStops();
         hardwareKeys();
         softwareKeys();
         focusAndBlur();

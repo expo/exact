@@ -8,7 +8,7 @@ import android.widget.EditText
 internal const val KEY_SURFACES = false
 internal const val KEY = 6
 
-typealias KeyCanvas = ControlCanvas
+typealias KeyCanvas = StopCanvas
 internal typealias KeyHit = CanvasHitState
 internal typealias KeyOwner = ExitOwner
 internal typealias KeyEditText = EditText
