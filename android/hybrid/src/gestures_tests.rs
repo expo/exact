@@ -342,6 +342,38 @@ fn opacity_translate_and_rotate_timings_reach_the_canvas() {
     assert_eq!((word(124), float(128), float(148)), (1, 0.2, -450.));
 }
 
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+#[test]
+fn a_row_and_the_button_in_it_each_keep_their_own_angle() {
+    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      row rotate="90deg":
+        text "Details"
+        button "Turn" rotate="-30deg"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let bytes = session.take_delta().unwrap();
+    let start = bytes.windows(4).position(|w| w == b"FTXE").unwrap();
+    let word =
+        |at: usize| u32::from_le_bytes(bytes[start + at..start + at + 4].try_into().unwrap());
+    let angles: Vec<_> = (0..word(9))
+        .map(|i| f32::from_bits(word(13 + i as usize * 28 + 24)))
+        .collect();
+    assert_eq!(angles, [90., -30.]);
+}
+
 /// Where the point `[x, y]` of a `BOX` shows, from the centre of the box at rest.
 #[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
 fn painted([x, y]: [f64; 2], pose: [f64; 9]) -> [f64; 2] {

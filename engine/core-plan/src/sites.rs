@@ -778,10 +778,15 @@ pub(super) fn turns_whole(p: &Plan, inside: &BTreeMap<NodesId, Vec<NodesId>>, n:
     let mut pending = Vec::from([n]);
     while let Some(id) = pending.pop() {
         let node = p.node(id);
-        let fixed = matches!(
-            NodeType::from_wire(node.node_type),
-            Some(NodeType::TextInput | NodeType::Control | NodeType::ScrollView | NodeType::List)
-        );
+        let fixed = match NodeType::from_wire(node.node_type) {
+            Some(NodeType::TextInput | NodeType::ScrollView | NodeType::List) => true,
+            // The canvas draws these two.
+            Some(NodeType::Control) => !matches!(
+                literal_text(p, &node, PropId::Type),
+                Some("button" | "progress")
+            ),
+            _ => false,
+        };
         if fixed || own_window(p, &node) || authored_scroller(p, &node) {
             return false;
         }

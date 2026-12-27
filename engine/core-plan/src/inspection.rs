@@ -1054,7 +1054,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         #[cfg(not(exact_core_no_std))]
         let mut turns = || {
             painted_leaf
-                || matches!(name, Some("View" | "Pressable"))
+                || (matches!(name, Some("View" | "Pressable")) || sites::button(p, &n))
                     && sites::turns_whole(
                         p,
                         nested.get_or_insert_with(|| sites::inside(p)),
