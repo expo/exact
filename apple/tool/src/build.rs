@@ -115,8 +115,8 @@ pub mod actor;
 
 mod http_links;
 pub use http_links::{
-    app_download, app_http, app_upload, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER,
-    APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+    app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
+    APP_HTTP_HEADER, APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 
 /// Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
@@ -690,6 +690,7 @@ fn build_at(
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.swift(owner.bar_width, "panes/AdjacentBar");
             sources.sdk_swift(owner.sidebar, "panes/TabSidebar", &sdk)?;
+            sources.sidebar_delegate(owner.sidebar);
         }
         let mut delivery_header = String::new();
         delivery_json =
@@ -1156,6 +1157,9 @@ fn build_at(
             hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
             "swift/GestureScroll",
         );
+        if app_http {
+            registry += http_reader_link(!own.config.data_actor.is_empty());
+        }
         hooks.attach_optional_bridges(
             app_dir,
             simulator,
@@ -1235,7 +1239,9 @@ fn build_at(
         let chrome = flags.nav_chrome;
         let menus = own.config.uikit.bar_menus && hooks.alerts;
         let popover = [exact_schema::PropId::ContextPopover];
-        let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover));
+        let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover))
+            || hooks.native_tab_bar && selection::tab_menus(&plan)
+            || hooks.context_events && selection::tab_menu_actions(&plan);
         hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
         own.config.header_default = hooks.header_default;
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);

@@ -5,10 +5,13 @@ import android.content.Context
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.TextAppearanceSpan
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.Checkable
+import android.widget.CheckedTextView
 import android.widget.FrameLayout
 import android.widget.ListPopupWindow
 import android.widget.ListView
@@ -20,6 +23,28 @@ internal const val OPTION_LINES = true
 private const val LINE = "\t\n"
 
 internal fun hasLines(choices: Choices) = choices.options.any { LINE in it.title }
+
+// DropDownListView forces a TextView at the root of a row to scroll horizontally.
+// Keep the platform's radio and let its compound padding set the width for wrapping.
+private class OptionRow(val label: CheckedTextView, direction: Int) : FrameLayout(label.context), Checkable by label {
+    init {
+        label.layoutDirection = direction
+        // A manifest without supportsRtl forces the check mark to the right.
+        // The same stateful drawable on the left still reserves its own width.
+        if (direction == LAYOUT_DIRECTION_RTL && label.layoutDirection != direction) {
+            val radio = label.checkMarkDrawable
+            label.checkMarkDrawable = null
+            label.setCompoundDrawablesWithIntrinsicBounds(radio, null, null, null)
+            label.gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+        }
+        val params = label.layoutParams
+        if (params.height > 0) {
+            label.minimumHeight = maxOf(label.minimumHeight, params.height)
+            params.height = LayoutParams.WRAP_CONTENT
+        }
+        addView(label)
+    }
+}
 
 private class OptionRows(
     private val context: Context,
@@ -40,22 +65,20 @@ private class OptionRows(
     override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
         val choice = options[position]
         if (choice.endsGroup) return recycled ?: divider()
-        val row = recycled as TextView? ?: if (choice.isHeading) {
-            TextView(context, null, R.attr.listSeparatorTextViewStyle)
-        } else {
-            val item = LayoutInflater.from(context).inflate(R.layout.simple_list_item_single_choice, parent, false)
-            // Android 10 fixes the row height, which clips the explanation at large font sizes.
-            val params = item.layoutParams
-            if (params.height > 0) {
-                item.minimumHeight = maxOf(item.minimumHeight, params.height)
-                params.height = ViewGroup.LayoutParams.WRAP_CONTENT
-            }
-            item as TextView
+        if (choice.isHeading) {
+            val heading = recycled as TextView? ?: TextView(context, null, R.attr.listSeparatorTextViewStyle)
+            heading.layoutDirection = direction
+            heading.isAccessibilityHeading = true
+            heading.text = choice.title
+            return heading
         }
-        row.layoutDirection = direction
-        row.isAccessibilityHeading = choice.isHeading
-        row.isEnabled = choice.enabled || choice.isHeading
-        row.text = twoLines(choice.title)
+        val row = recycled as OptionRow? ?: OptionRow(
+            LayoutInflater.from(context).inflate(R.layout.simple_list_item_single_choice, parent, false) as CheckedTextView,
+            direction,
+        )
+        row.isEnabled = choice.enabled
+        row.label.isEnabled = choice.enabled
+        row.label.text = twoLines(choice.title)
         return row
     }
 
@@ -85,10 +108,11 @@ internal fun showRows(
     context: Context,
     anchor: View,
     choices: Choices,
+    direction: Int,
     choose: (Int) -> Unit,
     closed: () -> Unit,
 ): () -> Unit {
-    val rows = OptionRows(context, choices.options, anchor.layoutDirection)
+    val rows = OptionRows(context, choices.options, direction)
     val list = ListPopupWindow(context, null, R.attr.popupMenuStyle)
     val parent = FrameLayout(context)
     val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)

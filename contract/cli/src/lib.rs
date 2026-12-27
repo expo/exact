@@ -16,6 +16,8 @@ mod cx;
 mod session;
 pub use session::CompileSession;
 mod build_advice;
+#[cfg(feature = "ts-imports")]
+pub mod build_command;
 mod collection;
 pub use build_advice::{
     compile_path_advised, compile_path_for_build, resource_clock_warnings, surface_findings,

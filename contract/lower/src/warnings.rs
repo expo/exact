@@ -138,6 +138,8 @@ pub(crate) fn with_text_styles(
                     let said = crate::symbols::aliases(cx, source, &mut platform, &mut symbols);
                     out.extend(said);
                 }
+                let variant = image.and_then(|source| crate::symbols::variant(source, attrs));
+                out.extend(variant.filter(|_| fresh));
                 out.extend(roles::button(tag, children).filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
                 out.extend(roles::level_without_heading(tag, attrs).filter(|_| fresh));

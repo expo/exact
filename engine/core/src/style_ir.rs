@@ -134,6 +134,9 @@ impl StylePropId {
     pub const LANGUAGE: Self = Self(104);
     /// The modes that a box pins, as [`modes::Modes::pin`] packs them.
     pub const MODE: Self = Self(105);
+    pub const FONT_VARIANT_CAPS: Self = Self(106);
+    pub const SYMBOL_VARIANT: Self = Self(107);
+    pub const ALLOWS_TIGHTENING: Self = Self(108);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST_SHARED: Self = if cfg!(exact_item_order) {
@@ -147,7 +150,9 @@ impl StylePropId {
     };
 
     const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
-    const LAST: Self = if cfg!(exact_theme_modes) {
+    const LAST: Self = if cfg!(exact_face_options) {
+        Self::ALLOWS_TIGHTENING
+    } else if cfg!(exact_theme_modes) {
         Self::MODE
     } else if TEXT_LANGUAGE {
         Self::LANGUAGE
@@ -167,6 +172,9 @@ impl StylePropId {
             Self::LANGUAGE => TEXT_LANGUAGE,
             #[cfg(exact_theme_modes)]
             Self::MODE => true,
+            Self::FONT_VARIANT_CAPS | Self::SYMBOL_VARIANT | Self::ALLOWS_TIGHTENING => {
+                cfg!(exact_face_options)
+            }
             _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
         }
     }
@@ -376,6 +384,12 @@ impl StylePropId {
                 }
                 _ => false,
             },
+            #[cfg(exact_face_options)]
+            Self::FONT_VARIANT_CAPS => matches!(v, Keyword(0..=2)),
+            #[cfg(exact_face_options)]
+            Self::SYMBOL_VARIANT => matches!(v, Keyword(0..=1)),
+            #[cfg(exact_face_options)]
+            Self::ALLOWS_TIGHTENING => matches!(v, Keyword(0..=2)),
             #[cfg(exact_text_fit)]
             Self::TEXT_FIT => {
                 matches!(v, Factor(n) if f32::from_bits(n) > 0. && f32::from_bits(n) <= 100.)
@@ -1296,6 +1310,10 @@ impl ComputedStyle {
             (P::TEXT_FIT, v) => self.set_extension(p, v)?,
             #[cfg(exact_theme_modes)]
             (P::MODE, v) => self.set_extension(p, v)?,
+            #[cfg(exact_face_options)]
+            (P::FONT_VARIANT_CAPS | P::SYMBOL_VARIANT | P::ALLOWS_TIGHTENING, v) => {
+                self.set_extension(p, v)?
+            }
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
             #[cfg(exact_item_order)]

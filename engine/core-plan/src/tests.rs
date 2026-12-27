@@ -786,6 +786,14 @@ component App:
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        for key in [
+            "style.font_variant_caps",
+            "style.symbol_variant",
+            "style.allows_tightening",
+        ] {
+            assert_eq!(lookup(key).is_some(), apple, "{key}");
+            assert!(apple || expected.remove(key), "{key}");
+        }
         if apple && crate::support::WRITING_SUGGESTIONS {
             assert!(expected.insert("prop.writingSuggestions".into()));
         }

@@ -670,7 +670,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     if macContextEvents {
       let location = event?.locationInWindow ?? host.convert(point, to: nil)
       let client = host.pointerRoot.convert(location, from: nil)
-      let offset = host.views[target]?.convert(location, from: nil) ?? client
+      let offset =
+        macSidebarOffset(host, target, location)
+        ?? host.views[target]?.convert(location, from: nil) ?? client
       // As in a browser, a Control-click presses the first button. Neither click has a pressure.
       let buttons = event?.type == .leftMouseDown ? 1 : 2
       value =
