@@ -788,6 +788,10 @@ pub(crate) fn own_declaration(
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));
     }
+    if id == StyleId::Fit && crate::text_fit::SCRIPT.selected(plan) {
+        let limit = text.trim_start_matches("shrink ").trim_end_matches('%');
+        css.push_str(&format!("--exact-text-fit:{limit};"));
+    }
     if id == StyleId::FontSmoothing {
         // On macOS Firefox calls WebKit's antialiased setting grayscale.
         let moz = if text == "antialiased" {

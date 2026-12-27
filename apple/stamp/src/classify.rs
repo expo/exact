@@ -69,8 +69,10 @@ pub fn standalone_plan(
     {
         return Err("Standalone builds use the app.json identity. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
     }
+    let release = request.flag("release");
+    let flavor = if release { "release" } else { "development" };
     let mut result = serde_json::json!({
-        "target":"ios","release":false,"profile":"direct","flavor":"development","sdk":sdk.as_str(),
+        "target":"ios","release":release,"profile":"direct","flavor":flavor,"sdk":sdk.as_str(),
         "build_mode":"local-xcode","stampable":false,"distributable":false,
         "permits_native_code_ota":false,"privacy_manifest":null,"symbol_archive":null
     });
@@ -78,7 +80,7 @@ pub fn standalone_plan(
         result["state"] = serde_json::json!("prepared");
     }
     let text = format!(
-        "Link a standalone {} development bundle locally with Xcode.",
+        "Link a standalone {} {flavor} bundle locally with Xcode.",
         sdk.as_str()
     );
     Ok((sdk, exact_op::Outcome::new(result, text)))

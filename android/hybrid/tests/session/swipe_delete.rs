@@ -54,8 +54,20 @@ fn delete_stands_inside_the_travel_of_its_row_in_both_directions() {
             let (row, content, travel) = app.swipe("a");
             let delete = app.scene.by_test_id("row-a-delete").unwrap();
             let [x, _, width, _] = app.scene.nodes[&delete].frame;
-            let across = app.scene.nodes[&app.scene.by_test_id("row-a").unwrap()].frame[2];
+            let body = &app.scene.nodes[&app.scene.by_test_id("row-a").unwrap()];
+            let across = body.frame[2];
             let port = app.scene.nodes[&row].frame[2];
+            let closed = if direction == "ltr" { 0. } else { travel };
+            assert_eq!(
+                content, closed,
+                "{list}, {direction}: {across} in {port}, Delete at {x} width {width}"
+            );
+            assert_eq!(across, port, "{list}, {direction}");
+            assert_eq!(travel, width, "{list}, {direction}");
+            for child in [body, &app.scene.nodes[&delete]] {
+                let (owner, _, _, [start, _, size, _]) = child.snap_area.unwrap();
+                assert_eq!((owner, start, size), (row, child.frame[0], child.frame[2]));
+            }
             // Delete shows at one end of the travel, and stands beside the content.
             let (shown, beside) = match direction {
                 "ltr" => (travel, x >= content + across - 0.02),
@@ -97,4 +109,28 @@ fn a_closed_row_offers_its_own_delete() {
         assert!(!app.press(button, generation), "a second press");
         assert!(app.scene.by_test_id("row-a").is_some() && app.scene.by_test_id("row-c").is_some());
     }
+}
+
+#[test]
+fn a_static_swipe_cell_keeps_the_list_inset_inside_the_content() {
+    let app = App::new(
+        r#"component App:
+  state removed = false
+  action remove:
+    removed = true
+  view:
+    list width=390 height=200:
+      row width="100%" box-sizing="content-box" height=48 delete=remove testId="row-a":
+        text "Alpha" testId="label"
+"#,
+    );
+    let (row, content, _) = app.swipe("a");
+    let label = app.scene.by_test_id("label").unwrap();
+    let delete = app.scene.by_test_id("row-a-delete").unwrap();
+    assert_eq!(content, 0.);
+    assert_eq!(app.scene.nodes[&label].frame[0], 16.);
+    assert_eq!(
+        app.scene.nodes[&delete].frame[0],
+        app.scene.nodes[&row].frame[2]
+    );
 }

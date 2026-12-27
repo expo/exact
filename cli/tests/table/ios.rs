@@ -442,34 +442,48 @@ component App:
 }
 
 #[test]
-fn a_module_linked_ahead_of_use_names_the_manifest_entry_to_remove() {
+fn a_module_linked_ahead_of_use_builds_with_a_world() {
     let manifest = br#"{
       "app": {"id": "org.example.beside", "name": "Beside"},
       "packages": ["local/ping"],
       "link": ["local/ping"],
       "worlds": {"world": "exact-game-vector-swarm"}
     }"#;
-    let (out, _) = run(
-        "exact check ios",
-        &[
-            ("app.json", manifest),
-            (
-                "app.contract",
-                b"component App:\n  view:\n    text \"Ready\"\n",
-            ),
-            (
-                "modules/ping/module.contract",
-                b"module:\n  async read() -> string\n",
-            ),
-            ("modules/ping/ios/Ping.swift", b""),
-        ],
-    );
-    let found = finding(&out, "modules.send").unwrap();
-    let advice = found.expected.as_deref().unwrap();
-    assert!(
-        advice.contains("`local/ping` from `link`") && advice.contains("`worlds`"),
-        "{found:?}"
-    );
+    let files: Files<'_> = &[
+        ("app.json", manifest),
+        (
+            "app.contract",
+            b"component App:\n  view:\n    canvas surface=world() width=40 height=40\n",
+        ),
+        (
+            "modules/ping/module.contract",
+            b"module:\n  async read() -> string\n",
+        ),
+        ("modules/ping/ios/Ping.swift", b""),
+    ];
+    let (checked, _) = run("exact check ios", files);
+    assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
+    for mode in ["", " --release"] {
+        let (out, _) = run(
+            &format!("exact build ios --plan --sdk simulator{mode}"),
+            files,
+        );
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        assert_eq!(out.result["state"], "prepared");
+        assert_eq!(out.result["release"], !mode.is_empty());
+    }
+
+    let mut app: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+    app.as_object_mut().unwrap().remove("link");
+    let mut unused = files.to_vec();
+    let manifest = app.to_string();
+    unused[0].1 = manifest.as_bytes();
+    let (out, _) = run("exact build ios --plan --sdk simulator", &unused);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    assert_eq!(out.result["module_link"], false);
+    assert!(out.result["native_reasons"]
+        .as_array()
+        .is_some_and(|r| !r.is_empty()));
 }
 
 #[test]
@@ -1104,14 +1118,17 @@ component App:",
                 refuse(&format!("{command} --host-pack stage"), &files, "host pack");
             } else {
                 for (key, manifest) in &drawn {
-                    refuse(
+                    let (out, _) = run(
                         &command,
                         &[
                             ("app.json", manifest.as_bytes()),
                             ("app.contract", canvas.as_bytes()),
                         ],
-                        key,
                     );
+                    assert_eq!(out.exit_code, 0, "{command} {key}: {:?}", out.findings);
+                    if command.starts_with("exact build ios") {
+                        assert_eq!(out.result["state"], "prepared");
+                    }
                 }
             }
         }
