@@ -540,10 +540,12 @@ internal class CanvasPrimitives(
         val snaps = grid.whole && !node.animatingLayout
         fun x(edge: Float) = if (snaps) floor(grid.x + edge * density + 0.5f) else edge * density
         fun y(edge: Float) = if (snaps) floor(grid.y + edge * density + 0.5f) else edge * density
+        // A gesture can hold the box at another height than its layout has, and rounding moves it by a pixel at most.
+        val height = if (abs(hPx - node.shownHeight * density) <= 1f) node.shownHeight else hPx / density
         val left = x(if (emptied) node.borderLeft else node.clipX)
         val top = y(if (emptied) node.borderTop else node.clipY)
         val right = if (emptied) maxOf(left, x(node.shownWidth - node.borderRight)) else x(node.clipX + node.shownClipW)
-        val bottom = if (emptied) maxOf(top, y(node.shownHeight - node.borderBottom)) else y(node.clipY + node.shownClipH)
+        val bottom = if (emptied) maxOf(top, y(height - node.borderBottom)) else y(node.clipY + node.shownClipH)
         if (!hasRadius || left >= right || top >= bottom) {
             canvas.clipRect(left, top, right, bottom)
             return

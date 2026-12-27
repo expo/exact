@@ -21,14 +21,16 @@ final class ExitMotionTest {
     private final ExactCanvasView canvas;
 
     /** A page with a panel (2) at (20, 30). It holds a red box (3) at (10, 10) and a green one (4). */
-    private ExitMotionTest() {
+    private ExitMotionTest() { this(1); }
+
+    private ExitMotionTest(float density) {
         node(1, 0, 0, 0, 400, 700).setChildren(new int[]{2});
         node(2, 1, 20, 30, 200, 100).setChildren(new int[]{3, 4});
         node(3, 2, 10, 10, 50, 20).setBgColor(RED);
         scene.getNodes().get(3).setOpacity(0.8f);
         node(4, 2, 10, 40, 50, 20).setBgColor(GREEN);
         scene.setRoots(new int[]{1});
-        canvas = canvas(1);
+        canvas = canvas(density);
         scene.getExits$main().setView(canvas);
         SystemClock.setUptimeMillisForTest(1000);
     }
@@ -128,6 +130,49 @@ final class ExitMotionTest {
         var place = draw.ops.get(draw.drawn.get(pictures(draw).get(0)) - 1);
         same(List.of("translate", 11f - 32, 11f - 32), List.of(place.op, place.l, place.t), "where it was drawn");
         trial.gone(300, "an element between two pixels");
+    }
+
+    /** All that the element holds starts at the pixels it had, at any place between two pixels. */
+    private static void startsAsItWasDrawn() {
+        for (float density : new float[]{1, 2.625f}) for (float past : new float[]{0, 0.3f, 0.5f, 0.8f}) for (int video : new int[]{0, 2, 3}) {
+            var trial = new ExitMotionTest(density);
+            var panel = trial.scene.getNodes().get(2);
+            panel.setX(20 + past / density);
+            panel.setY(30 + past / density);
+            panel.setChildren(new int[]{3});
+            // The canvas keeps a box that holds a video where the layout puts it: the panel, and then the card too.
+            if (video > 0) trial.canvas.setVideoAncestorCheck(id -> id <= video);
+            var card = trial.node(3, 2, 10.2f, 10.2f, 50.4f, 20.3f);
+            card.setBgColor(RED);
+            card.setChildren(new int[]{5, 7});
+            var clip = trial.node(5, 3, 3.3f, 2.4f, 20.3f, 10.7f);
+            clip.setClipEnabled(true);
+            clip.setClipW(20.3f);
+            clip.setClipH(10.7f);
+            clip.setChildren(new int[]{6});
+            trial.node(6, 5, 1.7f, 1.2f, 30.6f, 30.6f).setBgColor(GREEN);
+            var label = trial.node(7, 3, 25.3f, 2.4f, 100, 20);
+            label.setKind(KIND_TEXT);
+            label.setText("Label");
+            label.setFontSize(16);
+            label.setLineHeight(20);
+            var move = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN);
+            move.putInt(0x45585446).put((byte) 0).putInt(0).putInt(1);
+            move.putInt(3).putFloat(4.7f).putFloat(2.9f).putFloat(0).putFloat(0).putFloat(0).flip();
+            trial.scene.getTransforms$main().applyTail(move, trial.scene);
+            var was = marks(trial.at(0));
+            trial.remove(2, new int[0], 3, 5, 6, 7);
+            var why = past + " of a pixel at " + density + (video > 0 ? " with a video in box " + video : "");
+            same(4, was.size(), "a card, a clip, a box and a label, " + why);
+            PixelGridTest.same(was, marks(trial.at(0)), "starts " + why);
+            trial.gone(300, why);
+        }
+    }
+
+    private static List<PixelGridTest.Mark> marks(Canvas canvas) {
+        var marks = new java.util.ArrayList<PixelGridTest.Mark>();
+        PixelGridTest.flatten(canvas, new PixelGridTest.Place(), marks);
+        return marks;
     }
 
     private static void leavesAnEmptyContainer() {
@@ -279,6 +324,7 @@ final class ExitMotionTest {
     static void run() {
         playsOverItsSiblings();
         startsOnThePixelsItHad();
+        startsAsItWasDrawn();
         leavesAnEmptyContainer();
         isCutByABoxThatItLeavesEmpty();
         drawsAScrollerAnew();

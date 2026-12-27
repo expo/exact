@@ -17,17 +17,17 @@ public final class PixelGridTest {
     private static final int PAGE = 1, OUTER = 2, GROUP = 3, IMAGE = 4, LABEL = 5, SYMBOL = 6, CLIP = 7, CHILD = 8;
     private static final float SIDE = 24.25f;
 
-    private record Mark(String op, float l, float t, float r, float b) {}
+    record Mark(String op, float l, float t, float r, float b) {}
 
     private static float round(float v) { return (float) Math.floor(v + 0.5f); }
 
-    private static final class Place implements Cloneable {
+    static final class Place implements Cloneable {
         float x, y, scale = 1;
         Place copy() { try { return (Place) clone(); } catch (CloneNotSupportedException e) { throw new AssertionError(e); } }
     }
 
     /** What reaches the screen, in device pixels. */
-    private static void flatten(Canvas canvas, Place at, List<Mark> to) {
+    static void flatten(Canvas canvas, Place at, List<Mark> to) {
         var saved = new ArrayList<Place>();
         var nodes = new ArrayList<>(canvas.drawn.entrySet());
         for (int i = 0; i <= canvas.ops.size(); i++) {
@@ -133,11 +133,11 @@ public final class PixelGridTest {
         return found.get(found.size() - 1);
     }
 
-    private static void near(float expected, float actual, String label) {
+    static void near(float expected, float actual, String label) {
         if (Math.abs(expected - actual) > 0.01f) throw new AssertionError(label + ": expected " + expected + ", got " + actual);
     }
 
-    private static void same(List<Mark> expected, List<Mark> actual, String label) {
+    static void same(List<Mark> expected, List<Mark> actual, String label) {
         if (expected.size() != actual.size()) throw new AssertionError(label + ": " + expected + " became " + actual);
         for (int i = 0; i < expected.size(); i++) {
             Mark a = expected.get(i), b = actual.get(i);
@@ -197,8 +197,23 @@ public final class PixelGridTest {
         }
     }
 
+    /** A gesture that holds the box at another height moves the clip of the emptied box with it. */
+    private static void keepsHeldHeightOfEmptied(float density) {
+        var page = new Page(density, 0);
+        var paint = page.view.getPrimitives$main();
+        paint.getGrid().whole = true;
+        var box = page.node(20, OUTER, 0, 0, 40, 100);
+        box.setBorderBottom(4);
+        for (float held : new float[]{60, 140}) {
+            var canvas = new Canvas();
+            paint.clipChildren(canvas, box, 40 * density, held * density, false);
+            near(round((held - 4) * density), canvas.ops.get(0).b, "the clip of an emptied box held at " + held + ", at " + density);
+        }
+    }
+
     public static void main(String[] args) {
         for (float density : new float[]{1, 2.625f}) {
+            keepsHeldHeightOfEmptied(density);
             followsTranslation(density);
             keepsClipOfEmptied(density);
             for (float fraction : new float[]{0, 0.25f, 0.5f, 0.75f}) {

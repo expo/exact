@@ -665,6 +665,11 @@ class ExactCanvasView(
         ) { id -> gestureTransform(id) }
     }
 
+    /** Whether a view behind the canvas shows [node]. */
+    internal fun isOverlayLeaf(node: SceneNode, wPx: Float, hPx: Float): Boolean =
+        (node.kind == KIND_VIDEO && !drawsVideo(node, wPx, hPx)) || (WEB_FRAMES && node.kind == KIND_FRAME) ||
+            (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
+
     private fun drawNode(
         canvas: Canvas,
         node: SceneNode,
@@ -703,7 +708,7 @@ class ExactCanvasView(
         val hasVideoDescendant = videoAncestorCheck?.invoke(node.id) == true
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
         val hasOverlayDescendant = hasVideoDescendant || hasNativeViewDescendant
-        val isOverlayLeaf = (node.kind == KIND_VIDEO && !drawsVideo(node, wPx, hPx)) || (WEB_FRAMES && node.kind == KIND_FRAME) || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
+        val isOverlayLeaf = isOverlayLeaf(node, wPx, hPx)
         // The view behind a hole is placed from the layout, and the platform rounds the baseline of a text itself.
         val snaps = !isOverlayLeaf && !hasOverlayDescendant && node.kind != KIND_TEXT
         val grid = primitives.grid

@@ -716,6 +716,26 @@ internal object ImageEventsTest {
             check(scene.shownImage(node, null) == null)
             node.imageUrl = twice
 
+            // The store blurs by layout units on every screen where the picture keeps its own size.
+            ImageIO.write(halves, "png", File(assets, "halves.png"))
+            val local = "assets/halves.png"
+            for (fit in listOf(FIT_NONE, FIT_SCALE_DOWN)) {
+                show()
+                show(1 to local, width = 64f, height = 64f, fit = fit, blurs = mapOf(1 to 4f))
+                drain()
+                expect("${scene.revision}/1/1/$IMAGE_LOAD")
+                scene.revision++
+                syncSceneImageDemands(scene, store, 2.625f, 100f, 100f)
+                // The node has had its load event, so only the decode is announced.
+                check(batch().single() == local && delivered.isEmpty()) { "another density gave $delivered" }
+                for (density in listOf(1f, 2.625f)) {
+                    val side = (64 * density).toInt()
+                    val image = checkNotNull(store.getOrFetch(local, side, side, scene.imageFit(scene.nodes.getValue(1), density)))
+                    val at = row(image)
+                    check(image.width == 64 && at[1] in 44..53 && at[2] in 110..122) { "fit $fit at $density: $at" }
+                }
+            }
+
             // A blurred image without a width still loads, as its file may give it one.
             show(good, width = 0f, fit = FIT_CONTAIN, blurs = mapOf(1 to 4f))
             drain()
