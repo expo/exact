@@ -151,6 +151,12 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
     Ok(())
 }
 
+/// `web_entry_query` drops an undeclared parameter, and a declared one cannot take such a name
+/// (LLP 1172.007 E10).
+fn reserved_query(name: &str) -> String {
+    format!("A query parameter cannot be named `{name}`. Names that begin with `_` belong to the router, as `_context` does. Rename it.")
+}
+
 pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
     let Some(routes) = &file.routes else {
         return Ok(());
@@ -524,6 +530,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
         }
         for qp in &row.query_params {
             check_enum(&qp.kind, qp.span)?;
+            if qp.name.starts_with('_') {
+                return err("route-pattern", reserved_query(&qp.name), qp.span);
+            }
             shapes
                 .route_query_kinds
                 .insert((row.name.clone(), qp.name.clone()), qp.kind.clone());
@@ -918,6 +927,14 @@ pub(super) fn location(
             "`searchParam` declares a query parameter: use a string literal for its name",
             args[1].span(),
         );
+    }
+    match args.get(1) {
+        Some(Expr::Str(name, span))
+            if f == Stdlib::SearchParam && shapes.routes.is_some() && name.starts_with('_') =>
+        {
+            return err("route-pattern", reserved_query(name), *span);
+        }
+        _ => {}
     }
     if !matches!(
         f,
