@@ -107,8 +107,7 @@ impl Checks {
                         return Err(format!("failure delivery was {verdict:?}"));
                     }
                     self.outcomes += 1;
-                    let at = (seen.path.as_slice(), before);
-                    unobserved(&mut engine, &released, make, at, ctx, world, target, seed)
+                    unobserved(&mut engine, &released, make, &seen.path, ctx, world, target, seed)
                 };
                 match ctx.probe(&at, run) {
                     Ok(None) => {}

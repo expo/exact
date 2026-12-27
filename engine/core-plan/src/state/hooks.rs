@@ -977,11 +977,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         })
     }
 
-    /// The value a root state starts with.
-    pub fn initial_slot(&self, id: SlotsId) -> Option<Value> {
-        self.evaluate_mounted(None, self.plan.slot(id).init)
-    }
-
     /// Whether `accepts` holds for a binding of these nodes or for the subject of a region
     /// around one. It gets the row's context and the component uses around the code.
     fn any_shown(

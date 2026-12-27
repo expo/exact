@@ -31,13 +31,13 @@ pub(crate) fn refused_unspent(turn: &Turn) -> bool {
 }
 
 /// A failure that the UI did not read needs a replay from this state. It was delivered after
-/// `path` at the turn `failed`.
+/// `path`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn unobserved<E, M>(
     engine: &mut E,
     released: &Released<E::Capability>,
     make: &M,
-    (path, failed): (&[walk::Input], u64),
+    path: &[walk::Input],
     ctx: &walk::Context<'_>,
     world: &mut World,
     target: Target,
@@ -54,9 +54,7 @@ where
     }
     let (observed, ..) =
         walk::observe_full(engine, released.key(), world.state_key().as_deref(), ctx)?;
-    let at = (path, failed);
-    let calls = &released.calls;
-    let handled = crate::failure_view::handler_shown(engine, target, at, calls, make, world, ctx)?;
+    let handled = crate::failure_view::handler_shown(engine, target, path, make, world, ctx)?;
     Ok((!handled).then_some((target, observed.key)))
 }
 
@@ -144,8 +142,7 @@ impl Checks {
                         ));
                     }
                     self.outcomes += 1;
-                    let at = (seen.path.as_slice(), before);
-                    unobserved(&mut fork, &replayed, make, at, ctx, world, target, seed)
+                    unobserved(&mut fork, &replayed, make, &seen.path, ctx, world, target, seed)
                 };
                 match ctx.probe(&name, run) {
                     Ok(Some((failed, key))) => {

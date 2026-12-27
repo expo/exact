@@ -509,20 +509,27 @@ component App:
 }
 
 /// The first failure stands while the second send fails, so what the handler shows does not
-/// change again. The screen still shows it. A send or another handler that writes the same state
-/// in between takes that away.
+/// change again. The screen still shows it. Another action that writes the same state in between
+/// takes that away.
 #[test]
 fn a_failure_handler_counts_again_over_the_failure_before_it() {
-    struct Closed;
+    /// Refuses every call but the one with the second number.
+    struct Closed(u8, u8);
     impl NativeModel for Closed {
         fn call(
             &mut self,
             _: exact_session::test_driver::LocalRequest,
         ) -> Result<Vec<u8>, exact_engine_api::CallFailure> {
-            Err(exact_engine_api::CallFailure::new(CallFailureKind::Unavailable, "closed"))
+            self.0 += 1;
+            match self.0 == self.1 {
+                true => Ok(exact_plan::Value::str("done").to_bytes()),
+                false => {
+                    Err(exact_engine_api::CallFailure::new(CallFailureKind::Unavailable, "closed"))
+                }
+            }
         }
         fn state_key(&self) -> Vec<u8> {
-            Vec::new()
+            vec![self.0]
         }
     }
     let (dir, builder) = desk_app();
@@ -564,8 +571,30 @@ fn a_failure_handler_counts_again_over_the_failure_before_it() {
         button "Mix" press=mix
       text status
 "#;
+    // The second press sends twice: the reply to the first writes the state, the second fails.
+    let answered = first_only
+        .replace("shape string\n", "shape string queue then done\n")
+        .replace(
+            "    send reply = quote()\n",
+            "    send reply = quote()\n    send reply = quote()\n",
+        )
+        .replace("  view:", "  action done:\n    status = \"Saved\"\n  view:");
+    let twice = source.replace("shape string\n", "shape string queue\n").replace(
+        "    send reply = quote()\n",
+        "    send reply = quote()\n    send reply = quote()\n",
+    );
+    let shared = first_only
+        .replace("status = \"Failed\"", "note(\"Failed\")")
+        .replace("    send", "    note(\"Asking\")\n    send")
+        .replace("  view:", "  action note(text: string):\n    status = text\n  view:");
+    let launch =
+        first_only.replace("  action ask:", "  task begin key=0:\n    change(ask)\n  action ask:");
     let cases = [
         ("the same handler", source.to_string(), "held"),
+        ("two failures after one press", twice, "held"),
+        ("a send at launch", launch, "held"),
+        ("a reply wrote the state last", answered, "unknown"),
+        ("the send ran the action that the handler runs too", shared, "unknown"),
         (
             "the send wrote the state last",
             first_only.replace("    send", "    status = \"Asking\"\n    send"),
@@ -576,7 +605,9 @@ fn a_failure_handler_counts_again_over_the_failure_before_it() {
     let opts = Options { depth: 3, build: Some(builder), ..Options::default() };
     for (name, source, expected) in cases {
         std::fs::write(dir.path().join("app.contract"), source).unwrap();
-        let r = verify_with_native(dir.path(), &opts, exact_session::built_carrier(), || Closed);
+        let answered = if name.starts_with("a reply") { 3 } else { 0 };
+        let model = move || Closed(0, answered);
+        let r = verify_with_native(dir.path(), &opts, exact_session::built_carrier(), model);
         let r = r.unwrap();
         assert_eq!(said(&r, Fact::Requests).0, expected, "{name}: {r}");
     }

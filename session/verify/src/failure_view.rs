@@ -1,9 +1,8 @@
 //! Observe a failure load through the engine's committed frames.
 use crate::walk::{self, Context, Input};
-use crate::world::{CallReleases, World};
+use crate::world::World;
 use contract::resolved_use::UseViews;
 use exact_core_engine::CoreEngine;
-use exact_engine_api::Cause;
 use exact_plan::{bytecode, Code, Opcode, Plan, RegionKind};
 use exact_session::{Carries, Provenance};
 use std::collections::BTreeSet;
@@ -56,20 +55,18 @@ pub fn failure_read(
     engine.failure_read(&visible, resource, mutation)
 }
 
-/// Whether the screen shows what `on failed` wrote after the failure at the turn `failed`.
+/// Whether the screen shows what `on failed` wrote after the last input of `path`.
 ///
-/// The states it wrote are read again with their values from before the send, and something on
-/// screen must differ. So a handler that only sets its waiting flag back shows no failure.
+/// The states it wrote are read again with their values from before that input, and something
+/// on screen must differ. So a handler that only sets its waiting flag back shows no failure.
 ///
-/// When the send before failed too, the handler can write what is there already, which is no
-/// write of the turn. The comparison then starts before the first failure of that series, and
-/// a state counts only if no other turn wrote it after the handler did. `calls` holds the calls
-/// that the path released. `world` is driven again.
+/// When a send before that input failed too, the handler can write what is there already, which
+/// is no write of the turn. The comparison then starts before the input that began the series.
+/// A state counts only if the handler was the last action to write it. `world` is driven again.
 pub(crate) fn handler_shown<E, M>(
     engine: &E,
     target: Target,
-    (path, failed): (&[Input], u64),
-    calls: &CallReleases<E::Capability>,
+    path: &[Input],
     make: &M,
     world: &mut World,
     ctx: &Context<'_>,
@@ -85,45 +82,31 @@ where
     if writes.is_empty() {
         return Ok(false);
     }
-    let mut from = failed;
+    // An action sends, and the open that starts a path runs none, so that prefix has no failure.
     let mut before = None;
     for sent in (1..path.len()).rev() {
         let mut earlier = make()?;
         walk::drive(&mut earlier, world, &path[..sent])??;
         if !earlier.read_engine().mutation_failed(index) {
-            if from != failed {
-                from = earlier.turns(0).len() as u64;
-            }
             before = Some(earlier);
             break;
         }
-        from = 0;
     }
-    let turns = engine.turns(from);
-    let answers = |ticket| {
-        (calls.all.get(&ticket)).is_some_and(|c| Target::of(ctx.plan, &c.target) == Some(target))
-    };
+    let Some(before) = before else { return Ok(false) };
     let mut handled = BTreeSet::new();
-    for turn in &turns {
-        let by_handler = match turn.cause {
-            Cause::Deliver(ticket) => turn.index == failed || answers(ticket),
-            _ => turn.index > failed,
-        };
-        for write in &turn.writes {
-            match by_handler {
-                true => handled.insert(&*write.slot),
-                false => handled.remove(&*write.slot),
+    for turn in engine.turns(before.turns(0).len() as u64) {
+        let writers = engine.detail(turn.index).map(|detail| detail.writers).unwrap_or_default();
+        for write in turn.writes {
+            match writers.get(&write.slot) == Some(&handler) {
+                true => handled.insert(write.slot),
+                false => handled.remove(&write.slot),
             };
         }
     }
     let engine = engine.read_engine();
-    let (base, initial) = match &before {
-        Some(earlier) => (earlier.read_engine(), false),
-        None => (engine, true),
-    };
     let before: Vec<_> = (writes.iter().map(|write| ctx.plan.write(write).slot))
         .filter(|&id| handled.contains(ctx.plan.str(ctx.plan.slot(id).name)))
-        .filter_map(|id| Some((id, base.root_state(id, initial)?)))
+        .filter_map(|id| Some((id, before.read_engine().root_state(id)?)))
         .collect();
     engine.shows_change_from(&ctx.schema.read(engine)?.visible(), &before)
 }
