@@ -1430,8 +1430,10 @@ component Decks:
 While the editor is open, no line stands between it and its deck. The other lines stay, and no row moves.
 
 - The line follows the title when the picture changes its width, and in right-to-left layouts. You write no inset.
-- A box with both a `width` and a `height` counts as a picture, so the line does not start at the initials in an avatar.
+- A box with both a `width` and a `height` counts as a picture, so the line does not start at the initials in an avatar. A box that holds a control does not.
+- `none` leaves the line to the platform, as if you had not written the border.
 - With a `button`, an `input` or another control before the title, the line starts where the row's content does.
+- On the web, a row with a `position` of its own keeps its line at the start of the row's content. So does a row whose absolutely positioned child belongs to a box around the row.
 - On macOS, the line starts at the title in a `"plain"` list. In an `"inset-grouped"` or `"grouped"` list it has the same space at both ends, as in the system's own forms.
 - Android, Linux and Windows draw no lines between rows.
 

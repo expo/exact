@@ -1259,7 +1259,7 @@ test('the line starts at the title after artwork and one zero border hides one l
     })`);
     const starts = [];
     for (const [x, y, width] of strip) {
-      const { data } = await tab.send('Page.captureScreenshot', { format: 'png', clip: { x, y, width, height: 1, scale: 1 } });
+      const { data } = await tab.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x, y, width, height: 1, scale: 1 } });
       starts.push(await tab.evaluate(`(async()=>{
         const image=await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
         const canvas=new OffscreenCanvas(image.width,1), context=canvas.getContext('2d');
@@ -1277,7 +1277,7 @@ test('the line starts at the title after artwork and one zero border hides one l
     await navigate(page, name);
     const check = async (artwork, open) => {
       const title = 16 + artwork + 8;
-      const lines = [open ? null : title, ...(open ? [16] : []), title, title, null, null];
+      const lines = [open ? null : title, ...(open ? [16] : []), title, title, title, title, 16, title, 16, null, null];
       for (const dir of ['ltr', 'rtl']) {
         const expected = lines.map(start => start === null ? null : dir === 'ltr' ? [start, 0] : [0, start]);
         expect(await ink(page, dir), `${name} ${dir} ${artwork} ${open}`).toEqual(expected);

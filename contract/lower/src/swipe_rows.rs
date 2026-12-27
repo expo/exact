@@ -508,14 +508,19 @@ pub(crate) fn written(node: &Node, row: &dyn Fn(&Node) -> Node) -> Option<Node> 
     })
 }
 
-/// Whether a length is zero or unset in each case it can take.
-fn zero(value: &Expr) -> bool {
+/// Whether the border `value` draws nothing in each case it can take: a zero width, the style
+/// `"none"`, or unset.
+fn borderless(value: &Expr) -> bool {
     match value {
         Expr::Number(n, _) => *n == 0.0,
-        Expr::Str(text, _) => matches!(text.trim(), "0" | "0px"),
+        Expr::Str(text, _) => {
+            let text = text.trim();
+            let number = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+            text == "none" || number.parse() == Ok(0.0)
+        }
         Expr::None(_) => true,
-        Expr::Ternary(_, yes, no, _) => zero(yes) && zero(no),
-        Expr::Typed(inner, ..) => zero(inner),
+        Expr::Ternary(_, yes, no, _) => borderless(yes) && borderless(no),
+        Expr::Typed(inner, ..) => borderless(inner),
         _ => false,
     }
 }
@@ -540,10 +545,11 @@ fn swiped(content: &Node, row: &dyn Fn(&Node) -> Node, span: Span) -> (Node, Vec
     let boxed = |a: &Attr| BOX.iter().any(|b| a.name == mark(b));
     let inset = mark("padding-left");
     let mut outer: Vec<Attr> = attrs.iter().filter(|a| boxed(a)).cloned().collect();
-    // An author's zero border hides the line under or over the row, which is now the scroll's. It
-    // draws nothing on the content.
+    // An author's border of nothing hides the line under or over the row, which is now the
+    // scroll's. It draws nothing on the content.
     let hides = |a: &Attr| {
-        matches!(a.name.as_str(), "border-top-width" | "border-bottom-width") && zero(&a.value)
+        let side = a.name.trim_end_matches("-width").trim_end_matches("-style");
+        matches!(side, "border" | "border-top" | "border-bottom") && borderless(&a.value)
     };
     outer.extend(attrs.iter().filter(|a| hides(a)).cloned());
     outer.push(s(&mark("margin-left"), &metric("swipe-margin"), span));

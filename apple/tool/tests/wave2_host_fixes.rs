@@ -984,6 +984,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ),
         ("top", "site.grouped_edges & 2 == 0", "true"),
         ("bottom", "site.grouped_edges & 4 == 0", "true"),
+        ("site", "for site in sites { changed(site.node) }", ""),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
         ("ambiguous", "matches.count == 1", "!matches.isEmpty"),

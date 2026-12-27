@@ -129,7 +129,7 @@ pub(super) fn line_start(children: &[Node], class: ClassRows<'_>) -> Option<usiz
 }
 
 /// Whether `node` is artwork before a title: a picture, a box of nothing but pictures, or a tile
-/// with a width and a height (an avatar's initials are not the title).
+/// with a width and a height and no control in it (an avatar's initials are not the title).
 fn leads(node: &Node, class: ClassRows<'_>) -> bool {
     fn drawn(node: &Node) -> bool {
         match node {
@@ -149,6 +149,9 @@ fn leads(node: &Node, class: ClassRows<'_>) -> bool {
         ["width", "height"]
             .iter()
             .all(|side| written.iter().any(|a| a.name == *side))
+            && !Node::walk(std::slice::from_ref(node)).any(|n| {
+                matches!(n, Node::Element { tag, .. } if tag == "link" || crate::fieldset::control(tag))
+            })
     };
     drawn(node) || matches!(tag.as_str(), "view" | "row" | "column") && tile()
 }

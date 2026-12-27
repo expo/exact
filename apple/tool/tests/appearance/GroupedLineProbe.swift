@@ -29,6 +29,7 @@ enum SceneKind: UInt32 { case box, text, image }
 enum SceneState { static let hidden: UInt32 = 1 }
 
 struct ExactSceneSite {
+  var node: UInt32 = 0
   let grouped_edges: UInt32
 }
 
@@ -73,7 +74,7 @@ final class Snapshot {
     switch table {
     case .entry: return nil
     case .href: return links[UInt64(id)].map { _ in ExactSceneHref(external: 0) } as? T
-    case .site: return marks[id].map(ExactSceneSite.init) as? T
+    case .site: return marks[id].map { ExactSceneSite(node: id, grouped_edges: $0) } as? T
     case .imagesource:
       return id == 6 || id == 5 && arrow ? ExactSceneImageSource(kind: sourceKind) as? T : nil
     }
@@ -82,6 +83,14 @@ final class Snapshot {
   func pixelRect(_ rect: CGRect, in parent: Int64) -> CGRect {
     precondition(parent == 1)
     return rect
+  }
+}
+
+extension GroupedLines {
+  @MainActor func apply(
+    _ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
+  ) {
+    apply(host, snapshot, touched, ancestors, [])
   }
 }
 
@@ -174,7 +183,12 @@ final class SessionView: UIView {
     scene.marks[3] = 5
     painter.apply(host, scene, [3], [])
     check(20..<342, nil)
-    scene.marks[3] = 1
+    // A border that only hides a line names its row in the site records and nowhere else.
+    for (mark, line) in [(UInt32(1), 76..<342), (5, nil), (1, 76..<342)] {
+      scene.marks[3] = mark
+      painter.apply(host, scene, [], [], [scene.row(3, .site)!])
+      check(20..<342, line)
+    }
     scene.marks[4] = 3
     painter.apply(host, scene, [4], [])
     check(20..<342, nil)

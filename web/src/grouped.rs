@@ -466,19 +466,21 @@ enum Edge {
 }
 
 fn edge(plan: &Plan, node: &NodesRow, ids: [StyleId; 2]) -> Edge {
-    if !says(plan, node, &ids) {
-        return Edge::Free;
-    }
     let scope = crate::expr::Scope::at_arm(plan, node.arm);
-    let fixed = bindings(plan, node)
-        .filter(|b| b.kind == BindingKind::Style && b.written)
-        .filter(|b| ids.iter().any(|&id| id as u16 == b.id))
-        .any(|b| crate::expr::constant(plan, b.expr, &scope).is_some());
-    if fixed {
-        Edge::Taken
-    } else {
-        Edge::Asked
+    let mut edge = Edge::Free;
+    for b in bindings(plan, node).filter(|b| b.kind == BindingKind::Style && b.written) {
+        if !ids.iter().any(|&id| id as u16 == b.id) {
+            continue;
+        }
+        match crate::expr::constant(plan, b.expr, &scope) {
+            None => edge = Edge::Asked,
+            // `none` writes no border.
+            Some(Value::Option(None)) => {}
+            Some(value) if exact_plan_kernel_helpers::bridge::unsets(b.id, &value) => {}
+            Some(_) => return Edge::Taken,
+        }
     }
+    edge
 }
 
 fn top(plan: &Plan, node: &NodesRow) -> Edge {
@@ -632,6 +634,7 @@ pub(crate) fn row(
         bottom(plan, &node).word("bottom", "bottom-asked"),
         padding.as_deref(),
         gap.as_deref(),
+        says(plan, &node, &[StyleId::PositionType]).then_some("placed"),
     ];
     Ok((
         ROW,
@@ -861,17 +864,22 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
             }
         }
     }
-    // Only the browser knows where a title after artwork stands. An absolute box with automatic
-    // inline insets starts at its static position (CSS Positioned Layout 3, section 4.1). A box
-    // in the title so starts with it and lies at the foot of the row. The card clips its end.
+    // Only the browser knows where a title after artwork stands, so the title anchors a line at
+    // the foot of its row (CSS Anchor Positioning 1). The row has to contain the line. A row with
+    // a position of its own, or with a child placed against a box around the row, keeps the line
+    // above, and so does a title that is the anchor of something else.
     if included(plan).any(|(_, n)| separator(plan, &n) == Some(false)) {
-        // A positioned title would hold the box itself.
-        let title = format!("[{TITLE}]:not([style^='position:'],[style*=';position:'])");
+        let title = format!("[{TITLE}]:not([data-exact-anchor],{hidden})");
+        let outside =
+            format!("[style*='position:absolute']:not([{ROW}] [style*='position:relative'] *)");
+        let follows = format!("{eligible}:not([{ROW}~=placed],:has({outside})):has({title})");
         write!(
             css,
-            "{eligible}:has({title}){{position:relative;background-size:0 0,auto!important}}\
-             {eligible} {title}::after{{content:'';position:absolute;display:block;bottom:0;width:100vw;height:1px;\
-             align-self:start;justify-self:start;pointer-events:none;background:var(--exact-separator)}}"
+            "@supports(left:anchor(start)){{{title}{{anchor-name:--exact-title}}\
+             {follows}{{position:relative;background-size:0 0,auto!important}}\
+             {follows}::after{{content:'';position:absolute;bottom:0;height:1px;\
+             inset-inline:anchor(--exact-title start) 0;pointer-events:none;\
+             background:linear-gradient(var(--exact-separator),var(--exact-separator))}}}}"
         )
         .unwrap();
     }

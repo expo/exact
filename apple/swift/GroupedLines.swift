@@ -48,8 +48,10 @@ import UIKit
     shape.fillColor = UIColor.separator.resolvedColor(with: owner.traitCollection).cgColor
   }
 
+  /// A border that only hides a line changes no box and no paint, so its row is in `sites` alone.
   func apply(
-    _ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
+    _ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>,
+    _ sites: some Sequence<ExactSceneSite>
   ) {
     var cards = Set<UInt32>()
     func changed(_ id: UInt32) {
@@ -62,6 +64,7 @@ import UIKit
     }
     for id in touched { changed(id) }
     for id in ancestors where !touched.contains(id) { changed(id) }
+    for site in sites { changed(site.node) }
     updateSidebars(host, touched, ancestors)
     draw(host, snapshot, cards)
   }

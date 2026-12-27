@@ -1,6 +1,7 @@
 let macGroupedLineInset: CGFloat = 10
 
 struct ExactSceneSite {
+  var node: UInt32 = 0
   var grouped_edges: UInt32
 }
 
@@ -85,10 +86,10 @@ final class Snapshot {
     id == 1 ? children : id == 2 ? parts.keys.sorted() : []
   }
   func firstChild(_ id: UInt32) -> UInt32? { children(id).first }
-  func parent(_ id: UInt32) -> Int64 { id == 1 ? -1 : 1 }
+  func parent(_ id: UInt32) -> Int64 { id == 1 ? -1 : parts[id] == nil ? 1 : 2 }
   func hiddenByAuthor(_ id: UInt32) -> Bool { hidden == id }
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneSite? {
-    policies[id].map(ExactSceneSite.init)
+    policies[id].map { ExactSceneSite(node: id, grouped_edges: $0) }
   }
   func node(_ id: UInt32) -> ExactSceneNode? {
     guard let i = children.firstIndex(of: id) else { return parts[id] }
@@ -103,8 +104,8 @@ MainActor.assumeIsolated {
   host.views[1] = card
   let layer = CALayer()
   layer.bounds = card.bounds
-  @MainActor func paint(_ ids: [UInt32], _ dark: Bool) {
-    applyMacGroupedLines(host, scene, ids)
+  @MainActor func paint(_ ids: [UInt32], _ dark: Bool, sites: [UInt32] = []) {
+    applyMacGroupedLines(host, scene, ids, sites.map { scene.row($0, .site)! })
     card.groupedLines.paint(layer, nil, dark)
   }
   paint([1, 2, 3, 4, 5], false)
@@ -143,11 +144,18 @@ MainActor.assumeIsolated {
       scene.parts[21] = ExactSceneNode(
         frame: CGRect(x: rtl ? 10 : start, y: 20, width: 360 - start, height: 16),
         kind: SceneKind.text.rawValue, flags: rtl ? SceneFlag.layoutRtl : 0)
-      paint([2, 20, 21], true)
+      // A revision names the boxes that changed. The row keeps its size and is not among them.
+      paint([20, 21], true)
       precondition(
         lines.path!.boundingBox
           == CGRect(x: rtl ? 10 : start, y: 64, width: 360 - start, height: 1))
     }
+  }
+  // A border that only hides a line names its row in the site records and nowhere else.
+  for (policy, shown) in [(UInt32(5), false), (1, true)] {
+    scene.policies[2] = policy
+    paint([], true, sites: [2])
+    precondition((card.groupedLines.shape != nil) == shown)
   }
   scene.parts = [:]
   scene.children = [2]

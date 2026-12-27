@@ -97,6 +97,24 @@ fn titles() -> String {
               text "A"
             text "Verbs" white-space="nowrap" overflow="hidden"
             text "8"
+          row testId="padded" border-bottom-width=none:
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            column padding-left=20 align-items="center" flex=1 min-width=0:
+              text "Adverbs"
+          row testId="wrapped":
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            text "Adjectives that stand after their noun and need more than one line in this row, whatever the width of the page around the list" padding=12 text-align="center" overflow="hidden" flex=1 min-width=0
+          row testId="placed" position="relative":
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            text "Pronouns"
+          row testId="badged":
+            view width=(wide ? 40 : 24) height=36 position="relative" background-color="AccentColor":
+              text "1" position="absolute" top=0 right=0
+            text "Prefixes"
+          row testId="hung":
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            text "Particles"
+            text "3" position="absolute" top=0 right=0
           row testId="above":
             view width=36 height=36 background-color="AccentColor"
             text "Above"

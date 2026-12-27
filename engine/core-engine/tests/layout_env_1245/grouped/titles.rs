@@ -55,6 +55,11 @@ fn a_title_after_artwork_starts_the_line() {
         (format!("button \"Play\"\n{art}\n{text}"), &[]),
         (format!("{art}\nbutton \"Play\"\n{text}"), &[]),
         (format!("{art}\nview:\n  text \"New\"\n{text}"), &[]),
+        // A box that holds a control is no artwork, whatever its size.
+        (
+            format!("view class=Tile:\n  row:\n    button \"Play\"\n{text}"),
+            &[],
+        ),
     ] {
         assert_eq!(marked(&row, "inset-grouped"), titles, "{row}");
     }
@@ -69,9 +74,13 @@ fn a_title_after_artwork_starts_the_line() {
 
 /// The edges of each row that its author has, as the hosts read them.
 #[cfg(all(exact_native, exact_host_appkit))]
-fn edges(engine: &mut CoreEngine, scene: &mut Snapshot) -> [u32; 3] {
+fn edges<const N: usize>(
+    engine: &mut CoreEngine,
+    scene: &mut Snapshot,
+    rows: [&str; N],
+) -> [u32; N] {
     sync_snapshot(engine, scene);
-    ["deck", "next", "gone"].map(|name| {
+    rows.map(|name| {
         // A swipe has the row's place in the card.
         let mut id = node_id(engine, name);
         loop {
@@ -113,7 +122,47 @@ component App:
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     for expected in [[0, 4, 0], [4, 6, 4], [0, 4, 0]] {
-        assert_eq!(edges(&mut engine, &mut scene), expected);
+        let rows = ["deck", "next", "gone"];
+        assert_eq!(edges(&mut engine, &mut scene, rows), expected);
         press_toggle(&mut engine);
+    }
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn none_leaves_the_edge_free_and_a_swipe_takes_each_spelling_of_no_border() {
+    for (border, taken) in [
+        ("border-bottom-width=none", 0),
+        ("border-bottom-style=none", 0),
+        ("border-top-width=(on ? none : none)", 0),
+        ("border-bottom-width=0", 4),
+        ("border-bottom-width=\"0rem\"", 4),
+        ("border-bottom-style=\"none\"", 4),
+        ("border-bottom=\"none\"", 4),
+        ("border-width=0", 6),
+        ("border-top-style=(on ? \"none\" : none)", 2),
+        ("border-top-style=(on ? none : \"none\")", 0),
+    ] {
+        let plan = compile(&format!(
+            r#"
+component App:
+  state on = true
+  action remove:
+    on = false
+  view:
+    list listStyle="inset-grouped" height=400:
+      section:
+        row {border} testId="plain":
+          text "Grammar"
+        row delete=remove {border} testId="swiped":
+          text "Verbs"
+        row:
+          text "Last"
+"#
+        ));
+        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+        engine.open("/").unwrap();
+        let edges = edges(&mut engine, &mut Snapshot::default(), ["plain", "swiped"]);
+        assert_eq!(edges, [taken; 2], "{border}");
     }
 }
