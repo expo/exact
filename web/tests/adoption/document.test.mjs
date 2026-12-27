@@ -83,6 +83,23 @@ function expected(shape, act, refused, before) {
     started:String(!refused), attempted:true};
 }
 
+// Each case navigates to a fresh origin. Reuse the Firefox tab within one
+// document group except for traversals, which need their own history.
+let tab;
+async function openPage(engine, act) {
+  if (engine === 'firefox' && act !== 'back' && tab && !tab.isClosed()) return tab;
+  const browser = await suiteBrowser(engine, engine === 'firefox'
+    ? {firefoxUserPrefs:{'browser.sessionhistory.max_total_viewers':0,'fission.bfcacheInParent':false}} : {});
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(() => {
+    window.violations = [];
+    addEventListener('securitypolicyviolation', e => violations.push(e.effectiveDirective));
+  });
+  if (engine === 'firefox' && act !== 'back') tab = page;
+  return page;
+}
+
 async function readRow(engine, dir, shape, act, refused, mutate=s=>s, inspectHold=false) {
   let visits=0;
   const origin=site(dir, act==='back'?'back':'script',
@@ -95,15 +112,11 @@ async function readRow(engine, dir, shape, act, refused, mutate=s=>s, inspectHol
       }
       return mutate(firstTurn(html,refused,act));
     }, act==='policy');
-  const browser=await suiteBrowser(engine,engine==='firefox' ? {firefoxUserPrefs:{'browser.sessionhistory.max_total_viewers':0,'fission.bfcacheInParent':false}} : {});
-  const page=await browser.newPage(), errors=[];
-  page.setDefaultTimeout(6000);
-  page.on('pageerror',e=>errors.push(e.message));
+  const errors = [], record = error => errors.push(error.message);
+  let page, completed = false;
   try {
-    await page.addInitScript(()=>{
-      window.violations=[];
-      addEventListener('securitypolicyviolation',e=>violations.push(e.effectiveDirective));
-    });
+    page = await openPage(engine, act);
+    page.on('pageerror', record);
     await page.goto(origin.url,{waitUntil:'commit'});
     if (act==='back') {
       await page.waitForLoadState();
@@ -136,9 +149,15 @@ async function readRow(engine, dir, shape, act, refused, mutate=s=>s, inspectHol
     const want={...expected(shape,act,refused,before),errors:[],violations:[],loads:act==='back'||act==='enter'&&shape.next==='clear'?2:1};
     if(inspectHold){seen.hold=await page.getByTestId('field').evaluate(n=>!!n._hold);want.hold=false;}
     const differences=Object.fromEntries(Object.keys(want).filter(k=>JSON.stringify(want[k])!==JSON.stringify(seen[k])).map(k=>[k,[seen[k],want[k]]]));
+    completed = true;
     return differences;
   } finally {
-    await page.context().close().finally(origin.close).finally(() => browser.close());
+    origin.close();
+    page?.off('pageerror', record);
+    if (page && (page !== tab || !completed)) {
+      if (page === tab) tab = undefined;
+      await page.context().close();
+    }
   }
 }
 
@@ -196,7 +215,12 @@ for (const [name, {shape, doc, cases}] of groups) {
     beforeAll(() => {
       publication = publications({[name]:contract(shape,doc)});
     }, 120000);
-    afterAll(() => publication?.close());
+    afterAll(async () => {
+      publication?.close();
+      const page = tab;
+      tab = undefined;
+      await page?.context().close();
+    });
     for (const register of cases) register(mode => publication.dirs.get(name+'/'+mode));
   });
 }

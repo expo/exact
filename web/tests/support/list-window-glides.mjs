@@ -158,6 +158,27 @@ export function registerGlides({ cli, engine }) {
 
   for (const [port, mode] of [['element', 'release'], ['padded', 'release'], ['document', 'development']])
     test(`${port} ${mode} a smooth reveal rests on its row across unmeasured rows`, () => lands(port, mode));
+  for (const port of ['element', 'document'])
+    test(`${port} a late first scroll frame still reaches the measured row`, () =>
+      visit(port, 'release', open => open(async page => {
+        await page.evaluate(() => {
+          const scroll = Element.prototype.scrollTo;
+          Element.prototype.scrollTo = function(options) {
+            if (options?.behavior !== 'smooth') return scroll.apply(this, arguments);
+            Element.prototype.scrollTo = scroll;
+            let frames = 12;
+            const start = () => {
+              if (--frames) requestAnimationFrame(start);
+              else scroll.call(this, options);
+            };
+            requestAnimationFrame(start);
+          };
+        });
+        await press(page, 'down-start');
+        await rest(page);
+        expect(await miss(page, 50, 'start')).toBeWithin(-1, 2);
+      })));
+
   test('a smooth reveal rests on its row with reduced motion', () =>
     lands('element', 'release', { reducedMotion: 'reduce' }));
 

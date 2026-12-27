@@ -43,7 +43,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
     state.glide=null;
     if(state.resize&&(behavior&&behavior!=='auto'?behavior:getComputedStyle(port).scrollBehavior)==='smooth'){
       const {key}=state.next[i];
-      let at=i,to,way,last,still=0;
+      let at=i,to,way,last,still=0,origin=port.scrollTop;
       const edges=()=>[offsetAt(at),offsetAt(at+1)-port.clientHeight];
       const aim=()=>{
         const [start,end]=edges();
@@ -62,6 +62,14 @@ function seek([id,item,block,inline,behavior,,offset],key){
           const y=port.scrollTop,left=Math.abs(y-to);
           still=y===last?still+1:0;
           last=y;
+          // The compositor may not have started. Retry once at the original position,
+          // never after the scroll has moved or the reader has interrupted it.
+          if(y!==origin)origin=null;
+          if(at>=0&&still>9&&origin!==null&&left>=1){
+            origin=null;
+            still=0;
+            go();
+          }
           // A scroll that rests elsewhere was interrupted. Rows mounted on arrival need a frame to
           // be measured.
           if(at<0||still>(left<1?2:9)){
