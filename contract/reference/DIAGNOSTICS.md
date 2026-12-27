@@ -1625,7 +1625,7 @@ component Group:
 ```text
 Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
-Move `readonly` from the `api` to each source that changes nothing on the server.
+Move `readonly` from the `api` to each source that is safe to repeat and asks for no change.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
 unexpected … in `api` header
@@ -8535,7 +8535,7 @@ component A:
 ```
 
 ```text
-9:3 [lower-resource-keep-method] `note` cannot say `keep`: its source `find` sends a `POST`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request changes nothing on the server, or remove `keep`
+9:3 [lower-resource-keep-method] `note` cannot say `keep`: its source `find` sends a `POST`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request is safe to repeat and asks for no change, or remove `keep`
 ```
 
 ### `lower-resource-keep-secret`

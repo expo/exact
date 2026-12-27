@@ -179,7 +179,7 @@ impl Lowerer<'_> {
                 return Err(refuse(
                     "lower-resource-keep-method",
                     format!(
-                        "its source `{}` sends a `{method}`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request changes nothing on the server, or remove `keep`",
+                        "its source `{}` sends a `{method}`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request is safe to repeat and asks for no change, or remove `keep`",
                         r.source
                     ),
                 ));

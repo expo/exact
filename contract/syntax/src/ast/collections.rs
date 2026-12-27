@@ -177,7 +177,7 @@ pub enum SourceForm {
     Live,
     /// `timeout` limits one whole request (LLP 1162.002).
     Timeout,
-    /// `readonly` says that a `POST` changes nothing on the server (LLP 1162.000 D2).
+    /// `readonly` says that a `POST` is safe to repeat and asks for no change (LLP 1162.000 D2).
     Readonly,
 }
 

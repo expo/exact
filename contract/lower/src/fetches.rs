@@ -425,7 +425,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
     if let Some(at) = fetch.readonly.filter(|_| !plain_post) {
         errors.push(fail(
             "source-line",
-            format!("Remove `readonly` from `source {name}`. It is for a `POST` that changes nothing on the server. A `GET` only reads anyway, a GraphQL document says itself what it does, and any other method writes."),
+            format!("Remove `readonly` from `source {name}`. It is for a `POST` that is safe to repeat and asks for no change. A `GET` only reads anyway, a GraphQL document says itself what it does, and any other method writes."),
             at,
         ));
     }

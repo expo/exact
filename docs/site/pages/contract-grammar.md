@@ -269,7 +269,7 @@ source-line = ( "url" STRING
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
 | `refusal "error"` | Checks `error` for a refusal code after `reason`. Use a JSON Pointer such as `refusal "/error/code"` for a nested code. Use `refusal none` to clear the fallback set by an `api`. |
 | `live` | [Keeps the answer up to date](contract.md#keep-a-resource-up-to-date) while a resource shows it. Exact asks again on its own. |
-| `readonly` | Says that a `POST` changes nothing on the server, so that a resource can [`keep`](#resources-and-mutations) its answer. Exact cannot check this. |
+| `readonly` | Says that a `POST` is safe to repeat and asks for no change, so that a resource can [`keep`](#resources-and-mutations) its answer. The server may still do bookkeeping of its own, such as a log entry. Exact cannot check this. The line alone never makes Exact send a request early or again. |
 | `timeout 20000` | [Ends a request](contract.md#limit-how-long-a-request-may-take) that takes longer than this many milliseconds, at least 100. Use `timeout none` to clear the limit set by an `api`. |
 | `next link` | Follows the next link in a served collection's `GET` response. |
 | `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
