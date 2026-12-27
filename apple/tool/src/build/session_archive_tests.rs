@@ -167,6 +167,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
+            file_drops: mask & 8 != 0,
             gestures: mask & 1 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
@@ -214,6 +215,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .iter()
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
+        assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
         assert_eq!(flags.contains("exact_app_download"), selected.app_download);
@@ -359,6 +361,7 @@ fn resident_rust_flags_match_the_uikit_host() {
         let recipe = Recipe::new(kind);
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
+            assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
             assert!(flags.contains("exact_apple_markdown"));
             assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));

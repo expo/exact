@@ -134,6 +134,7 @@ impl swift_hooks::SwiftHooks {
         let enabled = required
             || self.apple_backdrop
             || self.colour_scopes
+            || self.file_drops
             || self.hover
             || self.context_events
             || self.material

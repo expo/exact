@@ -103,9 +103,11 @@ extension SessionView: UIDropInteractionDelegate {
       #if REPORTS
         flushReports()
       #endif
-      guard let scene = snapshot else { return }
+      guard let scene = snapshot else {
+        item.end()?.finish()
+        return
+      }
       let path = localPath(interaction, session, item, scene, drops: true)
-      item.preview?.finish()
       importFiles(self, session, item, path, scene)
       return
     }

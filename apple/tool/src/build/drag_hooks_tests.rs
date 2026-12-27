@@ -16,6 +16,7 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
     }
     if hooks.file_drops {
         assert!(hooks.needs_shown_input(false));
+        assert!(hooks.select_appearance(plan, false, &mut Vec::new()));
     }
     hooks.emit(&mut links);
     assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
