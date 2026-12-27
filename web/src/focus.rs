@@ -204,6 +204,7 @@ pub(crate) fn runtime(
     development: bool,
     select_text: bool,
     reveal: bool,
+    reveal_end: bool,
     geometry: bool,
     metrics: bool,
     target_action: bool,
@@ -259,7 +260,13 @@ pub(crate) fn runtime(
         ],
     )?;
     script.push_if(geometry, include_str!("geometry.js"));
-    script.push_if(reveal, "function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
+    let reveals = "function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n";
+    script.push_if(reveal && !reveal_end, reveals);
+    if reveal && reveal_end {
+        let begins =
+            "node=>beginReveal(()=>revealAims(node,block??'start',inline??'nearest'))||node.";
+        script.push_str(&reveals.replace("node=>node.", begins));
+    }
     if select_text {
         let claim = choose(claims, "r._claim=true;", "");
         script.push_str(&format!(

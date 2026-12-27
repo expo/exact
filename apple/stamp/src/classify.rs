@@ -445,6 +445,12 @@ pub(crate) fn classify_and_compile(
         if manifest.runs_at_launch() {
             standalone("app_launch_unsupported", "app.launch support");
         }
+        if local::routed_reminders(&plan) {
+            standalone(
+                "reminder_path_unsupported",
+                "support for a reminder's `tapUrl`",
+            );
+        }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
                 "The host pack's {part} lacks {feature} support. Update the pack or build from source."

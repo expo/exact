@@ -13,7 +13,7 @@ pub(super) const PAGE: usize = u16::MAX as usize + 1;
 pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>(
     p: &Plan,
     lookup: impl Fn(&str) -> Option<Lower>,
-    target: AdmissionHost,
+    target: impl FnOnce(Links) -> AdmissionHost,
     scan: &mut code::Scan,
     links: Links,
     mut site: impl FnMut(AdmissionSite, &str),
@@ -27,6 +27,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     use AdmissionSite::NodeBinding;
     #[cfg(exact_native)]
     let native_tables = links.native.map_or(0, |unit| unit.mask());
+    // Resolve the presenter here so the theme callback need not carry it as data.
+    let target = target(links);
     let host = target.presenter();
     let preview = links.preview(host);
     let finder = host == AppKit
@@ -905,6 +907,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.error-target")
                 }
+                event if reports && apple && event == native_tables::SEEK_EVENT.0 => {
+                    (!player || native_tables::is_audio(p, &n)).then_some("handlers.seeked-target")
+                }
                 event if reports && uikit && native_tables::buffer_event(event) => {
                     (!native_tables::is_audio(p, &n)).then_some("handlers.audio-target")
                 }
@@ -1443,5 +1448,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
         }
     }
-    Ok(state::delivered::admitted::<SELECT>(p, &links, a))
+    let mut admission = state::delivered::admitted::<SELECT>(p, &links, a);
+    if regions::LIVE_OPTIONS {
+        regions::check_options(&opt_outs.mounts, target, &mut admission, &mut site);
+    }
+    Ok(admission)
 }

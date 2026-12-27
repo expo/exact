@@ -31,8 +31,6 @@ private fun aligned(
 private fun SceneState.placedX(node: SceneNode) = node.x + transforms.dx(node) + (columnOf(node.id)?.colX ?: 0f)
 private fun SceneState.placedY(node: SceneNode) = node.y + transforms.dy(node)
 
-private data class ListStep(val owner: SceneNode, val left: Float, val top: Float)
-
 private class RowReveal(
     val id: Int,
     val generation: Int,
@@ -42,11 +40,11 @@ private class RowReveal(
     val edges: Map<Int, FloatArray>,
 ) {
     // Resolve the complete chain before moving anything. A hidden outer scroller
-    // must not let an inner view move under a closed dialog or a retired route.
-    fun steps(scene: SceneState, root: Int, settled: Boolean = false): List<ListStep> {
-        val row = scene.nodes[id] ?: return emptyList()
+    // must not let an inner view move under a closed dialog or a retired route. Null when hidden.
+    fun steps(scene: SceneState, root: Int, settled: Boolean = false): List<ListStep>? {
+        val row = scene.nodes[id] ?: return null
         // An empty box still has a place, such as the spacer above the first row (CSSOM View).
-        if (row.generation != generation) return emptyList()
+        if (row.generation != generation) return null
         val margin = edges[id]
         val before = margin?.get(3) ?: 0f
         val above = margin?.get(0) ?: 0f
@@ -61,7 +59,7 @@ private class RowReveal(
                     x -= node.scrollX
                     y -= node.scrollY
                 } else if (node.isScrollable && (offset == null || steps.isEmpty())) {
-                    if (node.width <= 0f || node.height <= 0f) return emptyList()
+                    if (node.width <= 0f || node.height <= 0f) return null
                     val padding = edges[node.id]
                     val across = node.canScrollX && !node.canScrollY
                     val left = when {
@@ -86,11 +84,11 @@ private class RowReveal(
                 y += scene.placedY(node)
             }
         }
-        return if (attached) steps else emptyList()
+        return steps.takeIf { attached }
     }
 
     fun landing(scene: SceneState, root: Int, owner: Int, gen: Int): ListLanding = {
-        steps(scene, root, settled = true).firstOrNull { it.owner.id == owner && it.owner.generation == gen }?.let {
+        steps(scene, root, settled = true)?.firstOrNull { it.owner.id == owner && it.owner.generation == gen }?.let {
             it.left to it.top
         }
     }
@@ -104,9 +102,11 @@ internal fun SceneState.revealRows(
     glideId: Int,
     onGlideTarget: (moving: Boolean) -> Unit,
     root: Int = 0,
+    follow: ((ticket: Int, look: () -> List<ListStep>?, reveal: () -> Unit) -> Unit)? = null,
     move: (SceneNode, Float, Float, ListLanding?) -> Unit,
 ) {
     var edges = HashMap<Int, FloatArray>()
+    var ticket = 0
     while (buf.hasRemaining()) {
         val id = buf.int
         val kind = buf.int
@@ -114,31 +114,41 @@ internal fun SceneState.revealRows(
             edges[id] = FloatArray(4) { buf.int / 64f }
             continue
         }
+        if (REVEAL_RESULTS && kind == REVEAL_TICKET) {
+            // No reveal follows the ticket of a target that is not there.
+            if (buf.int == 0) ticket = id else follow?.invoke(id, { null }) {}
+            buf.position(buf.position() + 12)
+            continue
+        }
         val block = buf.int
         val inline = buf.int
         val smooth = buf.int == 1
         buf.int
+        val last = (buf.position() until buf.limit() step 24).none { buf.getInt(it + 4) in 1..2 }
         val row = nodes[id]
-        if (row != null) {
-            val reveal = RowReveal(id, row.generation, block, inline, if (kind == 2) Float.fromBits(block) else null, edges)
+        val reveal = RowReveal(id, row?.generation ?: 0, block, inline, if (kind == 2) Float.fromBits(block) else null, edges)
+        val run = {
             // Identify a replacement on the outer scroller before moving the inner one.
-            val steps = reveal.steps(this, root).filter { step ->
+            val steps = reveal.steps(this, root).orEmpty().filter { step ->
                 val moving = step.left != step.owner.scrollX || step.top != step.owner.scrollY
                 if (step.owner.id == glideId) onGlideTarget(moving)
                 moving
             }
-            for ((owner, left, top) in steps) {
+            for ((index, step) in steps.withIndex()) {
+                val owner = step.owner
                 if (owner.id == dragId) {
                     reportDrag(owner)
                     break
                 }
                 // One OverScroller drives the canvas. Finish inner moves before
                 // animating the outermost move, which depends on their endpoints.
-                val animate = smooth && !fingerDown && !buf.hasRemaining() && owner === steps.last().owner
+                val animate = smooth && !fingerDown && last && index == steps.lastIndex
                 val landing = if (animate) reveal.landing(this, root, owner.id, owner.generation) else null
-                move(owner, left, top, landing)
+                move(owner, step.left, step.top, landing)
             }
         }
+        if (REVEAL_RESULTS && follow != null) follow(ticket, { reveal.steps(this, root, settled = true) }, run) else run()
+        ticket = 0
         edges = HashMap()
     }
 }
