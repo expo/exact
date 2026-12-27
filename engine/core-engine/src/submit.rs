@@ -922,6 +922,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         )
     }
 
+    /// Ends the turn of an input that is not dispatched. A failure of the work that was due
+    /// before it is the turn's verdict.
+    pub(super) fn refuse_input(&mut self, refused: Verdict, due: Verdict) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        self.finish_timed_arrival(false);
+        if due == Verdict::Accepted {
+            refused
+        } else {
+            due
+        }
+    }
+
     /// Whether the event reports that a person left or closed a control that takes input now.
     /// The app hears it even if earlier work then disables or covers the control.
     #[cfg(exact_native)]

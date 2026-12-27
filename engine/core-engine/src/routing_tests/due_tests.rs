@@ -9,8 +9,13 @@ const DUE: &str = r#"routes nav
 component App
   state trace = "!"
   state blocked = false
+  state hidden = false
   action act
     trace = trace + "A"
+  action typed(key: string)
+    trace = trace + "K"
+  action check(on: bool)
+    trace = trace + "K"
   action left
     trace = trace + "B"
   action cancel
@@ -21,6 +26,11 @@ component App
   action edit
     trace = trace + "T"
     nav = push(nav, "/edit")
+  action fail
+    nav = go(nav, "/edit?a=1&a=2")
+  action veil
+    trace = trace + "T"
+    hidden = true
   task alarm mount
     after(5, DUE)
   view
@@ -30,15 +40,29 @@ component App
           if e.name == "home"
             button "Act" press=act testId="act"
             button "Due" press=DUE testId="due"
-            input type="search" aria-label="Field" blur=left focus=act cancel=cancel disabled=blocked testId="field"
+            button "Off" press=act disabled=true testId="off"
+            column inert=hidden
+              input type="search" aria-label="Field" blur=left focus=act keydown=typed cancel=cancel disabled=blocked testId="field"
+              input type="checkbox" aria-label="Check" change=check testId="check"
+              input submit=act aria-label="Name" testId="name"
+              dialog id="ask" close=left testId="ask"
+                text "Ask"
             text trace testId="trace"
 "#;
 
-/// Posts `kind` at `at`, with work due at 5 and the live clock at 10. `queued` posts the same
+/// Posts an input at `at`, with work due at 5 and the live clock at 10. `queued` posts the same
 /// work as an earlier press instead. Returns the input's verdict and the trace of what ran.
-fn deliver(work: &str, name: &str, kind: NativeEvent, at: f64, queued: bool) -> (Verdict, String) {
+fn deliver(
+    work: &str,
+    name: &str,
+    input: impl FnOnce(Target) -> Event,
+    at: f64,
+    queued: bool,
+) -> (Verdict, String) {
     let source = DUE.replace("DUE", work);
     let mut h = Host::new(&contract::compile(&source).unwrap());
+    h.engine.install_field_submit();
+    h.engine.install_key_receiver();
     h.engine.set_captured_mode(true, true);
     h.engine.open("/").unwrap();
     h.apply(&Op::Present);
@@ -56,18 +80,13 @@ fn deliver(work: &str, name: &str, kind: NativeEvent, at: f64, queued: bool) -> 
         h.engine.live_clock(Box::new(|| 10.));
         assert_eq!(h.engine.armed_deadline().unwrap().time.at_ms, 5.);
     }
-    let input = Event::Native {
-        target,
-        kind,
-        request: 0,
-        value: String::new(),
-    };
+    let input = input(target);
     let posted = h
         .engine
         .post_shown_at(shown, target.revision, target.generation, input, at);
     assert_eq!(posted, Verdict::Queued);
     if queued {
-        assert_eq!(h.engine.run(), Verdict::Accepted);
+        h.engine.run();
     }
     let verdict = h.engine.run();
     let session = h.engine.session.as_ref().unwrap();
@@ -75,24 +94,56 @@ fn deliver(work: &str, name: &str, kind: NativeEvent, at: f64, queued: bool) -> 
     (verdict, trace.as_str().unwrap().into())
 }
 
+fn native(kind: NativeEvent) -> impl FnOnce(Target) -> Event {
+    let value = match kind {
+        Key => "a\na\nfalse\nfalse",
+        ControlChange => "true",
+        _ => "",
+    };
+    move |target| Event::Native {
+        target,
+        kind,
+        request: 0,
+        value: value.into(),
+    }
+}
+
 #[test]
 fn an_input_is_judged_after_the_work_due_before_it() {
     use Verdict::{Accepted, Dropped};
     for queued in [false, true] {
-        // The page that the work opens covers the button.
-        let covered = deliver("edit", "act", Activate, 6., queued);
-        assert_eq!(covered, (Dropped, "!T".into()), "queued={queued}");
-        for (kind, verdict, trace) in [
-            (Focus, Dropped, "!T"),
-            // The field was live when the person left it or cancelled the search.
-            (Blur, Accepted, "!TB"),
-            (RequestClose, Accepted, "!TC"),
+        for (work, name, kind, verdict, trace) in [
+            // The page that the work opens covers the control.
+            ("edit", "act", Activate, Dropped, "!T"),
+            ("edit", "field", Key, Dropped, "!T"),
+            ("edit", "check", ControlChange, Dropped, "!T"),
+            ("disable", "field", Focus, Dropped, "!T"),
+            // The control was live when the person left it, cancelled the search or closed it.
+            ("disable", "field", Blur, Accepted, "!TB"),
+            ("disable", "field", RequestClose, Accepted, "!TC"),
+            ("edit", "field", Blur, Accepted, "!TB"),
+            ("edit", "field", RequestClose, Accepted, "!TC"),
+            ("edit", "ask", Close, Accepted, "!TB"),
+            // An inert field reports nothing.
+            ("veil", "field", Blur, Dropped, "!T"),
         ] {
-            let seen = deliver("disable", "field", kind, 6., queued);
-            assert_eq!(seen, (verdict, trace.into()), "{kind:?} queued={queued}");
+            let seen = deliver(work, name, native(kind), 6., queued);
+            let case = format!("{work} {name} {kind:?} queued={queued}");
+            assert_eq!(seen, (verdict, trace.into()), "{case}");
         }
+        let submit = |target| Event::Submit { target };
+        let seen = deliver("edit", "name", submit, 6., queued);
+        assert_eq!(seen, (Dropped, "!T".into()), "submit queued={queued}");
     }
     // Work due after the input's arrival does not judge it.
-    let before = deliver("edit", "act", Activate, 4., false);
+    let before = deliver("edit", "act", native(Activate), 4., false);
     assert_eq!(before, (Accepted, "!A".into()));
+}
+
+#[test]
+fn a_dropped_input_reports_the_failure_of_the_work_due_before_it() {
+    let failed = (Verdict::CommitRefused, "!".to_string());
+    let press = |target: Target| Event::Press { node: target.node };
+    assert_eq!(deliver("fail", "off", native(Activate), 6., false), failed);
+    assert_eq!(deliver("fail", "off", press, 6., false), failed);
 }

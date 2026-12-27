@@ -1059,7 +1059,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Shown {
                 revision, input, ..
             } if queued.finishes
-                && (1..=self.view.scene.snapshot().header.revision).contains(&revision) =>
+                && (1..=self.view.scene.snapshot().header.revision).contains(&revision)
+                && self.receiver.refused.binary_search(&revision).is_err() =>
             {
                 Ok(*input)
             }
@@ -1068,14 +1069,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_core_no_std))]
         let mut event = match admitted {
             Ok(event) => event,
-            Err(verdict) => {
-                self.finish_timed_arrival(false);
-                // A refused input does not hide a failure of the due work.
-                return match due_verdict {
-                    Verdict::Accepted => verdict,
-                    failed => failed,
-                };
-            }
+            Err(verdict) => return self.refuse_input(verdict, due_verdict),
         };
         #[cfg(exact_core_no_std)]
         let mut event = queued.event;
@@ -1090,17 +1084,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 | Event::MousePress { node, .. }
                 | Event::Text { node, .. }
                 | Event::Field { node, .. } => node,
-                _ => {
-                    #[cfg(not(exact_core_no_std))]
-                    self.finish_timed_arrival(false);
-                    return Verdict::Dropped;
-                }
+                _ => return self.refuse_input(Verdict::Dropped, due_verdict),
             };
             let target = exact_scene::Target::new(*revision, node, *generation);
             if !self.accepts_shown(target, input) {
-                #[cfg(not(exact_core_no_std))]
-                self.finish_timed_arrival(false);
-                return Verdict::Dropped;
+                return self.refuse_input(Verdict::Dropped, due_verdict);
             }
             input.as_mut()
         } else {
@@ -1111,8 +1099,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A masked key cannot reproduce the action when the test reopens this turn.
         #[cfg(exact_engine_development)]
         if secure && matches!(input, Event::Key { .. }) {
-            self.finish_timed_arrival(false);
-            return Verdict::AppRefused;
+            return self.refuse_input(Verdict::AppRefused, due_verdict);
         }
         #[cfg(exact_engine_development)]
         let mut dev_aimed = self.dev_aim_input(input);
@@ -1124,8 +1111,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let blocked = false;
             if blocked || (ROUTES && want.is_some_and(|w| self.back_top_visit() != Some(w))) {
                 self.receiver.dispatched = Verdict::Dropped;
-                self.finish_timed_arrival(false);
-                return Verdict::Dropped;
+                return self.refuse_input(Verdict::Dropped, due_verdict);
             }
         }
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
