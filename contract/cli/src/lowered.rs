@@ -482,9 +482,10 @@ fn compile_loaded_once(
         host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
-    if manifest.json["renderer"] == "canonical" && (native || sources.allow_web_options) {
+    let other = native && host != Some("macos") || sources.allow_web_options;
+    if manifest.json["renderer"] == "canonical" && other {
         return Err(invalid_manifest(
-            "No host draws with the canonical renderer yet. Remove `renderer` from app.json."
+            "Only the Mac host draws with the canonical renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));

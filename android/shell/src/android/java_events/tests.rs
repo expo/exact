@@ -71,17 +71,20 @@ pub(crate) fn check_getters(env: &mut Env<'_>) -> Result<()> {
         axes.push(input);
         true
     })?);
-    // A trigger that reports 0 takes the brake's value, axis 23.
-    let sources = [0, 1, 11, 14, 23, 18];
+    // A trigger that reports 0 takes the brake's value, axis 23. The hat's axes, 15 and 16,
+    // report 15/32 and 1/2, which is down alone.
+    let sources = [0, 1, 11, 14, 23, 18].map(|from| from as f32 / 32.0);
+    let hat = [0.0, 1.0, 0.0, 0.0];
     assert_eq!(
         axes,
         sources
-            .iter()
+            .into_iter()
+            .chain(hat)
             .zip(0..)
-            .map(|(&from, axis)| Input::PadAxis(PadAxisSample {
+            .map(|(value, axis)| Input::PadAxis(PadAxisSample {
                 device: 19,
                 axis,
-                value: from as f32 / 32.0,
+                value,
                 at_ns: 4_000_000_007 * MS as u64,
             }))
             .collect::<Vec<_>>()

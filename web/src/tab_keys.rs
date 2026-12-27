@@ -33,6 +33,8 @@ pub(crate) struct Script {
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
     pub(crate) inert: Inert,
+    /// A dialog can stand in a group. While it is modal, its arrows are not the group's.
+    pub(crate) dialogs: bool,
     /// A tab can replace another in its list. The one that names the same panel keeps the stop.
     pub(crate) replace: bool,
     /// A menu takes Home, End, Page Up and Page Down.
@@ -455,6 +457,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let grid = supplied.iter().any(|id| lists[id].contains("grid"));
     let own_grid = widgets && !grid && keyed.iter().any(|id| lists[id].contains("grid"));
     let mut own_groups = false;
+    let dialogs = crate::control::holds_dialog(plan, false, |id| lists.contains_key(&(id as u32)));
     let (mut keys, mut menu_ends) = (None, false);
     let menu = !automatic.is_disjoint(&held);
     for (id, groups) in lists {
@@ -490,6 +493,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         menu,
         fieldset,
         inert: Inert::for_plan(plan),
+        dialogs,
         replace: !replacing.is_subset(&authored),
         menu_ends,
         widgets,
@@ -663,19 +667,18 @@ fn install(script: Script, fragment: bool) -> String {
         let recovery = recovery.replace("/*grid-keys*/", include_str!("grid-keys.js"));
         let recovery = crate::routes::select_template(&recovery, "menus", menus);
         let recovery = crate::routes::select_template(&recovery, "replace", script.replace);
-        let mut recovery =
-            crate::control_emission::disabled_guard(&recovery, script.fieldset).into_owned();
-        if script.inert != Inert::Ancestors {
-            let open = format!("const eligible=n=>!{}&&", script.inert.blocks("n"));
-            recovery = recovery.replace("const eligible=n=>", &open).replace(
-                "[inert],[aria-disabled=true],dialog",
-                "[aria-disabled=true],dialog",
-            );
-        }
+        let recovery = crate::routes::select_template(&recovery, "dialogs", script.dialogs);
+        let recovery = crate::control_emission::disabled_guard(&recovery, script.fieldset);
+        let recovery = script.inert.guard(&recovery);
         out.extend(recovery.lines().map(str::trim));
     } else if script.own_groups {
         out.push_str(&format!(
-            "(()=>{{const root={root},group=n=>n.closest?.('[role=tablist]');"
+            "(()=>{{const root={root},group=n=>{};",
+            crate::control_emission::choose(
+                script.dialogs,
+                "[n.closest?.('[role=tablist],dialog:modal')].find(p=>p?.role==='tablist')",
+                "n.closest?.('[role=tablist]')",
+            )
         ));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();
@@ -691,6 +694,8 @@ fn install(script: Script, fragment: bool) -> String {
         ("ends", script.menu_ends || script.widgets),
         ("menus", menus),
         ("guarded", selected != Keys::Tabs),
+        // Inside the next one.
+        ("dialogs", script.dialogs),
         ("roving", roving),
     ] {
         keys = crate::routes::select_template(&keys, part, selected);

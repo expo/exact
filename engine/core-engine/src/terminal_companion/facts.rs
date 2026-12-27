@@ -370,7 +370,7 @@ pub struct AudioTrack {
 pub enum AudioEvent {
     Ended,
     Error,
-    RateChanged,
+    RateChanged(f64),
     RateRefused,
     TimeUpdate(f64),
     DurationChange(f64),

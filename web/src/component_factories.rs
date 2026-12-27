@@ -157,7 +157,8 @@ fn def_timers(
         let mut action_scope = scope.clone();
         action_scope.ordered = true;
         action_scope.timer_clock = crate::admission::clock::reads(plan, plan.action(t.action).body);
-        let sample = crate::admission::clock::action_sample(action_scope.timer_clock, t.frame);
+        let sample =
+            crate::admission::clock::action_sample(plan, action_scope.timer_clock, t.frame);
         let gate = if t.gated {
             census.expression(plan, t.gate, scope, &format!("{site}:gate"))
         } else {

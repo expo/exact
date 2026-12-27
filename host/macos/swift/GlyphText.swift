@@ -2,6 +2,9 @@ import AppKit
 import CoreText
 import Foundation
 
+// A plan with a link among the words links the concrete overload.
+@inline(__always) private func glyphLink<T: NSView>(_: T, at _: NSPoint) -> NSView? { nil }
+
 /// AppKit gestures, ink and accessibility for Tier-2 glyphs (LLP 1186.003 D4).
 final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf
 {
@@ -20,6 +23,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   weak var host: SessionView?
+  var paragraphId: UInt32 = 0
   private var wireString: String = "", ink: (UInt32, UInt32)?, inks: [ExglWire.Ink] = []
   private(set) var document = ExglWire.DecodedDocument.empty
   var decodedLines: [ExglWire.DecodedLine] { document.lines }
@@ -44,6 +48,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !pointerEventsNone, !isHidden, let hit = super.hitTest(point), !sourceText.isEmpty
     else { return nil }
+    if let link = glyphLink(self, at: convert(point, from: superview)) { return link }
     let isInsidePressableControl = sequence(first: self as NSView, next: \.superview).contains {
       guard let box = $0 as? SceneBoxView else { return false }
       return box.isPressable && !box.isDisabled
@@ -208,7 +213,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance) {
-    guard !decodedLines.isEmpty, let session = host?.session else { return }
+    guard !macosIsCanonical, !decodedLines.isEmpty, let session = host?.session else { return }
     let dark = macAppearanceIsDark(drawing)
     if selectedRange != nil || textMark.range != nil {
       ctx.saveGState()
@@ -269,6 +274,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   override func updateLayer() { updateLayer(allowDefer: true) }
 
   func updateLayer(allowDefer: Bool) {
+    if macosIsCanonical { return }
     let drawing = macViewAppearance(self)
     if let boxPaint {
       applySurfacePaint(boxPaint.row, dark: macAppearanceIsDark(drawing), clampRadius: true)

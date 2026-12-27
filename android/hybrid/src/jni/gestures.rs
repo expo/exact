@@ -135,15 +135,16 @@ session_jni!(Java_exact_android_Native_gestureNextDeadline(
 });
 
 #[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_Native_gestureDetachNode(
+pub unsafe extern "C" fn Java_exact_android_Native_gestureUnregister(
     _env: JNIEnv,
     _class: JClass,
     handle: JLong,
     node_id: JLong,
+    replacing: JBoolean,
 ) {
     if handle != 0 {
         let session = &mut *(handle as *mut HybridGestureSession);
-        session.detach_node(node_id as u64);
+        session.unregister(node_id as u64, replacing != 0);
     }
 }
 
