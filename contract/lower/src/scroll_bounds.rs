@@ -42,6 +42,34 @@ pub(crate) fn sheet_column(
     Some(attrs)
 }
 
+/// A browser gives every popover `overflow: auto`, so an `aspect-ratio` sets its height and taller
+/// content scrolls (CSS Box Sizing 4 §5.2). On the other hosts, a popover grows to its content,
+/// and this row makes the ratio hold there too. iOS draws no `filter` shadow on a box that clips.
+pub(crate) fn popover_ratio(attrs: &[Attr], host: Option<&str>, span: Span) -> Option<Vec<Attr>> {
+    let last = |name: &str| attrs.iter().rfind(|a| a.name == name);
+    if host == Some("web")
+        || last("popover").is_none()
+        || last("aspect-ratio").is_none_or(|a| is_keyword(&a.value, "auto"))
+        || last("height").is_some_and(|a| !is_keyword(&a.value, "auto"))
+        || (attrs.iter()).any(|a| {
+            matches!(
+                a.name.as_str(),
+                "overflow" | "overflow-x" | "overflow-y" | "filter"
+            )
+        })
+    {
+        return None;
+    }
+    let mut attrs = attrs.to_vec();
+    attrs.push(Attr {
+        name: "overflow".into(),
+        value: Expr::Str("auto".into(), span),
+        span,
+        written: crate::IMPLIED,
+    });
+    Some(attrs)
+}
+
 /// Whether an expression is the CSS keyword `word`.
 pub(crate) fn is_keyword(value: &Expr, word: &str) -> bool {
     matches!(value, Expr::Str(s, _) if s.trim().eq_ignore_ascii_case(word))
@@ -55,10 +83,38 @@ pub(crate) fn limits_height(value: &Expr) -> bool {
         || matches!(value, Expr::Str(s, _) if IntrinsicSize::parse(s).is_some()))
 }
 
-fn has_height_limit(attrs: &[Attr]) -> bool {
-    attrs
-        .iter()
-        .any(|a| matches!(a.name.as_str(), "height" | "max-height") && limits_height(&a.value))
+/// Whether the last row of `height` or of `max-height` limits a box.
+pub(crate) fn has_height_limit<'a>(
+    rows: impl DoubleEndedIterator<Item = &'a Attr> + Clone,
+) -> bool {
+    ["height", "max-height"].iter().any(|name| {
+        let row = rows.clone().rfind(|a| a.name == *name);
+        row.is_some_and(|a| limits_height(&a.value))
+    })
+}
+
+/// Refuses a vertical virtualized list that nothing bounds. `max-height="none"` asks for a list
+/// that scrolls with the page, which only the web does. A computed bound is left to the bake's
+/// lint, which measures the layout.
+pub(crate) fn check_collection(
+    attrs: &[Attr],
+    host: Option<&str>,
+    span: Span,
+) -> Result<(), LowerError> {
+    if flex_bounds(attrs) || has_height_limit(attrs.iter()) {
+        return Ok(());
+    }
+    let page =
+        (attrs.iter().rfind(|a| a.name == "max-height")).filter(|a| is_keyword(&a.value, "none"));
+    match (page, host.filter(|host| *host != "web")) {
+        (Some(_), None) => Ok(()),
+        (Some(row), Some(host)) => err(
+            "lower-collection-unbounded",
+            format!("`max-height=\"none\"` lets a virtualized list scroll with the page, which only the web does. On {}, the list scrolls itself. Give it a `height`, a `max-height` or `flex=1` in a bounded column", crate::control_roles::host_name(host)),
+            row.span,
+        ),
+        (None, _) => err("lower-collection-unbounded", "a virtualized list needs height, max-height, or flex constraining its vertical scrollport", span),
+    }
 }
 
 /// The parents of a node: one, or for a component's `children` one at each place that
@@ -173,7 +229,7 @@ pub(crate) fn check(
         .iter()
         .any(|a| a.name == "overflow-y" && matches!(&a.value, Expr::Str(v, _) if v == "hidden"));
     if clips_y
-        || has_height_limit(attrs)
+        || has_height_limit(attrs.iter())
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
         || aspect_bounds(attrs)
@@ -312,5 +368,6 @@ pub(crate) fn bounded_column(tag: &str, attrs: &[Attr], inherited: bool) -> bool
         && word("flex-direction").map_or(tag == "column" || tag == "button", |v| {
             v.starts_with("column")
         });
-    column && (has_height_limit(attrs) || shrinking_scroll(attrs, inherited, tag == "scroll"))
+    column
+        && (has_height_limit(attrs.iter()) || shrinking_scroll(attrs, inherited, tag == "scroll"))
 }

@@ -67,6 +67,77 @@ component Panel(policy: enum<"auto", "hidden">):
     }
 }
 
+/// The heights are Chrome's for the same popover.
+#[test]
+fn a_popover_keeps_the_height_of_its_ratio_and_scrolls_to_its_last_child() {
+    use exact_scene::{Kind, ScrollExtent};
+    for (attrs, height, scrolls) in [
+        ("aspect-ratio=\"2\"", 120., true),
+        (
+            "aspect-ratio=\"2\" height=\"auto\" overflow-wrap=\"anywhere\"",
+            120.,
+            true,
+        ),
+        ("aspect-ratio=\"2\" overflow=\"visible\"", 200., false),
+        ("aspect-ratio=\"auto\"", 200., false),
+        ("aspect-ratio=\"2\" height=160", 160., false),
+        ("", 200., false),
+    ] {
+        for host in ["ios", "macos", "android"] {
+            let plan = native(
+                &format!(
+                    "component App:
+  view:
+    column:
+      button \"Show\" popovertarget=\"panel\"
+      column id=\"panel\" popover=\"manual\" width=240 testId=\"panel\" {attrs}:
+        for i in range(5) key=i:
+          view height=40 flex-shrink=0 testId=`row-${{i}}`
+"
+                ),
+                host,
+            );
+            let (snapshot, scene) = crate::exact_runner::first_scene(plan, 390., 844.);
+            let id = snapshot.find_by_test_id("panel").unwrap();
+            let panel = scene.item(id).unwrap().node;
+            assert_eq!(
+                (panel.width, panel.height),
+                (240., height),
+                "{host}: {attrs}"
+            );
+            assert_eq!(
+                panel.kind == Kind::Scroll as u32,
+                scrolls,
+                "{host}: {attrs}"
+            );
+            let last = snapshot.find_by_test_id("row-4").unwrap();
+            let last = scene.item(last).unwrap().node;
+            assert_eq!(last.y + last.height, 200., "{host}: {attrs}");
+            if scrolls {
+                let extent = scene.row::<ScrollExtent>(id).unwrap().0;
+                assert_eq!(extent.height, 200., "{host}: {attrs}");
+            }
+        }
+    }
+}
+
+/// iOS refuses a `filter` shadow on a box that clips, so the ratio adds no clip to one.
+#[test]
+fn a_popover_with_a_ratio_and_a_filter_shadow_is_admitted_on_ios() {
+    let plan = native(
+        "component App:
+  view:
+    column:
+      button \"Show\" popovertarget=\"panel\"
+      column id=\"panel\" popover=\"auto\" width=240 aspect-ratio=\"2\" filter=\"drop-shadow(0 4px 8px #000)\"
+",
+        "ios",
+    );
+    let (links, target) = contract::target_links("ios", &plan);
+    let missing = links.admit_on(target, &plan, |_, _| {}).unwrap().missing;
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
 fn assert_root_view(body: &str, host: &str) {
     let plan = native(&format!("component App:\n  view:\n    {body}\n"), host);
     let root = plan.node(NodesId(0));

@@ -584,6 +584,8 @@ impl Lowerer<'_> {
         let expanded = menu_only.as_deref().unwrap_or(expanded);
         let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
+        let popover = scroll_bounds::popover_ratio(expanded, self.cx.shortcut_platform, *span);
+        let expanded = popover.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
