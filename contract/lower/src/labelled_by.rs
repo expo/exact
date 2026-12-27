@@ -18,7 +18,7 @@ pub(crate) fn has_reference(nodes: &[Node], describes: bool) -> bool {
 
 /// Whether the host reads a description from `aria-description` alone.
 pub(crate) fn describes(platform: Option<&str>) -> bool {
-    matches!(platform, Some("ios" | "macos"))
+    matches!(platform, Some("android" | "ios" | "macos"))
 }
 
 impl crate::Lowerer<'_> {

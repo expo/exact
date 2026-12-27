@@ -3255,6 +3255,8 @@ dependencies = [
  "qrcodegen",
  "ring",
  "rustix",
+ "rustls",
+ "rustls-platform-verifier",
  "scraper",
  "serde_json",
  "sha2 0.10.9",
@@ -4771,6 +4773,7 @@ dependencies = [
 name = "exact-windows-app"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "exact-core-plan",
  "exact-grants",
@@ -4787,6 +4790,7 @@ dependencies = [
  "exact-windows-editor",
  "image",
  "png",
+ "ring",
  "rustls",
  "serde_json",
  "sha2 0.10.9",

@@ -71,3 +71,56 @@ fn the_page_shows_each_event_and_closes_the_connection_with_its_gate() {
     accept(&server).write_all(head.as_bytes()).unwrap();
     page.says("log: open one two open ");
 }
+
+/// The frames themselves are tested beside the client that both desktop hosts share.
+#[cfg(feature = "sockets")]
+#[test]
+fn the_page_subscribes_on_its_websocket_and_closes_it_with_its_gate() {
+    use base64::Engine;
+    let page = PAGE
+        .replace(
+            "component App:",
+            "source say(text: string) -> bool:\n  socket edits\n  body json\ncomponent App:\n  mutation said as shape bool",
+        )
+        .replace("http://", "ws://")
+        .replace("log + \"open \"", "log + \"open \"\n    send said = say(\"hello\")");
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap().to_string();
+    let plan = contract::compile(&page.replace("ADDRESS", &address)).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
+    let app = App {
+        streams: "event record opened - 60000 1 socket".into(),
+        ..describe(&root, false).unwrap()
+    };
+    let mut page = Page::open(|wake| begin(&root, app, plan, |_| (), wake));
+    let (mut socket, _) = server.accept().unwrap();
+    let wait = Some(Duration::from_secs(20));
+    socket.set_read_timeout(wait).unwrap();
+    let lines = BufReader::new(&socket).lines().map(Result::unwrap);
+    let lines: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+    assert_eq!(lines[0], "GET /edits HTTP/1.1");
+    assert!(lines.iter().any(|line| line == "Authorization: Bearer x"));
+    let key = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("Sec-WebSocket-Key: "));
+    let proof = format!("{}258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key.unwrap());
+    let proof = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, proof.as_bytes());
+    let proof = base64::engine::general_purpose::STANDARD.encode(proof);
+    let head = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {proof}\r\n\r\n");
+    socket.write_all(head.as_bytes()).unwrap();
+    page.says("log: open ");
+    let receive = |length: usize| {
+        let mut frame = vec![0; 6 + length];
+        (&socket).read_exact(&mut frame).unwrap();
+        let (head, body) = frame.split_at(6);
+        let body: Vec<_> = (body.iter().zip(head[2..].iter().cycle()))
+            .map(|(byte, mask)| byte ^ mask)
+            .collect();
+        (head[0], body)
+    };
+    assert_eq!(receive(16), (0x81, br#"{"text":"hello"}"#.into()));
+    (&socket).write_all(b"\x81\x0e{\"text\":\"one\"}").unwrap();
+    page.says("log: open one ");
+    click(&mut page.display, "toggle");
+    assert_eq!(receive(2), (0x88, vec![0x03, 0xe8]));
+}

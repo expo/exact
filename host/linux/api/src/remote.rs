@@ -1,5 +1,8 @@
 //! The addresses a Linux app may open or read, and the requests its plan may declare.
-use super::{streams::sends_headers, App, Provider};
+use super::{
+    streams::{declared_url, sends_headers, socket_message},
+    App, Provider,
+};
 use exact_plan::Plan;
 
 /// The compiler expands path arguments. An argument must never select an authority.
@@ -23,6 +26,19 @@ pub fn read_url(url: &str) -> bool {
         "http" => matches!(name, "127.0.0.1" | "[::1]"),
         _ => false,
     }
+}
+
+/// Whether `url` is what [`read_url`] accepts, with the scheme of a WebSocket.
+pub fn socket_url(url: &str) -> bool {
+    let rest = url.strip_prefix("ws");
+    rest.is_some_and(|rest| read_url(&format!("http{rest}")))
+}
+
+/// The address rule for WebSocket sources on both desktop hosts.
+pub fn invalid_socket_url(url: &str) -> Option<&'static str> {
+    (url.starts_with("ws") && !socket_url(url)).then_some(
+        "Use wss:// for a WebSocket, or ws:// on a numeric loopback address (127.0.0.1 or [::1]) in a development build.",
+    )
 }
 
 pub fn web_link(value: &str) -> bool {
@@ -89,7 +105,10 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
                 return Err("a Linux resource needs GET or a read-only GraphQL POST".into());
             }
         }
+        // The connection carries the message, so it has no address of its own.
+        let message = socket_message(&app.streams, plan, &read);
         let valid = match method {
+            _ if message => true,
             "GET" => {
                 body.is_empty()
                     && (read.headers.is_empty() || sends_headers(&app.streams, plan, &read))
@@ -108,8 +127,11 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         if !valid
             || !sources.insert(read.source.0 as usize)
             || plan.str(read.origin) == Plan::SERVING_ORIGIN
-            || !read_url(plan.str(read.url))
+            || !(message || declared_url(&app.streams, plan, &read))
         {
+            if let Some(why) = invalid_socket_url(plan.str(read.url)) {
+                return Err(format!("Linux cannot open `{}`. {why}", plan.str(read.url)));
+            }
             return Err("Linux needs GET or a JSON POST or PATCH over HTTPS or numeric loopback HTTP without custom headers".into());
         }
     }

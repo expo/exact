@@ -259,7 +259,7 @@ source-line = ( "url" STRING
 | Line | Meaning |
 | --- | --- |
 | `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
-| `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. Web, iOS and macOS only. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
+| `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. Not on Android. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
 | `origin serving` | Lets `url` be a path on the server that serves the app. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
@@ -378,7 +378,7 @@ color-profile = "color-profile" "--" NAME row ;
   In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
   `playSound("assets/rain.wav", group="rain", loop=true)` repeats the clip without a gap. It ends on `stopSounds(group="rain")`, on a new hit in its group, or when the person leaves the page that started it. A sheet that opens over the page does not end it.
   An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late (250 ms on Android). A loop counts until it ends. On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps. On Android it decides whether other apps' audio stops for a sound, and leaving the app ends every sound. On iOS a loop goes on when the person returns.
-  Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the prebuilt iOS hosts. `exact dev ios` plays them, but for an app with its own Swift or Rust module only [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). For the other builds, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). Installed Android toolchains and the Windows builder refuse them too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
+  Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the prebuilt hosts that `exact build ios` stamps. `exact dev ios` plays them, but for an app with its own Swift or Rust module only [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). For the other builds, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). Installed Android toolchains and the Windows builder refuse them too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) of the text in a field, on the web, Android and iOS.
 - `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
@@ -1479,7 +1479,32 @@ State can change these values of a shape. A choice is one between literals, as i
 | `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes |
 | `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes |
 
-`pathLength` takes a literal everywhere. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+
+Where an `svg` takes an `if` or a `for` depends on the host. The web has none of the limits below.
+
+- **`if` on iOS, macOS, Android, Linux and Windows:** an `svg` takes one `if` that follows state, with its `elif` and `else`. Put it directly in the `svg`, with only plain shapes and groups in it and beside it. Put the `svg` in a container such as a `column`.
+- **A second `if` beside the first, or one in a `g` or a `for`:** on those hosts, keep the shape and hide it with a value, such as `r=(on ? 10 : 0)` or `fill=(on ? "red" : "none")`.
+- **`for` on iOS and macOS:** it works directly in the `svg` or in a `g`. On iOS, `exact check` refuses it in a `clipPath`, `mask` or gradient.
+- **`for` on Android, Linux and Windows:** `exact check` refuses it. Draw the items as one `path` whose `d` a `fn` computes, or [move the loop outside the `svg`](migrate.md#migrate-an-svg-chart-to-ios).
+
+This drawing follows a list and a state without a `for` or an `if`:
+
+```contract
+fn bars(levels: number[]) -> string = levels.map((level, i) => `M${i * 8 + 4} 24v${0 - level}`).join("")
+
+component App:
+  state levels = [6, 14, 20]
+  state live = true
+  action toggle:
+    live = !live
+  view:
+    column gap=8:
+      svg viewBox="0 0 24 24" width=48 height=48 aria-label="Levels":
+        path d=bars(levels) stroke="#127654" stroke-width=4 fill="none"
+        circle cx=4 cy=4 r=(live ? 3 : 0) fill="#d92d20"
+      button "Live" press=toggle
+```
 
 To fill or stroke a shape with a gradient on the web and iOS, define the gradient in the same `svg` and name its `id`:
 
@@ -1894,7 +1919,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux on a [file `input`](#records-and-lists). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, standalone iOS, Android. Standalone macOS on a `video`. |
@@ -2403,8 +2428,8 @@ and returns immediately.
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, standalone iOS, macOS and Android |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, standalone iOS, macOS and Android |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |
 
 ### The app and its updates

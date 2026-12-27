@@ -26,15 +26,18 @@ pub enum Runner {
     Web,
     /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D11).
     Streams,
+    /// Everything in `Streams`, and the client of WebSocket sources (LLP 1016.000 D14).
+    Sockets,
 }
 
 impl Runner {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Plain,
         Self::Standard,
         Self::Script,
         Self::Web,
         Self::Streams,
+        Self::Sockets,
     ];
 
     pub fn name(self) -> &'static str {
@@ -44,6 +47,7 @@ impl Runner {
             Self::Script => "script",
             Self::Web => "web",
             Self::Streams => "streams",
+            Self::Sockets => "sockets",
         }
     }
 
@@ -1152,6 +1156,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
+        if exact_linux_api::socket_message(&app.streams, plan, &request) {
+            continue;
+        }
         let sent = match (method, plan.str(request.body)) {
             ("GET", "") => {
                 request.headers.is_empty()
@@ -1162,8 +1169,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         };
         if !sent
             || plan.str(request.origin) == Plan::SERVING_ORIGIN
-            || !exact_linux_api::read_url(url)
+            || !exact_linux_api::declared_url(&app.streams, plan, &request)
         {
+            if let Some(why) = exact_linux_api::invalid_socket_url(url) {
+                report.refuse(format!("Windows cannot open `{url}`. {why}"), None);
+                continue;
+            }
             report.refuse(
                 format!("Windows cannot send `{method} {url}` yet. It sends GET, and POST or PATCH with a JSON body, over HTTPS or numeric loopback HTTP."),
                 None,
@@ -1220,6 +1231,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral).with_clipboard_writer(true);
     match supported(links.admit_selected::<true>(plan)) {
+        Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),

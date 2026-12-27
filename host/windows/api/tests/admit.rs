@@ -1085,6 +1085,16 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
     assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
     assert!(decode(&bytes, Runner::Web).is_err());
+    // A WebSocket needs the program that opens one.
+    let socket = plan(
+        "source feed() -> string:\n  url \"wss://example.test/feed\"\nsource say(text: string) -> bool:\n  socket feed\n  body json\ncomponent App:\n  mutation said as shape bool\n  resource event = feed() as shape string else empty()\n  action speak:\n    send said = say(\"more\")\n  view:\n    text event\n",
+    );
+    assert!(refused(&socket).contains("Windows cannot send `GET wss://"));
+    let mut opened = app.clone();
+    opened.streams = "event record - - 60000 0 socket".into();
+    let bytes = encode(&opened, &socket, &Art::default()).unwrap();
+    assert!(decode(&bytes, Runner::Sockets).is_ok());
+    assert!(decode(&bytes, Runner::Streams).is_err());
     let secret = header.replace("Bearer x", "Bearer {secret:token}");
     assert!(admit(&feed(&secret), &app).is_err());
     let rows = exact_linux_api::Binding {

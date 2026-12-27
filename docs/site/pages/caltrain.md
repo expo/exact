@@ -2,8 +2,7 @@
 
 Caltrain shows train departures, a station picker with search, nearby stations
 and a line map. It has no JavaScript: Contract draws the app, and a Rust crate
-supplies its data. Around the app are a widget and two Live Activities that use
-the same schedule.
+supplies its data. Its `app.json` also declares a widget and two Live Activities.
 
 The schedule is invented and built in, so the app needs no server.
 
@@ -94,8 +93,14 @@ resource northBoard = board(selectedId, "north", nowMs) as shape Departure[]
 ```
 
 When `selectedId` or `nowMs` changes, the resource asks again. In `data/`, one
-`query` function receives the name and the arguments. The widget asks the same
-crate, so both agree on the next train.
+`query` function receives the name and the arguments.
+
+The crate also answers `nextTrains`, the `refresh` that `app.json` names for the
+widget. An iPhone widget does not call a crate. It shows
+[a value of the app's root component](../../@main/contract/reference/APP-JSON.md#iphone-widgets),
+and Caltrain has none with that name. `exact build ios`, the build that adds
+widgets to an iPhone app, also refuses Caltrain, because the app has no `app.ts`
+to answer its resources.
 
 The [app.json reference](../../@main/contract/reference/APP-JSON.md#system-integration)
 describes the `widgets` and `live_activities` entries.
@@ -137,10 +142,13 @@ installation. See [developing for Linux](platforms/linux.md) for the Linux tools
 
 ## Check a platform
 
-`exact check ios` and `exact check android` accept the app. To open it on an
-iPhone Simulator, run `exact dev ios`: a [built iPhone app](rust-data.md) cannot
-call the Rust crate yet. The other platforms each refuse a part of the app. To
-check the Rust resources on the web, you also need `exact-web-bake`.
+`exact check ios` and `exact check android` accept the app, but you cannot
+run it there yet. `exact build ios`, `exact dev ios` and the Android build
+refuse it, because nothing in those apps can answer its
+[Rust resources](rust-data.md). The checks for the other platforms each
+refuse a part of the app.
+
+To check the Rust resources on the web, you also need `exact-web-bake`.
 If you installed only the CLI, run `cargo build --locked -p exact-web-bake` at
 the root of the checkout, then `export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"`
 before returning to `apps/caltrain`.
