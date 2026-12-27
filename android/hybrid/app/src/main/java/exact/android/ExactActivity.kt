@@ -1185,16 +1185,17 @@ open class ExactActivity : CaptureActivity() {
                             if ((LIST_REVEALS || FIELD_COMMANDS) && commands != null) {
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
                                 val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
+                                val inFront = if (REVEAL_RESULTS && ::dialogHost.isInitialized) dialogHost::isExposed else null
                                 if (FIELD_COMMANDS) {
                                     val fields = if (sheet) dialogHost.topFields() else fieldHost
                                     commands.applyFieldCommands({ run, last ->
-                                        run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
+                                        run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
                                     }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
                                         fields?.applyFieldCommand(id, blur)
                                         if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
                                     }
                                 } else {
-                                    commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true) }
+                                    commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
                                 }
                             }
                         },
