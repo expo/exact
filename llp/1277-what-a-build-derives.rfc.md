@@ -4,8 +4,8 @@
 **Status:** Implemented, 2026-12-26
 **Systems:** Contract lowering, virtualized lists, the native release recipe
 **Related:** LLP 1010 §6, LLP 1172 (P9, P13, P18), LLP 1172.006 (E10, §5, §6), LLP 1190 (C8, C9), LLP 1242
-**Scope:** Values that change how fast an app is and not what it means. Implementer: the toolchain lane. Consumers: `apps/files`, `apps/player` and `apps/notes` for D2; the iOS, Mac and Android releases of `apps/notes` for D3.
-**Governs:** `contract/lower/src/collection.rs`, `toolchain/device/release.toml`, `engine/core-cost/tests/deciding.rs`, `loop/tables/units/core-cost-deciding-hourly.toml`
+**Scope:** Values that change how fast an app is and not what it means. Implementer: the toolchain lane. Consumers: `apps/files`, `apps/player` and `apps/notes` for D2; the iOS, Mac and Android releases of `apps/notes` for D3; every app that links the engine for D5.
+**Governs:** `contract/lower/src/collection.rs`, `kernel/sort/`, `toolchain/device/release.toml`, `engine/core-cost/tests/deciding.rs`, `loop/tables/units/core-cost-deciding-hourly.toml`
 
 ## Properties
 
@@ -13,6 +13,7 @@
 |---|---|---|---|
 | `1277/derived-estimate` | A vertical virtualized list with no estimate takes its row root's literal `height`, held between its literal `min-height` and `max-height`; an authored estimate and a grouped list's estimate stand. | `cargo test -p contract --test it -- row_estimate` | holds |
 | `1277/shipping-recipe-cost` | Each Rows and Notes operation holds its instruction bound when the shipping recipe compiles the engine crates. | `cargo test --release --config toolchain/device/release.toml -p exact-core-cost --test deciding -- --ignored --exact rows_within_their_bounds notes_within_their_bounds consecutive_turns_within_their_bounds notes_consecutive_turns_within_their_bounds --test-threads=1` | holds |
+| `1277/one-sort` | The shared sort gives the order of the standard library's stable sort for the lengths 0 to 69, 255 to 257 and 1,000, with few and many equal keys. | `cargo test -p exact-sort` | holds |
 
 ## Problem
 
@@ -101,6 +102,16 @@ This is what keeps D3 true. When hot code moves to a crate that the recipe compi
 The row reads the engine crates as the recipe compiles them. In the test, `exact-core-cost` takes the place of the crate that joins the engine to its product, at the same level "z". The test links the prebuilt standard library, which is compiled at level 3 as a release compiles its own. The host and its views are not in the readings.
 
 It adds no check. One hourly row measures the recipe people install instead of one that nobody does.
+
+## D5. One sort for every element type
+
+The standard library compiles its sort again for every element type and comparison, at 2 to 12 KB each. `apps/notes` linked 210,880 B of these copies for 65 element types, most of them on paths that sort a few rows. The engine, the layout and the plan sort through `kernel/sort` instead. `exact-core` depends on no crate, so it compiles the same file as a module. The sort has one body, which reaches the elements through an indirect call, and adds two short functions for each type. `collect` into an ordered map or set sorts too, so where the entries are few, `small_map` and `small_set` insert them.
+
+The sort is stable. It inserts up to 16 elements in place. It merges a longer slice from the runs already in order, because the engine sorts long lists that have a few rows out of place. That merge makes one allocation of three words for each element.
+
+For an iPhone, `apps/notes` goes from 4,650,192 B to 4,469,968 B, and a fixed text from 764,568 B to 731,800 B. Over the 108 readings of D4 the instructions rise by 0.21 % on average and by 1.19 % at most, and every bound holds without a change.
+
+Use the standard sort where a measured path needs it. `route/src/project.rs` and `scene/src/snapshot_fast.rs` do: their tests limit allocations, and the standard unstable sort makes none. A standard library built for size also has a small sort, but it needs a nightly compiler (LLP 1177.002).
 
 ## Not proposed
 

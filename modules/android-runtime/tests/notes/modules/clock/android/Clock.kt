@@ -9,3 +9,5 @@ suspend fun after(context: ExactModuleContext, last: Reading): Reading =
 
 suspend fun move(context: ExactModuleContext, card: ExactId_Card, destination: ExactId_Deck): Moved =
     Moved(card, destination, null, listOf(card, ExactId_Card(card.value + "0")))
+
+suspend fun copy(context: ExactModuleContext, photo: ByteArray, mask: ByteArray?, title: String): Copy = Copy(photo, mask, title)

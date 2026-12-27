@@ -6,6 +6,7 @@
 //! turn that delivers the list shows them to its region.
 use super::*;
 use crate::{KeptLinks, RegionLinks, RegionOccurrences};
+use exact_core::SmallSort;
 use exact_core_data::{Answer, Capability, Target};
 use exact_core_regions::template::{delivered, Kept, Occurrences};
 use exact_plan::{Items, NodesId, RegionKind, TypeKind};
@@ -40,7 +41,7 @@ pub fn delivered_regions(p: &Plan) -> Vec<(u32, u32)> {
                 .then_some(id as u32)
         }));
     }
-    retained.sort_unstable();
+    retained.small_sort();
     retained.dedup();
     retained.into_iter().filter_map(fed).collect()
 }

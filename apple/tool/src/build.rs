@@ -110,6 +110,7 @@ pub use origin_product::{
     origin_session_links,
 };
 mod app_bytecode;
+pub use app_bytecode::admit_kept;
 
 pub mod actor;
 
@@ -180,10 +181,10 @@ use swift_flags::*;
 pub(crate) use swift_hooks::bridge_events;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
-    emit_image_loader_hooks, emit_row_raster_list_links, frame_layer_hook, length_override,
-    scene_catalogue, standalone_search_hooks, text_input_hints, GESTURE_BRIDGE_C_HEADER,
-    HEADER_SELECTION, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION, TIER2_TEXT_C_HEADER,
-    TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
+    emit_image_loader_hooks, emit_row_raster_list_links, emit_slider_limits, frame_layer_hook,
+    length_override, scene_catalogue, standalone_search_hooks, text_input_hints,
+    GESTURE_BRIDGE_C_HEADER, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION,
+    TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };
 pub use swift_link::compile_macos_release;
 pub mod resident;
@@ -454,6 +455,7 @@ fn build_at(
         own.config.file_cancel = hooks.file_cancel;
         own.config.slider_text = hooks.slider_text;
         own.config.slider_neutral = hooks.slider_neutral;
+        own.config.slider_limits = hooks.slider_limits;
         own.config.bound_path = plan
             .nodes
             .iter()
@@ -915,6 +917,9 @@ fn build_at(
                 .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));
             range_frames::emit(prefix, &mut header, &mut registry);
             sources.swift(true, "swift/RangeFrames");
+        }
+        if hooks.slider {
+            emit_slider_limits(hooks.slider_limits, companion, &mut header, &mut registry);
         }
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);

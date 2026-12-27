@@ -180,7 +180,7 @@ open class ExactActivity : PictureActivity() {
         windowInsets = measureWindow(this, density, ::resizeWindow)
         val initialWindow = windowInsets.current
         val bootDark = darkMode
-        if (VIEWPORT_SCHEME) themeState.startScheme(bootDark)
+        themeState.startScheme(bootDark)
         val launchSpec = resolveLaunchIntent(intent, savedInstanceState, appHost)
         isPrimaryWindow = launchSpec.isPrimary
         isRootedWindow = launchSpec.isRooted
@@ -866,20 +866,15 @@ open class ExactActivity : PictureActivity() {
         }
     }
 
-    // The scene has its role colours resolved, so a new palette waits for the scene drawn with it.
+    // The scene has its colours resolved, so a new scheme or palette waits for the scene drawn with it.
     private fun requestTheme(nextDark: Boolean, palette: IntArray?) {
-        val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
-        if (!VIEWPORT_SCHEME && !APP_SCHEME) {
-            if (!darkChanged && palette == null) return
-            if (darkChanged) showTheme(nextDark, palette = null, syncingDialogs = false)
-        }
         themeState.sampleScheme(nextDark, palette != null) { dark ->
             owner.execute {
                 val h = sessionHandle
                 if (h == 0L) return@execute
                 val paletteChanged = palette != null && themeState.applyToSession(h, palette)
                 val schemeChanged = if (VIEWPORT_SCHEME) themeState.requestScheme(dark)
-                    else (APP_SCHEME || darkChanged) && Native.setDark(h, dark)
+                    else Native.setDark(h, dark) && themeState.requestScheme(dark)
                 if (schemeChanged || paletteChanged) drainOwner()
             }
         }
@@ -1113,7 +1108,7 @@ open class ExactActivity : PictureActivity() {
             val frameKind = if (delta.size >= 13) headerBuf.get().toInt() and 0xFF else 1
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
-            val scheme = if (APP_SCHEME) takeScheme(h) else if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
+            val scheme = if (APP_SCHEME) takeScheme(h) else themeState.takeScheme(whole)
             val palette = themeState.takePalette(whole)
             val layoutWindow = sized
             postOwnerResult {
@@ -1277,7 +1272,7 @@ open class ExactActivity : PictureActivity() {
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
-        val scheme = if (VIEWPORT_SCHEME && !APP_SCHEME) themeState.takeScheme(!withheld) else null
+        val scheme = if (APP_SCHEME) null else themeState.takeScheme(!withheld)
         val palette = themeState.takePalette(!withheld)
         if (scheme != null || palette != null) {
             postOwnerResult { if (!activityDestroyed) showTheme(scheme, palette, syncingDialogs = false) }

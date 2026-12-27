@@ -515,7 +515,7 @@ impl WindowState {
             if ordering
                 && c.enabled
                 && !c.hidden
-                && !c.meta.negative_tab_index
+                && !c.meta.negative_tab_index()
                 && (matches!(
                     parts.get(&target.node),
                     Some(exact_core_engine::ReorderPart::Handle {

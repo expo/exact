@@ -186,11 +186,10 @@ pub(super) fn inline_element(
     ctx.virtual_panel |= made.tabpanel && made.virtualized;
     // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
     // when its tab is first selected: they are one arm, which
-    // owns the state of the children used in it, as an `if`'s
-    // arm does, so that state starts when the tab is built.
+    // owns child state unless a root request or timer needs it.
     let children = if panel {
         let tag = ctx.tag();
-        let then = ctx.in_arm(tag, 0, super::Gate::Local, |ctx| {
+        let then = ctx.in_arm(tag, 0, super::Gate::Panel, |ctx| {
             inline_nodes(children, subst, ctx)
         });
         then.map(|then| panel_arm(tag, then, span))

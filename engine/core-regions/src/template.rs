@@ -8,6 +8,7 @@ use exact_core::keyed::{
     schedule::{Group, Place, Site, Topology},
     tree::{Declarations, Node, Paged, Sparse, REFRESHES},
 };
+use exact_core::SmallSort;
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{ReadSite, Scope, Step, Trap};
 use exact_plan::{ArmsId, BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
@@ -683,7 +684,7 @@ impl Template {
             .filter_map(|(i, s)| Some((s.owner?.0, SlotsId(i as u32))))
             .collect();
         // Slots of different owners can be interleaved. Each arm reads in slot order.
-        initializers.sort_unstable_by_key(|&(arm, slot)| (arm, slot));
+        initializers.small_sort_by_key(|&(arm, slot)| (arm, slot));
         let arms = arm_flags(p, &self.tree, &self.scopes, &initializers);
         let forest = Forest {
             tree: self.tree,

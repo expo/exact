@@ -6,6 +6,7 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt;
+use exact_sort::SmallSort;
 
 pub const MAX_DEPTH: usize = 8;
 pub const MAX_NODES: usize = 64;
@@ -214,7 +215,7 @@ pub struct StaticPages(Arc<[String]>);
 
 impl StaticPages {
     pub fn new(mut values: Vec<String>) -> Self {
-        values.sort_unstable();
+        values.small_sort();
         Self(values.into())
     }
 

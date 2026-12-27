@@ -38,6 +38,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-composition", link::plan_uses_composition),
     ("--has-context-menus", link::plan_uses_context_menus),
     ("--has-date-picker", features::needs_date_picker),
+    ("--has-descriptions", features::descriptions),
     ("--has-dialogs", |plan| {
         link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan)
     }),
@@ -167,6 +168,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-time-picker", features::needs_time_picker),
     ("--has-toggles", features::needs_toggle),
     ("--has-transforms", link::plan_uses_android_transforms),
+    ("--has-two-states", features::two_states),
     ("--has-vectors", link::plan_uses_vectors),
     ("--has-vertical-input", link::plan_uses_vertical_input),
     ("--has-video", link::plan_uses_video),

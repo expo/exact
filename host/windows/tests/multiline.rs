@@ -37,6 +37,7 @@ fn seeded_fractional_rows_release_the_wheel_at_each_edge() -> Result<()> {
     let store = Store::multiline(window.0, Document::new(FIELD, 0, &text).unwrap());
     store.set_typeface(Some(exact_windows_editor::tsf::Typeface {
         family: windows_core::w!("Segoe UI"),
+        list: None,
         size: 16.,
         weight: 400,
         italic: false,
