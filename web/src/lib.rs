@@ -608,8 +608,8 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
-    // The pages' policy then lets the surfaces' worker start.
-    plan.facts.modules.local_workers |= plan.facts.worlds.has_surfaces();
+    // The pages' policy then lets the canvases' worker start.
+    plan.facts.modules.local_workers |= plan.facts.worlds.has_workers();
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)

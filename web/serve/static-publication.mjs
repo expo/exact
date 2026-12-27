@@ -208,8 +208,9 @@ export function staticPublication(dist) {
   }
   const localWorkers = result.local_workers ?? false;
   const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
-  const surfaces = [...files.keys()].some(file => /^worlds\/[0-9a-f]{64}\/surface\.wasm$/.test(file));
-  if (localWorkers !== false && (localWorkers !== true || !surfaces && (!holds('exact-pkg/local/')
+  // A world whose build is not finished has only its marker.
+  const worlds = [...files.keys()].some(file => /^worlds\/([0-9a-f]{64}\/worker\.mjs|ready\/[0-9a-f]{64}\.json)$/.test(file));
+  if (localWorkers !== false && (localWorkers !== true || !worlds && (!holds('exact-pkg/local/')
       || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/')))) {
     throw Error('Invalid recorded local workers');
   }
@@ -309,7 +310,8 @@ export function staticPublication(dist) {
   }
 
   for (const file of names) {
-    if (!HTML.test(file)) continue;
+    // A game's bundle can hold pages of its own, which the app does not open.
+    if (!HTML.test(file) || /^worlds\/[0-9a-f]{64}\//.test(file)) continue;
     const all = [...pageScripts(checked(file).toString('utf8'))];
     const scripts = all.filter(({linked}) => !linked);
     const policy = policies.get(file);
