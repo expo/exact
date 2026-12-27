@@ -345,7 +345,7 @@ component App:
   }
 },60000);
 
-test('a loop goes on under a sheet that its page asks for', async () => {
+for (const key of ['id', 'url']) test(`a loop goes on under a sheet that its page asks for, where the ${key} is the key`, async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-asked-')), out = join(app, 'site');
   let server;
   try {
@@ -372,9 +372,9 @@ component App:
   action leave:
     nav = back(nav)
   view:
-    main navigationKey=\`\${top(nav).id}\` navigationBack="back" width="100%" height="100%":
+    main navigationKey=\`\${top(nav).${key}}\` navigationBack="back" width="100%" height="100%":
       for e in stack(nav) key=e.id:
-        column navigationKey=\`\${e.id}\` navigationPresentation=(e.name == "asked" ? "modal" : e.name == "mode" && sheet ? "modal" : e.name == "flat" ? "push" : "") background-color="white" position="absolute" inset=0:
+        column navigationKey=\`\${e.${key}}\` navigationPresentation=(e.name == "asked" ? "modal" : e.name == "mode" && sheet ? "modal" : e.name == "flat" ? "push" : "") background-color="white" position="absolute" inset=0:
           button "Loop" press=loop
           button "Change" press=change
           button "Song" press=open("/song")

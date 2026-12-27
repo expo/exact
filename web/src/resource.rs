@@ -616,7 +616,10 @@ impl<'a> NodeContext<'a> {
                         if split::asks_over_loops(plan, node_site)
                             && (!split || plan.route_splits.is_empty())
                         {
-                            attrs.push(format!("'data-exact-visit':{key}"));
+                            // The key can be another text than the visit's id, such as its URL.
+                            let entry = split::visit_entry(plan, scope, node.arm);
+                            let id = entry.map_or_else(|| key.into(), |item| format!("{item}[0]"));
+                            attrs.push(format!("'data-exact-visit':{id}"));
                         }
                         let covered = format!("{key}!=={top}");
                         inert = format!(",inert:{covered}");

@@ -561,8 +561,8 @@ const talk = site => {
   const file = Object.keys(known(site)).find(file => file.endsWith('.wav'));
   return ['/' + file, readFileSync(join(site, file))];
 };
-const storedSounds = page => page.evaluate(async () =>
-  (await (await caches.open('exact-offline')).keys()).filter(({url}) => url.includes('.wav')).length);
+const storedSounds = (page, type = '.wav') => page.evaluate(async type =>
+  (await (await caches.open('exact-offline')).keys()).filter(({url}) => url.includes(type)).length, type);
 /** Whether the sound, or the film, goes on by itself from this second. */
 const playsFrom = (page, second, tag = 'audio') => page.evaluate(async ([second, tag]) => {
   const sound = document.querySelector(tag);
@@ -606,7 +606,8 @@ for (const engine of engines) for (const [kind, offline] of [['stored', true], [
         await page.waitForFunction(() => document.querySelector('audio').ended);
         await page.getByRole('button', {name: 'Play'}).click();
         await page.getByRole('button', {name: 'Play'}).click();
-        await until('the sound is stored', async () => await storedSounds(page) === 1);
+        await until('the sound and the film are stored',
+          async () => await storedSounds(page) === 1 && await storedSounds(page, '.mp4') === 1);
         await page.evaluate(() => { document.querySelector('audio').playbackRate = 1; });
       }
       // The connection goes while the sound plays.

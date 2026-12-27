@@ -187,13 +187,13 @@ afterAll(() => {
 });
 
 /** Publishes an app and returns what the build refused. */
-function build(name, text, settings = manifest) {
+function build(name, text, settings = manifest, flags = []) {
   const app = join(work, name + '-app'), out = join(work, name);
   mkdirSync(app, {recursive: true});
   cpSync(join(work, 'assets'), join(app, 'assets'), {recursive: true});
   writeFileSync(join(app, 'app.json'), JSON.stringify(settings));
   writeFileSync(join(app, 'app.contract'), text);
-  const built = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json']);
+  const built = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags]);
   return built.exitCode ? JSON.parse(built.stdout).findings.map(finding => finding.message).join() : '';
 }
 
@@ -522,6 +522,50 @@ for (const engine of engines.filter(name => name !== 'firefox')) {
     await app.page.close();
   }, 60000);
 }
+
+test('no reading after a seek is of the loud second before it', async () => {
+  expect(build('seek', player(['assets/note.wav']))).toBe('');
+  const app = await open('chromium', 'seek');
+  await app.press('Play');
+  await app.level(0.5);
+  const highest = await app.page.evaluate(async () => {
+    const sound = document.querySelector('audio'), level = document.querySelector('[data-testid=level]'), out = [];
+    const wait = ms => new Promise(done => setTimeout(done, ms));
+    for (let i = 0; i < 10; i++) {
+      sound.currentTime = 4.2;
+      for (const end = performance.now() + 5000; Number(level.textContent) < 0.75 && performance.now() < end;) await wait(5);
+      // The seeks fall at different moments between two looks.
+      await wait(i * 6);
+      const read = [];
+      const seen = new MutationObserver(() => read.push(Number(level.textContent)));
+      seen.observe(level, {characterData: true, childList: true, subtree: true});
+      sound.currentTime = 2.02;
+      for (const end = performance.now() + 5000; !read.length && performance.now() < end;) await wait(5);
+      await wait(150);
+      seen.disconnect();
+      out.push(Math.max(...read));
+    }
+    return out;
+  });
+  for (const level of highest) expect(level, highest.join()).toBeWithin(0, 0.12);
+  await app.page.close();
+}, 60000);
+
+test('a development build reports a file that cannot be read, unless a view reads the failure', async () => {
+  const silent = meter.replace('assets/note.wav', 'assets/long.wav');
+  const watched = silent + '    text (failed(level) ? "failed" : "") testId="failed"\n';
+  for (const [name, text, said] of [['silent', silent, 1], ['watched', watched, 0]]) {
+    expect(build(name, text, manifest, ['--dev'])).toBe('');
+    const app = await open('chromium', name), errors = [];
+    app.page.on('console', message => message.type() === 'error' && errors.push(message.text()));
+    await app.press('Play');
+    if (said) for (const end = Date.now() + 5000; !errors.length && Date.now() < end;) await Bun.sleep(20);
+    else await app.page.waitForFunction(() => document.querySelector('[data-testid=failed]').textContent === 'failed');
+    await Bun.sleep(200);
+    expect(errors).toEqual(Array(said).fill(expect.stringMatching(/^exact: unhandled resource failure \[refused\] .*at most 10 minutes/)));
+    await app.page.close();
+  }
+}, 60000);
 
 test('one page reads the level of a recording and of a sound', async () => {
   const both = player(['assets/note.wav']).replace('use playbackLevel', 'use audioLevel, playbackLevel')

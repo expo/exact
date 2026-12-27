@@ -1037,10 +1037,16 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     // `playbackLevel` goes on after a failure, which comes as an error in place of a value.
     let sample = select_template(
         "const /*fails{*/fault=v instanceof Error,value=fault?row.value:/*}else{*/value=/*}fails*/row.decode(v);\
-        if(turn(()=>{row.value=value;row.pending=false;row.failed=/*fails{*/fault/*}else{*/false/*}fails*/;row.failure=/*fails{*/fault?['refused',v.message,'']:/*}else{*//*}fails*/null;})!=='Accepted')throw Error('module sample refused');}",
+        if(turn(()=>{row.value=value;row.pending=false;row.failed=/*fails{*/fault/*}else{*/false/*}fails*/;row.failure=/*fails{*/fault?['refused',v.message,'']:/*}else{*//*}fails*/null;})!=='Accepted')throw Error('module sample refused');/*fails{*/LOG/*}else{*//*}fails*/}",
         "fails",
         crate::media::reads_level(plan),
     );
+    // This failure does not pass the log of `wire_unhandled_failure_log`.
+    let log = optional(plan.facts.development, || {
+        let read = crate::resource::comma(&crate::resource::sources::failures(plan).head);
+        format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure [refused] '+v.message);")
+    });
+    let sample = sample.replace("LOG", &log);
     // V8 reads the whole function around an `import()` again for its position, so this one has a
     // function of its own.
     format!(
