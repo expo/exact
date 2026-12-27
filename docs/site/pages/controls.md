@@ -36,6 +36,8 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
+A default button that is wider than its caption centers it. On the web, iOS, macOS and Android, `text-align` on the button moves the caption to a side: `button "Continue" press=next width="100%" text-align="start"`. A symbol beside the caption moves with it, except on macOS, where it stays at the button's edge.
+
 A plain box lays out its children as a CSS block does, on every host. Its text is centered on a line of its own, so an `svg` or `image` before it stands above it, at the left edge on the native hosts. To put an icon beside a label, make the button a flex container:
 
 ```contract
@@ -152,7 +154,7 @@ Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its t
 
 iOS and macOS can turn a typed straight quote into a curly one and two hyphens into a dash. Where the text must stay as typed, as in a tag, a code or a search, write `-exact-smart-quotes=false` or `-exact-smart-dashes=false` on the `input` or `textarea`. With `markup="markdown"` both are off unless you write `true`. On macOS, `-exact-text-replacement=false` also keeps the person's own text replacements out of the field. iOS cannot turn these off for one field and ignores that attribute. On the web, the browser decides.
 
-A browser can offer to finish a sentence as a person types. Where the words must be their own, as in an answer to a question, write HTML's [`writingsuggestions=false`](https://html.spec.whatwg.org/multipage/interaction.html#writing-suggestions) on the `input` or `textarea`. It changes that field only and leaves spelling, correction and smart punctuation as they are. A field without it follows the page around it, and then the browser. Only the web takes it so far: `exact check` refuses it for iOS, macOS, Android, Linux and Windows.
+A browser, iOS and macOS can offer to finish a sentence as a person types. Where the words must be their own, as in an answer to a question, write HTML's [`writingsuggestions=false`](https://html.spec.whatwg.org/multipage/interaction.html#writing-suggestions) on the `input` or `textarea`. It changes that field only and leaves spelling, correction and smart punctuation as they are. On the web, a field without it follows the page around it, and then the browser. On iOS and macOS it turns off inline predictions and Writing Tools, and the words above the iOS keyboard stay. `exact check` refuses it for Android, Linux and Windows.
 
 ### Show a long value on several lines
 
@@ -616,7 +618,7 @@ component App:
       text `${speed}×`
 ```
 
-On the web and in a GTK window on Linux, a drag sends `input` for each new value, and `change` once if it ends at another value. To show a preview only while the person holds the slider, use the pointer events of the range. They also run when the drag ends at the value it began from, which sends no `change`:
+On the web, on Windows and in a GTK window on Linux, a drag sends `input` for each new value, and `change` once if it ends at another value. To show a preview only while the person holds the slider, use the pointer events of the range. They also run when the drag ends at the value it began from, which sends no `change`:
 
 ```contract
 component App:
@@ -642,7 +644,7 @@ component App:
       text `Page ${saved}`
 ```
 
-`pointerup` comes before `change`. `pointercancel` comes instead of `pointerup` when the system takes the pointer, and no `change` follows. A key sends `input` and `change` and no pointer event. The web and Linux accept all three events. On Linux, a slider that the app disables or hides with `display="none"` during a drag also sends `pointercancel`. A slider that an `if` removes sends nothing more, so end the preview in the action that removes it. For the other hosts, show the preview while `page != saved`.
+`pointerup` comes before `change`. `pointercancel` comes instead of `pointerup` when the system takes the pointer, and no `change` follows. A key sends `input` and `change` and no pointer event. The web, Linux and Windows accept all three events. On Linux and Windows, a slider that the app disables or hides with `display="none"` during a drag also sends `pointercancel`. A slider that an `if` removes sends nothing more, so end the preview in the action that removes it. For the other hosts, show the preview while `page != saved`.
 
 `appearance="-exact-stepper"` draws a range as the platform's stepper on iOS and macOS: two buttons that move the value by `step` and repeat while held. The bounds, the value and the events are the slider's: the action hears `input` for each step and `change` once, when the button is let go. The stepper shows no number, so write it in the text beside. `contract vocab native-stepper` has an example. `contract vocab stepper` shows plus and minus buttons for every host.
 

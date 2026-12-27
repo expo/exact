@@ -1298,7 +1298,40 @@ A null duration has a `status`.
 
 A full pool explains a skipped sample. It cannot tell you what caused a slow host frame.
 
-The host polls normally between captures, without extra screenshots or waits. At capture it allows up to 100 ms for outstanding work after the pixels arrive. Timing adds GPU work and report storage proportional to the passes drawn. Pass durations exclude simulation, display pacing and screenshot readback.
+By default the host polls normally between captures, without extra screenshots or waits. At capture it allows up to 100 ms for outstanding work after the pixels arrive. Timing adds GPU work and report storage proportional to the passes drawn. Pass durations exclude simulation, display pacing and screenshot readback.
+
+For consecutive pass profiles on wgpu, add `--wait-for-gpu-slot`. This example draws 1,215 scripted frames and takes one final screenshot.
+
+```sh
+awk 'BEGIN { for (t = 120; t <= 2548; t += 2) print t, "draw 1" }' > flight.script
+cargo run --release --manifest-path game/Cargo.toml -p exact-game-greybox --example baths -- \
+  --held --ticks 2550 --size 1920x1080 --input flight.script --report report.json \
+  --gpu-timings --wait-for-gpu-slot --screenshot end.png --hash
+```
+
+Before a draw with a full pool, the host polls for a free slot for up to one second. If the deadline expires or all slots have retired, the draw proceeds and any gaps keep their usual status and reason. The pool snapshot reflects the slots available at submission, after the wait.
+
+**Do not measure frame cadence with this option.** Every `gpu_timings` record carries `cadence_valid: false`. Sum `slot_wait_nanos` for the host time spent waiting for slots, including polling. This excludes other profiling costs. To measure total overhead, time the built executable with the same script and output options, once with both timing flags and once with neither.
+
+### Time a producer in a shared pass
+
+Add `--gpu-producer NAME` once per registered name. To compare the terrain and solids in Approaching Storm, reuse `draws.txt` from the two-draw example.
+
+```sh
+cargo run --manifest-path game/Cargo.toml -p exact-game-storm -- \
+  --held --ticks 2 --input draws.txt --report storm.json --screenshot storm.png \
+  --gpu-timings --gpu-producer procedural-terrain --gpu-producer solids
+```
+
+Find `post.scene` in each frame’s `gpu_timings.passes`. Its `producer_ranges` lists the selected runs in draw order. Identify a run by generation, submission, original pass number and `range`. This zero-based index counts where producers first bind their draw state, so a selection can skip numbers. Each run carries the registration index (`producer_id`) and name (`producer`). A producer can recur after another producer’s draws. A name selects every registration with that name. Unknown names are refused and a producer that drew nothing has no range.
+
+Read `method` before comparing `nanos`.
+
+- `split_pass` times a separate diagnostic pass for this run. The original pass keeps its number and name, with a null duration and `reason` of `split_pass`. Its original interval no longer exists.
+- `whole_pass` reuses the pass duration when only that producer drew.
+- `unsupported` leaves the pass intact and the range duration null. This applies without timestamp queries and to multisampled, tiled or integer-grid passes. Timed ranges use the same missing and unavailable statuses as passes.
+
+These are pass-boundary measurements. Splitting adds timestamp queries, attachment stores and loads, and can change overlap and scheduling. The first run includes the initial clear, if any. Keep the same selection across comparisons. Adding the durations cannot recover the original pass time. Storing and reloading intermediate colour can also change rounding. The frame digest and workload describe the instrumented commands. Omit `--gpu-producer` for pixel comparisons, original batching and whole-scene timing.
 
 ## Ship a Mac game
 
