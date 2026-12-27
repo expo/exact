@@ -30,14 +30,10 @@ pub(crate) fn record_scroll_box(
     }
 }
 
-/// Whether an element of this tag scrolls on a native host when its `overflow` asks for it.
-pub(crate) fn can_scroll(tag: &crate::tags::Tag) -> bool {
-    tag.node_type == NodeType::View && tag.fixed_props.is_empty()
-}
-
 fn requests_scroll(tag: &crate::tags::Tag, attrs: &[Attr]) -> bool {
     let scrolls = |value| matches!(value, Some("auto" | "scroll"));
-    can_scroll(tag)
+    tag.node_type == NodeType::View
+        && tag.fixed_props.is_empty()
         && attrs.iter().any(|a| a.name.starts_with("overflow"))
         && Overflow::declared(attrs, ("visible", "visible"), style_input)
             .into_iter()

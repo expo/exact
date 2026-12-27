@@ -1208,6 +1208,11 @@ fn grid_lines_keep_the_solver_track_limit() {
             assert_eq!(error, "layout.grid-track-limit", "{row}={refused}");
         }
     }
+    // The compiler keeps a line that fits only beside the container's own tracks.
+    let past = grid("1", "grid-column", &format!("\"-{end} / 2\""));
+    assert_eq!(open(&past).unwrap_err(), "layout.grid-track-limit");
+    let columns = r#"display="grid" grid-template-columns="1fr""#;
+    open(&past.replace(r#"display="grid""#, columns)).unwrap();
 }
 
 #[test]

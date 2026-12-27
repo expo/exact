@@ -42,38 +42,6 @@ pub(crate) fn sheet_column(
     Some(attrs)
 }
 
-/// A browser gives every popover `overflow: auto`, so an `aspect-ratio` sets its height and taller
-/// content scrolls (CSS Box Sizing 4 §5.2). On the other hosts, a popover grows to its content,
-/// and this row makes the ratio hold there too, if the element can scroll. iOS draws no `filter`
-/// shadow on a box that clips.
-pub(crate) fn popover_ratio(
-    tag: &crate::tags::Tag,
-    attrs: &[Attr],
-    host: Option<&str>,
-    span: Span,
-) -> Option<Vec<Attr>> {
-    let last = |name: &str| attrs.iter().rfind(|a| a.name == name);
-    if host == Some("web")
-        || !crate::overflow::can_scroll(tag)
-        || last("popover").is_none()
-        || last("aspect-ratio").is_none_or(|a| is_keyword(&a.value, "auto"))
-        || last("height").is_some_and(|a| !is_keyword(&a.value, "auto"))
-        || ["overflow", "overflow-x", "overflow-y", "filter"]
-            .iter()
-            .any(|name| last(name).is_some())
-    {
-        return None;
-    }
-    let mut attrs = attrs.to_vec();
-    attrs.push(Attr {
-        name: "overflow".into(),
-        value: Expr::Str("auto".into(), span),
-        span,
-        written: crate::IMPLIED,
-    });
-    Some(attrs)
-}
-
 /// Whether an expression is the CSS keyword `word`.
 pub(crate) fn is_keyword(value: &Expr, word: &str) -> bool {
     matches!(value, Expr::Str(s, _) if s.trim().eq_ignore_ascii_case(word))
