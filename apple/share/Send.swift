@@ -112,7 +112,7 @@ extension Controller {
     guard let record = kept("auth.session", service),
       let login = try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any],
       login["v"] as? Int == 1, login["access_secret"] as? String == session[0],
-      let slot = login["slot"] as? Int, let end = end(login["expires_at"]),
+      let slot = login["slot"] as? Int, 0...1 ~= slot, let end = end(login["expires_at"]),
       // The first line ties the token to this record.
       let lines = kept("\(session[1])\(slot)", service)?.split(separator: "\n", maxSplits: 1),
       lines.count == 2,
@@ -125,7 +125,8 @@ extension Controller {
     if let pair = login["pair"] as? [String] {
       let tokens = token.split(separator: "\n")
       let origins = [pair.first, pair.last].map { $0.flatMap(URL.init).flatMap(origin) }
-      guard tokens.count == 2, let target = origin(url), let at = origins.firstIndex(of: target)
+      guard tokens.count == 2, pair.count == 3, let target = origin(url),
+        let at = origins.firstIndex(of: target)
       else { return nil }
       token = tokens[at]
     }

@@ -120,15 +120,20 @@ const ACCOUNT_SCENE: &str = "AccountOriginStartup.self";
 pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &mut Vec<PathBuf>) {
     let_or_return!(Some(target) = manifest.get("share_target") => ());
     sources.group("share", &["Inbox", "Receive"]);
-    if registry.contains(ACCOUNT_SCENE) {
+    let parts = parts(target);
+    let account = registry.contains(ACCOUNT_SCENE);
+    if account {
         *registry = registry.replace(ACCOUNT_SCENE, "AccountShare.self");
         sources.group("share", &["AccountShare"]);
     }
     let mut prefix = target["action"].as_str().unwrap().to_owned();
-    if parts(target).is_empty() {
+    if parts.is_empty() {
         prefix += &format!("?{}=", parameter(target, "text").unwrap());
     } else {
         sources.group("share", &["Query"]);
+    }
+    // AccountShare.swift finds a share in an address by these names.
+    if account || !parts.is_empty() {
         let names = PARTS.map(|part| parameter(target, part).unwrap_or_default());
         *registry += &format!("let shareNames = {names:?}\n");
     }
@@ -325,12 +330,14 @@ pub(super) fn package(
     publication::finish_extension(&bundle, &bundle.join(NAME), ctx.options.simulator)
 }
 
-/// What the extension of an app with `share_target.handle` reads from its `Info.plist`.
+/// What the extension of an app with `share_target.handle` reads from its `Info.plist`. Only a
+/// build that links the `account` origin keeps a login.
 pub(super) fn handled(
     info: &mut Value,
     manifest: &contract::Manifest,
     identifier: &str,
     code: &ShareCode,
+    account: bool,
 ) {
     info["ExactShareHandler"] = manifest.json["share_target"]["handle"].clone();
     info["ExactShareField"] = manifest.json["share_target"]["params"]["text"].clone();
@@ -342,7 +349,7 @@ pub(super) fn handled(
         info["ExactShareSecretService"] = json!(format!("{identifier}/exact.secrets"));
         if let Some(name) = manifest.json["auth"]["secret"]
             .as_str()
-            .filter(|name| code.secrets.iter().any(|kept| kept == name))
+            .filter(|name| account && code.secrets.iter().any(|kept| kept == name))
         {
             info["ExactShareSession"] = json!([name, session_slot(name)]);
         }
@@ -365,7 +372,8 @@ pub(super) fn link_arguments(
     let target = &ctx.manifest.json["share_target"];
     let mut info = info(target, opts, app);
     if let Some(code) = ctx.share_code {
-        handled(&mut info, ctx.manifest, ctx.identifier, code);
+        let account = ctx.origin.is_some_and(|origin| origin.account.is_some());
+        handled(&mut info, ctx.manifest, ctx.identifier, code, account);
     }
     publication::prepare_extension(&bundle, &info)?;
     let mut args = swift_link::optimized_module(NAME, "5", ctx.sdk, ctx.triple);

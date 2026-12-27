@@ -1,24 +1,37 @@
 import Foundation
 
-let sharePrefix = "/share?text="
+let shareGroup = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+  .absoluteString
+nonisolated(unsafe) var sharePrefix = "/share?text="
+let shareNames = ["", "", "text"]
 let origin = UnsafeMutableRawPointer(bitPattern: 1)!
 /// What the origin says of its login, and what its next pump makes of it.
 nonisolated(unsafe) var login: UInt32 = 1
 nonisolated(unsafe) var next: UInt32?
 nonisolated(unsafe) var received = 0
+nonisolated(unsafe) var delivery: Task<Void, Never>?
 
 func exact_account_origin_login(_: UnsafeMutableRawPointer) -> UInt32 { login }
 func exact_session_url(
   _: UnsafeMutableRawPointer, _ count: UnsafeMutablePointer<Int>
 ) -> UnsafePointer<UInt8>? { nil }
 
-final class UIScene: NSObject {}
+@MainActor final class UIScene: NSObject {
+  static let didActivateNotification = Notification.Name("active")
+  enum State { case foregroundActive, background }
+  let activationState = State.foregroundActive
+}
+@MainActor final class Window { let windowScene: UIScene? = UIScene() }
+@MainActor class ScreenController: NSObject { var soleSession: SessionView? { nil } }
 @MainActor final class SessionView {
+  let window: Window? = Window()
+  let failure: NSObject? = nil
   let session: UnsafeMutableRawPointer? = origin
   /// Where it opened, and where it is. A retired view answers nothing.
   let opened: String
   var url: String
   init(at url: String) { (opened, self.url) = (url, url) }
+  func open(_ url: String) { self.url = url }
 }
 /// The one view that is asked where it is.
 @MainActor var shown: SessionView?
@@ -28,8 +41,9 @@ final class UIScene: NSObject {}
 
 struct AccountOriginEntries { var pump: (UnsafeMutableRawPointer) -> Bool }
 struct AccountOriginHost { let entries: AccountOriginEntries }
-@MainActor class AccountOriginStartup {
+@MainActor class AccountOriginStartup: ScreenController {
   var mounted: SessionView?
+  override var soleSession: SessionView? { mounted }
   func origin(
     _ area: CGRect, _ adapt: (inout AccountOriginEntries) -> Void = { _ in }
   ) -> AccountOriginHost {
@@ -47,7 +61,10 @@ struct AccountOriginHost { let entries: AccountOriginEntries }
     shown = mounted
   }
 }
-@MainActor func receiveSharedText(_: AccountOriginStartup, foreground: Bool) { received += 1 }
+@MainActor func receive(_ screen: AccountOriginStartup, foreground: Bool) {
+  received += 1
+  delivery = receiveSharedText(screen, foreground: foreground)
+}
 
 /// The app with the account origin's order of calls: a login that changes takes the view away, and
 /// a login shows its own once its records are read.
@@ -61,10 +78,14 @@ struct AccountOriginHost { let entries: AccountOriginEntries }
   var opened: String { scene.mounted!.opened }
   func go(_ url: String) { scene.mounted!.url = url }
   func pump() { _ = host.entries.pump(origin) }
-  func change(to state: UInt32, thenTo later: UInt32? = nil) {
+  func foreground() { scene.sceneWillEnterForeground(UIScene()) }
+  func change(
+    to state: UInt32, thenTo later: UInt32? = nil, beforeMount meanwhile: () -> Void = {}
+  ) {
     next = state
     pump()
     if state == 2 { scene.mount(nil) }
+    meanwhile()
     next = later
     pump()
     scene.mount(origin)
@@ -72,7 +93,7 @@ struct AccountOriginHost { let entries: AccountOriginEntries }
 }
 
 @main struct Check {
-  @MainActor static func main() {
+  @MainActor static func main() async throws {
     let (home, share) = ("exact3:///", "/share?text=a%2Bb")
     func expect(_ app: App, _ url: String, _ number: Int32) {
       if app.opened != url { exit(number) }
@@ -94,7 +115,7 @@ struct AccountOriginHost { let entries: AccountOriginEntries }
     app = App()
     app.go(share)
     app.pump()
-    app.go("/scores")
+    app.go("/scores?text=week")
     app.change(to: 2)
     expect(app, home, 3)
 
@@ -120,5 +141,32 @@ struct AccountOriginHost { let entries: AccountOriginEntries }
     if received != before { exit(6) }
     app.scene.sceneWillEnterForeground(UIScene())
     if received != before + 1 { exit(6) }
+
+    // A second share arrives between the login and its view. It waits for the next foreground entry.
+    let inbox = try ShareInbox.shared(shareGroup)
+    try inbox.save("a+b")
+    app = App()
+    app.foreground()
+    await delivery?.value
+    if app.scene.mounted!.url != share { exit(7) }
+    try inbox.save("second")
+    app.change(to: 2) { app.foreground() }
+    await delivery?.value
+    if app.scene.mounted!.url != share { exit(7) }
+    app.foreground()
+    await delivery?.value
+    if app.scene.mounted!.url != "/share?text=second" { exit(7) }
+
+    // The route of shares without a share is a page like any other.
+    for (prefix, page, code) in [
+      ("/share?text=", "/share", 8), ("/?text=", "/", 8),
+      ("/share?text=", "/share?text=", 9), ("/share?text=", "/share?sort=recent", 10),
+    ] {
+      sharePrefix = prefix
+      app = App()
+      app.go(page)
+      app.change(to: 2)
+      expect(app, home, Int32(code))
+    }
   }
 }

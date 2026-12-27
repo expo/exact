@@ -79,14 +79,15 @@ class Controller {
 
     /// The header that carries the token of a login whose record ends in `rest`.
     func bearer(
-      _ rest: String, token: String = "new", tag: String? = nil, to host: String = "league.example"
+      _ rest: String, token: String = "new", tag: String? = nil, slot: Int = 1,
+      to host: String = "league.example"
     ) -> String? {
-      let record = #"{"v":1,"access_secret":"auth.access_token","slot":1,"rev":3,\#(rest)}"#
+      let record = #"{"v":1,"access_secret":"auth.access_token","slot":\#(slot),"rev":3,\#(rest)}"#
       let hash = SHA256.hash(data: Data("\(record)\n\(token)".utf8))
       let line = tag ?? hash.map { String(format: "%02x", $0) }.joined() + "\n"
       records = [
-        "auth.session": record, "auth.slot.0123456789abcdef.0": "tag\nold",
-        "auth.slot.0123456789abcdef.1": line + token,
+        "auth.session": record, "auth.slot.0123456789abcdef.\(1 - slot)": "tag\nold",
+        "auth.slot.0123456789abcdef.\(slot)": line + token,
       ]
       return read(
         "https://\(host)/", "authorization", "Bearer {secret:auth.access_token}", "", "")?
@@ -103,6 +104,8 @@ class Controller {
     for tag in ["", "0123\n"] {
       precondition(bearer(kept, tag: tag) == nil, "the token of another login")
     }
+    precondition(bearer(kept, slot: 0) == "Bearer new")
+    for slot in [-1, 2] { precondition(bearer(kept, slot: slot) == nil, "no such slot") }
     let ended = #"{"v":1,"state":"signed_out","rev":4,"access_secret":"auth.access_token"}"#
     for next in [nil, ended, #"{"v":1,"access_secret":"auth.access_token","slot":0,"rev":4}"#] {
       meanwhile = ["auth.session": next]
@@ -129,5 +132,9 @@ class Controller {
     precondition(bearer(pair, token: "one\ntwo") == "Bearer one")
     precondition(bearer(pair, token: "one\ntwo", to: "scores.example") == "Bearer two")
     precondition(bearer(pair, token: "one\ntwo", to: "other.example") == nil, "a third API")
+    for wrong in [
+      #""pair":["https://league.example/api","https://scores.example/v1"],"#,
+      #""pair":["https://league.example/api","b","c","https://scores.example/v1"],"#,
+    ] { precondition(bearer(wrong + kept, token: "one\ntwo") == nil, "not a pair") }
   }
 }

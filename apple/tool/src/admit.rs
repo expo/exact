@@ -643,8 +643,8 @@ pub fn check_ios_plan(
             None,
         ));
     }
-    // Only the scene of an account origin opens the inbox.
-    let shares = !canvas && !has_world && (!is_origin || plan.account_call().is_some());
+    // `build::admit_ios_collection` has refused a collection without an account partition.
+    let shares = !canvas && !has_world;
     if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }

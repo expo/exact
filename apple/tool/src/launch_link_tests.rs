@@ -442,7 +442,6 @@ component App:
     else {
         panic!("expected collections")
     };
-    let plan = compiled.plan.plan().clone();
     let checked = origin::admit_ios_collection(&source, compiled)
         .err()
         .unwrap();
@@ -451,15 +450,18 @@ component App:
     assert!(built.to_string().contains("app.contract:6:1"), "{built}");
     assert!(built.to_string().contains("partition account keep-sealed"));
 
-    // Origin qualification admits the collection, and refuses the share target.
-    let refused = |target| {
+    // The build of an origin qualification takes the collection, and refuses the share target.
+    let refusal = |target| {
         write(target);
-        let errors = crate::admit::check_ios_plan(&plan, app.path(), true, true).err();
-        errors.into_iter().flatten().any(|e| {
-            e.key.as_deref() == Some("share_target") && e.message.contains("outside an account")
-        })
+        let manifest = contract::Manifest::read(app.path()).unwrap();
+        let (action, options) = (BuildAction::LinkOrigin, Options::release(true));
+        account_origin::tests::admit_origin(app.path(), &manifest, action, options, true)
+            .err()
+            .map(|refused| refused.to_string())
     };
-    assert_eq!([true, false].map(refused), [true, false]);
+    let refused = refusal(true).unwrap();
+    assert!(refused.contains("outside an account"), "{refused}");
+    assert_eq!(refusal(false), None);
 }
 
 #[test]
@@ -469,23 +471,25 @@ fn only_a_handler_that_takes_the_token_of_auth_reads_the_login() {
             "share_target": {"handle": "submit", "params": {"text": "text"}}}),
         ..Default::default()
     };
-    let session = |secrets: &[&str]| {
+    let session = |secrets: &[&str], account| {
         let code = share_target::ShareCode {
             bytecode: vec![],
             origins: vec!["https://a.example:443".into()],
             secrets: secrets.iter().map(|name| name.to_string()).collect(),
         };
         let mut info = json!({});
-        share_target::handled(&mut info, &manifest, "com.example.club", &code);
+        share_target::handled(&mut info, &manifest, "com.example.club", &code, account);
         assert_eq!(info.get("ExactShareSecrets").is_some(), !secrets.is_empty());
         info.get("ExactShareSession").cloned()
     };
     let slot = share_target::session_slot("auth.access_token");
     for secrets in [&["auth.access_token"][..], &["other", "auth.access_token"]] {
-        assert_eq!(session(secrets), Some(json!(["auth.access_token", slot])));
+        let login = json!(["auth.access_token", slot]);
+        assert_eq!(session(secrets, true), Some(login));
+        assert_eq!(session(secrets, false), None, "`auth` without an account");
     }
-    assert_eq!(session(&["other"]), None);
-    assert_eq!(session(&[]), None);
+    assert_eq!(session(&["other"], true), None);
+    assert_eq!(session(&[], true), None);
 }
 
 /// An account app without a share target compiles none of the sources of one.
@@ -514,6 +518,8 @@ fn only_an_account_app_with_a_share_target_takes_the_scene_that_opens_shares() {
             .iter()
             .any(|path| path.ends_with("AccountShare.swift"));
         assert_eq!(found, compiled, "{sources:?}");
+        let names = "let shareNames = [\"\", \"\", \"t\"]\n";
+        assert_eq!(registry.contains(names), compiled, "{registry}");
     }
 }
 

@@ -29,11 +29,13 @@ final class AccountShare: AccountOriginStartup {
   }
 
   override func mount(_ session: UnsafeMutableRawPointer?, at url: String = "exact3:///") {
-    super.mount(session, at: page ?? url)
+    let shared = page
+    super.mount(session, at: shared ?? url)
     // A login shows no view until its records are read.
     guard mounted != nil else { return }
     page = nil
-    receiveSharedText(self, foreground: false)
+    // The next foreground entry opens a share that arrived meanwhile, so that it does not cover this one.
+    if shared == nil { receiveSharedText(self, foreground: false) }
   }
 
   // https://developer.apple.com/documentation/uikit/uiscenedelegate/scenewillenterforeground(_:)
@@ -42,11 +44,15 @@ final class AccountShare: AccountOriginStartup {
   }
 }
 
-/// Where `view` is, if that is the route that opens shares.
+/// Where `view` is, if its address carries a share: the route of shares with a part that is not
+/// empty.
 @MainActor
 private func sharePage(_ view: SessionView) -> String? {
   guard let session = view.session else { return nil }
   let url = stringBytes { exact_session_url(session, $0) }
   let path = { (url: String) in url.prefix { $0 != "?" } }
-  return path(url) == path(sharePrefix) ? url : nil
+  guard path(url) == path(sharePrefix) else { return nil }
+  let names = shareNames.map(\.removingPercentEncoding)
+  let query = URLComponents(string: url)?.queryItems ?? []
+  return query.contains { names.contains($0.name) && $0.value?.isEmpty == false } ? url : nil
 }
