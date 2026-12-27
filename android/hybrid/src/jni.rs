@@ -1090,6 +1090,23 @@ session_jni!(Java_exact_android_KeyNative_send(
     u8::from(session.key(revision as u64, node as u32, generation as u32, key, now_ms.max(0) as u64))
 });
 
+/// The atoms of a plain field's text, which its editor asks for after each edit.
+#[cfg(all(exact_native, exact_inline_atoms))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_AtomNative_tokens(
+    env: JNIEnv,
+    _class: JClass,
+    source: JString,
+    kinds: JString,
+    faces: JString,
+) -> JString {
+    let [source, kinds, faces] = [source, kinds, faces].map(|text| read_jstring(env, text));
+    new_jstring(
+        env,
+        &exact_markdown::wire::atoms(&source, &kinds, &faces, true),
+    )
+}
+
 session_jni!(Java_exact_android_Native_nativeEvent(
     env, session: &mut Session,
     revision: JLong,

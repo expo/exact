@@ -12,7 +12,6 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import java.text.BreakIterator
 
 internal const val KEY_SURFACES = true
@@ -92,7 +91,7 @@ open class KeyOwner : ExitOwner() {
 }
 
 /** An editor that lets the page hear a hardware key before the software keyboard and the editor use it. */
-internal open class KeyEditText(context: Context) : EditText(context) {
+internal open class KeyEditText(context: Context) : PillEditText(context) {
     private var keyCanvas: ExactCanvasView? = null
     private var field = 0
 

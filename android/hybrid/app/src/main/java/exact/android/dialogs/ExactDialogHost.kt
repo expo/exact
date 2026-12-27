@@ -307,6 +307,7 @@ internal class ExactDialogHost(
     fun invalidateCanvases() {
         for (held in presented.values) {
             held.sheetCanvas?.invalidate()
+            if (INLINE_ATOMS) held.sheetFieldHost?.redrawPills()
         }
     }
 

@@ -118,6 +118,7 @@ open class ExactActivity : CaptureActivity() {
         if (scene.takeReadyImages(images, readyImageUrls)) {
             canvasView.invalidate()
             if (::dialogHost.isInitialized) dialogHost.invalidateCanvases()
+            if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills()
         }
     }
 
@@ -1184,6 +1185,7 @@ open class ExactActivity : CaptureActivity() {
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
                                 val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
                                 if (FIELD_COMMANDS) {
+                                    val fields = if (sheet) dialogHost.topFields() else fieldHost
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
                                     }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->

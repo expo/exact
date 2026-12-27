@@ -93,6 +93,7 @@ component App:
     let mut session = contract::CompileSession::new();
     let field = r#"textarea aria-label="Note" value="@a" atoms="mention" atomFaces=faces"#;
     let field = source.replace(r#"text "@a" markup="markdown" atoms="mention""#, field);
+    let markdown = format!("{field} markup=\"markdown\"");
     let nested = source.replace("    text ", "    text:\n      text ") + " atomFaces=faces";
     for (target, source, admitted) in [
         ("ios", source, false),
@@ -103,7 +104,8 @@ component App:
         ("macos", &field, true),
         ("android", source, false),
         ("android", &format!("{source} atomFaces=faces"), true),
-        ("android", &field, false),
+        ("android", &field, true),
+        ("android", &markdown, false),
         ("android", &nested, false),
         ("ios", &nested, true),
         ("web", &field, true),
@@ -124,7 +126,7 @@ component App:
     );
     for word in [
         "Markdown `text` on the web, iOS, macOS and Android",
-        "`textarea` on the web, iOS and macOS",
+        "`textarea` on the web, iOS, macOS and Android",
         "role=\"none\"",
         "Other native targets refuse",
         "trailing whitespace",

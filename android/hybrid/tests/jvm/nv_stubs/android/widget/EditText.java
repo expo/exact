@@ -24,6 +24,7 @@ public class EditText extends TextView {
     public int getPaddingRight() { return 0; }
     public int getPaddingBottom() { return 0; }
     public boolean isLayoutRequested() { return true; }
+    public final void setEditableFactory(android.text.Editable.Factory factory) {}
     public android.text.Editable getText() { return null; }
     @Override public boolean onTouchEvent(MotionEvent event) { return true; }
 }

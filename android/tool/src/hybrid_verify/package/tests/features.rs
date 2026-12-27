@@ -156,6 +156,8 @@ fn only_a_text_with_faces_selects_the_pills() {
         let sources = features.kotlin_sources(&root, dir.path()).unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("atoms/Atoms.kt"), faces, "{body}");
+        assert_eq!(has("atoms/FieldAtoms.kt"), faces, "{body}");
+        assert_eq!(features.jni_map().contains("AtomNative"), faces, "{body}");
         assert_eq!(has("AtomsStub.kt"), !faces, "{body}");
         for name in ["images/ImageStore.kt", "paragraph/Paragraph.kt"] {
             assert_eq!(has(name), faces, "{body}: {name}");

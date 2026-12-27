@@ -548,6 +548,7 @@ internal class ExactFieldHost(
             reconcileEngineText(binding, node.fieldText)
 
             if (FIELD_DECORATIONS) syncDecorations(binding)
+            if (INLINE_ATOMS) syncPills(binding)
 
             if (isNewBinding) {
                 installListeners(binding)
@@ -836,6 +837,7 @@ internal class ExactFieldHost(
                 maybeReleaseHeldEngineText(binding)
             }
             if (FIELD_DECORATIONS) syncDecorations(binding)
+            if (INLINE_ATOMS) syncPills(binding)
         }
         edit.setOnFocusChangeListener { _, hasFocus ->
             val target = scene.nodes[id]
@@ -882,6 +884,7 @@ internal class ExactFieldHost(
                     // The start goes out before the first edit, and the end after the last.
                     if (marked && !isComposing(edit)) edit.onCompositionChanged?.invoke() else startComposition(binding)
                 }
+                if (INLINE_ATOMS && !edit.inImeBatchEdit) syncPills(binding)
                 if (binding.changeOnlyMode) {
                     binding.changeDraftDirty = !android.text.TextUtils.equals(s ?: "", binding.changeDraftOriginal)
                     return
@@ -1062,7 +1065,7 @@ internal class ExactFieldHost(
             edit.contentDescription = desc.ifEmpty { null }
         }
         if (DESCRIPTIONS && !axHidden) node.tellDescription(edit)
-        val fSize = if (node.fontSize > 0f) node.fontSize else 14f
+        val fSize = node.fieldFontSize
         if (binding.fontSize != fSize) {
             binding.fontSize = fSize
             edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fSize)
@@ -1072,10 +1075,10 @@ internal class ExactFieldHost(
         binding.typefaceKey = node.syncFieldTypeface(binding.typefaceKey) { family, weight, italic ->
             if (fonts != null) edit.typeface = fonts.resolveTypeface(family, weight, italic)
         }
+        if (TEXT_LANGUAGE) edit.speak(node.language)
         val field = node.fieldHints
         val darkMode = if (FIELD_SCHEME && field != null) field.traits and DARK_FIELD_BIT != 0 else windowDark
         if (FIELD_SCHEME && edit.isFocused) binding.syncSelection(edit, field, fieldTheme)
-        if (TEXT_LANGUAGE) edit.speak(node.language)
         val tColor = if (node.hasTextColor) node.textColor else if (darkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
         if (!binding.textColorSet || binding.textColor != tColor) {
             binding.textColorSet = true
@@ -1250,6 +1253,7 @@ internal class ExactFieldHost(
             binding.changeStart = null
             setEditTextSafely(binding, value, preserveCursor = binding.view.hasFocus())
             if (FIELD_DECORATIONS) syncDecorations(binding)
+            if (INLINE_ATOMS) syncPills(binding)
         }
     }
 
