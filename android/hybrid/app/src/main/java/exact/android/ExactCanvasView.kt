@@ -914,7 +914,9 @@ class ExactCanvasView(
             primitives.drawButtonCaption(canvas, scene, node, wPx, hPx, symbols, ink())
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
-            canvas.drawLabel(node, density, wPx, hPx, overflows = {
+            canvas.drawLabel(node, density, wPx, hPx, clip = {
+                primitives.clipChildren(canvas, node, wPx, hPx, hasRadius)
+            }, overflows = {
                 if (INLINE_ATOMS) layAtoms(node, it)
                 primitives.overflows(scene, node, it, ink())
             }, drawGlyphs = {

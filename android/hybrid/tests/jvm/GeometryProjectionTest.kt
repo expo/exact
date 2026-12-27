@@ -322,7 +322,9 @@ internal fun testLabelInsets() {
     fun checkRun(glyphs: Boolean, end: Int) {
         val pixels = Bitmap.createBitmap(104, 24, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(pixels)
-        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, overflows = {
+        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, clip = {
+            error("the label does not clip")
+        }, overflows = {
             error("only nowrap text is cut")
         }, drawGlyphs = {
             if (glyphs) canvas.drawRect(38f, 6f, 104f, 8f, paint)
@@ -404,7 +406,9 @@ internal fun testNowrapInk() {
         val pixels = Bitmap.createBitmap(110, 20, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(pixels)
         val end = label.shownWidth * 2f
-        canvas.drawLabel(label, 2f, end, 20f, overflows = { primitives.overflows(scene, label, it, -1) }, drawGlyphs = {
+        canvas.drawLabel(label, 2f, end, 20f, clip = {
+            primitives.clipChildren(canvas, label, end, 20f, hasRadius = false)
+        }, overflows = { primitives.overflows(scene, label, it, -1) }, drawGlyphs = {
             if (glyphs) canvas.drawRect(0f, 0f, end + 8f, 20f, paint)
             glyphs
         }) {
@@ -425,7 +429,13 @@ internal fun testNowrapInk() {
     line("four")
     check(!cuts()) { "the ink of a line that fits" }
     label.clipEnabled = true
-    check(cuts()) { "a label that hides its overflow" }
+    label.clipW = 20f
+    label.clipH = 10f
+    for (flags in listOf(64, 64 or 128, 0)) {
+        label.textFlags = flags
+        check(cuts()) { "a label that hides its overflow, with the flags $flags" }
+    }
+    label.textFlags = 64
     label.clipEnabled = false
     line("fives")
     check(cuts()) { "a line wider than its box" }

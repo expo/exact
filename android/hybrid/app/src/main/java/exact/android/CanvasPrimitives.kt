@@ -31,11 +31,13 @@ internal fun SceneNode.newRecording() = RenderNode("node-$id").also {
     renderNode = it
 }
 
+/** [clip] cuts to the clip box of [node]. */
 internal inline fun Canvas.drawLabel(
     node: SceneNode,
     density: Float,
     wPx: Float,
     hPx: Float,
+    clip: () -> Unit,
     overflows: (Float) -> Boolean,
     drawGlyphs: () -> Boolean,
     drawText: (Float) -> Unit,
@@ -43,9 +45,12 @@ internal inline fun Canvas.drawLabel(
     val edges = node.fieldHints
     val width = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
     var saved = -1
-    // The ink of a line that fits can still reach past the box, as an italic letter's does.
     val resizing = node.animatingLayout && (node.shownWidth != node.width || node.shownHeight != node.height)
-    if (resizing || (node.cutsLine && (node.clipEnabled || overflows(width)))) {
+    if (node.clipEnabled) {
+        saved = save()
+        clip()
+    } else if (resizing || node.cutsLine && overflows(width)) {
+        // The ink of a line that fits can still reach past the box, as an italic letter's does.
         saved = save()
         clipRect(0f, 0f, wPx, hPx)
     }
