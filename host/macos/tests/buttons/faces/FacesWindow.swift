@@ -203,16 +203,19 @@ extension ExactMacAppDelegate {
     }
     let app: [UInt32] = [0x0b6b3a, 0x7fe0a8]
     let steps: [[UInt32]] = [[0xfde047, 0x7a1fa2], [0x7a1fa2, 0xfde047], app]
-    var small: CGFloat = 0
     for (step, around) in steps.enumerated() {
-      let diameter = control("close").bounds.width
+      reference.controlSize = step == 0 ? .small : .regular
+      let diameter = reference.cell!.cellSize.height
       for name in ["close", "more"] {
         let cell = face(name).cell
         let box = control(name).bounds
+        expect(
+          cell.controlSize == reference.controlSize,
+          "\(name) step \(step) has size \(cell.controlSize)")
         expect(cell.bezelStyle == .circular && cell.imagePosition == .imageOnly, name)
-        expect(box.width == diameter && box.height == diameter, "\(name) \(box)")
+        expect(
+          box.width == diameter && box.height == diameter, "\(name) \(box) expected \(diameter)")
       }
-      if step == 0 { small = diameter } else { expect(diameter > small, "\(diameter) vs \(small)") }
       for dark in [false, true] {
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.refreshAllAppearances()

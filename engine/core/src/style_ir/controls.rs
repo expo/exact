@@ -7,7 +7,7 @@ impl StylePropId {
 
     /// A bound edge can change the painted shape without moving the box.
     pub fn paints_edge(self) -> bool {
-        self == Self::CONTROL_CORNER_STYLE
+        matches!(self, Self::CONTROL_SIZE | Self::CONTROL_CORNER_STYLE)
             || self.border_width_side().is_some()
             || self.border_style_side().is_some()
     }
