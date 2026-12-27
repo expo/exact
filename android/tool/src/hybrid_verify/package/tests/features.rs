@@ -186,6 +186,8 @@ fn seeded_source_selects_visuals_independently() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("ExactGradientsStub.kt"), !gradient);
         assert_eq!(has("gradients/ExactGradients.kt"), gradient);
+        assert_eq!(has("gradients/BackgroundLayersStub.kt"), gradient);
+        assert!(!has("gradients/BackgroundLayers.kt"));
         assert_eq!(has("Tier2HostStub.kt"), !tier2);
         for name in [
             "Tier2Shaper.kt",
@@ -221,6 +223,10 @@ fn seeded_source_selects_visuals_independently() {
         let features = Features::for_plan(&plan);
         let flag = "--cfg=exact_background_layers";
         assert_eq!(features.link_flags.contains(&flag), layered, "{image}");
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |file: &str| sources.iter().any(|path| path.ends_with(file));
+        assert_eq!(has("gradients/BackgroundLayers.kt"), layered, "{image}");
+        assert_eq!(has("gradients/BackgroundLayersStub.kt"), !layered, "{image}");
     }
 }
 

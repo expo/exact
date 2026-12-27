@@ -418,6 +418,11 @@ impl Features {
                 sources.push(src.join(directory).join(format!("{name}.kt")));
             }
         }
+        if self.gradients {
+            let layers = self.link_flags.contains(&"--cfg=exact_background_layers");
+            let suffix = if layers { "" } else { "Stub" };
+            sources.push(src.join(format!("gradients/BackgroundLayers{suffix}.kt")));
+        }
         if self.select {
             for (selected, name) in [
                 (self.option_groups, "OptionGroups"),

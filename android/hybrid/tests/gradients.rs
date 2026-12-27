@@ -46,11 +46,13 @@ fn a_plain_app_omits_the_gradient_table_and_shader() {
         "ExactGradientsStub.kt must carry zero maps, shaders, or wire constants (P9)"
     );
     assert!(build_sh.contains("--has-gradients"));
-    assert!(build_sh.contains("--cfg exact_gradients"));
+    assert!(build_sh.contains(r#""$has_gradients:gradients""#));
     assert!(build_sh.contains("--has-background-layers"));
-    assert!(build_sh.contains("--cfg exact_background_layers"));
+    assert!(build_sh.contains(r#""$has_background_layers:background_layers""#));
     assert!(build_sh.contains("ExactGradientsStubKt.class"));
     assert!(build_sh.contains("gradients/ExactGradients.kt"));
+    assert!(build_sh.contains(r#"10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt""#));
+    assert!(build_sh.contains(r#"11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt""#));
 }
 
 #[cfg(all(not(exact_core_product), not(all(exact_native, exact_gradients))))]
