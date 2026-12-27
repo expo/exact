@@ -108,7 +108,7 @@ published('a keyed reveal takes the edge along the strip', 'strip-reveal',
     near((await box('Show 1500', 1500)).left, 0);
   }, [], {}, engine);
 
-published('a gap can change and an item without width takes none', 'strip-gap',
+published('a gap can change and an item without width keeps its own', 'strip-gap',
   strip('height=(gap * 12) align-items="center" gap=gap estimated-item-width=(80 + 16)',
     'view width=(i == hidden ? 0 : 96) height=40'), '/', async page => {
     await press(page, 'Show 1500');
@@ -123,7 +123,7 @@ published('a gap can change and an item without width takes none', 'strip-gap',
     await frames(page);
     ({items} = await read(page));
     near(items[1500].left, 0);
-    expect(items[1502].left - items[1500].left).toBe(116);
+    expect(items[1502].left - items[1500].left).toBe(136);
   }, [], {}, engine);
 
 published('the ends of a strip report once each', 'strip-edges',

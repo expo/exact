@@ -121,7 +121,7 @@ fn settle_near(s: &mut Session, id: SlotId, at: f64) {
 
 #[test]
 fn the_gap_follows_its_value_and_leaves_out_hidden_items() {
-    let item = r#"view width=96 height=96 display=(i == hidden ? "none" : "flex")"#;
+    let item = r#"view width=(i == 23 ? 0 : 96) height=96 display=(i == hidden ? "none" : "flex")"#;
     let mut s = boot(&strip(40, "height=96 gap=gap", item));
     let id = s.target("strip").unwrap();
     settle(&mut s, id, 0.);
@@ -136,6 +136,8 @@ fn the_gap_follows_its_value_and_leaves_out_hidden_items() {
     let at = s.window_position(id).unwrap().0;
     settle(&mut s, id, at);
     assert_eq!(item(&s, 21).1 - item(&s, 20).1, 116.);
+    // Without a width it keeps its gap, as in CSS.
+    assert_eq!(item(&s, 24).1 - item(&s, 22).1, 136.);
     assert_eq!(item(&s, 20).1 - s.window_position(id).unwrap().0, before);
     s.action(exact_plan::ActionsId(1), &[Value::Number(21.)])
         .unwrap();

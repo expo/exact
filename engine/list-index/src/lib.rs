@@ -141,7 +141,7 @@ pub struct SizeIndex {
     next_generation: u64,
     /// Main-axis padding before and after the rows (LLP 1010 §6.9).
     padding: [f64; 2],
-    /// Space after each row that has a size. Every stored size includes it, and the extent
+    /// Space after each row that is not hidden. Every stored size includes it, and the extent
     /// leaves out the one after the last row.
     gap: f64,
     /// What the turn that armed it changed ([`SizeIndex::arm`]).
@@ -410,11 +410,7 @@ impl SizeIndex {
     }
 
     fn spaced(&self, size: f64) -> f64 {
-        if size > 0. {
-            size + self.gap
-        } else {
-            0.
-        }
+        size + self.gap
     }
 
     fn unspaced(&self, size: f64) -> f64 {
@@ -425,7 +421,7 @@ impl SizeIndex {
         self.gap
     }
 
-    /// Put `gap` between the rows that have a size, measured or estimated.
+    /// Put `gap` between the rows, measured or estimated. A hidden row takes none.
     pub fn set_gap(&mut self, gap: f64) -> Result<(), IndexError> {
         let gap = valid_height(gap)?;
         if gap == self.gap {
@@ -560,6 +556,20 @@ impl SizeIndex {
         height: f64,
     ) -> Result<bool, IndexError> {
         let height = self.spaced(valid_height(height)?);
+        self.store_at(i, token, height)
+    }
+
+    /// Record that a row takes no room, and no gap after it.
+    pub fn set_hidden_at(&mut self, i: usize, token: MeasurementToken) -> Result<bool, IndexError> {
+        self.store_at(i, token, 0.)
+    }
+
+    fn store_at(
+        &mut self,
+        i: usize,
+        token: MeasurementToken,
+        height: f64,
+    ) -> Result<bool, IndexError> {
         if self.measurement_token_at(i) != Some(token) {
             return Ok(false);
         }

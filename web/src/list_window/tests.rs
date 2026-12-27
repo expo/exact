@@ -192,6 +192,8 @@ fn the_script_of_a_strip_replaces_every_vertical_word() {
         holds_end: true,
         images: true,
         lazy: true,
+        sections: true,
+        section_gaps: true,
         ..Selection::default()
     };
     let upright = Selection {

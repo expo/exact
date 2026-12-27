@@ -638,8 +638,10 @@ const ACROSS: &[(&str, &str)] = &[
     // The width of a vertical list decides the heights of its rows, and the height of a strip the
     // widths of its items.
     ("contentRect:{width:next,height}} of entries){", "contentRect:box} of entries){const next=box[state.across?'height':'width'],height=box[state.size];"),
-    // Each item that takes room brings the gap after it.
-    ("pending.set(key,height", "pending.set(key,height+(height&&state.gap)"),
+    // Every displayed item brings the gap after it. A section that sheds its footer is in a vertical
+    // list, and has no slot there.
+    ("pending.set(key,height-shed", "pending.set(key,-shed+height"),
+    ("pending.set(key,height", "pending.set(key,height+(state.gap&&slot.firstElementChild.getClientRects().length?state.gap:0)"),
     ("state.offsetAt=i=>i*pitch", "state.offsetAt=i=>i*pitch-(i&&i>=rows.length?state.gap:0)"),
     ("useVisit();state.reuse", "useVisit();if(heights.gap)pitch=state.pitch+=state.gap=heights.gap;state.reuse"),
     ("if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;", "const gap=state.across?parseFloat(getComputedStyle(node).columnGap)||0:0,wide=state.nextPitch+gap;if(gap!==state.gap||pitch!==wide){state.gap=gap;if(state.heights)state.heights.gap=gap;pitch=state.pitch=wide;"),

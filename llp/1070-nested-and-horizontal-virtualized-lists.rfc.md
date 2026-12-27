@@ -45,8 +45,9 @@ names the edge of a vertical list.
 ## H4. The gap belongs to the index
 
 Every extent in the index includes the gap that follows it, and the length of the
-list leaves out the last one. An item without width is not mounted and takes no
-gap. A change of the gap keeps the measured widths and the item under the finger.
+list leaves out the last one. As in CSS, an item without width keeps its gap, and
+one with `display="none"` takes none. A change of the gap keeps the measured
+widths and the item under the finger.
 
 ## H5. The web
 

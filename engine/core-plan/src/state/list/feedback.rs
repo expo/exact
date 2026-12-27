@@ -185,6 +185,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         f64::from(gap.unwrap_or(0).max(0)) / 64.
     }
 
+    /// Whether the item in this wrapper is not displayed.
+    fn hides(&self, wrapper: SlotId) -> bool {
+        let item = self.core.reader().child_order(wrapper).get(0);
+        let style = item.and_then(|item| self.core.computed_style(item));
+        style.is_none_or(|style| style.display == exact_core::style_ir::Display::None)
+    }
+
     /// Whether the index counts the padding around the rows and the gap between them as laid out.
     fn spacing_stands(
         &self,
@@ -1150,13 +1157,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let section = next.measure_section(&self.core, i, slot);
                     let size = section.unwrap_or(f64::from(size));
                     let token = index.measurement_token_at(i).expect("mounted position");
-                    index.set_measured_height_at(i, token, size)?;
+                    // As in CSS, an item without width keeps its gap unless it is not displayed.
+                    let hidden = size == 0. && (gap == 0. || self.hides(slot));
+                    if hidden {
+                        index.set_hidden_at(i, token)?;
+                    } else {
+                        index.set_measured_height_at(i, token, size)?;
+                    }
                     next.measured_reads.record(i, m.facts.reads());
                     let key = &old.row(i).identity;
                     let mut zeroes = zeroes.borrow_mut();
-                    if size == 0. && !zeroes.contains(key) {
+                    if hidden && !zeroes.contains(key) {
                         zeroes.insert(key);
-                    } else if size > 0. && zeroes.contains(key) {
+                    } else if !hidden && zeroes.contains(key) {
                         zeroes.remove(key);
                     }
                 }
