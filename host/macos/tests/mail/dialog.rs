@@ -207,3 +207,40 @@ fn headings_and_descriptions() {
         );
     }
 }
+
+#[test]
+#[ignore = "samples the panel in an offscreen AppKit window"]
+fn dialog_backdrop() {
+    exercise_list_fixture(
+        false,
+        "DialogBackdrop",
+        include_str!("../../../../apple/tool/tests/alerts/backdrop.contract"),
+        include_str!("DialogBackdrop.swift"),
+    );
+}
+
+#[test]
+#[ignore = "sends keys to the editor in a route sheet and to its presenter on return"]
+fn sheet_return() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SheetReturn",
+            include_str!("sheet-return.contract"),
+            include_str!("SheetReturn.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens one dialog as a sheet and as a popover under an inert parent"]
+fn modal_popover() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ModalPopover",
+            include_str!("../../../../apple/tool/tests/dialog_access/modal-popover.contract"),
+            include_str!("ModalPopover.swift"),
+        );
+    }
+}

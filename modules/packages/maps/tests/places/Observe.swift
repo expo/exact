@@ -1,6 +1,23 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testMapPoints() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let places = app.descendants(matching: .any)
+    let cluster = places["2 places"]
+    XCTAssertTrue(cluster.waitForExistence(timeout: 10))
+    cluster.tap()
+    let point = places["ferry"]
+    XCTAssertTrue(point.waitForExistence(timeout: 10))
+    point.tap()
+    XCTAssertTrue(app.staticTexts["ferry"].waitForExistence(timeout: 10))
+    app.buttons["Cafés"].tap()
+    XCTAssertTrue(places["pier"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(point.exists)
+  }
+
   func testMapCamera() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

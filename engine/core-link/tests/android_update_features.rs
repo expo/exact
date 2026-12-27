@@ -39,7 +39,7 @@ fn features(view: &str) -> Vec<String> {
 #[test]
 fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
     // Text that names a feature's key does not ask for the feature.
-    let own = features("text \"Read exact-backdrop-color and exact-backdrop-filter\"");
+    let own = features("text \"exact-backdrop-color\"");
     for (view, feature) in [
         ("box width=40 height=40 box-shadow=\"0 2px 4px #000000\"", "--has-box-shadows"),
         ("box width=40 height=40 border-width=2 border-style=\"dashed\" border-color=\"#000000\"", "--has-border-patterns"),

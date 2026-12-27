@@ -201,6 +201,8 @@ impl Recipe {
             (shared || app.access_options, "exact_access_options"),
             (shared || app.access_focus, "exact_access_focus"),
             (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.apple_backdrop, "exact_apple_backdrop"),
+            (shared || app.modal_panels, "exact_popovers"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.background_layers, "exact_background_layers"),

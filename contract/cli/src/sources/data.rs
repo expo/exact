@@ -291,7 +291,10 @@ impl Loader<'_, '_> {
                 {
                     self.kept(
                         depth,
-                        Err(vec![super::name_error(id, message, Span::at(1, 0, 0, 0))]),
+                        Err(vec![imported.locate(
+                            "",
+                            super::name_error(id, message, Span::default()),
+                        )]),
                     )?;
                     continue;
                 }
@@ -312,7 +315,10 @@ impl Loader<'_, '_> {
                 {
                     self.kept(
                         depth,
-                        Err(vec![super::name_error(id, message, Span::at(1, 0, 0, 0))]),
+                        Err(vec![imported.locate(
+                            "",
+                            super::name_error(id, message, Span::default()),
+                        )]),
                     )?;
                     continue;
                 }
@@ -366,7 +372,24 @@ impl Loader<'_, '_> {
         };
         let view = imported.is_none();
         let view_only = view && !self.cache.contains_key(&resolved.key);
-        let unit = self.load_resolved(resolved, step, &described, span)?;
+        let locate = |operation: &str, error| match imported {
+            Some(bindings) => bindings.locate(operation, error),
+            None => error,
+        };
+        let unit = self
+            .load_resolved(resolved, step, &described, span)
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| {
+                        if error.file.is_none() && error.span == span {
+                            locate("", error)
+                        } else {
+                            error
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })?;
         // An imported group reaches each member it names.
         let declaration = imported.map(|_| {
             serde_json::from_str::<serde_json::Value>(&self.sources.texts[unit]).unwrap_or_default()
@@ -388,10 +411,13 @@ impl Loader<'_, '_> {
                 .flat_map(|bindings| &bindings.types)
                 .find(|n| !file.shapes.iter().any(|s| s.name == **n))
             {
-                return Err(vec![super::name_error(
-                    "contract-use-unknown",
-                    format!("{described}, exports no type named `{missing}`"),
-                    span,
+                return Err(vec![locate(
+                    missing,
+                    super::name_error(
+                        "contract-use-unknown",
+                        format!("{described}, exports no type named `{missing}`"),
+                        span,
+                    ),
                 )]);
             }
             let modules = &file.modules;
@@ -399,10 +425,13 @@ impl Loader<'_, '_> {
                 .iter()
                 .find(|n| !modules.iter().any(|m| m.declared == **n))
             {
-                return Err(vec![super::name_error(
-                    "contract-use-unknown",
-                    format!("{described}, exports no value named `{missing}`"),
-                    span,
+                return Err(vec![locate(
+                    missing,
+                    super::name_error(
+                        "contract-use-unknown",
+                        format!("{described}, exports no value named `{missing}`"),
+                        span,
+                    ),
                 )]);
             }
             let members = imported.into_iter().flat_map(|bindings| &bindings.members);
@@ -411,11 +440,11 @@ impl Loader<'_, '_> {
                     .iter()
                     .any(|m| m.declared == **n && m.kind == contract_syntax::ModuleKind::Source)
             }) {
-                return Err(vec![super::name_error(
+                return Err(vec![locate(member, super::name_error(
                     "contract-module-kind",
                     format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` and `present` operations."),
                     span,
-                )]);
+                ))]);
             }
         }
         // A press reaches a Contract call. It is spent before TypeScript runs.
@@ -428,7 +457,7 @@ impl Loader<'_, '_> {
             .collect();
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
         if let Some(op) = presses.iter().find(|op| read(op)) {
-            return Err(vec![needs_press(op, name, "", span)]);
+            return Err(vec![locate(op, needs_press(op, name, "", span))]);
         }
         let all = imported.is_some_and(|bindings| bindings.all);
         // Some host refuses these calls, so a whole-module import brings in only those it reads.
@@ -479,29 +508,32 @@ fn needs_press(op: &str, package: &str, host: &str, span: Span) -> crate::Compil
 fn refused_operation(
     host: &str,
     id: &str,
-    reads: impl Fn(&str) -> bool,
+    used: &ImportedNames,
+    whole: bool,
 ) -> Option<crate::CompileError> {
+    let reads = |name| used.reads(if whole { WHOLE } else { name });
+    let locate = |name: &str, error| used.locate(if whole { WHOLE } else { name }, error);
     match id {
         // Contract compiles this statement to a host command, so no
         // provider is linked for TypeScript to call.
-        "@exact/clipboard" if host != "web" && reads("writeText") => Some(super::name_error(
+        "@exact/clipboard" if host != "web" && reads("writeText") => Some(locate("writeText", super::name_error(
             "contract-module-target-unsupported",
             format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
             Span::default(),
-        )),
+        ))),
         // The Apple provider starts from the screen that holds the press.
         "@exact/media" if matches!(host, "ios" | "macos") && reads("startAudioRecording") => {
             let on = format!("On {host}, ");
-            Some(needs_press("startAudioRecording", id, &on, Span::default()))
+            Some(locate("startAudioRecording", needs_press("startAudioRecording", id, &on, Span::default())))
         }
         // The Linux worker for app.ts sends no calls to a provider.
         "@exact/notifications" if host == "linux" => {
             let name = ["scheduleLocal", "cancelLocal"].into_iter().find(|name| reads(name))?;
-            Some(super::name_error(
+            Some(locate(name, super::name_error(
                 "contract-module-target-unsupported",
                 format!("On {host}, `{name}` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action."),
                 Span::default(),
-            ))
+            )))
         }
         _ => None,
     }
@@ -512,8 +544,8 @@ fn refused_on(
     names: &BTreeMap<(PathBuf, String), ImportedNames>,
 ) -> Option<crate::CompileError> {
     names.iter().find_map(|((_, id), used)| {
-        refused_operation(host, id, |name| used.reads(name)).or_else(|| {
-            let mut error = refused_operation(host, id, |_| used.reads(WHOLE))?;
+        refused_operation(host, id, used, false).or_else(|| {
+            let mut error = refused_operation(host, id, used, true)?;
             error.message.push_str(
                 " This code uses the whole package as a value. Import the operations it calls by name.",
             );
@@ -704,7 +736,8 @@ fn imported(
             direct = site;
         });
         let mut local = Vec::new();
-        for (spec, bindings) in imports {
+        for (spec, bindings, at) in imports {
+            let site = (file.clone(), line_span(&text, at));
             if spec == "exact:http" || spec == "exact:fetch" {
                 *grants = None;
             } else if spec.starts_with('.') {
@@ -713,7 +746,7 @@ fn imported(
                 };
                 local.push((spec.clone(), target.clone()));
                 let read = bindings.names.into_iter().chain(bindings.members);
-                asked.extend(read.map(|name| (target.clone(), name)));
+                asked.extend(read.map(|name| (target.clone(), name, Some(site.clone()))));
                 if bindings.star {
                     own.files.push(target.clone());
                 }
@@ -721,9 +754,24 @@ fn imported(
             } else if !spec.starts_with("exact:") && !spec.starts_with("node:") {
                 let key = (dir.to_path_buf(), spec);
                 if bindings.star {
-                    own.packages.push(key.clone());
+                    own.packages.push((key.clone(), site.clone()));
                 }
                 let package = names.entry(key).or_default();
+                package
+                    .sites
+                    .entry(String::new())
+                    .or_insert_with(|| site.clone());
+                for name in bindings
+                    .names
+                    .iter()
+                    .chain(&bindings.members)
+                    .chain(&bindings.types)
+                {
+                    package
+                        .sites
+                        .entry(name.clone())
+                        .or_insert_with(|| site.clone());
+                }
                 package.members.extend(bindings.members);
                 package.all |= bindings.all;
                 package.names.extend(bindings.names);
@@ -749,19 +797,27 @@ fn imported(
             loader
                 .data_calls()
                 .into_iter()
-                .map(|name| (module.to_path_buf(), name)),
+                .map(|name| (module.to_path_buf(), name, None)),
         );
     }
-    for (file, name) in asked {
+    for (file, name, by) in asked {
         let mut packages = Vec::new();
         if !exported(&exports, &file, &name, &mut BTreeSet::new(), &mut packages) {
-            for key in packages {
-                names.entry(key).or_default().members.insert(name.clone());
+            for (key, export) in packages {
+                let package = names.entry(key).or_default();
+                package
+                    .sites
+                    .entry(name.clone())
+                    .or_insert_with(|| by.clone().unwrap_or(export));
+                package.members.insert(name.clone());
             }
         }
     }
     Ok(names)
 }
+
+#[cfg(feature = "ts-imports")]
+type PackageExport = ((PathBuf, String), (PathBuf, Span));
 
 /// What a TypeScript file exports by name and through `export *`.
 #[cfg(feature = "ts-imports")]
@@ -769,7 +825,7 @@ fn imported(
 struct Exports {
     names: BTreeSet<String>,
     files: Vec<PathBuf>,
-    packages: Vec<(PathBuf, String)>,
+    packages: Vec<PackageExport>,
 }
 
 /// Whether TypeScript or an installed package can export `name` from `file`.
@@ -780,7 +836,7 @@ fn exported(
     file: &Path,
     name: &str,
     seen: &mut BTreeSet<PathBuf>,
-    packages: &mut Vec<(PathBuf, String)>,
+    packages: &mut Vec<PackageExport>,
 ) -> bool {
     let Some(own) = exports.get(file).filter(|_| seen.insert(file.into())) else {
         return false;
@@ -789,7 +845,7 @@ fn exported(
     own.names.contains(name)
         || name != WHOLE
             && (own.packages.iter())
-                .any(|(_, id)| !id.starts_with("local/") && !id.starts_with("@exact/"))
+                .any(|((_, id), _)| !id.starts_with("local/") && !id.starts_with("@exact/"))
         || (own.files.iter()).any(|file| exported(exports, file, name, seen, packages))
 }
 
@@ -865,9 +921,25 @@ struct ImportedNames {
     members: BTreeSet<String>,
     #[cfg(feature = "ts-imports")]
     star: bool,
+    /// One package can be imported by several files in the same directory.
+    sites: BTreeMap<String, (PathBuf, Span)>,
 }
 
 impl ImportedNames {
+    fn locate(&self, name: &str, mut error: crate::CompileError) -> crate::CompileError {
+        let group = name.split_once('.').map_or(name, |(group, _)| group);
+        if let Some((file, span)) = self
+            .sites
+            .get(name)
+            .or_else(|| self.sites.get(group))
+            .or_else(|| self.sites.get(""))
+        {
+            error.file = Some(file.clone().into());
+            error.span = *span;
+        }
+        error
+    }
+
     /// Whether TypeScript imports this value or reads it from a namespace.
     fn reads(&self, name: &str) -> bool {
         self.names.contains(name) || self.members.contains(name)
@@ -877,7 +949,7 @@ impl ImportedNames {
 #[cfg(feature = "ts-imports")]
 #[derive(Default)]
 struct Imports {
-    rows: Vec<(String, ImportedNames)>,
+    rows: Vec<(String, ImportedNames, oxc_span::Span)>,
     secrets: Option<oxc_span::Span>,
     /// Each namespace binding and the index of its import in `rows`.
     namespaces: Vec<(String, usize)>,
@@ -943,7 +1015,7 @@ impl Imports {
         if source == exact_js_admit::secrets::IMPORT {
             self.secrets.get_or_insert(span);
         }
-        self.rows.push((source, bindings));
+        self.rows.push((source, bindings, span));
     }
 
     fn namespace(&mut self, source: String, star: bool, span: oxc_span::Span) {
@@ -965,7 +1037,7 @@ impl Imports {
 impl<'a> Visit<'a> for Imports {
     fn visit_import_expression(&mut self, node: &ImportExpression<'a>) {
         if let Expression::StringLiteral(source) = &node.source {
-            self.namespace(literal_string(source), false, source.span);
+            self.namespace(literal_string(source), false, node.span);
         }
         walk::walk_import_expression(self, node);
     }
@@ -1007,7 +1079,7 @@ impl<'a> Visit<'a> for Imports {
             || !bindings.names.is_empty()
             || node.specifiers.as_ref().is_none_or(|rows| rows.is_empty())
         {
-            self.record(source, bindings, node.source.span);
+            self.record(source, bindings, node.span);
         }
     }
 
@@ -1027,16 +1099,17 @@ impl<'a> Visit<'a> for Imports {
             }
         }
         if local || !bindings.names.is_empty() || node.specifiers.is_empty() {
-            self.record(source, bindings, node.source.span);
+            self.record(source, bindings, node.span);
         }
     }
 
     fn visit_export_all_declaration(&mut self, node: &ExportAllDeclaration<'a>) {
         let source = literal_string(&node.source);
         if !node.export_kind.is_type() {
-            self.namespace(source, node.exported.is_none(), node.source.span);
+            self.namespace(source, node.exported.is_none(), node.span);
         } else if source.starts_with("local/") {
-            self.rows.push((source, ImportedNames::default()));
+            self.rows
+                .push((source, ImportedNames::default(), node.span));
         }
     }
 }
@@ -1047,7 +1120,7 @@ fn imports(
     code: &str,
     exports: &mut BTreeSet<String>,
     inspect: impl FnOnce(&oxc_ast::ast::Program<'_>, Option<oxc_span::Span>),
-) -> Vec<(String, ImportedNames)> {
+) -> Vec<(String, ImportedNames, oxc_span::Span)> {
     let source =
         oxc_span::SourceType::from_path(file).unwrap_or_else(|_| oxc_span::SourceType::ts());
     let arena = oxc_allocator::Allocator::default();
@@ -1103,7 +1176,7 @@ mod tests {
     fn specifiers(code: &str) -> Vec<String> {
         imports(Path::new("app.ts"), code, &mut BTreeSet::new(), |_, _| {})
             .into_iter()
-            .map(|(spec, _)| spec)
+            .map(|(spec, _, _)| spec)
             .collect()
     }
 

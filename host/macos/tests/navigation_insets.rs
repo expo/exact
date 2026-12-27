@@ -300,6 +300,7 @@ fn layout_transitions_follow_the_scroll_clip() {
     let source = [
         include_str!("../../../apple/transform/TransitionTiming.swift"),
         include_str!("../swift/LayoutViewport.swift"),
+        include_str!("../swift/ScaleFactors.swift"),
         include_str!("../swift/Transform.swift"),
         include_str!("../swift/Pose.swift"),
         include_str!("../swift/Transitions.swift"),

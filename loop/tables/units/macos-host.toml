@@ -112,6 +112,7 @@ paths = [
     "apple/tool/tests/accessibility/wrapped-title.contract",
     "apple/tool/tests/appearance/glyph-inks.contract",
     "apple/tool/tests/carrier/server.rs",
+    "apple/tool/tests/dialog_access/modal-popover.contract",
     "apple/tool/tests/fields/composition-start.contract",
     "apple/tool/tests/fields/fitting.contract",
     "apple/tool/tests/fields/languages.contract",
@@ -185,6 +186,7 @@ paths = [
     "apple/tool/src/build/swift_hooks.rs",
     "apple/tool/src/build/host_hooks.rs",
     "apple/tool/src/build/captured_inputs.rs",
+    "apple/tool/tests/alerts/backdrop.contract",
 ]
 
 reason = "The gate checks host selection, scene and wire formats, Swift ownership rules, packaging and isolated Fieldbook windows. The skipped tests start swiftc, tsc or esbuild; macos-host-full runs them hourly."

@@ -143,7 +143,7 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
                 );
                 if companion {
                     let (image_header, image_swift) =
-                        super::super::images::image_api(false).unwrap();
+                        super::super::images::image_api(false, false).unwrap();
                     header += &image_header;
                     swift += &image_swift;
                 }
