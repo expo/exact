@@ -24,7 +24,7 @@ fn manual(props: &Properties) -> bool {
 /// Whether the item in a menu takes the place of the button (LLP 1253.001 D1).
 fn menu_only(props: &Properties) -> bool {
     props.carried().is_some_and(|set| {
-        matches!(set.get(PropId::MenuPlacement as u16), Some(Value::Str(menu)) if *menu == "selection only")
+        matches!(set.get(PropId::MenuPlacement as u16), Some(Value::Str(menu)) if menu.with_str(|menu| menu.ends_with(" only")))
     })
 }
 

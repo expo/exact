@@ -1737,7 +1737,7 @@
       "id": 261,
       "name": "menuPlacement",
       "kind": "str",
-      "_comment": "LLP 1021 §5.3: -exact-menu on a button, a literal about|app|file|edit|view|go|window|help|none, `dock` beside one or alone, `status` alone (LLP 1133.025 D4, D5), or `search` (LLP 1253.001 D1). AppKit projects the button into that menu, with or without a chord (none: no item, the chord kept), and `dock` into the Dock menu; `search` lists it in the menu of the toolbar's search field; `status` is the app's status item on macOS and its notification-area icon on Windows. Other hosts retain the ordinary button. No layout effect."
+      "_comment": "LLP 1253.001 D1. A button names a menu (about|app|file|edit|view|go|window|help or `menu(Title)`) with optional `separator` and `dock`, or uses `none`, `dock`, `status`, `selection`, `selection only` or `search`. On macOS `alternate` replaces the preceding command while Option is held and `only` gives the button's place to the menu item."
     },
     {
       "id": 263,

@@ -424,6 +424,8 @@ selection_flags! {
         dock: true,
         status_items: true,
         search_menu: true,
+        menu_alternates: true => "macMenuAlternates",
+        menu_only: true,
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
         return_presses: true [hint] from plan.bindings.iter().any(|b| {
@@ -455,7 +457,9 @@ selection_flags! {
         range_frame: true derived(base.field && exact_core_plan::uses_range_frame(plan)),
         replace_text: true,
         context_menus: true [shown],
-        menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
+        menu_titles: true from crate::menu_titles::languages(plan, &config.lang)
+            .iter().any(|lang| !crate::menu_titles::for_language(lang).is_empty()),
+        menu_languages: true from plan.locales.len() > 1,
         protocol_handlers: true,
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
@@ -941,6 +945,8 @@ pub(crate) fn select_with_modules(
         }
     }
     s.dock = s.menus && plan_uses_menu_placement(plan, "dock");
+    s.menu_alternates = s.menus && plan_uses_menu_placement(plan, "alternate");
+    s.menu_only = plan_uses_menu_placement(plan, "only");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
     s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);

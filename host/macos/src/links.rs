@@ -286,9 +286,27 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(swift; selected.selection_actions || selected.archive_plan.text_ranges => [
         include_str!("../../../apple/scene/ActionButtons.swift")
     ]);
-    swift_sources!(swift; selected.selection_actions => [
-        include_str!("../swift/SelectionActions.swift")
-    ] else "@inline(__always) func macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
+    swift_sources!(swift; selected.selection_actions => [include_str!("../swift/SelectionActions.swift")]);
+    if selected.menu_only && selected.menus {
+        swift.push_str(
+            r#"func macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  guard decodeLenPrefixed3(snapshot.sideText(id, .menucommand)).0.hasSuffix(" only") else {
+    return false
+  }
+  var above = snapshot.parent(id)
+  while let parent = UInt32(exactly: above) {
+    if snapshot.displayNone(parent) { return false }
+    above = snapshot.parent(parent)
+  }
+  return true
+}
+"#,
+        );
+    } else {
+        hooks! { swift, selected.selection_actions;
+            "macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool" => "snapshot.isMenuOnly(id)", "false";
+        }
+    }
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);

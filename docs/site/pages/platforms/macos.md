@@ -108,6 +108,35 @@ final class DeskModule: ExactModule {
 
 `NSApplication.willTerminateNotification` arrives between the two steps, too late for `destroy()` but before each window's `NSWindow.willCloseNotification`. Closing the last window also quits the app, and `quitDelay()` runs after that window has closed.
 
+## Add commands to the menu bar
+
+Put `-exact-menu` on a button to list it in the menu bar.
+
+```contract
+component App:
+  state size = 17
+  state copied = ""
+  action larger:
+    size = size + 1
+  action copy(what: string):
+    copied = what
+  view:
+    column gap=8:
+      text "An article" font-size=size
+      button "Larger Text" -exact-menu="view only" aria-keyshortcuts="Mod+Plus" disabled=(size == 24) press=larger
+      button "Copy Link" -exact-menu="edit" aria-keyshortcuts="Mod+Shift+C" press=copy("link")
+      button "Copy Clean Link" -exact-menu="edit alternate" aria-keyshortcuts="Mod+Alt+Shift+C" press=copy("clean link")
+      text `Copied: ${copied}`
+```
+
+The menu item shows the button's label and shortcut and follows its `disabled` and `aria-checked`. It acts on the window in front. The values are `app`, `about`, `file`, `edit`, `view`, `go`, `window`, `help` and `menu(Title)` for a menu of your own. `separator` draws a line above the item.
+
+With `only`, the item takes the button's place. The window has no button, no gap for it and no Tab stop. To dim the item, set `disabled`. To remove it, put the button inside `if`. iOS, Android and the web draw the button, and Linux and Windows refuse the word. To write the button for the Mac alone, put it inside `if page.platform == "macos":`, with `page` from `exactPage()`.
+
+With `alternate`, Option reveals the item in the place of the one above it. Write it directly after that button, in the same menu, with the same shortcut plus Alt. Both shortcuts work with the menu closed. When an editor or a standard command takes one shortcut, the menu hides both shortcut labels to keep the pair on one row. The other shortcut still works.
+
+The standard menus are in the language of your app's [translated text](../contract.md#translated-text). With `strings/en.json` and `strings/ja.json`, the Edit menu reads 編集 for a person whose Mac is in Japanese, and System Settings lists both languages for your app. A choice with `setLocale` changes the menus at the next launch. Without strings tables, set `"lang": "ja"` in `app.json` for Japanese menus. Languages without a table in `host/macos/src/menu_titles.rs` use English menu titles.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
