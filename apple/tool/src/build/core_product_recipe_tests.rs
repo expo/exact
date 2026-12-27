@@ -1421,19 +1421,13 @@ fn popovers_link_text_layout_and_modal_state_independently() {
     for (tip, text, modal) in [
         (r#"text "More""#, false, false),
         (r#"text "More" id="tip" popover="auto""#, true, false),
-        (
-            "column id=\"tip\" popover=\"auto\":\n        text \"More\"",
-            false,
-            false,
-        ),
-        ("dialog id=\"tip\":\n        text \"More\"", false, false),
-        (
-            "dialog id=\"tip\" popover=\"manual\":\n        text \"More\"",
-            false,
-            true,
-        ),
+        (r#"column id="tip" popover="auto""#, false, false),
+        (r#"dialog id="tip""#, false, false),
+        (r#"dialog id="tip" popover="manual""#, false, true),
     ] {
-        let source = format!("component App:\n  view:\n    column:\n      {tip}\n");
+        let content = ":\n        text \"More\"";
+        let child = if tip.starts_with("text") { "" } else { content };
+        let source = format!("component App:\n  view:\n    column:\n      {tip}{child}\n");
         let plan = contract::compile(&source).unwrap();
         let mut own = Selected::of(&BuildAction::Link);
         own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))

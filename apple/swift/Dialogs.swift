@@ -372,10 +372,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       && dismissEpochs.values.allSatisfy { $0.controller()?.presentingViewController == nil }
   }
   init(_ host: SessionView) { self.host = host }
-  func declaredDialog(_ id: UInt32) -> ExactSceneDialog? {
-    let dialog: ExactSceneDialog? = host?.snapshot?.row(id, .dialog)
-    return dialog?.commanded == 0 ? nil : dialog
-  }
   func text(_ id: UInt32) -> String {
     guard let s = host?.snapshot else { return "" }
     return stringBytes {
@@ -930,20 +926,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   ) {
     reconcilePresented()
     let asSheet = fromQueue ? pendingShows[id]?.modal == true : modal
-    if !stands(id), declaredDialog(id)?.kind == 3 {
-      guard beginPanel(id, modal: asSheet) else { return removePendingShow(id) }
-      if (controllers[id] as? ContentController)?.modalPanel != asSheet {
-        removeController(id)
-        refresh(replaced: [])
-      }
-    }
-    defer {
-      if asSheet && presented[id] == nil { endPanel(id) }
-    }
+    let panel = !stands(id) && declaredDialog(id)?.kind == 3
+    let existing = controllers[id]
     let requestedAnimated = animated ?? UIView.areAnimationsEnabled
-    guard var controller = controllers[id],
-      !(controller.viewIfLoaded is Banner && stands(id)),
-      controller.presentingViewController == nil || isRetiring(controller)
+    guard existing != nil || (panel && asSheet),
+      !(existing?.viewIfLoaded is Banner && stands(id)),
+      existing?.presentingViewController == nil || existing.map(isRetiring) == true
         || presented[id] == nil,
       let host, let presentedTarget = host.snapshot?.nativeTarget(id)
     else {
@@ -960,7 +948,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       guard let invoker, let target = host.snapshot?.nativeTarget(invoker)?.target,
         invokerGen == nil || invokerGen == target.generation
       else { return nil }
-      return row(id)?.kind == 1 ? sheetOpener(host, target) : SheetOpener(target)
+      let sheet = panel ? asSheet : row(id)?.kind == 1
+      return sheet ? sheetOpener(host, target) : SheetOpener(target)
     }()
     func queueShow() {
       let generation = presentedTarget.target.generation
@@ -972,19 +961,30 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       let seq = nextTransition
       if pendingShows[id] == nil { pendingShowOrder.append(id) }
       pendingShows[id] = (opener, generation, requestedAnimated, seq, asSheet)
-      retryPresentation(controller, from: owner) { [weak self] in
+      retryPresentation(controllers[id] ?? owner, from: owner) { [weak self] in
         if self?.pendingShows[id]?.seq == seq { self?.retryPendingShows() }
       }
     }
     let ready =
       owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
-      && owner.presentedViewController == nil && controller.presentingViewController == nil
+      && owner.presentedViewController == nil && existing?.presentingViewController == nil
     let blockedByQueue = !fromQueue && !pendingShowOrder.isEmpty && pendingShowOrder.first != id
     guard !blockedByQueue, ready else {
       queueShow()
       if ready { retryPendingShows() }
       return
     }
+    if panel {
+      guard beginPanel(id, modal: asSheet) else { return removePendingShow(id) }
+      if (controllers[id] as? ContentController)?.modalPanel != asSheet {
+        removeController(id)
+        refresh(replaced: [])
+      }
+    }
+    defer {
+      if asSheet && presented[id] == nil { endPanel(id) }
+    }
+    guard var controller = controllers[id] else { return removePendingShow(id) }
     if controller is UIAlertController, let s = host.snapshot, let replacement = make(id) {
       setController(id, replacement)
       actionShapes[id] = alertShape(alertActions(id), in: s)

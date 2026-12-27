@@ -1108,8 +1108,8 @@
         "banner-repeats-announcement"
       ],
       "infrastructure": false,
-      "find": "      !(controller.viewIfLoaded is Banner && stands(id)),\n",
-      "replace": "      !(controller.viewIfLoaded is Banner && stands(id)\n        && host?.seeded(\"banner-repeats-announcement\") != true),\n"
+      "find": "      !(existing?.viewIfLoaded is Banner && stands(id)),\n",
+      "replace": "      !(existing?.viewIfLoaded is Banner && stands(id)\n        && host?.seeded(\"banner-repeats-announcement\") != true),\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1188,7 +1188,7 @@
       "replace": "          writeReadings(stackReadings, witness)\n        }\n      #else\n        open.withUnsafeBufferPointer { publishDialogStack(session, $0.baseAddress, $0.count) }\n      #endif\n"
     },
     {
-      "file": "Dialogs.swift",
+      "file": "AlertUpdate.swift",
       "seeds": [
         "steals-inline-dialog"
       ],

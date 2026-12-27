@@ -613,6 +613,10 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
+        (
+            account.is_some_and(|a| a.origin.account_modal_panels),
+            "-modal-panels",
+        ),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.popover_anchor), "-popover-anchor"),
         (
@@ -687,6 +691,7 @@ pub(super) fn archive_command(
             (account.access_focus, "exact_access_focus"),
             (account.press_detail, "exact_press_detail"),
             (account.context_events, "exact_context_events"),
+            (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),
             (account.background_layers, "exact_background_layers"),

@@ -6,13 +6,16 @@ final class Observe: XCTestCase {
     app.launchArguments = ["--dialog-access-witness", "WITNESS"]
     app.launch()
     let accept = app.buttons["Accept"]
-    app.buttons["Modal"].tap()
-    guard accept.waitForExistence(timeout: 5), accept.isEnabled, accept.isHittable else {
-      return XCTFail("Cannot reach the modal button. \(app.debugDescription)")
+    for (button, count) in [("Modal", 1), ("Invoke", 2)] {
+      app.buttons[button].tap()
+      guard accept.waitForExistence(timeout: 5), accept.isEnabled, accept.isHittable else {
+        return XCTFail("Cannot reach the modal button. \(app.debugDescription)")
+      }
+      XCTAssertFalse(app.buttons["Blocked"].exists)
+      XCTAssertEqual(app.buttons["Hidden"].exists, count == 2)
+      accept.tap()
+      XCTAssertTrue(app.staticTexts["Accepted \(count)"].waitForExistence(timeout: 5))
     }
-    XCTAssertFalse(app.buttons["Blocked"].exists)
-    accept.tap()
-    XCTAssertTrue(app.staticTexts["Accepted 1"].waitForExistence(timeout: 5))
     app.buttons["Popover"].tap()
     XCTAssertFalse(accept.exists)
     XCTAssertTrue(app.buttons["Modal"].isHittable)

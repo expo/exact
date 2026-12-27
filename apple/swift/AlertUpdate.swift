@@ -7,6 +7,11 @@ import UIKit
 }
 
 extension DialogHost {
+  func declaredDialog(_ id: UInt32) -> ExactSceneDialog? {
+    let dialog: ExactSceneDialog? = host?.snapshot?.row(id, .dialog)
+    return dialog?.commanded == 0 ? nil : dialog
+  }
+
   func row(_ id: UInt32) -> ExactSceneDialog? {
     var dialog = declaredDialog(id)
     if dialog?.kind == 3, dialogPanelMode(host, id, nil) { dialog?.kind = 1 }

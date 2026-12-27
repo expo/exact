@@ -1387,7 +1387,9 @@ fn modal_popover() -> Result<()> {
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let events: Vec<Vec<String>> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let shown: Vec<_> = events.iter().filter(|event| event[0] == "show").collect();
-    assert_eq!(shown.len(), 1, "{events:?}");
-    assert_eq!(shown[0].as_slice(), ["show", "Review"]);
+    assert_eq!(shown.len(), 2, "{events:?}");
+    for event in shown {
+        assert_eq!(event.as_slice(), ["show", "Review"]);
+    }
     device.delete()
 }

@@ -8,7 +8,9 @@ extension ExactMacAppDelegate {
       if !ok { fail("line \(line) \(message)") }
     }
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let window, let host = sessionView else { fail("missing window") }
+    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
+      fail("missing window or wrong owner")
+    }
     let dialogs = MacDialogHost(background: false)
     dialogs.host = host
     host.dialogHostStorage = dialogs
@@ -24,20 +26,22 @@ extension ExactMacAppDelegate {
     until("presentation controls") { host.testIds.values.contains("accept") }
     let id = find("accept")
     let panel = find("review")
-    check(host.snapshot!.inert(id))
-    press("modal")
-    guard dialogs.modal == panel, !host.snapshot!.inert(id) else {
-      fail("modal \(String(describing: dialogs.modal)), inert \(host.snapshot!.inert(id))")
-    }
-    until("sheet") { host.views[id]?.window?.sheetParent === window }
-    check(host.focusMacNodeById(id, notifyEngine: true))
-    check(host.activeFocusedMacNodeId() == id)
-    check(host.snapshot!.inert(find("blocked")))
-    press("accept")
-    until("accepted") {
-      window.attachedSheet == nil && host.snapshot?.text(find("count")) == "Accepted 1"
+    for (button, count) in [("modal", 1), ("invoke", 2)] {
+      check(host.snapshot!.inert(id), "Accept is active before \(button)")
+      press(button)
+      until("sheet") { host.views[id]?.window?.sheetParent === window }
+      check(dialogs.modal == panel && !host.snapshot!.inert(id))
+      check(host.focusMacNodeById(id, notifyEngine: true))
+      check(host.activeFocusedMacNodeId() == id)
+      check(host.snapshot!.inert(find("blocked")))
+      press("accept")
+      until("dismissal") {
+        dialogs.modal == nil && window.attachedSheet == nil
+          && host.snapshot?.text(find("count")) == "Accepted \(count)"
+      }
     }
     press("popover")
+    until("popover command") { macEditsSettled(host) }
     check(dialogs.modal == nil && host.snapshot!.inert(id))
     check(!host.focusMacNodeById(id, notifyEngine: true))
   }
