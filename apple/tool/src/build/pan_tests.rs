@@ -238,7 +238,7 @@ fn check_pan_links(view: &str, axis: bool, selection: bool) {
 #[test]
 fn layout_pan_selects_the_condition_reader() {
     use crate::build::{core_archive_recipe, CoreArchivePlan};
-    for pan in ["", "pan=(x > 0 ? none : shift)"] {
+    for pan in ["", "pan=shift", "pan=(x > 0 ? none : shift)"] {
         let plan = contract::compile(&format!(
             "component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    column {pan}:\n      text x.toString()\n"
         )).unwrap();
@@ -254,7 +254,11 @@ fn layout_pan_selects_the_condition_reader() {
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(
             args.iter().any(|s| s.contains("exact_layout_pan")),
-            !pan.is_empty()
+            pan.contains('?')
+        );
+        assert_eq!(
+            crate::build::origin_product::target_flags(&archive).contains(&"exact_layout_pan"),
+            pan.contains('?')
         );
     }
 }

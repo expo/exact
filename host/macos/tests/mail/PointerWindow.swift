@@ -357,6 +357,21 @@ extension ExactMacAppDelegate {
     mode.mouseUp(with: edge(.leftMouseUp, at: buttonPoint))
     until("button inside disabled pan") { text("log") == "MKBBBMKOB" }
 
+    let empty = host.views[find("empty")!]! as! SceneBoxView
+    let p = midpoint(empty)
+    toggle("MKBBBMKOBB")
+    until("empty box disabled") { empty.pointerTarget.touch & 4 == 0 }
+    toggle("MKBBBMKOBBB")
+    until("empty box enabled") { empty.pointerTarget.touch & 4 != 0 }
+    send(.leftMouseDown, p.x, y: p.y)
+    send(.leftMouseDragged, p.x + 12, y: p.y)
+    until("empty box cancelled") { text("log") == "MKBBBMKOBBBMK" }
+    send(.leftMouseDragged, p.x + 24, y: p.y)
+    send(.leftMouseUp, p.x + 24, y: p.y)
+    until("pointer survives cancellation") {
+      text("pointer") == "MMU" && text("log") == "MKBBBMKOBBBMK"
+    }
+
     host.updatePointerTarget(windowPoint: point(283))
     guard host.currentCursor == .resizeLeftRight else { fatalError("missing divider cursor") }
     until("divider hover") { text("hover") == "in/0" }

@@ -315,7 +315,7 @@ private final class PresentationPolicy {
       background?.configure(row.background_timing)
     }
     view = target
-    if let target, row.touch_action != 0, pan == nil {
+    if let target, row.touch_action & 7 != 0, pan == nil {
       let gate = makePolicyPan(row.touch_action, in: host, node: row.node)
       gate.delegate = gate
       gate.policy = row.touch_action

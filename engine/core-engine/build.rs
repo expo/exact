@@ -135,7 +135,9 @@ fn main() {
         println!("cargo:rustc-cfg=exact_markdown_runs");
     }
     if !product || enabled("CORE_DYNAMIC") {
-        println!("cargo:rustc-cfg=exact_layout_pan");
+        if env::var_os("EXACT_ORIGIN_CODE").is_none() {
+            println!("cargo:rustc-cfg=exact_layout_pan");
+        }
         println!("cargo:rustc-cfg=exact_invokers");
         if enabled("NATIVE") && !enabled("HOST_APPKIT") {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");

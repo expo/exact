@@ -780,6 +780,7 @@ final class SessionView: UIView {
     s.transform = row
     presenter.sync(id, on: self)
     check(panEnds == ["cancel"] && next?.view == nil, "disabling a pan must cancel it once")
+    check(box.gestureRecognizers?.first == nil, "a disabled pan installed a recognizer")
     check(button.superview === box && button.isUserInteractionEnabled, "the button lost its view")
     row.touch_action |= 4
     s.transform = row

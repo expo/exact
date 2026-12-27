@@ -20,6 +20,9 @@ component App:
   state shape = "crosshair"
   state drawing = false
   state log = ""
+  state pointer = ""
+  action record(tag: string):
+    pointer = pointer + tag
   action grade(dx: number, dy: number):
     log = log + "M"
     drawing = true
@@ -141,7 +144,8 @@ component App:
             text log testId="log"
       text ((panX.toString() + "/" + panY.toString()) + "/" + motionLog + "/" + velocity) testId="pan-state"
       row height=120:
-        box width=300
+        box width=120 height=60 testId="empty" pan=(drawing ? none : grade) pancancel=cancelGrade panrelease=finishGrade pointermove=record("M") pointerup=record("U")
+        text pointer width=180 testId="pointer"
         button "Chart" testId="chart" press=place width=200 height=100 box-sizing="border-box" border="6px solid red" scale=1.25 rotate="30deg"
         text local testId="local"
       list virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
