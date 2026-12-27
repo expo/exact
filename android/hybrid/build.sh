@@ -506,7 +506,12 @@ fi
 if [ "$has_atoms" = 1 ]; then
     has_images=1
     has_paragraphs=1
-    rustflags="--cfg exact_inline_atoms --cfg exact_markdown_labels $rustflags"
+    has_markdown=1
+    rustflags="--cfg exact_inline_atoms $rustflags"
+fi
+if [ "$has_markdown" = 1 ]; then
+    has_paragraphs=1
+    rustflags="--cfg exact_markdown_labels $rustflags"
 fi
 if [ "$has_video_poster" = 1 ]; then
     has_images=1
@@ -705,9 +710,6 @@ if [ "$has_native_views$has_local_calls$has_event_streams" != 000 ]; then
 fi
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
-    if [ "$has_markdown" = "1" ]; then
-        rustflags="--cfg exact_markdown_runs $rustflags"
-    fi
     cargo_feature_flags="$cargo_feature_flags --features tier2-text"
 fi
 for option in \
@@ -1051,6 +1053,7 @@ for f in "$host_dir"/*.kt; do
         LineRoomStub.kt) [ "$has_line_room" = 0 ] || f="$host_dir/text/LineRoom.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         DialPaintsStub.kt) [ "$has_dials" = 0 ] || f="$host_dir/text/DialPaints.kt" ;;
+        AtomsStub.kt) [ "$has_atoms$has_markdown" != 01 ] || f="$host_dir/atoms/MarkdownLabels.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
@@ -1232,6 +1235,9 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_markdown" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/TextRuns.kt"
+fi
 if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi

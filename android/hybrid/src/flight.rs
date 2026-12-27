@@ -199,7 +199,7 @@ impl Session {
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_gradients))]
         self.gradient_schemes.clear();
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         self.atom_schemes.clear();
         #[cfg(all(exact_native, exact_field_decorations))]
         self.decoration_schemes.clear();

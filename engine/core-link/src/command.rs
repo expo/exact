@@ -1,6 +1,6 @@
 //! The commands of `exact-core-link`, which a host's build script runs.
 use crate as link;
-use exact_core_plan::vocab::{NodeType, PropId, StyleId};
+use exact_core_plan::vocab::{PropId, StyleId};
 use exact_core_plan::{self as features, native_tables, BindingKey};
 use std::{fs, process, process::ExitCode};
 
@@ -83,9 +83,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
-    ("--has-markdown", |plan| {
-        native_tables::node_has(plan, NodeType::Text, PropId::Markup)
-    }),
+    ("--has-markdown", features::shows_markdown),
     ("--has-media-artwork", link::plan_uses_media_artwork),
     ("--has-media-seek", features::uses_media_seek),
     (

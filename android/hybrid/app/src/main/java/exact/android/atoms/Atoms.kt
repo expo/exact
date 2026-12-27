@@ -6,25 +6,17 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.text.SpannableStringBuilder
 import android.text.Spanned
-import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.ReplacementSpan
-import android.text.style.StrikethroughSpan
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import exact.android.images.ImageStore
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Base64
 import kotlin.math.ceil
 import org.json.JSONArray
 
-internal const val INLINE_ATOMS = true
 internal const val ATOM_PRESS = 62
-
-private const val TAIL_MAGIC = 0x4D4F5441
 
 /** The first of the pills' actions, after the numbers of [CanvasAccessibility]. */
 private const val AX_ATOM = 0x02040000
@@ -83,36 +75,13 @@ internal class Atom(row: JSONArray, dark: Boolean, val fontSize: Float) {
     }
 }
 
-internal class TextRun(buf: ByteBuffer) {
-    val length = buf.int
-    val size = buf.float
-    val weight = buf.int
-    val family = buf.int
-    val italic = buf.int != 0
-    val numeric = buf.int
-    val decoration = buf.int
-
-    fun paint(node: SceneNode, measurer: TextMeasurer, ink: Int): LabelPaint = measurer.drawPaintFor(
-        SceneNode(0).also {
-            it.fontSize = size
-            it.fontWeight = weight
-            it.fontFamily = family
-            it.letterSpacing = node.letterSpacing
-            it.textFlags = (numeric and 1) or (if (italic) 2 else 0) or (decoration and 3 shl 2)
-            if (TEXT_LANGUAGE) it.language = node.language
-        },
-        ink,
-    )
-}
-
 /** The styled runs of a Markdown text, and its pills in their order. */
 internal class AtomText(wire: String, dark: Boolean) {
     private val runs: List<TextRun>
     val pills: List<Atom>
 
     init {
-        val bytes = ByteBuffer.wrap(Base64.getDecoder().decode(wire.substringBefore('\n'))).order(ByteOrder.LITTLE_ENDIAN)
-        runs = buildList { while (bytes.hasRemaining()) add(TextRun(bytes)) }
+        runs = textRuns(wire.substringBefore('\n'))
         val sizes = HashMap<Int, Float>()
         runs.fold(0) { start, run ->
             sizes[start] = run.size
@@ -137,17 +106,10 @@ internal class AtomText(wire: String, dark: Boolean) {
             val piece = text.substring(start, minOf(start + run.length, text.length))
             val style = paintOf(run)
             val pill = pills[start]
-            if (pill != null) styled.appendPill(piece.length, pillOf(style, pill, piece)) else styled.appendRun(piece, style)
-            if (!TEXT_DECORATION && pill == null && run.decoration and 2 != 0) {
-                styled.setSpan(StrikethroughSpan(), start, styled.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+            if (pill != null) styled.appendPill(piece.length, pillOf(style, pill, piece)) else styled.appendRun(piece, run, style)
         }
         return styled
     }
-}
-
-private fun SpannableStringBuilder.appendRun(piece: String, style: LabelPaint) {
-    if (piece.isNotEmpty()) append(piece, InlineStyle(style), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 }
 
 private fun SpannableStringBuilder.appendPill(length: Int, span: AtomSpan) {
@@ -157,7 +119,7 @@ private fun SpannableStringBuilder.appendPill(length: Int, span: AtomSpan) {
 /** Append a run that the engine measures. A pill's run is its place, its room and its label. */
 internal fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) {
     val room = if (piece.startsWith(PLACE)) AtomRoom.read(piece.substring(1)) else null
-    if (room == null) return appendRun(piece, style)
+    if (room == null) return appendPiece(piece, style)
     appendPill(room.label.length, AtomSpan(style, room, room.label, limit, density))
 }
 
@@ -255,19 +217,7 @@ internal open class AtomHit : ToggleHit() {
     var atom: Atom? = null
 }
 
-internal fun SceneState.readAtoms(buf: ByteBuffer) {
-    if (buf.remaining() < 4 || buf.getInt(buf.position()) != TAIL_MAGIC) return
-    buf.int
-    repeat(buf.int) { nodes[buf.int]?.let { setAtoms(it, null) } }
-    repeat(buf.int) {
-        val node = nodes[buf.int]
-        val dark = buf.get().toInt() != 0
-        val wire = readUtf8(buf)
-        if (node != null) setAtoms(node, AtomText(wire, dark))
-    }
-}
-
-private fun SceneState.setAtoms(node: SceneNode, atoms: AtomText?) {
+internal fun SceneState.setAtoms(node: SceneNode, atoms: AtomText?) {
     removeAtoms(node)
     node.atoms = atoms
     for (atom in atoms?.pills.orEmpty()) {
@@ -309,32 +259,16 @@ internal fun SceneNode.atomSource(start: Int, end: Int): String = buildString {
     append(text, at, end)
 }
 
-/** The style of a text that has one run and no pills. The text's own style is not that of its run. */
-internal fun SceneNode.atomPaint(measurer: TextMeasurer, ink: Int): LabelPaint? = atoms?.paint(this, measurer, ink)
-
-/** Several runs, and lines with the height of their fonts, draw where StaticLayout puts them. */
-internal fun CanvasPrimitives.textLeading(node: SceneNode, layout: StaticLayout): Float =
-    if (layout.text is Spanned && (node.atoms != null || lineOf(node.lineHeight) == 0f)) 0f
-    else leading(node, layout.paint as LabelPaint)
-
 /** Lay out the styled runs of a Markdown text for the drawing that follows. */
 internal fun ExactCanvasView.layAtoms(node: SceneNode, width: Float) {
     val atoms = node.atoms ?: return
-    val wide = ceil(width).toInt().coerceAtLeast(1)
-    val ink = if (node.hasTextColor) node.textColor else ink()
-    val laid = node.cachedLayout
-    if (laid != null && node.cachedLayoutWidthPx == wide && (!HOVER_LOOK || laid.showsInk(ink))) return
-    val measurer = primitives.measurer
-    val icons = AtomIcons(images, symbols)
-    val limit = if (node.cutsLine) Int.MAX_VALUE else wide
-    // The one-line drawing uses the text's own style.
-    node.singleLineState = 2
-    val layout = primitives.obtainLayout(node, width, ink) {
-        if (node.atomPaint(measurer, ink) != null) node.text
-        else atoms.styled(node.layoutText(node.text), { it.paint(node, measurer, ink) }) { style, atom, label ->
+    val layout = layRuns(node, width) { ink, wide ->
+        val icons = AtomIcons(images, symbols)
+        val limit = if (node.cutsLine) Int.MAX_VALUE else wide
+        atoms.styled(node.layoutText(node.text), { it.paint(node, primitives.measurer, ink) }) { style, atom, label ->
             AtomSpan(style, atom.room, label, limit, density, atom, icons)
         }
-    }
+    } ?: return
     val text = layout.text as? Spanned ?: return
     for (span in text.getSpans(0, text.length, AtomSpan::class.java)) {
         span.rtl = when (span.atom?.direction) {

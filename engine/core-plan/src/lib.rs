@@ -742,6 +742,15 @@ pub fn line_room(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| gaps_lines(plan, &b))
 }
 
+/// Whether a text can show Markdown.
+pub fn shows_markdown(plan: &Plan) -> bool {
+    native_tables::node_has(
+        plan,
+        exact_schema::NodeType::Text,
+        crate::vocab::PropId::Markup,
+    )
+}
+
 /// Whether a press on a pill runs an action.
 pub fn atom_press(plan: &Plan) -> bool {
     atom_faces(plan)
