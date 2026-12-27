@@ -2090,7 +2090,7 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 verb = "test"
 summary = "Run Contract tests in fresh sessions."
 description = "Reports failures, replies and checkpoints."
-handler = "crate::ops::verify::test"
+handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
 hosts = ["web"]
 without_host = "runs hostless"
