@@ -26,6 +26,8 @@ mod links;
 mod app_files;
 #[path = "jvm/app_http.rs"]
 mod app_http;
+#[path = "jvm/event_streams.rs"]
+mod event_streams;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;
@@ -595,6 +597,7 @@ object PlainStubParityTest {
         "ContextPressStubKt.class",
         "DisclosureStubKt.class",
         "ElementActionsStubKt.class",
+        "EventStreamsStubKt.class",
         "ExactControlsStubKt.class",
         "ExactDynamicPaletteStubKt.class",
         "ExactExternalLinkStubKt.class",
