@@ -161,7 +161,7 @@ object AudioHostTest {
 
     private fun send(vararg rows: Row) {
         val buf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(0x45584155).putInt(rows.sumOf { 24 + it.src.length })
+        buf.putInt(0x45584155).putInt(rows.sumOf { (if (MEDIA_SEEK) 28 else 24) + it.src.length })
         for (row in rows) {
             buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(row.rate)
             if (MEDIA_SEEK) buf.putFloat(-1f)
