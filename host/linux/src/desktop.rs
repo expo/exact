@@ -33,6 +33,7 @@ mod drag;
 pub mod editor;
 #[cfg(feature = "facts")]
 mod facts;
+mod fonts;
 #[cfg(feature = "commands")]
 mod forms;
 #[cfg(feature = "notifications")]

@@ -10,6 +10,13 @@ struct Shown {
 
 impl Shown {
     fn open(elements: &str) -> Self {
+        let source = format!(
+            "component App:\n  state note = \"jgÅ|\"\n  view:\n    column align-items=\"start\" background-color=\"#ffffff\":\n{elements}"
+        );
+        Self::plan(contract::compile(&source).unwrap())
+    }
+
+    fn plan(plan: exact_plan::Plan) -> Self {
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.window.set_default_size(800, 400);
         let context = state.window.pango_context();
@@ -20,10 +27,6 @@ impl Shown {
             round: context.is_round_glyph_positions(),
             theme: context.font_description(),
         };
-        let source = format!(
-            "component App:\n  state note = \"jgÅ|\"\n  view:\n    column align-items=\"start\" background-color=\"#ffffff\":\n{elements}"
-        );
-        let plan = contract::compile(&source).unwrap();
         let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
             Ok((api::Images::default(), (), ()))
         });
@@ -202,4 +205,62 @@ fn seeded_a_text_that_wraps_shrinks_to_its_lines_and_no_further() {
     let share = (sizes[1] - 1.5 * sizes[0]).abs();
     assert!(sizes[0] < 24. && share <= 1. / 64., "{sizes:?}");
     assert!(!layout.is_ellipsized() && layout.line_count() == 2);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_declared_font_draws_labels_fields_and_surfaces() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = "assets/fonts/Square.ttf";
+    std::fs::create_dir_all(folder.path().join("assets/fonts")).unwrap();
+    // Every character of this font is as wide as the font is large.
+    let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+    std::fs::write(folder.path().join(file), font).unwrap();
+    let source = |name: &str, elements: &str| {
+        format!("font \"{name}\" = \"{file}\"\ncomponent App:\n  view:\n    column align-items=\"start\":\n{elements}")
+    };
+    let line = |id: &str, family: &str| {
+        format!("      text \"HOME\" testId=\"{id}\" font-size=20 font-family=\"{family}\"\n")
+    };
+    let elements = [
+        line("label", "Board, serif"),
+        line("mono", "monospace"),
+        "      input value=\"HOME\" aria-label=\"Place\" testId=\"field\" font-size=20 font-family=\"Board, serif\"\n"
+            .into(),
+    ]
+    .concat();
+    let path = folder.path().join("app.contract");
+    let compile = |name: &str| {
+        std::fs::write(&path, source(name, &elements.replace("Board", name))).unwrap();
+        contract::compile_path(&path).unwrap()
+    };
+    // A surface makes its own font map in the same process.
+    let surface = |family: &str| {
+        let context = pangocairo::FontMap::new().create_context();
+        let layout = pango::Layout::new(&context);
+        let mut font = pango::FontDescription::new();
+        font.set_family(family);
+        font.set_absolute_size(f64::from(text::units(20.)));
+        layout.set_font_description(Some(&font));
+        layout.set_text("HOME");
+        layout.pixel_size().0
+    };
+    let plan = compile("Board");
+    crate::desktop::fonts::register(&plan, folder.path()).unwrap();
+    let shown = Shown::plan(plan);
+    assert_eq!((shown.controls["label"].1.w, surface("Board")), (80, 80));
+    let field = shown.widget("field").downcast::<Entry>().unwrap();
+    let drawn = field.delegate().unwrap().downcast::<gtk4::Text>().unwrap();
+    let (last, _) = drawn.compute_cursor_extents(4);
+    let (first, _) = drawn.compute_cursor_extents(0);
+    assert_eq!(last.x() - first.x(), 80.);
+    drop(shown);
+
+    // The next family of the list draws the text of a missing file.
+    let plan = compile("Gone");
+    crate::desktop::fonts::register(&plan, &folder.path().join("elsewhere")).unwrap();
+    let shown = Shown::plan(plan);
+    let serif = surface("serif");
+    assert!(serif != surface("monospace") && serif != 80);
+    assert!((shown.controls["label"].1.w - serif).abs() <= 1);
 }

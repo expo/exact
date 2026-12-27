@@ -304,6 +304,7 @@ impl Installation {
     fn mounted(&self, bytes: &[u8], release: ActiveRelease) -> Result<Content, String> {
         let mut content = self.content(bytes)?;
         content.facts = self.release_facts(release);
+        super::fonts::register(&content.plan, &self.config.embedded_dir)?;
         Ok(content)
     }
 

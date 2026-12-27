@@ -505,6 +505,7 @@ fn stamp(
         Ok(dir)
     })()
     .map_err(|e| format!("{}: {e}", output.display()))?;
+    copy_fonts(root, plan, dir.path()).map_err(|e| format!("bundled font: {e}"))?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = plan.root_settings_required();
@@ -538,6 +539,28 @@ fn stamp(
         provider,
         keeps,
     })
+}
+
+/// Copies the files of the plan's fonts below another folder, and answers what it made there.
+fn copy_fonts(
+    from: &Path,
+    plan: &exact_plan::Plan,
+    to: &Path,
+) -> std::io::Result<BTreeSet<PathBuf>> {
+    let mut made = BTreeSet::new();
+    for face in &plan.faces {
+        let source = Path::new(plan.str(face.source));
+        let file = to.join(source);
+        fs::create_dir_all(file.parent().unwrap_or(to))?;
+        fs::write(&file, fs::read(from.join(source))?)?;
+        made.extend(
+            source
+                .ancestors()
+                .filter(|p| *p != Path::new(""))
+                .map(|p| to.join(p)),
+        );
+    }
+    Ok(made)
 }
 
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
@@ -622,7 +645,10 @@ fn debian(
     for file in ["app", "app.exact"].iter().chain(resources) {
         fs::copy(dir.join(file), lib.join(file))?;
     }
-    let mut modules = Vec::new();
+    let fonts = copy_fonts(dir, plan, &lib)?.into_iter();
+    let mut modules: Vec<_> = fonts
+        .map(|path| (path.clone(), if path.is_dir() { 0o755 } else { 0o644 }))
+        .collect();
     for file in fs::read_dir(dir)? {
         let name = file?.file_name();
         if name.to_string_lossy().starts_with(MODULE) {

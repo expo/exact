@@ -36,7 +36,10 @@ impl LaunchUrl {
         self.0.as_deref().unwrap_or("/")
     }
 
+    /// Check the URL against the plan that the process opens, and load the plan's fonts.
     pub fn check(&self, plan: &exact_plan::Plan) -> Result<(), String> {
+        let app = std::env::current_exe().map_err(|e| e.to_string())?;
+        super::fonts::register(plan, app.parent().unwrap_or(&app))?;
         let Some(path) = self.0.as_deref() else {
             return Ok(());
         };

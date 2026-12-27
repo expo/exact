@@ -288,7 +288,6 @@ in its colours.
 - **Font:** set `grid.family`, `grid.size` in points and `grid.weight`. The family is `ui-monospace`,
   `system-ui`, the name of a [`font` declaration](../../../../docs/site/pages/styles.md#bundled-fonts)
   in your Contract, or a font that the device has. A name that is none of these draws in `system-ui`.
-  Linux does not load the files of `font` declarations yet, so such a name needs an installed font there.
 - **Bold and italic:** a family that has no such face draws them in the nearest one, so declare a file
   for each style that your text uses:
 

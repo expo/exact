@@ -7,7 +7,7 @@ use exact_scene::{
 };
 use exact_schema::Language;
 use pangocairo::pango::{self, prelude::FontMapExt};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, rc::Rc};
 
 #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
 mod caption;
@@ -94,7 +94,7 @@ impl Run {
             add(pango::AttrSize::new_size_absolute(units(f.size)).into());
         }
         if let Some(family) = family(f.family) {
-            add(pango::AttrString::new_family(family).into());
+            add(pango::AttrString::new_family(&family).into());
         }
         if f.weight > 0 {
             use pango::Weight::*;
@@ -142,14 +142,20 @@ impl Run {
     }
 }
 
-/// The generic family of a wire value, for Pango and for a style sheet.
-fn family(wire: u16) -> Option<&'static str> {
+/// The family of a wire value, for Pango and for a style sheet.
+fn family(wire: u16) -> Option<Cow<'static, str>> {
     match wire {
-        3 | 4 => Some("serif"),
-        5 | 6 => Some("monospace"),
-        1 | 2 => Some("sans-serif"),
-        _ => None,
+        3 | 4 => Some("serif".into()),
+        5 | 6 => Some("monospace".into()),
+        1 | 2 => Some("sans-serif".into()),
+        _ => stack(wire).map(Cow::from),
     }
+}
+
+/// The name that Fontconfig has for a list of families of the plan. The first eight stacks are
+/// the generic families.
+pub(crate) fn stack(wire: u16) -> Option<String> {
+    (wire >= 8).then(|| format!("-exact-stack-{wire}"))
 }
 
 pub(crate) struct Font {
