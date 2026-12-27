@@ -9853,7 +9853,7 @@ Remove `…` from scheduleLocal on …, or make the call under `if page.platform
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
-Remove … for `…` or choose a supported target. …
+Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -10848,7 +10848,7 @@ component App:
 ### `page-platform-target`
 
 ```text
-Rebuild the plan for … to read exactPage().platform
+This plan is for another platform. Rebuild it for ….
 ```
 
 ### `screenshot-target`

@@ -95,6 +95,8 @@ pub(crate) struct Sources {
     pub(crate) linked_locals: std::collections::BTreeSet<String>,
     /// The listed packages that only the files of other targets use.
     pub(crate) used_elsewhere: std::collections::BTreeSet<String>,
+    /// The target that a `use … by platform` line chose a file for.
+    pub(crate) platform: Option<String>,
     pub(crate) absent_package_designs: HashSet<PathBuf>,
     pub(crate) endorsed: HashMap<usize, Vec<crate::declaration::Endorsed>>,
     pub(crate) admission_importer: PathBuf,
@@ -777,6 +779,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 package_admission: Vec::new(),
                 linked_locals: Default::default(),
                 used_elsewhere: Default::default(),
+                platform: None,
                 absent_package_designs: HashSet::new(),
                 endorsed: HashMap::new(),
                 admission_importer: PathBuf::new(),
