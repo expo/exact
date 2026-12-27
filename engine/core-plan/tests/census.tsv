@@ -312,7 +312,7 @@ used	opcode.Ne	391
 used	opcode.Neg	160
 used	opcode.None	742
 used	opcode.Not	865
-used	opcode.Number	13354
+used	opcode.Number	13356
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	25
 used	opcode.PendingResource	100
@@ -321,7 +321,7 @@ used	opcode.Record	332
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	37958
+used	opcode.Return	37960
 used	opcode.Send	80
 used	opcode.Some	127
 used	opcode.StoreSlot	2209
@@ -329,9 +329,9 @@ used	opcode.Str	27621
 used	opcode.Sub	432
 used	opcode.Unit	917
 used	opcode.Unwrap	936
-used	pool.code	277950
+used	pool.code	277954
 used	pool.data	834
-used	pool.strings	14051
+used	pool.strings	14050
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -540,7 +540,7 @@ used	stdlib.toString	1525
 used	stdlib.toUpperCase	2
 used	stdlib.top	79
 used	stdlib.trim	49
-used	style-binding.implied	7088
+used	style-binding.implied	7090
 used	style.accent_color	1
 used	style.align_items	504
 used	style.align_self	44
@@ -594,7 +594,7 @@ used	style.justify_content	279
 used	style.left	153
 used	style.letter_spacing	27
 used	style.line_clamp	21
-used	style.line_height	24
+used	style.line_height	26
 used	style.margin_bottom	21
 used	style.margin_left	34
 used	style.margin_right	36
@@ -659,7 +659,7 @@ used	table.actions	849
 used	table.activity_slots	16
 used	table.args	899
 used	table.arms	1835
-used	table.bindings	32637
+used	table.bindings	32639
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41

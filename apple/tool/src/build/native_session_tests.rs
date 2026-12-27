@@ -696,3 +696,16 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
         );
     }
 }
+
+#[test]
+fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
+    let plan = plan(r#"text "Page" accessibilityfocuschange=over"#);
+    let error = host_without("")
+        .emit(&plan)
+        .err()
+        .expect("missing observer");
+    assert!(
+        error.to_string().contains("accessibilityfocuschange"),
+        "{error}"
+    );
+}

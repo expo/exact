@@ -449,6 +449,25 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
 }
 
 #[test]
+#[ignore = "sends UIKit's accessibility focus notification on a simulator"]
+fn a_group_hears_when_voiceover_comes_and_goes() -> Result<()> {
+    let step = |heard: &str| serde_json::json!({"heard": heard, "editing": true, "selected": 9});
+    assert_eq!(
+        accessibility_steps("access-focus")?,
+        serde_json::json!([
+            step(""),
+            step("reader+ bar+ "),
+            step("reader+ bar+ bar- "),
+            step("reader+ bar+ bar- bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ bar- reader- "),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "reads the names that Voice Control takes for a button on a simulator"]
 fn a_button_takes_other_spoken_names() -> Result<()> {
     let step = |names: &[&str], voice: &str, text: &str| {

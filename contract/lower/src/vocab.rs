@@ -126,6 +126,12 @@ pub struct CompileAttr {
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
+        name: crate::menu_rows::INDICATOR,
+        accepts: r#""automatic", "visible" or "hidden", optionally chosen by a boolean name or its negation"#,
+        only: r#"a native page button opening a role="menu" popover on iOS or macOS"#,
+        note: "A visible chevron follows the title and takes the button's symbol slot. Omit the attribute for the platform default.",
+    },
+    CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,
         accepts: "a literal `true` or `false`",
         only: r#"a `textarea` with `markup="markdown"` on web, iOS and macOS"#,

@@ -35,6 +35,8 @@ handlers! {
     "blur",
     "focusin",
     "focusout",
+    // UIKit's accessibility focus came to the element or to one inside it, or left them both.
+    "accessibilityfocuschange",
     "keydown",
     "key",
     "keycapture",
@@ -210,7 +212,7 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
         | "error"
         | "pictureinpictureerror" => Some("string"),
         "timeupdate" | "durationchange" => Some("number"),
-        "hover" | "fullscreenchange" => Some("bool"),
+        "hover" | "fullscreenchange" | "accessibilityfocuschange" => Some("bool"),
         "select" => Some("MarkdownSelection"),
         _ => None,
     }
@@ -312,6 +314,11 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
             "why the platform's window did not open or ended",
         ),
         ("hover", _) => one("hovered", "bool", "whether the pointer is over, `hovered`"),
+        ("accessibilityfocuschange", _) => one(
+            "within",
+            "bool",
+            "whether VoiceOver is on the element or inside it, `within`",
+        ),
         ("timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
         ("durationchange", _) => one("duration", "number", "the media's `duration`"),
         ("select", Some("field")) => one("event", "InputEvent", "the field's `InputEvent`"),

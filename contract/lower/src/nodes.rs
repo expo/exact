@@ -500,6 +500,18 @@ impl Lowerer<'_> {
         let t = kind.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
         crate::roles::check_widgets(tag, &t, expanded)?;
         let face = self.control_children(tag, control, children, *span)?;
+        let face = if let Some(a) = expanded.iter().find(|a| a.name == menu_rows::INDICATOR) {
+            self.menu_indicator(
+                a,
+                expanded,
+                native_button,
+                face.as_deref().unwrap_or(children),
+                *instance,
+            )?
+            .or(face)
+        } else {
+            face
+        };
         let authored_children = children;
         let children: &[Node] = face.as_deref().unwrap_or(authored_children.as_slice());
         if let (Some("button"), Some(sites)) = (control, &mut self.sites) {
@@ -972,6 +984,7 @@ impl Lowerer<'_> {
             }
             if (is_module && native::leftover(tag, a))
                 || refused.contains(&a.name.as_str())
+                || a.name == menu_rows::INDICATOR
                 || a.name == "gesture"
                 || dataset::paint_part(&a.name)
                 || dataset::authored(tag, &a.name)
@@ -1293,11 +1306,14 @@ impl Lowerer<'_> {
                 look_sites,
             );
             site.presentation = match tag.as_str() {
-                _ if grouped_row => Some(Presentation::Grouped(if native_button {
-                    Err((*span, "the platform draws this button"))
-                } else {
-                    grouped::value_row(&self.cx, n, expanded)
-                })),
+                _ if grouped_row => Some(Presentation::Grouped(
+                    if native_button {
+                        Err((*span, "the platform draws this button"))
+                    } else {
+                        grouped::value_row(&self.cx, n, expanded)
+                    },
+                    grouped::actions::disclosure_source(&self.cx, children, *span),
+                )),
                 "header" => Some(Presentation::Header),
                 _ => (grouped.and_then(|list| list.look.variant())).map(Presentation::List),
             };

@@ -1021,7 +1021,7 @@ fn refine_element_handlers(
                     | "error"
                     | "pictureinpictureerror" => vec![Ty::String],
                     "timeupdate" | "durationchange" => vec![Ty::Number],
-                    "hover" | "fullscreenchange" => vec![Ty::Bool],
+                    "hover" | "fullscreenchange" | "accessibilityfocuschange" => vec![Ty::Bool],
                     "select" if field => vec![Ty::Record("InputEvent".into())],
                     "select" => vec![Ty::Record("MarkdownSelection".into())],
                     "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease"

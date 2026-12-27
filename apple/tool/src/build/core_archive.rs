@@ -293,6 +293,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_press_detail"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
+        (true, "exact_access_focus"),
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
@@ -390,6 +391,7 @@ pub struct UIKitFeatures {
     /// The plan reads the push-to-start token.
     pub(super) activities: bool,
     pub(super) button_metrics: bool,
+    pub(super) access_focus: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
     pub(super) watch_state: bool,
@@ -648,6 +650,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.select_control, "exact_select_control"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
+        (plan.uikit.access_focus, "exact_access_focus"),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
