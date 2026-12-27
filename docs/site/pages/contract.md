@@ -1043,7 +1043,7 @@ Exact does not repeat a failed request by itself, so an article first opened off
 
 ### Show rows without a connection
 
-`keep` stores a resource's last answer on the device and shows it at the next launch, also when the server cannot be reached. A server that takes its questions as a `POST` needs the line `readonly` in each source that changes nothing:
+`keep` stores a resource's last answer on the device and shows it at the next launch, also when the server cannot be reached. A server that takes its questions as a `POST` needs the line `readonly` in each source that is safe to repeat and asks for no change:
 
 ```contract
 routes nav:
@@ -1081,9 +1081,15 @@ component App:
 
 - Every input of the request must be known at the launch, so `token` says `persist` and `opened` says `keep` too.
 - The token is part of the request. Another person's token never shows these rows.
-- **Sign out with `reset`.** The empty token takes the rows off the screen, and `reset` deletes them from the device.
-- A person who loses access while the device has no connection still sees the stored rows, at every launch, until a request reaches the server. Then an answer 401 or 403 deletes them. Do not use `keep` for rows where that is not acceptable.
-- Rows are stored as plain text in the app's cache folder, and on the web in `localStorage`.
+- **Sign out with `reset`.** The empty token takes the rows off the screen, and `reset` deletes them from the device. On the web, another tab that was open during the `reset` stores no answers until it is loaded again.
+- **Empty the token before you set another person's.** A resource keeps its last answer while it asks again, with or without `keep`. If the token goes from one person's directly to another's, the first person's rows stay on the screen until the new answers arrive.
+- A person who loses access while the device has no connection still sees the stored rows, at every launch, until a request reaches the server. Then an answer 401 or 403 to any request with `keep` deletes all stored answers. Do not use `keep` for rows that nobody may see after they lose access.
+- **Put a `when` on a request that the server refuses for some people,** if the resource says `keep`. Each 401 or 403 to it would delete the other stored answers too.
+- **The server can turn `keep` off without a message.** An answer with `Cache-Control: no-store` or `Vary: *` is not stored, and it deletes the one before it. If a launch without a connection shows nothing, look at this header first.
+- **Give every error a status other than 2xx.** An error with status 200 that fits the declared type is an answer like any other, so it replaces the good rows on the device. If the server has to answer so, let it send `no-store`, which deletes the rows and stores nothing.
+- Rows and a `persist` token are stored as plain text, on the web in `localStorage`. A web setting with the scope `window` stays in its tab, so an answer that was asked with one is not stored.
+- An answer longer than 256 KiB is not stored. All of them together can take 512 KiB. Past that, the web drops the oldest ones.
+- A development build of a web page stores no answers, but it does keep `persist` states. Try `keep` there with `exact build web --release`.
 
 ### Limit how long a request may take
 

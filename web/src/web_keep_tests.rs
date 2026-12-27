@@ -84,6 +84,9 @@ globalThis.localStorage = {{
 }};
 
 {kept_js}
+const live = k => JSON.parse(store.get(k) ?? '{{}}').b !== undefined;
+const stored = keptPersist, heard = keptHeard;
+keptPersist = (i, req, reply) => {{ keptNote(req); heard(i, req, reply); stored(i, req, reply); }};
 
 // B1: Non-truncating 128-bit hash on >1 KiB GraphQL bodies with identical prefixes.
 const bigPrefix = 'query CollectionProducts($handle:String!){{collection(handle:$handle){{' + 'a '.repeat(600) + '}}}}';
@@ -111,28 +114,29 @@ if (JSON.stringify(rowBad.value) !== '["fallback"]') throw Error('corrupt payloa
 // B3: no-store and Vary: * scrub pre-existing entry and refuse storage.
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'A' }}), cc: '', vary: '' }});
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Secret' }}), cc: 'private, No-Store', vary: '' }});
-if (store.has(keptKey(0, req1))) throw Error('no-store failed to scrub stale entry');
+if (live(keptKey(0, req1))) throw Error('no-store failed to scrub stale entry');
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'A' }}), cc: '', vary: '' }});
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Star' }}), cc: 'max-age=60', vary: 'Accept, *' }});
-if (store.has(keptKey(0, req1))) throw Error('Vary: * failed to scrub stale entry');
+if (live(keptKey(0, req1))) throw Error('Vary: * failed to scrub stale entry');
 
-// A refusal removes the entry of its request and shows the first value again.
+// A refusal removes every entry and shows the first value again.
 keptPersist(0, req1, {{ status: 200, body: JSON.stringify({{ title: 'Mens' }}), cc: '', vary: '' }});
 keptPersist(0, req2, {{ status: 200, body: JSON.stringify({{ title: 'Womens' }}), cc: '', vary: '' }});
 const refused = {{ value: ['first'], answered: 'mens', decode: v => [v.title] }};
 keptHydrate(0, refused, req1);
-keptRefuse(0, req1, refused);
+keptHeard(0, req1, {{ status: 401 }});
+keptRefuse(0, refused);
 if (refused.value[0] !== 'first' || refused.answered !== null) throw Error('a refused answer still shows');
-if (store.has(keptKey(0, req1)) || !store.has(keptKey(0, req2))) throw Error('a refusal must remove its own entry');
+if (live(keptKey(0, req1)) || live(keptKey(0, req2))) throw Error('a refusal must remove every entry');
 const excluded = {{ value: ['other'] }};
 keptHydrate(1, excluded, req1);
-keptRefuse(1, req1, excluded);
+keptRefuse(1, excluded);
 if (excluded.value[0] !== 'other') throw Error('a refusal changed an excluded resource');
 
 // B4: Stale plan digest eviction & 512 KiB total quota cap + 256 KiB single-entry cap.
 store.set('exact:kept:v1:000000000000:0:deadbeef', JSON.stringify({{ t: 1, b: '{{}}' }}));
 keptPersist(0, req1, {{ status: 200, body: 'x'.repeat(262145), cc: '', vary: '' }});
-if (store.has(keptKey(0, req1))) throw Error('>256 KiB entry was stored');
+if (live(keptKey(0, req1))) throw Error('>256 KiB entry was stored');
 for (let i = 0; i < 6; i++) {{
   const r = {{ method: 'GET', url: 'https://api.example/' + i, headers: [], body: '' }};
   keptPersist(0, r, {{ status: 200, body: JSON.stringify({{ d: 'a'.repeat(150000), i }}), cc: '', vary: '' }});
@@ -164,7 +168,7 @@ console.log('OK_1240_006');
 /// The key covers each header as it is sent, so a token from a parameter can be in one. A
 /// kept secret never is.
 #[test]
-fn an_answer_to_a_request_with_a_token_parameter_is_stored() {
+fn the_last_ask_of_a_request_with_a_token_parameter_decides_what_is_stored() {
     let source = r#"type Job = { title: string }
 api jobs:
   url "https://api.example"
@@ -188,7 +192,38 @@ component App:
         "{key}
 const asked = token => ({{ method: 'POST', url: '/jobs', headers: [['Authorization', 'Bearer ' + token]], body: '{{}}' }});
 if (keptKey(0, asked('alice')) === keptKey(0, asked('bob'))) throw Error('two people share a key');
-if (keptKey(0, asked('alice')) !== keptKey(0, asked('alice'))) throw Error('one request has two keys');"
+if (keptKey(0, asked('alice')) !== keptKey(0, asked('alice'))) throw Error('one request has two keys');
+const store = new Map();
+globalThis.localStorage = {{ get length() {{ return store.size; }}, key: i => [...store.keys()][i] ?? null,
+  getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) }};
+let now = 0;
+Date.now = () => now;
+const ask = (token, at) => {{ const req = asked(token); now = at; keptNote(req); return req; }};
+const reply = (req, body) => {{ now = 100; const answer = {{ status: 200, body, cc: body ? '' : 'no-store', vary: '' }};
+  keptHeard(0, req, answer); keptPersist(0, req, answer); }};
+const texts = () => [...store.values()].map(v => JSON.parse(v).b).join();
+const expect = (want, why) => {{ if (texts() !== want) throw Error(why + ': ' + texts()); }};
+// One tab asks at 1 and another at 2, and the answers arrive the other way round.
+const [early, late] = [ask('alice', 1), ask('alice', 2)];
+reply(late, 'new');
+reply(early, 'old');
+expect('new', 'an older answer replaced a newer one');
+// A token that was renewed leaves no second copy, and its own late answer comes to nothing.
+const before = ask('alice', 3);
+reply(ask('renewed', 4), 'renewed');
+expect('renewed', 'a copy stayed under the earlier token');
+reply(before, 'old');
+expect('renewed', 'an answer to the earlier token replaced a newer one');
+// A refusal deletes the answer, and one from before it does not bring it back.
+const slow = ask('renewed', 5);
+reply(ask('renewed', 6), '');
+expect('', 'a refused answer stayed');
+reply(slow, 'old');
+expect('', 'an answer from before the refusal came back');
+reply(ask('renewed', 7), 'back');
+expect('back', 'an answer after the refusal was not stored');
+reply(asked('renewed'), 'unknown');
+expect('back', 'an answer to an ask that nobody noted was stored');"
     );
     let output = Command::new("bun").args(["-e", &script]).output().unwrap();
     let error = String::from_utf8_lossy(&output.stderr);
