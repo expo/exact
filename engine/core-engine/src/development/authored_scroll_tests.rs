@@ -475,6 +475,29 @@ fn orientation_resolves_after_resize_handlers_settle() {
 }
 
 #[test]
+fn truncation_settles_before_the_next_press_in_an_authored_test() {
+    let source = r#"component App:
+  state long = false
+  state reports = ""
+  action record(truncated: bool):
+    reports = `${reports}${truncated},`
+  action toggle:
+    long = !long
+  view:
+    column:
+      p (long ? "one two three four five six seven eight nine ten" : "one") width=80 height=40 flex-shrink=0 overflow="hidden" font-size=16 line-clamp=2 truncationchange=record
+      button "Toggle" press=toggle testId="toggle"
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let reports = ["reports".into()];
+    assert_eq!(engine.state(&reports).unwrap(), [r#""false,""#]);
+    press(&mut engine, "toggle");
+    assert_eq!(engine.state(&reports).unwrap(), [r#""false,true,""#]);
+    press(&mut engine, "toggle");
+    assert_eq!(engine.state(&reports).unwrap(), [r#""false,true,false,""#]);
+}
+
+#[test]
 fn a_resize_reports_the_content_box_once_per_size_and_mount() {
     let source = r#"component App:
   state shown = true

@@ -61,6 +61,17 @@ impl Page {
     }
 
     fn with_host(label: &str, style: &[(P, V)], width: i32, host: Host) -> Self {
+        let driver = with_typography(crate::driver_block_without_inline()).unwrap();
+        Self::with_driver(label, style, width, host, driver)
+    }
+
+    fn with_driver(
+        label: &str,
+        style: &[(P, V)],
+        width: i32,
+        host: Host,
+        driver: Box<dyn exact_core::layout_seam::LayoutDriver>,
+    ) -> Self {
         let asked = Rc::new(Cell::new(0));
         let count = asked.clone();
         let mut session = SessionInputs {
@@ -71,7 +82,6 @@ impl Page {
             ..SessionInputs::from(1)
         }
         .session();
-        let driver = with_typography(crate::driver_block_without_inline()).unwrap();
         session.set_layout_driver(Some(driver));
         let [mut root, mut text] = [SlotId::initial(0); 2];
         session
@@ -260,6 +270,57 @@ fn cut(page: &Page) -> bool {
     page.session.layout_driver().unwrap().cuts_text(page.text)
 }
 
+#[test]
+fn a_fixed_box_reports_both_changes_of_its_text() {
+    let style = [
+        FONT,
+        (P::WIDTH, V::Length(110 * 64)),
+        (P::HEIGHT, V::Length(40 * 64)),
+        (P::SHRINK, V::Factor(0)),
+        (P::OVERFLOW_X, V::Keyword(1)),
+        (P::OVERFLOW_Y, V::Keyword(1)),
+        (P::LINE_CLAMP, V::Integer(2)),
+    ];
+    let short = "one two three four";
+    let long = "one two three four five six seven";
+    for (first, next, before) in [(short, long, false), (long, short, true)] {
+        let mut page = Page::new(first, &style, 110 * 64);
+        assert_eq!(cut(&page), before);
+        page.rename(next, 110 * 64);
+        assert_eq!(cut(&page), !before, "{next}");
+    }
+}
+
+#[test]
+fn measured_and_shaped_lines_report_the_same_cuts() {
+    let nowrap = (P::WHITE_SPACE, V::Keyword(2));
+    let pre = (P::WHITE_SPACE, V::Keyword(4));
+    let end = (P::TEXT_OVERFLOW, V::Keyword(1));
+    let hidden = (P::OVERFLOW_X, V::Keyword(1));
+    let clamp = (P::LINE_CLAMP, V::Integer(2));
+    let low = (P::HEIGHT, V::Length(20 * 64));
+    let text = "one two three four";
+    let width = 110 * 64;
+    for (style, expected) in [
+        (&[nowrap, end, hidden][..], true),
+        (&[pre, end, hidden], true),
+        (&[nowrap, end], false),
+        (&[clamp, low], true),
+        (&[clamp], false),
+    ] {
+        let rules: Vec<_> = [FONT, (P::LINE_HEIGHT, V::Length(20 * 64))]
+            .into_iter()
+            .chain(style.iter().copied())
+            .collect();
+        let shaper = exact_layout::DeterministicShaper { em: 8. };
+        let driver = crate::driver_all_with_inline(Rc::new(std::cell::RefCell::new(shaper)));
+        let shaped = Page::with_driver(text, &rules, width, host, driver);
+        assert!(shaped.session.glyph_lines(shaped.text).is_some());
+        let measured = Page::new(text, &rules, width);
+        assert_eq!([cut(&measured), cut(&shaped)], [expected; 2], "{style:?}");
+    }
+}
+
 /// "one two three four" is 144 px long, and "one two three" 104 px.
 #[test]
 fn a_text_is_cut_when_its_box_does_not_show_all_its_lines() {
@@ -296,7 +357,11 @@ fn a_line_that_does_not_wrap_is_cut_when_it_is_wider_than_its_box() {
     let ellipsis = (P::TEXT_OVERFLOW, V::Keyword(1));
     let middle = (P::TEXT_OVERFLOW, V::Keyword(2));
     let at = |width: i32, style: &[(P, V)]| {
-        let style: Vec<_> = [FONT].iter().chain(style).copied().collect();
+        let style: Vec<_> = [FONT, (P::OVERFLOW_X, V::Keyword(1))]
+            .iter()
+            .chain(style)
+            .copied()
+            .collect();
         cut(&Page::new("word word", &style, width))
     };
     for end in [ellipsis, middle] {

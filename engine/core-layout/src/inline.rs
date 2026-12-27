@@ -503,44 +503,12 @@ pub(crate) fn encode_glyph_lines(
     exact_scene::exgl::encode_base64(&exact_scene::exgl::encode_v3(&doc))
 }
 
-/// Whether shaped lines end before the text does, or the only line is wider than its box.
-fn cuts_lines(lines: &[LineRecord], style: &ComputedStyle, width: f32, end: usize) -> bool {
-    let rows = style.typography();
-    if rows.clamp > 0 {
-        return lines.len() == rows.clamp as usize
-            && lines.last().is_some_and(|line| line.source.end < end);
-    }
-    let one = rows.whitespace == 2 && style.overflow[0] == 1 && rows.overflow != 0;
-    one && width > 0. && matches!(lines, [line] if line.used.raw() as f32 / 64. > width)
-}
-
-/// The space that a shaped text keeps free at its left and right, in 1/64 px.
-fn side_insets(meta: &NodeMeta) -> (i32, i32) {
-    match meta.interior.as_deref() {
-        Some(LayoutInterior::FieldInsets([_, right, _, left])) => (*left, *right),
-        _ => (0, 0),
-    }
+/// A full last line need not be the end of the paragraph.
+pub(super) fn clamped(lines: &[LineRecord], limit: usize, end: impl FnOnce() -> usize) -> bool {
+    limit > 0 && lines.len() == limit && lines.last().is_some_and(|line| line.source.end < end())
 }
 
 impl CoreLayoutDriver {
-    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-    pub(crate) fn shaped_text_is_cut(&self, id: SlotId, meta: &NodeMeta) -> bool {
-        let Some(&lines) = (self.inline.as_ref()).and_then(|inline| inline.lines.get(&id)) else {
-            return false;
-        };
-        let end = match self.text_runs.get(&id).filter(|runs| !runs.is_empty()) {
-            Some(runs) => runs.iter().map(|run| run.text.len()).sum(),
-            None => {
-                let transform = meta.style.text_transform();
-                exact_core::style_ir::apply_text_transform(&meta.text, transform).len()
-            }
-        };
-        let (left, right) = side_insets(meta);
-        let width = (meta.size.width.raw() - left.saturating_add(right)).max(0) as f32 / 64.;
-        self.job
-            .with_lines(lines, |lines| cuts_lines(lines, &meta.style, width, end))
-    }
-
     fn language(&self, language: exact_core::style_ir::Language) -> Lang {
         match &self.inline {
             Some(inline) if exact_core::style_ir::TEXT_LANGUAGE => {
@@ -887,18 +855,31 @@ impl CoreLayoutDriver {
             let transform = meta.style.text_transform();
             exact_core::style_ir::apply_text_transform(&meta.text, transform).into_owned()
         };
+        let typo = meta.style.typography();
         // The host cuts a line in its middle, and needs the whole text for that.
-        if meta.style.text_overflow() == 2 {
+        if typo.overflow == 2 {
             return None;
         }
-        let (left, right) = side_insets(meta);
+        let clamp_limit = typo.clamp as usize;
+        let single_line_ellipsis = clamp_limit == 0
+            && typo.whitespace == 2
+            && meta.style.overflow[0] == 1
+            && typo.overflow == 1;
+        let (left, right) = match meta.interior.as_deref() {
+            Some(LayoutInterior::FieldInsets([_, right, _, left])) => (*left, *right),
+            _ => (0, 0),
+        };
         let insets = left.saturating_add(right);
         let width = (meta.size.width.raw() - insets).max(0) as f32 / 64.;
         let env_rev = inline.env_revision;
         let shaper_rc = &inline.shaper;
         Some(self.job.with_lines(lines_id, |records| {
-            let cut = cuts_lines(records, &meta.style, width, source_text.len());
-            let ellipsis = cut.then(|| {
+            let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
+            let single_line_overflow = single_line_ellipsis
+                && width > 0.
+                && records.len() == 1
+                && records[0].used.raw() as f32 / 64. > width;
+            let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let lang = self.language(meta.style.typography().language);
                 let style = text_style(meta.kind, &meta.style, lang);
                 let input = exact_text::shaping::block_ellipsis(&style, env_rev);

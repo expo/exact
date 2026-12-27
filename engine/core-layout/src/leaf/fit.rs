@@ -289,7 +289,9 @@ impl MeasureLeaf for FittingLeaf {
 /// The size of a text in its settled box, or 0 for its own size, and its first baseline there.
 pub(crate) fn settled(driver: &CoreLayoutDriver, meta: &NodeMeta) -> Option<[i32; 2]> {
     meta.style.text_fit()?;
-    let (leaf, [width, height]) = driver.settled_leaf(meta)?;
+    let key = meta.key?;
+    let leaf = driver.job.tree().measured_leaf(key)?;
+    let [width, height] = driver.content_room(key)?;
     // The leaf keeps the text it measured in this box.
     driver.asked.shrunk.set([0; 2]);
     driver.asked.height.set(Some(height.raw()));
