@@ -1017,6 +1017,42 @@ ${follow}  view:
   expect(new URL(page.url()).pathname).toBe('/login');
 });
 
+published('cutting a background stack still requires a reset for a refused root', 'guard-cut', `routes nav:
+  tab home "/" render=client
+  tab other "/other" render=client:
+    secret "/other/secret" render=client
+      when allowed else redirect login
+  tab account "/account" render=client
+    when allowed else redirect login
+  login "/login" render=client
+component App:
+  state allowed = true
+  action visit(url: string):
+    nav = open(nav, url)
+  action refuse:
+    allowed = false
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      text \`Visit \${top(nav).id}\` testId="visit"
+      button "Secret" press=visit("/other/secret") testId="secret"
+      button "Login" press=visit("/login") testId="login"
+      button "Refuse" press=refuse testId="refuse"
+`, '/', async page => {
+  const click = id => page.getByTestId(id).click();
+  const visit = () => page.getByTestId('visit').textContent();
+  await click('secret');
+  expect(page.url()).toEndWith('/other/secret');
+  await click('login');
+  expect(page.url()).toEndWith('/login');
+  const before = await visit();
+  await click('refuse');
+  expect(page.url()).toEndWith('/login');
+  const reset = await visit();
+  expect(reset).not.toBe(before);
+  await click('refuse');
+  expect(await visit()).toBe(reset);
+});
+
 for (const target of ['login', 'join']) {
   published(`a refusal keeps the visit only at the same address when the second tab names ${target}`, `guard-visit-${target}`, `routes nav:
   tab home "/" render=client

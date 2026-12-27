@@ -524,6 +524,44 @@ component App:
 }
 
 #[test]
+fn cutting_a_background_stack_still_requires_a_reset_for_a_refused_root() {
+    let source = r#"
+routes nav:
+  tab home "/"
+  tab other "/other":
+    secret "/other/secret"
+      when allowed else redirect login
+  tab account "/account"
+    when allowed else redirect login
+  login "/login"
+component App:
+  state allowed = true
+  action visit(url: string):
+    nav = open(nav, url)
+  action refuse:
+    allowed = false
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text `Visit ${top(nav).id}` testId="visit"
+      button "Secret" press=visit("/other/secret") testId="secret"
+      button "Login" press=visit("/login") testId="login"
+      button "Refuse" press=refuse testId="refuse"
+"#;
+    let mut engine = opened(source, "/");
+    press(&mut engine, "secret");
+    assert_eq!(engine.url(), "/other/secret");
+    press(&mut engine, "login");
+    assert_eq!(engine.url(), "/login");
+    let before = engine.navigation_epoch();
+    press(&mut engine, "refuse");
+    assert_eq!(engine.url(), "/login");
+    let reset = engine.navigation_epoch();
+    assert_ne!(reset, before);
+    press(&mut engine, "refuse");
+    assert_eq!(engine.navigation_epoch(), reset);
+}
+
+#[test]
 fn a_refused_tab_keeps_nothing_of_the_last_person() {
     // The view can ask the first guard. The page of the second one stays mounted.
     for guard in [r#"person != """#, r#"person != "" && zero + 1 == 1"#] {
@@ -581,11 +619,14 @@ component Account:
             assert_eq!(router(&engine), first, "nobody has opened the tab");
             // The address that a refused visitor asked for does not wait for the next person.
             press(&mut engine, "find");
-            assert_ne!(engine.url(), "/account?q=private");
-            press(&mut engine, "home");
-            assert!(!router(&engine).contains("private"));
+            assert_eq!(engine.url(), "/login?next=%2Faccount%3Fq%3Dprivate%23part");
             press(&mut engine, "home");
             assert_eq!(engine.url(), "/");
+            let home = router(&engine);
+            assert!(
+                !home.contains("private") && !home.contains("part"),
+                "{home}"
+            );
             press(&mut engine, "ann");
             press(&mut engine, open);
             press(&mut engine, "write");

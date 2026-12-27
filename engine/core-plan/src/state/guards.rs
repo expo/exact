@@ -421,7 +421,7 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         if refusal.is_some() {
             return None;
         }
-        if orig.is_some() || !same_place(&router, &next_router) {
+        if redirected_any || !same_place(&router, &next_router) {
             router = next_router;
             redirected_any = true;
             is_reset = true;
