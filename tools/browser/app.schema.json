@@ -7,8 +7,10 @@
     "app"
   ],
   "if": {
-    "required": ["worlds"],
-    "properties": { "worlds": { "required": ["world"] } }
+    "anyOf": [
+      { "required": ["worlds"], "properties": { "worlds": { "required": ["world"] } } },
+      { "required": ["surfaces"], "properties": { "surfaces": { "minProperties": 1 } } }
+    ]
   },
   "then": {
     "properties": {
@@ -687,7 +689,7 @@
         "type": "string",
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$"
       },
-      "description": "Canvases that the app's own Rust draws on iOS, macOS, Linux and the web (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
+      "description": "Canvases that the app's own Rust draws on iOS, macOS, Android, Linux and the web (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
       "x-ios-impact": "native-binary"
     },
     "worlds": {
@@ -2243,7 +2245,7 @@
               "type": "integer",
               "minimum": 29,
               "maximum": 36,
-              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. An app with an embedded world requires at least 30 and defaults to 33."
+              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. An app with an embedded world or app surfaces requires at least 30 and defaults to 33."
             },
             "notificationChannels": {
               "type": "array",

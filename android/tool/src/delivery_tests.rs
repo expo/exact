@@ -88,7 +88,7 @@ struct Staged {
     dir: tempfile::TempDir,
 }
 
-const FACTS: &str = "cleartext=0\nopen-url=0\nworld=\nimages=1\nvideo=0\nmaterial-sp=14,16\n";
+const FACTS: &str = "cleartext=0\nopen-url=0\ndrawn=\nimages=1\nvideo=0\nmaterial-sp=14,16\n";
 
 impl Staged {
     fn new() -> Self {
@@ -256,10 +256,10 @@ fn a_hybrid_build_refuses_by_name_what_an_update_cannot_serve() {
     let staged = Staged::new();
     let error = refusal(&staged, &FACTS.replace("open-url=0", "open-url=1"));
     assert!(error.contains("openURL"), "{error}");
-    let error = refusal(&staged, &FACTS.replace("world=", "world=orbit"));
-    assert!(error.contains("a world"), "{error}");
-    let error = refusal(&staged, &FACTS.replace("world=", "worlds="));
-    assert!(error.contains("needs world=<value>"), "{error}");
+    let error = refusal(&staged, &FACTS.replace("drawn=", "drawn=surfaces"));
+    assert!(error.contains("a world or surfaces"), "{error}");
+    let error = refusal(&staged, &FACTS.replace("drawn=", "draws="));
+    assert!(error.contains("needs drawn=<value>"), "{error}");
     let requests = staged.dir.path().join("assets/launch.exls");
     std::fs::write(requests, b"requests").unwrap();
     let error = refusal(&staged, FACTS);
