@@ -137,7 +137,7 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
-fn seeded_window_capture_requires_its_own_grant_on_macos() {
+fn seeded_window_capture_requires_its_own_grant_on_macos_and_windows() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let manifest = app.join("app.json");
@@ -154,14 +154,30 @@ fn seeded_window_capture_requires_its_own_grant_on_macos() {
     let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
     doc["grants"] = serde_json::json!(["device.screen-capture"]);
     fs::write(&manifest, doc.to_string()).unwrap();
-    let out = check("macos");
-    assert_ne!(out.verdict, Verdict::Pass);
-    assert!(format!("{:?}", out.findings).contains("device.window-capture"));
+    for host in ["macos", "windows"] {
+        let out = check(host);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        assert!(
+            format!("{:?}", out.findings).contains("device.window-capture"),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
     doc["grants"] = serde_json::json!(["device.window-capture"]);
     fs::write(&manifest, doc.to_string()).unwrap();
-    let out = check("macos");
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    assert_ne!(check("ios").verdict, Verdict::Pass);
+    for host in ["macos", "windows"] {
+        let out = check(host);
+        assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+    }
+    for host in ["linux", "ios", "web", "android"] {
+        let out = check(host);
+        let why = format!("{:?}", out.findings);
+        assert!(why.contains("window-capture"), "{host}: {why}");
+        if host != "web" {
+            assert!(why.contains("macOS or Windows"), "{host}: {why}");
+        }
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+    }
 }
 
 #[test]
@@ -852,12 +868,13 @@ test "a folder is listed and kept":
 fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
-    let write = |grants: &str| {
+    let write_for = |hosts: &str, grants: &str| {
         let manifest = format!(
-            r#"{{"app":{{"id":"example.site","name":"Site"}},"packages":["local/process"],"grants":[{grants}]}}"#
+            r#"{{"app":{{"id":"example.site","name":"Site"}},"host":{{{hosts}}},"packages":["local/process"],"grants":[{grants}]}}"#
         );
         fs::write(app.join("app.json"), manifest).unwrap();
     };
+    let write = |grants: &str| write_for("", grants);
     fs::write(
         app.join("app.json"),
         r#"{"app":{"id":"example.site","name":"Site"}}"#,
@@ -874,7 +891,9 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     assert_eq!(page, ran);
     let check = |page: &str, host: &str| {
         fs::write(app.join("app.contract"), page).unwrap();
-        let out = exact_cli::run(&["check".into(), host.into()], app);
+        let words = format!("check {host}");
+        let words: Vec<_> = words.split_whitespace().map(String::from).collect();
+        let out = exact_cli::run(&words, app);
         (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
     };
     for (grants, remedy) in [
@@ -910,5 +929,22 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
             !passed && said.contains("runs programs on Linux") && said.contains(instead),
             "{host}: {said}"
         );
+        // A host that never runs the module needs no grant for it.
+        for grants in ["", r#""process.run git""#] {
+            write(grants);
+            let (passed, said) = check(page, host);
+            assert!(!passed && said.contains("runs programs on Linux"), "{said}");
+            assert!(!said.contains("manifest-grant-missing"), "{host}: {said}");
+        }
+        write(r#""process.run git","process.run node""#);
     }
+    // Without a host in the command, those of app.json count.
+    let widens = "Add `node` to `process.run git`";
+    write_for(r#""macos":{}"#, r#""process.run git""#);
+    let (passed, said) = check(page, "");
+    assert!(!passed && said.contains("runs programs on Linux"), "{said}");
+    assert!(!said.contains(widens), "{said}");
+    write_for(r#""linux":{},"macos":{}"#, r#""process.run git""#);
+    let (passed, said) = check(page, "");
+    assert!(!passed && said.contains(widens), "{said}");
 }
