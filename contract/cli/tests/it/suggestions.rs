@@ -48,7 +48,7 @@ fn a_host_without_suggestions_refuses_the_list_by_name() {
             &["web", "linux", "windows"][..],
             "the slider moves by `step`",
         ),
-        (FRUIT, &["web"][..], button),
+        (FRUIT, &["web", "ios"][..], button),
         (&day, &["web"][..], button),
         (&time, &["web"][..], button),
         (&moment, &["web"][..], button),

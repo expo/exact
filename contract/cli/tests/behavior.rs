@@ -679,20 +679,31 @@ fn textarea_keyboard_dismissal_is_for_ios_and_ignored_on_the_web() {
     let source = r#"component App:
   state definition = "Acorn"
   view:
-    textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition"
+    scroll height=300 keyboardDismissMode="on-drag":
+      input bind=definition aria-label="Word"
+      textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition"
 "#;
+    let compile = |source: &str| contract::compile_path_source_mapped(path, source).unwrap();
+    let (plan, map) = compile(source);
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
+    // The drag of a scroller around a field needs no text view.
+    let (scroller, _) = compile(&source.replace("keyboardDismissMode=\"interactive\" ", ""));
     for &host in contract::MODULE_TARGETS {
-        let result = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "ios" | "web") {
-            result.unwrap();
-        } else {
-            let errors = result.err().expect(host);
-            let error = &errors[0];
-            assert_eq!(error.span.line, 4);
+        contract::check_plan_target(&scroller, host, None, path).unwrap();
+        let checked = session.check_target(path, Some(host), &mut Default::default());
+        let built = contract::check_plan_target(&plan, host, Some(&map), path);
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        for (result, line) in [(checked.map(drop), 6), (built, 6), (saved, 0)] {
+            if matches!(host, "ios" | "web") {
+                result.unwrap();
+                continue;
+            }
+            let errors = result.unwrap_err();
+            assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+            assert_eq!(errors[0].span.line, line, "{host}");
             for word in [host, "textarea", "keyboardDismissMode", "Omit", "blur()"] {
-                assert!(error.message.contains(word), "{error}");
+                assert!(errors[0].message.contains(word), "{}", errors[0]);
             }
         }
     }

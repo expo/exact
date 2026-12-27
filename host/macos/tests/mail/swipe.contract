@@ -8,6 +8,9 @@ component App:
   state gap = 1
   state wide = 320
   state swiping = true
+  state cues = true
+  action change:
+    cues = !cues
   action grade(delta: number):
     score = score + delta
   action note(what: string):
@@ -34,7 +37,7 @@ component App:
   view:
     scroll testId="page" width=400 height=640:
       column gap=8 height=1200:
-        box testId="card" width=320 height=60 gesture="swipe(both, knee=64)" swipeleft=grade(-1) swiperight=grade(1) pointermove=follow translate=`${slide}px 0px`:
+        box testId="card" width=320 height=60 gesture=(cues ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)") swipeleft=grade(-1) swiperight=grade(1) pointermove=follow translate=`${slide}px 0px`:
           text "Drag either way"
         button testId="flip" width=320 height=40 gesture="swipe(right)" swiperight=note("R") press=note("F") box-shadow="0 2px 6px #00000080":
           text "Flip"
@@ -56,6 +59,7 @@ component App:
             box testId=`row-${row}` width=320 height=30 gesture="swipe(left)" swipeleft=remove(row):
               text row
         row gap=8:
+          button "Cues" press=change testId="cues"
           button "Home" press=home testId="home"
           button "Stop" press=stop testId="stop"
           button "Watch" press=watch testId="watch"
