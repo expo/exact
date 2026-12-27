@@ -699,3 +699,43 @@ fn a_scroll_view_stops_waiting_when_the_press_in_a_photo_fails() {
     step(2, 1, 40.0, 1.6);
     assert!(!failed(2));
 }
+
+#[test]
+fn swipe_cues_cross_the_apple_bridge_in_both_directions() {
+    for sign in [-1., 1.] {
+        for (option, back, expected) in [
+            ("", true, &[3][..]),
+            (", haptic=outward", true, &[3]),
+            (", haptic=both", true, &[1, 1]),
+            (", haptic=none", false, &[]),
+        ] {
+            let mut s = AppleGestureSession::new();
+            s.register_dsl(5, &format!("swipe(both, knee=64{option})"))
+                .unwrap();
+            let mut time = 0.;
+            let mut step = |phase, x| {
+                time += 0.1;
+                s.step_pointer(PointerSample::new(1, phase, sign * x, 0., time), &[5])
+                    .unwrap();
+            };
+            step(PointerPhase::Down, 0.);
+            // The first five points clear recognition slop.
+            step(PointerPhase::Move, 5.);
+            if back {
+                for x in [64., 63., 65., 62., 90., 30.] {
+                    step(PointerPhase::Move, x + 5.);
+                }
+                step(PointerPhase::Up, 35.);
+            } else {
+                step(PointerPhase::Move, 95.);
+                step(PointerPhase::Up, 95.);
+            }
+            let mut cues = [0; 8];
+            let n = unsafe {
+                exact_gesture_take_haptics((&raw mut s).cast(), cues.as_mut_ptr(), cues.len())
+            };
+            assert_eq!(&cues[..n], expected, "{sign} {option}");
+            assert_eq!(s.take_commits().len(), usize::from(!back));
+        }
+    }
+}
