@@ -288,6 +288,10 @@ private fun hitTestNode(
         (effH <= 0f || node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)
     if (outside && !onFieldPath) return false
     val cutByCorner = ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, effH)
+    if (INLINE_ATOMS && !hovers && inside && !cutByCorner && !node.inert && out.pressAtom(node, sx, sy, nx, ny)) {
+        if (TEXT_SELECTION && scene.selectable(node)) out.textId = node.id
+        return true
+    }
     if (INLINE_CONTROLS && inside && !cutByCorner && out.pressInline(scene, node, sx, sy, nx, ny)) return true
     val childX = if (node.isScrollable) nx + node.scrollX else nx
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
@@ -361,10 +365,6 @@ private fun hitTestNode(
         if (!node.isDisabled) out.nativeViewId = node.id
         out.hitAny = true
         out.include(node)
-        return true
-    }
-    if (INLINE_ATOMS && !hovers && out.pressAtom(node, sx, sy, nx, ny)) {
-        if (TEXT_SELECTION && scene.selectable(node)) out.textId = node.id
         return true
     }
     if (TEXT_SELECTION && scene.selectable(node)) {

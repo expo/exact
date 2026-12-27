@@ -6,8 +6,7 @@ use super::{
 };
 use exact_core_plan::{node_bindings, AtomLength, AtomPaint, AtomRoom, BindingKey};
 use exact_kernel_style::{
-    generated::{NodeType, PropId},
-    ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
+    generated::PropId, ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
 };
 use exact_plan::Plan;
 use serde_json::Value;
@@ -26,19 +25,8 @@ pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> 
     if !exact_core_plan::atom_faces(plan) {
         return Ok(());
     }
-    let mut cache = Default::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
-    let nested = plan.nodes.iter().any(|node| {
-        node_bindings(plan, &node).any(|b| b.is_prop(PropId::AtomFaces))
-            && mounts
-                .ancestors(&node)
-                .iter()
-                .any(|&id| plan.node(id).node_type == NodeType::Text as u8)
-    });
     Err(if exact_core_plan::field_atoms(plan) {
         "prop.atomFaces: Android draws atoms in a `text`, not in a `textarea`. Remove `atoms` and `atomFaces` from the field."
-    } else if nested {
-        "prop.atomFaces: Android draws atoms in a `text` that is not inside another. Move it out, or remove `atoms` and `atomFaces`."
     } else if tier2 {
         "prop.atomFaces: Tier-2 text cannot draw them. Remove them, or the styles that need Tier-2 text."
     } else {

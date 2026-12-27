@@ -43,7 +43,7 @@ private class Block(val node: SceneNode, val base: Int, val text: String) {
     val limit get() = base + text.length
 }
 
-private class Document(val owner: SceneNode, scene: SceneState) {
+private class Document(val owner: SceneNode, private val scene: SceneState) {
     val blocks = linkedMapOf<SceneNode, Block>()
     val stamp = scene.applyStamp
     val text = buildString {
@@ -63,7 +63,7 @@ private class Document(val owner: SceneNode, scene: SceneState) {
 
     fun atom(offset: Int): IntRange? {
         val block = blocks.values.firstOrNull { offset in it.base..it.limit } ?: return null
-        val local = block.node.atomAround(offset - block.base) ?: return null
+        val local = scene.atomAround(block.node, offset - block.base) ?: return null
         return block.base + local.first..block.base + local.last
     }
 
@@ -79,9 +79,8 @@ private class Document(val owner: SceneNode, scene: SceneState) {
             val start = maxOf(range.start, block.base)
             val end = minOf(range.end, block.limit)
             if (start < end) {
-                if (INLINE_ATOMS && block.node.children.isEmpty()) {
-                    append(block.node.atomSource(start - block.base, end - block.base))
-                } else append(text, start, end)
+                if (INLINE_ATOMS) append(scene.atomSource(block.node, start - block.base, end - block.base))
+                else append(text, start, end)
             }
             if (block.limit in range.start until range.end) append('\n')
         }
@@ -280,9 +279,9 @@ internal class TextSelection(
         !INLINE_ATOMS -> null
         TEXT_GROUPS -> { offset ->
             val doc = document
-            if (doc == null) node.atomAround(offset) else doc.atom(offset)
+            if (doc == null) scene.atomAround(node, offset) else doc.atom(offset)
         }
-        else -> node::atomAround
+        else -> { offset -> scene.atomAround(node, offset) }
     }
     private val style by lazy { TextView(canvas.context) }
     private val ink by lazy { Paint().also { it.color = style.highlightColor } }
@@ -690,7 +689,7 @@ internal class TextSelection(
     fun copy(range: SelectedText) {
         val text = when {
             TEXT_GROUPS && document != null -> document!!.copy(range)
-            INLINE_ATOMS && node.children.isEmpty() -> node.atomSource(range.start, range.end)
+            INLINE_ATOMS -> scene.atomSource(node, range.start, range.end)
             else -> "$range"
         }
         canvas.context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
@@ -830,7 +829,7 @@ private fun SceneState.speakFrom(canvas: ExactCanvasView, node: SceneNode, text:
         if (shown != null) shown.clear() else tellSelection(canvas, node)
         return
     }
-    val range = SelectedText.between(text, minOf(from, to), maxOf(from, to), if (INLINE_ATOMS) node::atomAround else null)
+    val range = SelectedText.between(text, minOf(from, to), maxOf(from, to), if (INLINE_ATOMS) ({ atomAround(node, it) }) else null)
     val caret = if (from < to) SpokenCaret(node, range.start, range.end) else SpokenCaret(node, range.end, range.start)
     spoken = caret
     (shown ?: TextSelection(this, canvas, node, null)).run {
@@ -851,8 +850,8 @@ private fun SceneState.step(canvas: ExactCanvasView, node: SceneNode, text: Stri
     var (start, end) = segment(text, now?.to ?: if (forward) 0 else text.length, forward, by == AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD)
         ?: return false
     if (INLINE_ATOMS) {
-        node.atomAround(start)?.let { start = it.first }
-        node.atomAround(end)?.let { end = it.last }
+        atomAround(node, start)?.let { start = it.first }
+        atomAround(node, end)?.let { end = it.last }
     }
     val to = if (forward) end else start
     speakFrom(canvas, node, text, if (extends) now?.from ?: if (forward) start else end else to, to)

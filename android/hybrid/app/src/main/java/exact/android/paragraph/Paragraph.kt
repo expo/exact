@@ -93,16 +93,21 @@ internal class InlineStyle(val style: LabelPaint, private val background: Int = 
     companion object {
         /** Draw the backgrounds of the runs, then what [between] draws, then their letters. */
         fun drawApart(layout: Layout, canvas: Canvas, between: () -> Unit) {
-            val runs = (layout.text as Spanned).getSpans(0, layout.text.length, InlineStyle::class.java)
-            for (run in runs) run.showsLetters = false
+            val text = layout.text as Spanned
+            val runs = text.getSpans(0, text.length, InlineStyle::class.java)
+            fun show(backgrounds: Boolean, letters: Boolean) {
+                for (run in runs) {
+                    run.showsBackground = backgrounds
+                    run.showsLetters = letters
+                }
+                if (INLINE_ATOMS) text.showPills(backgrounds, letters)
+            }
+            show(backgrounds = true, letters = false)
             layout.draw(canvas)
             between()
-            for (run in runs) {
-                run.showsLetters = true
-                run.showsBackground = false
-            }
+            show(backgrounds = false, letters = true)
             layout.draw(canvas)
-            for (run in runs) run.showsBackground = true
+            show(backgrounds = true, letters = true)
         }
     }
 
@@ -190,7 +195,7 @@ internal fun SceneNode.paragraphInk(inherited: Int): Int = if (hasTextColor) tex
 private fun SceneState.paintsRuns(node: SceneNode): Boolean {
     for (id in node.children) {
         val run = nodes[id] ?: continue
-        if (run.bgColor ushr 24 != 0 || paintsRuns(run)) return true
+        if (run.bgColor ushr 24 != 0 || INLINE_ATOMS && run.hasPills || paintsRuns(run)) return true
     }
     return false
 }
@@ -226,12 +231,15 @@ internal fun CanvasPrimitives.drawParagraph(
     val layout = obtainLayout(node, width, color) {
         val text = SpannableStringBuilder()
         scene.textRuns(node, accessible = false) { run, background ->
-            val paint = measurer.drawPaintFor(run, run.paragraphInk(color))
+            val letters = run.paragraphInk(color)
+            if (INLINE_ATOMS && appendAtoms(text, node, run, letters, background, width)) return@textRuns
+            val paint = measurer.drawPaintFor(run, letters)
             text.append(node.layoutText(run.text), InlineStyle(paint, background), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         text
     }
     if (canvas == null) return
+    if (INLINE_ATOMS) view?.readyPills(layout)
     if (TEXT_SELECTION && view != null) {
         // The platform draws the background of a run together with its letters, above any highlight.
         if (scene.selectable(node) && scene.paintsRuns(node)) {

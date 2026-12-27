@@ -91,8 +91,8 @@ fn android_canvas_links_the_faces_of_a_text_and_refuses_those_of_a_field() {
     let links = emit("text \"Ask [Sam](who:1)\"", false).unwrap();
     assert!(links.contains("atoms: "), "{links}");
     let inner = "text:\n      text \"By [Sam](who:1)\"";
-    let nested = emit(inner, false).unwrap_err();
-    assert!(nested.contains("not inside another"), "{nested}");
+    let nested = emit(inner, false).unwrap();
+    assert!(nested.contains("atoms: "), "{nested}");
     let field = emit("textarea value=\"[Sam](who:1)\" aria-label=\"To\"", false).unwrap_err();
     assert!(field.contains("not in a `textarea`"), "{field}");
     let tier2 = emit("text \"Ask [Sam](who:1)\" text-align=\"justify\"", true).unwrap_err();

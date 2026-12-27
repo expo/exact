@@ -947,9 +947,11 @@ class ExactCanvasView(
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink(), this)
                     node.text.isNotEmpty() -> {
-                        if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node, shaped = false)
                         if (INLINE_ATOMS) layAtoms(node, textWidth)
-                        primitives.drawTextFast(canvas, node, textWidth, ink())
+                        if (!TEXT_SELECTION || !INLINE_ATOMS || !drawSelectedPills(canvas, node)) {
+                            if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node, shaped = false)
+                            primitives.drawTextFast(canvas, node, textWidth, ink())
+                        }
                     }
                 }
             }

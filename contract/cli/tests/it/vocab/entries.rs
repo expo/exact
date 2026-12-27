@@ -104,7 +104,7 @@ component App:
         ("android", source, false),
         ("android", &format!("{source} atomFaces=faces"), true),
         ("android", &field, false),
-        ("android", &nested, false),
+        ("android", &nested, true),
         ("ios", &nested, true),
         ("web", &field, true),
         ("web", source, true),

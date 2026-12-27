@@ -28,10 +28,15 @@ public abstract class Layout {
         starts.add(text.length());
     }
 
-    /** The runs of a first line, each with its background under its letters. */
+    /** The runs of a first line, each with its background under its letters. A span that replaces letters draws itself. */
     public void draw(Canvas canvas) {
         if (!(source instanceof Spanned spanned)) return;
         for (var span : spanned.getSpans(0, text.length(), MetricAffectingSpan.class)) {
+            if (span instanceof ReplacementSpan place) {
+                int from = spanned.getSpanStart(span);
+                place.draw(canvas, source, from, spanned.getSpanEnd(span), from * 10, 0, 16, 20, new TextPaint(paint));
+                continue;
+            }
             var run = new TextPaint(paint);
             span.updateDrawState(run);
             float left = spanned.getSpanStart(span) * 10, right = spanned.getSpanEnd(span) * 10;
