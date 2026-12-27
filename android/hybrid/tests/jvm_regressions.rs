@@ -267,7 +267,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.extend(
         [
             "android/graphics/Bitmap",
+            "android/graphics/BitmapShader",
             "android/graphics/Matrix",
+            "android/graphics/Shader",
             "android/graphics/Typeface",
             "android/widget/OverScroller",
             "org/json/JSONArray",
@@ -276,6 +278,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FrameFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/MovingPanelTest.java"));
     gestures.push(
@@ -346,6 +349,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.OptionMenusTest"),
         "java OptionMenusTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.ImageFitTest"),
+        "java ImageFitTest",
     );
     run_checked(
         jdk.command("java")

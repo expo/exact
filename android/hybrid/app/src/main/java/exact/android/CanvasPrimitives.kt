@@ -40,6 +40,23 @@ internal fun ExactCanvasView.imageBitmap(node: SceneNode, wPx: Float, hPx: Float
     return if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp
 }
 
+/**
+ * Set [to] to where `object-fit` puts a picture of [bw] by [bh] pixels in a box of [w] by [h] device pixels.
+ * A pixel of the picture is one layout unit, as on the web, so its own size has [density] device pixels for each.
+ */
+internal fun fitImage(to: RectF, fit: Int, bw: Float, bh: Float, w: Float, h: Float, density: Float) {
+    val scale = when (fit) {
+        FIT_COVER -> maxOf(w / bw, h / bh)
+        FIT_CONTAIN -> minOf(w / bw, h / bh)
+        FIT_NONE -> density
+        FIT_SCALE_DOWN -> minOf(density, w / bw, h / bh)
+        else -> return to.set(0f, 0f, w, h)
+    }
+    val left = (w - bw * scale) * 0.5f
+    val top = (h - bh * scale) * 0.5f
+    to.set(left, top, left + bw * scale, top + bh * scale)
+}
+
 /** Whether a line that is wider than the box is cut at its edges, without an ellipsis. */
 internal val SceneNode.cutsLine: Boolean get() = singleLine && !ellipsize
 
@@ -482,46 +499,7 @@ internal class CanvasPrimitives(
         // Authored transparent tint (`#00000000` or any alpha == 0) renders completely invisible.
         if (node.hasTextColor && (node.textColor ushr 24) == 0) return
 
-        val scaleX: Float
-        val scaleY: Float
-        val tx: Float
-        val ty: Float
-        when (node.objectFit) {
-            FIT_COVER -> {
-                val s = maxOf(wPx / bw, hPx / bh)
-                scaleX = s
-                scaleY = s
-                tx = (wPx - bw * s) * 0.5f
-                ty = (hPx - bh * s) * 0.5f
-            }
-            FIT_CONTAIN -> {
-                val s = minOf(wPx / bw, hPx / bh)
-                scaleX = s
-                scaleY = s
-                tx = (wPx - bw * s) * 0.5f
-                ty = (hPx - bh * s) * 0.5f
-            }
-            FIT_NONE -> {
-                scaleX = 1f
-                scaleY = 1f
-                tx = (wPx - bw) * 0.5f
-                ty = (hPx - bh) * 0.5f
-            }
-            FIT_SCALE_DOWN -> {
-                val s = minOf(1f, minOf(wPx / bw, hPx / bh))
-                scaleX = s
-                scaleY = s
-                tx = (wPx - bw * s) * 0.5f
-                ty = (hPx - bh * s) * 0.5f
-            }
-            else -> {
-                scaleX = wPx / bw
-                scaleY = hPx / bh
-                tx = 0f
-                ty = 0f
-            }
-        }
-
+        fitImage(tmpDstRect, node.objectFit, bw, bh, wPx, hPx, density)
         val filter = if (node.hasTextColor) tintFilter(node.textColor) else null
         if (hasRadius) {
             // Single hardware textured rounded-rect draw call via cached BitmapShader (avoids clipPath stalls & per-frame allocation).
@@ -534,8 +512,8 @@ internal class CanvasPrimitives(
                 node.cachedShader!!
             } else {
                 val created = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-                shaderMatrix.setScale(scaleX, scaleY)
-                shaderMatrix.postTranslate(tx, ty)
+                shaderMatrix.setScale(tmpDstRect.width() / bw, tmpDstRect.height() / bh)
+                shaderMatrix.postTranslate(tmpDstRect.left, tmpDstRect.top)
                 created.setLocalMatrix(shaderMatrix)
                 node.cachedShader = created
                 node.cachedShaderBmp = bmp
@@ -546,26 +524,10 @@ internal class CanvasPrimitives(
             }
             shaderPaint.shader = shader
             shaderPaint.colorFilter = filter
-            val drawLeft = if (node.objectFit == FIT_CONTAIN || node.objectFit == FIT_NONE || node.objectFit == FIT_SCALE_DOWN) {
-                tx.coerceIn(0f, wPx)
-            } else {
-                0f
-            }
-            val drawTop = if (node.objectFit == FIT_CONTAIN || node.objectFit == FIT_NONE || node.objectFit == FIT_SCALE_DOWN) {
-                ty.coerceIn(0f, hPx)
-            } else {
-                0f
-            }
-            val drawRight = if (node.objectFit == FIT_CONTAIN || node.objectFit == FIT_NONE || node.objectFit == FIT_SCALE_DOWN) {
-                (tx + bw * scaleX).coerceIn(drawLeft, wPx)
-            } else {
-                wPx
-            }
-            val drawBottom = if (node.objectFit == FIT_CONTAIN || node.objectFit == FIT_NONE || node.objectFit == FIT_SCALE_DOWN) {
-                (ty + bh * scaleY).coerceIn(drawTop, hPx)
-            } else {
-                hPx
-            }
+            val drawLeft = maxOf(0f, tmpDstRect.left)
+            val drawTop = maxOf(0f, tmpDstRect.top)
+            val drawRight = minOf(wPx, tmpDstRect.right)
+            val drawBottom = minOf(hPx, tmpDstRect.bottom)
             if (uniformRadius(node)) {
                 val r = node.radiusTL * density
                 canvas.drawRoundRect(drawLeft, drawTop, drawRight, drawBottom, r, r, shaderPaint)
@@ -579,7 +541,6 @@ internal class CanvasPrimitives(
 
         bitmapPaint.colorFilter = filter
         tmpSrcRect.set(0, 0, bmp.width, bmp.height)
-        tmpDstRect.set(tx, ty, tx + bw * scaleX, ty + bh * scaleY)
         val needsClip = tmpDstRect.left < 0f || tmpDstRect.top < 0f || tmpDstRect.right > wPx || tmpDstRect.bottom > hPx
         if (needsClip) {
             val s = canvas.save()
