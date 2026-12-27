@@ -548,6 +548,17 @@ impl Model {
             }
         }
     }
+    pub(super) fn copy_selection(&self) -> Option<String> {
+        let s = self.selection?;
+        let c = self.frame.controls.iter().find(|c| c.target == s.target)?;
+        let (a, b) = s.ordered();
+        self.selected_text()?;
+        Some(inline::copy(
+            &c.title,
+            a..b,
+            inline::spaces(c).iter().map(|p| p.space.byte),
+        ))
+    }
     pub(super) fn selected_text(&self) -> Option<&str> {
         let s = self.selection?;
         let c = self.frame.controls.iter().find(|c| c.target == s.target)?;
@@ -746,7 +757,7 @@ impl Model {
     pub(super) fn enter(&mut self, at: Option<(f32, f32)>) {
         self.pointer = at;
         let mut next = Vec::new();
-        if let Some(p) = at.and_then(|(x, y)| self.topmost(x, y)) {
+        if let Some((x, y, p)) = at.and_then(|(x, y)| Some((x, y, self.topmost(x, y)?))) {
             for p in self.lineage(p) {
                 let c = &self.frame.controls[p.index];
                 let spans = inline::spans(c);
@@ -755,10 +766,10 @@ impl Model {
                     if let Some(caption) =
                         studio.kept.get(&c.target).and_then(|a| a.caption.as_ref())
                     {
-                        let (x, y) = at.unwrap();
                         for (line, dx, baseline) in &caption.lines {
                             let origin = (
-                                f64::from(p.rect.x + caption.origin.0) + dx,
+                                f64::from(p.rect.x + caption.origin.0) + dx
+                                    - inline::line_left(line),
                                 f64::from(p.rect.y + caption.origin.1) + baseline,
                             );
                             inline::hit(spans, line, origin, (x.into(), y.into()), &mut next);

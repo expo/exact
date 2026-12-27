@@ -99,6 +99,7 @@ pub(super) struct Control {
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
     pub spans: Vec<inline::Span>,
+    pub spaces: Vec<inline::Piece>,
     /// Set when the box clips what it contains.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.

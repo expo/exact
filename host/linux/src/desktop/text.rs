@@ -31,8 +31,9 @@ pub(super) fn runs(
     node: u32,
     title: &mut String,
     visit: u64,
-    spans: &mut Vec<inline::Span>,
+    parts: &mut inline::Parts,
 ) -> Vec<Run> {
+    let inline::Parts { spans, spaces } = parts;
     let owners = |id| native::hover::ink_owners(scene, companion, id);
     let own = owners(node);
     let mut runs = Vec::new();
@@ -66,6 +67,23 @@ pub(super) fn runs(
             });
         }
         stack.extend(item.children.iter().rev().map(|&id| (id, palette, None)));
+        let [height, after, width, before] = companion.insets.get(&id).copied().unwrap_or_default();
+        let image = id != node
+            && companion
+                .nodes
+                .get(&id)
+                .is_some_and(|m| m.image_source.is_some());
+        if image {
+            append_spaced(title, JOIN, [before, after], height, |space| {
+                spaces.push(inline::Piece {
+                    space,
+                    node: id,
+                    width,
+                    graphic: None,
+                })
+            });
+            continue;
+        }
         let Some((_, raw)) = scene.row::<Text>(id) else {
             continue;
         };
@@ -76,7 +94,21 @@ pub(super) fn runs(
             title.reserve(raw.len());
             runs.reserve_exact(1);
         }
-        exact_core_plan::presentation::append_caption(title, raw, m.white_space);
+        if id != node && (before > 0. || after > 0.) && !raw.is_empty() {
+            let start = title.len();
+            exact_core_plan::presentation::append_caption(title, raw, m.white_space);
+            let body = title.split_off(start);
+            append_spaced(title, &body, [before, after], 0., |space| {
+                spaces.push(inline::Piece {
+                    space,
+                    node: id,
+                    width: 0.,
+                    graphic: None,
+                })
+            });
+        } else {
+            exact_core_plan::presentation::append_caption(title, raw, m.white_space);
+        }
         // A run that changes with the whole text takes its colour from the widget.
         let follows = own != [None; 3] && owners(id) == own;
         runs.push(from_meta(
@@ -95,6 +127,9 @@ pub(super) fn runs(
 
 pub(super) fn attrs(c: &Control) -> pango::AttrList {
     let attrs = pango::AttrList::new();
+    for part in inline::spaces(c) {
+        part.space.apply(&attrs, &c.title);
+    }
     let mut start = 0;
     for run in &c.runs {
         run.apply(&attrs, start);

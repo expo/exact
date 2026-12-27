@@ -264,7 +264,11 @@ impl Images {
                 }
                 if let Some(id) = direct(plan.code(item.expr), Opcode::Str) {
                     let path = plan.str(exact_plan::StrId(id));
-                    images.require(path, true)?;
+                    // Inline images have no icon widget. Both presenters draw their vector path.
+                    let inline = node
+                        .parent
+                        .is_some_and(|id| plan.node(id).node_type == NodeType::Text as u8);
+                    images.require(path, true, inline)?;
                     if let Some(slots) = first.as_deref_mut() {
                         if node.arm.is_none() && images.files.contains_key(path) {
                             slots.entry(path.into()).or_default();
@@ -286,17 +290,17 @@ impl Images {
                     }
                 }
                 for value in domain.into_iter().flatten() {
-                    images.require(&value, false)?;
+                    images.require(&value, false, false)?;
                 }
             }
         }
         Ok(images)
     }
 
-    fn require(&mut self, value: &str, direct: bool) -> Result<(), String> {
+    fn require(&mut self, value: &str, direct: bool, inline: bool) -> Result<(), String> {
         let allowed =
             !direct && read_url(value) && origin(value).is_some_and(|o| self.origins.contains(o));
-        if symbol(value).is_some() || allowed {
+        if !inline && symbol(value).is_some() || allowed {
             return Ok(());
         }
         let local = if let Some(name) = value.strip_prefix("symbol:") {

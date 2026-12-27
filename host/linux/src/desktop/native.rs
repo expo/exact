@@ -544,7 +544,9 @@ impl Native {
         }
         let canvas =
             cfg!(any(feature = "canvas-trial", feature = "surfaces")) && c.kind == Kind::Canvas;
-        self.spans.as_deref().map_or(&[][..], Vec::as_slice) == inline::spans(c)
+        (self.kind != Kind::Text
+            || self.widget.is::<gtk4::Overlay>() == !inline::spaces(c).is_empty())
+            && self.spans.as_deref().map_or(&[][..], Vec::as_slice) == inline::spans(c)
             && self.menu == c.menu
             && self.mouse_press == c.meta.mouse_press
             && self.asks_context == layers::asks_context(&c.meta)
@@ -714,7 +716,7 @@ impl Native {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
                 content::keep_measured(&text);
-                text.upcast()
+                inline::wrap(text, c)
             }
             Kind::Progress if c.state & state::VALUED != 0 => ProgressBar::new().upcast(),
             Kind::Progress => {
@@ -777,8 +779,8 @@ impl Native {
             forms::label_click(&widget);
         }
         let spans = (!inline::spans(c).is_empty()).then(|| Rc::new(inline::spans(c).to_vec()));
-        if let (Some(label), Some(spans)) = (widget.downcast_ref::<Label>(), &spans) {
-            inline::attach(label, motion.clone(), spans.clone());
+        if let (Some(label), Some(spans)) = (inline::label(&widget), &spans) {
+            inline::attach(&label, motion.clone(), spans.clone());
         }
         if c.meta.has_hover {
             let controller = gtk4::EventControllerMotion::new();
@@ -1196,9 +1198,12 @@ impl Native {
                 text.set_text(&c.title);
                 text::apply(&text, c);
             }
-        } else if let Some(text) = w.downcast_ref::<Label>() {
-            text.set_text(&c.title);
-            text::apply(text, c);
+        } else if c.kind == Kind::Text {
+            if let Some(text) = inline::label(w) {
+                text.set_text(&c.title);
+                text::apply(&text, c);
+                inline::update(w, &text, c);
+            }
         }
         // Setting a label's text can replace its accessible name.
         content::set_name(accessible, name);

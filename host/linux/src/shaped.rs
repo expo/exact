@@ -16,6 +16,76 @@ pub(crate) use caption::px;
 #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
 pub(crate) use caption::{fit, Caption};
 
+// The core prefixes padded runs with the room on either side, in pixels.
+fn room(raw: &str) -> Option<([f32; 2], &str)> {
+    let (edges, body) = raw.strip_prefix('\u{fdd0}')?.split_once('\u{fdd0}')?;
+    let (before, after) = edges.split_once(' ')?;
+    let edges: [f32; 2] = [before.parse().ok()?, after.parse().ok()?];
+    edges
+        .iter()
+        .all(|n| n.is_finite() && *n >= 0.)
+        .then_some((edges, body))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Space {
+    pub byte: u32,
+    pub width: f32,
+    pub height: f32,
+}
+
+pub(crate) const JOIN: &str = "\u{2060}";
+impl Space {
+    pub fn apply(self, attrs: &pango::AttrList, text: &str) {
+        let rect = pango::Rectangle::new(
+            0,
+            -units(self.height),
+            units(self.width),
+            units(self.height),
+        );
+        let mut shape: pango::Attribute = pango::AttrShape::new(&rect, &rect).into();
+        shape.set_start_index(self.byte);
+        shape.set_end_index(self.byte + JOIN.len() as u32);
+        attrs.insert(shape);
+        if self.height > 0. {
+            // Keep the symbol with the following word, including a space before the word.
+            let tail = self.byte as usize + JOIN.len();
+            if let Some((i, ch)) = text[tail..].char_indices().find(|(_, ch)| *ch != ' ') {
+                let mut join: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
+                join.set_start_index(self.byte);
+                join.set_end_index((tail + i + ch.len_utf8()) as u32);
+                attrs.insert(join);
+            }
+        }
+    }
+}
+
+pub(crate) fn append_spaced(
+    text: &mut String,
+    body: &str,
+    [before, after]: [f32; 2],
+    height: f32,
+    mut add: impl FnMut(Space),
+) {
+    let image = body == JOIN;
+    let mut insert = |text: &mut String, width: f32, height: f32| {
+        if width > 0. {
+            add(Space {
+                byte: text.len() as u32,
+                width,
+                height,
+            });
+            // Pango can break before an object, but a word joiner forbids a break on either side.
+            text.push_str(if height > 0. { "\u{fffc}" } else { JOIN });
+        }
+    };
+    insert(text, before, if image { height } else { 0. });
+    if !image {
+        text.push_str(body);
+    }
+    insert(text, after, 0.);
+}
+
 const SCALE: f32 = pango::SCALE as f32;
 pub(crate) fn units(px: f32) -> i32 {
     (px * SCALE).round() as i32
@@ -339,10 +409,18 @@ impl Measurer {
         let layout = pango::Layout::new(&self.context);
         let attrs = pango::AttrList::new();
         let mut text = String::new();
+        let mut spaces = Vec::new();
         let mut spacing = 0.0_f32;
         for run in m.runs {
             let start = text.len() as u32;
-            text.push_str(&run.text);
+            let raw = run.text.as_ref();
+            if let Some((room, body)) = room(raw) {
+                append_spaced(&mut text, body, room, run.style.font_size, |place| {
+                    spaces.push(place)
+                });
+            } else {
+                text.push_str(raw);
+            }
             let s = run.style;
             spacing = spacing.max(s.letter_spacing);
             Run {
@@ -361,6 +439,9 @@ impl Measurer {
                 ..Default::default()
             }
             .apply(&attrs, start);
+        }
+        for space in spaces {
+            space.apply(&attrs, &text);
         }
         layout.set_text(&text);
         layout.set_attributes(Some(&attrs));

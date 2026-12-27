@@ -52,7 +52,7 @@ pub fn symbol_runs(p: &Plan) -> bool {
     any_in_text(p, images)
 }
 
-/// Whether UIKit and AppKit can place this image in a line of text. The paragraph measures the
+/// Whether a native paragraph can place this image in a line of text. The paragraph measures the
 /// room for it before the image has a view, so its size has to be written in pixels.
 pub(super) fn run_symbol(p: &Plan, n: &NodesRow) -> bool {
     use PropId::{

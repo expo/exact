@@ -703,7 +703,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             (catalog::name(catalog::NODES, n.node_type.into()), is_text)
         });
         if cfg!(not(exact_core_product))
-            && matches!(host, UIKit | AppKit)
+            && matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
             && name == Some("Image")
             && runs::in_text(&opt_outs.mounts, &n)
             && !runs::run_symbol(p, &n)
@@ -1209,6 +1209,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             host,
                             &mut glyph_sites,
                         )))
+                // Both Linux presenters select a passive label directly, including its runs.
+                && !(host == AdmissionHost::Gtk
+                    && selection_binding(p, &b)
+                    && n.node_type == NodeType::Text as u8
+                    && !runs::in_text(&opt_outs.mounts, &n)
+                    && !binds_focus_or_link(p, &n)
+                    && n.handlers.iter().all(|id| p.handler(id).event == E::Hover))
                 && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
@@ -1335,8 +1342,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         walk(p, &mut a, &mut site);
     }
     // The loop above has checked an image among the runs of a paragraph.
-    let placed =
-        |i| matches!(host, UIKit | AppKit) && node(i).node_type == vocab::NodeType::Image as u8;
+    let placed = |i| {
+        matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
+            && node(i).node_type == vocab::NodeType::Image as u8
+    };
     tree_gaps(
         &boxes,
         |i| node(i).parent.filter(|_| !placed(i)).map(|n| n.0 as usize),

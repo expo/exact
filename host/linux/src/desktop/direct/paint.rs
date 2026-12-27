@@ -628,6 +628,23 @@ impl Model {
             }
             color(ctx, ink);
             caption.draw(ctx, x, y);
+            if !inline::spaces(c).is_empty() {
+                for (line, dx, baseline) in &caption.lines {
+                    let origin = (
+                        f64::from(x + caption.origin.0) + dx,
+                        f64::from(y + caption.origin.1) + baseline,
+                    );
+                    inline::draw(
+                        ctx,
+                        line,
+                        origin,
+                        inline::spaces(c),
+                        c.palette.dark,
+                        raster::rgba(ink),
+                    )
+                    .map_err(failed)?;
+                }
+            }
         }
         ctx.restore().map_err(failed)?;
         if self.rings(c) {

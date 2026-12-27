@@ -36,6 +36,23 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
 "#,
     )
     .unwrap();
+    #[cfg(not(exact_native))]
+    let mut host = {
+        let inputs = crate::failure_tests::test_host(crate::Viewport {
+            width: 320.,
+            height: 640.,
+            font: 16.,
+        });
+        let mut links =
+            exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+        links.native = Some(&exact_core_plan::native_tables::NativeTables::GTK);
+        Host {
+            engine: crate::CoreEngine::selected(&plan, 7, inputs, links).unwrap(),
+            scene: Default::default(),
+            last: None,
+        }
+    };
+    #[cfg(exact_native)]
     let mut host = Host::new(&plan);
     #[cfg(exact_native)]
     host.engine.install_hover_receiver();

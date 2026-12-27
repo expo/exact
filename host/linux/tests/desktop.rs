@@ -1196,3 +1196,30 @@ fn seeded_photograph_has_the_same_rotated_pixels_offline_and_online() {
     assert!(raster(b"unrecognized").is_err());
     assert!(raster(&vec![0; 8 * 1024 * 1024 + 1]).is_err());
 }
+
+#[test]
+fn linux_delivers_the_hovered_fragment_and_clears_its_box_on_leave() {
+    let plan = contract::compile(
+        r#"component App:
+  state bottom = 0
+  action point(inside: bool, e: HoverEvent):
+    bottom = e.y + e.height
+  view:
+    column:
+      text:
+        text "Before "
+        text hover=point testId="chip":
+          text "ready"
+      text bottom testId="bottom"
+"#,
+    )
+    .unwrap();
+    let mut host = boot(plan, (240, 100));
+    host.frame().unwrap();
+    let chip = host.find("chip").unwrap();
+    for (bounds, expected) in [(Some([6., 20., 44., 18.]), "38"), (None, "0")] {
+        host.hover(chip, bounds).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.text("bottom").as_deref(), Some(expected));
+    }
+}

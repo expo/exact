@@ -410,7 +410,7 @@ pub(super) fn project<const MOTION: bool>(
                     child,
                     &mut text,
                     target.visit,
-                    &mut Vec::new(),
+                    &mut inline::Parts::default(),
                 );
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
@@ -437,14 +437,35 @@ pub(super) fn project<const MOTION: bool>(
             Kind::NativeView => String::new(),
             Kind::Text => {
                 let mut text = String::new();
-                let mut spans=Vec::new();
-                runs = text::runs(scene, companion, palette, node, &mut text,target.visit,&mut spans);
-                if !spans.is_empty(){ inner.get_or_insert_with(Default::default).spans=spans; }
+                let mut parts = inline::Parts::default();
+                runs = text::runs(
+                    scene,
+                    companion,
+                    palette,
+                    node,
+                    &mut text,
+                    target.visit,
+                    &mut parts,
+                );
                 if scene.row::<exact_scene::Label>(node).is_none() {
-                    name = scene
-                        .row::<Text>(node)
-                        .map(|(_, raw)| raw.clone())
-                        .unwrap_or_else(|| text.clone());
+                    name = if parts.spaces.is_empty() {
+                        scene
+                            .row::<Text>(node)
+                            .map(|(_, raw)| raw.clone())
+                            .unwrap_or_else(|| text.clone())
+                    } else {
+                        inline::spoken(scene, &text, &parts.spaces)
+                    };
+                }
+                if !parts.spans.is_empty() || !parts.spaces.is_empty() {
+                    let inner = inner.get_or_insert_with(Default::default);
+                    inner.spans = parts.spans;
+                    for part in &mut parts.spaces {
+                        if part.space.height > 0. {
+                            part.graphic = drawings.remove(&part.node);
+                        }
+                    }
+                    inner.spaces = parts.spaces;
                 }
                 text
             }

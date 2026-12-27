@@ -31,6 +31,15 @@ pub(super) fn crossing(tx: &Sender<Action>, previous: &mut Hits, next: Hits) {
     *previous = next;
 }
 
+// Pango reports x_ranges in layout coordinates. The direct presenter aligns
+// each line itself, so remove Pango's offset before adding the painted one.
+#[cfg(feature = "wayland-desktop")]
+pub(super) fn line_left(line: &pango::LayoutLine) -> f64 {
+    let start = line.start_index();
+    let ranges = line.x_ranges(start, start + line.length());
+    f64::from(ranges.first().copied().unwrap_or(0)) / f64::from(pango::SCALE)
+}
+
 pub(super) fn hit(
     spans: &[Span],
     line: &pango::LayoutLine,
@@ -127,6 +136,170 @@ pub(super) fn attach(label: &Label, tx: Sender<Action>, spans: Rc<Vec<Span>>) {
     motion.connect_motion(update);
     motion.connect_leave(move |_| crossing(&tx, &mut previous.borrow_mut(), Vec::new()));
     label.add_controller(motion);
+}
+
+#[derive(Default)]
+pub(super) struct Parts {
+    pub spans: Vec<Span>,
+    pub spaces: Vec<Piece>,
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) struct Piece {
+    pub space: crate::shaped::Space,
+    pub node: u32,
+    pub width: f32,
+    pub graphic: Option<vector::Graphic>,
+}
+
+pub(super) fn spoken(scene: &exact_scene::Snapshot, text: &str, spaces: &[Piece]) -> String {
+    let mut name = String::new();
+    let mut at = 0;
+    for part in spaces {
+        let i = part.space.byte as usize;
+        name.push_str(&text[at..i]);
+        if part.space.height > 0. {
+            if let Some(label) = scene.name(part.node) {
+                name.push_str(&label);
+            }
+        }
+        at = i + crate::shaped::JOIN.len();
+    }
+    name.push_str(&text[at..]);
+    name
+}
+
+pub(super) fn spaces(c: &Control) -> &[Piece] {
+    c.inner.as_ref().map_or(&[], |i| &i.spaces)
+}
+
+pub(super) fn draw(
+    ctx: &cairo::Context,
+    line: &pango::LayoutLine,
+    origin: (f64, f64),
+    spaces: &[Piece],
+    dark: bool,
+    ink: gdk::RGBA,
+) -> Result<(), cairo::Error> {
+    for piece in spaces {
+        let Some(graphic) = &piece.graphic else {
+            continue;
+        };
+        let i = piece.space.byte as i32;
+        if !(line.start_index()..line.start_index() + line.length()).contains(&i) {
+            continue;
+        }
+        let start = line.index_to_x(i, false);
+        let end = line.index_to_x(i, true);
+        let x = origin.0 + f64::from(start.min(end)) / f64::from(pango::SCALE);
+        let (width, height) = (f64::from(piece.width), f64::from(piece.space.height));
+        if f64::from(start.abs_diff(end)) / f64::from(pango::SCALE) + 0.01 < width {
+            continue;
+        }
+        let inset = if start < end {
+            f64::from(piece.space.width) - width
+        } else {
+            0.
+        };
+        ctx.save()?;
+        ctx.translate(x + inset, origin.1 - height);
+        graphic.draw(ctx, width, height, dark, ink)?;
+        ctx.restore()?;
+    }
+    Ok(())
+}
+
+pub(super) fn label(widget: &Widget) -> Option<Label> {
+    widget.clone().downcast::<Label>().ok().or_else(|| {
+        widget
+            .downcast_ref::<gtk4::Overlay>()?
+            .child()
+            .and_downcast::<Label>()
+    })
+}
+
+// Leave authored joiners intact. Only the characters with a shape attribute are spacers.
+pub(super) fn copy(
+    text: &str,
+    range: std::ops::Range<usize>,
+    signs: impl Iterator<Item = u32>,
+) -> String {
+    let mut plain = String::new();
+    let mut at = range.start;
+    for byte in signs {
+        let i = byte as usize;
+        if i >= at && i < range.end {
+            plain.push_str(&text[at..i]);
+            at = i + crate::shaped::JOIN.len();
+        }
+    }
+    plain.push_str(&text[at..range.end]);
+    plain
+}
+
+pub(super) fn wrap(label: Label, c: &Control) -> Widget {
+    if spaces(c).is_empty() {
+        return label.upcast();
+    }
+    label.connect_copy_clipboard(|label| {
+        let Some((a, b)) = label.selection_bounds() else {
+            return;
+        };
+        let text = label.text();
+        let byte = |index: i32| {
+            text.char_indices()
+                .nth(index as usize)
+                .map_or(text.len(), |(i, _)| i)
+        };
+        let Some(attrs) = label.attributes() else {
+            return;
+        };
+        let signs = attrs
+            .attributes()
+            .into_iter()
+            .filter(|a| a.type_() == pango::AttrType::Shape)
+            .map(|a| a.start_index());
+        let plain = copy(&text, byte(a)..byte(b), signs);
+        label.stop_signal_emission_by_name("copy-clipboard");
+        label.clipboard().set_text(&plain);
+    });
+    let stack = gtk4::Overlay::new();
+    stack.set_child(Some(&label));
+    let area = DrawingArea::new();
+    area.set_can_target(false);
+    stack.add_overlay(&area);
+    stack.upcast()
+}
+
+pub(super) fn update(widget: &Widget, label: &Label, c: &Control) {
+    let Some(area) = widget.last_child().and_downcast::<DrawingArea>() else {
+        return;
+    };
+    let spaces = spaces(c).to_vec();
+    let dark = c.palette.dark;
+    let label = label.clone();
+    area.set_draw_func(move |_, ctx, _, _| {
+        let (x, y) = label.layout_offsets();
+        let layout = label.layout();
+        let mut iter = layout.iter();
+        loop {
+            let px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+            let rect = iter.line_extents().1;
+            if let Some(line) = iter.line_readonly() {
+                let origin = (
+                    f64::from(x) + px(rect.x()),
+                    f64::from(y) + px(iter.baseline()),
+                );
+                if let Err(error) = draw(ctx, &line, origin, &spaces, dark, label.color()) {
+                    eprintln!("inline symbol drawing failed: {error}");
+                }
+            }
+            if !iter.next_line() {
+                break;
+            }
+        }
+    });
+    area.queue_draw();
 }
 
 #[test]

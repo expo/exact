@@ -317,9 +317,10 @@ impl Caption {
             }
             let (_, logical) = line.extents();
             let range = |i: usize| i.clamp(start, end) as i32;
+            let left = x + dx - inline::line_left(line);
             for part in line.x_ranges(range(a), range(b)).chunks_exact(2) {
                 ctx.rectangle(
-                    x + dx + px(part[0]),
+                    left + px(part[0]),
                     y + baseline + px(logical.y()),
                     px(part[1] - part[0]),
                     px(logical.height()),

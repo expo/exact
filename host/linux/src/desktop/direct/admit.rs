@@ -108,6 +108,12 @@ fn node(p: &Plan, n: NodesRow) -> bool {
         Some(Control) => {
             node_bindings(p, &n).any(|b| b.is_prop(PropId::Type) && literal(p, &b, "button"))
         }
+        Some(Image)
+            if n.parent
+                .is_some_and(|id| p.node(id).node_type == Text as u8) =>
+        {
+            true
+        }
         Some(Image) => node_bindings(p, &n)
             .filter(|b| b.is_prop(PropId::ImageSource))
             .all(|b| !symbolic(p, &b)),

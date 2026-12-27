@@ -617,7 +617,7 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | --- | --- | --- | --- | --- |
 | Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
 | `background-color` | Yes | Yes | Not drawn | Yes |
-| `padding-left`, `padding-right` | Yes | No | No | No |
+| `padding-left`, `padding-right` | Yes | No | Yes | No |
 | `border` | Yes | No | No | No |
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
@@ -625,7 +625,7 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 
 ### Put a symbol in front of a word
 
-On the web, iOS and macOS, an `image` with a `symbol:` source can stand inside a `text`, or inside one of its inner `text`s:
+On the web, iOS, macOS and Linux, an `image` with a `symbol:` source can stand inside a `text`, or inside one of its inner `text`s:
 
 ```contract
 component Status:
@@ -640,7 +640,7 @@ component Status:
 
 Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. A symbol taller than the letters does not make the line taller on iOS and macOS. Screen readers say its `aria-label`, and copied text leaves it out.
 
-On iOS and macOS, `exact check` refuses any other image there, and a margin or an action on the symbol. Android, Linux and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
+On iOS, macOS and Linux, `exact check` refuses any other image there, and a margin or an action on the symbol. Android and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
 
 ## Font sizes
 

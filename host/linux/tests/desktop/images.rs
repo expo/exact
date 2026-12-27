@@ -599,3 +599,19 @@ fn seeded_a_large_photo_is_packed_reduced_with_the_size_of_its_file() {
         "{error}"
     );
 }
+
+#[test]
+fn inline_symbols_have_art_even_when_a_theme_supplies_standalone_icons() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    text user-select="text":
+      image "symbol:star-fill" width=12 height=10 aria-label="Starred"
+      text " ready"
+"#,
+    )
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = describe(root.path(), &plan, false).unwrap();
+    assert!(!app.images.files["symbol:star-fill"].is_empty());
+}
