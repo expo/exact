@@ -1414,6 +1414,7 @@ final class CanvasHandoffTest {
         new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, false);
         new FadedHolesTest(new CanvasHandoffTest(false)).fadeShadow();
         new FadedHolesTest(new CanvasHandoffTest(false)).stackedVideo();
+        for (boolean stacked : new boolean[]{false, true}) new FadedHolesTest(new CanvasHandoffTest(false)).poster(stacked);
         FadedHolesTest.stretchedList();
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);
         for (boolean cancel : new boolean[]{false, true}) {
