@@ -924,7 +924,8 @@ if [ -n "$world_game" ]; then
         export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
         export CC_aarch64_linux_android="$clang"
-        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384"
+        # `-z defs` refuses a direct call to a platform function newer than the app's minimum API.
+        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs"
         run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
             cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
             --release --target aarch64-linux-android \
