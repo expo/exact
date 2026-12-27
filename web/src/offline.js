@@ -113,7 +113,8 @@ async function part(stored, range) {
   const bytes = await stored.blob(), {size} = bytes;
   const start = from ? +from : Math.max(0, size - to), end = from && to ? Math.min(to, size - 1) : size - 1;
   if (start >= size) return new Response(null, {status: 416, headers: {'content-range': `bytes */${size}`}});
-  const headers = {'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1, 'content-type': stored.headers.get('content-type')};
+  const headers = {'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1}, type = stored.headers.get('content-type');
+  if (type) headers['content-type'] = type;
   return new Response(bytes.slice(start, end + 1), {status: 206, headers});
 }
 

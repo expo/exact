@@ -613,7 +613,7 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
-                        if split::asks_over_sounds(plan, node_site)
+                        if split::asks_over_loops(plan, node_site)
                             && (!split || plan.route_splits.is_empty())
                         {
                             attrs.push(format!("'data-exact-visit':{key}"));

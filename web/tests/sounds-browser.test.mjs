@@ -384,9 +384,15 @@ component App:
           button "Flat" press=open("/flat")
           button "Back" id="back" press=leave
 `;
-    writeFileSync(join(app,'app.contract'), source);
-    const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',app,'--out',out,'--json']);
-    expect(build.exitCode, build.stdout.toString()).toBe(0);
+    const publish = (source, out) => {
+      writeFileSync(join(app,'app.contract'), source);
+      const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',app,'--out',out,'--json']);
+      expect(build.exitCode, build.stdout.toString()).toBe(0);
+      return readFileSync(join(out,'index.html'),'utf8');
+    };
+    // A page names its visit only in an app that repeats a sound.
+    expect(publish(source.replace(', loop=true',''), join(app,'once'))).not.toContain('data-exact-visit');
+    expect(publish(source, out)).toContain('data-exact-visit');
     server = Bun.serve({hostname:'127.0.0.1',port:0,fetch(req) {
       const path = new URL(req.url).pathname;
       return path.includes('.') ? new Response(Bun.file(join(out,path)))

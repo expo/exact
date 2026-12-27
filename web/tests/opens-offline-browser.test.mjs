@@ -543,7 +543,8 @@ function tone() {
   return out;
 }
 const player = {
-  assets: {'talk.wav': tone()},
+  // `film.mp4` shows a picture for four seconds.
+  assets: {'talk.wav': tone(), 'film.mp4': readFileSync(join(import.meta.dir, 'fixtures/video-part/assets/numbers.mp4'))},
   source: `component App:
   state paused = true
   action toggle:
@@ -551,6 +552,7 @@ const player = {
   view:
     column:
       audio "assets/talk.wav" id="talk" paused=paused
+      video "assets/film.mp4" paused=paused muted=true width=128 height=32
       button "Play" press=toggle
 `,
 };
@@ -561,16 +563,16 @@ const talk = site => {
 };
 const storedSounds = page => page.evaluate(async () =>
   (await (await caches.open('exact-offline')).keys()).filter(({url}) => url.includes('.wav')).length);
-/** Whether the player goes on by itself from this second. */
-const playsFrom = (page, second) => page.evaluate(async second => {
-  const sound = document.querySelector('audio');
+/** Whether the sound, or the film, goes on by itself from this second. */
+const playsFrom = (page, second, tag = 'audio') => page.evaluate(async ([second, tag]) => {
+  const sound = document.querySelector(tag);
   sound.currentTime = second;
   for (const end = performance.now() + 8000; performance.now() < end; await new Promise(done => setTimeout(done, 25))) {
     if (sound.error) return sound.error.message;
     if (!sound.seeking && sound.currentTime > second + 0.2) return true;
   }
   return `stands at ${sound.currentTime}`;
-}, second);
+}, [second, tag]);
 const part = (page, url, range, options) => page.evaluate(async ([url, range, options]) => {
   const reply = await fetch(url, {...options, headers: {range}}).catch(() => null);
   if (!reply) return null;
@@ -579,22 +581,25 @@ const part = (page, url, range, options) => page.evaluate(async ([url, range, op
     size: bytes.length, start: [...bytes.subarray(0, 100)]};
 }, [url, range, options]);
 
-for (const [name, offline] of [['stored', true], ['left-out', {except: ['assets/talk.wav']}]])
-  test(`a sound that is ${name} plays and seeks without a connection`, async () => {
-    const site = await origin(), out = publish('sound-' + name, {...player, offline}), [url, bytes] = talk(out);
+for (const engine of engines) for (const [kind, offline] of [['stored', true], ['left-out', {except: ['assets/talk.wav', 'assets/film.mp4']}]])
+  test(`${engine} a sound and a film that are ${kind} play and seek without a connection`, async () => {
+    const name = `${engine}-sound-${kind}`, left = kind !== 'stored';
+    // Firefox does not finish storing a site while its page holds a sound that came in parts.
+    const site = await origin(engine === 'firefox' && !left ? plain : null);
+    const out = publish(name, {...player, offline}), [url, bytes] = talk(out);
     site.publish(out);
-    let context = await browser('sound-' + name);
+    let context = await browser(name, engine);
     try {
       const page = await open(context, site.url + '/');
       await worker(page, 'active');
       // The worker answers for the player from the next load on.
       await page.reload();
-      await page.waitForFunction(() => document.querySelector('audio').readyState === 4);
-      // What the player has not read is not fetched for it.
-      expect(await storedSounds(page)).toBe(name === 'stored' ? 1 : 0);
+      await page.waitForFunction(() => document.querySelector('audio').readyState > 2);
+      // What the player has not read is not fetched for it. WebKit reads all of this sound at once.
+      if (engine !== 'webkit') expect(await storedSounds(page)).toBe(left ? 0 : 1);
       await page.getByRole('button', {name: 'Play'}).click();
       expect(await playsFrom(page, 1)).toBe(true);
-      if (name !== 'stored') {
+      if (left) {
         // The rest comes in two parts, the end before the middle.
         expect(await playsFrom(page, 20)).toBe(true);
         await page.evaluate(() => { document.querySelector('audio').playbackRate = 16; });
@@ -608,14 +613,15 @@ for (const [name, offline] of [['stored', true], ['left-out', {except: ['assets/
       await site.stop();
       expect(await playsFrom(page, 27)).toBe(true);
       expect(await playsFrom(page, 15)).toBe(true);
-      await saved('sound-' + name, 'chromium');
+      await saved(name, engine);
       await context.close();
 
-      context = await browser('sound-' + name);
+      context = await browser(name, engine);
       const again = await open(context, site.url + '/');
       await again.getByRole('button', {name: 'Play'}).click();
       expect(await playsFrom(again, 0)).toBe(true);
       expect(await playsFrom(again, 25)).toBe(true);
+      expect(await playsFrom(again, 2, 'video')).toBe(true);
       const size = bytes.length;
       for (const [range, from, to] of [['bytes=0-1', 0, 1], ['bytes=500000-500099', 500000, 500099],
         [`bytes=${size - 9}-`, size - 9, size - 1], ['bytes=-5', size - 5, size - 1], [`bytes=${size - 3}-${size + 40}`, size - 3, size - 1]]) {
@@ -635,7 +641,7 @@ for (const [name, offline] of [['stored', true], ['left-out', {except: ['assets/
     }
   }, 120000);
 
-test('a file that comes in parts is kept once it is whole and right', async () => {
+for (const engine of engines) test(`${engine} a file that comes in parts is kept once it is whole and right`, async () => {
   let kind = 'no-store';
   const site = await origin((dist, req, res) => {
     const file = join(dist, new URL(req.url, 'http://host').pathname), range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
@@ -643,12 +649,13 @@ test('a file that comes in parts is kept once it is whole and right', async () =
     const bytes = readFileSync(file), from = Number(range[1]), last = bytes.length - 1;
     if (kind === 'changed') bytes[last] ^= 1;
     const to = Math.min(kind === 'part' ? from + 99 : last, Number(range[2] || last));
-    res.writeHead(206, {'content-type': 'audio/wav', 'content-range': `bytes ${from}-${to}/${bytes.length}`,
+    // This host does not know the type of the file.
+    res.writeHead(206, {'content-range': `bytes ${from}-${to}/${bytes.length}`,
       ...(kind === 'no-store' && {'cache-control': 'no-store'})}).end(bytes.subarray(from, to + 1));
   });
-  const out = publish('parts', {...player, offline: {except: ['assets/talk.wav']}}), [url, bytes] = talk(out);
+  const out = publish(engine + '-parts', {...player, offline: {except: ['assets/talk.wav']}}), [url, bytes] = talk(out);
   site.publish(out);
-  const context = await browser('parts'), said = [];
+  const context = await browser(engine + '-parts', engine), said = [];
   context.on('serviceworker', worker => worker.on('console', message => said.push(message.text())));
   try {
     const page = await open(context, site.url + '/');
@@ -663,7 +670,8 @@ test('a file that comes in parts is kept once it is whole and right', async () =
     expect((await part(page, url, 'bytes=0-', {cache: 'no-store'})).size).toBe(bytes.length);
     kind = 'changed';
     expect((await part(page, url, 'bytes=0-')).size).toBe(bytes.length);
-    await until('the worker says so', () => said.some(text => /talk.*: it is not as the build wrote it/.test(text)));
+    // Only Chromium shows what a worker writes to the console.
+    if (engine === 'chromium') await until('the worker says so', () => said.some(text => /talk.*: it is not as the build wrote it/.test(text)));
     expect(await storedSounds(page)).toBe(0);
     await site.stop();
     expect(await part(page, url, 'bytes=0-99')).toBeNull();
@@ -678,7 +686,7 @@ test('a file that comes in parts is kept once it is whole and right', async () =
     await part(page, url, 'bytes=400000-1000000');
     await until('the sound is stored', async () => await storedSounds(page) === 1);
     await site.stop();
-    expect((await part(page, url, 'bytes=100-199')).start).toEqual([...bytes.subarray(100, 200)]);
+    expect(await part(page, url, 'bytes=100-199')).toMatchObject({type: null, start: [...bytes.subarray(100, 200)]});
   } finally {
     await context.close();
     await site.stop();

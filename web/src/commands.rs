@@ -84,7 +84,7 @@ pub(crate) struct Selection {
     pub(crate) motion_end: bool,
     sounds: bool,
     /// A sound that repeats until it is stopped or its page is left.
-    sound_loops: bool,
+    pub(crate) sound_loops: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring

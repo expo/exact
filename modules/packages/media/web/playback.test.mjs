@@ -492,10 +492,9 @@ for (const engine of engines) {
       if (name === 'long') expect(reads()).toBe(0);
       const failed = () => app.page.getByTestId('failed').textContent();
       // A retry reads the same file again.
-      const asks = () => app.page.evaluate(() => performance.getEntriesByType('resource').filter(e => e.initiatorType === 'fetch' && e.name.includes('.wav')).length);
-      const asked = await asks();
+      const read = reads();
       await app.press('Again');
-      if (name === 'far') while (await asks() === asked) await Bun.sleep(20);
+      if (name === 'far') while (reads() === read) await Bun.sleep(20);
       await app.page.waitForFunction(() => document.querySelector('[data-testid=failed]').textContent === 'failed');
       // The next file needs none.
       await app.press('Next');
