@@ -6,7 +6,7 @@ use core::any::Any;
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
 use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
 use exact_core::CoreFault;
-use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport};
+use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport, ViewSample};
 use exact_engine_api::{
     ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
 };

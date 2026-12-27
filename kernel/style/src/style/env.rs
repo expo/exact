@@ -733,6 +733,9 @@ pub const WINDOW_PREFIX: &str = "--exact-window-content-safe-area-inset-";
 /// Safe area of the whole display.
 pub const SCREEN_PREFIX: &str = "--exact-screen-safe-area-inset-";
 
+/// What the side margins of its controller still reach of the reading box.
+pub const CONTAINER_PREFIX: &str = "--exact-container-margins-inset-";
+
 /// Source of an inline inset before the reading box supplies its direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineInset {
@@ -745,6 +748,8 @@ pub enum InlineInset {
         /// True for the display.
         screen: bool,
     },
+    /// Side margins of the nearest controller, clipped to this box.
+    Container,
 }
 
 impl InlineInset {
@@ -759,6 +764,7 @@ impl InlineInset {
             Self::SafeArea,
             Self::Window { screen: false },
             Self::Window { screen: true },
+            Self::Container,
         ]
         .into_iter()
         .chain(Region::ALL.into_iter().map(Self::Region))
@@ -773,6 +779,7 @@ impl InlineInset {
             Self::Region(r) => &r.prefix()[1..],
             Self::Window { screen: true } => &SCREEN_PREFIX[2..],
             Self::Window { screen: false } => &WINDOW_PREFIX[2..],
+            Self::Container => &CONTAINER_PREFIX[2..],
         }
     }
 }
@@ -787,9 +794,11 @@ pub fn window_inset(name: &str) -> Option<(bool, Edge)> {
     None
 }
 
-/// Does a style request a window or display inset?
-pub fn reads_window_insets(text: &str) -> bool {
-    text.contains(WINDOW_PREFIX) || text.contains(SCREEN_PREFIX)
+/// Does a style request an inset that a host may lack, where the fallback counts?
+pub fn reads_optional_insets(text: &str) -> bool {
+    [WINDOW_PREFIX, SCREEN_PREFIX, CONTAINER_PREFIX]
+        .iter()
+        .any(|prefix| text.contains(prefix))
 }
 
 /// A controller region has the document region's name with one extra dash.

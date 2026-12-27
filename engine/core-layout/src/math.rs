@@ -28,6 +28,7 @@ pub struct MathEnv<'a> {
     font: Option<(f32, &'a Cell<FontCalculation>)>,
     local: [i32; 5],
     regional: Option<&'a [[i32; 4]; 5]>,
+    margins: observations::Margins,
     extension: [i32; 4],
     pane: Option<&'a observations::PaneQuery>,
     rtl: bool,
@@ -44,6 +45,7 @@ impl<'a> From<&'a LayoutEnv> for MathEnv<'a> {
             font: None,
             local: [0; 5],
             regional: None,
+            margins: Default::default(),
             extension: [0; 4],
             pane: None,
             rtl: false,
@@ -69,6 +71,7 @@ struct InsetReads {
     region_edges: u8,
     view_edges: u16,
     container: bool,
+    margins: bool,
 }
 
 impl MathEnv<'_> {
@@ -182,6 +185,20 @@ impl MathEnv<'_> {
         Some(f64::from(value) / 64.)
     }
 
+    fn container_margin(&self, end: bool, fallback: Option<f32>) -> Option<f64> {
+        self.mark_read(|r| r.margins = true);
+        let observations::Margins::Sides(sides) = self.margins else {
+            return fallback.map(f64::from);
+        };
+        let edge = usize::from(self.physical(4 + u8::from(end))?);
+        let value = (sides[edge / 2] - self.extension[edge]).max(0);
+        self.mark_read(|r| {
+            r.region_credit[edge] = r.region_credit[edge].max(value);
+            r.region_edges |= 1 << edge;
+        });
+        Some(f64::from(value) / 64.)
+    }
+
     fn depth(&self, edge: u8) -> Option<f64> {
         self.mark_read(|r| r.local_edges |= 1 << edge);
         Some(f64::from(*self.local.get(usize::from(edge))?) / 64.)
@@ -231,6 +248,9 @@ pub enum MathOp {
     KeyboardBottom,
     /// Navigation width at inline start (false) or end (true).
     Bar(bool),
+    /// What the controller's margin at inline start (false) or end (true)
+    /// still reaches of this box, and an optional fallback.
+    ContainerMargin(bool, Option<f32>),
     /// `env(-exact-<region>-inset-<edge>)`: `(region 0..5, edge 0..4)`.
     Region(u8, u8),
     /// `env(-exact-<region>-inset-<edge>) + plus`: compact form `(region, edge, plus)`.
@@ -346,6 +366,7 @@ fn px_leaf(op: MathOp, env: &MathEnv<'_>) -> Option<Option<f64>> {
             let side = usize::from(end != env.rtl);
             Some(f64::from(env.pane.map_or(0, |q| q.bar[side])) / 64.)
         }
+        MathOp::ContainerMargin(end, fallback) => env.container_margin(end, fallback),
         MathOp::EnvInset(edge) => env.window_edge(edge),
         MathOp::Region(region, edge) => env.window_region(region, edge),
         MathOp::RegionPlus(region, edge, plus) => {
@@ -842,6 +863,7 @@ impl CoreLayoutDriver {
             font: None,
             local,
             regional: reader.and_then(|r| r.regions.as_deref()),
+            margins: reader.map(|r| r.margins).unwrap_or_default(),
             extension: by,
             read: Some(&read),
         };
@@ -853,12 +875,17 @@ impl CoreLayoutDriver {
             let slot = slot.ok_or(CoreFault::InvalidPlan)?;
             self.observe_query(slot);
         }
-        if sources.local_edges != 0 || sources.region_edges != 0 {
+        if sources.local_edges != 0 || sources.region_edges != 0 || sources.margins {
             let slot = slot.ok_or(CoreFault::InvalidPlan)?;
             exact_core::layout_diagnostics! {
                 self.inset_changes.reads |= sources.local_edges;
             }
-            self.observe_reader(slot, sources.region_edges != 0, sources.view_edges);
+            self.observe_reader(
+                slot,
+                sources.region_edges != 0,
+                sources.view_edges,
+                sources.margins,
+            );
         }
         let mut limit = 0;
         let mut matched = false;

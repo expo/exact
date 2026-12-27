@@ -230,6 +230,7 @@ fn lower_node_op(node: &Node, ops: &mut Vec<MathOp>) -> Option<MathOp> {
                 I::SafeArea => Op::LocalInset(edge),
                 I::Region(r) => Op::LocalRegion(*r as u8, edge),
                 I::Window { screen } => Op::WindowInset(*screen, edge, fb.map(f32::from_bits)),
+                I::Container => Op::ContainerMargin(*end, fb.map(f32::from_bits)),
             })
         }
         Node::Env(EnvTerm::Bar(end)) => Some(Op::Bar(*end)),
@@ -319,6 +320,7 @@ pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
             MathOp::Env(..)
                 | MathOp::EnvInset(_)
                 | MathOp::Bar(_)
+                | MathOp::ContainerMargin(..)
                 | MathOp::KeyboardBottom
                 | MathOp::LocalInset(_)
                 | MathOp::WindowInset(..)
