@@ -1941,7 +1941,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android and Linux raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
 | `navigate` | `iframe` | | `FrameNavigation` | Android. Windows with a web page. iOS and macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows with a web page |
-| `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
+| `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `canvas`, `iframe` | | `FrameCapture` | Android on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
@@ -2021,12 +2021,36 @@ component App
       iframe id="home" src="https://example.com/" partition="persist:home" height=300 navigateerror=failed
 ```
 
-- A page with a `partition` behaves as a browser tab. It runs scripts and takes no `sandbox`. A link that asks for a new window opens in the same tab.
+- A page with a `partition` behaves as a browser tab. It runs scripts and takes no `sandbox`. A link that asks for a new window opens in the same tab, unless the app [opens a new one](#open-a-link-in-a-new-tab).
 - Write the name after `persist:`, with 1 to 64 of the characters `A-Z a-z 0-9 . _ -`. Android’s WebView has no storage that lasts only for the session, so `exact check android` refuses `partition="work"`.
 - To keep the accounts of an app apart, compute the name: ``partition=`persist:${account}` ``. When it changes, the page of the old account leaves and `src` opens with the storage of the new one. A computed name that breaks the rule above loads nothing, and `navigateerror` reports `NotSupportedError`.
 - `clearStorageData("work")` deletes the cookies and storage of the partition of the `iframe` with that `id`, and then loads its page again. Other partitions keep theirs.
 - `src` is an HTTPS address.
 - The device needs a WebView with [profiles](https://developer.android.com/reference/androidx/webkit/WebViewFeature#MULTI_PROFILE()). Without them the tab loads nothing and `navigateerror` reports `NotSupportedError`. It never uses the shared storage instead.
+
+#### Open a link in a new tab
+
+On Android, `newwindow=` on an `iframe` with a `partition` runs when someone presses a link with `target="_blank"` or a button that calls `window.open`. The page and its history stay as they are. Open the address with `navigate` in another `iframe`. With the same `partition`, the person stays signed in.
+
+```contract
+component App
+  state opened = false
+  action open(e: FrameNewWindow)
+    opened = true
+    navigate("second", e.url)
+  action close
+    opened = false
+  view
+    column
+      iframe id="first" src="https://example.com/" partition="persist:work" height=300 newwindow=open
+      if opened
+        button "Close" press=close
+        iframe id="second" src="https://example.com/" partition="persist:work" height=300
+```
+
+- `e.url` is an HTTP or HTTPS address. `e.disposition` is `new-window` when the page asks for a window with a size of its own, and otherwise `foreground-tab`.
+- A script that opens a window without a press is ignored, and so is a form that posts to a new window.
+- The new page has no `window.opener`, so a sign-in that sends its result to the page that opened it does not finish there.
 
 #### Take messages from a web page
 

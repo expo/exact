@@ -1,6 +1,9 @@
 package exact.android
 
+import android.os.Message
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
@@ -43,6 +46,23 @@ internal fun prepareTab(
 /** WebView writes cookies about every 30 seconds, and the app can end before that. */
 internal fun saveTab(page: FrameDocument) {
     if (page.partition.isNotEmpty()) ProfileStore.getInstance().getProfile(page.profile)?.cookieManager?.flush()
+}
+
+/** A view for the window that a tab asks for. It loads nothing, and only learns the address for [open]. */
+internal fun windowOf(tab: WebView, page: FrameDocument, asked: Message, open: (String) -> Unit): WebView? {
+    val window = WebView(tab.context)
+    // A window has the profile of the tab that asks for it.
+    WebViewCompat.setProfile(window, page.profile)
+    window.settings.blockNetworkLoads = true
+    window.webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (FrameDocument.link(request.url.scheme)) open(request.url.toString())
+            return true
+        }
+    }
+    (asked.obj as WebView.WebViewTransport).webView = window
+    asked.sendToTarget()
+    return window
 }
 
 /** Empties the storage that the pages of this partition share, and then runs [done]. */

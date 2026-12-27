@@ -206,6 +206,51 @@ fn a_tab_states_its_storage_and_answers_the_message_by_its_id() {
     );
 }
 
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
+fn a_tab_hands_its_new_windows_to_the_app() {
+    for (handler, opens) in [(" newwindow=asked", 1), ("", 0)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state seen = ""
+  action asked(e: FrameNewWindow):
+    seen = e.disposition + " " + e.url
+    navigate("second", e.url)
+  view:
+    column:
+      text seen
+      iframe id="tab" src="https://example.com/" partition="persist:work" height=200{handler}
+      if seen != "":
+        iframe id="second" src="https://example.com/" partition="persist:work" height=200
+"#
+        ))
+        .unwrap();
+        let mut session = open_with_kept(&Store::default(), &plan, None);
+        let bytes = session.take_and_acknowledge_delta().unwrap();
+        let at = bytes.windows(4).position(|tag| tag == b"EXWF").unwrap();
+        let frame = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
+        assert_eq!(
+            &bytes[at + 33..at + 46],
+            [&b"\x04\0\0\0work\0\0\0\0"[..], &[opens]].concat()
+        );
+        let revision = session.snapshot().header.revision;
+        let generation = session.snapshot().item(frame).unwrap().node.generation;
+        let kind = exact_scene::NativeEvent::Navigate as u32;
+        let lines = "5\n0\nhttps://example.com/\nhttps://b.example/\n\n\nforeground-tab\nhttps://example.com/";
+        session.native_event(revision, frame, generation, kind, lines.into(), 1);
+        let mut sent = Vec::new();
+        while let Some(bytes) = session.take_and_acknowledge_delta() {
+            sent.extend_from_slice(bytes.as_ref());
+        }
+        // The page in the new tab, and the command to it.
+        let has = |tag: &[u8]| sent.windows(4).any(|four| four == tag);
+        assert_eq!([has(b"EXWF"), has(b"EXWR")], [opens == 1; 2]);
+        let tables = session.snapshot().tables();
+        let shown = |(_, text): &(_, String)| text == "foreground-tab https://b.example/";
+        assert_eq!(tables.sides.texts.values().any(shown), opens == 1);
+    }
+}
+
 /// A partition follows the account of the app. A name that is none never becomes the app's storage.
 #[cfg(all(exact_native, exact_android_frames))]
 #[test]

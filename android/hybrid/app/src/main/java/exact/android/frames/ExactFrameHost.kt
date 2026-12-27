@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Message
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
@@ -50,7 +51,8 @@ internal fun SceneState.readFrameTail(
             val source = readUtf8(buf)
             val tab = flags and 64 != 0
             val partition = if (tab) readUtf8(buf) else ""
-            updates[id] = FrameDocument(source, flags, partition, if (tab) readUtf8(buf) else "")
+            val origins = if (tab) readUtf8(buf) else ""
+            updates[id] = FrameDocument(source, flags, partition, origins, tab && buf.get().toInt() != 0)
         }
     }
     pages.putAll(updates)
@@ -170,6 +172,7 @@ internal class ExactFrameHost(
         private var shown = ""
         private val drag = if (page.fits) FrameDrag(canvas, web, node.id) else null
         private var fitted = ""
+        private var window: WebView? = null
 
         init {
             // With this height WebView lays the document out for its content, not for the view.
@@ -184,8 +187,9 @@ internal class ExactFrameHost(
                 allowFileAccess = false
                 allowContentAccess = false
                 setGeolocationEnabled(false)
-                // A tab follows a link to a new window itself. Another frame opens nothing.
-                setSupportMultipleWindows(page.partition.isEmpty())
+                // Unless the app opens them, a tab follows a link to a new window itself. Another
+                // frame opens nothing.
+                setSupportMultipleWindows(page.partition.isEmpty() || page.opens)
                 domStorageEnabled = page.partition.isNotEmpty()
                 javaScriptEnabled = page.scripts
             }
@@ -193,6 +197,19 @@ internal class ExactFrameHost(
             web.webChromeClient = object : WebChromeClient() {
                 override fun onReceivedTitle(view: WebView, title: String?) {
                     if (state() != shown) send(FrameDocument.CHANGED)
+                }
+
+                override fun onCreateWindow(view: WebView, dialog: Boolean, gesture: Boolean, asked: Message): Boolean {
+                    if (!gesture || !page.opens) return false
+                    window?.destroy()
+                    window = windowOf(web, page, asked) { url ->
+                        val done = window ?: return@windowOf
+                        window = null
+                        // The window is still in its own callback.
+                        web.post { done.destroy() }
+                        send(FrameDocument.WINDOW, message = if (dialog) "new-window" else "foreground-tab", destination = url)
+                    }
+                    return window != null
                 }
 
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
@@ -342,6 +359,7 @@ internal class ExactFrameHost(
             canvas.releaseHardwareLayer()
             canvas.invalidate()
             removeView(web)
+            window?.destroy()
             web.destroy()
         }
 

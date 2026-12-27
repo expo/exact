@@ -1,7 +1,7 @@
 //! Local documents (LLP 1253.002 D1 and D4 and LLP 1231.000 D20).
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::FRAME_EVENTS;
-use exact_plan::EventKind::{Close, Load, Message, Navigate};
+use exact_plan::EventKind::{Close, Load, Message, Navigate, Newwindow};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
 use std::{fs, path::Path};
 
@@ -351,7 +351,12 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
             r#"takes `message=` only from the web pages that the app trusts. Name their origins, as in messageOrigins="https://pay.example.com""#,
         ));
     }
-    let events = [&FRAME_EVENTS[..], &[Message]].concat();
+    if partition.is_none() && exact_core_plan::handles(plan, &node, Newwindow) {
+        return Err(refuse(
+            r#"opens no window without storage of its own. Add a `partition`, or remove `newwindow=`"#,
+        ));
+    }
+    let events = [&FRAME_EVENTS[..], &[Message, Newwindow]].concat();
     let page = frame(plan, node, &events, true, refuse)?;
     if page.navigates && vetoes(plan, node) {
         return Err(refuse(FOLLOWS));

@@ -58,6 +58,8 @@ impl Session {
             if tab {
                 push_str(buf, partition.unwrap_or_default());
                 push_str(buf, origins.unwrap_or_default());
+                let opens = exact_core_plan::handles(plan, &node, exact_plan::EventKind::Newwindow);
+                buf.push(u8::from(opens));
             }
         }
         self.host_commands.retain(|command| {
