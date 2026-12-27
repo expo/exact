@@ -209,7 +209,14 @@ fn stmts(
                     errors.push(event_kind(m, *span));
                     continue;
                 }
-                if m.kind == ModuleKind::Send && m.answers.is_none() {
+                // Recording starts need a press. A unit mutation lets the action
+                // observe a permission refusal without moving the call to TypeScript.
+                let recording = m.package == local::media::PACKAGE_ID
+                    && matches!(
+                        m.declared.as_str(),
+                        local::media::START | local::media::START_VIDEO
+                    );
+                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording {
                     errors.push(error(
                         "contract-module-answers",
                         format!(
@@ -1068,9 +1075,9 @@ fn check_answers(
     span: Span,
     errors: &mut Vec<CompileError>,
 ) {
-    let Some(answers) = typed_answer(m, args).or_else(|| m.answers.clone()) else {
-        return;
-    };
+    let answers = typed_answer(m, args)
+        .or_else(|| m.answers.clone())
+        .unwrap_or_else(|| TypeExpr::Named("unit".into(), m.span));
     if !shape.is_some_and(|shape| same(shape, &answers)) {
         errors.push(error(
             "contract-module-answers",

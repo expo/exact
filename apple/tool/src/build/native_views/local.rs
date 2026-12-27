@@ -1362,6 +1362,17 @@ impl Packages {
             // example app. Each service checks the current call and manifest.
             if self.needs_capture_permission() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
+                #[cfg(test)]
+                {
+                    let fixture = root().join("modules/packages/media/tests/ios");
+                    if self
+                        .providers
+                        .iter()
+                        .any(|p| p.directory.starts_with(&fixture))
+                    {
+                        runtime.push(fixture.join("CaptureAccess.swift"));
+                    }
+                }
             }
             if self.share_claim {
                 runtime.push(sdk.join("ExactShare.swift"));

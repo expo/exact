@@ -512,6 +512,38 @@ component App:
 }
 
 #[test]
+fn a_recording_start_can_report_failure_to_a_unit_mutation() {
+    let app = crate::diagnostics::App::new("recording-start");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.movie","name":"Movie"},"packages":["@exact/media"],
+            "grants":["media.microphone","media.camera"],
+            "apple":{"permissions":{"NSMicrophoneUsageDescription":"Sound","NSCameraUsageDescription":"Video"}}}"#,
+    );
+    let source = r#"use startAudioRecording as voice, startVideoRecording as movie from "@exact/media"
+component App:
+  mutation started as shape unit
+  action record:
+    send started = voice()
+  action film:
+    send started = movie()
+  view:
+    column:
+      button "Voice" press=record
+      button "Movie" press=film
+      text (failure(started)?.code ?? "")
+"#;
+    let path = app.write("app.contract", source);
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    app.write("app.contract", &source.replace("shape unit", "shape bool"));
+    let errors = contract::compile_path_ported_for_target(&path, "ios")
+        .err()
+        .unwrap();
+    assert_eq!(errors.len(), 2);
+    assert!(errors.iter().all(|e| e.id == "contract-module-answers"));
+}
+
+#[test]
 fn a_package_stream_answers_no_page_or_list_member() {
     let app = crate::diagnostics::App::new("package-stream-clauses");
     app.write(

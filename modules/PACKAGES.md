@@ -1502,6 +1502,13 @@ restore sound. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
+To explain a refusal on iOS, declare `mutation started as shape unit` and
+use `send started = startVideoRecording()` or
+`send started = startAudioRecording()` in the button's action. Read
+`failure(started)?.code`. A refused camera or microphone request gives
+`PermissionDenied`. Video asks for the camera first. A recorder that fails
+to start after access is granted gives `error`.
+
 On iOS, stop before ten minutes and keep the app in the foreground. An
 interruption, a clock failure or reaching the limit discards the take. You can start
 again immediately. Muting or stopping a discarded take reports

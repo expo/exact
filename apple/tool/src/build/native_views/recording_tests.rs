@@ -245,6 +245,15 @@ fn local_provider_retries_a_recording() -> crate::Result<()> {
     device.delete()?;
     let report = result?;
     assert_eq!(report["status"], "Recognized", "{report}");
+    assert_eq!(
+        report["codes"],
+        serde_json::json!([
+            "PermissionDenied",
+            "PermissionDenied",
+            "PermissionDenied",
+            "error"
+        ])
+    );
     eprintln!(
         "Both reads matched all {} bytes of the finalized recording.",
         report["bytes"]
