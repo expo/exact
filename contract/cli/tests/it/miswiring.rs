@@ -926,3 +926,75 @@ fn navigation_back_checks_only_provably_missing_controls() {
     let src = src.replace(" id=\"close\"", "");
     assert_eq!(back_warnings(&src), [(NAVIGATION_BACK.to_string(), 3)]);
 }
+
+const SHARED: &str = "lower-shared-twice";
+
+/// Two elements that show together and have one `sharedElement` name are named once, with both
+/// places.
+#[test]
+fn a_shared_element_name_on_two_elements_that_show_together_is_named() {
+    let app = |view: &str| {
+        let view: String = view.lines().map(|l| format!("      {l}\n")).collect();
+        format!("component App\n  state open = false\n  action flip\n    open = !open\n  view\n    column\n{view}      button \"Flip\" press=flip\n")
+    };
+    for (view, line, places) in [
+        ("text \"A\" sharedElement=\"label\"\ntext \"B\" sharedElement=\"label\"", 7, "line 8, "),
+        (
+            "row\n  text \"A\" sharedElement=\"label\"\ncolumn\n  text \"B\" sharedElement=\"label\"\ntext \"C\" sharedElement=\"label\"",
+            8,
+            "line 10 and line 11, ",
+        ),
+        // One arm shows both of its elements.
+        (
+            "if open\n  text \"A\" sharedElement=\"label\"\n  text \"B\" sharedElement=\"label\"",
+            8,
+            "line 9, ",
+        ),
+    ] {
+        let src = app(view);
+        assert_eq!(warned(&src), [(SHARED.to_string(), line)], "{src}");
+        let m = &messages(&src)[0];
+        assert!(m.contains(&format!("is also on the element at {places}")), "{m}");
+        // The repair silences it.
+        let mut names = 0..;
+        let repaired: String = src
+            .split_inclusive("sharedElement=\"label")
+            .map(|part| match part.ends_with("label") {
+                true => format!("{part}-{}", names.next().unwrap()),
+                false => part.into(),
+            })
+            .collect();
+        assert_eq!(warned(&repaired), [], "{repaired}");
+    }
+    let twice =
+        app("Tag()\nTag()") + "component Tag\n  view\n    text \"A\" sharedElement=\"label\"\n";
+    assert_eq!(warned(&twice), [(SHARED.to_string(), 12)], "{twice}");
+    assert!(
+        messages(&twice)[0].contains("because its component is"),
+        "{twice}"
+    );
+}
+
+/// A name on two arms or two screens is how an element moves, and a computed name is unknown.
+#[test]
+fn a_shared_element_name_that_may_move_is_not_named() {
+    for view in [
+        "if open\n  text \"A\" sharedElement=\"label\"\nelse\n  text \"B\" sharedElement=\"label\"",
+        "if open\n  text \"A\" sharedElement=\"label\"\nif !open\n  text \"B\" sharedElement=\"label\"",
+        "text \"A\" sharedElement=\"label\"\nif open\n  text \"B\" sharedElement=\"label\"",
+        "text \"A\" sharedElement=(open ? \"label\" : \"\")\ntext \"B\" sharedElement=(open ? \"\" : \"label\")",
+        "text \"A\" sharedElement=\"\"\ntext \"B\" sharedElement=\"\"",
+        "text \"A\" sharedElement=\"label\" display=(open ? \"none\" : \"block\")\ntext \"B\" sharedElement=\"label\"",
+        "text \"A\" sharedElement=\"label\" class=Wide\ntext \"B\" sharedElement=\"label\"",
+        "for n in [1, 2] key=n\n  text \"Row\" sharedElement=`label-${n}`",
+        "column navigationKey=\"home\"\n  text \"A\" sharedElement=\"label\"\ncolumn navigationKey=\"detail\"\n  text \"B\" sharedElement=\"label\"",
+        "text \"A\" sharedElement=\"label\"\ndialog id=\"ask\" aria-label=\"Ask\"\n  text \"B\" sharedElement=\"label\"",
+    ] {
+        let view: String = view.lines().map(|l| format!("      {l}\n")).collect();
+        let src = format!("style Wide:\n  color=\"CanvasText\"\n  @media (max-width: 600px):\n    display=\"none\"\n\ncomponent App\n  state open = false\n  action flip\n    open = !open\n  view\n    column\n{view}      button \"Flip\" press=flip\n");
+        let named: Vec<_> = (warned(&src).into_iter())
+            .filter(|(id, _)| id == SHARED)
+            .collect();
+        assert_eq!(named, [], "{src}");
+    }
+}
