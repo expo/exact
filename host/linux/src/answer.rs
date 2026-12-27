@@ -166,6 +166,12 @@ impl Answer {
         }
     }
 
+    #[cfg(feature = "script-worker")]
+    pub(crate) fn issued_for(mut self, target: String, kind: exact_engine_api::Kind) -> Self {
+        self.target = Some((target, kind));
+        self
+    }
+
     /// The function's value, or why it has none.
     pub fn give(self, value: Result<Value, String>) {
         let encoded = value.map(|value| {

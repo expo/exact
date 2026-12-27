@@ -3,7 +3,45 @@ use crate::answer::{Mail, Mailbox};
 use exact_module_schema::local;
 use std::{fs, sync::mpsc, time::Duration};
 
-const LIMIT: Duration = Duration::from_secs(5);
+pub(super) const LIMIT: Duration = Duration::from_secs(5);
+
+#[cfg(any(feature = "notifications", feature = "nearby"))]
+const BUS: &str = r#"<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>"#;
+
+#[cfg(any(feature = "notifications", feature = "nearby"))]
+pub(crate) fn private_session() -> bool {
+    // The test owns the name of a service. Never request it on the developer's bus.
+    if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {
+        // Without service folders, the bus cannot start a portal installed on this machine.
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("bus.conf");
+        fs::write(&config, BUS).unwrap();
+        // A provider that asks for the system bus gets this one too.
+        let run = "DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$@\"";
+        let status = std::process::Command::new("dbus-run-session")
+            .arg("--config-file")
+            .arg(&config)
+            .args(["--", "sh", "-c", run, "sh"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env("EXACT_PRIVATE_REMINDER_BUS", "1")
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("XDG_DATA_HOME", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return false;
+    }
+    true
+}
 
 fn fixture() -> (Plan, ModuleSchema) {
     answering("string", "", "value")
@@ -129,6 +167,37 @@ fn seeded_record_reply_uses_field_name_order_and_refuses_wrong_fields() {
     assert!(driver.reply(2).unwrap_err().contains("reply refused"));
     driver.send(3, "extra field");
     assert!(driver.reply(3).is_err());
+}
+
+/// Only the interleaving of the two threads can show a gap, so the race runs many times.
+#[test]
+fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
+    let (plan, schema) = fixture();
+    let mail = Arc::<Mailbox>::default();
+    for _ in 0..500 {
+        let package = Package {
+            schema: schema.clone(),
+            open: Box::new(|| unreachable!()),
+        };
+        let grants = SessionGrants::default();
+        let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        let gate = services.gate.clone();
+        let both = std::sync::Barrier::new(2);
+        thread::scope(|threads| {
+            let call = threads.spawn(|| {
+                let args = [Value::record(vec![Value::Number(1.), Value::str("late")])];
+                let export = gate.exports.values().next();
+                both.wait();
+                let admitted = gate.admit(export, &args, Answer::to(1, mail.clone()));
+                admitted.map(|(_, job)| job.context.cancelled)
+            });
+            both.wait();
+            drop(services);
+            if let Some(cancelled) = call.join().unwrap() {
+                assert!(cancelled.load(Ordering::Acquire));
+            }
+        });
+    }
 }
 
 fn presentation() -> (Plan, ModuleSchema) {
@@ -402,7 +471,7 @@ component App:
     }
 
     pub fn press(&self, calls: &mut Services, key: u64, operation: &str, mail: &Arc<Mailbox>) {
-        let mut exports = calls.exports.iter();
+        let mut exports = calls.gate.exports.iter();
         let (source, _) = exports.find(|(_, e)| e.operation == operation).unwrap();
         let args = Value::record(vec![Value::Number(2.), Value::str("sample")]);
         let args = if operation == "read" {
@@ -641,7 +710,7 @@ impl Driver {
             open: Box::new(move || Box::new(Held { entered, release })),
         };
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
-        let source = services.exports.keys().next().unwrap().clone();
+        let source = services.gate.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
         let (notify, ready) = mpsc::channel();
         mail.wake_with(Box::new(move || {
@@ -714,7 +783,13 @@ fn any_number_of_calls_wait_in_order_and_retired_ones_do_not_run() {
         .try_iter()
         .eq(rows.into_iter().map(|(_, row)| row)));
     assert_eq!(
-        d.services.shared.lock().unwrap().door.pending_call_count(),
+        d.services
+            .gate
+            .shared
+            .lock()
+            .unwrap()
+            .door
+            .pending_call_count(),
         0
     );
 }
@@ -725,7 +800,13 @@ fn seeded_wrong_reply_is_refused_and_a_panicking_owner_is_retired() {
     d.send(1, "invalid");
     assert!(d.reply(1).unwrap_err().contains("reply refused"));
     assert_eq!(
-        d.services.shared.lock().unwrap().door.pending_call_count(),
+        d.services
+            .gate
+            .shared
+            .lock()
+            .unwrap()
+            .door
+            .pending_call_count(),
         0
     );
     d.send(2, "panic");

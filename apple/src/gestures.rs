@@ -5,6 +5,7 @@
 
 use crate::{let_or_return, return_if};
 use core::ffi::c_void;
+use exact_motion::gesture::program::SwipeHaptic;
 use exact_motion::gesture::reorder::ReorderViewport;
 use exact_motion::gesture::{
     observe_style, EdgeDistances, GestureCommit, GestureCommitKind, GestureDsl, GestureEventKind,
@@ -13,6 +14,13 @@ use exact_motion::gesture::{
     ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
 };
 use exact_motion::{Engine, Property, Value};
+
+// Trackpads play only explicitly requested swipe cues.
+const SWIPE_DEFAULT: SwipeHaptic = if cfg!(target_os = "macos") {
+    SwipeHaptic::None
+} else {
+    SwipeHaptic::Outward
+};
 
 // Wire order shared by style observation, registration and display samples.
 const CHANNELS: [Property; 5] = [
@@ -96,7 +104,7 @@ impl AppleGestureSession {
     ) -> Result<(Vec<ProgramId>, GestureDsl), String> {
         let registration = self
             .runtime
-            .register_host(&mut self.engine, node, dsl)
+            .register_host_with_default(&mut self.engine, node, dsl, SWIPE_DEFAULT)
             .map_err(|e| e.to_string())?;
         self.height_nodes = self.runtime.height_program_nodes();
         Ok(registration)
@@ -313,6 +321,27 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
         handoff: bounds.is_some(),
         minimum: bounds.map_or(0.0, |(minimum, _)| minimum),
     }
+}
+
+/// Keep the current contact if only the swipe cues changed.
+///
+/// # Safety
+/// `raw` must be a live handle. Both texts must be readable for their respective lengths.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_retune(
+    raw: *mut c_void,
+    node: u64,
+    from: *const u8,
+    from_len: usize,
+    to: *const u8,
+    to_len: usize,
+) -> bool {
+    let session = gesture_session!(mut raw);
+    let_or_return!(Ok(from) = crate::read(from, from_len) => false);
+    let_or_return!(Ok(to) = crate::read(to, to_len) => false);
+    session
+        .runtime
+        .retune_with_default(node, from, to, SWIPE_DEFAULT)
 }
 
 /// Queries the `ScrollDecision` bitmask for `(gesture_id, scroller_axes)` (`0=None,1=H,2=V,3=Both`).

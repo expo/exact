@@ -65,6 +65,41 @@ extension ExactMacAppDelegate {
     let card = view("card")
     let home = card.frame.minX
     let start = point(card, 150)
+    let recorder = PressRecorder.install()
+    func toggle(_ on: Bool) {
+      let before = card.frame
+      check(host.performAccessiblePress(find("cues")!), "missing switch")
+      until("the cue setting") {
+        host.snapshot?.sideText(find("card")!, .gesture).contains(
+          on ? "haptic=both" : "haptic=none") == true
+      }
+      check(card.frame == before, "changing cues moved the held card")
+    }
+    for sign: CGFloat in [-1, 1] {
+      recorder.patterns = []
+      drag(start, sign * 90)
+      send(.leftMouseDragged, NSPoint(x: start.x + sign * 30, y: start.y))
+      end(start, sign * 30)
+      until("the card at rest") { card.frame.minX == home }
+      check(recorder.patterns == [.alignment, .alignment], "missing paired cues")
+      check(text("score") == "0", "a return graded the card")
+    }
+    recorder.patterns = []
+    drag(start, 30)
+    toggle(false)
+    send(.leftMouseDragged, NSPoint(x: start.x + 90, y: start.y))
+    toggle(true)
+    check(recorder.patterns.isEmpty, "a silent crossing replayed")
+    send(.leftMouseDragged, NSPoint(x: start.x + 30, y: start.y))
+    check(recorder.patterns == [.alignment], "missing return after enabling cues")
+    send(.leftMouseDragged, NSPoint(x: start.x + 90, y: start.y))
+    toggle(false)
+    end(start, 90)
+    until("the silent release") { text("score") == "1" && card.frame.minX == home }
+    swipe("card", -90)
+    until("the silent left swipe") { text("score") == "0" && card.frame.minX == home }
+    check(recorder.patterns == [.alignment, .alignment], "a silent swipe played a cue")
+    toggle(true)
     drag(start, 40)
     check(abs(card.frame.minX - home - 40) < 6, "the card moved \(card.frame.minX - home)")
     end(start, 40)
