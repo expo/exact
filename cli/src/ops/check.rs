@@ -1264,6 +1264,7 @@ fn check_report(
                 warned.extend(ios::development_styles(&plan, false));
                 let manifest = map.admitted_manifest().map(|(m, _)| m);
                 warned.extend(ios::unplaced_tabs(&plan, manifest));
+                warned.extend(ios::unread_menu_images(&plan));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = contract::by_message(warned).into_iter();
