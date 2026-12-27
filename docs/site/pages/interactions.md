@@ -787,6 +787,7 @@ component Chapters:
 ```
 
 - Every host except Windows sends `scroll` and `scrollend`. Windows refuses both. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- `scroll` runs each time the position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
@@ -839,6 +840,36 @@ component Photos:
 - If the list leaves the page during the drag, no `scrolldragend` runs.
 
 A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
+
+### Follow until a person scrolls
+
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On iOS and Android, `scrolldragstart` can, because only a finger sends it:
+
+```contract
+component Transcript:
+  state line = 0
+  state following = true
+  action jump(to: number):
+    scrollIntoView("lines", to, block="center")
+  action show(next: number):
+    line = next
+    if following:
+      jump(next)
+  action grabbed:
+    following = false
+  action follow:
+    following = true
+    jump(line)
+  view:
+    column height=400:
+      button "Next line" press=show(line + 1)
+      button "Follow" press=follow disabled=following
+      list id="lines" virtualized=true flex=1 min-height=0 scrolldragstart=grabbed:
+        for n in range(200) key=n:
+          text `Line ${n}` font-weight=(n == line ? 700 : 400)
+```
+
+The web and macOS have no such event. There, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
 
 ### How a reveal ended
 
