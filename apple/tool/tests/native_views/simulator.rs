@@ -294,10 +294,20 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
 #[test]
 #[ignore = "compiles the MapKit projection against the generated Swift types"]
 fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
+    map_window("app.contract", "Viewport.swift")
+}
+
+#[test]
+#[ignore = "moves the position annotation in a MapKit window"]
+fn map_user_window() -> exact_apple_tool::Result<()> {
+    map_window("user.contract", "Position.swift")
+}
+
+fn map_window(contract: &str, test: &str) -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
     let package = repo_root().join("modules/packages/maps");
     let app = package.join("tests/places");
-    let plan = contract::compile_path(&app.join("user.contract")).unwrap();
+    let plan = contract::compile_path(&app.join(contract)).unwrap();
     let temp = tempfile::tempdir()?;
     let out = temp.path();
     let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
@@ -310,39 +320,47 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
         triple: "arm64-apple-macos14",
         has_exact_modules: false,
     };
-    let camera = tempfile::tempdir()?;
-    let bare = contract::compile_path(&app.join("camera.contract")).unwrap();
-    let bare_ctx = local::Build {
-        out: camera.path(),
-        ..ctx
-    };
-    local::macos(&bare, &app)?.attach(&bare_ctx, &mut vec![])?;
-    let bindings = std::fs::read_to_string(camera.path().join("ExactMapsBindings.swift"))?;
-    assert!(!bindings.contains("MapPolyline"));
+    let user = exact_module_schema::local::maps::Level::of(&plan).has_user();
+    if !user {
+        let camera = tempfile::tempdir()?;
+        let bare = contract::compile_path(&app.join("camera.contract")).unwrap();
+        let bare_ctx = local::Build {
+            out: camera.path(),
+            ..ctx
+        };
+        local::macos(&bare, &app)?.attach(&bare_ctx, &mut vec![])?;
+        let bindings = std::fs::read_to_string(camera.path().join("ExactMapsBindings.swift"))?;
+        assert!(!bindings.contains("MapPolyline"));
+    }
     local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
     let bin = out.join("viewport");
-    run_swift(
-        &strings(&[
-            "swiftc",
-            "-parse-as-library",
-            "-swift-version",
-            "6",
-            "-I",
-            out.to_str().unwrap(),
-            "-L",
-            out.to_str().unwrap(),
-            "-lExactAppModules",
-            "-lExactModules",
-            out.join("ExactMapsBindings.swift").to_str().unwrap(),
-            package.join("swift/MapProvider.swift").to_str().unwrap(),
-            out.join("MapMarkers.swift").to_str().unwrap(),
-            package.join("swift/MapUser.swift").to_str().unwrap(),
-            package.join("tests/Viewport.swift").to_str().unwrap(),
-            "-o",
-            bin.to_str().unwrap(),
-        ]),
-        out,
-    )?;
+    let mut args = strings(&[
+        "swiftc",
+        "-parse-as-library",
+        "-swift-version",
+        "6",
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+        out.join("ExactMapsBindings.swift").to_str().unwrap(),
+        package.join("swift/MapProvider.swift").to_str().unwrap(),
+    ]);
+    if user {
+        args.push(out.join("MapMarkers.swift").display().to_string());
+        args.push(package.join("swift/MapUser.swift").display().to_string());
+    } else {
+        assert!(!fs::read_to_string(out.join("ExactMapsBindings.swift"))?.contains("MapUser"));
+        args.push(package.join("swift/MapLayers.swift").display().to_string());
+    }
+    args.extend(strings(&[
+        package.join("tests").join(test).to_str().unwrap(),
+        "-o",
+        bin.to_str().unwrap(),
+    ]));
+    run_swift(&args, out)?;
     run(bin.to_str().unwrap(), &[])?;
     Ok(())
 }
