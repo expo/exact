@@ -646,7 +646,7 @@ pub(crate) fn stage_or_check(
                 permissions.insert(permission);
             }
             let receiver = match targets[..] {
-                [_, _] => "(if (operation.endsWith(\"Local\")) reminders::invokeExact else push::invokeExact)".into(),
+                [_, _] => "(if (operation.contains(\"Push\", true)) push::invokeExact else reminders::invokeExact)".into(),
                 [one] => format!("{one}.invokeExact"),
                 _ => bail!("Missing reminder operations"),
             };

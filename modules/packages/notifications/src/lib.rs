@@ -612,7 +612,7 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
-                    vec!["local".into(), "dismiss".into(), "push".into(), "events".into()],
+                    vec!["local".into(), "dismiss".into(), "push".into(), "events".into(), "settings".into()],
                 ),
                 limited(
                     Target::Web,

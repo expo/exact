@@ -149,7 +149,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -1795,13 +1795,15 @@ collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
-| `notificationSettings` | none (iOS and macOS) | `NotificationSettings` | `notifications.deliver` |
+| `notificationSettings` | none (iOS, macOS and Android) | `NotificationSettings` | `notifications.deliver` |
 | `setAppBadge` | `count: int` (iOS, macOS and the web) | none | `notifications.deliver` |
 | `clearAppBadge` | none (iOS, macOS and the web) | none | `notifications.deliver` |
 
-On iOS and macOS, call `notificationSettings()` again when the person returns from
-Settings. Each call reads the current choices without asking for permission,
-scheduling a reminder or changing the icon. Before the first decision,
+`scheduleLocal` has no result, so it cannot say that the person refused notifications.
+To tell the person that a reminder will not appear, read `notificationSettings()` on
+iOS, macOS and Android, and again when they return from Settings. Each call reads the
+current choices without asking for permission, scheduling a reminder or changing the
+icon. Before the first decision,
 `authorizationStatus` is `"undetermined"`. The other values are `"authorized"`,
 `"denied"`, `"provisional"` and `"ephemeral"` (iOS only). Check `alertSetting` and
 `badgeSetting` separately. Each can be `"enabled"`, `"disabled"` or

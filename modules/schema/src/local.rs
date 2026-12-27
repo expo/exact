@@ -726,7 +726,7 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
-            "settings" => "Remove notificationSettings() or use iOS or macOS.",
+            "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
             "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
             "badge" => "Use iOS, macOS or the web to set the number on an icon.",
@@ -957,7 +957,9 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => matches!(target, "ios" | "macos"),
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
+            matches!(target, "ios" | "macos" | "android")
+        }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
             matches!(target, "ios" | "macos")
         }
@@ -1192,6 +1194,7 @@ pub fn reminder_provider(
         &[
             ("local", &[SCHEDULE]),
             ("dismiss", &[CANCEL]),
+            ("settings", &[NOTIFICATION_SETTINGS]),
             ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
             ("events", &[PUSH_EVENTS]),
         ],

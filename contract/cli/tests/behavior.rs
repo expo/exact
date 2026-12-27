@@ -258,6 +258,7 @@ component App:
             ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
             ("macos", "NotificationSettings, notificationSettings"),
+            ("android", "NotificationSettings, notificationSettings"),
             ("web", "PushSubscription, subscribePush"),
             ("android", "PushSubscription, subscribePush"),
             ("web", "unsubscribePush"),
