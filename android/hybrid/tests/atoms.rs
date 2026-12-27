@@ -231,3 +231,57 @@ component App:
         );
     }
 }
+
+#[cfg(all(
+    exact_native,
+    exact_inline_atoms,
+    exact_atom_press,
+    exact_android_canvas
+))]
+#[test]
+fn a_pill_inside_a_paragraph_and_a_button_belongs_to_its_own_text() {
+    const ATOM_PRESS: u32 = 62;
+    let source = r#"atom who link="who:"
+component App:
+  state said = "nothing"
+  action pressed(e: AtomEvent):
+    said = e.href
+  action outside:
+    said = "button"
+  view:
+    column:
+      text:
+        text "By "
+        text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] atompress=pressed testId="inner"
+      button press=outside:
+        text "[Lee](who:2)" markup="markdown" atoms="who" atomFaces=[] atompress=pressed testId="label"
+      text said testId="said"
+"#;
+    let mut session = boot(source).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let find = |mirror: &wire::Mirror, id: &str| {
+        let (&id, node) = mirror
+            .nodes
+            .iter()
+            .find(|(_, node)| node.test_id == id)
+            .unwrap();
+        (id, node.generation, node.text.clone())
+    };
+    let (_, rows) = mirror.atoms.clone().expect("a table of pills");
+    let holders: Vec<u32> = rows.iter().map(|row| row.0).collect();
+    assert_eq!(
+        holders,
+        [find(&mirror, "inner").0, find(&mirror, "label").0]
+    );
+    for (id, value, said) in [
+        ("inner", "0 12 0\n[Sam](who:1)", "who:1"),
+        ("label", "0 12 0\n[Lee](who:2)", "who:2"),
+    ] {
+        let (node, generation, _) = find(&mirror, id);
+        let value = value.to_owned();
+        assert!(session.native_event(mirror.revision, node, generation, ATOM_PRESS, value, 16));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(find(&mirror, "said").2, said);
+    }
+}

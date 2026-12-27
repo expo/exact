@@ -7880,6 +7880,24 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-lowest-param`
+
+```contract
+routes nav:
+  home "/":
+    topic "/topic/:id"
+    phrase "/phrase/:id"
+component App:
+  derive id = params(nav, "id").at(0) ?? ""
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text id
+```
+
+```text
+6:33 warning [lower-lowest-param] this is the `id` of the lowest screen that has one, not of the current screen. The routes `topic` and `phrase` both have the parameter `id`, so with one open over the other this is the lower one's. For the current screen, read `top(nav).params.id`. If you want the lower one's, give the two parameters different names
+```
+
 ## Lowering M to R
 
 ### `lower-match-subject`

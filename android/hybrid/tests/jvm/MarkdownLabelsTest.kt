@@ -1,6 +1,6 @@
 package exact.android
 
-import android.text.Spanned
+import android.text.SpannableStringBuilder
 import android.text.TextPaint
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -35,10 +35,11 @@ object MarkdownLabelsTest {
         val scene = SceneState().apply { nodes[node.id] = node }
         scene.readAtoms(tail(wire(Style(5), Style(3, weight = 700), Style(4, italic = 1))))
         val runs = ArrayList<Pair<TextRun, TextPaint>>()
-        val styled = checkNotNull(node.atoms).styled(node.text) { run -> LabelPaint(0).also { runs.add(run to it) } } as Spanned
-        check(styled.toString() == node.text)
+        val styled = SpannableStringBuilder().append("Order: ")
+        checkNotNull(node.atoms).append(styled, node.text, 0) { run -> LabelPaint(0).also { runs.add(run to it) } }
+        check(styled.toString() == "Order: " + node.text)
         val spans = styled.getSpans(0, styled.length, InlineStyle::class.java).associate { span ->
-            node.text.substring(styled.getSpanStart(span), styled.getSpanEnd(span)) to
+            styled.toString().substring(styled.getSpanStart(span), styled.getSpanEnd(span)) to
                 runs.single { it.second === span.style }.first
         }
         check(spans.mapValues { it.value.weight to it.value.italic } == mapOf(

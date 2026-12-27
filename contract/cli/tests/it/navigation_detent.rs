@@ -164,3 +164,37 @@ fn the_initial_detent_is_one_of_the_sheets_heights() {
         );
     }
 }
+
+#[test]
+fn automatic_sheet_heights_belong_to_ios_popovers() {
+    let source = r#"component App:
+  view:
+    column:
+      button "Definition" popovertarget="word"
+      column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":
+        text "明日 · tomorrow"
+"#;
+    let check = |host| {
+        contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            source,
+            Some(host),
+        )
+    };
+    assert!(check("ios").ok);
+    for host in ["web", "macos", "android", "windows", "linux", "tvos"] {
+        let report = check(host);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains(r#"Remove it here"#)
+                    && d.error.message.contains(r#"navigationDetent="auto""#)),
+            "{host}"
+        );
+    }
+    assert!(contract::compile(
+        &source.replace(r#"popover="auto" position-area="inline-end" "#, "")
+    )
+    .is_err());
+}

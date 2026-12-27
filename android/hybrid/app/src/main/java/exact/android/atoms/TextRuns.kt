@@ -51,13 +51,13 @@ internal fun textRuns(wire: String): List<TextRun> {
     return buildList { while (bytes.hasRemaining()) add(TextRun(bytes)) }
 }
 
-internal fun SpannableStringBuilder.appendPiece(piece: String, style: LabelPaint) {
-    if (piece.isNotEmpty()) append(piece, InlineStyle(style), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+internal fun SpannableStringBuilder.appendPiece(piece: String, style: LabelPaint, ground: Int = 0) {
+    if (piece.isNotEmpty()) append(piece, InlineStyle(style, ground), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 }
 
-internal fun SpannableStringBuilder.appendRun(piece: String, run: TextRun, style: LabelPaint) {
+internal fun SpannableStringBuilder.appendRun(piece: String, run: TextRun, style: LabelPaint, ground: Int = 0) {
     val start = length
-    appendPiece(piece, style)
+    appendPiece(piece, style, ground)
     if (!TEXT_DECORATION && run.decoration and 2 != 0) {
         setSpan(StrikethroughSpan(), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }

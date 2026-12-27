@@ -2,7 +2,10 @@
 
 package exact.android
 
+import android.graphics.Canvas
 import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.StaticLayout
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 
@@ -21,13 +24,12 @@ internal class AtomText(wire: String, dark: Boolean) {
     fun paint(node: SceneNode, measurer: TextMeasurer, ink: Int): LabelPaint? =
         runs.singleOrNull()?.paintAlone(node, measurer, ink)
 
-    fun styled(text: String, paintOf: (TextRun) -> LabelPaint): CharSequence {
-        val styled = SpannableStringBuilder()
+    fun append(styled: SpannableStringBuilder, text: String, ground: Int, paintOf: (TextRun) -> LabelPaint) {
+        val base = styled.length
         for (run in runs) {
-            val start = styled.length
-            styled.appendRun(text.substring(start, minOf(start + run.length, text.length)), run, paintOf(run))
+            val start = styled.length - base
+            styled.appendRun(text.substring(start, minOf(start + run.length, text.length)), run, paintOf(run), ground)
         }
-        return styled
     }
 }
 
@@ -40,7 +42,11 @@ internal fun SceneState.setAtoms(node: SceneNode, wire: String, dark: Boolean) =
 
 internal fun SceneState.setAtoms(node: SceneNode, atoms: AtomText?) {
     node.atoms = atoms
-    node.cachedLayout = null
+    var text: SceneNode? = node
+    while (text?.kind == KIND_TEXT) {
+        text.cachedLayout = null
+        text = nodes[text.parentId]
+    }
     node.singleLineState = 0
     markEnclosingRowDirty(node.id)
 }
@@ -50,24 +56,38 @@ internal fun SceneState.removeAtoms(node: SceneNode) {
 }
 
 internal fun ExactCanvasView.layAtoms(node: SceneNode, width: Float) {
-    val atoms = node.atoms ?: return
+    if (node.atoms == null) return
     layRuns(node, width) { ink, _ ->
-        atoms.styled(node.layoutText(node.text)) { it.paint(node, primitives.measurer, ink) }
+        SpannableStringBuilder().also { primitives.appendAtoms(it, node, node, ink, 0, width) }
     }
 }
 
 internal fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) =
     appendPiece(piece, style)
 
-internal fun SceneNode.atomSource(start: Int, end: Int): String = text.substring(start, end)
+internal fun SceneState.atomSource(node: SceneNode, start: Int, end: Int): String =
+    paragraphText(node, accessible = false).substring(start, end)
+
+internal fun CanvasPrimitives.appendAtoms(
+    styled: SpannableStringBuilder, node: SceneNode, run: SceneNode, ink: Int, ground: Int, width: Float,
+): Boolean {
+    val atoms = run.atoms ?: return false
+    atoms.append(styled, node.layoutText(run.text), ground) { it.paint(run, measurer, ink) }
+    return true
+}
 
 internal inline val SceneNode.hearsAtoms get() = false
 internal inline val CanvasHitResult.atom: Atom? get() = null
 internal inline fun SceneNode.atomPicture(url: String, density: Float) = 0
-internal inline fun SceneNode.atomAround(offset: Int): IntRange? = null
+internal inline val SceneNode.hasPills get() = false
+internal inline fun SceneState.atomAround(node: SceneNode, offset: Int): IntRange? = null
+internal inline fun Spanned.showPills(fills: Boolean, labels: Boolean) {}
+internal inline fun ExactCanvasView.drawSelectedPills(canvas: Canvas, node: SceneNode) = false
+internal inline fun ExactCanvasView.readyPills(layout: StaticLayout) {}
 internal inline fun ExactCanvasView.pressAtom(id: Int, atom: Atom, metaState: Int) {}
 internal inline fun CanvasHitResult.pressAtom(node: SceneNode, sx: Float, sy: Float, x: Float, y: Float) = false
-internal inline fun SceneNode.describeAtoms(info: AccessibilityNodeInfo) {}
-internal inline fun SceneNode.atomNamed(action: Int): Atom? = null
+internal inline fun SceneState.describeAtoms(info: AccessibilityNodeInfo, node: SceneNode) {}
+internal inline fun SceneState.spokenPills(node: SceneNode): CharSequence? = null
+internal inline fun SceneState.atomNamed(node: SceneNode, action: Int): Pair<SceneNode, Atom>? = null
 internal inline fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {}
 internal inline fun ExactFieldHost.redrawPills(urls: List<String>) {}

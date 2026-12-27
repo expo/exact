@@ -457,6 +457,36 @@ Give each option its own `value`. Labels can repeat. If the action leaves the st
 
 `exact check` refuses `select multiple` on every host but the web. There, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
 
+### Open a long list of choices as a page
+
+On iOS, a `select` opens a menu. When the choices are too many for a menu, write `navigationPresentation="push"` on the `select`. Its row then opens the choices as a page of the navigation stack, with a checkmark on the current one:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state voice = "Aria"
+  state voices = ["Aria", "Bruno", "Clara", "Daniel", "Elena", "Felix"]
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            text "Reading" role="heading" aria-level=1
+          list listStyle="grouped" flex=1 min-height=0:
+            section:
+              label:
+                text "Voice"
+                select bind=voice navigationPresentation="push":
+                  for name in voices key=name:
+                    option name value=name
+```
+
+Choosing a voice delivers `change` once and returns to the form. The headings of `optgroup`s and the second lines of options show on the page as they do in the menu. Back returns without a `change`. The page also closes when its `select` leaves the page, turns `disabled` or `inert`, or the app itself goes to another page. In a system tab bar it stays open while the person looks at another tab. The page is no route, so it has no URL and the router's stack does not include it.
+
+The attribute takes only the literal `"push"` (`lower-attr-value`). The `select` keeps its menu where it is outside a navigation stack, such as in a dialog, and on the web, macOS, Linux and Windows. Android refuses a labelled `select`, with or without the attribute. Linux and Windows take fixed options only, so write out each `option` there.
+
 ### Choose one entity by its ID
 
 Give a `select` an `Id<T>` value to have the compiler hold every option and the change action to that entity. The host still receives strings.

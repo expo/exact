@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.lang.reflect.Proxy
+import kotlin.math.abs
 
 private const val PAGE = 1
 private const val NOTE = 2
@@ -22,9 +23,10 @@ private const val FIELD = 5
 private const val PARAGRAPH = 6
 private const val GUIDE = 8
 
-/** A canvas with its clipboard, the presses that it sent and what a screen reader hears. */
+/** A canvas with its clipboard, the presses that it sent, what a screen reader hears and what the app hears of a selection. */
 internal class SelectionDesk(
     val canvas: ExactCanvasView, val copied: () -> String?, val presses: List<Int>, val events: MutableList<AccessibilityEvent>,
+    val reports: MutableList<String>,
 )
 
 private fun range(text: String, at: Int) = checkNotNull(SelectedText.word(text, at)) { "no word at $at of $text" }
@@ -85,10 +87,13 @@ private class Reader(create: (SceneState) -> SelectionDesk) {
         for ((id, words) in listOf(7 to "Read ", GUIDE to "the guide", 9 to " now")) scene.nodes.getValue(id).text = words
     }
 
-    private val made = create(scene)
+    val made = create(scene)
     val canvas = made.canvas
     val copied get() = made.copied()
     val presses get() = made.presses
+
+    /** What the app heard of selections since the last time. */
+    fun reports() = made.reports.map { it.replace(".0", "") }.also { made.reports.clear() }
     val selected get() = scene.selection?.range?.toString()
     val menu get() = canvas.javaClass.getField("menuForTest").get(canvas) as ActionMode?
 
@@ -316,11 +321,11 @@ private fun Reader.screenReader() {
 private class Glyph(val start: Int, val end: Int, val x: Int, val width: Int = 8)
 
 /** Give the note glyphs of its own, in lines of 20 px. Without [drawn], they show only their backgrounds. */
-private fun Reader.shape(text: String, vararg lines: List<Glyph>, id: Int = NOTE, drawn: Boolean = false) {
+private fun Reader.shape(text: String, vararg lines: List<Glyph>, id: Int = NOTE, drawn: Boolean = false, pitch: Float = 20f) {
     fun of(glyphs: List<Glyph>, value: (Glyph) -> Int) = IntArray(glyphs.size) { value(glyphs[it]) }
     val shown = lines.mapIndexed { at, glyphs ->
         ExglWire.DecodedLine(
-            0f, at * 20f, 16f, glyphs.maxOfOrNull { it.x + it.width }?.toFloat() ?: 0f, 20f,
+            0f, at * pitch, 16f, glyphs.maxOfOrNull { it.x + it.width }?.toFloat() ?: 0f, 20f,
             listOf(
                 ExglWire.GlyphRun(
                     0, 16f.toBits(), 0, 0, if (drawn) of(glyphs, Glyph::start) else intArrayOf(),
@@ -346,6 +351,14 @@ internal fun testShapedSelection(create: (SceneState) -> SelectionDesk, shaped: 
     reader { ligatures() }
     reader { breaks() }
     reader { accents() }
+    reader { shapedReports() }
+    reader {
+        scene.nodes.getValue(NOTE).height = 50f
+        write("ab")
+        shape("ab", listOf(Glyph(0, 1, 0)), listOf(Glyph(1, 2, 0)), pitch = 30f)
+        check(set(0, 2))
+        requireHybridEquals(listOf("2 0 2 none change 20 100 8 20 20 130 8 20\nab"), reports(), "a gap between lines")
+    }
 }
 
 private fun Reader.shapedWords(shaped: Boolean) {
@@ -435,6 +448,17 @@ private fun Reader.breaks() {
     requireHybridEquals(Rect(35, 120, 37, 140), menuAt(), "a line break alone keeps the menu beside it")
 }
 
+/** The app hears the boxes of the lines that Exact shaped. An empty line has none. */
+private fun Reader.shapedReports() {
+    scene.nodes.getValue(NOTE).height = 60f
+    write("ab\n\ncd")
+    shape("ab\n\ncd", listOf(Glyph(0, 1, 0), Glyph(1, 2, 8)), listOf(), listOf(Glyph(4, 5, 0), Glyph(5, 6, 8)))
+    check(set(0, 5))
+    requireHybridEquals(listOf("2 0 5 none change 20 100 16 20 20 140 8 20\nab\n\nc"), reports(), "two lines around an empty one")
+    check(set(2, 3))
+    requireHybridEquals("2 2 3 none change 35 100 1 20\n\n", reports().last(), "a line break alone")
+}
+
 /** The accent is drawn left of the letter that it marks, and has no width. */
 private fun Reader.accents() {
     write("ae\u0301x")
@@ -448,10 +472,159 @@ private fun Reader.accents() {
     expect("the handle was at the letter", "x")
 }
 
+/** The app hears each new range of a paragraph once, with the text that a copy gives. */
+private fun Reader.reported() {
+    val words = "Read the \ud83d\ude42 now"
+    scene.nodes.getValue(GUIDE).text = "the \ud83d\ude42"
+    canvas.primitives.drawParagraph(null, scene, scene.nodes.getValue(PARAGRAPH), 200f, 0)
+    hold(30, 310)
+    requireHybridEquals(listOf("6 0 4 none change 20 300 40 20\nRead"), reports(), "a word")
+    menuAt()
+    down(65, 330)
+    move(125, 330)
+    val moved = scene.selection!!.range!!
+    requireHybridEquals(words.substring(0, 11), "$moved", "the end takes all of the emoji")
+    requireHybridEquals(listOf("6 0 11 none change 20 300 110 20\n$moved"), reports(), "a range over two runs")
+    made.events.clear()
+    move(126, 330)
+    up(126, 330)
+    requireHybridEquals(emptyList<String>(), reports(), "the same range again")
+    requireHybridEquals(0, made.events.size, "a screen reader hears no more either")
+    choose(android.R.id.copy)
+    requireHybridEquals(words.substring(0, 11), copied, "the copy")
+    requireHybridEquals(listOf("6 0 0 none change\n"), reports(), "nothing is selected")
+    check(set(5, 14, PARAGRAPH))
+    requireHybridEquals(listOf("6 5 14 none change 70 300 90 20\n${words.substring(5, 14)}"), reports(), "a screen reader selects")
+    requireHybridEquals(listOf(5 to 14), heard(AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED), "and hears it")
+    check(scene.endSelection(canvas))
+    reports()
+
+    // The second line is cut at the edge of the page. The stand-in has one box around the lines.
+    write("Copy this whole note and this")
+    scene.nodes.getValue(PAGE).height = 130f
+    check(set(5, 24))
+    val lines = "20 100 30 20 20 120 30 10"
+    requireHybridEquals(listOf("2 5 24 none change $lines\nthis whole note and"), reports(), "a box for each line")
+}
+
+/** Draw [count] frames of 16 ms, or fewer when the canvas asks for no more. */
+private fun Reader.frames(count: Int): Int {
+    val asked = canvas.javaClass.getField("frameForTest")
+    val clock = Class.forName("android.os.SystemClock")
+    for (at in 0 until count) {
+        val frame = asked.get(canvas) as Runnable? ?: return at
+        asked.set(canvas, null)
+        val now = clock.getMethod("uptimeMillis").invoke(null) as Long
+        clock.getMethod("setUptimeMillisForTest", Long::class.java).invoke(null, now + 16)
+        frame.run()
+    }
+    return count
+}
+
+/** A finger that rests at the edge of the page scrolls it, and the end of the selection stays under the finger. */
+private fun Reader.pastTheEdge() {
+    val page = scene.nodes.getValue(PAGE)
+    // One line of 20 letters to each 20 pixels.
+    val text = (0 until 80).joinToString("") { "line %03d of the text ".format(it).takeLast(20) }
+    scene.nodes.getValue(NOTE).height = 1600f
+    write(text)
+    fun under(x: Int, y: Int) = (page.scrollY + y - 100).toInt() / 20 * 20 + (x - 20) / 10
+    fun grabEnd(x: Int, y: Int) {
+        menuAt()
+        down(x, y)
+    }
+    hold(60)
+    val start = scene.selection!!.range!!.start
+    val end = scene.selection!!.range!!.end
+    grabEnd(20 + end * 10 + 5, 130)
+    move(105, 400)
+    requireHybridEquals(0, frames(5), "a finger away from the edges")
+    move(115, 699)
+    requireHybridEquals(30, frames(30), "a finger that rests at the bottom")
+    check(page.scrollY > 200f) { "the page went only to ${page.scrollY}" }
+    val reached = scene.selection!!.range!!.end
+    check(reached > 700 / 20 * 20) { "the end is still on the first screen, at $reached" }
+    check(abs(reached - under(110, 690)) <= 21) { "the end at $reached left the finger at ${under(110, 690)}" }
+    val stopped = page.scrollY
+    up(115, 699)
+    requireHybridEquals(0, frames(5), "a lift")
+    requireHybridEquals(stopped, page.scrollY, "the page rests after the lift")
+    choose(android.R.id.copy)
+    requireHybridEquals(text.substring(start, reached), copied, "the text of both screens")
+
+    // Hold the start and go back over the top.
+    hold(60, 300)
+    val anchor = scene.selection!!.range!!.end
+    menuAt()
+    down(20 + scene.selection!!.range!!.start % 20 * 10 - 5, 320)
+    move(60, 1)
+    check(frames(400) < 400) { "the scroll goes on at the top of the page" }
+    requireHybridEquals(0f, page.scrollY, "the top of the page")
+    up(60, 1)
+    check(scene.selection!!.range!!.start < 20) { "the start is at ${scene.selection!!.range!!.start}" }
+    requireHybridEquals(anchor, scene.selection!!.range!!.end, "the end stays")
+
+    // The bottom of the page and a touch that the system takes end it too.
+    menuAt()
+    hold(60, 300)
+    down(300, 60)
+    up(300, 60)
+    down(60, 300)
+    rest()
+    move(100, 699)
+    check(frames(3) == 3)
+    touch(MotionEvent.ACTION_CANCEL, 100, 699)
+    requireHybridEquals(0, frames(3), "a touch that the system took")
+    hold(60, 300)
+    down(300, 60)
+    up(300, 60)
+    down(60, 300)
+    rest()
+    move(100, 699)
+    check(frames(400) < 400) { "the scroll goes on at the bottom of the page" }
+    requireHybridEquals(page.maxScrollY, page.scrollY, "the bottom of the page")
+}
+
+/** A page that the page around it has moved out of view stays where it is. */
+private fun Reader.pastAHiddenPage() {
+    val page = scene.nodes.getValue(PAGE).apply { height = 600f; scrollY = 400f }
+    val inner = scene.nodes.getValue(BUTTON).apply {
+        kind = KIND_SCROLL
+        flags = FLAG_SCROLLS
+        y = 800f
+        height = 100f
+        contentHeight = 1000f
+    }
+    scene.nodes.getValue(LINK).height = 1000f
+    down(60, 410)
+    rest()
+    move(60, 1)
+    check(frames(400) < 400)
+    requireHybridEquals(0f, page.scrollY, "the outer page is at its top")
+    // The inner page is now below the outer one, and the finger is on a bar below both.
+    move(60, 699)
+    check(frames(5) == 5) { "nothing scrolls" }
+    requireHybridEquals(0f, inner.scrollY, "the hidden page")
+    check(page.scrollY > 0f) { "the outer page rests" }
+    check(scene.selectionScrolls)
+    move(60, 300)
+    val stopped = page.scrollY
+    check(!scene.selectionScrolls)
+    requireHybridEquals(0, frames(3), "no scroll frame off the edge")
+    requireHybridEquals(stopped, page.scrollY, "leaving the edge")
+    move(60, 699)
+    check(frames(2) == 2 && scene.selectionScrolls)
+    check(scene.endSelection(canvas))
+    check(!scene.selectionScrolls)
+    requireHybridEquals(0, frames(3), "ending the selection while scrolling")
+}
+
 /** The scene uses the node of a text that is gone for another text. */
 private fun Reader.recycled() {
     check(step(NEXT, CHARACTER, extend = false))
     requireHybridEquals(1 to 1, spoken(), "the caret of the first text")
+    check(set(0, 4))
+    check(reports().isNotEmpty())
     val gone = scene.nodes.getValue(NOTE)
     fun page(revision: Long, vararg texts: Int) = scene.publish(
         revision, true, listOf(ToggleBox(PAGE, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS, texts.toList())) +
@@ -462,6 +635,9 @@ private fun Reader.recycled() {
     page(3, *IntArray(12) { 20 + it })
     val next = scene.nodes.values.single { it === gone }.id
     write("Another text", next)
+    scene.keepSelection(canvas)
+    expect("the first text is gone", null)
+    requireHybridEquals(emptyList<String>(), reports(), "the next text never had a selection")
     requireHybridEquals(-1 to -1, spoken(next), "no caret in the next text")
 }
 
@@ -525,6 +701,7 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
     group {
         hold(140)
         expect("a word in a group", "note")
+        requireHybridEquals(emptyList<String>(), reports(), "a text of a group has no listener")
         menuAt()
         down(170, 130)
         move(30, 330)
@@ -553,6 +730,19 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
     reader { layered(shaped = false) }
     reader { screenReader() }
     reader { recycled() }
+    reader {
+        check(set(0, 4))
+        check(reports().isNotEmpty())
+        val note = scene.nodes.getValue(NOTE)
+        note.generation++
+        note.inputToken = null
+        scene.keepSelection(canvas)
+        expect("a renewed text", null)
+        requireHybridEquals(emptyList<String>(), reports(), "no report to the new generation")
+    }
+    reader { pastTheEdge() }
+    reader { pastAHiddenPage() }
+    reader { reported() }
     reader {
         hold(140)
         expect("a long press on a word", "note")
