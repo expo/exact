@@ -234,8 +234,9 @@ test('a zoomed photo scrolls to its edge before the row pages', () => open('row'
   expect((await offsets())[0]).toBe(0);
   await page.evaluate(() => document.querySelector('[data-testid=box0]').scrollTo(9999, 0));
   near((await offsets())[1], width - 300);
-  // A new gesture that starts at the edge moves the row.
-  await page.waitForTimeout(600);
+  // Leave the photo to end the wheel gesture before starting one at the edge.
+  await page.mouse.move(400, 300);
+  await page.mouse.move(150, 100);
   await page.mouse.wheel(300, 0);
   await until(async () => (await offsets())[0] === 300, 'the next photo');
 }));
