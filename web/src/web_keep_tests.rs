@@ -160,3 +160,37 @@ console.log('OK_1240_006');
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// The key covers each header as it is sent, so a token from a parameter can be in one. A
+/// kept secret never is.
+#[test]
+fn an_answer_to_a_request_with_a_token_parameter_is_stored() {
+    let source = r#"type Job = { title: string }
+api jobs:
+  url "https://api.example"
+  body json
+  header "Authorization" "Bearer {token}"
+  source list(token: string) -> Job:
+    post "/jobs"
+    readonly
+component App:
+  state token = "" persist
+  resource job = jobs.list(token) when token != "" keep
+  view:
+    text job.title
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let census = crate::census::Census::default();
+    assert_eq!(super::eligible_indices(&plan, &census), [0]);
+    let key = super::runtime(&plan, &[0], false);
+    let script = format!(
+        "{key}
+const asked = token => ({{ method: 'POST', url: '/jobs', headers: [['Authorization', 'Bearer ' + token]], body: '{{}}' }});
+if (keptKey(0, asked('alice')) === keptKey(0, asked('bob'))) throw Error('two people share a key');
+if (keptKey(0, asked('alice')) !== keptKey(0, asked('alice'))) throw Error('one request has two keys');"
+    );
+    let output = Command::new("bun").args(["-e", &script]).output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
+}

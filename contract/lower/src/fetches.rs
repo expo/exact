@@ -56,6 +56,8 @@ pub(crate) struct Fetch {
     pub refusal: Option<String>,
     /// Where `live` is written.
     pub live: Option<Span>,
+    /// Where `readonly` is written.
+    pub readonly: Option<Span>,
     /// The most milliseconds one request may take.
     pub timeout: Option<u32>,
     paging: Option<Paging>,
@@ -169,6 +171,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         pointer: String::new(),
         refusal: None,
         live: None,
+        readonly: None,
         timeout: None,
         paging: None,
         secret: None,
@@ -329,6 +332,12 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 }
                 fetch.live = Some(at);
             }
+            key if key == SourceForm::Readonly.word() => {
+                if !line.words.is_empty() {
+                    bad("Write `readonly` alone on its line.".into());
+                }
+                fetch.readonly = Some(at);
+            }
             key if key == SourceForm::Timeout.word() => {
                 if decl.profile != SourceProfile::Shape {
                     bad("Use `timeout` only on an HTTP source that returns JSON.".into());
@@ -350,7 +359,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                 at,
             )),
             other => bad(format!(
-                "`{other}` is no line of a `source`: it takes `url`, `socket`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal`, `live` and `timeout`"
+                "`{other}` is no line of a `source`: it takes `url`, `socket`, `origin serving`, `method`, `header`, `body json`, `graphql`, `pointer`, `refusal`, `live`, `readonly` and `timeout`"
             )),
         }
     }
@@ -409,6 +418,14 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
         errors.push(fail(
             "source-line",
             format!("Remove `live` from `source {name}`. Exact sends a live request again and again, so it takes a `GET`, a `POST` that only reads, or a GraphQL query."),
+            at,
+        ));
+    }
+    let plain_post = fetch.method == "POST" && fetch.body != "graphql";
+    if let Some(at) = fetch.readonly.filter(|_| !plain_post) {
+        errors.push(fail(
+            "source-line",
+            format!("Remove `readonly` from `source {name}`. It is for a `POST` that changes nothing on the server. A `GET` only reads anyway, a GraphQL document says itself what it does, and any other method writes."),
             at,
         ));
     }

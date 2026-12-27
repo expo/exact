@@ -1,6 +1,6 @@
 //! Opt-in `localStorage` repeat-visit hydration for declared `keep` resources (`LLP 1240.006` D3).
 //!
-//! Emits zero bytes on non-`keep`, `--embed`, `--fragment`, or auth-bearing publications (`P9`, `P13`),
+//! Emits zero bytes on non-`keep`, `--embed`, `--fragment`, or account-server publications (`P9`, `P13`),
 //! verifies raw JSON through `row.decode(JSON.parse(raw))` fail-closed, hashes full canonical request
 //! payloads with a synchronous 128-bit `Math.imul` digest (never truncating GraphQL bodies), scrubs
 //! `Cache-Control: no-store` and `Vary: *` entries, and bounds storage at `256 KiB` per entry and
@@ -11,8 +11,8 @@ use crate::{census::Census, plan::Plan};
 use sha2::{Digest, Sha256};
 
 /// Indices of root declared-source resources eligible for browser `localStorage` `keep` hydration.
-/// Strictly excludes embed, fragment, auth, per-item `each`, transient, secret/templated/auth-header,
-/// or non-declared-source resources.
+/// Strictly excludes embed, fragment, auth, per-item `each`, transient, secret-header, cookie or
+/// non-declared-source resources.
 pub(crate) fn eligible_indices(plan: &Plan, census: &Census) -> Vec<usize> {
     if census.embed.is_some()
         || census.fragment.is_some()
@@ -36,11 +36,10 @@ fn stored(plan: &Plan, index: usize) -> bool {
     let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
         return false;
     };
-    !plan.fetch_parts(fetch.headers).any(|(k, v)| {
-        v.contains('{')
-            || k.eq_ignore_ascii_case("authorization")
-            || k.eq_ignore_ascii_case("cookie")
-    })
+    // The key covers each header as it is sent, so a request with another token never matches.
+    !plan
+        .fetch_parts(fetch.headers)
+        .any(|(k, v)| v.contains("{secret:") || k.eq_ignore_ascii_case("cookie"))
 }
 
 /// Stable 12-hex prefix identifying this plan's resource/shape layout for `exact:kept:v1:<digest>:`.

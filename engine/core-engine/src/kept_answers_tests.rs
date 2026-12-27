@@ -980,3 +980,89 @@ fn a_reset_in_a_second_window_ends_the_kept_answers_of_the_app() {
         assert_ne!(next, image, "{case}");
     }
 }
+
+/// A server whose routes are POSTs that carry the person's token, where the second read needs
+/// the scope that the first one answered.
+const SIGNED_IN: &str = r#"type Opened = { kind: string, scope: string = "" }
+type Job = { title: string }
+type Jobs = { kind: string, rows: Job[]? }
+
+api jobs:
+  url "https://api.example"
+  body json
+  header "Authorization" "Bearer {token}"
+  source open(token: string) -> Opened:
+    post "/open"
+    readonly
+  source list(scope: string, token: string) -> Jobs:
+    post "/jobs"
+    readonly
+
+component App:
+  state token = "alice" persist
+  resource opened = jobs.open(token) when token != "" keep
+  resource listed = jobs.list(opened.scope, token) when opened.scope != "" keep
+  view:
+    column:
+      for job in listed.rows ?? [] key=job.title:
+        text job.title
+"#;
+
+const VIEWPORT: Viewport = Viewport {
+    width: 390.,
+    height: 844.,
+    font: 16.,
+};
+
+/// Launch as `token`, which stands for the `persist` state that a host restores.
+fn launched(session: u64, token: &str, image: &[u8]) -> (CoreEngine, Vec<String>) {
+    let source = SIGNED_IN.replace("\"alice\"", &format!("\"{token}\""));
+    let plan = contract::compile(&source).unwrap();
+    let mut engine = CoreEngine::new(&plan, session, test_host(VIEWPORT)).unwrap();
+    engine.open_kept("/", image).unwrap();
+    let (texts, _) = apply_and_texts(&mut engine, &mut exact_scene::Snapshot::default());
+    (engine, texts)
+}
+
+/// Answer the request to `path` with a reply that says `cache`.
+fn answer(engine: &mut CoreEngine, path: &str, cache: &str, body: &str) {
+    let work = engine.take_work();
+    let asked = work.iter().find(|w| w.url.ends_with(path)).unwrap();
+    let reply = Reply::Response {
+        status: 200,
+        headers: vec![("Cache-Control".into(), cache.into())],
+        body: body.into(),
+    };
+    assert_eq!(engine.deliver(&asked.capability, reply), Verdict::Accepted);
+}
+
+const KEEP: &str = "private, no-cache";
+const OPENED: &str = r#"{"kind":"Opened","scope":"s1"}"#;
+
+#[test]
+fn a_kept_answer_feeds_the_next_kept_request_and_only_for_the_same_person() {
+    let (mut first, texts) = launched(1, "alice", b"");
+    assert!(texts.is_empty(), "{texts:?}");
+    answer(&mut first, "/open", KEEP, OPENED);
+    let page = r#"{"kind":"Page","rows":[{"title":"Oak table"}]}"#;
+    answer(&mut first, "/jobs", KEEP, page);
+    let image = first.take_kept().unwrap();
+
+    // Without a connection the first frame has the rows.
+    let (mut offline, texts) = launched(2, "alice", &image);
+    assert_eq!(texts, ["Oak table"]);
+
+    // Another person, or nobody, sees none of them.
+    for token in ["bob", ""] {
+        let (_, texts) = launched(3, token, &image);
+        assert!(texts.is_empty(), "{token}: {texts:?}");
+    }
+
+    // The person lost access meanwhile. The server's answer replaces the rows on screen, and
+    // `no-store` deletes the stored ones.
+    let gone = r#"{"kind":"Unavailable"}"#;
+    answer(&mut offline, "/jobs", "no-store", gone);
+    let image = offline.take_kept().unwrap();
+    let (_, texts) = launched(4, "alice", &image);
+    assert!(texts.is_empty(), "{texts:?}");
+}

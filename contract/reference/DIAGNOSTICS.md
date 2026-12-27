@@ -1625,6 +1625,7 @@ component Group:
 ```text
 Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
+Move `readonly` from the `api` to each source that changes nothing on the server.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
 unexpected … in `api` header
@@ -8514,13 +8515,27 @@ component A:
 ```
 
 ```text
-8:3 [lower-resource-keep-identity] `note` cannot say `keep`: its request reads the state `draft`, which is not the router. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands
+8:3 [lower-resource-keep-identity] `note` cannot say `keep`: its request reads the state `draft`, which is not the router and does not say `persist`. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands
 ```
 
 ### `lower-resource-keep-method`
 
+```contract
+type Note = {
+  title: string,
+}
+source find(text: string) -> Note:
+  url "https://notes.example/find"
+  method "POST"
+  body json
+component A:
+  resource note = find("milk") as shape Note else empty() keep
+  view:
+    text "a"
+```
+
 ```text
-`…` cannot say `keep`: its source `…` uses `…` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`
+9:3 [lower-resource-keep-method] `note` cannot say `keep`: its source `find` sends a `POST`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request changes nothing on the server, or remove `keep`
 ```
 
 ### `lower-resource-keep-secret`

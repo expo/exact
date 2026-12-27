@@ -1041,6 +1041,50 @@ component Reader:
 
 Exact does not repeat a failed request by itself, so an article first opened offline would stay failed after the connection is back. Here `askAgain` runs one second after the network last changed, when the connection has settled, and asks again only after a failure. It needs [`@exact/device`](../../@main/contract/reference/docs/recipes/device.md) in `packages`, which works on iOS, macOS, Android and the web. A [`live`](#keep-a-resource-up-to-date) source asks again on its own and needs neither the task nor the package.
 
+### Show rows without a connection
+
+`keep` stores a resource's last answer on the device and shows it at the next launch, also when the server cannot be reached. A server that takes its questions as a `POST` needs the line `readonly` in each source that changes nothing:
+
+```contract
+routes nav:
+  jobs "/"
+
+type Opened = { scope: string }
+type Job = { id: string, title: string }
+
+api work:
+  url "https://api.example.com"
+  body json
+  header "Authorization" "Bearer {token}"
+  source open(token: string) -> Opened:
+    post "/open"
+    readonly
+  source jobs(scope: string, token: string) -> Job[]:
+    post "/jobs"
+    readonly
+
+component App:
+  state token = "" persist
+  resource opened = work.open(token) when token != "" keep
+  resource rows = work.jobs(opened.scope, token) when opened.scope != "" keep
+  action signOut:
+    token = ""
+    nav = reset(nav, path("jobs"))
+  view:
+    column:
+      for job in rows key=job.id:
+        text job.title
+      if failed(rows) || failed(opened):
+        text "Not up to date: the server cannot be reached." role="status"
+      button "Sign out" press=signOut
+```
+
+- Every input of the request must be known at the launch, so `token` says `persist` and `opened` says `keep` too.
+- The token is part of the request. Another person's token never shows these rows.
+- **Sign out with `reset`.** The empty token takes the rows off the screen, and `reset` deletes them from the device.
+- A person who loses access while the device has no connection still sees the stored rows, at every launch, until a request reaches the server. Then an answer 401 or 403 deletes them. Do not use `keep` for rows where that is not acceptable.
+- Rows are stored as plain text in the app's cache folder, and on the web in `localStorage`.
+
 ### Limit how long a request may take
 
 A server can accept a request and never answer. Without a limit, a web page then waits forever: `pending(names)` stays true and `Failed` never comes. Native hosts give up after limits of their own. Add `timeout` to the source to choose the limit, in milliseconds:
