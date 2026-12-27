@@ -68,10 +68,11 @@ extension ActivityJSON {
   private typealias Live = Activity<ExactActivityAttributes>
   static let key = unsafeBitCast(LiveActivities.self, to: UnsafeRawPointer.self)
   private weak var view: SessionView?
-  private let entries = try! JSONDecoder().decode(
-    [ExactActivityAttributes].self, from: Data(activityEntries.utf8))
+  private let entries = declared(activityEntries)
+  private let pushed = Set(declared(pushStartEntries).map(\.kind))
   private let permission = ActivityAuthorizationInfo()
   private var token: Data?
+  private var tokens: [String: Data] = [:]
   private var following: [Task<Void, Never>] = []
   private var followed: [String: [Task<Void, Never>]] = [:]
   private var pending: [[ActivityJSON]] = []
@@ -109,6 +110,10 @@ extension ActivityJSON {
     }
   }
 
+  private static func declared(_ list: String) -> [ExactActivityAttributes] {
+    try! JSONDecoder().decode([ExactActivityAttributes].self, from: Data(list.utf8))
+  }
+
   func dispose() {
     view = nil
     sending?.cancel()
@@ -126,6 +131,7 @@ extension ActivityJSON {
           self?.publish()
           if state == .ended || state == .dismissed { break }
         }
+        self?.tokens.removeValue(forKey: activity.id)
         let tasks = self?.followed.removeValue(forKey: activity.id)
         for task in tasks ?? [] { task.cancel() }
       },
@@ -133,6 +139,16 @@ extension ActivityJSON {
         for await _ in activity.contentUpdates { self?.publish() }
       },
     ]
+    if pushed.contains(activity.attributes.kind) {
+      followed[activity.id]?.append(
+        Task { [weak self] in
+          for await token in activity.pushTokenUpdates {
+            guard !Task.isCancelled else { return }
+            self?.tokens[activity.id] = token
+            self?.publish()
+          }
+        })
+    }
   }
 
   private struct Row: Encodable {
@@ -150,10 +166,16 @@ extension ActivityJSON {
       default: "pending"
       }
     guard let content = try? JSONEncoder().encode(activity.content.state.state) else { return nil }
+    let token =
+      pushed.contains(activity.attributes.kind) ? tokens[activity.id] ?? activity.pushToken : nil
     return Row(
       id: activity.id, kind: activity.attributes.kind,
       state: String(decoding: content, as: UTF8.self),
-      activityState: state, token: .null)
+      activityState: state, token: token.map { .string(hex($0)) } ?? .null)
+  }
+
+  private func hex(_ token: Data) -> String {
+    token.map { String(format: "%02x", $0) }.joined()
   }
 
   func publish() {
@@ -161,12 +183,12 @@ extension ActivityJSON {
     let rows = try? JSONEncoder().encode(Live.activities.compactMap(row))
     // A token from before the person turned Live Activities off starts nothing.
     let token = permission.areActivitiesEnabled ? token : nil
-    let hex = token?.map { String(format: "%02x", $0) }.joined()
+    let startToken = token.map(hex)
     let text = """
       {"activities":\(String(decoding: rows ?? Data("[]".utf8), as: UTF8.self)),\
       "frequentPushesEnabled":\(permission.frequentPushesEnabled),\
       "pushToStartActivities":\(pushStartEntries),\
-      "pushToStartToken":\(hex.map { "\"\($0)\"" } ?? "null")}
+      "pushToStartToken":\(startToken.map { "\"\($0)\"" } ?? "null")}
       """
     var facts = Array(text.utf8)
     switch exact_session_activities(session, &facts, facts.count) {
@@ -239,7 +261,8 @@ extension ActivityJSON {
     _ entry: ExactActivityAttributes, _ content: ActivityContent<Live.ContentState>
   ) -> Result<String, ActivityRefusal> {
     do {
-      let live = try Live.request(attributes: entry, content: content, pushType: nil)
+      let pushType: PushType? = pushed.contains(entry.kind) ? .token : nil
+      let live = try Live.request(attributes: entry, content: content, pushType: pushType)
       follow(live)
       publish()
       return .success(live.id)

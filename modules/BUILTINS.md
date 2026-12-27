@@ -1074,26 +1074,105 @@ of the state type, with `null` for an absent one:
     },
     "content-state": {
       "shape": "<shape>",
-      "state": { "endsAt": 1767110400000, "note": null }
+      "state": { "endsAt": 1767078000000, "done": 0 }
     },
-    "alert": { "title": "Fast started", "body": "16 hours to go" }
+    "alert": { "title": "Fast started", "body": "7 hours to go" }
   }
 }
 ```
 
-On macOS, Android and Linux, and in an iOS app that declares an origin
-collection, the token is absent and the list is empty. Linux refuses an app
-that also calls a URL source, and Windows refuses `exactActivities()`.
-`exact dev` does not read the token, and a prebuilt host pack refuses an app
-with `live_activities`: run `exact build ios`. In `exact test`, give each field that
-the app declares except `linked`:
+In `exact test`, give each field that the app declares except `linked`.
 
 ```contract-test
 answer fetch "https://api.example.com/push-starts" with 200 true
-test "The server gets the token"
+test "The server gets the push-to-start token"
   answer source "exactActivities" with {"frequentPushesEnabled": true, "pushToStartToken": "a1", "pushToStartActivities": [{"kind": "fast", "generation": "g", "shape": "s"}]}
   clock +10
   expect fetch "https://api.example.com/push-starts" method POST times == 1
+```
+
+### Update an activity by push on iOS
+
+For an entry with `"push": true`, iOS gives each running activity a token.
+The server can use it to update or end that activity while the app is closed.
+This example sends the server the id, token and state shape for one fast.
+
+```contract
+type PushStart = { kind: string, generation: string, shape: string }
+
+type Running = {
+  id: string,
+  kind: string,
+  activityState: string,
+  token: string?,
+}
+
+type Activities = {
+  activities: Running[],
+  pushToStartActivities: PushStart[],
+}
+
+source saveActivity(id: string, token: string, shape: string) -> bool:
+  url "https://api.example.com/activities"
+  method "POST"
+  body json
+
+component App:
+  resource activities = exactActivities() as shape Activities
+  mutation saved as shape bool
+  derive fast = first(activities.activities.slice(0, 32).filter(a => a.kind == "fast" && a.activityState == "active"))
+  derive id = match fast { case some(a) => a.id, case none => "" }
+  derive token = match fast { case some(a) => a.token ?? "", case none => "" }
+  derive start = first(activities.pushToStartActivities.slice(0, 32).filter(a => a.kind == "fast"))
+  derive shape = match start { case some(a) => a.shape, case none => "" }
+  action save:
+    send saved = saveActivity(id, token, shape)
+  task register when token != "" && shape != "" key=token:
+    after(1, save)
+  view:
+    text (token == "" ? "No token yet" : "Token available")
+```
+
+The token is a hex string. It can take time to arrive and can change while
+the activity runs. The task runs each time a new token arrives. An entry
+without `"push": true` has no token.
+
+Send the push to this token with the same topic and push type as for a start.
+Use the `shape` from the installed app and include every field of the state.
+To update the progress bar halfway through a seven-hour fast, send
+
+```json
+{
+  "aps": {
+    "timestamp": 1767065400,
+    "event": "update",
+    "content-state": {
+      "shape": "<shape>",
+      "state": { "endsAt": 1767078000000, "done": 0.5 }
+    }
+  }
+}
+```
+
+To end the activity, set `event` to `end` and include its final state.
+An optional `dismissal-date` gives the Unix time in seconds when iOS should
+remove the activity from the Lock Screen. Use a later `timestamp` for each
+push so iOS can ignore updates that arrive out of order.
+
+On macOS, Android and Linux, and in an iOS app that declares an origin
+collection, both tokens are absent and `pushToStartActivities` is empty. Linux
+refuses an app that also calls a URL source, and Windows refuses `exactActivities()`.
+`exact dev` reads neither token, and a prebuilt host pack refuses an app
+with `live_activities`: run `exact build ios`.
+
+To test registration, supply the id and token of a running activity.
+
+```contract-test
+answer fetch "https://api.example.com/activities" with 200 true
+test "The server gets the update token"
+  answer source "exactActivities" with {"activities":[{"id":"one","kind":"fast","activityState":"active","token":"a1"}],"pushToStartActivities":[{"kind":"fast","generation":"g","shape":"s"}]}
+  clock +10
+  expect fetch "https://api.example.com/activities" method POST times == 1
 ```
 
 ## Read a game world
