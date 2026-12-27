@@ -2326,8 +2326,8 @@ component App:
 | `applied` | The text replaced the range, as one step of the system's Undo. | The inserted text. `none` if the app's own `input` handler has already changed it. |
 | `current` | `replacement=none` asked only for a check, and the range is unchanged. | The same range |
 | `stale` | The range has ended. Nothing changed. | `none` |
-| `composing` | An input method has marked text. Nothing changed. | `none` |
-| `readonly` | The field is read-only, disabled or inert. Nothing changed. | `none` |
+| `composing` | An input method has marked text in the field, or in the field with the focus where the insertion would take the focus from it. Nothing changed. | `none` |
+| `readonly` | The field is read-only, disabled or inert. On the web also when it is hidden or behind a modal dialog. Nothing changed. | `none` |
 | `invalid` | An offset is past the text or inside a character. Nothing changed. | `none` |
 
 A range ends with any edit, with a composition, with Undo, with a write by the app that changes the text and when the field is removed. An edit that puts the same text back ends it too. Losing the focus, moving the selection and changing other state leave it valid.

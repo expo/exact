@@ -28,10 +28,13 @@ function commitRange([[start,end,name],replacement]){
   const held=rangeTexts.get(mount);
   if(!held)return ['stale',null];
   const {node,text}=held;
-  if(rangeComposing.has(node))return ['composing',null];
+  // The focus that an edit needs would also end the composition of another field.
+  if(rangeComposing.has(node)||replacement!==null&&rangeComposing.has(document.activeElement))return ['composing',null];
   if(held.edits!==+edits)return ['stale',null];
+  // A modal dialog makes the rest of the page inert without an attribute. The one on top has the focus.
+  const top=document.activeElement?.closest('dialog:modal'),dialogs=top?[top]:[...r.querySelectorAll('dialog:modal')];
   // The field of a styled editor is a `div`, which never matches `:disabled`.
-  if(node.readOnly||node.disabled||node.matches(':disabled')||node.closest('[inert]')||node.selectionStart==null)return ['readonly',null];
+  if(node.readOnly||node.disabled||node.matches(':disabled')||node.closest('[inert]')||node.selectionStart==null||!node.checkVisibility({visibilityProperty:true})||dialogs.length&&!dialogs.some(dialog=>dialog.contains(node)))return ['readonly',null];
   const splits=at=>at>text.length||at>0&&/^[\ud800-\udbff][\udc00-\udfff]/.test(text.slice(at-1,at+1));
   if(splits(start)||splits(end))return ['invalid',null];
   if(replacement===null)return ['current',[start,end,name]];

@@ -219,6 +219,7 @@ const ranges=`component App:
   state latest: TextRange? = none
   state saved: TextRange? = none
   state locked = false
+  state hidden = false
   mutation result as shape RangeResult
   action remember(range: TextRange):
     latest = some(range)
@@ -242,6 +243,12 @@ const ranges=`component App:
     shown = !shown
   action lock:
     locked = !locked
+  action hide:
+    hidden = !hidden
+  action cover:
+    showModal("cover")
+  action uncover:
+    close("cover")
   action tick:
     ticks = ticks + 1
   task clock mount:
@@ -249,7 +256,7 @@ const ranges=`component App:
   view:
     column:
       if shown:
-        textarea aria-label="Note" bind=note selectionchange=remember maxlength=9 readonly=locked
+        textarea aria-label="Note" bind=note selectionchange=remember maxlength=9 readonly=locked display=(hidden ? "none" : "block")
         input aria-label="Line" bind=line selectionchange=remember
         textarea aria-label="Styled" markup="markdown" bind=styled selectionchange=remember
       button "Save" press=save
@@ -259,6 +266,10 @@ const ranges=`component App:
       button "Rewrite" press=rewrite
       button "Toggle" press=toggle
       button "Lock" press=lock
+      button "Hide" press=hide
+      button "Cover" press=cover
+      dialog id="cover" aria-label="Cover":
+        button "Close" press=uncover
       text ticks.toString() testId="ticks"
       text \`\${latest?.start ?? -1}-\${latest?.end ?? -1}\` testId="latest"
       text \`\${result?.status ?? "none"} \${result?.range?.start ?? -1}-\${result?.range?.end ?? -1}\` testId="result"
@@ -268,7 +279,7 @@ test.each(engines)('%s: a saved range is checked against the live text and repla
     const shows=(id,text)=>page.waitForFunction(([id,text])=>
       document.querySelector('[data-testid='+id+']').textContent===text,[id,text]);
     // A click by script leaves the focus where it is.
-    const press=name=>page.getByRole('button',{name}).evaluate(n=>n.click());
+    const press=name=>page.getByRole('button',{name,exact:true,includeHidden:true}).evaluate(n=>n.click());
     const count=()=>page.getByTestId('ticks').textContent().then(Number);
     async function save(name,value,start,end){
       const field=page.getByLabel(name);
@@ -341,7 +352,20 @@ test.each(engines)('%s: a saved range is checked against the live text and repla
       expect(await note.inputValue()).toBe('red blue');
       await press('Insert');
       await shows('result','stale -1--1');
+      // Nor does a replacement end the composition of another field. A check needs no focus.
       await save('Note','red blue',0,3);
+      await line.focus();
+      await cdp.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+      await press('Check');
+      await shows('result','current 0-3');
+      await press('Insert');
+      await shows('result','composing -1--1');
+      expect(await page.evaluate(()=>document.activeElement.ariaLabel)).toBe('Line');
+      await cdp.send('Input.insertText',{text:'日'});
+      expect(await line.inputValue()).toContain('日');
+      expect(await line.inputValue()).not.toContain('に');
+      await press('Check');
+      await shows('result','current 0-3');
     }
     await press('Lock');
     await press('Insert');
@@ -349,6 +373,20 @@ test.each(engines)('%s: a saved range is checked against the live text and repla
     await press('Lock');
     await press('Check');
     await shows('result','current 0-3');
+    // A person can reach neither a field behind a modal dialog nor a hidden one.
+    const cover=page.getByRole('dialog');
+    for(const [away,back,shown,gone] of [['Cover','Close',cover],['Hide','Hide',undefined,note]]){
+      await press(away);
+      await shown?.waitFor();
+      await gone?.waitFor({state:'hidden'});
+      await press('Check');
+      await shows('result','readonly -1--1');
+      await press(back);
+      await shown?.waitFor({state:'hidden'});
+      await gone?.waitFor();
+      await press('Check');
+      await shows('result','current 0-3');
+    }
     // The app writes text of the same length.
     await press('Rewrite');
     await press('Check');
