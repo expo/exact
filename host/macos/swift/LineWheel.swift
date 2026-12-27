@@ -108,17 +108,20 @@ struct MacWheelAxis {
     return run(retarget(event.macWheelPoints, at: CACurrentMediaTime(), late: late))
   }
 
-  /// The clip can still be past the edge. A wheel delta counts from the edge,
-  /// but a snap travels from the actual clip position to an absolute stop.
+  /// Start the curve at the edge even if the clip is still bouncing beyond it.
   func glide(to position: CGPoint) -> Double {
+    run(aim(at: position, now: CACurrentMediaTime()))
+  }
+
+  func aim(at position: CGPoint, now: Double) -> Double {
     guard let clip = view?.contentView else { return 0 }
     last = clip.scrollPosition
-    (x, y) = (MacWheelAxis(last.x), MacWheelAxis(last.y))
-    let now = CACurrentMediaTime()
+    let start = clip.boundedScrollPosition
+    (x, y) = (MacWheelAxis(start.x), MacWheelAxis(start.y))
     let pixel = clip.scrollPixel
     x.turn(to: position.x, pixel: pixel, now: now)
     y.turn(to: position.y, pixel: pixel, now: now)
-    return run(max(x.end, y.end) - now)
+    return max(0, max(x.end, y.end) - now)
   }
 
   private func run(_ remaining: Double) -> Double {
