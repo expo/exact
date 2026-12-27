@@ -318,6 +318,7 @@ fn build_source_fixture(body: &str, export: &str) {
         b"Lexact/android/ExactGradients$Entry;".as_slice(),
         b"Lexact/android/Tier2Shaper;",
         b"Lexact/android/StatusProjection;",
+        b"Lexact/android/ShadowHost$Shadow;",
         b"Java_exact_android_Native_invalidateTier2Env",
     ] {
         assert_eq!(
