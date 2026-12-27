@@ -4,6 +4,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 public final class ViewTreeObserver {
+    public interface OnPreDrawListener {
+        boolean onPreDraw();
+    }
+    public void addOnPreDrawListener(OnPreDrawListener listener) {}
+    public void removeOnPreDrawListener(OnPreDrawListener listener) {}
+
     public interface OnGlobalLayoutListener {
         void onGlobalLayout();
     }
