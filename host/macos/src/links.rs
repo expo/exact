@@ -705,6 +705,20 @@ extension MacTextBox {
 }"#];
         "freeTestIdentifierCursor(_ cursor: OpaquePointer?)" => "if let cursor { exact_identifier_cursor_free(cursor) }";
     }
+    swift_sources!(swift; selected.scroll && selected.scroll_drag_start => [r#"@MainActor func startMacScrollDrag(_ scroll: SceneScrollView, _ event: NSEvent?) {
+  if let event, event.type == .scrollWheel, event.phase.isEmpty || !event.momentumPhase.isEmpty {
+    return
+  }
+  let id = scroll.nodeId
+  guard let host = scroll.host, !host.retired, let session = host.session,
+    let scene = host.snapshot, let extent: ExactSceneScrollExtent = scene.row(id, .scrollextent),
+    extent.drag_start != 0, let node = scene.node(id) else { return }
+  let target = ExactSceneTarget(revision: scene.header.revision, node: id, generation: node.generation)
+  if postAppNativeEvent(session, target, SceneNativeEvent.scrolldragstart.rawValue, "", scene) {
+    host.take()
+  }
+}
+"#]);
     swift_sources!(swift; selected.scroll && selected.refresh => [include_str!("../swift/MacRefresh.swift")]);
     swift_sources!(swift; selected.scroll && selected.scroll_positions => [
         include_str!("../../../apple/swift/ScrollPositionAxes.swift"),
