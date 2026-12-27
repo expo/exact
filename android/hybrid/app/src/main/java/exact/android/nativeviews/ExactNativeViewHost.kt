@@ -228,7 +228,7 @@ internal class ExactNativeViewHost private constructor(
             b.drawInRow(canvas, canvasView.gestureTransform(nodeId).drawnOpacity(scene.nodes[nodeId]?.opacity ?: 1f))
             return ExactCanvasView.PUNCH_SKIP_HIDDEN
         }
-        return b.fitHole(canvas, density, punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx))
+        return b.fitHole(canvas, density, punchClipScratch)
     }
 
     /**
@@ -506,6 +506,7 @@ internal class ExactNativeViewHost private constructor(
         val visibleIds = ArrayList<Int>(paintOrder.size)
         val visibleSet = HashSet<Int>(paintOrder.size)
         occlusionCache.clear()
+        occlusionCache.density = density
 
         for (id in paintOrder) {
             val spec = specs[id] ?: continue
@@ -1014,18 +1015,7 @@ internal class ExactNativeViewHost private constructor(
                 binding.clipQuadPx = null
                 binding.container.setClipQuadPx(null)
             }
-            // The canvas rounds the edges of a clip in the window, not in the view.
-            val upright = projection.isUpright()
-            fun edge(clip: Float, size: Float, sizePx: Int, origin: Float, originPx: Int) = when {
-                clip >= size -> sizePx
-                upright -> ((origin + clip) * density).roundToInt() - originPx
-                else -> (clip * density).roundToInt()
-            }
-            val l = edge(projection.localClipLeftDp, projection.widthDp, widthPx, projection.leftDp, leftPx).coerceIn(0, widthPx)
-            val t = edge(projection.localClipTopDp, projection.heightDp, heightPx, projection.topDp, topPx).coerceIn(0, heightPx)
-            val r = edge(projection.localClipRightDp, projection.widthDp, widthPx, projection.leftDp, leftPx).coerceIn(l, widthPx)
-            val b = edge(projection.localClipBottomDp, projection.heightDp, heightPx, projection.topDp, topPx).coerceIn(t, heightPx)
-            val nextClip = if (l > 0 || t > 0 || r < widthPx || b < heightPx) Rect(l, t, r, b) else null
+            val nextClip = binding.clipOf(projection, density)
             if (binding.clipRect != nextClip) {
                 binding.clipRect = nextClip
                 binding.container.clipBounds = nextClip
@@ -1059,7 +1049,7 @@ internal class ExactNativeViewHost private constructor(
         )
         if (BORDER_PATTERNS) binding.container.setBorderPatterns(scene.borderPattern(node))
         val prevExcl = binding.canvasPunchExclusions
-        val nextExcl = backdropPlan.canvasPunchExclusions
+        val nextExcl = binding.fitCovers(projection, backdropPlan.canvasPunchExclusions, density)
         val punchExclChanged = prevExcl.size != nextExcl.size ||
             nextExcl.indices.any { !prevExcl[it].sameAs(nextExcl[it]) }
         binding.canvasPunchExclusions = nextExcl
@@ -1067,7 +1057,7 @@ internal class ExactNativeViewHost private constructor(
             backdropPlan.layers,
             density,
             backdropPlan.needsRootSaveLayer,
-            backdropPlan.finalCutouts,
+            binding.fitCovers(projection, backdropPlan.finalCutouts, density),
         )
         binding.container.contentAlpha = backdropPlan.contentAlpha
         val nextContainerAlpha = backdropPlan.containerAlpha

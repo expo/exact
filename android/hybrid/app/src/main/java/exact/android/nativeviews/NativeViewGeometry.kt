@@ -223,15 +223,8 @@ internal class NativeAffine2D {
     }
 
     /** Move by the offset of [scroller]. The canvas scrolls by whole pixels, so a [density] rounds the offset to them. */
-    fun preScroll(scene: SceneState, scroller: SceneNode, density: Float) {
-        val x = scroller.scrollX
-        val y = scene.shownScrollY(scroller)
-        if (density > 0f) {
-            preTranslate(-(x * density).roundToInt() / density, -(y * density).roundToInt() / density)
-        } else {
-            preTranslate(-x, -y)
-        }
-    }
+    fun preScroll(scene: SceneState, scroller: SceneNode, density: Float) =
+        preTranslate(-wholePixels(scroller.scrollX, density), -wholePixels(scene.shownScrollY(scroller), density))
 
     fun preScale(sx: Float, sy: Float, px: Float, py: Float) {
         preTranslate(px, py)
