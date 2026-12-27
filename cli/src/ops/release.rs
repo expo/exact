@@ -854,6 +854,7 @@ fn build_android(
     {
         let release = request.flag("release");
         let flavor = if release { "release" } else { "host-dev" };
+        let exact = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut builder = std::process::Command::new("sh");
         builder
             .current_dir(root.ok_or("Missing Android builder directory")?)
@@ -864,6 +865,7 @@ fn build_android(
             .args(["--profile", flavor, "--core", "--steps"])
             .args(development.then_some("--all-features"))
             .envs(exact_android_tool::builder_java()?)
+            .env("EXACT_ANDROID_TOOLS", exact)
             // Show the steps as they start. Standard output carries only the result.
             .stdout(std::io::stderr());
         let built = exact_apple_tool::stage("building for Android", || builder.output())

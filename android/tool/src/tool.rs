@@ -18,6 +18,7 @@ mod activity;
 mod build;
 mod canvas_capture;
 pub use canvas_capture::canvas_capture;
+pub mod command;
 mod delivery;
 mod game;
 #[cfg(test)]
