@@ -418,7 +418,7 @@ pub struct Host<
     asks: Vec<(String, asks::Ask)>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
-    editor: Option<Editing>,
+    editor: Option<Box<Editing>>,
     blur: Option<Editor>,
     closed: bool,
     /// Whether the app last asked to show its window or to hide it.
@@ -441,7 +441,7 @@ pub struct Host<
     /// The system's keyboard, where the system has one.
     keyboard: Option<Keyboard>,
     /// The text the system's keyboard opened on, while it is up.
-    typing: Option<String>,
+    typing: Option<Box<typing::Asked>>,
     /// What the system does when Back has no step left.
     leave: Option<Leave>,
     /// Which keys the display's keyboard is, and the modifier keys held on it.
@@ -461,7 +461,7 @@ pub struct Host<
     #[cfg(feature = "places")]
     places: bool,
     #[cfg(feature = "dialogs")]
-    dialogs: dialogs::Dialogs,
+    dialogs: Option<Box<dialogs::Dialogs>>,
     /// The finger on the display.
     contact: Option<pointer::Contact>,
 }
@@ -784,10 +784,11 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
-                    Mail::Typed(field, text) => {
-                        if let Some((old, text)) = self.typing.take().zip(text) {
-                            self.type_within_limit(field, &old, text);
-                        }
+                    Mail::Typed(text) => {
+                        self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
+                            asked.reply = Some(text);
+                            asked
+                        });
                     }
                 }
             }
@@ -834,7 +835,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // `take` leaves later changes in the engine while a frame waits.
+            let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
+            if current {
+                self.type_reply();
+            }
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
                     self.show_dialogs();
@@ -842,7 +848,9 @@ impl<
                 #[cfg(feature = "dialogs")]
                 {
                     self.follow_dialogs();
-                    self.dialogs.closed.clear();
+                    if let Some(dialogs) = &mut self.dialogs {
+                        dialogs.closed.clear();
+                    }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {
@@ -1251,10 +1259,18 @@ impl<
         let Some(keyboard) = self.keyboard.as_mut().filter(|_| self.typing.is_none()) else {
             return;
         };
+        let Some(item) = self.snapshot.item(field) else {
+            return;
+        };
         let title = self.snapshot.name(field).unwrap_or_default();
         let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
-        self.typing = Some(text.to_string());
-        keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
+        self.typing = Some(Box::new(typing::Asked {
+            field,
+            generation: item.node.generation,
+            text: text.to_string(),
+            reply: None,
+        }));
+        keyboard(&title, text, Typed::into(self.mailbox.clone()));
     }
 
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
@@ -1413,7 +1429,7 @@ impl<
 }
 
 /// What a window tells its app beside its size.
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "frames"))]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct WindowFacts {
     /// The window fills its display.
@@ -1423,7 +1439,7 @@ pub(crate) struct WindowFacts {
     pub reduced: bool,
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "frames"))]
 impl WindowFacts {
     /// The preferences to give an engine that has `now`; none when it knows these facts already.
     pub fn news(self, now: u32) -> Option<u32> {

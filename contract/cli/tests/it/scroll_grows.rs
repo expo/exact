@@ -72,6 +72,7 @@ fn a_wrapper_that_grows_with_its_scroller_is_named_and_one_that_scrolls_is_not()
         ("column flex=1 height=\"max-content\"\n  scroll id=\"s\" flex=1", vec![1]),
         ("column flex=1\n  scroll id=\"s\" flex=1 height=\"fit-content\"", vec![1]),
         ("column\n  scroll id=\"s\" flex=1", vec![1]),
+        ("column\n  scroll id=\"s\" flex=\"1 1 AUTO\"", vec![1]),
         (
             "view display=\"flex\" flex-direction=\"column\" flex=1\n  view id=\"s\" overflow=\"auto\" flex=1",
             vec![1],
@@ -96,6 +97,91 @@ fn a_wrapper_that_grows_with_its_scroller_is_named_and_one_that_scrolls_is_not()
         let grows = height > 400.0;
         assert_eq!(grows, !lines.is_empty(), "{body}: the scroller is {height} tall");
     }
+}
+
+/// The last row of a property is the one laid out, in a class or on the element.
+#[test]
+fn a_bound_that_a_later_row_replaces_is_no_bound() {
+    const STYLES: &str = "style Tall\n  height=200\nstyle Capped\n  max-height=200\nstyle Ratio\n  aspect-ratio=2\nstyle Clipped\n  overflow=\"hidden\"\nstyle ClipX\n  overflow-x=\"hidden\"\nstyle Placed\n  position=\"absolute\"\nstyle Least\n  min-height=\"min-content\"\nstyle Loose\n  height=\"auto\"\n";
+    let named = |body: &str| -> Vec<u32> {
+        let src = STYLES.to_owned() + &app(body);
+        let lines = warned(&src).into_iter().filter(|(id, _)| id == ID);
+        let above = STYLES.lines().count() as u32 + 3;
+        lines.map(|(_, line)| line - above).collect()
+    };
+    for (body, lines) in [
+        (
+            "column flex=1 class=Tall height=\"auto\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Tall height=\"max-content\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Capped max-height=\"none\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Ratio aspect-ratio=\"auto\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Clipped overflow=\"visible\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=ClipX overflow=\"visible\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Placed position=\"static\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Tall height=\"auto\"",
+            vec![1],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Capped max-height=\"fit-content\"",
+            vec![1],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Placed position=\"relative\"",
+            vec![1],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Least min-height=0",
+            vec![1],
+        ),
+        // The last row is a bound.
+        ("column flex=1 class=Tall\n  scroll id=\"s\" flex=1", vec![]),
+        (
+            "column flex=1 class=Loose height=200\n  scroll id=\"s\" flex=1",
+            vec![],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Loose max-height=200",
+            vec![],
+        ),
+        (
+            "column flex=1 class=Tall height=\"auto\" min-height=0\n  scroll id=\"s\" flex=1",
+            vec![],
+        ),
+    ] {
+        assert_eq!(named(body), lines, "{body}");
+        let height = scroller_height(&(STYLES.to_owned() + &app(body)));
+        assert_eq!(
+            height > 400.0,
+            !lines.is_empty(),
+            "{body}: the scroller is {height} tall"
+        );
+    }
+    // A bounded wrapper cannot excuse a scroller that nothing bounds.
+    let loose = STYLES.to_owned()
+        + "component App\n  view\n    column\n      scroll class=Tall height=\"auto\"\n        text \"a\"\n";
+    let error = contract::compile(&loose).unwrap_err();
+    assert_eq!(error.id, "lower-scroll-unbounded");
 }
 
 #[test]

@@ -116,7 +116,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;
             let manifest = contract::Manifest::read(Path::new(app))?;
-            print!("{}", manifest.native_streams(&plan, true, false)?);
+            print!("{}", manifest.android_streams(&plan, true)?);
         }
         [command, plan_file, out_file, streams @ ..]
             if command == "gen-launch-exls" && streams.len() <= 1 =>
@@ -181,7 +181,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 plan.uses_tap_positions()
                     || plan.reads_mouse_record()
                     || exact_core_link::plan_uses_context_menus(&plan)
-                    || exact_core_plan::pointer_events(&plan),
+                    || exact_core_plan::pointer_events(&plan)
+                    || exact_core_plan::pinches(&plan),
             );
             flag("text_root", host::is_fixed_text(&plan));
             flag("viewport_scheme", host::reads_viewport_scheme(&plan));

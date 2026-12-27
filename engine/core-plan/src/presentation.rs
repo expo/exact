@@ -278,6 +278,13 @@ impl CssList {
     }
 }
 
+pub(crate) fn transitions(text: &str) -> Option<Transitions> {
+    if !cfg!(exact_transitions) {
+        return None;
+    }
+    Transitions::parse(text).ok()
+}
+
 /// The flag of a property that a box can transition.
 fn box_transition(property: TransitionProperty) -> Option<u32> {
     use TransitionProperty::Property as Named;
@@ -298,7 +305,7 @@ fn is_svg_transition(property: TransitionProperty) -> bool {
 
 pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
     let mut timings = BTreeMap::new();
-    for row in Transitions::parse(transition_text(value)?).ok()?.0 {
+    for row in transitions(transition_text(value)?)?.0 {
         // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
         if is_svg_transition(row.property) {
             continue;
@@ -316,7 +323,7 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
 pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static str> {
     let (mut refused, mut drawing, mut timed) = (Vec::new(), Vec::new(), true);
     crate::binding_closed_values(plan, binding, |value| {
-        for row in Transitions::parse(transition_text(&value)?).ok()?.0 {
+        for row in transitions(transition_text(&value)?)?.0 {
             timed &= Presentation::timing(&row).is_some();
             let names = match row.property {
                 p if is_svg_transition(p) => &mut drawing,
@@ -350,7 +357,7 @@ pub fn uses_height_transition(plan: &Plan) -> bool {
 fn names(plan: &Plan, binding: &BindingsRow, wanted: impl Fn(Property) -> bool) -> bool {
     let mut named = false;
     crate::binding_closed_values(plan, binding, |value| {
-        let list = Transitions::parse(transition_text(&value)?).ok()?;
+        let list = transitions(transition_text(&value)?)?;
         named |= list
             .0
             .iter()
@@ -405,7 +412,7 @@ impl Presentation {
     }
 
     fn layout_transition(&mut self, text: &str) -> Option<()> {
-        let rows = Transitions::parse(text).ok()?;
+        let rows = transitions(text)?;
         self.transitions &= !16;
         if let Some(row) = rows.matching(Property::Layout) {
             self.layout = Self::timing(row)?;
@@ -734,6 +741,15 @@ pub fn invalid_handles(plan: &Plan) -> impl Iterator<Item = (u32, &'static str)>
     })
 }
 
+/// Count writes a grouped edge on its text. Row separators and titles are implied.
+fn grouped_count(b: &BindingsRow) -> bool {
+    b.written && b.is_prop(PropId::GroupedRowSeparator)
+}
+
+pub fn has_grouped_counts(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| grouped_count(&b))
+}
+
 pub fn has_grouped_rows(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_row(&b))
 }
@@ -862,6 +878,12 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             }
             if let Some(edges) = swipe_group(plan, &b) {
                 row.grouped_edges |= edges;
+            } else if matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+            ) && grouped_count(&b)
+            {
+                row.grouped_edges |= 1 << 11;
             } else if grouped_row(&b) {
                 row.grouped_edges |= if crate::literal_value(plan, &b) == Some(Value::Bool(false)) {
                     GROUPED_TITLE
@@ -1069,6 +1091,12 @@ pub(crate) fn may_have_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> b
         Some(found) => found != DatasetKey::Absent,
         None => plan.strings.iter().any(|s| s == key),
     }
+}
+
+/// Whether `key` always holds the literal `value` in the dataset of `node`.
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn is_dataset_value(plan: &Plan, node: &NodesRow, key: &str, value: &str) -> bool {
+    dataset_key::<true>(plan, node, key, Some(value)) == Some(DatasetKey::Present)
 }
 
 fn dataset_key<const PRESENCE: bool>(

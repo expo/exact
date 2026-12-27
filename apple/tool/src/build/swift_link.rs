@@ -134,7 +134,9 @@ impl swift_hooks::SwiftHooks {
         let enabled = required
             || self.apple_backdrop
             || self.colour_scopes
+            || self.file_drops
             || self.hover
+            || self.pointer_events
             || self.context_events
             || self.material
             || self.transform
@@ -310,6 +312,7 @@ pub(super) fn context_sources(
     character: bool,
     tier2: bool,
 ) {
+    sources.swift(hooks.pointer_events, "swift/PointerInput");
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
     if hooks.context_events && character {
@@ -348,9 +351,11 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
         dialogs
+            || self.file_drops
             || self.native_views
             || self.reader.is_some()
             || self.playback.reports()
+            || self.pointer_events
             || self.context_events
     }
 
@@ -358,7 +363,9 @@ impl swift_hooks::SwiftHooks {
         self.press_detail
             || self.alerts
             || self.hrefs
+            || self.file_drops
             || self.hover
+            || self.pointer_events
             || self.context_events
             || self.refresh
             || self.input_controls()
@@ -439,6 +446,7 @@ pub(super) fn select_opt_in_hosts(
         resident,
         canvas,
         tier2_text: own.is_tier2(),
+        canonical: own.config.canonical,
         video,
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
@@ -461,6 +469,7 @@ pub(super) fn select_opt_in_hosts(
         color_well: selection::color_well(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
+        file_drops: !canvas && (reloadable || selection::file_drops(plan)),
         file_picker: selection::file_picker(plan, canvas, reloadable),
         picked_files: own.packages.picked_files && own.packages.calls,
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
@@ -474,13 +483,15 @@ pub(super) fn select_opt_in_hosts(
     }
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
-    sources.swift(hooks.radio_segments, "controls/RepeatTap");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     hooks.select_push =
         hooks.select_control && (reloadable || exact_core_plan::pushes_select(plan));
     sources.swift(hooks.select_push, "controls/NavigationPicker");
+    hooks.select_wheel =
+        hooks.select_control && (reloadable || exact_core_plan::select_wheel(plan));
+    sources.swift(hooks.select_wheel, "select-wheel/WheelSelect");
     sources.swift(hooks.slider || hooks.stepper, "swift/RangeSteps");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
@@ -506,11 +517,16 @@ pub(super) fn select_opt_in_hosts(
     );
     sources.swift(hooks.color_well, "scene/ColorChoice");
     sources.swift(hooks.color_well, "swift/ColorWell");
-    hooks.file_cancel = hooks.file_picker
-        && (reloadable
-            || exact_core_plan::file_inputs(plan)
-                .any(|id| handles(plan, &plan.node(id), exact_plan::EventKind::Cancel)));
-    sources.swift(hooks.file_picker, "scene/PickedFiles");
+    let file_listener = |event| {
+        hooks.file_picker
+            && (reloadable
+                || exact_core_plan::file_inputs(plan)
+                    .any(|id| handles(plan, &plan.node(id), event)))
+    };
+    hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_error = file_listener(exact_plan::EventKind::Error);
+    sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
+    sources.swift(hooks.file_drops, "motion/FileDrop");
     sources.swift(hooks.file_picker, "swift/FilePicker");
     sources.swift(hooks.date_picker.any(), "scene/PickerValue");
     sources.swift(hooks.date_picker.day, "swift/DatePicker");
@@ -532,20 +548,23 @@ pub(super) fn select_opt_in_hosts(
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
-        hooks.scroll_timelines = reloadable
-            || animations
-                && plan.bindings.iter().any(|b| {
-                    b.is_style(exact_schema::StyleId::AnimationTimeline)
-                        && b.direct_text(plan)
-                            .is_none_or(|v| v.trim().starts_with("--"))
-                });
-        hooks.drag_timelines = hooks.scroll_timelines
+        let (named, view) = if reloadable {
+            (true, true)
+        } else if animations {
+            super::motion::timelines(plan)
+        } else {
+            (false, false)
+        };
+        hooks.view_timelines = view;
+        hooks.scroll_timelines = named || view;
+        hooks.drag_timelines = named
             && (reloadable
                 || plan.bindings.iter().any(|b| {
                     b.is_style(exact_schema::StyleId::DragTimeline)
                         && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
                 }));
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
+        sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
@@ -619,8 +638,12 @@ pub(super) fn deployment_target(
         Some(manifest) => minimum_os(manifest, Some(FLOOR)).map_err(|error| error.to_string())?,
         None => FLOOR.into(),
     };
+    Ok((triple(simulator, &minimum_os), minimum_os))
+}
+
+pub(super) fn triple(simulator: bool, minimum_os: &str) -> String {
     let suffix = if simulator { "-simulator" } else { "" };
-    Ok((format!("arm64-apple-ios{minimum_os}{suffix}"), minimum_os))
+    format!("arm64-apple-ios{minimum_os}{suffix}")
 }
 
 /// The Swift conditions of the presenters that a host links.
@@ -660,6 +683,7 @@ pub(super) fn host_defines(
         (flags.status_announcements, "STATUS_ANNOUNCEMENTS"),
         (flags.authored_inert, "AUTHORED_INERT"),
         (hooks.colour_scopes, "COLOUR_SCOPES"),
+        (hooks.canonical, "CANONICAL"),
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
@@ -730,6 +754,8 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
     pub world_archive: Option<PathBuf>,
+    /// The canonical renderer, for an app that chooses it.
+    pub canonical: Option<PathBuf>,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,
@@ -986,7 +1012,10 @@ pub(super) fn compile_and_link(
             args.extend(["-I".into(), jobs.transport.display().to_string()]);
         }
     }
-    for directory in [ctx.out.to_path_buf(), root().join("apple/include")] {
+    let renderer = ctx.canonical.as_ref();
+    let renderer = renderer.map(|_| root().join("canonical/apple/include"));
+    let directories = [ctx.out.to_path_buf(), root().join("apple/include")];
+    for directory in directories.into_iter().chain(renderer) {
         args.extend(["-I".into(), directory.display().to_string()]);
     }
     let ordinary_resident = ctx.resident.filter(|recipe| !recipe.kind.draws());

@@ -323,6 +323,9 @@ pub fn enable_plan_updates(links: &mut String) {
         SHARED_ANSWERS,
         FORMAT_HOURS,
         FIRST_DAY,
+        REQUEST_BODIES,
+        LIVE_TIME,
+        TRANSITIONS,
         LOCALE_CHOICE,
         FULL_DATES,
         FILE_SIZES,
@@ -333,7 +336,59 @@ pub fn enable_plan_updates(links: &mut String) {
             links.insert_str(header(true).len(), marker);
         }
     }
+    // A replacement can introduce a table even without any style bindings.
+    use exact_core_layout::{solver_link, FlexMode};
+    if links.contains(crate::layout::TEXT_DRIVER) {
+        enable_text_updates(links);
+    }
+    for flex in [FlexMode::Off, FlexMode::Rows, FlexMode::Full] {
+        for buttons in [false, true] {
+            for tier2 in [false, true] {
+                let old = solver_link(flex, false, buttons, tier2);
+                if links.contains(old) {
+                    *links = links
+                        .replace(old, solver_link(flex, true, buttons, tier2))
+                        .replace("grid: false", "grid: true");
+                }
+            }
+        }
+    }
     shrink_text(links);
+}
+
+fn enable_text_updates(links: &mut String) {
+    use exact_core_layout::{solver_link, FlexMode};
+    // The fixed text driver has no session and an empty set of compiled bodies.
+    let start = links.find(STATIC_BODIES).expect("fixed text bodies");
+    let end = links.find("    opcodes:").expect("product opcodes");
+    links.replace_range(
+        start..end,
+        "exact_core_plan::Links {\n    body: exact_core_plan::Bodies::LITERAL_STRINGS,\n",
+    );
+    let mask = links
+        .split_once("property_mask: ")
+        .unwrap()
+        .1
+        .split_once(',')
+        .unwrap()
+        .0;
+    let general = (mask.parse::<u32>().unwrap() & !exact_core_plan::TEXT_ROOT)
+        | exact_core_plan::PROPERTY_WORDS;
+    *links = links
+        .replace(
+            crate::layout::TEXT_DRIVER,
+            solver_link(FlexMode::Off, true, false, false),
+        )
+        .replace("grid: false", "grid: true")
+        .replace("run: None,", "run: Some(exact_core_eval::run),")
+        .replace(
+            &format!("property_mask: {mask},"),
+            &format!("property_mask: {general},"),
+        )
+        .replace(
+            &format!("({mask}, PAGED_CODE"),
+            &format!("({general}, PAGED_CODE"),
+        );
 }
 
 /// Measure text so that a line can shrink to its box.
@@ -397,6 +452,9 @@ pub(super) fn body_links(p: &Plan, session: bool, any: bool) -> Result<String, S
 
 const BODY_LINK: &str = "exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: Some(admits_body), lower: |wire| {\n";
 
+const STATIC_BODIES: &str =
+    "    fn linked(wire: &[u8]) -> Option<&'static [exact_core_eval::Step]> {\n";
+
 fn static_bodies(
     plan: &Plan,
     out: &mut String,
@@ -407,7 +465,7 @@ fn static_bodies(
     let indexed = bodies.len() > 256;
     let mut natives = exact_core_eval::native::link::Functions::default();
     let start = out.len();
-    out.push_str("    fn linked(wire: &[u8]) -> Option<&'static [exact_core_eval::Step]> {\n");
+    out.push_str(STATIC_BODIES);
     out.push_str(if indexed {
         "        static BODIES: &[(&[u8], &[exact_core_eval::Step])] = &[\n"
     } else {
@@ -838,6 +896,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
     let mut readers = BTreeMap::<_, Vec<_>>::new();
     let mut pending = Vec::new();
     let mut unread = BTreeMap::new();
+    let mut returned = BTreeMap::new();
     for (index, b) in p.bindings.iter().enumerate() {
         let Some(id) = b.style_id().filter(|&id| is_length(id)) else {
             continue;
@@ -881,6 +940,10 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
             for term in lengths.terms {
                 let (head, tails) = term.pieces.split_first().expect("a text before the number");
                 words.push((key, head.clone(), tails.join("0")));
+            }
+            if !by_platform {
+                let texts = lengths.returned.into_iter();
+                returned.extend(texts.map(|(text, action)| ((action, id.name()), text)));
             }
             if !by_platform && !lengths.unread.is_empty() {
                 pending.push((key, b, lengths.unread));
@@ -961,6 +1024,19 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 sites: [AdmissionSite::NodeBinding(exact_plan::NodesId(index), id)].into(),
             });
         }
+    }
+    for ((action, property), text) in returned {
+        let name = property.replace('_', "-");
+        refused.push(PresenterRefusal {
+            key: format!("style.{name}"),
+            message: format!(
+                "The product cannot read `{text}` for {name}, which this action gives to the screen that opened it."
+            ),
+            repair: format!(
+                "Return a length that {name} can take as a literal, such as `24px` or `calc(10vw + 4px)`."
+            ),
+            sites: [AdmissionSite::Action(action)].into(),
+        });
     }
     refused.into_iter()
 }

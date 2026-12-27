@@ -114,9 +114,35 @@ impl Gradient {
 }
 
 impl Shadow {
-    /// Which cells repeat and how large a cell is are in place of the corners.
+    /// Which cells repeat and how large a cell is are in place of the corners of the mask's box, or
+    /// of the hole that a shadow inside its box does not have.
     fn quad(&self) -> Quad {
         let ([column, row], [across, down]) = (self.middle, self.again);
+        if self.inset {
+            let [x, y, ..] = self.of.edges;
+            let [right, down_to] = [
+                self.origin[0] - x.floor() as i32,
+                self.origin[1] - y.floor() as i32,
+            ];
+            let [width, height] = self.mask.size;
+            return Quad {
+                outer: self.of,
+                hole: Shape {
+                    edges: [0.; 4],
+                    corners: Corners {
+                        x: [column, row, across, down].map(|cells| cells as f32),
+                        y: [
+                            self.cell as f32,
+                            right as f32,
+                            down_to as f32,
+                            (width + height * 4096) as f32,
+                        ],
+                    },
+                },
+                group: self.group,
+                colour: self.colour,
+            };
+        }
         Quad {
             outer: Shape {
                 edges: self.edges(),
@@ -125,7 +151,7 @@ impl Shadow {
                     y: [self.cell as f32, 0., 0., 0.],
                 },
             },
-            hole: self.hole,
+            hole: self.of,
             group: self.group,
             colour: self.colour,
         }
@@ -152,6 +178,8 @@ pub(crate) struct Chunk {
     pub shows: Shows,
     /// The innermost fade around it.
     pub fade: Option<usize>,
+    /// How many of [`Page::apart`] it is over.
+    pub over: usize,
 }
 
 /// A fade among the instances.
@@ -390,6 +418,8 @@ struct Instances<'a> {
     /// The fades around the next item, the outermost first: which, its first instance, and the
     /// box around what is in it.
     open: Vec<(usize, u32, Option<[f32; 4]>)>,
+    /// How many of [`Page::apart`] are before the next item.
+    over: usize,
 }
 
 impl<'a> Instances<'a> {
@@ -404,6 +434,7 @@ impl<'a> Instances<'a> {
             marks: Vec::with_capacity(page.items.len() + page.fades.len()),
             fades: vec![],
             open: vec![],
+            over: 0,
         }
     }
 
@@ -525,7 +556,7 @@ impl<'a> Instances<'a> {
             });
         }
         let joins = |last: &Chunk| {
-            (last.group, last.fade) == (group, fade)
+            (last.group, last.fade, last.over) == (group, fade, self.over)
                 && last.instances.len() < CHUNK as usize
                 && (last.shows, shows) == (Shows::Atlas, Shows::Atlas)
         };
@@ -544,6 +575,7 @@ impl<'a> Instances<'a> {
                 bounds: edges,
                 shows,
                 fade,
+                over: self.over,
             }),
         }
     }
@@ -603,7 +635,11 @@ impl Renderer {
         self.groups.clone_from(&page.groups);
         let mut made = Instances::new(page);
         let mut fades = page.fades.iter().enumerate().peekable();
+        let mut apart = page.apart.iter().peekable();
         for (nth, item) in page.items.iter().enumerate() {
+            while apart.next_if(|(before, _)| *before <= nth).is_some() {
+                made.over += 1;
+            }
             while let Some((fade, _)) = fades.next_if(|(_, fade)| fade.items.start <= nth) {
                 made.open(fade);
             }

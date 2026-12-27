@@ -46,7 +46,7 @@ pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<(R
     set.rows
         .iter()
         .filter_map(|row| {
-            #[cfg(exact_event_streams)]
+            #[cfg(all(exact_event_streams, not(exact_packaged_streams)))]
             if streams(&row.resource) {
                 return None;
             }
@@ -57,7 +57,7 @@ pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<(R
 }
 
 /// Whether `event_streams` declares this resource. The host opens it after the session does.
-#[cfg(exact_event_streams)]
+#[cfg(all(exact_event_streams, not(exact_packaged_streams)))]
 fn streams(resource: &str) -> bool {
     env!("EXACT_EVENT_STREAMS")
         .lines()

@@ -224,9 +224,13 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         }
         swift_sources!(swift; selected.archive_plan.writing_suggestions => [include_str!("../swift/WritingSuggestions.swift")]
             else include_str!("../swift/WritingSuggestionsStub.swift"));
-        swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
+        let observes = selected.marked_input || selected.archive_plan.composition;
+        swift_sources!(swift; observes => [include_str!("../swift/Composition.swift")]
             else include_str!("../swift/CompositionStub.swift"));
-        if selected.archive_plan.composition {
+        if observes {
+            swift_sources!(swift; selected.archive_plan.composition => [
+                include_str!("../swift/CompositionEvents.swift")
+            ] else include_str!("../swift/CompositionEventsStub.swift"));
             swift_sources!(swift; selected.composition_start => [
                 include_str!("../../../apple/scene/ComposedDraft.swift"),
                 include_str!("../swift/CompositionStart.swift")
@@ -524,7 +528,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             );
             let accept = optional(
                 selected.archive_plan.geometry_observers && !selected.worker_engine,
-                ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
+                ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT || kind == EXACT_GEOMETRY_TRUNCATION",
             );
             // The host keeps an answer to the engine until it takes it.
             let plan = &selected.archive_plan;

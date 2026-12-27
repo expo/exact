@@ -114,7 +114,7 @@ fn failed(message: &str) -> Stop {
 
 #[derive(Default)]
 pub(crate) struct Live {
-    #[cfg(not(exact_event_streams))]
+    #[cfg(any(not(exact_event_streams), exact_packaged_streams))]
     declared: String,
     last: u64,
     issued: Vec<Connection>,
@@ -129,9 +129,9 @@ impl Live {
     /// One row for each stream: its resource, `on_event`, `on_open`, `on_end`, `idle_ms`,
     /// `reconnect` and format (SSE, NDJSON or WebSocket), with `-` for an action it does not name.
     fn declared(&self) -> &str {
-        #[cfg(exact_event_streams)]
+        #[cfg(all(exact_event_streams, not(exact_packaged_streams)))]
         return env!("EXACT_EVENT_STREAMS");
-        #[cfg(not(exact_event_streams))]
+        #[cfg(any(not(exact_event_streams), exact_packaged_streams))]
         &self.declared
     }
 
@@ -196,8 +196,9 @@ impl Live {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Rows as [`Live::declared`] reads them. A product has them from its build.
-    #[cfg(not(exact_event_streams))]
+    /// Rows as [`Live::declared`] reads them. An Apple product has them from its build, and an
+    /// Android host reads them from its package.
+    #[cfg(any(not(exact_event_streams), exact_packaged_streams))]
     pub fn declare_event_streams(&mut self, rows: &str) {
         self.calls.live.declared = rows.into();
     }

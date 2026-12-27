@@ -3,7 +3,7 @@ use crate::{
     picture::{Fit, RasterKey},
 };
 use exact_canonical_text::{Face, GlyphKey, crossing, line_through};
-use exact_painted::{Clip, Clipper, Drawing, Figure};
+use exact_painted::{APART, Clip, Clipper, Drawing, Figure};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
@@ -122,6 +122,9 @@ pub struct Page {
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
     pub fades: Vec<Fade>,
+    /// How many items are before each part of the page that a view of its own shows, and the node
+    /// of that part. The items after it are over that view.
+    pub apart: Vec<(usize, u32)>,
 }
 
 /// Items that are put together before an opacity applies to them.
@@ -428,6 +431,7 @@ pub fn lower(
     }
     let mut out = Vec::new();
     let mut fades: Vec<Fade> = vec![];
+    let mut apart = vec![];
     // The translucent nodes around what is drawn now, the outermost first, each with its fade.
     let mut open: Vec<(u32, usize)> = vec![];
     for drawing in list {
@@ -471,6 +475,13 @@ pub fn lower(
         if around.iter().any(|faded| opacity(faded.opacity) == 0) {
             continue;
         }
+        if *unread == Some(APART) {
+            // What fades together is put together in one place.
+            if open.is_empty() {
+                apart.push((out.len(), *node));
+            }
+            continue;
+        }
         let refuse = |what: &str| {
             format!(
                 "node {node}: the canonical renderer does not draw {what} yet; \
@@ -487,16 +498,17 @@ pub fn lower(
             return Err(refuse("inside a clip the scene does not state"));
         }
         let group = within.map_or(0, |node| indices[&node]) as u32;
-        // The first is nearest the reader (CSS Backgrounds 3 §7.1).
-        for shadow in decor.iter().flat_map(|decor| decor.shadows.iter().rev()) {
-            let shape = Shape::border_box(*rectangle, &paint.unwrap_or_default(), scale);
-            out.extend(cast(shadow, shape, scheme, scale, group));
-        }
-        let gradient = decor.as_ref().and_then(|decor| decor.gradient.as_ref());
-        if paint.is_some() || gradient.is_some() {
+        if paint.is_some() || decor.is_some() {
             let paint = &paint.unwrap_or_default();
             fills(
-                *rectangle, paint, *patterns, gradient, scheme, scale, group, &mut out,
+                *rectangle,
+                paint,
+                *patterns,
+                decor.as_deref(),
+                scheme,
+                scale,
+                group,
+                &mut out,
             )
             .map_err(refuse)?;
         }
@@ -536,10 +548,11 @@ pub fn lower(
         items: out,
         groups,
         fades,
+        apart,
     })
 }
 
-/// The shadow of a box with this border box, if it shows.
+/// The shadow of a box, if it shows: outside its border box, or inside its padding box.
 fn cast(
     shadow: &exact_painted::Shadow,
     shape: Shape,
@@ -549,10 +562,30 @@ fn cast(
 ) -> Option<Item> {
     let colour = shadow.colours[scheme as usize].to_be_bytes();
     let offset = shadow.offset.map(|by| by * scale);
-    let caster = crate::shadow::caster(shape, offset, shadow.spread * scale)?;
     if colour[3] == 0 || shape.is_empty() {
         return None;
     }
+    if shadow.inset {
+        // What the light that comes in through the box reaches is without shadow.
+        let quad = |hole| {
+            let outer = shape;
+            Item::Quad(Quad {
+                outer,
+                hole,
+                group,
+                colour,
+            })
+        };
+        let caster = crate::shadow::caster(shape, offset, -shadow.spread * scale);
+        return Some(match (caster, shadow.blur * scale) {
+            (Some(caster), blur) if blur > 0. => Item::Shadow(Shadow {
+                inset: true,
+                ..Shadow::new(caster, blur, shape, group, colour)
+            }),
+            (caster, _) => quad(caster.unwrap_or_default()),
+        });
+    }
+    let caster = crate::shadow::caster(shape, offset, shadow.spread * scale)?;
     Some(match shadow.blur * scale {
         blur if blur > 0. => Item::Shadow(Shadow::new(caster, blur, shape, group, colour)),
         _ => Item::Quad(Quad {
@@ -617,7 +650,7 @@ fn fills(
     rectangle: exact_painted::Frame,
     paint: &Paint,
     patterns: u32,
-    gradient: Option<&exact_painted::Gradient>,
+    decor: Option<&exact_painted::Decor>,
     scheme: Scheme,
     scale: f32,
     group: u32,
@@ -657,11 +690,21 @@ fn fills(
             })
         })
     };
+    // The first shadow is nearest the reader (CSS Backgrounds 3 §7.1).
+    let shadows = |inset: bool, of: Shape| {
+        let all = decor.iter().flat_map(|decor| decor.shadows.iter().rev());
+        all.filter(move |shadow| shadow.inset == inset)
+            .filter_map(move |shadow| cast(shadow, of, scheme, scale, group))
+    };
+    let inner = padding_box(rectangle, paint, scale);
+    out.extend(shadows(false, outer));
     out.extend(fill(Shape::default(), background));
-    if let Some(exact_painted::Gradient { line, stops }) = gradient {
-        let stops = &stops[scheme as usize];
-        out.push(Item::Gradient(Gradient::new(outer, *line, stops, group)));
+    if let Some(gradient) = decor.and_then(|decor| decor.gradient.as_ref()) {
+        let stops = &gradient.stops[scheme as usize];
+        let gradient = Gradient::new(outer, gradient.line, stops, group);
+        out.push(Item::Gradient(gradient));
     }
+    out.extend(shadows(true, inner));
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
     let mut drawn = (0..4)
         .filter(|&side| widths[side] > 0.)
@@ -675,6 +718,6 @@ fn fills(
     if drawn.any(|side| side != colour) {
         return Err("a border whose sides differ in colour");
     }
-    out.extend(fill(padding_box(rectangle, paint, scale), colour));
+    out.extend(fill(inner, colour));
     Ok(())
 }

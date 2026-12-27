@@ -47,7 +47,7 @@ impl Window {
         let (mut made, mut sides) = (vec![], vec![]);
         let plan = self
             .tiles
-            .plan(Size { width, height }, [255; 3], by, |size| {
+            .plan(Size { width, height }, Some([255; 3]), by, |size| {
                 self.next += 1;
                 let handle = Handle::new(self.next, 1);
                 let desc = TextureDesc {
@@ -346,6 +346,33 @@ fn a_tile_is_opaque_over_one_colour_and_not_over_what_may_move() {
 }
 
 #[test]
+fn what_is_after_a_view_is_in_a_layer_over_it_that_lets_it_through() {
+    let view = Drawing {
+        unread: Some(exact_painted::APART),
+        ..boxed(filled())
+    };
+    let page = |own: &[Drawing]| {
+        let under = opaque((0., 0., 256., 640.), None);
+        let over = Drawing {
+            rectangle: (0., 0., 100., 50.),
+            ..boxed(filled())
+        };
+        let drawings = [&[under], own, &[over]].concat();
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        lower(&drawings, &[], &pictures, &vectors, Scheme::Light, 1.).unwrap()
+    };
+    let layers = |own: &[Drawing]| {
+        let mut window = Window::new(&page(own));
+        window.rest(0);
+        let each = |layer: &Layer| (layer.over, layer.tiles[0].opaque);
+        window.layers.iter().map(each).collect::<Vec<_>>()
+    };
+    assert_eq!(layers(&[]), [(0, true)]);
+    assert_eq!(layers(std::slice::from_ref(&view)), [(0, true), (1, false)]);
+    assert_eq!(layers(&[view.clone(), view]), [(0, true), (2, false)]);
+}
+
+#[test]
 fn a_picture_is_kept_until_the_tiles_near_the_screen_show_it() {
     let mut window = Window::new(&album(40));
     window.plan(0);
@@ -445,9 +472,9 @@ fn textures_come_free_when_a_page_goes() {
 
 #[test]
 fn a_scroll_back_draws_only_what_is_no_longer_kept() {
-    let mut window = Window::new(&rows(200, &[]));
-    // Four tiles show, two are ahead and one is behind, and sixteen more fill four screens.
-    let most = 4 + 1 + 2 + 1 + 16;
+    let mut window = Window::new(&rows(1200, &[]));
+    // Four tiles show, two are ahead and one is behind. A screen this small keeps 12 Mi pixels.
+    let most = 4 + 1 + 2 + 1 + (12 << 20) / (256 * TILE as usize);
     window.rest(0);
     let mut go = |to: i32| {
         let mut drawn = 0;
@@ -462,10 +489,10 @@ fn a_scroll_back_draws_only_what_is_no_longer_kept() {
     assert_eq!(go(-10 * TILE), 10);
     assert_eq!(go(0), 0);
     assert_eq!(go(-10 * TILE), 0);
-    assert!(go(-40 * TILE) > 25);
+    assert!(go(-360 * TILE) > 300);
     // Those near the end are kept, and those before them are drawn again.
-    assert_eq!(go(-28 * TILE), 0);
-    assert!(go(0) > 15);
+    assert_eq!(go(-60 * TILE), 0);
+    assert!(go(0) > 40);
 }
 
 /// Core Animation could move what a scroller holds, but not under the opacity of what is around.

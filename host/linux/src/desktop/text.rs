@@ -24,25 +24,79 @@ pub(super) fn theme_row(skip: bool) -> [f32; 2] {
     [row, edges.into()].map(|n: i32| n as f32)
 }
 
+/// The end of a title without the room after its last word.
+fn seen(title: &str, spaces: &[inline::Piece]) -> usize {
+    let room = spaces.iter().rev().filter(|p| p.space.height == 0.);
+    room.fold(title.len(), |end, p| {
+        let byte = p.space.byte as usize;
+        if byte + JOIN.len() == end {
+            byte
+        } else {
+            end
+        }
+    })
+}
+
 pub(super) fn runs(
     scene: &exact_scene::Snapshot,
     companion: &exact_core_engine::TerminalCompanion,
     palette: crate::paint::Palette,
     node: u32,
     title: &mut String,
+    visit: u64,
+    parts: &mut inline::Parts,
 ) -> Vec<Run> {
+    let inline::Parts { spans, spaces } = parts;
     let owners = |id| native::hover::ink_owners(scene, companion, id);
     let own = owners(node);
     let mut runs = Vec::new();
-    let mut first = Some((node, palette));
+    let mut first = Some((node, palette, None::<usize>));
     let mut stack = Vec::new();
-    while let Some((id, inherited)) = first.take().or_else(|| stack.pop()) {
+    while let Some((id, inherited, close)) = first.take().or_else(|| stack.pop()) {
+        if let Some(i) = close {
+            spans[i].end = title.len() as i32;
+            continue;
+        }
         let Some(item) = scene.item(id) else { continue };
         if id != node && scene.display_none(id) {
             continue;
         }
         let palette = inherited.enter(companion, id);
-        stack.extend(item.children.iter().rev().map(|&id| (id, palette)));
+        let meta = companion.nodes.get(&id);
+        let hears = meta.is_some_and(|m| m.has_hover && !m.pointer_ignored);
+        let paint = palette.box_paint(scene, id).filter(inline::shows);
+        if id != node && (hears || paint.is_some()) {
+            stack.push((id, palette, Some(spans.len())));
+            spans.push(inline::Span {
+                target: Target {
+                    node: id,
+                    visit,
+                    generation: item.node.generation,
+                },
+                start: title.len() as i32,
+                end: 0,
+                hears,
+                paint: paint.unwrap_or_default(),
+            });
+        }
+        stack.extend(item.children.iter().rev().map(|&id| (id, palette, None)));
+        let [height, after, width, before] = companion.insets.get(&id).copied().unwrap_or_default();
+        let image = id != node
+            && companion
+                .nodes
+                .get(&id)
+                .is_some_and(|m| m.image_source.is_some());
+        if image {
+            append_spaced(title, JOIN, [before, after], height, |space| {
+                spaces.push(inline::Piece {
+                    space,
+                    node: id,
+                    width,
+                    graphic: None,
+                })
+            });
+            continue;
+        }
         let Some((_, raw)) = scene.row::<Text>(id) else {
             continue;
         };
@@ -53,7 +107,25 @@ pub(super) fn runs(
             title.reserve(raw.len());
             runs.reserve_exact(1);
         }
-        exact_core_plan::presentation::append_caption(title, raw, m.white_space);
+        let room = if id == node { [0.; 2] } else { [before, after] };
+        let end = seen(title, spaces);
+        if room == [0.; 2] && end == title.len() {
+            exact_core_plan::presentation::append_caption(title, raw, m.white_space);
+        } else {
+            // A space collapses into the one before the room between them.
+            let mut body: String = title[..end].chars().next_back().into_iter().collect();
+            let start = body.len();
+            exact_core_plan::presentation::append_caption(&mut body, raw, m.white_space);
+            let room = if raw.is_empty() { [0.; 2] } else { room };
+            append_spaced(title, &body[start..], room, 0., |space| {
+                spaces.push(inline::Piece {
+                    space,
+                    node: id,
+                    width: 0.,
+                    graphic: None,
+                })
+            });
+        }
         // A run that changes with the whole text takes its colour from the widget.
         let follows = own != [None; 3] && owners(id) == own;
         runs.push(from_meta(
@@ -65,13 +137,35 @@ pub(super) fn runs(
     }
     let space = companion.nodes.get(&node).map(|m| m.white_space);
     if !matches!(space, Some(2 | 3)) {
-        title.truncate(title.trim_end_matches(' ').len());
+        let end = seen(title, spaces);
+        let kept = title[..end].trim_end_matches(' ').len();
+        title.replace_range(kept..end, "");
+        let place = |at: usize| {
+            if at < end {
+                at.min(kept)
+            } else {
+                at - (end - kept)
+            }
+        };
+        for space in spaces.iter_mut() {
+            space.space.byte = place(space.space.byte as usize) as u32;
+        }
+        for span in spans.iter_mut() {
+            span.start = place(span.start as usize) as i32;
+            span.end = place(span.end as usize) as i32;
+        }
+        for run in &mut runs {
+            run.end = place(run.end as usize) as u32;
+        }
     }
     runs
 }
 
 pub(super) fn attrs(c: &Control) -> pango::AttrList {
     let attrs = pango::AttrList::new();
+    for part in inline::parts(c).into_iter().flat_map(|p| &p.spaces) {
+        part.space.apply(&attrs, &c.title);
+    }
     let mut start = 0;
     for run in &c.runs {
         run.apply(&attrs, start);

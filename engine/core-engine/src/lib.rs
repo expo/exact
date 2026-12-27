@@ -567,7 +567,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let window = make_window(used);
         let reply_epoch = (DATA && exact_core_plan::uses_data(plan, used)).then_some(epoch.clone());
         let sites = publication::Sites::new(shared.clone(), used, links)?;
-        let view = PublicationState::new(scene, generation, sites, used);
+        let view = PublicationState::new(scene, generation, sites, plan, used);
         let log = TurnLog {
             #[cfg(any(exact_native, exact_engine_development))]
             passwords: match input::fields::typed(SELECT) && used.contains_key("prop.type") {
@@ -823,6 +823,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn set_wall_clock(&mut self, sample: WallClock) {
         if self.plan.locale.is_some()
+            || self.admitted.used().contains_key("prop.datetime")
+            || self.admitted.used().contains_key("prop.start")
             || (DATA && self.admitted.used().contains_key("resource.exactTime"))
         {
             self.timing.wall_clock = Some(sample);

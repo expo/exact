@@ -28,6 +28,9 @@ pub enum Declaration {
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
+    /// The text of a box's `transform` list.
+    #[cfg(not(exact_core_product))]
+    TransformList(alloc::sync::Arc<str>),
     Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
@@ -1144,6 +1147,26 @@ impl BoundStyle for Alternatives {
 }
 
 impl Declaration {
+    pub fn invalid_value(property: &str, value: &Value) -> Self {
+        let mut shown = String::new();
+        exact_plan::value::untyped_json(value, &mut shown);
+        Self::Invalid(format!("invalid {property} value {shown}; unset"))
+    }
+
+    /// A product links this fallback only for properties that require a nonnegative length.
+    /// A missing reader for another unit or calculation must still refuse the turn.
+    pub fn negative_length(property: &str, value: &Value) -> Option<Self> {
+        let n = match value {
+            Value::Number(n) => *n,
+            _ => {
+                let raw = legacy::trim(value.as_str()?);
+                let number = strip_unit(raw, "rem").or_else(|| strip_unit(raw, "px"))?;
+                parse_css_number_open(number)?
+            }
+        };
+        (n.is_finite() && n < 0.).then(|| Self::invalid_value(property, value))
+    }
+
     /// The declaration as each mode has it. What a host can draw or must link depends on all
     /// of them, so a check reads a declaration through this.
     #[inline]
@@ -1285,16 +1308,19 @@ pub fn solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     (flex || crate::lists::uses_window(p), grid)
 }
 
+pub(super) fn has_table(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| crate::sites::table_part(p, &n).is_some())
+}
+
 pub(super) fn declared_solvers<const SELECT: u32>(p: &Plan) -> (bool, bool) {
     let (mut flex, mut grid) = (false, false);
     let known = each_display::<SELECT>(p, |word| match word {
         "grid" => grid = true,
         _ => flex |= flexes(word),
     });
-    grid |= p
-        .nodes
-        .iter()
-        .any(|n| crate::sites::table_part(p, &n).is_some());
+    grid |= has_table(p);
     if known.is_some() {
         (flex, grid)
     } else {

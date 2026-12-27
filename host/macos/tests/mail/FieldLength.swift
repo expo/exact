@@ -23,6 +23,9 @@ final class SessionView {
   var changes: [String] = []
   var ends: [String] = []
   var submitted: [String] = []
+  func deliverMarked(_ field: any MacTextDraft, _ generation: UInt32, _ text: String) -> Bool {
+    true
+  }
   func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { 1 }
   func mounts(_ field: any MacTextDraft) -> Bool { true }
   func flushPendingFocusOut() {}

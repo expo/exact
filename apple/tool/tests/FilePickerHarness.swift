@@ -32,6 +32,9 @@ for i in 0..<2 {
   let saved = try Data(contentsOf: selection.directory.appendingPathComponent(String(i)))
   precondition(saved == data)
 }
+let limit = 1 << 53
+precondition((try? PickedFiles.Part.checkedSize(limit - 1)) == limit - 1)
+precondition((try? PickedFiles.Part.checkedSize(limit)) == nil)
 let link = root.appendingPathComponent("link")
 try manager.createSymbolicLink(at: link, withDestinationURL: source)
 for urls in [
@@ -45,6 +48,12 @@ for urls in [
 let kept = try manager.contentsOfDirectory(
   atPath: selection.directory.deletingLastPathComponent().path)
 precondition(kept == [selection.directory.lastPathComponent])
+let second = root.appendingPathComponent("missing")
+try data.write(to: second)
+let retry = try PickedFiles.copy([source, second], under: root)
+precondition(retry.paths.count == 2 && retry.directory != selection.directory)
+let previous = try Data(contentsOf: selection.directory.appendingPathComponent("0"))
+precondition(previous == data)
 
 final class UIDocumentPickerViewController {}
 struct NativeTarget {}

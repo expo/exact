@@ -8,6 +8,10 @@ use exact_windows_app::check;
 
 /// An app folder with the variable Inter of the web tests.
 fn app(body: &str) -> (tempfile::TempDir, Plan) {
+    with_font(r#"font "Inter" = "assets/Inter.ttf""#, body)
+}
+
+fn with_font(declaration: &str, body: &str) -> (tempfile::TempDir, Plan) {
     let folder = tempfile::tempdir().unwrap();
     let assets = folder.path().join("assets");
     std::fs::create_dir(&assets).unwrap();
@@ -18,7 +22,7 @@ fn app(body: &str) -> (tempfile::TempDir, Plan) {
     std::fs::copy(inter, assets.join("Inter.ttf")).unwrap();
     let entry = folder.path().join("app.contract");
     let source = format!(
-        "font \"Inter\" = \"assets/Inter.ttf\"\n\ncomponent App:\n  view:\n    column align-items=\"start\" background-color=\"#ffffff\" color=\"#000000\":\n{body}"
+        "{declaration}\n\ncomponent App:\n  view:\n    column align-items=\"start\" background-color=\"#ffffff\" color=\"#000000\":\n{body}"
     );
     std::fs::write(&entry, source).unwrap();
     let plan = contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e}"));
@@ -111,7 +115,9 @@ mod drawn {
         let display = page(
             r#"      text "1:22:00" font-family="Inter, system-ui" font-size=64 testId="inter"
       text "1:22:00" font-family="Inter, system-ui" font-size=64 font-weight=700 testId="bold"
-      text "1:22:00" font-size=64 testId="system"
+      row font-size=64:
+        text "1111" font-family="Inter, system-ui" testId="ones"
+        text "1111" testId="system"
       row font-size=64:
         text testId="mixed":
           text "1:22" font-family="Inter"
@@ -127,21 +133,43 @@ mod drawn {
                 "{name}: {painted}"
             );
         }
-        assert!((widths(&display, "system").0 - 202).abs() > 1);
         assert!((widths(&display, "mixed").0 - 202).abs() <= 1);
+        // The clock widths can differ by just one pixel. The digit 1 is narrower in Inter.
+        let inter = widths(&display, "ones");
+        let system = widths(&display, "system");
+        assert!(
+            inter.0 < system.0 && inter.1 < system.1,
+            "{inter:?} {system:?}"
+        );
     }
 
     #[test]
-    fn seeded_an_inherited_italic_slants_a_packed_upright_face() {
-        let display = page(
-            r#"      text "IIII" font-family="Inter" font-size=64 testId="upright"
-      column font-style="italic" align-items="start":
-        text "IIII" font-family="Inter" font-size=64 testId="slanted"
+    fn seeded_a_packed_regular_face_takes_inherited_bold_and_italic() {
+        let (folder, plan) = with_font(
+            "font \"Inter\":\n  400 = \"assets/Inter.ttf\"",
+            r#"      column font-family="Inter" font-size=64 align-items="start":
+        text "IIII" testId="regular"
+        column font-style="italic" align-items="start":
+          text "IIII" testId="italic"
+        column font-weight=700 align-items="start":
+          text "IIII" testId="bold"
+          column font-style="italic" align-items="start":
+            text "IIII" testId="both"
 "#,
         );
-        let upright = widths(&display, "upright").1;
-        let slanted = widths(&display, "slanted").1;
-        assert!(slanted > upright + 2, "{upright} {slanted}");
+        let display = painted_in(folder.path(), plan, 96);
+        for (plain, italic) in [("regular", "italic"), ("bold", "both")] {
+            let (width, upright) = widths(&display, plain);
+            let (italic_width, slanted) = widths(&display, italic);
+            assert_eq!(italic_width, width, "{italic}");
+            assert!(slanted > upright + 2, "{italic}: {upright} {slanted}");
+        }
+        for (plain, bold) in [("regular", "bold"), ("italic", "both")] {
+            assert!(
+                count(&display, bold, 0) > count(&display, plain, 0),
+                "{bold}"
+            );
+        }
     }
 
     #[test]

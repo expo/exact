@@ -153,6 +153,7 @@ pub use timers::timer_interval;
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
+mod transform_motion;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
@@ -324,7 +325,7 @@ pub(crate) struct Lowerer<'a> {
     /// The `keyframes` declarations, by name, with what each animates (LLP 1055 D5).
     pub keyframes: BTreeMap<String, Vec<exact_motion::Property>>,
     /// The `keyframes` that set `transform`, which is no [`exact_motion::Property`].
-    pub transform_keyframes: std::collections::BTreeSet<String>,
+    pub transform_motion: transform_motion::TransformMotion,
     /// The file's `fn` declarations, by name, expanded inline at each call
     /// (LLP 1017 P5), each with its body's repeated calls bound once.
     pub fns: BTreeMap<&'a str, (&'a FnDecl, &'a Expr)>,
@@ -558,7 +559,7 @@ fn lower_with_sites(
         atoms: BTreeMap::new(),
         atom_scopes: file.atom_scopes.clone(),
         keyframes: BTreeMap::new(),
-        transform_keyframes: Default::default(),
+        transform_motion: Default::default(),
         fns: file
             .fns
             .iter()
@@ -729,7 +730,11 @@ fn lower_body<'a>(
         }
         l.resources.push(id);
     }
-    let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    let interest = menu_rows::interest(
+        &full_ex.root.view,
+        &mut l.hint_ids,
+        l.cx.shortcut_platform == Some("android"),
+    )?;
     let references = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
@@ -1005,10 +1010,10 @@ fn lower_body<'a>(
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
         let kept = l.expandable(prep, full_ex);
-        let (apart, in_canvas) = l.drawn_apart(prep, full_ex, &kept);
-        let boxed = !in_canvas.is_empty();
+        let (apart, in_box) = l.drawn_apart(prep, full_ex, &kept);
+        let boxed = !in_box.is_empty();
         l.cx.apart = apart;
-        l.cx.in_canvas.extend(in_canvas);
+        l.cx.in_box.extend(in_box);
         let labelled = l.labelled_apart(&kept, full_ex);
         l.cx.apart.extend(labelled);
         if boxed || !l.cx.apart.is_empty() {
@@ -1100,6 +1105,7 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.bake_texts()?;
+    l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.
     if !l.errors.is_empty() {
         return Err(Vec::new());
