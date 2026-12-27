@@ -8,37 +8,34 @@ pub struct Picture {
     pub pixels: Vec<u8>,
 }
 
-/// The pictures a host has loaded, by the source that a page names. A page is drawn without a
-/// picture that is not here, until the host adds it and lowers the page again.
+/// The pictures a host has, by the source that a page names. A page is drawn without a picture
+/// that is not here, until the host adds it and lowers the page again.
 #[derive(Default)]
 pub struct Pictures {
-    indices: HashMap<String, u32>,
-    pictures: HashMap<u32, Picture>,
+    sizes: HashMap<String, (u32, [u32; 2])>,
     next: u32,
 }
 
 impl Pictures {
+    /// Adds a picture of `size` pixels, in place of the source's last one. The host keeps the
+    /// picture itself, decoded or not, by the number this gives, which a [`RasterKey`] names.
+    ///
     /// # Panics
-    /// When `picture` is empty, or does not have four bytes for each pixel.
-    pub fn insert(&mut self, source: &str, picture: Picture) {
-        let [width, height] = picture.size.map(|side| side as usize);
-        assert!(width > 0 && height > 0, "{source}: an empty picture");
-        assert_eq!(picture.pixels.len(), width * height * 4, "{source}");
-        self.remove(source);
-        self.indices.insert(source.into(), self.next);
-        self.pictures.insert(self.next, picture);
+    /// When a side is zero.
+    pub fn insert(&mut self, source: &str, size: [u32; 2]) -> u32 {
+        assert!(size[0] > 0 && size[1] > 0, "{source}: an empty picture");
+        let picture = self.next;
         self.next += 1;
+        self.sizes.insert(source.into(), (picture, size));
+        picture
     }
 
     pub fn remove(&mut self, source: &str) {
-        if let Some(index) = self.indices.remove(source) {
-            self.pictures.remove(&index);
-        }
+        self.sizes.remove(source);
     }
 
     pub(crate) fn find(&self, source: &str) -> Option<(u32, [u32; 2])> {
-        let index = *self.indices.get(source)?;
-        Some((index, self.pictures[&index].size))
+        self.sizes.get(source).copied()
     }
 }
 
@@ -55,7 +52,8 @@ pub(crate) enum Fit {
 /// A picture as one box shows it, resampled once to the device pixels that the box touches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RasterKey {
-    picture: u32,
+    /// The number that [`Pictures::insert`] gave it.
+    pub picture: u32,
     pub size: [u32; 2],
     /// The box's and the whole picture's left, top, right and bottom edges from the raster's
     /// first pixel, in device pixels, as the bits of an `f32`.
@@ -112,9 +110,12 @@ impl RasterKey {
     /// reach. Each pixel is a mean of the picture, weighted by a triangle that reaches one
     /// pixel of the picture or of the raster to each side, whichever is wider. It is only
     /// sums, products and quotients in a fixed order, so every machine gives the same bytes.
-    /// `None` when the host has removed the picture.
-    pub fn resample(&self, pictures: &Pictures) -> Option<Vec<u8>> {
-        let picture = pictures.pictures.get(&self.picture)?;
+    ///
+    /// # Panics
+    /// When `picture` does not have four bytes for each pixel.
+    pub fn resample(&self, picture: &Picture) -> Vec<u8> {
+        let area = picture.size.map(|side| side as usize);
+        assert_eq!(picture.pixels.len(), area[0] * area[1] * 4);
         let [across, down] = [0, 1].map(|axis| {
             let side = |edges: &[u32; 4]| [axis, axis + 2].map(|i| f32::from_bits(edges[i]));
             let sides = (side(&self.shape), side(&self.whole));
@@ -153,7 +154,7 @@ impl RasterKey {
             }
             out.extend(sums.iter().map(|sum| (sum / 255. + 0.5) as u8));
         }
-        Some(out)
+        out
     }
 }
 
