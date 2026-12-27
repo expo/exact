@@ -32,11 +32,20 @@ fn the_canonical_renderer_draws_the_page_beneath_its_views() {
             assert_eq!(shown(), wanted, "{scheme}, {what}");
         };
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
-        // gradient and a picture.
+        // gradient, a picture, and two letters of the platform's fonts.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
-            let points = [(50, 40), (3, 3), (50, 130), (200, 40), (260, 20), (260, 80)];
-            let colours = [card, paper, row, paper, blue, [255, 0, 255]];
+            let points = [
+                (50, 40),
+                (3, 3),
+                (50, 130),
+                (200, 40),
+                (260, 20),
+                (260, 80),
+                (250, 140),
+                (260, 190),
+            ];
+            let colours = [card, paper, row, paper, blue, [255, 0, 255], red, green];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };
         shows("at launch", &page(ink, red));
