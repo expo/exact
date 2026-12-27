@@ -1017,6 +1017,72 @@ ${follow}  view:
   expect(new URL(page.url()).pathname).toBe('/login');
 });
 
+for (const target of ['login', 'join']) {
+  published(`a refusal keeps the visit only at the same address when the second tab names ${target}`, `guard-visit-${target}`, `routes nav:
+  tab home "/" render=client
+  tab account "/account" render=client
+    when allowed else redirect login
+  tab club "/club" render=client
+    when allowed else redirect ${target}
+  login "/login" ?next: string = "" render=client
+  join "/join" ?next: string = "" render=client
+component App:
+  state allowed = false
+  state count = 0
+${follow}  action permit(value: bool):
+    allowed = value
+  action more:
+    count = count + 1
+  action out:
+    nav = reset(nav, "/login")
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      text \`Visit \${top(nav).id} count \${count}\` testId="visit"
+      for t in nav.tabs key=t.name
+        for e in t.stack key=e.id
+          if e.id == top(nav).id && e.name == "login":
+            Form()
+      link "Account" href="/account#part"
+      link "Club" href="/club#other"
+      button "Allow" press=permit(true)
+      button "Refuse" press=permit(false)
+      button "More" press=more
+      button "Out" press=out
+component Form:
+  state name = ""
+  action typed(value: string):
+    name = value
+  view:
+    input aria-label="Name" value=name input=typed
+`, '/', async page => {
+    const click = name => page.getByText(name, {exact: true}).click();
+    const visit = async () => (await page.getByTestId('visit').textContent()).split(' ')[1];
+    await click('Account');
+    const first = await visit();
+    const input = page.getByLabel('Name');
+    await input.pressSequentially('Ada');
+    await click('More');
+    expect(await input.inputValue()).toBe('Ada');
+    expect(await visit()).toBe(first);
+    expect(page.url()).toEndWith('/login?next=%2Faccount%23part');
+    await click('Club');
+    expect(page.url()).toEndWith(`/${target}?next=%2Fclub%23other`);
+    expect(await visit()).not.toBe(first);
+    if (target === 'join') await page.goto(new URL('/login#anchor', page.url()).href);
+    await click('Allow');
+    await click('Refuse');
+    expect(page.url()).toEndWith('/login');
+    const login = await visit();
+    await click('Allow');
+    await click('Refuse');
+    await click('More');
+    expect(await visit()).toBe(login);
+    await click('Allow');
+    await click('Club');
+    expect(page.url()).toEndWith('/club#other');
+  });
+}
+
 for (const [where, target, visited, asked, engines] of [
   ['a page beside the tabs', 'login', '/', '/login?next=%2Fprivate', ['chromium', 'webkit', 'firefox']],
   ['the open tab', 'home', '/', '/', ['chromium']],

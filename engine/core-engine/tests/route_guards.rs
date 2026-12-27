@@ -405,6 +405,45 @@ fn the_page_that_a_guard_names_opens_once() {
 }
 
 #[test]
+fn a_refusal_keeps_only_the_same_login_address_and_stacks() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when allowed else redirect login
+  login "/login"
+    ?next: string = ""
+component App:
+  state allowed = true
+  action refuse:
+    allowed = false
+  action allow:
+    allowed = true
+  view:
+    column:
+      button "Refuse" press=refuse testId="refuse"
+      button "Allow" press=allow testId="allow"
+"#;
+    for path in ["/login", "/login?next=old", "/login#part", "/account#part"] {
+        let mut engine = opened(source, path);
+        let router = |engine: &CoreEngine| format!("{:?}", engine.slot_by_name("nav"));
+        let before = router(&engine);
+        press(&mut engine, "refuse");
+        let login = router(&engine);
+        assert_eq!(before == login, path == "/login", "{path}");
+        let expected = if path == "/account#part" {
+            "/login?next=%2Faccount%23part"
+        } else {
+            "/login"
+        };
+        assert_eq!(engine.url(), expected, "{path}");
+        press(&mut engine, "refuse");
+        assert_eq!(router(&engine), login, "{path}");
+        press(&mut engine, "allow");
+        assert_eq!(router(&engine), login, "{path}");
+    }
+}
+
+#[test]
 fn a_tab_that_nobody_was_let_into_moves_nobody() {
     // The guard names a page beside the tabs, the open tab, and a third tab.
     for (target, asked) in [
