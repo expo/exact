@@ -92,6 +92,33 @@ pub fn crates(
     Ok(found)
 }
 
+/// The files and folders that can repair a build of the crates in `next`: the folder of each and of
+/// each local crate that it takes, and the manifests of their workspaces. The walk goes on past a
+/// crate that is missing or whose manifest cannot be read.
+pub fn repairs(mut next: Vec<PathBuf>) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    while let Some(dir) = next.pop() {
+        let Ok(dir) = absolute(&dir) else {
+            found.insert(dir);
+            continue;
+        };
+        if !found.insert(dir.clone()) {
+            continue;
+        }
+        let taken = read(&dir.join("Cargo.toml"))
+            .and_then(|mut manifest| taken_crates(&dir, &mut manifest, &mut found, false));
+        match taken {
+            Ok(crates) => next.extend(crates.into_iter().map(|(dir, _)| dir)),
+            // The manifest that cannot be read can be that of the workspace.
+            Err(_) => {
+                let above = dir.ancestors().skip(1).map(|dir| dir.join("Cargo.toml"));
+                found.extend(above.filter(|manifest| manifest.is_file()));
+            }
+        }
+    }
+    found
+}
+
 /// The folder whose `Cargo.lock` pins what the package in `dir` uses.
 pub fn lock_folder(dir: &Path) -> Result<PathBuf, String> {
     let dir = absolute(dir)?;

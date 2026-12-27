@@ -108,10 +108,11 @@ describe('LLP 1229 static policy & zero-release-bytes containment', () => {
     };
     expect(kinds(loader)).toEqual([]);
     expect(kinds(loader, 'host/linux/src/desktop/surface.rs')).toEqual(['forbidden-dlopen']);
-    const load = 'let library = libloading::Library::new(file)?;';
+    const load = 'let library = found(dlopen(path.as_ptr(), RTLD_NOW))?;';
     expect(kinds(changed(load, `${load} let newer = libloading::Library::new(path)?;`))).toEqual(['second-library-load']);
-    expect(kinds(changed(load, `${load} dlopen(path, 1);`))).toEqual(['second-library-load']);
-    expect(kinds(changed('std::mem::forget(library);', 'drop(library);'))).toEqual(['library-unload']);
+    expect(kinds(changed(load, `${load} dlopen(newer, 1);`))).toEqual(['second-library-load']);
+    expect(kinds(changed(load, `${load} dlclose(library);`))).toEqual(['library-unload']);
+    expect(kinds(changed(load, 'let library = found(dlopen(newest(), RTLD_NOW))?;'))).toEqual(['library-path']);
     expect(kinds(changed('Library::open(file)', 'Library::open(&newest())'))).toEqual(['library-path']);
 
     // The one caller compares the file with the digest in the app's package first.

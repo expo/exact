@@ -907,10 +907,13 @@ fn record_gesture(
         };
         spec
     };
-    if cfg!(exact_mac_swipes) && !exact_core_plan::presentation::swipes(&spec) {
-        return;
-    }
     let mut mask = 0u32;
+    if cfg!(exact_mac_swipes) {
+        let (swipe, pan) = exact_core_plan::presentation::drag_clauses(&spec);
+        if !swipe && !pan {
+            return;
+        }
+    }
     let (tx, ty) = match paint.and_then(|p| p.translate) {
         Some([x, y]) => {
             mask |= 1 << 0;

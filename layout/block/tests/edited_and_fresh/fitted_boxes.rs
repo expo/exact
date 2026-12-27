@@ -142,6 +142,40 @@ fn an_edit_that_keeps_the_width_of_a_button_stays_in_it() {
     }
 }
 
+/// A card holds a box as wide as its content, and that another one. An edit beside them costs what
+/// it does where the inner one has no width of its own. An edit in the inner one asks it for that
+/// width too.
+#[test]
+fn an_edit_costs_no_more_where_a_box_as_wide_as_its_content_holds_another() {
+    let words = |n| text(style(Display::Block), n);
+    for display in KINDS {
+        let work = |width: LengthValue, edits: [Edit; 2]| {
+            let mut inner = fitted(display);
+            inner.size[0] = width;
+            let mut outer = fitted(Display::Block);
+            outer.min_size = [LengthValue::Auto; 2];
+            let card = |_| {
+                let inner = node(inner.clone(), vec![words(4)]);
+                let outer = node(outer.clone(), vec![inner, words(1)]);
+                node(style(Display::Block), vec![words(3), outer])
+            };
+            let page = node(block(320.), (0..4).map(card).collect());
+            assert_fresh(page, &edits)[0][1..].to_vec()
+        };
+        for keyword in [SizeKeyword::FitContent, SizeKeyword::MaxContent].map(LengthValue::Keyword)
+        {
+            let beside = |width| work(width, [Edit::Text(2, 9), Edit::Text(8, 9)]);
+            assert_eq!(beside(keyword.clone()), beside(LengthValue::Auto));
+            let inside = |width| work(width, [Edit::Text(5, 6), Edit::Text(11, 2)]);
+            let (fitted, automatic) = (inside(keyword), inside(LengthValue::Auto));
+            if display != Display::Grid {
+                assert!(fitted[0] <= automatic[0] + 4, "{fitted:?} {automatic:?}");
+                assert!(fitted[1] <= automatic[1] + 4, "{fitted:?} {automatic:?}");
+            }
+        }
+    }
+}
+
 /// A box may be no narrower than its longest word and no wider than its text on one line.
 #[test]
 fn an_edit_shows_in_a_box_whose_content_limits_its_width() {
@@ -168,5 +202,32 @@ fn an_edit_shows_in_a_box_whose_content_limits_its_width() {
                 assert_fresh(page, &edits);
             }
         }
+    }
+}
+
+/// At `max-content` a row is as wide for a box around it that takes its least width as it is for
+/// any other, also where a turn that was undone has measured the row's own least width.
+#[test]
+fn a_box_of_its_least_width_follows_a_row_of_max_content_width() {
+    let keyword = |display, keyword| {
+        let mut s = style(display);
+        s.size[0] = LengthValue::Keyword(keyword);
+        s
+    };
+    for levels in [0, 1, 4] {
+        let words = || text(style(Display::Block), 1);
+        let row = keyword(Display::Flex, SizeKeyword::MaxContent);
+        let row = node(row, vec![words(), words()]);
+        let held = (0..levels).fold(row, |inner, _| node(style(Display::Block), vec![inner]));
+        let least = keyword(Display::Block, SizeKeyword::MinContent);
+        let page = node(style(Display::Block), vec![node(least, vec![held])]);
+        let [first, second] = [3, 4].map(|n| levels + n);
+        let edits = [
+            Edit::Text(second, 2),
+            Edit::Undone(vec![Edit::Text(first, 2)]),
+            Edit::Text(first, 3),
+            Edit::Text(second, 1),
+        ];
+        assert_fresh(page, &edits);
     }
 }
