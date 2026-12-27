@@ -337,7 +337,12 @@ impl Modules {
                         use exact_module_schema::local::passkeys;
                         let source = std::str::from_utf8(bytes).unwrap();
                         let core = passkeys::CALLS.iter().any(|name| calls(name));
-                        let source = select_template(source, passkeys::CORE, core);
+                        let source = select_template(
+                            source,
+                            "immediate",
+                            exact_module_schema::local::immediate_passkeys(plan),
+                        );
+                        let source = select_template(&source, passkeys::CORE, core);
                         let source =
                             select_template(&source, passkeys::DETAILS, calls(passkeys::SIGNAL));
                         select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))

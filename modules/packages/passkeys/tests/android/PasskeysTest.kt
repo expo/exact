@@ -40,9 +40,11 @@ private class Session(val android: Activity = Activity()) {
     val manager get() = checkNotNull(android.credentials)
     val replies = mutableListOf<Result<ByteArray>>()
 
-    fun send(operation: String, options: String? = null) = apply {
+    fun send(operation: String, options: String? = null, immediate: Boolean? = null) = apply {
         val arguments = Answer().apply {
-            if (operation == "getClientCapabilities") {
+            if (operation == "get") {
+                list(listOfNotNull(options), 1) { record(2) { text(it); option(immediate, ::boolean) } }
+            } else if (operation == "getClientCapabilities") {
                 list(listOf(options), 1) { record(1) { option(it, ::text) } }
             } else {
                 list(listOfNotNull(options), 1) { record(1) { text(it) } }
@@ -92,7 +94,13 @@ private fun requests() {
     }
 
     val known = "{$KNOWN}"
-    val option = checkNotNull(Session().send("get", known).manager.asked).options.single()
+    fun request(immediate: Boolean?) = checkNotNull(Session().send("get", known, immediate).manager.asked)
+    val plain = request(null)
+    val option = plain.options.single()
+    check(plain.metadata.values.isEmpty() && request(false).metadata.values.isEmpty())
+    val immediate = request(true)
+    check(immediate.metadata.values == mapOf("$FORMAT.BUNDLE_KEY_PREFER_IMMEDIATELY_AVAILABLE_CREDENTIALS" to true))
+    check(immediate.options.single().data.values == option.data.values)
     check(option.type == request.type && option.query.values == option.data.values)
     check(option.data.values == mapOf<String, Any?>(
         "$FORMAT.BUNDLE_KEY_REQUEST_JSON" to known,

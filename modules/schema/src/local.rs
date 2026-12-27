@@ -751,6 +751,7 @@ pub fn records_presence(package: &str, option: &str) -> bool {
     match package {
         clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
         media::PACKAGE_ID => media::VIDEO_OPTIONS.contains(&option),
+        passkeys::PACKAGE_ID => option == passkeys::IMMEDIATE,
         NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
         _ => false,
     }
@@ -1163,12 +1164,20 @@ pub fn location_provider(
     )
 }
 
+pub fn immediate_passkeys(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|row| {
+        provider_interface(plan.str(row.package)) == passkeys::PACKAGE_ID
+            && plan.str(row.declared) == passkeys::GET
+            && passes(plan.str(row.substitute), passkeys::IMMEDIATE)
+    })
+}
+
 pub fn passkeys_provider(
     plan: &exact_plan::Plan,
     id: &str,
     schema: ModuleSchema,
 ) -> Result<ModuleSchema, String> {
-    linked_slice(
+    let mut linked = linked_slice(
         plan,
         id,
         schema,
@@ -1178,7 +1187,21 @@ pub fn passkeys_provider(
             (passkeys::CAPABILITIES, &[passkeys::PROBE]),
         ],
         include_bytes!("../../registry/declarations/passkeys.json"),
-    )
+    )?;
+    if !immediate_passkeys(plan) {
+        for part in linked.slices.iter_mut().flat_map(|s| &mut s.contributions) {
+            if let BundleContribution::AdapterSources { paths, .. } = part {
+                for path in paths {
+                    match path.as_str() {
+                        "swift/Immediate.swift" => *path = "swift/Standard.swift".into(),
+                        "android/Immediate.kt" => *path = "android/Standard.kt".into(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    Ok(linked)
 }
 
 pub fn reminder_provider(

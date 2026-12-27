@@ -1030,8 +1030,11 @@ fn reminders_through_generated_calls() {
 }
 
 #[test]
-#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+#[ignore = "requires Gradle, Android SDK, Kotlin and Java 17 or newer"]
 fn passkeys_through_generated_calls() {
+    if ran_with_kotlin("native_views_tests::passkeys_through_generated_calls") {
+        return;
+    }
     run_generated_calls("passkeys", "account", "exact.android.PasskeysTestKt");
 }
 
@@ -1325,5 +1328,7 @@ fn passkeys_link_only_the_requested_operations() {
         assert_eq!(out.join("Capabilities.kt").exists(), probe);
         assert_eq!(out.join("Passkeys.kt").exists(), !probe);
         assert!(!out.join("Details.kt").exists());
+        assert!(!out.join("Immediate.kt").exists());
+        assert_eq!(out.join("Standard.kt").exists(), !probe);
     }
 }

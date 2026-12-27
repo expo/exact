@@ -5,6 +5,7 @@ pub const DETAILS: &str = "details";
 pub const SIGNAL: &str = "signalCurrentUserDetails";
 pub const CORE: &str = "core";
 pub const CREATE: &str = "create";
+pub const IMMEDIATE: &str = "preferImmediatelyAvailableCredentials";
 pub const GET: &str = "get";
 pub const SUPPORTED: &str = "isSupported";
 pub const CALLS: &[&str] = &[CREATE, GET, SUPPORTED];

@@ -175,6 +175,7 @@ fn passkeys_link_only_the_requested_operations() {
         let script = std::fs::read_to_string(path).unwrap();
         assert_eq!(script.contains("getClientCapabilities"), probe);
         assert_eq!(script.contains("ceremony"), name == "signing");
+        assert!(!script.contains("immediateGet"));
         assert_eq!(
             script.contains("signalCurrentUserDetails"),
             name == "details"

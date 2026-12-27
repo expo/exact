@@ -47,6 +47,11 @@ pub(super) fn credential_manager(
     });
     if updates {
         Some((&passkeys::ANDROID_PROJECT, passkeys::ANDROID_MANIFEST))
+    } else if local::immediate_passkeys(plan) {
+        Some((
+            &passkeys::ANDROID_IMMEDIATE_PROJECT,
+            passkeys::ANDROID_IMMEDIATE_MANIFEST,
+        ))
     } else {
         None
     }

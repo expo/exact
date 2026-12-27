@@ -21,7 +21,8 @@ export function implementation({root}) {
   const supported = () => Boolean(win.PublicKeyCredential?.parseCreationOptionsFromJSON);
   let open = null;
 
-  async function ceremony(method, parse, {options}, signal) {
+  async function ceremony(method, parse, args, signal) {
+    const {options} = args;
     let wanted, publicKey;
     try {
       const json = JSON.parse(options);
@@ -41,7 +42,22 @@ export function implementation({root}) {
     let made;
     try {
       if (signal?.aborted) cancel();
-      made = await win.navigator.credentials[method]({publicKey, signal: mine.signal});
+      const request = {publicKey, signal: mine.signal};
+      /*immediate{*/
+      if (method === "get" && args.preferImmediatelyAvailableCredentials === true) {
+        // Unsupported dictionary members are silently ignored by browsers.
+        let capabilities;
+        try {
+          capabilities = await win.PublicKeyCredential.getClientCapabilities();
+        } catch {
+          return answer("unsupported");
+        }
+        if (capabilities.immediateGet !== true) return answer("unsupported");
+        request.uiMode = "immediate";
+      }
+      /*}else{*//*}immediate*/
+      if (mine.signal.aborted) throw Error("Cancelled");
+      made = await win.navigator.credentials[method](request);
     } catch (error) {
       if (mine.signal.aborted) throw Error("Cancelled");
       // The browser found a value that parsed but means nothing, such as a wrong key of evalByCredential.

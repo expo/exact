@@ -33,11 +33,12 @@ extension ExactPasskeysModule {
     guard Ceremony.associated else { return PasskeyResult(status: .unsupported) }
     let prf = options.extensions?.prf
     return try await perform(
-      request, call, prf: prf?.eval != nil || prf?.evalByCredential?.isEmpty == false)
+      request, call, immediate: args.preferImmediatelyAvailableCredentials == true,
+      prf: prf?.eval != nil || prf?.evalByCredential?.isEmpty == false)
   }
 
   private func perform(
-    _ request: ASAuthorizationRequest, _ call: CallContext, prf: Bool
+    _ request: ASAuthorizationRequest, _ call: CallContext, immediate: Bool = false, prf: Bool
   ) async throws -> PasskeyResult {
     try await context.present(call) { presenter, reply in
       #if os(macOS)
@@ -53,7 +54,7 @@ extension ExactPasskeysModule {
         case .failure(let error): reply.fail(error)
         }
       }
-      ceremony.start()
+      ceremony.start(immediate: immediate)
       return { ceremony.stop() }
     }
   }
@@ -82,7 +83,13 @@ final class Ceremony: NSObject, @MainActor ASAuthorizationControllerDelegate,
     controller.presentationContextProvider = self
   }
 
-  func start() { controller.performRequests() }
+  func start(immediate: Bool = false) {
+    if !immediate {
+      controller.performRequests()
+    } else if !performImmediately(controller) {
+      finish(.success(PasskeyResult(status: .unsupported)))
+    }
+  }
   func stop() { controller.cancel() }
 
   /// A Mac app has passkeys only if its signature names a domain, which takes a profile.

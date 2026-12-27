@@ -536,6 +536,7 @@ pub(crate) fn stage_or_check(
     let mut custom_tabs = false;
     let mut scanned = false;
     let pushes = push::used(plan);
+    let immediate = local::immediate_passkeys(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
     let mut held = String::new();
@@ -706,6 +707,14 @@ pub(crate) fn stage_or_check(
             let shapes = types.shapes.into_iter().cloned().collect();
             schema.enums = types.enums.into_iter().cloned().collect();
             schema.shapes = shapes;
+            if slices.contains(&passkeys::CORE) {
+                if immediate {
+                    write(dir, "Immediate.kt", passkeys::ANDROID_IMMEDIATE)?;
+                } else {
+                    write(dir, "Standard.kt", passkeys::ANDROID_STANDARD)?;
+                }
+                sources += 1;
+            }
             if slices.contains(&passkeys::CORE) || slices.contains(&passkeys::CAPABILITIES) {
                 write(dir, "Request.kt", passkeys::ANDROID_REQUEST)?;
                 sources += 1;

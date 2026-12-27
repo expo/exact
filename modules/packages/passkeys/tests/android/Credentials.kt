@@ -34,11 +34,11 @@ class CredentialOption(val type: String, val data: Bundle, val query: Bundle) {
     }
 }
 
-class GetCredentialRequest(val options: List<CredentialOption>) {
-    class Builder(data: Bundle) {
+class GetCredentialRequest(val options: List<CredentialOption>, val metadata: Bundle) {
+    class Builder(private val data: Bundle) {
         private val options = mutableListOf<CredentialOption>()
         fun addCredentialOption(option: CredentialOption) = apply { options.add(option) }
-        fun build() = GetCredentialRequest(options)
+        fun build() = GetCredentialRequest(options, data)
     }
 }
 

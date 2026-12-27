@@ -33,7 +33,7 @@ configurations {
     }
 }
 
-dependencies { runtimeClasspath 'androidx.credentials:credentials-play-services-auth:1.6.0' }
+dependencies { runtimeClasspath "androidx.credentials:${project.name}:1.6.0" }
 
 // The project adds no classes of its own.
 tasks.register('jar', Jar)

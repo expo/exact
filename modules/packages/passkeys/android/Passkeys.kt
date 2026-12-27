@@ -41,13 +41,17 @@ internal suspend fun create(context: ExactModuleContext, options: String): Passk
     ) { activity, signal, reply -> manager.createCredential(activity, request, signal, activity.mainExecutor, reply) }
 }
 
-internal suspend fun get(context: ExactModuleContext, options: String): PasskeyResult {
+internal suspend fun get(
+    context: ExactModuleContext, options: String, preferImmediatelyAvailableCredentials: Boolean?,
+): PasskeyResult {
     val json = JSONObject(options)
     json.required("rpId")
     val prf = json.optJSONObject("extensions")?.optJSONObject("prf")
     val asked = prf != null && (!prf.isNull("eval") || (prf.optJSONObject("evalByCredential")?.length() ?: 0) > 0)
     val manager = manager(context) ?: return ended("unsupported")
-    val request = requestOptions(options)
+    val request = if (preferImmediatelyAvailableCredentials == true) {
+        immediateRequest(options) ?: return ended("unsupported")
+    } else requestOptions(options)
     return ceremony<GetCredentialResponse, GetCredentialException>(
         context, asked, { it.credential.data.getString("${KEY}_AUTHENTICATION_RESPONSE_JSON") },
     ) { activity, signal, reply -> manager.getCredential(activity, request, signal, activity.mainExecutor, reply) }

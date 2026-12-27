@@ -19,6 +19,15 @@ test "A passkey signs in and derives a value":
   expect text "session" == "Kay"
   expect tree has "derives"
 
+test "Immediate sign-in is a preference on one request":
+  answer call "get" with { "status": "missing", "credential": null, "prf": null, "message": null }
+  clock settle
+  tap "immediate"
+  clock settle
+  expect sent get.0.preferImmediatelyAvailableCredentials == true
+  expect text "signed" == "missing"
+  expect fetch "https://example.org/session" method POST times == 0
+
 test "Closing the sheet is an answer":
   answer call "get" with { "status": "cancelled", "credential": null, "prf": null, "message": null }
   clock settle

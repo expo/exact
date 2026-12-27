@@ -21,7 +21,12 @@ struct ASAuthorization { let credential: Any }
   weak var presentationContextProvider: (any ASAuthorizationControllerPresentationContextProviding)?
 
   init(authorizationRequests: [ASAuthorizationRequest]) {}
+  var immediate = false
   func performRequests() { Self.open.append(self) }
+  func performRequests(options: AuthenticationServices.ASAuthorizationController.RequestOptions) {
+    immediate = options == .preferImmediatelyAvailableCredentials
+    Self.open.append(self)
+  }
   func cancel() { Self.open.removeAll { $0 === self } }
 }
 
@@ -349,6 +354,10 @@ enum Ceremonies {
 
     let left = try Ceremony(signIn(), in: NSWindow(), prf: false) { _ in }
     left.start()
+    check(!ASAuthorizationController.open.last!.immediate)
+    left.stop()
+    left.start(immediate: true)
+    check(ASAuthorizationController.open.last!.immediate)
     left.stop()
     check(ASAuthorizationController.open.isEmpty, "a retired call kept its sheet")
   }

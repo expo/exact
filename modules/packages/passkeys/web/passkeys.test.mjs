@@ -46,3 +46,39 @@ test("a missing signal API and a rejected signal are different", async () => {
   expect(await update({async signalCurrentUserDetails() { throw Error(details.name); }}))
     .toEqual({status: "refused"});
 });
+
+function login(capabilities) {
+  const asked = [];
+  const win = {
+    PublicKeyCredential: {
+      parseCreationOptionsFromJSON: JSON.parse,
+      parseRequestOptionsFromJSON: json => json,
+      getClientCapabilities: capabilities,
+    },
+    navigator: {credentials: {async get(request) {
+      asked.push(request);
+      throw new DOMException("Private", "NotAllowedError");
+    }}},
+  };
+  const api = implementation({root: {ownerDocument: {defaultView: win}}});
+  return {asked, get: preferImmediatelyAvailableCredentials =>
+    api.get({options: "{}", preferImmediatelyAvailableCredentials})};
+}
+
+test("only an explicit preference asks for immediate UI", async () => {
+  let probes = 0;
+  const {asked, get} = login(async () => { probes++; return {immediateGet: true}; });
+  await get();
+  await get(false);
+  await get(true);
+  expect(probes).toBe(1);
+  expect(asked.map(r => r.uiMode)).toEqual([undefined, undefined, "immediate"]);
+});
+
+test("an unavailable immediate request never opens an ordinary sheet", async () => {
+  for (const probe of [undefined, async () => ({immediateGet: false}), async () => { throw Error(); }]) {
+    const {asked, get} = login(probe);
+    expect((await get(true)).status).toBe("unsupported");
+    expect(asked).toEqual([]);
+  }
+});

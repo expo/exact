@@ -2301,7 +2301,7 @@ setting.
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `create` | `options: string` | `PasskeyResult` | `passkeys` |
-| `get` | `options: string` | `PasskeyResult` | `passkeys` |
+| `get` | `options: string`, `preferImmediatelyAvailableCredentials?: bool` | `PasskeyResult` | `passkeys` |
 | `isSupported` | none | `bool` | `passkeys` |
 | `getClientCapabilities` | `options?: string` | `PasskeyCapabilities` | `passkeys` |
 | `signalCurrentUserDetails` | `rpId: string`, `userId: string`, `name: string`, `displayName?: string` | `PasskeyUpdate` | `passkeys` |
@@ -2341,6 +2341,15 @@ so the library needs no changes for Exact. Pass its creation options to
 `create` and its request options to `get`. The challenge in them must come
 from the server, which accepts it once. A challenge made in the app proves
 nothing.
+
+For a first attempt that skips discovery on other devices, use
+`get(options=known.options, preferImmediatelyAvailableCredentials=true)`.
+The system can still show a sheet. Omit the preference to offer all options.
+Immediate sign-in needs iOS 16, macOS 13, Android 14 or a browser reporting
+`immediateGet` (Chrome 149). It answers `"unsupported"` where unavailable.
+On the web, leave `allowCredentials` empty. Chrome declines immediate
+requests with an allowlist or in a private window. On Android, the build
+uses Gradle to link AndroidX Credentials for this option.
 
 `PasskeyResult` is `{ status, credential?, prf?, message? }`. Send
 `credential` to the server when `status` is `"completed"`.

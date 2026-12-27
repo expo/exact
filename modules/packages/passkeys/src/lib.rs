@@ -4,6 +4,10 @@
 pub use exact_module_schema::local::passkeys::*;
 use exact_module_schema::*;
 
+pub const ANDROID_IMMEDIATE: &str = include_str!("../android/Immediate.kt");
+pub const ANDROID_STANDARD: &str = include_str!("../android/Standard.kt");
+pub const ANDROID_IMMEDIATE_MANIFEST: &str =
+    include_str!("../android/immediate/AndroidManifest.xml");
 pub const ANDROID_DETAILS: &str = include_str!("../android/Details.kt");
 pub const ANDROID_MANIFEST: &str = include_str!("../android/signal/AndroidManifest.xml");
 pub const ANDROID_PROJECT: [(&str, &str); 4] = [
@@ -23,6 +27,18 @@ pub const ANDROID_PROJECT: [(&str, &str); 4] = [
         "gradle/verification-metadata.xml",
         include_str!("../android/signal/gradle/verification-metadata.xml"),
     ),
+];
+pub const ANDROID_IMMEDIATE_PROJECT: [(&str, &str); 4] = [
+    ANDROID_PROJECT[0],
+    (
+        "settings.gradle",
+        include_str!("../android/immediate/settings.gradle"),
+    ),
+    (
+        "gradle.lockfile",
+        include_str!("../android/immediate/gradle.lockfile"),
+    ),
+    ANDROID_PROJECT[3],
 ];
 pub const ANDROID_SOURCE: &str = include_str!("../android/Passkeys.kt");
 pub const ANDROID_CAPABILITIES: &str = include_str!("../android/Capabilities.kt");
@@ -89,6 +105,18 @@ fn operation(name: &str, result: TypeRef, options: Option<&str>, doc: &str) -> O
 }
 
 pub fn schema() -> ModuleSchema {
+    let mut get = operation(
+        GET,
+        named("PasskeyResult"),
+        Some("The server's PublicKeyCredentialRequestOptionsJSON."),
+        "Sign the server's challenge with a passkey.",
+    );
+    get.args.push(field(
+        IMMEDIATE,
+        TypeRef::Bool,
+        true,
+        "Prefer credentials available on this device without remote discovery.",
+    ));
     let mut probe = operation(
         PROBE,
         named("PasskeyCapabilities"),
@@ -134,10 +162,10 @@ pub fn schema() -> ModuleSchema {
             let adapter: Option<(_, &[&str])> = match target {
                 Target::Ios | Target::Macos => Some((
                     "ASAuthorizationController",
-                    &["swift/Module.swift", "swift/Base64URL.swift", "swift/Passkeys.swift", "swift/PasskeyOptions.swift"],
+                    &["swift/Module.swift", "swift/Base64URL.swift", "swift/Passkeys.swift", "swift/PasskeyOptions.swift", "swift/Immediate.swift"],
                 )),
                 Target::Web => Some(("navigator.credentials", &["web/passkeys.mjs"])),
-                Target::Android => Some(("CredentialManager", &["android/Request.kt", "android/Passkeys.kt"])),
+                Target::Android => Some(("CredentialManager", &["android/Request.kt", "android/Passkeys.kt", "android/Immediate.kt"])),
                 Target::Linux | Target::Windows | Target::Tvos => None,
             };
             if let Some((_, paths)) = adapter {
@@ -352,12 +380,7 @@ pub fn schema() -> ModuleSchema {
                 Some("The server's PublicKeyCredentialCreationOptionsJSON."),
                 "Register a passkey for an account.",
             ),
-            operation(
-                GET,
-                named("PasskeyResult"),
-                Some("The server's PublicKeyCredentialRequestOptionsJSON."),
-                "Sign the server's challenge with a passkey.",
-            ),
+            get,
             operation(
                 SUPPORTED,
                 TypeRef::Bool,

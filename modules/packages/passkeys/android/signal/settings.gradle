@@ -1,2 +1,2 @@
-rootProject.name = 'passkeys'
+rootProject.name = 'credentials-play-services-auth'
 dependencyResolutionManagement { repositories { google(); mavenCentral() } }
