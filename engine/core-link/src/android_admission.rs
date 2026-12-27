@@ -21,6 +21,10 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     if crate::plan_uses_background_layers(plan) {
         return Err("Android draws a background-image of one linear gradient. Replace the radial gradient or the extra layers, as in background-image=\"linear-gradient(white, black)\".".into());
     }
+    let looks = || plan.looks.iter().flat_map(|look| look.bindings.iter());
+    if looks().any(|id| plan.binding(id).is_style(BoxShadow)) {
+        return Err("Android draws no box-shadow in a state block such as :hover. Set box-shadow on the view itself.".into());
+    }
     let run_binding = |b: BindingsRow| {
         b.is_prop(PropId::Text)
             || b.is_prop(PropId::FontShorthand)
@@ -69,7 +73,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         {
             return b.direct_text(plan).is_some();
         }
-        if b.is_prop(PropId::TestId) {
+        if b.is_prop(PropId::TestId) || b.is_prop(PropId::StatusBarStyle) {
             return b.direct_text(plan).is_some();
         }
         if b.is_prop(PropId::ImageSource) {
@@ -88,7 +92,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             Some(Display | FlexDirection | AlignItems | JustifyContent) => true,
             Some(RowGap | ColumnGap) => true,
             Some(AccentColor | ColorScheme | BackgroundColor) => true,
-            Some(BackgroundImage) => true,
+            Some(BackgroundImage | BoxShadow) => true,
             Some(
                 LineHeight | LineClamp | WhiteSpace | TextAlign | TextWrapStyle | OverflowWrap,
             ) => !paragraphs,
@@ -96,7 +100,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         };
         style
             && exact_core_plan::literal_value(plan, &b).is_some_and(|value| {
-                !b.is_style(BackgroundImage) || crate::parse_style(plan, &b, &value).is_some()
+                !(b.is_style(BackgroundImage) || b.is_style(BoxShadow))
+                    || crate::parse_style(plan, &b, &value).is_some()
             })
     };
     if !plan.nodes.iter().all(|n| {
@@ -114,11 +119,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                     Some(NodeType::View | NodeType::Text | NodeType::Image)
                 )))
             && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button, field))
-    }) || !plan.looks.iter().all(|look| {
-        look.bindings
-            .iter()
-            .all(|id| supported(plan.binding(id), false, false))
-    }) || !interactive::supported(plan)
+    }) || !looks().all(|id| supported(plan.binding(id), false, false))
+        || !interactive::supported(plan)
         || !plan.resources.is_empty()
         || !plan.routes.is_empty()
         || !plan.timers.is_empty()

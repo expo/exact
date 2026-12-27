@@ -94,6 +94,9 @@
 -keep class exact.android.ExitNative {
     public static native <methods>;
 }
+-keep class exact.android.KeyNative {
+    public static native <methods>;
+}
 -keep class exact.android.KeyframesNative {
     public static native <methods>;
 }

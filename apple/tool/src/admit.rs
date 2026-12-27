@@ -781,6 +781,19 @@ pub fn check_ios_plan(
     if is_origin {
         requests.uses.clear();
     }
+    let first_mode = refusals.len();
+    refusals.extend(
+        modules::refused_background_modes(&manifest.json).map(|(index, message)| {
+            let entry = format!("/host/ios/backgroundModes/{index}");
+            IosAdmissionRefusal {
+                range: build::manifest_range(app_dir, &entry),
+                ..app_error(Some("host.ios.backgroundModes".into()), message, None)
+            }
+        }),
+    );
+    // The checks below name the first refused mode again, after their other findings.
+    let named = refusals.get(first_mode).map(|r| r.message.clone());
+    let is_new = |message: &String| named.as_ref() != Some(message);
     let background = modules::requests_background_audio(&manifest.json);
     let mode_error = match playback(plan, &manifest.json, standalone) {
         Err((_, message)) if background => Some(message.to_owned()),
@@ -799,7 +812,8 @@ pub fn check_ios_plan(
         )
         .err(),
         Ok(_) => None,
-    };
+    }
+    .filter(is_new);
     let info_keys = modules::info_keys(&manifest.json, exact_module_schema::Target::Ios);
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
@@ -838,10 +852,15 @@ pub fn check_ios_plan(
                     ));
                 }
             }
-            Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
+            Err(errors) => {
+                let errors = errors.into_iter().filter(|error| is_new(&error.message));
+                refusals.extend(errors.map(IosAdmissionRefusal::from));
+            }
         }
     } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
-        refusals.push(app_error(None, message, None));
+        if is_new(&message) {
+            refusals.push(app_error(None, message, None));
+        }
     }
     if standalone && !check_links {
         if let Err(message) = link::check_decorations(plan, exact_core_plan::AdmissionHost::UIKit) {

@@ -150,6 +150,11 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        if selection::accessibility_focus(plan) {
+            return Err(Failure::check(
+                "accessibilityfocuschange requires the iOS product builder to link the observer and receiver",
+            ));
+        }
         let own = Selected::default();
         let host = &self.hooks;
         let mut sources = Vec::new();

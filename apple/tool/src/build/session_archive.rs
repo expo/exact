@@ -34,6 +34,7 @@ pub(super) struct SessionArchive {
     pub shortcuts: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub access_focus: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -101,6 +102,7 @@ impl SessionArchive {
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
+            access_focus: crate::selection::accessibility_focus(plan),
             press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
@@ -197,6 +199,7 @@ impl SessionArchive {
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),
+            (self.access_focus, "-access-focus", "exact_access_focus"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
             (
