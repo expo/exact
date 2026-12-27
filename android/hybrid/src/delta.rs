@@ -1,8 +1,8 @@
 //! Scene delta wire encoding for [`Session`].
 
 use exact_scene::{
-    flag, ClipRect, Font, Heading, Kind, Label, Node, Paint, Revision, Role, Snapshot, Table, Text,
-    TextColour, TextStyle,
+    flag, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Snapshot, Table, Text, TextColour,
+    TextStyle,
 };
 #[cfg(exact_native)]
 use exact_scene::{ButtonFace, Effect, FieldHints, Gesture, ScrollPosition, SnapArea, SnapPort};
@@ -26,28 +26,7 @@ pub(crate) use positions::SentGeom;
 pub use positions::POSN_MAGIC;
 use whole::update_inert;
 
-pub(crate) const MASK_GEOM: u8 = 1 << 0;
-pub(crate) const KIND_VIDEO: u8 = 7;
-#[cfg(exact_vectors)]
-pub(crate) const KIND_SVG: u8 = 8;
-#[cfg(all(exact_native, exact_native_views))]
-pub(crate) const KIND_NATIVE_VIEW: u8 = 9;
-/// The switch follows as 13.
-pub(crate) const KIND_CHECKBOX: u8 = 12;
-pub(crate) const KIND_RANGE: u8 = 14;
-pub(crate) const MASK_PAINT: u8 = 1 << 1;
-pub(crate) const MASK_TEXT_STYLE: u8 = 1 << 2;
-pub(crate) const MASK_CLIP: u8 = 1 << 3;
-pub(crate) const MASK_SCROLL: u8 = 1 << 4;
-pub(crate) const MASK_CHILDREN: u8 = 1 << 5;
-pub(crate) const MASK_TEXT_STR: u8 = 1 << 6;
-pub(crate) const MASK_META_STR: u8 = 1 << 7;
-pub(crate) const MASK_ALL: u8 = 0xFF;
-
-/// What `Session::sent_nodes` keeps of a node.
-fn sent_state(n: &Node) -> (u32, bool) {
-    (n.generation, n.flags & flag::DISABLED != 0)
-}
+pub use wire::*;
 
 impl Session {
     #[cfg(exact_native)]
@@ -494,6 +473,8 @@ impl Session {
             }
             #[cfg(all(exact_native, exact_context_events))]
             mark_rows!(context_menus, MASK_META_STR);
+            #[cfg(all(exact_native, any(exact_pointer_events, not(target_os = "android"))))]
+            mark_rows!(pointer_targets, MASK_META_STR);
             mark_rows!(clips, MASK_CLIP);
             #[cfg(any(
                 exact_scroll_clip,
@@ -506,7 +487,7 @@ impl Session {
             mark_rows!(access_actions, MASK_META_STR);
             #[cfg(exact_access_sets)]
             mark_rows!(access_sets, MASK_META_STR);
-            #[cfg(exact_access_options)]
+            #[cfg(any(exact_access_options, exact_advisory))]
             mark_rows!(advisory_titles, MASK_META_STR);
             #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
             mark_rows!(shortcuts, MASK_META_STR);
@@ -583,12 +564,17 @@ impl Session {
                     Some(Table::ContextMenu) => MASK_META_STR,
                     #[cfg(all(
                         exact_native,
+                        any(exact_pointer_events, not(target_os = "android"))
+                    ))]
+                    Some(Table::PointerTarget) => MASK_META_STR,
+                    #[cfg(all(
+                        exact_native,
                         any(exact_access_actions, not(target_os = "android"))
                     ))]
                     Some(Table::AccessActions) => MASK_META_STR,
                     #[cfg(exact_access_sets)]
                     Some(Table::AccessSet) => MASK_META_STR,
-                    #[cfg(exact_access_options)]
+                    #[cfg(any(exact_access_options, exact_advisory))]
                     Some(Table::AdvisoryTitle) => MASK_META_STR,
                     #[cfg(all(
                         exact_native,
@@ -1232,6 +1218,10 @@ impl Session {
                     buf.push(0x24 | u8::from(acts));
                     push_u32(&mut buf, menu);
                 }
+                #[cfg(all(exact_native, any(exact_pointer_events, not(target_os = "android"))))]
+                if let Some((hears, _)) = self.snapshot.row::<exact_scene::PointerTarget>(id) {
+                    buf.push(0x2a | hears.motion as u8);
+                }
                 #[cfg(exact_native)]
                 self.encode_looks(&mut buf, id, dark);
                 #[cfg(all(exact_native, any(exact_access_actions, not(target_os = "android"))))]
@@ -1255,6 +1245,15 @@ impl Session {
                         push_u32(&mut buf, value);
                     }
                     push_str(&mut buf, role);
+                }
+                #[cfg(exact_advisory)]
+                if let Some((_, row)) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id) {
+                    // The other settings of the element follow, each after U+0001.
+                    let text = row.split('\u{1}').next().unwrap_or_default();
+                    if !text.is_empty() {
+                        buf.push(0x2c);
+                        push_str(&mut buf, text);
+                    }
                 }
                 #[cfg(all(exact_native, any(exact_shared_elements, not(target_os = "android"))))]
                 if let Some(name) = self.engine.shared_element(id).filter(|n| !n.is_empty()) {
@@ -1371,6 +1370,8 @@ impl Session {
         self.encode_seeks(&mut buf);
         #[cfg(exact_video_picture)]
         self.encode_picture(&mut buf);
+        #[cfg(all(exact_native, exact_canvas_capture))]
+        self.encode_captures(&mut buf);
         #[cfg(all(exact_native, exact_android_frames))]
         self.encode_frames(&mut buf, node_entries);
         #[cfg(exact_vectors)]
@@ -1469,16 +1470,6 @@ impl Session {
     }
 }
 
-#[inline]
-pub fn wire_role(role: Role) -> u8 {
-    role as u8
-}
-
-#[inline]
-pub(crate) fn rgba_to_argb(rgba: u32) -> u32 {
-    rgba.rotate_right(8)
-}
-
 mod bytes;
 #[cfg(any(exact_android_child_order, not(target_os = "android")))]
 mod children;
@@ -1494,3 +1485,4 @@ mod sparse;
 #[cfg(all(exact_native, any(test, exact_android_drag_timelines)))]
 mod timelines;
 mod whole;
+mod wire;

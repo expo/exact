@@ -147,6 +147,7 @@ pub fn check_android_commands(
     plan: &Plan,
     fields: bool,
     reveals: bool,
+    captures: bool,
 ) -> Result<(), &'static str> {
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
@@ -158,6 +159,9 @@ pub fn check_android_commands(
             ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {
                 Err("Use element or keyed scrollIntoView with --cfg exact_list_reveals")
+            }
+            ("captureScreenshot", _) if !captures => {
+                Err("captureScreenshot requires --cfg exact_native --cfg exact_canvas_capture")
             }
             _ => Ok(()),
         };
@@ -175,7 +179,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
 
-    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
     enum Gap {
         Transition(Property),
         OpenTransition,
@@ -187,6 +191,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Frame(String),
         FrameCommand(String),
         Decorations(String),
+        Atoms(String),
         Seek,
         Picture,
         PictureOptions,
@@ -239,12 +244,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         }
     }
-    if let Err(error) = crate::check_decorations(p, exact_core_plan::AdmissionHost::AndroidCanvas) {
+    use exact_core_plan::vocab::PropId;
+    let decorations = crate::check_decorations(p, exact_core_plan::AdmissionHost::AndroidCanvas);
+    for (prop, result) in [
+        (PropId::Decorations, decorations.map_err(Gap::Decorations)),
+        (PropId::AtomFaces, crate::check_atoms(p).map_err(Gap::Atoms)),
+    ] {
+        let Err(gap) = result else { continue };
         for (i, node) in p.nodes.iter().enumerate() {
-            let decorations = exact_core_plan::vocab::PropId::Decorations;
-            if exact_core_plan::node_bindings(p, &node).any(|b| b.is_prop(decorations)) {
-                let site = AdmissionSite::Node(NodesId(i as u32));
-                record(Gap::Decorations(error.clone()), site);
+            if exact_core_plan::node_bindings(p, &node).any(|b| b.is_prop(prop)) {
+                record(gap.clone(), AdmissionSite::Node(NodesId(i as u32)));
             }
         }
     }
@@ -275,14 +284,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .filter_map(|id| drag(p, NodesId(id), true))
         .flat_map(|(target, _)| p.node(target).bindings.iter())
         .collect();
-    // That engine does not know the percentages of a translation.
+    // The handle's engine knows only the pixels of the photo's translation.
     let percents: BTreeSet<_> = p
         .nodes
         .iter()
         .filter(|node| {
             node.bindings.iter().any(|id| {
-                (gestured.contains(&id) || photos.contains(&id))
-                    && crate::style::moves_by_percent(p, id.0 as usize, &p.binding(id))
+                photos.contains(&id)
+                    && crate::style::moves_by_percent(p, id.0 as usize, &p.binding(id), false)
             })
         })
         .flat_map(|node| node.bindings.iter())
@@ -314,12 +323,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     && match property {
                         Property::Translate => !pivots.contains(&id) && !percents.contains(&id),
                         Property::Rotate => !photos.contains(&id),
+                        Property::Scale => true,
                         _ => !gestured.contains(&id) && !photos.contains(&id),
                     }
             };
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
-                for property in [Property::Translate, Property::Opacity, Property::Rotate] {
+                use Property::{Opacity, Rotate, Scale, Translate};
+                for property in [Translate, Opacity, Rotate, Scale] {
                     if !plays(property) && rows.matching(property).is_some_and(|row| row.starts()) {
                         record(Gap::Transition(property), site);
                     }
@@ -342,7 +353,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Remove `{name}` from the `transition`. Android animates `opacity`, `rotate`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin`. On such a box or photo, write the lengths of `translate` in px, not as a percentage."),
+                    format!("Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin`. On such a photo, write the lengths of `translate` in px, not as a percentage."),
                 )
             }
             Gap::OpenAnimation => (
@@ -403,6 +414,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.iframe".into(),
                 message,
                 r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, and message with `messageOrigins`."#.into(),
+            ),
+            Gap::Atoms(message) => (
+                "prop.atomFaces".into(),
+                message,
+                "Omit `atoms` and `atomFaces` to keep the plain text.".into(),
             ),
             Gap::Decorations(message) => (
                 "prop.decorations".into(),

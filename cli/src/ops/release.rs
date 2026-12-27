@@ -23,7 +23,9 @@ pub use setup::*;
 pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
-use exact_apple_stamp::classify::{classify_with_manifest, ClassifyRequest, DevelopmentHost};
+use exact_apple_stamp::classify::{
+    classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
+};
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::{self, info_keys, BundleOverrides};
 use exact_apple_stamp::stamp::{assemble, LinkModules, PrepareSigner, StampRequest, Tools};
@@ -32,7 +34,7 @@ use exact_apple_tool::build::module_pack;
 use exact_apple_tool::developer_dir::{self, has_sdk};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
-use exact_diag::{ids, Applicability, Diagnostic, Fix};
+use exact_diag::{ids, Applicability, Diagnostic, Fix, Id};
 use exact_op::{Outcome, Request, Verdict};
 use exact_toolchain_api::{
     plan_host_target, DistributionProfile, HostBuildMode, HostEnvironment, Refusal,
@@ -166,6 +168,42 @@ pub(super) fn installed_host_pack(
     ));
     let pin = host_pin(&core, part_name);
     Ok((entry.directory.clone(), Some(core.commit), pin))
+}
+
+/// The refusal of an app that no prebuilt iOS host can hold, with the command that links it whole.
+fn pack_refusal(id: Id, reasons: &[NativeReason], app: &Path, sdk: &str) -> Diagnostic {
+    let details: Vec<_> = reasons.iter().map(|r| r.detail.as_str()).collect();
+    let message = format!(
+        "The prebuilt iOS host cannot run this app: {}",
+        details.join(" ")
+    );
+    let command = if sdk.contains("sim") {
+        "cargo run --locked -p exact-apple-tool -- build simulator --app {}/app.contract core"
+    } else {
+        "python3 -B toolchain/mobile_worker.py ios-payload {} --version 1.0.0 --build-number 1 --out {}-ipa"
+    };
+    let app = app.to_string_lossy();
+    Diagnostic::new(id, message).fix(Fix::command(
+        "If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout",
+        Applicability::None,
+        command.split(' ').map(|word| word.replace("{}", &app)),
+    ))
+}
+
+/// What the host pack that `exact check ios` names cannot hold of an app that iOS admits.
+pub(super) fn check_host_pack(request: &Request, app: &Path, pack: &str) -> Vec<Diagnostic> {
+    let sdk = request.string("sdk").unwrap_or("device");
+    let pack = request.cwd.join(pack).to_string_lossy().into_owned();
+    let argv = ["build", "ios", "--plan", "--sdk", sdk, "--host-pack", &pack].map(String::from);
+    let planned = crate::parse::parse(&crate::grammar(), &argv, app)
+        .map_or_else(Outcome::refused, |(op, plan)| (op.handler)(&plan));
+    match serde_json::from_value::<Vec<NativeReason>>(planned.result["native_reasons"].clone()) {
+        Ok(reasons) if reasons.is_empty() || planned.result["module_link"] == true => Vec::new(),
+        Ok(reasons) => vec![pack_refusal(ids::CHECK_FINDING, &reasons, app, sdk)],
+        Err(_) => (planned.findings.into_iter())
+            .map(|refused| Diagnostic::new(ids::CHECK_FINDING, refused.message))
+            .collect(),
+    }
 }
 
 fn build_ios(
@@ -311,17 +349,10 @@ fn build_ios(
     }
 
     if !classification.stampable && !module_link {
-        let detail = classification
-            .native_reasons
-            .iter()
-            .map(|r| format!("{}: {}", r.kind, r.detail))
-            .collect::<Vec<_>>()
-            .join("; ");
-        return refuse(
-            format!("app is not stampable onto prebuilt iOS development host: {detail}"),
-            "Inspect structured blockers with --plan --json",
-            &plan,
-        );
+        let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
+        let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
+        let lost = "No iOS development bundle was stamped.";
+        return Outcome::refused(vec![refusal.lost(lost)]);
     }
 
     if module_link && !cfg!(target_os = "macos") {
@@ -403,11 +434,16 @@ fn build_ios(
         }
         Ok(res) => res,
         Err(e) => {
+            if e.code == "stamp.module-link" {
+                if let Some(d) = crate::module_error(&request.cwd, &e.message, &request.argv) {
+                    return Outcome::refused(vec![d]);
+                }
+            }
             return refuse(
                 e.to_string(),
                 "Inspect host pack and app plan with --plan --json",
                 &plan,
-            )
+            );
         }
     };
 
@@ -522,8 +558,14 @@ fn build_admitted(request: &Request) -> Outcome {
                     }
                 }
             } else {
-                exact_apple_tool::build::actor::link(request)
-                    .unwrap_or_else(|err| err.outcome_of(request.argv.clone()))
+                exact_apple_tool::build::actor::link(request).unwrap_or_else(|err| {
+                    if let exact_apple_tool::Failure::Internal(log) = &err {
+                        if let Some(d) = crate::module_error(&request.cwd, log, &request.argv) {
+                            return Outcome::refused(vec![d]);
+                        }
+                    }
+                    err.outcome_of(request.argv.clone())
+                })
             };
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
@@ -534,7 +576,7 @@ fn build_admitted(request: &Request) -> Outcome {
         }
     }
     let manifest = manifest.as_ref().ok().filter(|_| !standalone);
-    let mut warnings = super::check::build_name_warnings(request);
+    let mut warnings = super::check::build_source_warnings(request);
     warnings.extend(super::check::build_grant_warning(request));
     if request.flag("strict") && !warnings.is_empty() {
         return Outcome::refused(warnings);
@@ -788,6 +830,9 @@ fn build_mobile(
     outcome.findings = check.findings;
     if !plan && blockers.is_empty() {
         return build_android(request, root.as_deref(), outcome).unwrap_or_else(|message| {
+            if let Some(d) = crate::module_error(&request.cwd, &message, &request.argv) {
+                return Outcome::refused(vec![d]);
+            }
             Outcome::refused(vec![Diagnostic::new(ids::BUILD_ANDROID_REFUSED, message)
                 .lost("No new Android APK was published.")
                 .fix(Fix::command(
@@ -854,6 +899,7 @@ fn build_android(
     {
         let release = request.flag("release");
         let flavor = if release { "release" } else { "host-dev" };
+        let exact = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut builder = std::process::Command::new("sh");
         builder
             .current_dir(root.ok_or("Missing Android builder directory")?)
@@ -864,6 +910,7 @@ fn build_android(
             .args(["--profile", flavor, "--core", "--steps"])
             .args(development.then_some("--all-features"))
             .envs(exact_android_tool::builder_java()?)
+            .env("EXACT_ANDROID_TOOLS", exact)
             // Show the steps as they start. Standard output carries only the result.
             .stdout(std::io::stderr());
         let built = exact_apple_tool::stage("building for Android", || builder.output())
@@ -871,8 +918,18 @@ fn build_android(
         if !built.status.success() {
             let diagnostic = String::from_utf8_lossy(&built.stderr);
             // A single module refusal can span every archive in the app.
-            if let Some((_, report)) = diagnostic.split_once("exact-android-tool: ") {
+            if let Some((compiler, report)) = diagnostic.split_once("exact-android-tool: ") {
+                // The same pipe carries warnings from building the Android host.
+                for line in compiler
+                    .split_inclusive('\n')
+                    .skip_while(|line| !build_log::starts(line, "error"))
+                {
+                    eprint!("{line}");
+                }
                 return Err(report.trim_end().into());
+            }
+            if let Some(d) = crate::module_error(app, &diagnostic, &request.argv) {
+                return Ok(Outcome::refused(vec![d]));
             }
             return Err(format!(
                 "Android build failed ({}).\n{}",

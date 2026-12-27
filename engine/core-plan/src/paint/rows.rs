@@ -5,6 +5,8 @@ use super::{
 };
 use crate::{paint_field::PaintField, Declaration};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
+#[cfg(not(exact_core_product))]
+use exact_core::SmallSort;
 use exact_core::{CoreFault, CoreSession, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
@@ -26,7 +28,7 @@ impl PaintRows {
         // against this design without replaying a row's caller or item scope.
         let old = old.choices.borrow();
         let mut ordered: Vec<_> = old.iter().collect();
-        ordered.sort_unstable_by_key(|(_, index)| **index);
+        ordered.small_sort_by_key(|(_, index)| **index);
         let next = self.filters.get_or_init(Default::default);
         for (text, _) in ordered {
             let op = (self.parse)(plan, &binding, &Value::str(text)).and_then(Op::from);

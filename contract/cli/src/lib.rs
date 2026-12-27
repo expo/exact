@@ -16,6 +16,8 @@ mod cx;
 mod session;
 pub use session::CompileSession;
 mod build_advice;
+#[cfg(feature = "ts-imports")]
+pub mod build_command;
 mod collection;
 pub use build_advice::{
     compile_path_advised, compile_path_for_build, resource_clock_warnings, surface_findings,
@@ -156,7 +158,7 @@ pub use exact_data_seam::DataSource;
 pub use image_sources::uses_image_data;
 pub use manifest::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    AuthManifest, CapturedManifest, Configuration, EntityKind, EventStream, Manifest, Parameter,
     ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
@@ -165,6 +167,7 @@ pub use map::{
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
     contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
     ComponentLocations, Declaration, DevelopmentLocation, DevelopmentTable, SourceMap,
+    SurfaceCalls,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;
@@ -1412,8 +1415,8 @@ pub(crate) use bake_lint::lint_at;
 mod module_targets;
 pub use module_targets::{
     admit_saved_web_plan, binds_dialog, closes_bound_dialog, module_plan_map,
-    package_admission_path, reached_module_slices, saved_package_admission, web_package_bindings,
-    MODULE_TARGETS,
+    package_admission_path, reached_module_slices, saved_package_admission, saved_surface_calls,
+    web_package_bindings, MODULE_TARGETS,
 };
 
 /// Check the reached package declarations for the build's target; the web

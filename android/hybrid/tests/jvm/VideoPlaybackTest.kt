@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.session.MediaSession
 import android.os.Handler
+import android.view.Gravity
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
@@ -56,6 +57,8 @@ internal object VideoPlaybackTest {
             host.sync()
             val shown = layout.getChildAt(0)
             val view = (if (shown is FrameLayout) shown.getChildAt(0) else shown) as TextureView
+            val place = view.layoutParams as FrameLayout.LayoutParams
+            check(place.gravity == (Gravity.LEFT or Gravity.TOP)) { "a right-to-left window mirrors the video's place" }
             view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
             player = MediaPlayer.latest
         }

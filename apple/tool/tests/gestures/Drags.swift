@@ -463,8 +463,18 @@ final class Observe: XCTestCase {
       XCTAssertEqual(numbers(app.staticTexts["at"].label), [2 * page], what)
     }
     // A page that arrives in front of it does not take its place.
+    let page = app.scrollViews["pager"].frame.width
     app.buttons["Before"].tap()
     rests("after a page before it")
+    // A small change can round to the old offset. The next one must still follow the page.
+    app.buttons["Grow"].tap()
+    XCTAssertTrue(app.staticTexts["gap 0.5"].waitForExistence(timeout: 5))
+    app.buttons["Grow"].tap()
+    rests("after the gap grows")
+    XCTAssertEqual(numbers(app.staticTexts["at"].label), [3 * page + 40])
+    app.buttons["Remove"].tap()
+    rests("after the gap and the preceding page leave")
+    XCTAssertEqual(numbers(app.staticTexts["at"].label), [2 * page])
     // A page that arrives during a turn ends it at the page it turned to. The finger lifts before
     // the middle of the page, where that page arrives.
     app.buttons["Join"].tap()
@@ -477,13 +487,19 @@ final class Observe: XCTestCase {
     XCTAssertEqual(
       XCTWaiter.wait(for: [turn], timeout: 5), .completed,
       "a page during a turn: \(app.staticTexts["ends"].label)")
-    let there = NSPredicate { _, _ in
-      abs(app.staticTexts["pager 3"].frame.minX - pager.frame.minX) < 1
+    func showsPage(_ number: Int, _ what: String) {
+      let label = app.staticTexts["pager \(number)"]
+      let there = NSPredicate { _, _ in
+        label.exists && abs(label.frame.minX - pager.frame.minX) < 1
+      }
+      let arrival = XCTNSPredicateExpectation(predicate: there, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 5), .completed, what)
     }
-    let arrival = XCTNSPredicateExpectation(predicate: there, object: nil)
-    XCTAssertEqual(
-      XCTWaiter.wait(for: [arrival], timeout: 5), .completed, "a page during a turn moved the pager"
-    )
+    showsPage(3, "a page during a turn moved the pager")
+    // A scrollLeft write wins over following the page when the gap changes with it.
+    app.buttons["Jump"].tap()
+    showsPage(-1, "the pager ignored scrollLeft")
+    XCTAssertEqual(numbers(app.staticTexts["at"].label), [40])
   }
 
   func testPhotoContacts() throws {
@@ -744,9 +760,11 @@ final class Observe: XCTestCase {
     let editor = app.textViews.firstMatch
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    let done = app.toolbars.buttons["Done"]
     for (lines, marker) in [(0, "7"), (48, "8")] {
       editor.tap()
       XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      XCTAssertTrue(done.waitForExistence(timeout: 5))
       app.typeText(String(repeating: "1\n", count: lines) + marker)
       let value = try XCTUnwrap(editor.value as? String)
       XCTAssertEqual(value.filter { $0 == "\n" }.count, lines)
@@ -757,6 +775,7 @@ final class Observe: XCTestCase {
       let partial = CGPoint(x: start.x, y: frame.minY + frame.height * 0.42)
       try touches([[(start, 0), (partial, 0.45), (start, 0.9)]])
       XCTAssertTrue(keyboard.exists)
+      XCTAssertTrue(done.isHittable)
       app.typeText("2")
       XCTAssertEqual(
         editor.value as? String, value.replacingOccurrences(of: marker, with: marker + "2"))
@@ -764,8 +783,20 @@ final class Observe: XCTestCase {
       let end = CGPoint(x: start.x, y: frame.maxY - 14)
       try touches([[(start, 0), (end, 0.45)]])
       XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+      XCTAssertFalse(done.exists)
       print("UIKIT FIELD dismissal lines=\(lines + 1)")
     }
+    editor.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    app.textFields.firstMatch.tap()
+    XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(keyboard.exists)
+    editor.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    let value = editor.value as? String
+    done.tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, value)
   }
 
   func testOneKey() {

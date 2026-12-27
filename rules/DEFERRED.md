@@ -88,6 +88,9 @@ than the beta still needs that reason answered.
   `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`). Last commit holding the
   retired copied `data/` (`exact-data`) composer crate and unused `secrets/broker` feature:
   `72d12feec` (live `data/crypto/`, `data/actor-api/`, `data/seam/`, and `data/storage.d.ts` remain).
+  The owner's standing waiver of 2026-12-23 for requested features admits `canonical/`, a renderer
+  that an app may choose for the same picture on every platform (LLP 1172.023.007). No app links it
+  until step 3 of that document, where `apps/shop` does. The platform's drawing stays the default.
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm
   of the power-cut rig. No app links it (D4). Exact's own store at SQLite-comparable binary size
   (~800–880 KB) is accepted without a separate beta size-cut track. Last commit holding the retired
@@ -234,9 +237,12 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   Release stays closed until the owner decides whether this contract
   protects users and the client passes qualification on a physical iPhone.
-  The owner waiver of 2026-12-23 covers eight asynchronous
-  `exact:http` requests at a time under the actor’s `net.fetch` grants.
-  New globals, durable state, streaming and heap migration remain deferred.
+  The owner waiver of 2026-12-23 covers eight asynchronous requests at
+  a time under the actor’s `net.fetch` grants. In standalone Apple development
+  apps the owner also released incremental response reads for chat replies.
+  Readers from `exact:fetch` share the eight slots with `exact:http`.
+  New globals, durable state, streaming source results and heap migration
+  remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
@@ -244,9 +250,16 @@ than the beta still needs that reason answered.
   admit the paired grants for the port of a shipped track recorder under
   When In Use authorization. The owner waiver of 2026-12-23 releases
   relaunch: a provider granted `app.launch` may rejoin a recording that
-  the user started. Always access and background starts remain deferred.
-  Recording on a locked physical iPhone is unverified. Withhold the
-  support announcement until D7 passes and revert the waiver at beta
+  the user started. It also admits the paired grants on Android, where the
+  app approves the location service itself. Always access and background
+  starts remain deferred.
+  A report of 2026-12-22 covers a physical iPhone with iOS 27.2.1: it
+  recorded a simulated route for 14 minutes while locked. After a kill, iOS
+  started the app again within 3 to 4 seconds, but that build had no
+  `launch()` and recorded nothing until the app was opened. Resuming from
+  `launch()` has run on a simulator only. The two-hour run with real
+  movement and a resume on a locked iPhone remain to be qualified. Withhold
+  the support announcement until D7 passes and revert the waiver at beta
   exit if that evidence is missing.
 
 - **Web sign-out continuation** (LLP 1172.009 E5). The panel granted a
@@ -344,8 +357,9 @@ than the beta still needs that reason answered.
   retry and discard a finished `@exact/media` recording through the
   session's temporary app files. Speech recognition and persistent storage
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
-  iOS providers that read or remove a file input’s temporary copy, including
-  read-only access for the duration of one async operation.
+  iOS and macOS providers that borrow a read-only URL for one async
+  operation and release a picked file passed to the call. This includes
+  Finder drops on macOS. General temporary writes stay unavailable on macOS.
 
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
@@ -440,8 +454,8 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
-  The same waiver covers declared WebSocket streams on iOS and macOS.
-  Keep ordinary app output unchanged. General actor streaming, CRDTs and
+  The same waiver covers declared WebSocket streams on iOS, macOS, Linux and Windows.
+  Keep ordinary app output unchanged. Streaming source results, CRDTs and
   rich-text editing keep their prior milestones.
 
 

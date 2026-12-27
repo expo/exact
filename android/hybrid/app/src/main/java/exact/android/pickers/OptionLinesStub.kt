@@ -8,5 +8,6 @@ internal const val OPTION_LINES = false
 
 internal inline fun hasLines(choices: Choices) = false
 internal inline fun showRows(
-    context: Context, anchor: View, choices: Choices, noinline choose: (Int) -> Unit, noinline closed: () -> Unit,
+    context: Context, anchor: View, choices: Choices, direction: Int,
+    noinline choose: (Int) -> Unit, noinline closed: () -> Unit,
 ): () -> Unit = error("This app has no option with a second line.")

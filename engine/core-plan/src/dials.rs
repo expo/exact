@@ -189,11 +189,13 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
             | V::Opacity(_)
             | V::Role(_)
             | V::AccentRole(_)
+            | V::RolePair(..)
             | V::Points(_)
             | V::Em(_)
             | V::Rem(_)
             | V::Percent(_)
-            | V::Concentric(_) => {}
+            | V::Concentric(_)
+            | V::Display(_) => {}
         },
         Declaration::PlaceholderColour(pair) => pair.iter_mut().for_each(visit),
         Declaration::Palette(colours) => {
@@ -283,7 +285,7 @@ impl Inks {
     }
 }
 
-/// Empty on a host that draws no look under a pointer.
+/// Empty on a host that draws no look of a state.
 fn hovers(p: &Plan, links: &Links) -> BTreeMap<u32, DialSet> {
     #[cfg(any(
         exact_hover_look,
@@ -291,7 +293,7 @@ fn hovers(p: &Plan, links: &Links) -> BTreeMap<u32, DialSet> {
     ))]
     {
         let parse = links.styles.map(|unit| unit.parse);
-        let looks = parse.and_then(|parse| crate::paint::hover::Looks::new(p, parse));
+        let looks = parse.and_then(|parse| crate::paint::hover::StateLooks::new(p, parse));
         looks.map_or_else(BTreeMap::new, |looks| hovers::of(p, &looks))
     }
     #[cfg(not(any(

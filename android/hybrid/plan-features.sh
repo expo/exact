@@ -25,8 +25,11 @@ read_plan_features() {
         has_composition:--has-composition \
         has_context:--has-context-menus \
         has_date_picker:--has-date-picker \
+        has_descriptions:--has-descriptions \
         has_dialogs:--has-dialogs \
+        has_dials:--has-dials \
         has_disclosures:--has-disclosures \
+        has_display_corner:--has-display-corner \
         has_drag_timelines:--has-drag-timelines \
         has_exit_motion:--has-exit-motion \
         has_field_commands:--has-field-commands \
@@ -70,6 +73,7 @@ read_plan_features() {
         has_pan:--has-pan \
         has_paragraphs:--has-paragraphs \
         has_player_events:--has-player-events \
+        has_pointer_events:--has-pointer-events \
         has_popover_anchor:--has-popover-anchor \
         has_popovers:--has-popovers \
         has_press_detail:--has-press-detail \
@@ -98,15 +102,18 @@ read_plan_features() {
         has_snap_changes:--has-snap-changes \
         sound_session:--has-sounds= \
         has_status_bar:--has-status-bar-style \
+        has_swipe_rows:--has-swipe-rows \
         has_swipe_toggles:--has-swipe-toggles \
         has_text_box:--has-text-box \
         has_text_decoration:--has-text-decoration \
+        has_text_groups:--has-text-groups \
         has_text_language:--has-text-language \
         has_text_selection:--has-text-selection \
         has_tile_reorder:--has-tile-reorder \
         has_time_picker:--has-time-picker \
         has_toggles:--has-toggles \
         has_transforms:--has-transforms \
+        has_two_states:--has-two-states \
         has_vectors:--has-vectors \
         has_vertical_input:--has-vertical-input \
         has_video:--has-video \

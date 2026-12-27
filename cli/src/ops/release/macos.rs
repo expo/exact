@@ -71,6 +71,9 @@ fn build_refusal(request: &Request, release: bool, error: BuildError) -> Outcome
             .map_or_else(|| source_finding("macos", reason), Outcome::refused),
         BuildError::Presentation(failure) => macos_build_refusal(&request.cwd, *failure),
         BuildError::Tool(e) => {
+            if let Some(d) = crate::module_error(&request.cwd, &e, &request.argv) {
+                return Outcome::refused(vec![d]);
+            }
             let id = if e.starts_with(build::HOST_PACK_ERROR) {
                 ids::BUILD_PRODUCER_UNAVAILABLE
             } else {

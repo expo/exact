@@ -25,8 +25,10 @@ pub(crate) struct Features {
     keyboard: bool,
     keyboard_dismissal: bool,
     scroll_drags: bool,
+    swipe_rows: bool,
     tile_reorder: bool,
     snap_changes: bool,
+    pointer_events: bool,
     key_routes: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -37,6 +39,7 @@ pub(crate) struct Features {
     inline_controls: bool,
     link_role: bool,
     progress: bool,
+    dials: bool,
     decoration: bool,
     language: bool,
     overflow: bool,
@@ -55,8 +58,10 @@ pub(crate) struct Features {
     option_groups: bool,
     option_lines: bool,
     toggles: bool,
+    two_states: bool,
     slider: bool,
     own_spinbutton: bool,
+    text_groups: bool,
     text_selection: bool,
     context: bool,
     border_patterns: bool,
@@ -71,6 +76,7 @@ pub(crate) struct Features {
     access_actions: bool,
     access_sets: bool,
     button_value: bool,
+    descriptions: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -115,6 +121,8 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
+        let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
+        flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         flags.extend(swipe_toggles.then_some("--cfg=exact_swipe_toggles"));
         let localized = plan.locale.is_some();
@@ -132,6 +140,8 @@ impl Features {
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
+        let text_groups = exact_core_plan::uses_selection_group(plan, false);
+        flags.extend(text_groups.then_some("--cfg=exact_android_groups"));
         let text_selection = exact_core_plan::uses_text_selection(plan);
         flags.extend(text_selection.then_some("--cfg=exact_android_selection"));
         let context = link::plan_uses_context_menus(plan);
@@ -154,6 +164,8 @@ impl Features {
         flags.extend(tile_reorder.then_some("--cfg=exact_tile_reorder"));
         let snap_changes = exact_core_plan::snap_changes(plan);
         flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
+        let pointer_events = exact_core_plan::pointer_events(plan);
+        flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
         let key_routes = exact_core_plan::routes_keys(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
@@ -168,8 +180,10 @@ impl Features {
             keyboard,
             keyboard_dismissal,
             scroll_drags,
+            swipe_rows,
             tile_reorder,
             snap_changes,
+            pointer_events,
             key_routes,
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
@@ -177,7 +191,10 @@ impl Features {
             vertical_input,
             caret,
             disclosures: exact_core_plan::disclosures(plan),
-            tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
+            tap_positions: plan.uses_tap_positions()
+                || plan.reads_mouse_record()
+                || context
+                || pointer_events,
             images,
             image_sizes,
             image_data: images && contract::uses_image_data(plan),
@@ -198,8 +215,10 @@ impl Features {
             option_groups: exact_core_plan::option_groups(plan).next().is_some(),
             option_lines: exact_core_plan::option_lines(plan).next().is_some(),
             toggles: exact_core_plan::needs_toggle(plan),
+            two_states: exact_core_plan::two_states(plan),
             slider: exact_core_plan::needs_slider(plan),
             own_spinbutton: exact_core_plan::own_spinbutton(plan),
+            text_groups,
             text_selection,
             context,
             border_patterns: link::plan_uses_border_patterns(plan),
@@ -214,11 +233,13 @@ impl Features {
             access_actions: exact_core_plan::access_actions(plan),
             access_sets: exact_core_plan::access_sets(plan),
             button_value: exact_core_plan::button_value(plan),
+            descriptions: exact_core_plan::descriptions(plan),
             // The paragraph's measurer takes the language of a plain text too.
             paragraphs: atoms || language || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
+            dials: plan.has_dials(),
             decoration,
             language,
             colours,
@@ -306,8 +327,10 @@ impl Features {
             (self.scroll_clip, "scroll", "ScrollClip"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
             (self.scroll_drags, "scroll", "ScrollDrags"),
+            (self.swipe_rows, "scroll", "SwipeRows"),
             (self.tile_reorder, "gestures", "TileReorder"),
             (self.snap_changes, "scroll", "SnapChanges"),
+            (self.pointer_events, "press", "PointerInput"),
             (self.pull_refresh, "scroll", "PullRefresh"),
             (self.scroll_zoom, "scroll", "ScrollZoom"),
             (self.rounded_clips, "scroll", "RoundedClips"),
@@ -328,11 +351,13 @@ impl Features {
             (self.access_actions, "press", "ElementActions"),
             (self.access_sets, "controls", "AccessSets"),
             (self.button_value, "controls", "ButtonValue"),
+            (self.descriptions, "controls", "Description"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
+            (self.two_states, "controls", "StateWords"),
             (self.slider, "controls", "Slider"),
             (self.own_spinbutton, "controls", "Spinbutton"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
@@ -350,13 +375,16 @@ impl Features {
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (hit_test, "geometry", "VirtualHitTest"),
+            (self.dials, "text", "DialPaints"),
             (self.decoration, "text", "TextDecoration"),
             (self.language, "text", "TextLanguage"),
+            (self.text_groups, "text", "TextGroups"),
             (self.text_selection, "text", "TextSelection"),
             (self.text_selection && self.tier2, "text", "ShapedSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
+            (self.key_routes || self.slider, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (
                 self.key_routes || self.key_shortcuts,
@@ -543,6 +571,9 @@ pub(crate) fn check_source(root: &Path, sdk: &Sdk, app: Option<&Path>) -> Result
     if config.pointer("/worlds/world").is_some() {
         return Err("Windows Android builds do not support embedded worlds.".into());
     }
+    if !crate::surfaces::declared(&config)?.is_empty() {
+        return Err(crate::NO_SURFACES.into());
+    }
     linker(sdk, crate::minimum_sdk(&config, false)?)?;
     crate::kotlin_lib(&root.join(KOTLIN)).map(drop)
 }
@@ -594,6 +625,7 @@ pub(crate) fn compile_rust(
         (features.access_actions, "--cfg=exact_access_actions"),
         (features.access_sets, "--cfg=exact_access_sets"),
         (features.button_value, "--cfg=exact_access_options"),
+        (features.descriptions, "--cfg=exact_advisory"),
         (features.key_shortcuts, "--cfg=exact_android_shortcuts"),
         (features.select, "--cfg=exact_select_control"),
         (features.option_groups, "--cfg=exact_option_groups"),
@@ -718,12 +750,7 @@ fn compile_for(
             "Android resource linking requires a plain Contract app with text or images.".into(),
         );
     }
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let providers = scratch.path().join("providers");
-    crate::stage_android_native_views(&plan, app, &providers)?;
-    if providers.exists() {
-        return Err("Android resource linking does not support generated host providers.".into());
-    }
+    crate::native_views::stage_or_check(&plan, app, None, None)?;
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
     images(app, &plan, None)?;
     Ok((plan, pack))

@@ -16,6 +16,11 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "fastSeek")
 }
 
+/// Whether an action writes a file of what a canvas shows with `captureScreenshot`.
+pub fn uses_canvas_capture(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "captureScreenshot")
+}
+
 /// Whether an action skips the transitions of its update with `motion(transition="none")`.
 pub fn uses_motion_transaction(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "motion")
@@ -23,8 +28,21 @@ pub fn uses_motion_transaction(plan: &Plan) -> bool {
 
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
-    crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
+    use EventKind::{Key, Keycapture, Keyup};
+    if crate::key_surfaces(p, &[Key, Keyup]).next().is_some()
         || any_command(p, |name, _| name == "stopPropagation")
+    {
+        return true;
+    }
+    let mut index = crate::ComponentCache::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut index);
+    crate::text_fields(p).any(|field| {
+        [Key, Keyup, Keycapture]
+            .into_iter()
+            .any(|event| crate::handles(p, &field, event))
+            || (mounts.ancestors(&field).into_iter())
+                .any(|id| crate::handles(p, &p.node(id), Keycapture))
+    })
 }
 
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
@@ -347,6 +365,19 @@ fn uses_midi(plan: &Plan) -> bool {
         })
 }
 
+pub(crate) fn sends_activity(name: &str) -> bool {
+    matches!(name, "startActivity" | "updateActivity" | "endActivity")
+}
+
+/// Whether the plan reads `exactActivities()`, or starts, updates or ends a Live Activity.
+pub fn uses_activities(plan: &Plan) -> bool {
+    let mut sources = plan.resources.iter().map(|row| plan.str(row.source));
+    sources.any(|source| source == "exactActivities")
+        || any_instruction(plan, |ins| {
+            ins.op == Opcode::Send && sends_activity(plan.str(StrId(ins.args[1] as u32)))
+        })
+}
+
 /// Whether an element shows the host's time: a `time`, or a `progress` between two instants.
 pub fn shows_time(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
@@ -362,12 +393,7 @@ pub fn shows_time(plan: &Plan) -> bool {
 /// time: a host may link it with no clock receiver.
 pub fn never_wakes(plan: &Plan) -> bool {
     let fetched = |name| plan.fetch_named(name).is_some();
-    let activity = |name| {
-        matches!(
-            name,
-            "startActivity" | "updateActivity" | "endActivity" | exact_plan::COMMIT_TEXT_RANGE
-        )
-    };
+    let activity = |name| sends_activity(name) || name == exact_plan::COMMIT_TEXT_RANGE;
     let quiet_read =
         |name| fetched(name) || (exact_plan::runner_owned_source(name) && !activity(name));
     let actions_quiet = plan.actions.iter().all(|row| {

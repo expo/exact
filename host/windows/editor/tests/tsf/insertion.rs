@@ -19,6 +19,7 @@ fn seeded_service_insertion_queries_agree_with_writes() -> Result<()> {
         if replacement == Some("\n") {
             store.set_typeface(Some(exact_windows_editor::tsf::Typeface {
                 family: w!("Segoe UI"),
+                list: None,
                 size: 16.,
                 weight: 400,
                 italic: false,

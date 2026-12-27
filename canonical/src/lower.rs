@@ -1,0 +1,473 @@
+use crate::{
+    Pictures,
+    picture::{Fit, RasterKey},
+};
+use exact_canonical_text::{Face, GlyphKey, line_through};
+use exact_painted::{Clip, Clipper, Drawing};
+use exact_scene::{Paint, exgl::ExglDocument};
+
+/// Which of the scene's two colour columns is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    Light,
+    Dark,
+}
+
+/// The horizontal and vertical radii of a box's corners, each in the order top-left,
+/// top-right, bottom-right, bottom-left.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Corners {
+    pub x: [f32; 4],
+    pub y: [f32; 4],
+}
+
+/// A box with rounded corners: its left, top, right and bottom edges in device pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shape {
+    pub edges: [f32; 4],
+    pub corners: Corners,
+}
+
+/// One fill: `outer` less `hole`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quad {
+    pub outer: Shape,
+    /// The padding box when the fill is a border. Empty for a background.
+    pub hole: Shape,
+    /// The index of its group in the page.
+    pub group: u32,
+    /// Red, green, blue and alpha, not premultiplied.
+    pub colour: [u8; 4],
+}
+
+/// One glyph, with its origin on a whole device pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glyph {
+    pub key: GlyphKey,
+    /// Where the pen stands on the baseline, right and down.
+    pub origin: [i32; 2],
+    /// The index of its group in the page.
+    pub group: u32,
+    /// Red, green, blue and alpha, not premultiplied.
+    pub colour: [u8; 4],
+}
+
+/// One picture in its box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Image {
+    pub key: RasterKey,
+    /// The raster's first pixel is the one that holds the top left corner.
+    pub shape: Shape,
+    /// The index of its group in the page.
+    pub group: u32,
+}
+
+/// One thing drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Item {
+    Quad(Quad),
+    Glyph(Glyph),
+    Image(Image),
+}
+
+/// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
+/// that is not scrolled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Group {
+    /// The node whose content this is, or 0 for the page's own.
+    pub node: u32,
+    /// The index of the group that the clip moves with.
+    pub within: usize,
+    pub clip: [f32; 4],
+    /// Whether the content moves in the clip.
+    pub scrolls: bool,
+}
+
+/// Everything a page draws, in paint order, in device pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    pub items: Vec<Item>,
+    /// The page's own group, then each group after the one it is within.
+    pub groups: Vec<Group>,
+}
+
+/// Each group's offset and clip when `scrolled` gives how far, in device pixels, a node's
+/// content has moved right and down.
+pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<Placed> {
+    let mut out: Vec<Placed> = Vec::with_capacity(groups.len());
+    for group in groups {
+        let around = out.get(group.within).copied().unwrap_or(Placed {
+            offset: [0.; 2],
+            clip: UNCLIPPED,
+        });
+        let [x, y] = around.offset;
+        let clip = [x, y, x, y];
+        let clip: [f32; 4] = std::array::from_fn(|i| group.clip[i] + clip[i]);
+        let moved = scrolled(group.node).map(|by| by as f32);
+        out.push(Placed {
+            offset: [x + moved[0], y + moved[1]],
+            clip: std::array::from_fn(|i| match i {
+                0 | 1 => clip[i].max(around.clip[i]),
+                _ => clip[i].min(around.clip[i]),
+            }),
+        });
+    }
+    out
+}
+
+/// Where a group is drawn: added to each position in it, and the clip on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Placed {
+    pub offset: [f32; 2],
+    pub clip: [f32; 4],
+}
+
+/// The tallest font drawn from the atlas, in device pixels. A larger glyph would fill it.
+const TALLEST: f32 = 512.;
+
+/// `ImageSource`'s kind for a symbol.
+const SYMBOL: u32 = 2;
+
+/// The widest and tallest picture that every device's textures hold, in device pixels.
+const WIDEST: u32 = 8192;
+
+/// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
+const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
+
+impl Shape {
+    /// The scene's box in device pixels. Radii that overlap are reduced together
+    /// (CSS Backgrounds 3 §5.5).
+    fn border_box((x, y, w, h): exact_painted::Frame, p: &Paint, scale: f32) -> Self {
+        let mut corners = Corners {
+            x: [
+                p.top_left_x,
+                p.top_right_x,
+                p.bottom_right_x,
+                p.bottom_left_x,
+            ],
+            y: [
+                p.top_left_y,
+                p.top_right_y,
+                p.bottom_right_y,
+                p.bottom_left_y,
+            ],
+        };
+        let (rx, ry) = (corners.x, corners.y);
+        let fit = [
+            (w, rx[0] + rx[1]),
+            (w, rx[3] + rx[2]),
+            (h, ry[0] + ry[3]),
+            (h, ry[1] + ry[2]),
+        ]
+        .into_iter()
+        .filter(|(side, radii)| radii > side)
+        .fold(1f32, |fit, (side, radii)| fit.min(side / radii));
+        for radius in corners.x.iter_mut().chain(&mut corners.y) {
+            *radius *= fit * scale;
+        }
+        Self {
+            edges: [x, y, x + w, y + h].map(|edge| edge * scale),
+            corners,
+        }
+    }
+
+    /// The box inside borders of these widths (top, right, bottom, left): each radius less
+    /// the width beside it (CSS Backgrounds 3 §5.2).
+    fn inset(self, [top, right, bottom, left]: [f32; 4]) -> Self {
+        let less = |radii: [f32; 4], widths: [f32; 4]| {
+            std::array::from_fn(|i| (radii[i] - widths[i]).max(0.))
+        };
+        let [l, t, r, b] = self.edges;
+        let (l, t) = (l + left, t + top);
+        Self {
+            edges: [l, t, (r - right).max(l), (b - bottom).max(t)],
+            corners: Corners {
+                x: less(self.corners.x, [left, right, right, left]),
+                y: less(self.corners.y, [top, top, bottom, bottom]),
+            },
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        let [l, t, r, b] = self.edges;
+        r <= l || b <= t
+    }
+}
+
+/// The bit of a run's decorations for a line through it.
+const LINE_THROUGH: u8 = 2;
+
+/// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
+/// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
+/// keep their spacing and share a sharp baseline.
+fn glyphs(
+    text: &ExglDocument,
+    corner: [f32; 2],
+    scale: f32,
+    group: u32,
+    colour: [u8; 4],
+    out: &mut Vec<Item>,
+) -> Result<(), String> {
+    for run in text.lines.iter().flat_map(|line| &line.runs) {
+        let face = Face::of(run.face_index);
+        if let Some(absent) = face.absent() {
+            return Err(format!("text {absent}"));
+        }
+        if run.decorations & !LINE_THROUGH != 0 {
+            return Err("underlined text".into());
+        }
+        let size = f32::from_bits(run.size_bits);
+        if size * scale > TALLEST {
+            return Err(format!("text taller than {TALLEST} device pixels"));
+        }
+        let colour = match run.color_rgba {
+            0 => colour,
+            own => own.to_be_bytes(),
+        };
+        for glyph in &run.glyphs {
+            if glyph.gid == 0 {
+                let missing = text.source_text[glyph.source_start as usize..]
+                    .chars()
+                    .next();
+                match missing.filter(|ch| !ch.is_whitespace() && !ch.is_control()) {
+                    Some(ch) => return Err(format!("{ch:?}, which its font does not hold,")),
+                    None => continue,
+                }
+            }
+            let quarters = ((corner[0] + glyph.x) * scale * 4. + 0.5).floor() as i32;
+            let baseline = ((corner[1] + glyph.y) * scale + 0.5).floor() as i32;
+            out.push(Item::Glyph(Glyph {
+                key: GlyphKey {
+                    face,
+                    glyph: glyph.gid,
+                    size: run.size_bits,
+                    scale: scale.to_bits(),
+                    quarter: quarters.rem_euclid(4) as u8,
+                },
+                origin: [quarters.div_euclid(4), baseline],
+                group,
+                colour,
+            }));
+        }
+        if run.decorations & LINE_THROUGH != 0
+            && let Some(first) = run.glyphs.first()
+        {
+            // Whole device pixels down, at least one, as Chrome has it.
+            let [middle, thickness] = line_through(size).map(|length| length * scale);
+            let thickness = thickness.floor().max(1.);
+            let baseline = ((corner[1] + first.y) * scale + 0.5).floor();
+            let top = (baseline - middle - thickness / 2. + 0.5).floor();
+            let ends = run
+                .glyphs
+                .iter()
+                .map(|glyph| [glyph.x, glyph.x + glyph.advance]);
+            let [left, right] = ends.fold([f32::MAX, f32::MIN], |[left, right], [start, end]| {
+                [left.min(start), right.max(end)]
+            });
+            let [left, right] = [left, right].map(|x| (corner[0] + x) * scale);
+            out.push(Item::Quad(Quad {
+                outer: Shape {
+                    edges: [left, top, right, top + thickness],
+                    ..Shape::default()
+                },
+                hole: Shape::default(),
+                group,
+                colour,
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// What a display list draws, in paint order, at `scale` device pixels a point.
+///
+/// Refuses, by node, what this renderer does not draw yet, so that no page is drawn with a
+/// part silently missing.
+pub fn lower(
+    list: &[Drawing],
+    clippers: &[Clipper],
+    pictures: &Pictures,
+    scheme: Scheme,
+    scale: f32,
+) -> Result<Page, String> {
+    let mut groups = vec![Group {
+        node: 0,
+        within: 0,
+        clip: UNCLIPPED,
+        scrolls: false,
+    }];
+    let mut indices = std::collections::HashMap::new();
+    for clipper in clippers {
+        let within = clipper.within.map_or(0, |node| indices[&node]);
+        indices.insert(clipper.node, groups.len());
+        let (x, y, w, h) = clipper.clip;
+        groups.push(Group {
+            node: clipper.node,
+            within,
+            clip: [x, y, x + w, y + h].map(|edge| edge * scale),
+            scrolls: clipper.content.is_some(),
+        });
+    }
+    let mut out = Vec::new();
+    for drawing in list {
+        // Every field is named, so a new fact in the list fails to compile here.
+        let Drawing {
+            node,
+            rectangle,
+            paint,
+            patterns,
+            text,
+            glyphs: lines,
+            font: _,
+            heading: _,
+            colour,
+            picture,
+            drawn_by_role,
+            clip,
+            within,
+        } = drawing;
+        let refuse = |what: &str| {
+            format!(
+                "node {node}: the canonical renderer does not draw {what} yet; \
+                 fix: draw this page with the platform's renderer"
+            )
+        };
+        if let Some(control) = drawn_by_role {
+            return Err(refuse(&format!("a control ({:?})", control.role)));
+        }
+        if *clip == Clip::Unspecified {
+            return Err(refuse("inside a clip the scene does not state"));
+        }
+        let group = within.map_or(0, |node| indices[&node]) as u32;
+        if let Some(paint) = paint {
+            fills(*rectangle, paint, *patterns, scheme, scale, group, &mut out).map_err(refuse)?;
+        }
+        if let Some(picture) = picture {
+            let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
+            out.extend(image(picture, shape, pictures, group, scale).map_err(refuse)?);
+        }
+        // A paragraph of several runs has lines and no text of its own.
+        let Some(lines) = lines else {
+            if text.as_ref().is_some_and(|text| !text.is_empty()) {
+                return Err(refuse("text that the engine did not lay out"));
+            }
+            continue;
+        };
+        let colour = match (colour, scheme) {
+            (Some(colour), Scheme::Light) => colour.light,
+            (Some(colour), Scheme::Dark) => colour.dark,
+            (None, Scheme::Light) => 0x000000ff,
+            (None, Scheme::Dark) => 0xffffffff,
+        };
+        let corner = [rectangle.0, rectangle.1];
+        glyphs(lines, corner, scale, group, colour.to_be_bytes(), &mut out)
+            .map_err(|what| refuse(&what))?;
+    }
+    Ok(Page { items: out, groups })
+}
+
+/// The box inside the borders, where a picture is drawn.
+fn padding_box(rectangle: exact_painted::Frame, paint: &Paint, scale: f32) -> Shape {
+    let widths = [paint.top, paint.right, paint.bottom, paint.left];
+    Shape::border_box(rectangle, paint, scale).inset(widths.map(|width| width * scale))
+}
+
+/// The picture of an image, or `None` while the host does not have it.
+fn image(
+    picture: &exact_painted::Picture,
+    shape: Shape,
+    pictures: &Pictures,
+    group: u32,
+    scale: f32,
+) -> Result<Option<Item>, &'static str> {
+    if picture.kind == SYMBOL {
+        return Err("a symbol");
+    }
+    if picture.tinted {
+        return Err("a tinted picture");
+    }
+    if picture.extend != 0 {
+        return Err("a picture that extends beyond its box");
+    }
+    let fit = match picture.fit {
+        0 | 1 => Fit::Fill,
+        2 => Fit::Contain,
+        3 => Fit::Cover,
+        4 => Fit::None,
+        5 => Fit::ScaleDown,
+        _ => return Err("a picture that fits its box in an unknown way"),
+    };
+    let Some((index, natural)) = pictures.find(&picture.source) else {
+        return Ok(None);
+    };
+    if shape.is_empty() {
+        return Ok(None);
+    }
+    let key = RasterKey::new(index, natural, fit, &shape, scale);
+    if key.size.iter().any(|&side| side > WIDEST) {
+        return Err("a picture larger than 8192 device pixels");
+    }
+    Ok(Some(Item::Image(Image { key, shape, group })))
+}
+
+/// The background of a box and its border.
+fn fills(
+    rectangle: exact_painted::Frame,
+    paint: &Paint,
+    patterns: u32,
+    scheme: Scheme,
+    scale: f32,
+    group: u32,
+    out: &mut Vec<Item>,
+) -> Result<(), &'static str> {
+    let outer = Shape::border_box(rectangle, paint, scale);
+    if outer.is_empty() {
+        return Ok(());
+    }
+    let (background, sides) = match scheme {
+        Scheme::Light => (
+            paint.background_light,
+            [
+                paint.top_light,
+                paint.right_light,
+                paint.bottom_light,
+                paint.left_light,
+            ],
+        ),
+        Scheme::Dark => (
+            paint.background_dark,
+            [
+                paint.top_dark,
+                paint.right_dark,
+                paint.bottom_dark,
+                paint.left_dark,
+            ],
+        ),
+    };
+    let mut fill = |hole: Shape, colour: u32| {
+        if colour & 0xff != 0 {
+            out.push(Item::Quad(Quad {
+                outer,
+                hole,
+                group,
+                colour: colour.to_be_bytes(),
+            }));
+        }
+    };
+    fill(Shape::default(), background);
+    let widths = [paint.top, paint.right, paint.bottom, paint.left];
+    let mut drawn = (0..4)
+        .filter(|&side| widths[side] > 0.)
+        .map(|side| sides[side]);
+    let Some(colour) = drawn.next() else {
+        return Ok(());
+    };
+    if patterns != 0 {
+        return Err("a dashed or dotted border");
+    }
+    if drawn.any(|side| side != colour) {
+        return Err("a border whose sides differ in colour");
+    }
+    fill(padding_box(rectangle, paint, scale), colour);
+    Ok(())
+}

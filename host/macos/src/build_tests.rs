@@ -442,6 +442,37 @@ fn router_without_native_header_typechecks_with_minimal_scene() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn a_plain_route_sheet_typechecks_with_its_scene_header() {
+    let config = super::MacosAppConfig::defaults_for("Picker");
+    let source = r#"routes nav:
+  edit "/" Editor:
+    pick "/pick" modal Picker
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Editor:
+  state deck = "Inbox"
+  action choose(value: string):
+    deck = value
+  action show:
+    nav = push(nav, path("pick"), result=choose)
+  view:
+    button deck press=show
+component Picker:
+  action select:
+    nav = back(nav, result="Travel")
+  view:
+    button "Travel" press=select
+"#;
+    let plan = contract::compile(source).unwrap();
+    let selected = super::select_for_plan(&plan, &config, true);
+    assert!(selected.route_sheets);
+    typecheck_host(&config, selected);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn account_links_typecheck_with_host_sources() {
     let dir = super::root().join("apps/notes/release");
     let titled = tempfile::tempdir().unwrap();
@@ -932,6 +963,7 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
     for (file, text, binding) in [
         ("delivery.json", "", "delivery"),
         ("app.json", actor, "data_actor"),
+        ("app.ts", "import { read } from \"exact:secrets\";\nexport const grants = \"secret.keep totp.entries\";\nexport const probe = () => read(\"totp.entries\");\n", "secrets"),
     ] {
         fs::write(dir.join(file), text).unwrap();
         let (_, report) = requirements(&app, &config, dir, false);

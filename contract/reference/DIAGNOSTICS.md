@@ -2098,6 +2098,7 @@ component Child(onDone: action()):
 
 ```text
 endActivity(id, finalState, dismissalPolicy): immediate, default, or Unix milliseconds
+startActivity received …. Pass the … record declared for this activity in app.json.
 startActivity(kind, state)
 updateActivity(id, state, alert, staleDate): alert is option<string>, staleDate is option<number> (Unix milliseconds)
 …: a string kind or id, then a state record
@@ -4999,6 +5000,10 @@ component Row:
 `app ... uses [...]` belongs to the app's root file
 ```
 
+### `analyze-arranged-panes`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `analyze-change-cycle`
 
 ```contract
@@ -6139,7 +6144,9 @@ component A:
 ### `lower-appearance`
 
 ```text
+Choose between "-exact-thumbless" and "auto" for a slider's `appearance`.
 `appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
+`appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here.
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
@@ -7948,8 +7955,13 @@ component App:
 ### `lower-menu-placement`
 
 ```text
+A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
+An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 `-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+`only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
+`only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
+`status` already takes the button out of the window. Use `status` alone and remove `only`
 a button with `-exact-menu="selection only"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`
 ```
 
@@ -9318,6 +9330,18 @@ component App:
 3:49 warning [lower-symbol-unknown] symbol `import` is not a role, so an image that takes it is blank; `contract vocab symbol` lists the roles; or name any SF Symbol as `symbol:sf/<name>` (`symbol:sf/import`), drawn on Apple and blank elsewhere, so a tab or button that must show everywhere takes a role or an icon token (`icons` in app.forma)
 ```
 
+### `lower-symbol-variant`
+
+```contract
+component App:
+  view:
+    image "symbol:star-fill" -exact-symbol-variant="fill"
+```
+
+```text
+3:30 warning [lower-symbol-variant] `symbol:star-fill` is a filled symbol already, so `-exact-symbol-variant="fill"` changes nothing here: drop it, or name the symbol without its fill
+```
+
 ### `lower-table-content`
 
 ```contract
@@ -9946,6 +9970,7 @@ Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder pa
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
+Windows does not draw app surfaces yet. Build this app for iOS, macOS, Android, Linux or the web, or leave the canvas out.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
@@ -9953,7 +9978,6 @@ Use … from … on … in a standalone app without ….
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
-… does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
@@ -11985,6 +12009,7 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 `…` takes a shape declared with one field per configuration parameter: …
 `…`: `…` has no field `…`; its fields must be the configuration's parameters: …
 `…`: `…` must have exactly the configuration's parameters as fields: …
+`…`: declare `….…` as `string?`: the `id` of the row that the person chose, or `none`
 `…`: declare `….…` as `string` or `enum<…>`, the parameter's values
 entry …: `…` reads a configuration the widget does not declare; add `configuration` to its app.json entry or remove the inject
 entry …: a Live Activity has no configuration; remove the `…` inject
@@ -12158,6 +12183,12 @@ a snapshot image cannot fetch; the refresh must download it into the app group, 
 `…`: remove this row from the entry; the snapshot driver cannot draw it
 `…`: use display: none or a condition
 `…`: use document order to set the paint order
+```
+
+### `snapshot-rows`
+
+```text
+intents.entities.…: `rows` names `…`; give the root component a `derive`, `state` or `resource` of that name with the type `{ id: string, title: string, description: string?, within: string? }[]`. `description` and `within` may be left out
 ```
 
 ### `snapshot-tag`

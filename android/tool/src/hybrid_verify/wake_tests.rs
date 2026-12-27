@@ -84,7 +84,10 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
             ("TogglesStubKt", false),
             ("SliderStubKt", false),
         ] {
-            let dex = [format!("exact.android.{class}")].into();
+            let mut dex = std::collections::HashSet::from([format!("exact.android.{class}")]);
+            // A control that is on or off ships the words for its state too.
+            let words = toggle || control.contains("radio");
+            dex.extend(words.then(|| "exact.android.StateWordsKt".to_owned()));
             let verdict = verify(&plan, false, &dex, "");
             assert_eq!(verdict.is_ok(), ships, "{control}, {class}: {verdict:?}");
         }
@@ -100,6 +103,8 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
         "TogglesKt",
         "SliderKt",
         "SpinbuttonKt",
+        "StateWordsKt",
+        "DescriptionKt",
         "TimePickerKt",
     ] {
         let rule = format!("-keep class exact.android.{class}");
@@ -243,6 +248,34 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
 }
 
 #[test]
+fn only_an_app_that_saves_a_canvas_has_the_encoder() {
+    for saves in [false, true] {
+        let command = if saves {
+            r#"captureScreenshot("ink", "app:/tmp/a.png")"#
+        } else {
+            r#"focus("ink")"#
+        };
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    column:\n      canvas id=\"ink\" width=100 height=50\n      button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        for (class, right) in [
+            (None, !saves),
+            (Some("CanvasCaptures"), saves),
+            (Some("CanvasCaptureStubKt"), false),
+        ] {
+            let classes = class.map(|class| format!("exact.android.{class}"));
+            let verified = verify(&plan, false, &classes.into_iter().collect(), "");
+            assert_eq!(
+                verified.is_ok(),
+                right,
+                "saves={saves} {class:?}: {verified:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_share_sheet_must_match_the_plan() {
     for (command, shares) in [
         (r#"openURL("app-settings:")"#, false),
@@ -363,6 +396,31 @@ fn seeded_motion_bridge_matches_the_viewport_fields() {
             "type Media = {{ {field} }}\ncomponent App:\n  resource media = exactViewport() as shape Media\n  view:\n    text \"Hello\"\n"
         ))
         .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
+fn corner_bridge_must_match_a_style_that_reads_the_display() {
+    let dex = ["exact.android.CornerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_CornerNative_set";
+    for (style, required) in [
+        ("border-radius=8", false),
+        // The name as the text of an app reads nothing.
+        (r#"aria-label="env(-exact-display-corner-radius)""#, false),
+        (
+            r#"border-radius="max(8px, env(-exact-display-corner-radius, 0px))""#,
+            true,
+        ),
+        (r#"padding="env(-exact-display-corner-radius, 0px)""#, true),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    column {style}:\n      text \"Hello\"\n");
+        let plan = contract::compile(&source).unwrap();
         let empty = Default::default();
         assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
         assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);

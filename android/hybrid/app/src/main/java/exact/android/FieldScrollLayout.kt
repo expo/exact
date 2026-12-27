@@ -8,7 +8,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.EditText
-import android.widget.FrameLayout
 import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -119,7 +118,7 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
 
     private inline fun fit(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
         val field = scene.nodes[id] ?: return false
-        if (!field.isEditable || field.isDisabled || field.width <= 0f || field.height <= 0f ||
+        if (field.isDisabled || field.width <= 0f || field.height <= 0f ||
             !isCanvasTargetLive(scene, id, generation, root)
         ) return false
         val above = (field.fieldHints?.scrollMarginTop ?: 0f).coerceAtLeast(0f)
@@ -354,29 +353,6 @@ internal fun ExactFieldHost.collectPromptFieldsInOrder(nodeId: Int, out: Mutable
     }
     for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
         collectPromptFieldsInOrder(cid, out, depth + 1)
-    }
-}
-
-internal fun syncPromptGeometry(
-    binding: ExactFieldHost.FieldBinding,
-    topDp: Float,
-    heightDp: Float,
-    density: Float,
-) {
-    val hPx = (heightDp * density).roundToInt().coerceAtLeast(1)
-    val tPx = (topDp * density).roundToInt()
-    if (binding.leftPx != 0 || binding.topPx != tPx || binding.widthPx != FrameLayout.LayoutParams.MATCH_PARENT || binding.heightPx != hPx) {
-        binding.leftPx = 0
-        binding.topPx = tPx
-        binding.widthPx = FrameLayout.LayoutParams.MATCH_PARENT
-        binding.heightPx = hPx
-        val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
-            ?: FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, hPx)
-        lp.width = FrameLayout.LayoutParams.MATCH_PARENT
-        lp.height = hPx
-        lp.leftMargin = 0
-        lp.topMargin = tPx
-        binding.view.layoutParams = lp
     }
 }
 

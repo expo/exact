@@ -317,6 +317,7 @@ pub fn enable_plan_updates(links: &mut String) {
         GRID_ROWS,
         ITEM_ORDER,
         TEXT_FIT,
+        FACE_OPTIONS,
         TEXT_LANGUAGE,
         REREADS,
         SHARED_ANSWERS,
@@ -351,16 +352,13 @@ pub(super) fn read_values(
     styles: &mut String,
     theme: &mut String,
 ) {
-    let links = match (host, images) {
-        (AdmissionHost::UIKit, false) => "dynamic(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::UIKit, true) => "dynamic_images(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::AppKit, false) => "appkit_development(false)",
-        (AdmissionHost::AppKit, true) => "appkit_development(true)",
-        _ => return,
-    };
+    let mac = host == AdmissionHost::AppKit;
+    if !mac && host != AdmissionHost::UIKit {
+        return;
+    }
     for (link, field) in [(styles, "styles"), (theme, "theme")] {
         if link != "None" {
-            *link = format!("exact_core_link::{links}.{field}");
+            *link = format!("exact_core_link::apple_development({mac}, {images}).{field}");
         }
     }
 }
@@ -1068,7 +1066,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
-        return check_android_commands(p, true, true).map_err(String::from);
+        return check_android_commands(p, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
     } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {
@@ -1077,7 +1075,9 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return Ok(());
     } else if super::plan_uses_refresh(p) {
         "pull-to-refresh requires a native Table::Refresh presenter. Remove `refresh` and `refreshing`. Use a button to run the refresh action."
-    } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
+    } else if !matches!(host, Some(AdmissionHost::AppKit | AdmissionHost::Gtk))
+        && super::plan_uses_press_feedback(p)
+    {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {
         "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"

@@ -100,6 +100,8 @@ loopback = ["display/loopback", "dep:serde_json"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
 event-streams = ["reads", "display/event-streams", "windows-sys/Win32_System_IO"]
+# Those that open a WebSocket (LLP 1016.000 D14).
+socket-streams = ["event-streams", "display/socket-streams"]
 web-pictures = ["reads", "picture-preview", "exact-linux-api/local-photos"]
 # Run the native modules that an app's own program links. A provider can call
 # these parts of `windows-sys` (LLP 1271.008).
@@ -382,8 +384,14 @@ exact-windows-editor = { path = "editor" }
 exact-windows-password = { path = "password" }
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
     "Win32_Security",
     "Win32_Storage_Xps",
     "Win32_System_Com",
@@ -391,6 +399,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_JobObjects",
     "Win32_System_StationsAndDesktops",
     "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_WinRT_Direct3D11",
     "Win32_UI_Controls_RichEdit",
     "Win32_System_Threading",
     "Win32_UI_Shell",

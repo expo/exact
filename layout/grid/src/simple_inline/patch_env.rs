@@ -37,6 +37,10 @@ pub(super) fn recover_extent(
     axis: usize,
     column: Option<LayoutUnit>,
 ) -> Option<LayoutUnit> {
+    // The axes of such a space are those of the vertical text in it.
+    if space.orthogonal_flow {
+        return None;
+    }
     if let Some(size) = space.percent_basis[axis] {
         return Some(size);
     }

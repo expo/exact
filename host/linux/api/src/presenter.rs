@@ -419,7 +419,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v18/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v19/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST
@@ -582,7 +582,11 @@ impl App {
         };
         if self.binding.is_some() {
             select(Provider::Local, DataWindow::Local)
-        } else if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
+        } else if plan
+            .fetches
+            .iter()
+            .any(|f| !matches!(plan.str(f.method), "GET" | "socket"))
+        {
             select(Provider::Sends, DataWindow::Sends)
         } else {
             select(Provider::Reads, DataWindow::Reads)

@@ -462,9 +462,88 @@ The texture follows the window after its size stays the same for 100 ms.
   The result is `Ok(Some(kept))` after a GPU copy of the valid area,
   `Ok(None)` when both slots are full or an error if the copy fails.
 
+  For hardware HEVC on Windows, set `default = ["hevc"]` under `[features]`
+  in the installed `rust/Cargo.toml`. In `rust/session.rs`, define
+  `fn receive(sample: encoder::Sample)` and replace the probe in `capture` with
+
+  ```rust
+  let mut consumer = encoder::WindowEncoder::start(&native, receive)?;
+  ```
+
+  Startup fails if the capture adapter has no hardware HEVC encoder.
+  The GPU fits the valid rectangle into 1920 × 1080 with black bars and
+  converts it to NV12 before `consume` returns. Both `keep()` slots stay free.
+  The output worker calls `receive` with compressed `data`, codec configuration
+  in `config` and the original capture `time`. To start a segment, call
+  `consumer.request_key_frame()` before lending a frame and wait for
+  `is_key_frame`. Return promptly from `receive`. With eight frames in flight
+  the encoder drops the next frame. Each sample reports encoder drops in
+  `dropped`, separate from capture's `skipped`. The worker calls `finish`
+  to drain accepted frames even if capture failed. A custom Rust consumer
+  returns `Result<()>` from both `consume` and `finish`. An error from either
+  ends the stream with `failed`, even if the window closes at the same time.
+  The encoder reports an error if the drain takes longer than five seconds.
+
 Finish reading before `consume` returns or hold a `KeptWindowFrame` until
 the GPU or encoder finishes, even across a resize or stop. Each session
 can keep two frames. Releasing a kept frame frees its slot.
+
+### Encode the window on macOS
+
+Rename `macos/Encoder.swift.in` to `macos/Encoder.swift` in the installed
+module. Leaving the file as installed keeps the encoder out of the app.
+The encoder expects Rec. 709 pixels. In `macos/Provider.swift`, set
+`options.colorSpaceName = CGColorSpace.itur_709` in `WindowSize.configuration`
+so ScreenCaptureKit converts the display colors even on a Display P3 screen.
+
+Supply two functions for the recording. `receive(_ sample: WindowEncoder.Sample)`
+runs off the main actor. `finish(_ error: Error?)` closes the segment after
+the last sample or handles a failure. In `windowCapture`, replace the lines
+from `let frames =` up to, but excluding, `capture.choose()` with this code.
+
+```swift
+let encoder: WindowEncoder
+do {
+  encoder = try WindowEncoder(output: receive)
+} catch {
+  reader.yield(.init(state: "ended", reason: "failed", skipped: 0))
+  reader.finish()
+  return
+}
+let frames = WindowFrames(device: device, consumer: encoder, reader: reader)
+let capture = WindowSession(picker: picker, frames: frames)
+session = capture
+reader.onTermination = { [weak capture, weak frames, worker = frames.output] _ in
+  frames?.end("stopped")
+  Task { @MainActor in capture?.stop() }
+  Task {
+    do {
+      try await encoder.stop(after: worker)
+      finish(nil)
+    } catch {
+      finish(error)
+    }
+  }
+}
+```
+
+`WindowEncoder` throws at startup if hardware HEVC is unavailable.
+It fits each frame's `validRect` into 1920 × 1080
+with black bars and converts to NV12 before `consume` returns, leaving
+both `keep()` slots available to the app.
+
+Each sample carries the compressed `buffer`, capture `time` and codec
+configuration in `format`. To start a segment, call
+`encoder.requestKeyFrame()` and wait for a sample marked `isKeyFrame`.
+The encoder calls `receive` on a serial queue. A frame stays in flight
+until `receive` returns. With eight in flight, the encoder drops the next
+frame. A sample's `dropped` counts all encoder drops when VideoToolbox
+emits that sample. This can include a later frame. Capture reports
+`skipped` separately.
+
+`stop(after:)` runs behind the capture worker's last submission. It waits
+for pending samples to reach `receive` and releases the encoder's buffers.
+Let `receive` return before waiting for `finish`.
 
 ### Move the window and hold its shape
 
@@ -861,7 +940,7 @@ across logins. Keep credentials in the account host.
 
 ### Share files between iOS apps
 
-In both apps, name the same [App Group](../contract/reference/APP-JSON.md)
+In both apps, name the same [App Group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
 and grant its root in `app.json`. The identifier includes the `group.`
 prefix.
 
@@ -1185,8 +1264,15 @@ message `native provider declined the request`.
 
 On Android, a Kotlin operation can throw
 `exact.android.ExactPermissionDenied(message)` for a refused permission. The
-app gets the code `PermissionDenied` and the message
-`Android module operation failed`. Your own message stays private.
+app gets the code `PermissionDenied`. Your own message stays private. For another
+failure that the app can act on, throw
+`exact.android.ExactCallFailure(code, reason)`, as in
+`ExactCallFailure("Unavailable", "The meter is off. Turn it on and try again")`.
+The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
+`code` and `message` from the error, and Contract reads them from
+`failure(value)`. The app can show or log the reason, so put no token or address
+in it. Any other exception gives the message `Android module operation failed`
+and no code of its own.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
@@ -1308,7 +1394,7 @@ is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
 
 ### Read a picked file in place
 
-On iOS, pass the selected `Picked.path` to a Swift provider. This input
+On iOS and macOS, pass the selected `Picked.path` to a Swift provider. This input
 filters for ZIP archives without registering the app to open ZIP files.
 In `app.contract`, send the path to a mutation and read progress from a stream.
 
@@ -1350,7 +1436,8 @@ module:
   stream importProgress: number latest-value
 ```
 
-Put this provider in `modules/dictionary/ios/Dictionary.swift`. It counts
+Put this provider in `modules/dictionary/ios/Dictionary.swift` on iOS or
+`modules/dictionary/macos/Dictionary.swift` on macOS. It counts
 entries in a single-disk ZIP with no archive comment or ZIP64 records.
 It reads the trailer and the fixed part of each directory entry. Use
 your archive library inside `withFile` to validate and import the entries.
@@ -1413,23 +1500,35 @@ final class DictionaryModule: ExactModule {
 }
 ```
 
-The URL names a private read-only copy. Keep all reads inside the closure.
-When the call is cancelled, `Task.checkCancellation()` throws at the next
-entry. Exact waits for the closure to finish before deleting the copy.
-The picked file remains available for retry until you remove it or the
-session ends. For small files,
-`try await self.context.readFile(args.path, for: context)` returns all the
-bytes. To discard the pick, also declare `requires fs.write`, grant
-`"fs.write app:/tmp"` and call `try await self.context.removeFile(args.path, for: context)`.
+Each `withFile` call gives your library a private read-only URL. For
+`Sample.epub` the last component is `file.epub`, even if you pick two books
+with that name. The copies have separate directories. Exact keeps the final
+extension if it consists of 1 to 32 ASCII letters or digits. Otherwise the
+name is `file`. Check the contents before trusting the extension.
 
-On macOS, a Swift provider can read files dropped from Finder on a view with
-`dropAccept="x-exact/file"`. Use the same `withFile` and `readFile` calls. Pass
-the `path` of a file in the drop action's `e.files`, declare `requires fs.read` and grant
-`"fs.read app:/tmp"`.
+Keep all reads inside the closure. On cancellation, `Task.checkCancellation()`
+throws at the next entry. Exact deletes the private copy when the closure
+returns or throws. For small files, `try await self.context.readFile(args.path, for: context)`
+reads the entire pick.
 
-Leave out the `removeFile` step on macOS. `exact check macos` refuses a provider
-that declares `requires fs.write` with the `"fs.write app:/tmp"` grant. The
-session removes the copies when it closes.
+To free the selected copy after a successful import, put `let result =`
+before `try await self.context.withFile` and add these lines after the closure.
+
+```swift
+try await self.context.releasePickedFile(args.path, for: context)
+return result
+```
+
+The same read grant covers release. Pass the exact path that the current
+call received. Releasing a pick prevents new reads, lets a running
+`withFile` finish and leaves other picks available for retry. Exact removes
+the selection directory after the last release or when the session closes.
+
+On macOS, the same calls work for Finder drops on a view with
+`dropAccept="x-exact/file"`. Pass the `path` of a file in the drop action’s
+`e.files`. `exact check macos` refuses `requires fs.write`. On iOS,
+`removeFile` requires both `requires fs.write` in the module and
+`"fs.write app:/tmp"` in `app.json`.
 
 ### Keep 64-bit IDs and revisions exact
 
@@ -1852,10 +1951,9 @@ Windows take lists and optional values as arguments.
 On Android, `bytes` can also be an argument, a result, or part of a result,
 as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
 `Vec<u8>`. Call such an operation from `app.ts`, where they are a
-`Uint8Array`, because Contract has no bytes. A call copies its bytes several
-times within the 64 MiB of memory that `app.ts` has. On an Android 16 emulator,
-1 MB crossed to a module and back, and 3 MB was too much. Keep a larger file
-under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
+`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory for
+its own arrays, such as a photo of 3 MB and the module's answer of the same
+size. Keep a larger file under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 
@@ -2297,6 +2395,14 @@ suspend fun start(context: ExactModuleContext): String {
 The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
+
+If the module also [records on iOS](#record-a-route-on-ios), its
+`module.contract` requires `geolocation` and `geolocation.background-updates`.
+The same two `grants` in `app.json` then cover both hosts. On Android they
+approve no service or permission: keep the app’s copy of the `<service>` and
+the list in `android.permissions`. `exact check android` refuses such a module
+if neither it nor a library declares a service of the type `location`. A module
+for Android alone can leave out both requirements.
 
 A service of the type `specialUse` states its use in a
 [`<property>`](https://developer.android.com/develop/background-work/services/fgs/service-types#special-use).
@@ -4374,8 +4480,10 @@ A new container requires a new native release.
 
 A Swift provider that reads and writes files in an app's
 [iCloud Documents](https://developer.apple.com/documentation/foundation/filemanager/url(forubiquitycontaineridentifier:))
-container on iOS declares `requires device.icloud-documents`. The app grants it,
-and names the container unless it is `iCloud.` and the iOS bundle ID:
+container on iOS or macOS declares `requires device.icloud-documents`. The app
+grants it and can name one container. The default is `iCloud.` followed by
+the bundle ID used for signing. On the Mac, `--bundle-id` overrides `app.id`.
+To share a container across two bundle IDs, name it explicitly.
 
 ```json
 {
@@ -4398,23 +4506,34 @@ and names the container unless it is `iCloud.` and the iOS bundle ID:
 ```
 
 [`NSUbiquitousContainers`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsubiquitouscontainers)
-is optional: it shows the container's `Documents` folder in the Files app. The
-build refuses it for a container that the grant does not name.
+is optional. To show the container's `Documents` folder in Files on iOS or
+iCloud Drive on the Mac, set it under `host.ios.infoPlist` or
+`host.macos.infoPlist` respectively. Both builds refuse an ungranted container.
+On the Mac, a build compares the key with the container of its own bundle ID, and
+`exact check macos` with that of `app.id`. Name the container in the grant to
+satisfy both when you pass `--bundle-id`.
 
 The app is signed for the `CloudDocuments` service, the container and its
-environment, which follows the signature as for CloudKit. An app can use both
+environment. On iOS the environment follows the signature. An iOS app can use both
 grants, with the same container or with two. To see what the build requests, run
 `exact build ios --plan --json` and read `entitlements`. Before you sign, turn
 on iCloud for the App ID, assign it the container and regenerate the
 provisioning profile. Signing refuses a profile that lacks a value, and names
 the container.
 
+On the Mac, inspect `entitlements` in `exact build macos --unsigned --plan --json`.
+Run the same command without `--plan` to write the app and the plist at
+`entitlements_path`. The plist requests `Development` by default and
+`Production` with `--release`. Have your signer verify that the profile allows
+the container, service and environment, embed it as
+`Contents/embedded.provisionprofile` and sign with the generated entitlements.
+Exact cannot check an outside signer's profile.
+
 In Swift, call `FileManager.default.url(forUbiquityContainerIdentifier:)` off
 the main thread, because it can take a while. It returns `nil` when nobody is
 signed in to iCloud. The provider downloads files and coordinates access to
-them itself. No other host accepts the grant: there, select a module without it,
-which can read a file that the person picks. A new container requires a new
-native release.
+them itself. A new container requires a new native release. On other hosts,
+select a module without this requirement. It can read a file the person picks.
 
 A Swift provider that starts its own
 [Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
@@ -4636,8 +4755,8 @@ approve `geolocation` in the app's `grants` and supply a nonblank
 `apple.permissions.NSLocationWhenInUseUsageDescription`. Call
 `requestWhenInUseAuthorization()` and handle denial in the provider.
 
-**Recording while locked is unverified on a physical iPhone.** To test a
-recording that the user starts in the foreground, follow the
+For a recording that the user starts in the foreground and that goes on while
+the phone is locked, follow the
 [TrackProbe example](../apple/tool/tests/fixtures/track-probe/). Declare both
 requirements in the recording provider.
 
@@ -4681,6 +4800,21 @@ and read [`CLLocationUpdate.liveUpdates`](https://developer.apple.com/documentat
 while recording, as TrackProbe does. iOS then starts the app again if it ends
 the process during a recording. It does not for `startUpdatingLocation()`.
 Both types need `"minimumOS": "17.0"` under `host.ios`.
+
+Two things were tested, each on a different device:
+
+- **Recording while locked, on a physical iPhone.** In a report of 22 December
+  2026, an iPhone 17 with iOS 27.2.1 recorded for 14 minutes while locked, with
+  `startUpdatingLocation()` and a simulated route. In a second recording, with
+  `liveUpdates`, the app was killed and iOS started it again 3 to 4 seconds
+  later. That build had no `launch()`, so nothing was recorded until the user
+  opened the app.
+- **Resuming from `launch()`, on a simulator only.** With iOS 27.3, TrackProbe
+  went on recording in the background after it was killed. This has not been
+  tried on a locked iPhone.
+
+Before you rely on either, test your recorder on a phone with real movement,
+for as long as your users record.
 
 The mode applies to the whole app. Only the approved recorder should
 enable it. With `startUpdatingLocation()`, guard the assignment even when

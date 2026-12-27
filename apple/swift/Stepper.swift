@@ -14,7 +14,8 @@ final class SceneStepper: UIStepper {
     isAccessibilityElement = true
     addTarget(self, action: #selector(began), for: .touchDown)
     addTarget(self, action: #selector(stepped), for: .valueChanged)
-    addTarget(self, action: #selector(ended), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+    addTarget(self, action: #selector(ended), for: [.touchUpInside, .touchUpOutside])
+    addTarget(self, action: #selector(cancelled), for: .touchCancel)
   }
 
   required init?(coder: NSCoder) { preconditionFailure("create steppers programmatically") }
@@ -69,13 +70,19 @@ final class SceneStepper: UIStepper {
     send(held == nil ? [.controlinput, .controlchange] : [.controlinput])
   }
 
-  @objc private func ended() {
+  @objc private func ended() { finish(cancelled: false) }
+  @objc private func cancelled() { finish(cancelled: true) }
+
+  private func finish(cancelled: Bool) {
     guard let start = held else { return }
     held = nil
-    if start != value {
+    if start == value {
+      if unanswered == 0 { host?.syncStepperFace(identity.node) }
+    } else if cancelled {
+      value = start
+      send([.controlinput])
+    } else {
       send([.controlchange])
-    } else if unanswered == 0 {
-      host?.syncStepperFace(identity.node)
     }
   }
 

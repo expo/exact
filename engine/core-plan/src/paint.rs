@@ -53,12 +53,15 @@ pub enum PaintValue {
     Role(u8),
     /// A role that the platform draws in the accent, where a presentation can dim it.
     AccentRole(u8),
+    /// A role beside its pair, which a host without the role draws.
+    RolePair(u8, [u32; 2]),
     Points(u32),
     Em(u32),
     Rem(u32),
     Percent(u32),
     /// The least radius of a corner that follows the box around.
     Concentric(u32),
+    Display(DisplayRadius),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -163,7 +166,9 @@ mod accents;
 pub use accents::{AccentPairs, AccentUse};
 #[path = "paint/concentric.rs"]
 mod concentric;
+mod display;
 pub use concentric::{Concentric, Corners, Declared, Following};
+pub use display::DisplayRadius;
 #[path = "gradients.rs"]
 mod gradients;
 #[cfg(any(
@@ -233,6 +238,8 @@ pub struct PaintInputs<'a> {
     pub press_opacity_to: Option<f32>,
     pub press_scale: Option<f32>,
     pub press_background_color: Option<[u32; 2]>,
+    /// One plus the schema colour role that `press_background_color` resolves, or 0.
+    pub press_background_role: u8,
     /// The declaration of the control around the node whose press these rows show, where that is
     /// not the node itself. `press_scale` then replaces the node's scale.
     pub press_owner: Option<u32>,
@@ -307,6 +314,11 @@ macro_rules! pair {
             )
         }
     };
+}
+
+/// A percentage of each side of a box, which stays finite.
+fn percent_of(size: [f32; 2], percent: f32) -> [f32; 2] {
+    size.map(|side| (f64::from(side) * f64::from(percent) / 100.).min(f64::from(f32::MAX)) as f32)
 }
 
 macro_rules! corner {
@@ -397,6 +409,16 @@ impl PaintOp {
     pair!(background, Background, identity);
     pair!(glass_tint, GlassTint, Some);
     pair!(press_background_color, PressBackgroundColor, Some);
+    pub fn press_background_role(role: u8, pair: [u32; 2]) -> Self {
+        Self::new(
+            PaintField::PressBackgroundColor,
+            PaintValue::RolePair(role, pair),
+            |out, pair, [role, _], _| {
+                out.press_background_color = Some(pair);
+                out.press_background_role = role as u8;
+            },
+        )
+    }
     pair!(translate, Translate, optional_pair);
     pair!(translate_percent, TranslatePercent, optional_pair);
     pair!(scale, Scale, optional_pair);
@@ -479,9 +501,7 @@ impl PaintOp {
         out.corners_written = true;
     });
     corner!(percent, Percent, |out, [n, _], [i, _], basis| {
-        out.corners[i as usize] = basis.size.map(|v| {
-            (f64::from(v) * f64::from(f32::from_bits(n)) / 100.).min(f64::from(f32::MAX)) as f32
-        });
+        out.corners[i as usize] = percent_of(basis.size, f32::from_bits(n));
         out.corners_written = true;
     });
     pub fn rem(i: u8, n: f32) -> Option<Self> {
@@ -682,6 +702,14 @@ impl Op {
                     V::Role(id) | V::AccentRole(id) => {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
+                    }
+                    V::RolePair(role, pair) => {
+                        detail[0] = role.into();
+                        pair
+                    }
+                    V::Display(radius) => {
+                        detail = [radius.least, radius.without];
+                        [radius.by, radius.plus]
                     }
                     V::Index(z) => [z.unwrap_or_default() as u32, z.is_some().into()],
                     V::Opacity(n)

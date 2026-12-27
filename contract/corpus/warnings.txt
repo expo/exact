@@ -602,6 +602,11 @@ component App:
       for a in actions key=a.label:
         image a.icon alt=a.label
 ---
+== lower-symbol-variant
+component App:
+  view:
+    image "symbol:star-fill" -exact-symbol-variant="fill"
+---
 == lower-text-px-width
 component App:
   view:

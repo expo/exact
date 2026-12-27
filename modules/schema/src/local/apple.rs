@@ -2,7 +2,7 @@
 use super::*;
 use exact_plan_analysis::device::{
     icloud_container as container_named, Device, CLOUDKIT, DEVICES, ICLOUD_CONTAINERS,
-    ICLOUD_DOCUMENTS, ICLOUD_ENVIRONMENT, ICLOUD_GRANTS, UBIQUITY_CONTAINERS,
+    ICLOUD_ENVIRONMENT, ICLOUD_GRANTS, UBIQUITY_CONTAINERS,
 };
 
 const HEALTH_BACKGROUND: &str = "device.health-background";
@@ -88,12 +88,12 @@ const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
-const RECORDING: &str = "geolocation.background-updates";
+pub(super) const RECORDING: &str = "geolocation.background-updates";
 /// The provider runs at each start of the process, before a window opens.
 pub const LAUNCH: &str = "app.launch";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
-pub(super) fn check_background_requirements(
+pub(super) fn check_provider_requirements(
     grants: &[GrantSpec],
     target: Target,
 ) -> Result<(), String> {
@@ -102,6 +102,13 @@ pub(super) fn check_background_requirements(
             .iter()
             .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == key))
     };
+    if target == Target::Macos && requires("fs.write") {
+        return Err(
+            "Remove `requires fs.write` from the macOS provider. To release a picked file, \
+             declare `requires fs.read`, grant `fs.read app:/tmp` and call `releasePickedFile`."
+                .into(),
+        );
+    }
     for (capability, base) in [
         (RECORDING, Some("geolocation")),
         (CALLS, Some("media.microphone")),
@@ -110,9 +117,15 @@ pub(super) fn check_background_requirements(
         if !requires(capability) {
             continue;
         }
-        if target != Target::Ios {
+        let on_android = capability == RECORDING;
+        if target != Target::Ios && !(on_android && target == Target::Android) {
+            let hosts = if on_android {
+                "requires iOS or Android"
+            } else {
+                "is iOS only"
+            };
             return Err(format!(
-                "{capability} is iOS only. Select a provider without {capability} on {}.",
+                "{capability} {hosts}. Select a provider without {capability} on {}.",
                 target.as_str()
             ));
         }
@@ -122,12 +135,18 @@ pub(super) fn check_background_requirements(
             ));
         }
     }
+    if requires(ICLOUD_DOCUMENTS) && !matches!(target, Target::Ios | Target::Macos) {
+        return Err(format!(
+            "{ICLOUD_DOCUMENTS} requires iOS or macOS. On {}, select a module without it. \
+             That module can read a file that the person picks.",
+            target.as_str()
+        ));
+    }
     for (grant, instead) in [
         (
             CLOUDKIT,
             "reach the container through CloudKit Web Services",
         ),
-        (ICLOUD_DOCUMENTS, "read a file that the person picks"),
         (HEALTH_BACKGROUND, "read new samples when the app opens"),
     ] {
         if requires(grant) && target != Target::Ios {
@@ -228,22 +247,43 @@ pub fn icloud_container(manifest: &Value, grant: &str) -> Result<Option<String>,
     Ok(container.map(str::to_owned))
 }
 
+/// The container of the iCloud Documents grant. Without a name in the grant it belongs to
+/// `bundle_id`, or on iOS to the ID in the manifest.
+fn documents_container(
+    manifest: &Value,
+    host: &str,
+    bundle_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    let ios = [
+        &manifest["host"]["ios"]["bundleId"],
+        &manifest["app"]["id"],
+        &manifest["id"],
+    ];
+    let declared = ios.iter().find_map(|id| id.as_str());
+    let id = bundle_id.or(declared.filter(|_| host == "ios"));
+    Ok(icloud_container(manifest, ICLOUD_DOCUMENTS)?
+        .or_else(|| id.map(|id| format!("iCloud.{id}"))))
+}
+
 /// `NSUbiquitousContainers` describes containers of the app, so the app must have each one.
-pub(super) fn ubiquitous_containers(manifest: &Value, value: &Value) -> Result<(), String> {
-    let field = "host.ios.infoPlist.NSUbiquitousContainers";
+pub(super) fn ubiquitous_containers(
+    manifest: &Value,
+    host: &str,
+    value: &Value,
+    bundle_id: Option<&str>,
+) -> Result<(), String> {
+    let field = format!("host.{host}.infoPlist.NSUbiquitousContainers");
     let Some(containers) = value.as_object() else {
         return Err(format!(
             "{field}: use an object whose keys are iCloud container names"
         ));
     };
     let granted = if approves(manifest, ICLOUD_DOCUMENTS) {
-        let id = [
-            &manifest["host"]["ios"]["bundleId"],
-            &manifest["app"]["id"],
-            &manifest["id"],
-        ];
-        let own = id.iter().find_map(|id| id.as_str()).unwrap_or_default();
-        icloud_container(manifest, ICLOUD_DOCUMENTS)?.or_else(|| Some(format!("iCloud.{own}")))
+        let container = documents_container(manifest, host, bundle_id)?;
+        if container.is_none() {
+            return Ok(());
+        }
+        container
     } else {
         None
     };
@@ -452,7 +492,7 @@ pub fn apple_access(
     if required.is_empty() {
         return Ok(result);
     }
-    check_background_requirements(required, target)?;
+    check_provider_requirements(required, target)?;
     let manifest = release::read_manifest(app)?;
     let permissions = &manifest["apple"]["permissions"];
     for grant in required {

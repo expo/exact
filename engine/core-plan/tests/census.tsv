@@ -27,7 +27,7 @@ native	appkit	plan	chat	app	3	3	command.copyText=1 node.Head=1 prop.headTitle=1
 plan	chronobounce	app	0	0
 portable	default	plan	duo-lab	app	0	0
 native	default	plan	duo-lab	app	1	1	prop.navigationDetent=1
-appkit	plan	duo-lab	app	2	2	prop.navigationDetent=1 value.style.transition=1
+appkit	plan	duo-lab	app	1	1	prop.navigationDetent=1
 plan	fieldbook	app	0	0
 portable	plan	files	app	1	3	command.copyText=3
 native	plan	files	app	4	6	command.copyText=3 node.Head=1 prop.headTitle=1 value.prop.href=1
@@ -279,30 +279,30 @@ used	opcode.Command	392
 used	opcode.Concat	2545
 used	opcode.Div	468
 used	opcode.DropLocal	4919
-used	opcode.Eq	1496
+used	opcode.Eq	1497
 used	opcode.FailedMoreResource	2
 used	opcode.FailedMutation	23
 used	opcode.FailedResource	80
 used	opcode.FailureMutation	9
 used	opcode.FailureResource	7
-used	opcode.Field	4702
+used	opcode.Field	4703
 used	opcode.Filter	137
 used	opcode.Ge	72
 used	opcode.Gt	183
 used	opcode.HasMoreResource	2
-used	opcode.Jump	4120
-used	opcode.JumpIfFalse	3184
+used	opcode.Jump	4121
+used	opcode.JumpIfFalse	3185
 used	opcode.JumpIfNone	936
 used	opcode.Le	133
 used	opcode.List	319
 used	opcode.LoadBound	73
-used	opcode.LoadDerive	3303
+used	opcode.LoadDerive	3304
 used	opcode.LoadIndex	112
 used	opcode.LoadItem	1610
 used	opcode.LoadLocal	6889
 used	opcode.LoadParam	739
 used	opcode.LoadResource	877
-used	opcode.LoadSlot	3023
+used	opcode.LoadSlot	3024
 used	opcode.Lt	121
 used	opcode.Map	113
 used	opcode.MoreResource	2
@@ -312,7 +312,7 @@ used	opcode.Ne	391
 used	opcode.Neg	160
 used	opcode.None	742
 used	opcode.Not	865
-used	opcode.Number	13356
+used	opcode.Number	13362
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	25
 used	opcode.PendingResource	100
@@ -321,17 +321,17 @@ used	opcode.Record	332
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	37960
+used	opcode.Return	37970
 used	opcode.Send	80
 used	opcode.Some	127
 used	opcode.StoreSlot	2209
-used	opcode.Str	27621
+used	opcode.Str	27626
 used	opcode.Sub	432
 used	opcode.Unit	917
 used	opcode.Unwrap	936
-used	pool.code	277954
+used	pool.code	278027
 used	pool.data	834
-used	pool.strings	14050
+used	pool.strings	14054
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -436,7 +436,7 @@ used	prop.step	2
 used	prop.systemBarsHidden	2
 used	prop.tabBarMinimize	1
 used	prop.tabIndex	19
-used	prop.testId	2695
+used	prop.testId	2696
 used	prop.text	2933
 used	prop.textReplacement	2
 used	prop.timeFormat	8
@@ -588,7 +588,7 @@ used	style.font_variant_numeric	72
 used	style.font_weight	735
 used	style.glass_tint	1
 used	style.grid_template_columns	4
-used	style.height	741
+used	style.height	745
 used	style.hyphens	26
 used	style.justify_content	279
 used	style.left	153
@@ -609,10 +609,10 @@ used	style.overflow_wrap	40
 used	style.overflow_x	119
 used	style.overflow_y	123
 used	style.padding_bottom	513
-used	style.padding_inline_end	1
-used	style.padding_inline_start	1
-used	style.padding_left	587
-used	style.padding_right	587
+used	style.padding_inline_end	2
+used	style.padding_inline_start	2
+used	style.padding_left	586
+used	style.padding_right	586
 used	style.padding_top	522
 used	style.placeholder_color	1
 used	style.pointer_events	37
@@ -649,7 +649,7 @@ used	style.translate	2
 used	style.translate_percent	2
 used	style.translate_z	2
 used	style.white_space	84
-used	style.width	681
+used	style.width	685
 used	style.x	2
 used	style.y	2
 used	style.z_index	5
@@ -659,13 +659,13 @@ used	table.actions	849
 used	table.activity_slots	16
 used	table.args	899
 used	table.arms	1835
-used	table.bindings	32639
+used	table.bindings	32648
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
 used	table.component_use_frames	29
 used	table.component_uses	147
-used	table.derives	830
+used	table.derives	831
 used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	2
@@ -720,7 +720,6 @@ used	types.kind.record	544
 used	types.kind.string	115
 used	types.kind.unit	4
 native	used	value.prop.href	2
-appkit	used	value.style.transition	1
 native	missing	node.Head	9	18
 native	missing	prop.headTitle	8	17
 missing	command.copyText	5	7
@@ -744,4 +743,3 @@ missing	send.modules	1	1
 default	missing	style.scroll_margin_left	1	1
 default	missing	style.scroll_padding_left	1	1
 default	missing	style.scroll_padding_right	1	1
-appkit	missing	value.style.transition	1	1

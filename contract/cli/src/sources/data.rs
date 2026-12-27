@@ -627,9 +627,9 @@ fn secret_refusal(
         ));
     }
     let host = host?;
-    // An iOS app that keeps a secret is linked with the Keychain store, which applies no
+    // An Apple app that keeps a secret is linked with the Keychain store, which applies no
     // presence policy yet, so a grant that asks for one is refused (LLP 1172.009.000 D5).
-    if host == "ios" {
+    if matches!(host, "ios" | "macos") {
         let message = secrets::unapplied_policy(host, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
     }
@@ -705,7 +705,7 @@ fn imported(
         });
         let mut local = Vec::new();
         for (spec, bindings) in imports {
-            if spec == "exact:http" {
+            if spec == "exact:http" || spec == "exact:fetch" {
                 *grants = None;
             } else if spec.starts_with('.') {
                 let Some(target) = ts_file(&lexical(&dir.join(&spec))) else {

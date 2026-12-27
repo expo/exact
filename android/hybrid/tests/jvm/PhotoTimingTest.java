@@ -142,6 +142,47 @@ final class PhotoTimingTest {
         }
     }
 
+    /** The scene moves the box by its percentage, so the sample has only the rest of the way. */
+    private void percentage() {
+        motion(PHOTO, 0, 0, 1, -2);
+        pose(0, 1);
+        share(50);
+        Native.style = new double[] {0, 3, 1, 0, 1, Double.NaN, 50, 0, 1};
+        sync();
+        String set = set(PHOTO, 0, 0) + " 50.0% 0.0% of 200.0 80.0";
+        expect(PHOTO + " " + FIRST, set, set(PHOTO, 1, 1), clocks(PHOTO, OWN, OWN, OWN), set, set(PHOTO, 1, 1));
+        drawn(100, 3);
+        Native.style[0] = 40;
+        touch(MotionEvent.ACTION_DOWN);
+        sync();
+        drawn(140, 3);
+        Native.style[0] = 0;
+        touch(MotionEvent.ACTION_UP);
+        sync();
+        drawn(100, 3);
+        // On the way from 50% to nothing, the scene has no translation any more.
+        share(0);
+        pose(0, 1);
+        Native.style[6] = 25;
+        sync();
+        drawn(50, 3);
+    }
+
+    private void share(float percent) {
+        var tail = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN);
+        tail.putInt(0x45585446).put((byte) 0).putInt(0).putInt(1).putInt(PHOTO);
+        tail.putFloat(0).putFloat(0).putFloat(percent).putFloat(0).putFloat(0);
+        scene.getTransforms$main().applyTail(tail.flip(), scene);
+    }
+
+    private void drawn(float x, float y) {
+        var node = scene.getNodes().get(PHOTO);
+        var rest = controller.transformFor(PHOTO);
+        float left = scene.getTransforms$main().dx(node) + rest.getTx();
+        float top = scene.getTransforms$main().dy(node) + rest.getTy();
+        if (left != x || top != y) throw new AssertionError("box drawn at " + left + ", " + top + ", not " + x + ", " + y);
+    }
+
     /** Keyframes leave a value without a transition on the spring. Only the app's `none` moves it at once. */
     private static void keyframes() {
         for (int none : new int[] {0, 512}) {
@@ -201,6 +242,7 @@ final class PhotoTimingTest {
             new PhotoTimingTest(PHOTO).ownGesture();
             new PhotoTimingTest(HANDLE).handle();
             new PhotoTimingTest(HANDLE).offset();
+            new PhotoTimingTest(PHOTO).percentage();
             Native.style = null;
             keyframes();
             new PhotoTimingTest(PHOTO).systemAnimations();

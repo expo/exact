@@ -73,8 +73,8 @@ pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
-    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, COMPUTED_SIZE,
-    EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
+    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, BOUND_DIALOG_VALUE,
+    COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
 };
 pub use notfound::implicit_notfound;
 pub use parser::{
@@ -237,7 +237,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
     "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:
-    // a picture of the frame's guest into an `app:/` file, answered by `capture=`.
+    // a picture of a canvas or a frame's guest into an `app:/` file, answered by `capture=`.
     "captureScreenshot",
     // @ref LLP 1020.002 D11 — `<webview>.openDevTools()`: the platform's inspector for the
     // frame's guest, in a window of its own.

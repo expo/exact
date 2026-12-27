@@ -30,9 +30,25 @@ pub fn swipe_group(plan: &Plan, b: &BindingsRow) -> Option<u32> {
     Some(256 | edge)
 }
 
+/// Whether a full swipe presses the outermost action of this [`swipe_group`].
+pub fn presses_at_full_swipe(group: u32) -> bool {
+    group & (1 << 9 | 1 << 10) != 0
+}
+
 /// Whether `node` is the scroll of a row's swipe actions.
 pub fn has_swipe(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(PropId::SwipeContent))
+}
+
+/// Whether `node` is the scroll that a `delete=` made. Its children are the content and then Delete.
+/// A scroll whose author wrote `swipeContent` can hold others.
+pub fn is_delete_row(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_prop(PropId::SwipeContent) && !b.written)
+}
+
+/// Whether a row has `delete=`.
+pub fn has_delete_rows(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| is_delete_row(plan, &n))
 }
 
 /// The place of the content among the children of a row's swipe, whose leading buttons come first.
@@ -50,7 +66,7 @@ pub fn has_swipe_toggles(plan: &Plan) -> bool {
         let toggle = exact_plan::EventKind::Toggle;
         n.handlers.iter().any(|h| plan.handler(h).event == toggle)
     };
-    plan.nodes.iter().any(|n| hears(&n) && has_swipe(plan, &n))
+    plan.nodes.iter().any(|n| has_swipe(plan, &n) && hears(&n))
 }
 
 pub fn has_swipe_groups(plan: &Plan) -> bool {

@@ -20,8 +20,10 @@ Where this page excludes `worlds`, leave out
   and macOS, the app must also omit `worlds`. On iOS, it must also omit
   app-defined Canvas drawers.
 - Standalone iOS, macOS and Android apps without collections can record
-  audio and read the level with [`@exact/media`](#exactmedia).
-  On iOS this requires an app without Canvas drawers or `worlds`.
+  audio and read the level with [`@exact/media`](#exactmedia). On iOS
+  and [Android](#record-video-on-android), these apps can also record
+  video with sound. On iOS, omit Canvas drawers and `worlds` for both
+  kinds of recording.
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
   [`readText`](#exactclipboard). On iOS, the app must also omit Canvas
@@ -45,8 +47,7 @@ Where this page excludes `worlds`, leave out
   devices on the network with [`@exact/local-network`](#exactlocal-network).
   On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
-  can also record video with sound through [`@exact/media`](#exactmedia)
-  and call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
+  can call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections and web apps
   can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
@@ -71,8 +72,15 @@ Where this page excludes `worlds`, leave out
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and [translate text](#exacttranslation)
-on the device. On iOS, the app must also omit Canvas drawers and `worlds`.
+with MapKit, embed a [browser tab](#exactwebview) and
+[translate text](#exacttranslation) on the device. Standalone iOS apps
+without collections, Canvas drawers or `worlds` can display the map and
+translate text.
+
+On the web and in standalone Android apps without collections, MapLibre
+draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
+`app.json` on both hosts. On the web, also install the `maplibre-gl` npm
+package.
 
 On **Windows**, Contract cannot call any standard package.
 
@@ -108,7 +116,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
@@ -1682,8 +1690,10 @@ fails, and the sound plays on, if
 - on the web, the file comes from another site that does not allow the page to
   read it with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-After a failure, run `retry level` in an action, for example when it changes
-the `src`. Other hosts refuse `playbackLevel`.
+On Android and the web the failure has the code `Unavailable`. On Android its
+`message` tells a file that cannot be read from a sound that does not end within
+10 minutes. After a failure, run `retry level` in an action, for example when it
+changes the `src`. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 
@@ -2025,7 +2035,12 @@ Gradle on `PATH` and downloads Firebase once. Only an app that calls
 `subscribePush()` asks for permission if needed and returns the registration
 token of this phone. Firebase can
 [replace it](https://firebase.google.com/docs/cloud-messaging/manage-tokens),
-and the next call returns the new one. `unsubscribePush()` deletes it.
+and the next call returns the new one. `unsubscribePush()` deletes it. If Firebase
+reports a failure while fetching or deleting a token, the call fails with
+`Unavailable`. For a known error, the message suggests what to do, such as
+trying again later or checking `google-services.json`. The `ExactPush` log
+shows the exception types and any recognized error code. It omits Firebase
+messages because they can contain credentials.
 
 Send messages with the [HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api):
 
@@ -2528,7 +2543,15 @@ The Exact 2 docs name packages that are not in this list, such as
 `@exact/widgets`. `exact check` refuses an import from one of them with
 `contract-use-standard-unavailable`. To read one foreground position on
 iOS, Android or the web, use the [location package](#exactlocation). For
-push registration on iOS or Web Push, use the
+push registration on iOS or Android, or Web Push, use the
 [notifications package](#exactnotifications). Check each package's
-[native app limits](#where-packages-run). Build an [app-owned
-module](AUTHORING.md) for the other features.
+[native app limits](#where-packages-run).
+
+To put a component in a Home Screen or Lock Screen widget on an iPhone with
+iOS 17 or later, declare
+[`widgets` in `app.json`](../contract/reference/APP-JSON.md#iphone-widgets)
+and build a standalone iOS app from source. This needs no package. The widget
+gallery shows the `preview` values. A placed widget shows the values that
+`refresh` names, which the app saves for it.
+
+Build an [app-owned module](AUTHORING.md) for the other features.

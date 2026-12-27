@@ -732,6 +732,8 @@ A `select` is a measured leaf whose children supply the menu. A keyed or conditi
 
 UIKit, AppKit and Android read the choices from the applied scene. Fixed and changing menus follow the [HTML value setter](https://html.spec.whatwg.org/multipage/form-elements.html#dom-select-value). A bound value, including the empty string, selects its first match. Without a binding the first enabled option supplies the title. A menu with no selection stays blank. Layout reserves the widest option title and ignores an unmatched value.
 
+On Android, an option with an explanation uses the native single-choice row. The text wraps in the width left beside the radio button, which sits at the end of the row in the select’s writing direction. The theme’s row height is a minimum. Check the row and its selection in `OptionMenusTest`.
+
 The options can change while the menu is open. The open menu keeps its items, because AppKit would drop the highlight or put another choice under it, and the control must have the same generation when the choice arrives. On UIKit and AppKit the choice counts if its value is still enabled. On Android it carries the scene row, title and value of its option, and counts if an enabled option has the same title and value, or if the option in that row still has one of them. A value that has passed to another option then chooses nothing. Only products with changing options and reloadable hosts link these rules. A product without this support refuses plans that mount options, including updates to an installed app.
 
 The region renderer gives a fixed `dl` or `dd` the same implied margins as a static mount. This covers conditional content, fixed siblings between regions and their descendants. A list takes 1em above and below from its own font. A description takes 40px on the side set by the nearest fixed direction. Authored lengths override the defaults. Clearing an inline margin exposes the implied value. A generated product recognizes each authored clear at admission. At mount the row can read an empty string or a lowercase clear such as `unset` directly. Other spellings such as `UNSET` need a declaration in the mounted table. A static box outside the region interval reads its prepared alternatives directly. Only a binding that the region renderer publishes can require a mounted table for a computed style alternative. The product generator and the row publisher share the test for these spellings. Admission checks the selected table for each reachable regional value. Host controls cannot supply a missing table or a value absent from that table.
@@ -1472,12 +1474,21 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
-During a whole render, a keyed item with one container can keep that
-container's children independently. A direct row of plain leaves keeps
-just the row's subscriptions. An item and any chain of conditions
-leading to its container occupy one span in the parent. Evaluate the
-conditions and container again when the item needs work. Place changed
-children in the container's own collection.
+An edit inside a conditional can skip the list beside the edited label.
+Each child of the selected arm keeps its own reads and row count. The arm
+adds its rows at the depth of its neighbors, and a mounted node places its
+children one level deeper. When the arm changes, retire its handlers and
+reads together. Render a match again in full when its reads change, even if
+it selects the same arm, since its bound value may differ. An edit skips at
+least 20 nodes in either arm and after a remount
+(`editing_inside_an_arm_skips_its_unchanged_rows`).
+
+During a whole render, a keyed item keeps its children independently in the
+same way. The exception is an item made only of plain leaves, or of
+containers that hold only plain leaves. It keeps one set of reads for the
+whole item, because a record for each leaf costs more memory at mount than
+its reuse is worth. The forest settles this from the plan when it is built
+(`a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children`).
 
 When a route loop shares the region with an empty-state condition,
 extending a reply skips the loop over 500 earlier messages. Each press
@@ -1501,9 +1512,8 @@ A window beside the loop keeps its own charge and subscriptions. In a
 A page label change skips a header and three two-node rows, including
 after replacing an item or reopening the arm
 (`a_guard_that_stays_on_the_same_arm_keeps_its_rows`).
-A component call can keep children separately when its body has a
-single container as its root. The call must evaluate its arguments
-lazily or have neither arguments nor local slots. A guarded call
+A component call can keep the children of its body separately when it
+evaluates its arguments lazily or has neither arguments nor local slots. A guarded call
 skips eight labels until the enclosing item changes under the same key
 (`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
 A window that can affect tab selection still supplies its rows’

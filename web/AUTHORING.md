@@ -17,7 +17,7 @@ Write `app.json` and `app.contract` in a new directory:
 - Link to a page by its route's name, as in `link "About" href=path("about")`.
 - Give each heading and link that a test reads a `testId`.
 
-After each page, run `exact check web` and fix every error. For an example of an error, run `exact explain` with its ID, as in `exact explain type-unknown-name`. On macOS or Linux, add a test to `app.test.contract` that opens the page at its own path (for example, `at "/about"`) and checks its heading, then run `exact test`.
+After each page, run `exact check web` and fix every error. For an example of an error, run `exact explain` with its ID, as in `exact explain type-unknown-name`. Add a test to `app.test.contract` that opens the page at its own path (for example, `at "/about"`) and checks its heading, then run `exact test`.
 
 At the end, run `exact fmt --canonical` (and `exact verify` on macOS or Linux), then `exact --static-web build . --out dist`. To rebuild after you edit the app, run the same build command again. Do not add, change or remove files in `dist`, or the build can refuse. Confirm that each page's HTML in `dist` holds its text, title and description. Report what each command printed, and show me the files to open and edit.
 ```
@@ -154,6 +154,7 @@ Put the game’s built directory inside the app and declare the name used by the
 
 - **Subpath hosting (`url_prefix`).** If you serve the publication under `/games/vfx/`, set `"url_prefix": "/games/vfx"` beside `dir`. The canvas loads its module and readiness file from `/games/vfx/worlds/` even on nested routes while the output directory still contains `worlds/`. Omit the prefix for origin-root hosting. Use a leading slash and ASCII segments (`a-z`, `A-Z`, `0-9`, `-`, `_`, `.`, `~`); a trailing slash is optional, while empty segments, `.` and `..` are invalid.
 - **Waiting for a build (`wait_for_bundle`).** To open an editor during a game build, add `"wait_for_bundle": true` beside `dir` and put the declared `bridge.json` there first. When the game finishes, republish to a fresh directory at the same origin (deploying content-addressed files before `worlds/ready/`): an open editor picks up the bundle without a reload unless the manifest’s input shapes or file list changed.
+- **Content policy.** When the build records policies for the app’s pages, for example because `app.json` has `host.web.csp`, a game that lists `worker.mjs` in `bridge.json` adds `worker-src 'self'` to each of them. An app that starts no worker keeps `worker-src 'none'`. `web/serve/static-publication.mjs` then answers 404 for an HTML page inside the game’s bundle, because it has no policy.
 - **Whole-game pages.** A whole-game page may combine `devices: true` and `embed` in `page.mjs` so the game gets device bindings while Contract keeps its shortcuts and HUD. In a development build, listen for the bubbling `exactgameframe` event on the canvas to read `event.detail`.
 
 ```contract

@@ -11,7 +11,9 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
         device_type: "iPhone".into(),
     };
     let mut output = None;
-    let outcome = stamp_ios_once(app.path(), &sim, true, |dir| {
+    let args = ["dev", "ios", "--once"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &args, app.path()).unwrap();
+    let outcome = stamp_ios_once(&request, &sim, true, |dir| {
         output = Some(dir.to_owned());
         fs::create_dir(dir.join("Hello.app"))?;
         assert_eq!(interactive::read_remembered(app.path()), None);
@@ -207,7 +209,7 @@ fn dev_repeats_the_check_for_a_construct_the_host_lacks() {
         .iter()
         .take(1 + usize::from(cfg!(target_os = "macos")))
     {
-        let refused = run_once(dir, Some(host), None).findings;
+        let refused = crate::run(&["dev".into(), host.to_string(), "--once".into()], dir).findings;
         let checked = crate::run(&["check".into(), host.to_string()], dir).findings;
         let [refusal] = &refused[..] else {
             panic!("{host}: {refused:?}");

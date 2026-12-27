@@ -105,12 +105,16 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
             let sends = match plan.handler(id).event {
-                EventKind::Key | EventKind::Keycapture if heard.contains(&id) => continue,
+                EventKind::Key | EventKind::Keycapture | EventKind::Keyup
+                    if heard.contains(&id) =>
+                {
+                    continue
+                }
                 // TalkBack sends it the arrow keys.
                 EventKind::Key if exact_core_plan::is_own_spinbutton(plan, &node) => continue,
-                EventKind::Key => "sends `keydown` only to a `canvas` or `view` with `tabindex`, and to what is around it",
-                EventKind::Keycapture => "sends `keycapture` only around a `canvas` or `view` with `tabindex` and `keydown`",
-                EventKind::Keyup => "does not send `keyup`",
+                EventKind::Key => "sends `keydown` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
+                EventKind::Keycapture => "sends `keycapture` only around a text field, or a `canvas` or `view` with `tabindex` and `keydown` or `keyup`",
+                EventKind::Keyup => "sends `keyup` only to a text field and to a `canvas` or `view` with `tabindex`, and to what is around it",
                 _ => continue,
             };
             let site = AdmissionSite::Handler(NodesId(index as u32), id);
@@ -151,26 +155,34 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     uses
 }
 
-/// The `keydown` and `keycapture` handlers on the way of a key to a canvas or box that takes it.
+/// The key handlers on the way to and from each field, canvas or box that takes keys.
 fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
+    use EventKind::{Key, Keycapture, Keyup};
     let mut index = exact_core_plan::ComponentCache::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     let bubbling = exact_core_plan::bubbling_keys(plan);
     let mut heard = BTreeSet::new();
-    for surface in exact_core_plan::key_surfaces(plan, &[EventKind::Key]) {
-        let around = mounts.ancestors(&surface);
-        let mut bubbles = true;
-        for node in [surface]
+    let surfaces = exact_core_plan::key_surfaces(plan, &[Key, Keyup]);
+    for target in surfaces.chain(exact_core_plan::text_fields(plan)) {
+        let around = mounts.ancestors(&target);
+        let handlers: Vec<_> = (target.handlers.iter())
+            .chain(around.iter().flat_map(|&id| plan.node(id).handlers.iter()))
+            .map(|id| (id, plan.handler(id)))
+            .collect();
+        let captures = handlers.iter().filter(|(_, h)| h.event == Keycapture);
+        let captures: Vec<_> = captures.map(|(id, _)| *id).collect();
+        let own = [Key, Keyup]
             .into_iter()
-            .chain(around.iter().map(|&id| plan.node(id)))
-        {
-            for id in node.handlers.iter() {
-                let handler = plan.handler(id);
-                if handler.event == EventKind::Keycapture {
-                    heard.insert(id);
-                } else if handler.event == EventKind::Key && bubbles {
-                    heard.insert(id);
-                    bubbles = bubbling.contains(&handler.action);
+            .any(|event| exact_core_plan::handles(plan, &target, event));
+        if !own && captures.is_empty() {
+            continue;
+        }
+        heard.extend(captures);
+        for event in [Key, Keyup] {
+            for (id, handler) in handlers.iter().filter(|(_, h)| h.event == event) {
+                heard.insert(*id);
+                if !bubbling.contains(&handler.action) {
+                    break;
                 }
             }
         }
@@ -270,15 +282,20 @@ fn middle_ellipsis_refusals(
 
 /// The values that a target has no way to draw. The engine gives a corner that follows the box
 /// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
-/// the lines of a font is the paragraph's own setting on Apple's platforms.
+/// the lines of a font is the paragraph's own setting on Apple's platforms. A host that has not
+/// learned to report the display's corners is refused instead of showing a fallback for a value
+/// that its platform has.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings};
+    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings, reads_display_corner};
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
             if corners && follows_box_around(plan, &b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
+            }
+            if target == "ios" && reads_display_corner(plan, &b) {
+                return Some((b, crate::terminal::no_display_corner(target)));
             }
             (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
@@ -421,7 +438,7 @@ fn pressed_child_refusal(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Option<CompileError> {
-    let some = matches!(target, "ios" | "android" | "macos");
+    let some = matches!(target, "ios" | "android" | "macos" | "linux");
     let kept = |name: &str| {
         target == "web" || some && matches!(name, "background-color" | "opacity" | "scale")
     };
@@ -436,7 +453,7 @@ fn pressed_child_refusal(
     let message = if some {
         format!("`{target}` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.")
     } else {
-        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS and Android do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
+        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS, Android and Linux do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
     };
     let mut rows = map.iter().flat_map(|m| &m.sites.pressed_children);
     let refusal = contract_lower::LowerError {
@@ -449,7 +466,7 @@ fn pressed_child_refusal(
     Some(refusal.into())
 }
 
-/// iOS and Android show one press on an element, and give a child one factor for both axes.
+/// iOS, Android and Linux show one press on an element, and give a child one factor for both axes.
 fn second_press_refusal(
     plan: &Plan,
     target: &str,
@@ -457,7 +474,7 @@ fn second_press_refusal(
 ) -> Option<CompileError> {
     use exact_core_plan::{literal_value, node_bindings, BindingKey as _};
     use StyleId::{PressBackgroundColor, PressOpacity, PressOpacityTo, PressScale};
-    if !matches!(target, "ios" | "android") {
+    if !matches!(target, "ios" | "android" | "linux") {
         return None;
     }
     let of_press = |b: exact_plan::BindingsRow| {
@@ -828,7 +845,7 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        for (site, range) in [(sites.slider_marks, true), (sites.text_suggestions, false)] {
+        for (site, range) in [(sites.slider_marks, true), (sites.field_suggestions, false)] {
             errors.extend(
                 site.and_then(|span| {
                     crate::module_targets::suggestions_refusal(target, range, span)

@@ -78,6 +78,7 @@ macro_rules! selection_flags {
                     deployment_target: Some(minimum_os.to_owned()),
                     catalogue: "rust-vectors-admission-images".to_owned(),
                     piece: "inputs".to_owned(),
+                    quick: true,
                     ..Default::default()
                 },
                 image_events: exact_apple_tool::build::ImageEvents {
@@ -162,7 +163,7 @@ macro_rules! selection_flags {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
                     // The Mac has no shared text session: a fixed text compiles its own record.
-                    text_root: _, uikit: _,
+                    text_root: _, uikit: _, quick: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
@@ -274,6 +275,7 @@ selection_flags! {
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         slider_text: true from exact_core_plan::own_spinbutton(plan)
             || exact_core_plan::needs_slider_text(plan),
+        slider_limits: true from exact_core_plan::slider_limits(plan),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
@@ -373,6 +375,8 @@ selection_flags! {
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        face_options: true from selection::face_options(plan),
+        symbol_variants: true from selection::symbol_variants(plan),
         item_order: true from has_style(plan, StyleId::Order),
         field: true from selection::native(plan, "Field"),
         // The engine's submit site is part of the native input layer.
@@ -400,6 +404,9 @@ selection_flags! {
         radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
         tab_sidebar: true from exact_core_link::plan_uses_native_tab_bar(plan)
             && exact_core_link::plan_uses_sidebar_tabs(plan),
+        sidebar_menus: true derived(base.tab_sidebar
+            && (selection::tab_menus(plan) || selection::tab_contexts(plan))),
+        sidebar_drops: true derived(base.tab_sidebar && selection::tab_drops(plan)),
         choice_states: true from selection::native_property(plan, &[
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
@@ -419,7 +426,7 @@ selection_flags! {
         }),
         test_identifiers: true [standard_library] => "macosHasTestIdentifiers" from selection::test_identifiers(plan),
         router: true => "macosHasRouter" from plan.router.is_some(),
-        route_sheets: true derived(base.router && selection::route_sheets(plan)),
+        route_sheets: true [hint] derived(base.router && selection::route_sheets(plan)),
         route_inspectors: false [hint] from selection::attached_inspectors(plan),
         menus: true [hint] derived(base.shortcuts || selection::menu_commands(plan)
             || ["dock", "status", "search"].iter().any(|word| plan_uses_menu_placement(plan, word))
@@ -428,6 +435,8 @@ selection_flags! {
         dock: true,
         status_items: true,
         search_menu: true,
+        menu_alternates: true => "macMenuAlternates",
+        menu_only: true => "macosHasMenuOnly",
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
         return_presses: true [hint] from plan.bindings.iter().any(|b| {
@@ -459,7 +468,10 @@ selection_flags! {
         range_frame: true derived(base.field && exact_core_plan::uses_range_frame(plan)),
         replace_text: true,
         context_menus: true [shown],
-        menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
+        menu_titles: true from crate::menu_titles::languages(plan, &config.lang)
+            .iter().any(|lang| !crate::menu_titles::for_language(lang).is_empty()),
+        menu_languages: true from plan.locales.len() > 1,
+        menu_language_choice: true derived(base.menu_titles && base.menu_languages && plan.chooses_locale()),
         protocol_handlers: true,
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
@@ -947,6 +959,8 @@ pub(crate) fn select_with_modules(
         }
     }
     s.dock = s.menus && plan_uses_menu_placement(plan, "dock");
+    s.menu_alternates = s.menus && plan_uses_menu_placement(plan, "alternate");
+    s.menu_only = plan_uses_menu_placement(plan, "only");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
     s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);

@@ -195,7 +195,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let calls = self.take_module_calls(false).into_iter();
             return calls.map(|(call, ..)| call).collect();
         }
-        self.map_calls(|_, call, _| call)
+        self.map_calls(|_, call, _, _| call)
     }
     pub fn cancelled_work(&mut self) -> Vec<Ticket> {
         if !DATA {
@@ -508,12 +508,45 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
-        let surfaces = self.plan.surfaces.iter();
-        let surfaces = surfaces.map(|s| self.plan.str(s.name).to_owned()).collect();
-        let shown = session.evaluate_canvas_surfaces(&[slot], &surfaces);
+        let shown = session.evaluate_canvas_surfaces(&[slot], &self.surface_names());
         let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
+        Some(Self::surface_fields(&names, &values))
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn surface_names(&self) -> alloc::collections::BTreeSet<String> {
+        let surfaces = self.plan.surfaces.iter();
+        surfaces.map(|s| self.plan.str(s.name).to_owned()).collect()
+    }
+
+    /// Each mounted canvas that names a surface, in document order: its node, its generation, the
+    /// name, and what [`surface_args`](Self::surface_args) answers for it.
+    #[cfg(not(exact_core_no_std))]
+    pub fn shown_surfaces(&self) -> Vec<(u32, u32, String, Vec<u8>)> {
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        let roots = &self.view.sites.roots;
+        let shown = session.evaluate_canvas_surfaces(roots, &self.surface_names());
+        let reader = session.reader();
+        let rows = shown.into_iter().filter_map(|(slot, name, names, values)| {
+            let held = self.view.numbers.held(slot);
+            let node = held.or_else(|| reader.number(slot))?;
+            let generation = self.node_generation(node)?;
+            Some((
+                node,
+                generation,
+                name,
+                Self::surface_fields(&names, &values),
+            ))
+        });
+        rows.collect()
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn surface_fields(names: &[String], values: &[Value]) -> Vec<u8> {
         let mut out = Vec::new();
-        for (name, value) in names.iter().zip(&values) {
+        for (name, value) in names.iter().zip(values) {
             let number;
             let (kind, value): (&str, &[u8]) = match value {
                 Value::Number(n) => {
@@ -534,7 +567,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 out.extend(field);
             }
         }
-        Some(out)
+        out
     }
 
     /// The name that a mounted canvas gives its surface.

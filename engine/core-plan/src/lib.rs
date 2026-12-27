@@ -129,6 +129,12 @@ pub const COLOR_WELLS: bool = cfg!(all(
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
 /// Whether a row can say that its swipe actions opened or closed (LLP 1263.004 D14).
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
+/// Whether an app's own Rust can draw a canvas here (LLP 1009). Such a canvas can fail.
+pub const SURFACES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_apple_world,
+    exact_android_surfaces
+));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 /// Whether an action can ask where a scroller is.
@@ -159,8 +165,8 @@ pub use queries::{
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
     paste_html_required, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
-    shows_time, sounds_required, surface_resource_reads, uses_media_seek, uses_motion_transaction,
-    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
+    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -183,9 +189,10 @@ pub use sites::{
     follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton, key_surfaces,
     keyboard_dismissal, mount_parents, names_shortcut, needs_clips, needs_date_picker,
     needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
-    own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
-    range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles, snap_changes,
-    unkept_date_step, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look, pressed_row,
+    pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags, shrinks_one_line,
+    sizing_titles, snap_changes, text_fields, unkept_date_step, uses_display_corner,
+    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -211,11 +218,11 @@ pub use state::LayoutReads;
 pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
-    geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
+    geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
     geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view, is_carryable_root_slot,
     mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
     Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
-    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
+    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 
@@ -545,16 +552,26 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a range can show its track without a thumb.
+pub fn slider_thumbless(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SliderThumbless)
+}
+
+/// Whether a slider limits selection independently of its track.
+pub fn slider_limits(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::EnabledMin)
+        || binds_property(plan, crate::vocab::PropId::EnabledMax)
+}
+
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
-/// Whether a range, or a text field, names suggestions with `list`.
+/// Whether a range, or another field, names suggestions with `list`.
 pub fn suggests(plan: &Plan, range: bool) -> bool {
     plan.nodes.iter().any(|n| {
-        let control = n.node_type == exact_schema::NodeType::Control as u8;
-        control == range
+        range_input(plan, &n) == range
             && (n.bindings.iter()).any(|id| plan.binding(id).is_prop(crate::vocab::PropId::List))
     })
 }
@@ -564,8 +581,8 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
-/// Whether an app builds its own list box, tree or grid, or describes the place of an element
-/// in a list, a tree or a grid. A role that the plan does not close can be one of them.
+/// Whether an app has a table, builds its own list box, tree or grid, or describes the place of an
+/// element in one. A role that the plan does not close can be one of them.
 pub fn access_sets(plan: &Plan) -> bool {
     use crate::vocab::PropId;
     plan.bindings.iter().any(|b| {
@@ -577,12 +594,38 @@ pub fn access_sets(plan: &Plan) -> bool {
             let closed = closed_words(plan, &b, |words| {
                 set |= words
                     .split_ascii_whitespace()
-                    .any(|word| matches!(word, "listbox" | "tree" | "grid" | "treegrid"));
+                    .any(|word| matches!(word, "listbox" | "table" | "tree" | "grid" | "treegrid"));
             });
             set |= !closed;
         }
+        // The plan inspection refuses a table whose tag is not fixed.
+        if prop == PropId::SemanticTag {
+            closed_words(plan, &b, |word| set |= word == "table");
+        }
         set
     })
+}
+
+/// Whether an element is on or off: a checkbox, a switch, or an element that has or can get a role of one.
+pub fn two_states(plan: &Plan) -> bool {
+    needs_toggle(plan)
+        || plan.bindings.iter().any(|b| {
+            let mut found = false;
+            b.is_prop(crate::vocab::PropId::AccessibilityRole)
+                && (!closed_words(plan, &b, |words| {
+                    found |= words.split_ascii_whitespace().any(|word| {
+                        matches!(
+                            word.to_ascii_lowercase().as_str(),
+                            "checkbox" | "switch" | "radio" | "menuitemcheckbox" | "menuitemradio"
+                        )
+                    });
+                }) || found)
+        })
+}
+
+/// Whether an element has a description that assistive technology reads after its name.
+pub fn descriptions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityHint)
 }
 
 /// Whether an element offers a description list to assistive technology.
@@ -605,11 +648,21 @@ pub fn shared_elements(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SharedElement)
 }
 
-/// Whether a `:hover` block writes something that a native host draws. It draws no
-/// `box-shadow` and no `outline`.
+/// Whether a `:hover` block writes something that a native host draws.
 pub fn hover_looks(plan: &Plan) -> bool {
+    draws_look(plan, 1)
+}
+
+/// Whether a `:focus-visible` block writes something that a native host draws.
+pub fn focus_looks(plan: &Plan) -> bool {
+    draws_look(plan, 2)
+}
+
+/// Whether a block of the state `held` writes something that a native host draws. It draws no
+/// `box-shadow` and no `outline`.
+fn draws_look(plan: &Plan, held: u8) -> bool {
     use crate::vocab::StyleId as S;
-    let looks = plan.looks.iter().filter(|look| look.held() == 1);
+    let looks = plan.looks.iter().filter(|look| look.held() == held);
     let rows = looks.flat_map(|look| look.bindings.iter());
     rows.filter_map(|id| plan.binding(id).style_id()).any(|id| {
         matches!(
@@ -882,7 +935,7 @@ impl Links {
             || players
             || host == AdmissionHost::Gtk
             || (host == AdmissionHost::AndroidCanvas
-                && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
+                && (SURFACES || IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         #[cfg(all(exact_native, exact_core_product))]
         let authored = false;
@@ -970,8 +1023,7 @@ impl Links {
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
-                let portable = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
-                return metadata(portable && !uikit && !preview || authored);
+                return metadata(!apple && !preview || authored);
             }
             #[cfg(exact_timeouts)]
             if self.decoder.tables.timeouts && key == "table.timeouts" {
@@ -1012,15 +1064,16 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
+                .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
-                .or_else(|| metadata((appkit || authored) && matches!(key,
+                .or_else(|| metadata((appkit || authored || host == AdmissionHost::AndroidCanvas) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
-                .or_else(|| metadata(authored && key == "handlers.event.pointercancel"))
+                .or_else(|| metadata((authored || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointercancel"))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 // A range tells the start and the end of a press. The walk refuses other elements.
@@ -1031,6 +1084,7 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
+                    "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion" => support::MOTION_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion.then" => support::MOTION_RESULTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,

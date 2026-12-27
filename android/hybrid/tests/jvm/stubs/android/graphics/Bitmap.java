@@ -1,11 +1,17 @@
 package android.graphics;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 
 public class Bitmap {
     public enum Config {
         ARGB_8888
+    }
+
+    public enum CompressFormat {
+        PNG
     }
 
     private final int width;
@@ -63,6 +69,17 @@ public class Bitmap {
         var bytes = ByteBuffer.allocate(getAllocationByteCount());
         bytes.asIntBuffer().put(pixels);
         return bytes.array();
+    }
+
+    /** The width, the height and the pixels stand in for a PNG file. */
+    public boolean compress(CompressFormat format, int quality, OutputStream to) {
+        try {
+            to.write(ByteBuffer.allocate(8).putInt(width).putInt(height).array());
+            to.write(bytes());
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     public void recycle() {}

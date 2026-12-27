@@ -211,13 +211,29 @@ extension AudioPlayer {
     settle()
     settle()
     expect([], "a loop")
-    source = "assets/none.wav"
-    set(0)
-    expect([.mediaerror], "a missing file")
     try Data("no sound".utf8).write(to: bundle.appendingPathComponent("assets/broken.wav"))
-    source = "assets/broken.wav"
-    set(0)
-    expect([.mediaerror], "a file without sound")
+    for path in ["assets/broken.wav", "assets/none.wav"] {
+      source = path
+      set(0)
+      let failed = player?.currentItem
+      expect([.mediaerror], path)
+      let attempt = load
+      try silence(seconds: 120, at: bundle.appendingPathComponent(path))
+      set(0)
+      set(1)
+      precondition(load == attempt, "a redraw or Pause retried the file")
+      set(0)
+      guard let repaired = player?.currentItem, repaired !== failed else {
+        fatalError("Play kept the failed load of \(path)")
+      }
+      set(0)
+      precondition(player?.currentItem === repaired)
+      if let failed {
+        NotificationCenter.default.post(
+          name: AVPlayerItem.failedToPlayToEndTimeNotification, object: failed)
+      }
+      expect([.play], "Play after repairing \(path)")
+    }
     stop()
   }
 }

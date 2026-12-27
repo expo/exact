@@ -2235,8 +2235,9 @@
           "u32",
           [
             0,
-            1
-          ]
+            37
+          ],
+          "Bit 0 selects tabular figures, bits 1 and 2 select capitals, bit 3 requests a filled symbol and bits 4 and 5 select tightening."
         ],
         [
           "decoration",
@@ -2523,8 +2524,8 @@
         [
           "editor_events",
           "u32",
-          [0, 15],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently."
+          [0, 31],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory."
         ],
         [
           "content_sizing",
@@ -3675,7 +3676,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes. Range uses bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {
@@ -4012,7 +4013,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Other native builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Android builds with descriptions publish aria-description. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -5077,9 +5078,9 @@
           "u32",
           [
             0,
-            6
+            7
           ],
-          "0 omitted, 1 dynamic, 2 small, 3 medium, 4 large, 5 capsule, 6 fixed"
+          "0 omitted, 1 dynamic, 2 small, 3 medium, 4 large, 5 capsule, 6 fixed, 7 circle"
         ],
         [
           "corner_radius",
@@ -5451,6 +5452,18 @@
         ["node", "u32"],
         ["max", "f32", "The most that a person can zoom the scroller's child, at least 1."]
       ]
+    },
+    {
+      "name": "SliderLimits",
+      "rows": "slider_limits",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["min", "f32", "finite"],
+        ["max", "f32", "finite"]
+      ]
     }
   ],
   "uikit_styles": {
@@ -5484,6 +5497,8 @@
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "box_shadow",
@@ -5513,6 +5528,8 @@
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "direction"
@@ -5521,6 +5538,7 @@
       "object_fit",
       "symbol_palette",
       "symbol_rendering",
+      "symbol_variant",
       "tint_color"
     ],
     "typography": [
@@ -5535,6 +5553,8 @@
       "font_style",
       "font_family",
       "font_variant_numeric",
+      "font_variant_caps",
+      "allows_tightening",
       "text_decoration_line",
       "text_transform",
       "direction"
@@ -6106,8 +6126,8 @@
   "field_decorations_version_bit": 2097152,
   "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 342,
-  "admission_version": 343,
+  "native_version": 346,
+  "admission_version": 347,
   "field_traits": {
     "content": [
       [
@@ -6395,6 +6415,7 @@
     "smartDashes",
     "textReplacement",
     "writingSuggestions",
+    "keyboardAccessory",
     "enterKeyHint",
     "inputMode",
     "accessibilityActions",
@@ -6674,6 +6695,14 @@
     [
       "accessibility-focus",
       68
+    ],
+    [
+      "pointer-cancel",
+      69
+    ],
+    [
+      "capture",
+      70
     ]
   ],
   "geometry_events": [
@@ -6868,8 +6897,8 @@
   },
   "vector_version": 338,
   "typography_vector_version": 339,
-  "native_vector_version": 344,
-  "admission_vector_version": 345,
+  "native_vector_version": 348,
+  "admission_vector_version": 349,
   "vector_kinds": [
     {
       "name": "Svg",

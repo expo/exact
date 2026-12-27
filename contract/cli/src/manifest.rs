@@ -15,7 +15,7 @@ pub use web_routes::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal,
     WEB_OUTPUT_DIRECTORIES,
 };
-pub use widgets::{Configuration, Parameter, Widget};
+pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
 mod channels;
 pub use activities::Activity;
@@ -305,13 +305,14 @@ impl Manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
-                    // The prebuilt iOS hosts link no sign-in, account collection, widget, watch app or launch hook.
+                    // The prebuilt iOS hosts link no sign-in, account collection, widget, Live Activity, watch app or launch hook.
                     || (ios_development
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
                             || m.json.get("watch").is_some()
                             || m.json["widgets"].get(0).is_some()
+                            || m.json["live_activities"].get(0).is_some()
                             || m.json.pointer("/host/ios/widgetBundle").is_some()
                             || m.runs_at_launch()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
@@ -435,8 +436,8 @@ impl Manifest {
                 message,
                 span: source.span,
             };
-            if !web && !matches!(host, Some("ios" | "macos")) {
-                return Err(fail(format!("WebSocket source `{name}` requires the web publisher or an iOS or macOS build. Use a separate HTTP source on this target.")));
+            if !web && !matches!(host, Some("ios" | "macos" | "linux" | "windows")) {
+                return Err(fail(format!("WebSocket source `{name}` needs the web publisher or an iOS, macOS, Linux or Windows build. Use a separate HTTP source on this target.")));
             }
             // The browser's constructor takes a URL and subprotocols.
             let mut headers = source.lines.iter().filter(|line| line.key == "header");

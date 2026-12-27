@@ -199,6 +199,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
             (plan.slider_neutral, "exact_slider_neutral"),
+            (plan.uikit.slider_thumbless, "exact_slider_thumbless"),
             (plan.bound_path, "exact_bound_path"),
             (plan.uikit.vector_clips, "exact_vector_clips"),
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
@@ -298,9 +299,12 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
+        (true, "exact_slider_thumbless"),
+        (true, "exact_slider_limits"),
         (true, "exact_composition"),
         (true, "exact_paste"),
         (true, "exact_paste_html"),
+        (true, "exact_keyboard_accessory"),
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
         (true, "exact_grouped_rows"),
@@ -338,6 +342,7 @@ pub(super) fn dynamic_archive(
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
     let mut args = ios_dynamic_recipe(archive_path(&dir)?, target, (catalogue, piece), host);
+    push_quick(&mut args, host.quick);
     let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     run_archive(cargo, &args, library)
 }
@@ -370,6 +375,7 @@ pub struct UIKitFeatures {
     pub(super) later_rows: bool,
     pub(super) delivery_check: bool,
     pub(super) field_decorations: bool,
+    pub(super) keyboard_accessory: bool,
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
     pub(super) leading_titles: bool,
@@ -392,6 +398,7 @@ pub struct UIKitFeatures {
     /// The plan reads the push-to-start token.
     pub(super) activities: bool,
     pub(super) button_metrics: bool,
+    pub(super) slider_thumbless: bool,
     pub(super) access_focus: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
@@ -406,6 +413,8 @@ pub struct CoreArchivePlan {
     pub target: String,
     pub deployment_target: Option<String>,
     pub development: bool,
+    /// The build stays on this machine ([`push_quick`]).
+    pub quick: bool,
     pub catalogue: String,
     pub piece: String,
     pub images: bool,
@@ -498,6 +507,7 @@ pub struct CoreArchivePlan {
     pub file_cancel: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub slider_limits: bool,
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
@@ -610,6 +620,7 @@ impl CoreArchivePlan {
             && !self.root_settings
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
+            && !self.uikit.activities
             && !self.images
             && !self.worlds
             && !self.tier2
@@ -681,6 +692,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
+        (plan.slider_limits, "exact_slider_limits"),
     ])
 }
 
@@ -717,6 +729,7 @@ fn host_cfgs(
         (mac && plan.mac_file_drops, "exact_mac_file_drops"),
         (plan.paste, "exact_paste"),
         (plan.paste_html, "exact_paste_html"),
+        (plan.uikit.keyboard_accessory, "exact_keyboard_accessory"),
         (plan.writing_suggestions, "exact_writing_suggestions"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
@@ -805,6 +818,7 @@ pub(super) fn archive_command(
         eprintln!("{first}");
     }
     let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
+    push_quick(&mut args, plan.quick);
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(store) = &plan.mac_store {
         if let Some(package) = &plan.mac_store_package {

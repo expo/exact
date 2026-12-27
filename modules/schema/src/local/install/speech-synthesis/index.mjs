@@ -17,6 +17,7 @@ export function implementation(context, host = globalThis) {
   function finish(error = null) {
     active = null;
     settle({utterance: state.utterance, error});
+    if (ends.size > 32) ends.delete(ends.keys().next().value);
     publish("");
   }
 
@@ -48,7 +49,6 @@ export function implementation(context, host = globalThis) {
       active = u;
       began = false;
       ends.set(id, new Promise(resolve => { settle = resolve; }));
-      if (ends.size > 33) ends.delete(ends.keys().next().value);
       publish(id);
       try {
         voice.speak(u);

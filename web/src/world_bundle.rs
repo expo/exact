@@ -13,6 +13,8 @@ pub(super) const ONE_PLACE: &str =
 pub(super) struct Delivery {
     pub(super) url: String,
     pub(super) messages: BTreeMap<String, serde_json::Value>,
+    /// Whether it lists `worker.mjs`, which a built game starts. A late one lists it before it is there.
+    pub(super) worker: bool,
 }
 
 pub(super) struct Selected {
@@ -134,6 +136,7 @@ pub(super) fn publish(
     if !bridge.files.iter().any(|name| name == "embed.mjs") {
         return Err("bridge.json must list embed.mjs".into());
     }
+    let worker = bridge.files.iter().any(|name| name == "worker.mjs");
     let mut files = Files::new();
     let mut names = std::collections::BTreeSet::new();
     let mut pending = false;
@@ -177,6 +180,7 @@ pub(super) fn publish(
     Ok(Delivery {
         url,
         messages: bridge.messages,
+        worker,
     })
 }
 

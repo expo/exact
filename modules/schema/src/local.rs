@@ -1,5 +1,6 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
+pub use exact_plan_analysis::device::ICLOUD_DOCUMENTS;
 use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
@@ -33,7 +34,7 @@ pub use apple::{
     signs_entitlements, AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 mod info_keys;
-pub use info_keys::{info_keys, LOCALIZATIONS};
+pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
 pub mod install;
 pub mod linked;
 mod linux;
@@ -565,6 +566,23 @@ pub fn android_permissions(
         }
     }
     Ok(names)
+}
+
+/// Whether an Android module records the location after the user leaves the app. The app grants
+/// that as it does on iOS.
+pub fn records_location(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    let grants = &schema.slices[0].grants;
+    let names = |grant: &GrantSpec, wanted| matches!(grant, GrantSpec::Capability { name } if name == wanted);
+    if !grants.iter().any(|grant| names(grant, apple::RECORDING)) {
+        return Ok(false);
+    }
+    let manifest = release::read_manifest(app)?;
+    for grant in grants {
+        if names(grant, "geolocation") || names(grant, apple::RECORDING) {
+            approved_capability(&manifest, &schema.package_id, grant)?;
+        }
+    }
+    Ok(true)
 }
 
 /// The archive entries that the app approves in `android.contributions`: each with the Maven

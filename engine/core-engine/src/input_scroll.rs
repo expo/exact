@@ -25,8 +25,8 @@ enum Along {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Read the retained host offset after a refused scroll without sending another input.
-    #[cfg(debug_assertions)]
+    /// Read the retained host offset without sending another input.
+    #[cfg(any(debug_assertions, not(exact_core_product)))]
     #[doc(hidden)]
     pub fn probe_window_position(&self, node: u32) -> Option<ScrollPosition> {
         let (session, id) = self.mounted_node(node)?;
@@ -361,6 +361,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && listener().is_some_and(|s| s.horizontal_scroll())
             || moves().is_some_and(|s| s.horizontal_scroll())
+    }
+
+    /// Whether `node` is the scroll that shows a row and hides its Delete.
+    pub fn hides_delete(&self, node: u32) -> bool {
+        let site = |(session, id): (&Session<DATA, SELECT>, SlotId)| session.node_site(id);
+        let site = self.mounted_node(node).and_then(site);
+        site.is_some_and(|site| {
+            exact_core_plan::swipes::is_delete_row(&self.plan, &self.plan.node(site))
+        })
     }
 
     /// The action that hears a row's swipe actions open and close.

@@ -68,20 +68,21 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     let config = r#"{"app":{"id":"com.exact.test","name":"Test","version":"2.4","buildNumber":"17"},
         "host":{"android":{"minSdkVersion":30}}}"#;
     fs::write(stage.join("app.json"), config).unwrap();
-    check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
+    let plan = Plan::decode(bytes).unwrap();
+    check_resource_plan(Some(&stage), &plan).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
     let opts = HybridVerifyOptions {
         app_dir: Some(stage.clone()),
         ..Default::default()
     };
     let expected = resolve_expectations(&opts).unwrap();
-    let error = link(&sdk, dir.path(), &expected, &opts).unwrap_err();
+    let error = link(&sdk, dir.path(), &expected, &opts, &plan).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, dir.path(), &expected, &opts).unwrap();
+    link(&sdk, dir.path(), &expected, &opts, &plan).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -688,7 +689,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
         let bit = u8::from(enabled);
         let probe = format!(
             r#"root=$1 stage=$2 nv_stage=$2/modules
-world_game="" android_jar="" kotlin_stdlib=""
+drawn="" android_jar="" kotlin_stdlib=""
 has_frame_tabs=0 has_local_calls=0
 has_image_sizes={bit} has_frames={bit} has_placement={bit}
 has_field_commands={bit} has_list_reveals={bit} has_native_views={bit}
@@ -734,6 +735,7 @@ unzip -q "$stage/app-classes.jar" -d "$stage/archive"
     assert!(plain.contains("ElementActionsStubKt"));
     assert!(plain.contains("AccessSetsStubKt"));
     assert!(plain.contains("ButtonValueStubKt"));
+    assert!(plain.contains("DescriptionStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -951,7 +953,7 @@ fn source_pack(app: &Path, pack: &Path) {
         ..HybridVerifyOptions::for_host_pack(Some(&plan))
     };
     let expected = resolve_expectations(&opts).unwrap();
-    link(&sdk, pack, &expected, &opts).unwrap();
+    link(&sdk, pack, &expected, &opts, &plan).unwrap();
     run(
         sdk.command(&sdk.zip)
             .current_dir(pack)
@@ -1039,4 +1041,63 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
         assert_eq!(fs::read(&output).unwrap(), original);
     }
     assert!(stale_calls.is_empty(), "{stale_calls:?}");
+}
+
+fn arabic_app(app: &Path) -> Plan {
+    fs::create_dir(app.join("strings")).unwrap();
+    for lang in ["en", "ar"] {
+        fs::write(app.join(format!("strings/{lang}.json")), r#"{"hi":"Hi"}"#).unwrap();
+    }
+    hello_plan(app, r#"text "Hi""#)
+}
+
+#[test]
+fn relink_accepts_an_arabic_table_without_providers() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let plan = arabic_app(app);
+    assert!(rtl_locale(&plan));
+    let pack = crate::hybrid_fixture::build_zip(&[(HYBRID_PLAN, &plan.encode(), 0)], false);
+    fs::write(app.join("unsigned.apk"), pack).unwrap();
+    for pack in [None, Some(app)] {
+        android::compile(app, pack, true).unwrap();
+    }
+    let config = app.join("app.json");
+    let json = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        json.replacen('{', r#"{"orientation":"portrait","#, 1),
+    )
+    .unwrap();
+    let reason = android::compile(app, None, true).err().unwrap();
+    assert!(reason.contains("generated host providers"), "{reason}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn relink_writes_the_arabic_layout_flag() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let plan = arabic_app(app);
+    let opts = HybridVerifyOptions {
+        app_dir: Some(app.into()),
+        ..HybridVerifyOptions::for_host_pack(Some(&plan))
+    };
+    let sdk = Sdk::for_verification(None).unwrap();
+    link(
+        &sdk,
+        app,
+        &resolve_expectations(&opts).unwrap(),
+        &opts,
+        &plan,
+    )
+    .unwrap();
+    let tree = run(
+        sdk.command(&sdk.aapt2)
+            .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
+            .arg(app.join("unsigned.apk")),
+        "read linked manifest",
+    )
+    .unwrap();
+    rtl_tree(&tree).unwrap();
 }

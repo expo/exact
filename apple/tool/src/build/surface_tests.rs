@@ -275,7 +275,7 @@ component Terminal(font: number):
         ("meter".into(), [call(&[])].into()),
         ("terminal".into(), terminal.into()),
     ]);
-    assert_eq!(calls(plan, map), expected);
+    assert_eq!(map.surface_calls(plan), expected);
 }
 
 #[test]

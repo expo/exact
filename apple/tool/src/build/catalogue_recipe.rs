@@ -205,11 +205,6 @@ fn run_recipe_output(
             "cannot start {program}: {error}; check the pinned toolchain"
         ))
     })?;
-    reject_if!(!output.status.success() =>
-        "{program} {} refused ({}):\n{}\n{}",
-        args.join(" "),
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr));
+    reject_if!(!output.status.success() => crate::refused_step(program, args, &output));
     Ok(output)
 }
