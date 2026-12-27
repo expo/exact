@@ -13,7 +13,6 @@ const ENDINGS = {
   NetworkError: "unknown",
   NotReadableError: "unknown",
   OperationError: "unknown",
-  SyntaxError: "unknown",
   TimeoutError: "unknown",
 };
 const failure = (code, message) => Object.assign(Error(message), {code});
@@ -67,8 +66,10 @@ export function implementation({root}) {
       made = await win.navigator.credentials[method](request);
     } catch (error) {
       if (mine.signal.aborted) throw Error("Cancelled");
-      if (error instanceof TypeError) throw failure("invalidArgument", "Check the WebAuthn options.");
       const code = error?.name;
+      if (code === "SyntaxError" || code === "TypeError") {
+        throw failure("invalidArgument", "Check the WebAuthn options.");
+      }
       if (typeof code !== "string" || !Object.hasOwn(ENDINGS, code)) return answer("unknown");
       return answer(ENDINGS[code], {failure: {code}});
     } finally {

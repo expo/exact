@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { expect, test } from "bun:test";
 import { implementation } from "./passkeys.mjs";
 
@@ -83,18 +84,31 @@ test("an unavailable immediate request never opens an ordinary sheet", async () 
   }
 });
 
+function rejecting(error) {
+  const reject = async () => { throw error; };
+  const win = {
+    PublicKeyCredential: {parseCreationOptionsFromJSON: x => x, parseRequestOptionsFromJSON: x => x},
+    navigator: {credentials: {create: reject, get: reject}},
+  };
+  return implementation({root: {ownerDocument: {defaultView: win}}});
+}
+
+for (const error of [new DOMException("private", "SyntaxError"), runInNewContext("new TypeError()")]) {
+  test(error.name + " from the browser rejects invalid options", async () => {
+    const api = rejecting(error);
+    for (const method of ["create", "get"]) {
+      await expect(api[method]({options: "{}"})).rejects.toMatchObject({code: "invalidArgument"});
+    }
+  });
+}
+
 for (const [name, status] of Object.entries({
   NotAllowedError: "cancelled", AbortError: "cancelled", InvalidStateError: "exists",
   NotSupportedError: "unsupported", ConstraintError: "unsupported", SecurityError: "refused",
   UnknownError: "unknown", NotReadableError: "unknown", TimeoutError: "unknown",
 })) {
   test(name + " preserves only the browser's code", async () => {
-    const reject = async () => { throw new DOMException("private", name); };
-    const win = {
-      PublicKeyCredential: {parseCreationOptionsFromJSON: x => x, parseRequestOptionsFromJSON: x => x},
-      navigator: {credentials: {create: reject, get: reject}},
-    };
-    const api = implementation({root: {ownerDocument: {defaultView: win}}});
+    const api = rejecting(new DOMException("private", name));
     for (const method of ["create", "get"]) {
       expect(await api[method]({options: "{}"})).toEqual({
         status, failure: {code: name}, credential: null, prf: null, message: null,
