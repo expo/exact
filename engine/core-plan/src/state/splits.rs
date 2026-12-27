@@ -182,6 +182,34 @@ impl SavedPane {
     }
 }
 
+fn pane_request(style: &exact_core::PaneStyle) -> Option<PaneRequest> {
+    let presentation = style.presentation.as_ref().and_then(|word| {
+        word.with_str(|s| match s {
+            "modal" => Some(StackPresentation::Sheet),
+            "push" => Some(StackPresentation::Push),
+            "fullscreen" => Some(StackPresentation::FullScreen),
+            _ => None,
+        })
+    });
+    let mut request = PaneRequest {
+        presentation,
+        ..Default::default()
+    };
+    if let Some(word) = &style.split {
+        word.with_str(|s| match s {
+            "collapsed" => request.collapsed = true,
+            _ => {
+                request.width = s
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|w| w.is_finite() && *w > 0.)
+                    .map(|w| ((w + 0.5) as u32).max(1))
+            }
+        });
+    }
+    (request != PaneRequest::default()).then_some(request)
+}
+
 #[derive(Clone, Default)]
 pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
@@ -638,18 +666,11 @@ pub(super) fn route_columns(
         PropId::NavigationPresentation as u16,
     );
     if let Some(saved) = requests {
-        let staged = || sites.styles.iter().filter_map(|(&visit, style)| {
-            let presentation = style.presentation.as_ref().and_then(|word| word.with_str(|s| match s {
-                "modal" => Some(StackPresentation::Sheet),
-                "push" => Some(StackPresentation::Push),
-                "fullscreen" => Some(StackPresentation::FullScreen),
-                _ => None,
-            }));
-            let collapsed = style.split.as_ref().is_some_and(|word| *word == "collapsed");
-            let width = style.split.as_ref().and_then(|word| word.with_str(|s| s.parse().ok()));
-            let request = PaneRequest { presentation, collapsed, width };
-            (request != PaneRequest::default()).then_some((visit, request))
-        });
+        let staged = || {
+            sites.styles.iter().filter_map(|(&visit, style)| {
+                pane_request(style).map(|request| (visit, request))
+            })
+        };
         if !saved.iter().copied().eq(staged()) {
             *saved = staged().collect();
         }
