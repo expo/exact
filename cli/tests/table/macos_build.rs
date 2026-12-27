@@ -46,6 +46,7 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
     }
     assert_eq!(plan.result["dmg"], serde_json::Value::Null);
     assert_eq!(plan.result["dsym_archive"], serde_json::Value::Null);
+    assert_eq!(plan.result["compiler_work"], serde_json::Value::Null);
     assert_eq!(plan.result["symbol_archive"], serde_json::Value::Null);
     assert_eq!(plan.result["distributable"], serde_json::json!(false));
 

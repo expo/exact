@@ -144,6 +144,7 @@ fn check_damaged_bundle(build_image: bool) {
         piece: String::new(),
         no_std: false,
         dsym_archive: None,
+        compiler_work: dir.path().join("work"),
         executable_bytes: 0,
         bundle_bytes: 0,
         plan_digest: String::new(),

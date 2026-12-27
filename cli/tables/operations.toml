@@ -2613,6 +2613,7 @@ output = '''
     "privacy_manifest": { "type": ["string", "null"] },
     "symbol_archive": { "type": ["string", "null"] },
     "dsym_archive": { "type": ["string", "null"] },
+    "compiler_work": { "type": ["string", "null"] },
     "dmg": { "type": ["string", "null"] },
     "dmg_bytes": { "type": ["integer", "null"] },
     "notarized": { "type": "boolean" },
