@@ -255,6 +255,7 @@ import UIKit
       {
         return []
       }
+      var banner: UInt32?
       var modal: Any?
       func modalScoped(_ elements: [Any]) -> [Any] {
         guard
@@ -271,7 +272,12 @@ import UIKit
           let role = snapshot.role(id)
           let children = { accessContent(snapshot.children(id)) }
           // UIKit owns the presented subtree. A sheet asks for its own contents.
-          if nativeDialogOwnsAccessibility(id) { return id == root ? children() : [] }
+          if id != banner, nativeDialogOwnsAccessibility(id) { return id == root ? children() : [] }
+          if id == banner, role == .alert || role == .status, snapshot.name(id).isEmpty,
+            snapshot.text(id).isEmpty
+          {
+            return children()
+          }
           if spokenByParagraph(self, id, forAutomation) { return children() }
           if role == .separator && accessState(id) & SceneState.valued == 0
             && snapshot.name(id).isEmpty
@@ -362,6 +368,20 @@ import UIKit
         root.map { [$0] } ?? snapshot.all.filter { snapshot.parent($0) < 0 })
       if let modal = modal { return [modal] }
       return content
+        // A banner is a view of the page, sheet or dialog that it covers, so no other asks for it.
+        + openBanners(over: root).flatMap { id -> [Any] in
+          let parent = UInt32(exactly: snapshot.parent(id))
+          if let parent, accessPathHidden(parent, in: snapshot, covered: covered) { return [] }
+          banner = id
+          return accessContent([id])
+        }
+    }
+    private func openBanners(over root: UInt32?) -> [UInt32] {
+      #if ALERTS
+        return dialogues.banners(over: root)
+      #else
+        return []
+      #endif
     }
     private func nativeDialogOwnsAccessibility(_ id: UInt32) -> Bool {
       #if ALERTS
@@ -415,9 +435,12 @@ import UIKit
       #endif
     }
     #if STATUS_ANNOUNCEMENTS
-      // An alert can group a title and a description. Announce them together
+      private func groupsLiveText(_ id: UInt32, _ role: SceneRole) -> Bool {
+        role == .alert || (role == .status && nativeDialogOwnsAccessibility(id))
+      }
+      // A live panel can group a title and a description. Announce them together
       // without reading controls, hidden content or a nested live region twice.
-      private func alertText(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> String {
+      private func groupedText(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> String {
         var pending = [id]
         var parts: [String] = []
         while let child = pending.popLast() {
@@ -447,25 +470,23 @@ import UIKit
         guard role == .status || role == .alert, statusExposed(id, role, in: scene),
           accessState(id) & SceneState.liveOff == 0
         else { return nil }
-        var parent = scene.parent(id)
-        while parent >= 0 {
-          let ancestor = UInt32(parent)
-          guard covered?.contains(ancestor) != true else { return nil }
-          guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }
+        var at = Int64(id)
+        while at >= 0 {
+          let ancestor = UInt32(at)
+          if ancestor != id {
+            guard covered?.contains(ancestor) != true else { return nil }
+            guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }
+          }
           #if ALERTS
             if nativeDialogOwnsAccessibility(ancestor) {
-              guard let controller = dialogues.controllers[ancestor],
-                !(controller is UIAlertController),
-                controller.presentingViewController != nil, !controller.isBeingDismissed,
-                controller.viewIfLoaded?.window != nil
-              else { return nil }
+              guard dialogues.exposesLiveText(ancestor) else { return nil }
             }
           #endif
-          parent = scene.parent(ancestor)
+          at = scene.parent(ancestor)
         }
         return (
           node.generation,
-          role == .alert ? alertText(id, in: scene, covered: covered) : scene.text(id)
+          groupsLiveText(id, role) ? groupedText(id, in: scene, covered: covered) : scene.text(id)
         )
       }
       /// Debounces rapid streaming live-region announcements so 60 tokens/s updates
@@ -502,6 +523,18 @@ import UIKit
           if self.shouldAnnounceLiveText(id, text, settled: urgent, now: CACurrentMediaTime()) {
             self.postLiveText(text, urgent: urgent)
           }
+        }
+      }
+      /// A banner appears after the revision that wrote its texts, which could not announce them.
+      fileprivate func announceOpened(_ root: UInt32) {
+        guard let scene = snapshot else { return }
+        let covered = coveredControllerRoots(self)
+        for id in scene.subtree([root]) {
+          guard let (_, text) = liveText(id, in: scene, covered: covered),
+            shouldAnnounceLiveText(
+              id, text, settled: true, now: CACurrentMediaTime(), forceDuplicate: true)
+          else { continue }
+          postLiveText(text, urgent: liveTextInterrupts(id, in: scene))
         }
       }
       private func liveTextInterrupts(_ id: UInt32, in scene: Snapshot) -> Bool {
@@ -577,19 +610,21 @@ import UIKit
         func candidates(_ affected: [UInt32]) -> [UInt32] {
           var seen = Set<UInt32>()
           let changed = (inputs + affected).filter { seen.insert($0).inserted }
-          // A text-only patch need not repeat the containing alert row.
+          // A text-only patch need not repeat the containing live region.
           var parents = Set<UInt32>()
-          var alerts: [UInt32] = []
+          var groups: [UInt32] = []
           for id in changed where scene.node(id) != nil {
             var parent = scene.parent(id)
             while let ancestor = UInt32(exactly: parent), parents.insert(ancestor).inserted {
               let role = scene.role(ancestor)
-              if role == .alert && seen.insert(ancestor).inserted { alerts.append(ancestor) }
+              if groupsLiveText(ancestor, role) && seen.insert(ancestor).inserted {
+                groups.append(ancestor)
+              }
               if role.hidesChildren || role == .alert || role == .status { break }
               parent = scene.parent(ancestor)
             }
           }
-          return changed + alerts
+          return changed + groups
         }
         let before = scene.subtree(roots)
         #if AUTHORED_INERT
@@ -603,7 +638,9 @@ import UIKit
           uniqueKeysWithValues: previous.compactMap { id in
             liveText(id, in: scene, covered: previousCover).map { (id, $0) }
           })
-        let priorAlerts = previous.filter { scene.node($0) != nil && scene.role($0) == .alert }
+        let priorGroups = previous.filter {
+          scene.node($0) != nil && groupsLiveText($0, scene.role($0))
+        }
         return { inertNodes in
           let after = scene.subtree(roots)
           #if AUTHORED_INERT
@@ -611,7 +648,7 @@ import UIKit
           #else
             let scope = after
           #endif
-          let visits = candidates(scope + priorAlerts)
+          let visits = candidates(scope + priorGroups)
           #if DEVELOPMENT || STATUS_OBSERVATION
             let observation = argument("--observe-status")
           #endif
@@ -713,6 +750,9 @@ import UIKit
     }
   }
   func disposeAccess(_ view: SessionView) { view.clearAccessibilityState() }
+  #if STATUS_ANNOUNCEMENTS
+    @MainActor func announceBanner(_ view: SessionView, _ id: UInt32) { view.announceOpened(id) }
+  #endif
 #endif
 
 @MainActor

@@ -81,6 +81,7 @@ final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   var names: [UInt32: String] = [:]
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
+  func parent(_: UInt32) -> Int64 { -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func name(_ id: UInt32) -> String { names[id] ?? "Sheet" }

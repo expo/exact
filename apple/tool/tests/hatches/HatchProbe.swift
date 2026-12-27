@@ -162,7 +162,9 @@ func stringBytes(_ body: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 }
 
 final class DialogHost {
+  func exposesLiveText(_: UInt32) -> Bool { false }
   var controllers: [UInt32: UIViewController] = [:]
+  func banners(over _: UInt32?) -> [UInt32] { [] }
   var moving = false
   func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
   func activate(_ node: UInt32, value: String) -> Bool { false }

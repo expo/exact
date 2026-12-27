@@ -1,0 +1,33 @@
+component App:
+  state message = "Nothing saved"
+  state undone = 0
+  state restored = 0
+  action save:
+    message = "Card saved"
+    showPopover("saved")
+  action undo:
+    undone = undone + 1
+  action reset:
+    showPopover("reset")
+  action restore:
+    restored = restored + 1
+  view:
+    column width="100%" height="100%" box-sizing="border-box" padding=60 gap=12:
+      text `Undone ${undone}, restored ${restored}`
+      button "Save" press=save
+      button "Settings" command="show-modal" commandfor="settings"
+      button "Details" popovertarget="details"
+      column id="saved" role="status" popover="manual" position="absolute" left=20 bottom=60 padding=12 gap=8 background-color="Canvas":
+        text message
+        button "Undo" aria-keyshortcuts="Mod+U" press=undo
+        button "Hide" popovertarget="saved" popovertargetaction="hide"
+      column id="details" popover="auto" padding=20:
+        text "Every detail"
+      dialog id="settings" aria-label="Settings" closedby="any" height=420:
+        column padding=20 gap=12:
+          text `Restored ${restored}`
+          button "Reset" press=reset
+          button "Close" command="close" commandfor="settings"
+          column id="reset" popover="manual" role="alert" position="absolute" left=20 bottom=60 padding=12 gap=8 background-color="Canvas":
+            text "Settings were reset"
+            button "Restore" testId="restore" aria-keyshortcuts="Mod+R" press=restore
