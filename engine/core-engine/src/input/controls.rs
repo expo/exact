@@ -204,8 +204,13 @@ pub(super) fn settles_text(kind: Kind) -> bool {
 }
 
 /// `#rrggbb`, the value of a colour input.
-#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
-fn simple_color(text: &str) -> bool {
+#[cfg(any(
+    not(exact_core_product),
+    exact_date_input,
+    exact_color_input,
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
+pub(crate) fn simple_color(text: &str) -> bool {
     text.strip_prefix('#').is_some_and(|hex| {
         hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })

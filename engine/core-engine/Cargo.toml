@@ -58,6 +58,7 @@ event-streams = ["app-modules"]
 typed-drag = []
 form-controls = []
 painted-range = ["form-controls"]
+color-wells = ["form-controls", "exact-core-plan/color-wells"]
 # The pointer events of a range, for a host that sends each end of a press on its native slider.
 contact-input = ["form-controls", "exact-engine-api/contact-input"]
 # The declarations that a host reads when it samples transitions and keyframes itself.

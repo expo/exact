@@ -186,7 +186,7 @@ struct Interactions {
 fn command_control(name: &str) -> bool {
     matches!(
         name,
-        "select" | "checkbox" | "switch" | "range" | "date" | "time"
+        "select" | "checkbox" | "switch" | "range" | "date" | "time" | "color"
     ) || (cfg!(feature = "commands") && name == "file")
 }
 

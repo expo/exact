@@ -50,7 +50,10 @@ mod desktop {
 
     impl Picker {
         pub fn accepts(&self, text: &str) -> bool {
-            use crate::input::controls::{accepts_time, time_units};
+            use crate::input::controls::{accepts_time, simple_color, time_units};
+            if self.kind == Kind::Color {
+                return simple_color(text);
+            }
             accepts_time(self.kind, text, |id| {
                 let limit = match id {
                     PropId::Min => &self.min,
@@ -72,7 +75,7 @@ mod desktop {
             let target = self.form_target(node)?;
             let session = self.session.as_ref()?;
             let slot = session.shown_target(&self.view.numbers, node, target.generation)?;
-            let (kind @ (Kind::Date | Kind::Time | Kind::File), _) =
+            let (kind @ (Kind::Date | Kind::Time | Kind::File | Kind::Color), _) =
                 self.view.sites.site(session.core(), slot)?
             else {
                 return None;

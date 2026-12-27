@@ -409,7 +409,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut drawn = None;
         let title = match kind {
             #[cfg(feature="commands")]
-            Kind::Date | Kind::Time | Kind::File => {
+            Kind::Date | Kind::Time | Kind::File | Kind::Color => {
                 let Some(field) = host.engine.picker(node) else {
                     unsupported = Some(kind);
                     return false;
