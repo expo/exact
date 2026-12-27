@@ -13,7 +13,9 @@ publish = false
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
 exact-canonical = { path = ".." }
+exact-canonical-text = { path = "../text" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
+exact-core-layout = { path = "../../engine/core-layout" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-engine-api = { path = "../../engine/api" }
 exact-gpu-device = { path = "../../gpu/device" }
@@ -32,4 +34,4 @@ exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-metal = { path = "../../gpu/metal" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_native)", "cfg(exact_typography)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)"] }

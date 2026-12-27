@@ -25,6 +25,24 @@ pub(crate) const PLAYBACK_PERMISSIONS: [&str; 2] = [
     "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
 ];
 
+/// Whether the app has a table of strings for a language that reads from right to left.
+pub(crate) fn rtl_locale(plan: &exact_plan::Plan) -> bool {
+    plan.locales.iter().any(|table| table.rtl)
+}
+
+/// Require the `android:supportsRtl` that the host adds after the library manifest preview,
+/// and remove it. The remaining tree must still match that preview.
+pub(crate) fn rtl_tree(tree: &str) -> Result<String> {
+    let values = verify::attribute(tree, "      E: application ", "supportsRtl(0x010103af)");
+    reject_if!(values != Some(vec!["true"]) =>
+        "The app has a right-to-left language and the APK lacks android:supportsRtl=\"true\". Rebuild the APK.");
+    let row = "        A: http://schemas.android.com/apk/res/android:supportsRtl(";
+    Ok(tree
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with(row))
+        .collect())
+}
+
 /// Remove only the three host declarations added after the library manifest preview.
 /// The remaining tree must still match that preview, including other services.
 pub(super) fn playback_tree(tree: &str) -> Result<String> {

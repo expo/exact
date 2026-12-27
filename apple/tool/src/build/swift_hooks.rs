@@ -70,7 +70,8 @@ pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 pub use control_hooks::{
-    length_override, standalone_search_hooks, text_input_hints, HEADER_SELECTION,
+    emit_slider_limits, length_override, standalone_search_hooks, text_input_hints,
+    HEADER_SELECTION,
 };
 pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
 #[path = "field_hooks.rs"]
@@ -389,6 +390,7 @@ pub(super) struct SwiftHooks {
     pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub slider_limits: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,

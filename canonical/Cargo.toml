@@ -8,6 +8,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-canonical-text = { path = "text" }
 exact-gpu-device = { path = "../gpu/device" }
 exact-painted = { path = "../painted" }
 exact-scene = { path = "../scene" }
+
+[dev-dependencies]
+exact-layout = { path = "../layout/api" }

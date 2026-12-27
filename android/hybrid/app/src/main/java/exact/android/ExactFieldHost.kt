@@ -344,10 +344,7 @@ internal class ExactFieldHost(
 
     internal inner class FieldBinding(val id: Int, val view: GrowingEditText, val defaultKeyListener: KeyListener?) : CompositionBinding(), FieldSettlement {
         var generation: Int = Int.MIN_VALUE
-        var leftPx: Int = Int.MIN_VALUE
-        var topPx: Int = Int.MIN_VALUE
-        var widthPx: Int = -1
-        var heightPx: Int = -1
+        val bounds = FrameLayout.LayoutParams(0, 0, Gravity.LEFT or Gravity.TOP)
         var bgColor: Int = 0
         var bgColorSet: Boolean = false
         var radiusPx: Float = -1f
@@ -519,7 +516,12 @@ internal class ExactFieldHost(
 
             if (promptOnly) {
                 val fieldH = node.height.coerceAtLeast(44f)
-                syncPromptGeometry(binding, promptStackY, fieldH, density)
+                binding.position(
+                    0,
+                    (promptStackY * density).roundToInt(),
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    (fieldH * density).roundToInt().coerceAtLeast(1),
+                )
                 binding.view.alpha = placement.alpha
                 promptStackY += fieldH + 8f
             } else {
@@ -617,13 +619,14 @@ internal class ExactFieldHost(
         val density = context.resources.displayMetrics.density
         for ((id, binding) in bindings) {
             val edit = binding.view
+            val bounds = binding.bounds
             if (frame != null &&
                 outId != 0 &&
-                binding.leftPx != Int.MIN_VALUE &&
+                bounds.height > 0 &&
                 ExactPredictiveBack.isDescendantOrSelf(scene, id, outId)
             ) {
-                edit.pivotX = predictiveBackOutAbsXPx + frame.pivotXPx - binding.leftPx.toFloat()
-                edit.pivotY = predictiveBackOutAbsYPx + frame.pivotYPx - binding.topPx.toFloat()
+                edit.pivotX = predictiveBackOutAbsXPx + frame.pivotXPx - bounds.leftMargin.toFloat()
+                edit.pivotY = predictiveBackOutAbsYPx + frame.pivotYPx - bounds.topMargin.toFloat()
                 edit.scaleX = frame.outgoingScale
                 edit.scaleY = frame.outgoingScale
                 edit.translationX = frame.outgoingTxPx
@@ -637,10 +640,10 @@ internal class ExactFieldHost(
                     scene = scene,
                     fieldNodeId = id,
                     outgoingRootId = outId,
-                    fieldLeftPx = binding.leftPx,
-                    fieldTopPx = binding.topPx,
-                    fieldWidthPx = binding.widthPx,
-                    fieldHeightPx = binding.heightPx,
+                    fieldLeftPx = bounds.leftMargin,
+                    fieldTopPx = bounds.topMargin,
+                    fieldWidthPx = bounds.width,
+                    fieldHeightPx = bounds.height,
                     density = density,
                     outClip = scratch,
                     frame = frame,
@@ -707,6 +710,8 @@ internal class ExactFieldHost(
                     }
                     current?.view?.clipAccessibilityBounds(info)
                     current?.view?.describeInput(info)
+                    if (DESCRIPTIONS) scene.nodes[id]?.describe(info)
+                    if (TEXT_LANGUAGE) info.contentDescription = info.contentDescription?.let { scene.nodes[id]?.spoken(it) ?: it }
                     val testId = current?.testId.orEmpty()
                     if (testId.isNotEmpty()) info.viewIdResourceName = "$packageName:id/$testId"
                     if (current?.isReadonly == true) {
@@ -778,7 +783,7 @@ internal class ExactFieldHost(
         recordEngineText(binding, node.fieldText)
         bindings[id] = binding
         setEditTextSafely(binding, node.fieldText, preserveCursor = false)
-        rootLayout.addView(edit)
+        rootLayout.addView(edit, binding.bounds)
         if (NODE_VIEWS) canvasView?.nodeViews?.set(id, edit)
         if (NATIVE_CONTROLS) edit.standFor(id)
         return binding
@@ -963,21 +968,18 @@ internal class ExactFieldHost(
             (edit.viewportClip ?: Rect()).apply { set(left, top, right, bottom) }
         }
         if (!edit.backPreview) edit.clipBounds = edit.viewportClip
-        if (binding.leftPx != lPx || binding.topPx != tPx || binding.widthPx != wPx || binding.heightPx != hPx) {
-            val resized = binding.widthPx != wPx || binding.heightPx != hPx
-            binding.leftPx = lPx
-            binding.topPx = tPx
-            binding.widthPx = wPx
-            binding.heightPx = hPx
-            val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
-                ?: FrameLayout.LayoutParams(wPx, hPx)
-            lp.width = wPx
-            lp.height = hPx
-            lp.leftMargin = lPx
-            lp.topMargin = tPx
-            // Measuring an editor scrolls its text back to the caret. A move alone does not need it.
-            if (resized || edit.parent !== rootLayout) edit.layoutParams = lp else rootLayout.requestLayout()
-        }
+        binding.position(lPx, tPx, wPx, hPx)
+    }
+
+    private fun FieldBinding.position(left: Int, top: Int, width: Int, height: Int) {
+        val resized = bounds.width != width || bounds.height != height
+        if (!resized && bounds.leftMargin == left && bounds.topMargin == top) return
+        bounds.width = width
+        bounds.height = height
+        bounds.leftMargin = left
+        bounds.topMargin = top
+        // Measuring an editor scrolls its text back to the caret. A move alone does not need it.
+        if (resized || view.parent !== rootLayout) view.layoutParams = bounds else rootLayout.requestLayout()
     }
 
     /** The field of an alert has no canvas. Accessibility services reach it while the alert is in front. */
@@ -1048,6 +1050,7 @@ internal class ExactFieldHost(
             binding.contentDesc = desc
             edit.contentDescription = desc.ifEmpty { null }
         }
+        if (DESCRIPTIONS && !axHidden) node.tellDescription(edit)
         val fSize = if (node.fontSize > 0f) node.fontSize else 14f
         if (binding.fontSize != fSize) {
             binding.fontSize = fSize
@@ -1119,7 +1122,7 @@ internal class ExactFieldHost(
         }
         if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
         // Let EditText use extended padding to hide a partial second line.
-        val limit = textareaLineLimit(edit, binding.heightPx - top - inset)
+        val limit = textareaLineLimit(edit, binding.bounds.height - top - inset)
         if (edit.maxLines != limit) edit.maxLines = limit
     }
 
