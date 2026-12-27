@@ -234,11 +234,11 @@ internal open class PillEditText(context: Context) : EditText(context) {
         canvas.restore()
     }
 
-    /** Draw again the pills whose picture has arrived. Setting a span again makes Android draw its line. */
-    internal fun redrawPills() {
+    /** Draw again the pills whose picture is in [urls]. Setting a span again makes Android draw its line. */
+    internal fun redrawPills(urls: List<String>) {
         val text = text ?: return
         for (pill in text.pills(0, text.length)) {
-            if (pill.atom!!.isSymbol || pill.atom.picture.isEmpty()) continue
+            if (pill.atom!!.isSymbol || pill.atom.picture !in urls) continue
             text.setSpan(pill, text.getSpanStart(pill), text.getSpanEnd(pill), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
@@ -252,6 +252,8 @@ internal open class PillEditText(context: Context) : EditText(context) {
         if (wanted == pillsFor) return
         pillsFor = wanted
         val old = text.pills(0, source.length).associateBy { text.rangeOf(it) }.toMutableMap()
+        // The editor gives its colour to its own paint only when it draws.
+        val ink = TextPaint(paint).also { it.color = currentTextColor }
         val new = atoms?.tokens(source).orEmpty().mapNotNull { token ->
             val atom = atoms!!.atom(token.look, size, token.name)
             val rtl = if (atom.direction == 0) source.isRtlAt(token.range.first) else atom.direction == 2
@@ -260,7 +262,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
                 size, typeface, letterSpacing, textLocales, currentTextColor, limit,
             )
             if (old[token.range]?.style == style) old.remove(token.range).let { null }
-            else token.range to PillSpan(style, TextPaint(paint), density, atom, icons)
+            else token.range to PillSpan(style, ink, density, atom, icons)
         }
         if (old.isEmpty() && new.isEmpty()) return
         old.values.forEach(text::removeSpan)
@@ -287,4 +289,4 @@ internal fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {
     binding.view.setPills(node.fieldAtoms, (node.width * density).toInt(), node.fieldFontSize, density, icons)
 }
 
-internal fun ExactFieldHost.redrawPills() = bindings.values.forEach { it.view.redrawPills() }
+internal fun ExactFieldHost.redrawPills(urls: List<String>) = bindings.values.forEach { it.view.redrawPills(urls) }

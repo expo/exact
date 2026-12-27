@@ -4,6 +4,9 @@ import android.app.Activity
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.text.SpanWatcher
+import android.text.Spannable
+import android.text.Spanned
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.KeyEvent
@@ -285,6 +288,37 @@ class FieldAtomsTest {
         assertEquals(edit.letterSpacing, paint().letterSpacing, 0f)
     }
 
+    @Test fun aPillTakesTheColourOfItsField() {
+        val style = AtomSpan::class.java.getDeclaredField("style").apply { isAccessible = true }
+        val ink = { (style.get(edit.text!!.getSpans(0, 8, AtomSpan::class.java).single()) as TextPaint).color }
+        field.textColor = 0xFF336699.toInt()
+        field.textFlags = 16
+        open("a @ada b")
+        assertEquals(0xFF336699.toInt(), ink())
+        field.textFlags = 0
+        fields.sync(darkMode = true)
+        assertEquals(edit.currentTextColor, ink())
+        fields.sync(darkMode = false)
+        assertEquals(edit.currentTextColor, ink())
+    }
+
+    @Test fun onlyThePillsOfAPictureThatArrivedAreDrawnAgain() {
+        open("a @ada b", row("@ada").replace(",0,\"\",", ",1,\"a.png\","))
+        var drawn = 0
+        val watcher = object : SpanWatcher {
+            override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {}
+            override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) {}
+            override fun onSpanChanged(text: Spannable, what: Any, os: Int, oe: Int, ns: Int, ne: Int) {
+                if (what is AtomSpan) drawn++
+            }
+        }
+        edit.text!!.setSpan(watcher, 0, edit.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        fields.redrawPills(listOf("b.png"))
+        assertEquals(0, drawn)
+        fields.redrawPills(listOf("b.png", "a.png"))
+        assertEquals(1, drawn)
+    }
+
     /** An icon that has to load asks for its picture, and a filled pill still shows that it is selected. */
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aPillDrawsOverTheHighlightAndAsksForItsPicture() {
@@ -298,7 +332,7 @@ class FieldAtomsTest {
         val (x, y) = (pill.box.left + edit.compoundPaddingLeft + 2).toInt() to (pill.box.centerY() + edit.extendedPaddingTop).toInt()
         assertTrue(plain.getPixel(x, y) != picture().getPixel(x, y))
         assertEquals("a.png", pill.atom!!.picture)
-        edit.redrawPills()
+        edit.redrawPills(listOf("a.png"))
         assertEquals("a [<@ada>] b", shown())
     }
 

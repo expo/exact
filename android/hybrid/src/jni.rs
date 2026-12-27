@@ -256,6 +256,10 @@ unsafe fn try_read_jstring(env: JNIEnv, s: JString) -> Option<String> {
 }
 
 unsafe fn try_read_jstring_utf16(env: JNIEnv, s: JString) -> Option<String> {
+    crate::fields::decode_utf16_strict(&try_read_utf16(env, s)?)
+}
+
+unsafe fn try_read_utf16(env: JNIEnv, s: JString) -> Option<Vec<u16>> {
     if s.is_null() {
         return None;
     }
@@ -266,7 +270,7 @@ unsafe fn try_read_jstring_utf16(env: JNIEnv, s: JString) -> Option<String> {
         return None;
     }
     if len == 0 {
-        return Some(String::new());
+        return Some(Vec::new());
     }
     let mut units = vec![0u16; len as usize];
     let region_fn: extern "C" fn(JNIEnv, JString, JSize, JSize, *mut u16) =
@@ -275,7 +279,7 @@ unsafe fn try_read_jstring_utf16(env: JNIEnv, s: JString) -> Option<String> {
     if raw::exception_pending(env) {
         return None;
     }
-    crate::fields::decode_utf16_strict(&units)
+    Some(units)
 }
 
 unsafe fn read_jstring(env: JNIEnv, s: JString) -> String {
@@ -1100,11 +1104,9 @@ pub unsafe extern "C" fn Java_exact_android_AtomNative_tokens(
     kinds: JString,
     faces: JString,
 ) -> JString {
-    let [source, kinds, faces] = [source, kinds, faces].map(|text| read_jstring(env, text));
-    new_jstring(
-        env,
-        &exact_markdown::wire::atoms(&source, &kinds, &faces, true),
-    )
+    let source = try_read_utf16(env, source).unwrap_or_default();
+    let [kinds, faces] = [kinds, faces].map(|text| read_jstring(env, text));
+    new_jstring(env, &crate::fields::atoms(&source, &kinds, &faces))
 }
 
 session_jni!(Java_exact_android_Native_nativeEvent(

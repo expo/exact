@@ -33,4 +33,4 @@ internal inline fun CanvasPrimitives.textLeading(node: SceneNode, layout: Static
 internal inline fun SceneNode.atomNamed(action: Int): Atom? = null
 internal inline fun SpannableStringBuilder.appendMeasured(piece: String, style: LabelPaint, limit: Int, density: Float) {}
 internal inline fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {}
-internal inline fun ExactFieldHost.redrawPills() {}
+internal inline fun ExactFieldHost.redrawPills(urls: List<String>) {}

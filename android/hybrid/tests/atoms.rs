@@ -181,6 +181,15 @@ component App:
     assert_eq!((gap(2), gap(13)), (Ok(0f32), Ok(0.25f32)));
 
     let tables = [0, 1].map(|at| table[at].as_str().unwrap());
-    let found = exact_markdown::wire::atoms("hi @sam now", tables[0], tables[1], true);
-    assert_eq!(found, r#"[[3,7,1,"Sam Lee","Sam Lee"]]"#);
+    let sam = r#"[[3,7,1,"Sam Lee","Sam Lee"]]"#;
+    let whole: Vec<u16> = "hi @sam now".encode_utf16().collect();
+    let mut half = whole.clone();
+    // Half of an emoji takes the place of the `h`.
+    half[0] = 0xD83D;
+    for source in [whole, half] {
+        assert_eq!(
+            exact_android::fields::atoms(&source, tables[0], tables[1]),
+            sam
+        );
+    }
 }

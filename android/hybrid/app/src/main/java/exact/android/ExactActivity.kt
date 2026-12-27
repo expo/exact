@@ -117,8 +117,8 @@ open class ExactActivity : CaptureActivity() {
     private val flushImagesRunnable = Runnable {
         if (scene.takeReadyImages(images, readyImageUrls)) {
             canvasView.invalidate()
-            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases()
-            if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills()
+            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases(readyImageUrls)
+            if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills(readyImageUrls)
         }
     }
 
