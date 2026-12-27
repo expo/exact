@@ -998,7 +998,7 @@ test "Two fingers enlarge the photo" on web:
 - **The pointer stays where a step leaves it.** After `hover`, compare a [screenshot](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) to check the `:hover` style.
 - **A key goes to the element with the focus.** Press the element first, or name the page’s `main` when nothing has the focus. A key held with `for` or `down` doesn’t repeat.
 - **A drag uses one finger unless you add `mouse`.** Its times pass in the browser and on the page’s clock. A finger’s drag scrolls the page unless the element sets `touch-action`.
-- **`during` checks a drag before the pointer lifts.** Write up to 32 checks in quotes after a move: `expect state`, `expect tree` or `expect text`. `clock +500` moves the page’s clock there.
+- **`during` checks a drag before the pointer lifts.** Write up to 32 checks in quotes after a move: `expect state`, `expect tree` or `expect text`. `clock data`, `clock settle` and `clock +500` also work there.
 - **A pinch uses two fingers.** They spread or close inside the visible part of the element. The element needs room for both.
 - **`into keyboard` needs the focus in a text field.** The finger can then end below the page. The test’s browser shows no keyboard, so the page keeps its size.
 - **Paths of files start at the test file’s directory** and can’t leave it.

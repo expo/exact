@@ -592,6 +592,7 @@ component App:
       input bind=draft aria-label="Draft" testId="draft" height=30
       input type="checkbox" aria-label="Agree" testId="agree"
       box testId="talk" width=200 height=200 touch-action="none" pointermove=move pointerup=up
+      box testId="below" width=200 height=200
 "#;
     let suite = r#"answer fetch "https://api.example.com/note" with 200 {"text":"Tea"}
 test "each move":
@@ -601,6 +602,11 @@ test "each move of a mouse":
   expect tree has "lifted"
 test "the clock moves under the finger":
   tap "pad" drag 40 20 from 10 10 during "expect state late == false" "clock +500" "expect state late == true"
+test "a reply lands before the clock moves":
+  tap "pad" drag 40 20 from 10 10 during "clock +500" "expect state late == true"
+test "a held reply lands before the clock moves":
+  before data
+  tap "pad" drag 40 20 from 10 10 during "clock +500" "expect state late == true"
 test "a wrong place":
   tap "pad" drag 40 20 from 10 10 during "expect state at == \"30,30\"" then -20 0 // wrong: got "50,30"
   expect state at == "30,30"
@@ -612,6 +618,15 @@ test "into the keyboard":
   expect focused "draft"
   type "draft" " and bread" append
   expect text "draft" == "Soup and bread"
+test "to a place under the keyboard":
+  size 300x420
+  tap "draft"
+  tap "talk" drag to "below" into keyboard during "expect state at == \"100,300\""
+  expect tree has "lifted"
+test "to a place below the page":
+  size 300x420
+  tap "draft"
+  tap "talk" drag to "below" // wrong: outside the viewport
 test "no keyboard":
   tap "talk" drag 0 200 into keyboard // wrong: needs the focus in a text field
 test "a checkbox opens no keyboard":
@@ -648,6 +663,10 @@ fn seeded_web_pinches_use_two_fingers() {
         box testId="sheet" width=300 height=100
       button "Ask" press=ask testId="ask"
       box testId="dot" width=3 height=3
+      box testId="tall" width=3 height=80 gesture="photo-transform(min-scale=0.25, max-scale=8); pinch(min-delta=0); simultaneous(0, 1)" transformrelease=scaled
+      column width=200 height=40 position="relative":
+        box testId="under" width=200 height=40
+        box testId="cover" position="absolute" left=130 top=0 width=70 height=40
       button "Off" testId="off" disabled=true width=100 height=40
 "#;
     let module = r#"let seen: number[] = [];
@@ -673,6 +692,11 @@ test "the content of a scroll grows":
 test "a wrong scale":
   tap "photo" pinch 3
   expect state scale == 200 // wrong: 300
+test "one above the other":
+  tap "tall" pinch 2
+  expect state scale == 200
+test "a covered finger":
+  tap "under" pinch 2 // wrong: another element takes one of the two fingers
 test "no room":
   tap "dot" pinch 2 // wrong: no room
 test "disabled":

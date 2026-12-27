@@ -859,9 +859,9 @@ test "The card follows the finger" on web:
   expect state left == 0
 ```
 
-`into keyboard` is for a finger that ends on the software keyboard. The focus must be in a text
-field, and the drag can end below the page. The test's browser shows no keyboard, so the page
-keeps its size.
+`into keyboard` is for a finger that ends on the software keyboard, so `mouse` cannot stand with
+it. The focus must be in a text field, and the drag can end below the page. The test's browser
+shows no keyboard, so the page keeps its size.
 
 In a browser the times in a drag or in `for` pass both for the person and on the page's
 clock, up to 20,000 milliseconds each. A finger's drag scrolls the page unless the node sets

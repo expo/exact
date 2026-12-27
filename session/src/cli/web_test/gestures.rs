@@ -53,7 +53,7 @@ pub(super) fn read<'a>(step: &'a Step, root: &Path) -> Option<Result<Gesture<'a>
                 "type",
                 target,
                 json!({"text":text,"append":append}),
-            )))
+            )));
         }
         Step::TypeRefusal {
             target,
@@ -294,6 +294,11 @@ impl<'a> Gesture<'a> {
             }
         };
         for event in self.events {
+            if matches!(event, Event::Clock(_) | Event::Check(..)) {
+                // The app gets its replies first, as after a whole input.
+                requests.serve(browser, journal, true)?;
+                requests.release(browser, journal)?;
+            }
             match event {
                 Event::Send(event) => {
                     ask(browser, &event)?;
@@ -308,8 +313,6 @@ impl<'a> Gesture<'a> {
                 }
                 Event::Clock(by) => requests.clock(browser, journal, by)?,
                 Event::Check(span, check) => {
-                    requests.serve(browser, journal, true)?;
-                    requests.release(browser, journal)?;
                     match check.execute(browser, journal, requests, inputs, remembered) {
                         // The pointer still lifts, so that later steps find the page as it would be.
                         Err(Problem::Failed(why)) => requests.missed.push((span, why)),
