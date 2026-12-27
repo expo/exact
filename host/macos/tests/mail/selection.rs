@@ -360,7 +360,7 @@ fn markdown_task_boxes_on_appkit() {
         false,
         "Tasks",
         r#"component App:
-  state draft = "🌊\n- [ ] Send the notes to everyone who came to the meeting\n- [X] Book the rooms"
+  state draft = "🌊\n- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\n  continuation"
   state edits = 0
   action edit(value: string):
     draft = value

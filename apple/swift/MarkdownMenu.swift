@@ -106,9 +106,10 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
         let source = textStorage.string
         let found = await Task.detached(priority: .userInitiated) { () -> [MarkdownTask] in
           guard source.utf8.contains(UInt8(ascii: "[")), let result = runMarkdown(source, []),
-            let paragraphs = result["p"] as? [[Int]], let content = result["content"] as? [Int]
+            let paragraphs = result["p"] as? [[Int]], let content = result["content"] as? [Int],
+            let hidden = result["h"] as? [[Int]], let spans = result["s"] as? [[Any]]
           else { return [] }
-          return MarkdownTask.read(source, paragraphs, content)
+          return MarkdownTask.read(source, paragraphs, content, hidden, spans)
         }.value
         guard showsTasks, source.utf8.elementsEqual(textStorage.string.utf8) else { continue }
         present(found)
@@ -123,15 +124,13 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     tasks = found
     prefixes = Dictionary(
       uniqueKeysWithValues: found.map { ($0.prefix.location, $0.prefix.length) })
-    installParagraphs()
-    // Invalidating layout alone leaves TextKit's cached paragraphs intact.
-    textStorage.edited(.editedAttributes, range: NSRange(0..<textStorage.length), changeInLength: 0)
+    installParagraphs(tasksChanged: true)
     setNeedsLayout()
   }
 
   // A field can already have a delegate that draws pills. Style its layout copy
   // so typing, copying and composition always use the original source.
-  private func installParagraphs() {
+  private func installParagraphs(tasksChanged: Bool = false) {
     guard let content = textLayoutManager?.textContentManager as? NSTextContentStorage else {
       return
     }
@@ -140,7 +139,11 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     } else if content.delegate !== self {
       backing = content.delegate
       content.delegate = self
+    } else if !tasksChanged {
+      return
     }
+    // TextKit may have cached a paragraph while the pill delegate was installed.
+    textStorage.edited(.editedAttributes, range: NSRange(0..<textStorage.length), changeInLength: 0)
   }
 
   func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange)
@@ -218,7 +221,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
       let word = (textStorage.string as NSString).substring(with: marked)
       let selection = selectedRange
       delegate = nil
-      changeMark(textStorage, undoManager, range, value)
+      changeMark(textStorage, undoManager, range, value, marked: marked)
       if markedTextRange == nil {
         undoManager?.disableUndoRegistration()
         selectedRange = marked

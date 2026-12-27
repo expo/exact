@@ -40,6 +40,9 @@ extension ExactMacAppDelegate {
     check(
       first.accessibilityLabel() == "Send the notes to everyone who came to the meeting",
       "task name")
+    check(
+      boxes()[1].accessibilityLabel() == "Book the rooms",
+      "task label includes markup or continuation")
     check(first.frame.maxY <= boxes()[1].frame.minY, "adjacent task targets overlap")
     let screen = editor.firstRect(
       forCharacterRange: (original as NSString).range(of: "Send"), actualRange: nil)

@@ -118,13 +118,36 @@ struct MarkdownTask: Sendable, Equatable {
   let label: String
   let checked: Bool
 
-  static func read(_ source: String, _ paragraphs: [[Int]], _ content: [Int]) -> [Self] {
+  static func read(
+    _ source: String, _ paragraphs: [[Int]], _ content: [Int], _ hidden: [[Int]], _ spans: [[Any]]
+  ) -> [Self] {
+    guard paragraphs.contains(where: { $0.count == 6 && $0[2] == 4 }) else { return [] }
+    // The active paragraph reveals the same delimiters as marker spans.
+    var syntax = IndexSet()
+    for pair in hidden where pair.count == 2 { syntax.insert(integersIn: pair[0]..<pair[1]) }
+    for span in spans where span.count == 4 {
+      if let bits = span[2] as? Int, bits & 64 != 0, let lo = span[0] as? Int,
+        let hi = span[1] as? Int
+      {
+        syntax.insert(integersIn: lo..<hi)
+      }
+    }
     let text = source as NSString
     return zip(paragraphs, content).compactMap { p, word in
       guard p.count == 6, p[2] == 4, p[0] < word, word <= p[1], p[1] <= text.length
       else { return nil }
-      let label = text.substring(with: NSRange(word..<p[1]))
-      return Self(prefix: NSRange(p[0]..<word), label: label, checked: p[3] == 1)
+      var end = 0
+      text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: word, length: 0))
+      end = min(end, p[1])
+      var label = ""
+      var cursor = word
+      for marker in syntax.rangeView(of: word..<end) {
+        label += text.substring(with: NSRange(cursor..<marker.lowerBound))
+        cursor = marker.upperBound
+      }
+      label += text.substring(with: NSRange(cursor..<end))
+      return Self(
+        prefix: NSRange(p[0]..<word), label: label.isEmpty ? "Task" : label, checked: p[3] == 1)
     }
   }
 
@@ -184,12 +207,26 @@ extension NSMutableParagraphStyle {
 }
 
 extension MarkdownTaskEditor {
-  func changeMark(_ storage: NSTextStorage, _ undo: UndoManager?, _ range: NSRange, _ value: String)
-  {
+  func changeMark(
+    _ storage: NSTextStorage, _ undo: UndoManager?, _ range: NSRange, _ value: String,
+    marked: NSRange? = nil
+  ) {
     guard NSMaxRange(range) <= storage.length else { return }
     let before = (storage.string as NSString).substring(with: range)
-    undo?.registerUndo(withTarget: self) { editor in
-      MainActor.assumeIsolated { editor.replaceMark(range, with: before) }
+    // Committing or undoing a candidate can move every task that follows it.
+    // Measure those marks from the end that the input method leaves alone.
+    let tail = marked.flatMap {
+      NSMaxRange($0) <= range.location ? storage.length - range.location : nil
+    }
+    undo?.registerUndo(withTarget: self) { [weak storage] editor in
+      MainActor.assumeIsolated {
+        guard let storage else { return }
+        let start = tail.map { storage.length - $0 } ?? range.location
+        guard start >= 0, start < storage.length else { return }
+        let mark = NSRange(location: start, length: 1)
+        guard (storage.string as NSString).substring(with: mark) == value else { return }
+        editor.replaceMark(mark, with: before)
+      }
     }
     storage.replaceCharacters(in: range, with: value)
   }

@@ -21,7 +21,7 @@ private struct MacMarkdownStyle: Sendable {
       let hidden = result["h"] as? [[Int]], let replaced = result["r"] as? [[Any]]
     else { return nil }
     self.paragraphs = paragraphs
-    self.tasks = MarkdownTask.read(source, paragraphs, content)
+    self.tasks = MarkdownTask.read(source, paragraphs, content, hidden, spans)
     self.content = content
     self.hidden = hidden
     let length = source.utf16.count

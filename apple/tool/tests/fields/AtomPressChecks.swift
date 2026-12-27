@@ -186,7 +186,8 @@ extension AtomPressChecks {
       check(false, "missing task checkboxes")
       return finish()
     }
-    let original = "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book the rooms"
+    let original =
+      "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation"
     let checked = original.replacingOccurrences(of: "[ ]", with: "[x]")
     let range = (original as NSString).range(of: "Book")
     area.selectedRange = range
@@ -196,7 +197,16 @@ extension AtomPressChecks {
         && !first.isSelected && boxes()[1].isSelected,
       "task label or state")
     check(first.frame.maxY <= boxes()[1].frame.minY, "overlap \(first.frame), \(boxes()[1].frame)")
+    check(
+      boxes()[1].accessibilityLabel == "Book the rooms",
+      "task label includes markup or continuation")
+    // Reapply the atom faces and let TextKit cache the new colour before the next layout.
+    (area as? AtomTextArea)?.applyAtoms()
+    area.textColor = .red
     let layout = area.textLayoutManager!
+    _ = layout.textLayoutFragment(for: layout.documentRange.location)
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
     let line =
       layout.textLayoutFragment(for: layout.documentRange.location)?.textElement as? NSTextParagraph
     let color =
@@ -293,22 +303,45 @@ extension AtomPressChecks {
         "press on \(source.debugDescription) made \(area.text.debugDescription), mark \(String(describing: area.markedTextRange))"
       )
       self.check(area.selectedRange == selection, "press moved the caret in the marked word")
-      area.setMarkedText("文字", selectedRange: NSRange(location: 2, length: 0))
-      self.check(area.text == expected.replacingOccurrences(of: "字", with: "文字"), "lost candidate")
       self.wait({ self.boxes().last?.isSelected == true }) {
-        // UIKit can keep the marked word while the selection moves outside it.
-        let before = NSRange(location: 0, length: 0)
-        area.selectedRange = before
-        self.check(area.markedTextRange != nil, "moving the caret ended composition")
-        self.check(self.boxes().last?.accessibilityActivate() == true, "press before commit")
+        area.insertText("文字")
         self.check(
-          area.selectedRange == before
-            && area.markedTextRange.flatMap { area.text(in: $0) } == "文字",
-          "press moved the caret or lost the marked word")
-        area.unmarkText()
-        area.resignFirstResponder()
-        self.recycle(area)
+          area.text == expected.replacingOccurrences(of: "字", with: "文字"), "lost candidate")
+        self.wait({ area.markedTextRange == nil }) {
+          self.undoAfterCommit(area, position)
+        }
       }
+    }
+  }
+
+  private func undoAfterCommit(_ area: UITextView, _ position: Int) {
+    let committed = area.text!
+    let original = committed.replacingOccurrences(of: "文字", with: "")
+    let history = area.undoManager
+    history?.undo()
+    check(area.text == original, "Undo should remove the committed word")
+    history?.undo()
+    check(
+      area.text == original.replacingOccurrences(of: "[x] Book", with: "[ ] Book"),
+      "Undo missed the task after composition: \(area.text!)")
+    history?.redo()
+    history?.redo()
+    check(area.text == committed, "Redo lost the word or the task")
+    area.selectedRange = NSRange(location: position, length: 2)
+    area.setMarkedText("文字", selectedRange: NSRange(location: 2, length: 0))
+    wait({ self.boxes().last?.isSelected == true }) {
+      // UIKit can keep the marked word while the selection moves outside it.
+      let before = NSRange(location: 0, length: 0)
+      area.selectedRange = before
+      self.check(area.markedTextRange != nil, "moving the caret ended composition")
+      self.check(self.boxes().last?.accessibilityActivate() == true, "press before commit")
+      self.check(
+        area.selectedRange == before
+          && area.markedTextRange.flatMap { area.text(in: $0) } == "文字",
+        "press moved the caret or lost the marked word")
+      area.unmarkText()
+      area.resignFirstResponder()
+      self.recycle(area)
     }
   }
 
