@@ -645,7 +645,8 @@ pub(crate) fn field_selection(plan: &Plan) -> bool {
 }
 
 pub(crate) fn smart_typing(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::SmartQuotes, PropId::SmartDashes])
+    use PropId::{SmartDashes, SmartInsertDelete, SmartQuotes};
+    native_property(plan, &[SmartQuotes, SmartDashes, SmartInsertDelete])
 }
 
 pub fn writing_suggestions(plan: &Plan) -> bool {

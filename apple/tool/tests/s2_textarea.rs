@@ -171,6 +171,13 @@ fn seeded_sources(
         "only a changed smart typing setting must refresh editor 1",
     );
     seed(
+        "kept-spaces",
+        "Links.swift",
+        "|| input.smartInsertDeleteType != spacing",
+        "|| !$active && input.smartInsertDeleteType != spacing",
+        "only a changed smart typing setting must refresh editor 1",
+    );
+    seed(
         "kept-predictions",
         "Links.swift",
         "(input.inlinePredictionType == .no) != off",
@@ -180,8 +187,8 @@ fn seeded_sources(
     seed(
         "secure-quotes",
         "Links.swift",
-        "r.secure != 0 ? 3 : r.substitutions_off",
-        "r.secure != 0 && !$active ? 3 : r.substitutions_off",
+        "r.secure != 0 ? 19 : r.substitutions_off",
+        "r.secure != 0 && !$active ? 19 : r.substitutions_off",
         "reapplying identical secure input traits must not reload the keyboard",
     );
     seed(
@@ -733,6 +740,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("tests/s2_textarea/SplitSelection.swift"));
     sources.push(manifest.join("tests/s2_textarea/MarkdownCommands.swift"));
     sources.push(manifest.join("tests/s2_textarea/Spacing.swift"));
+    sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
     sources.push(manifest.join("../selection/TextReplacement.swift"));
     sources.push(manifest.join("../selection/MarkdownEdit.swift"));
     sources.push(manifest.join("../selection/BlockMove.swift"));

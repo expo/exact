@@ -244,7 +244,8 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     let off = |prop: PropId, on| u32::from(!props.flag(prop as u16).unwrap_or(on));
     row.substitutions_off = off(PropId::SmartQuotes, typed)
         | off(PropId::SmartDashes, typed) << 1
-        | off(PropId::TextReplacement, true) << 2;
+        | off(PropId::TextReplacement, true) << 2
+        | off(PropId::SmartInsertDelete, true) << 4;
     if crate::support::WRITING_SUGGESTIONS
         && read(PropId::WritingSuggestions)?.as_deref() == Some("false")
     {
