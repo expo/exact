@@ -186,6 +186,13 @@ internal class NativeBinding(
     var tag: String = ""
     var lastPropsJson: String = ""
     var instance: ExactNativeInstance? = null
+        set(value) {
+            field = value
+            colours = null
+        }
+
+    /** What the instance was last told. */
+    var colours: NativeColours? = null
     var mountedView: View? = null
     var nonce: Long = 0L
     var shown: NativeViewProjection? = null

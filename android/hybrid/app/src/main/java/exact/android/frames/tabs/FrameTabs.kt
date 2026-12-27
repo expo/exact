@@ -1,6 +1,9 @@
 package exact.android
 
+import android.os.Message
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
@@ -14,6 +17,7 @@ import androidx.webkit.WebViewFeature
 internal fun prepareTab(
     web: WebView, page: FrameDocument, hear: (String, String, (String) -> Unit) -> Unit,
 ): String? {
+    if (page.partition == "?") return "A partition is `persist:` and 1 to 64 of A-Z a-z 0-9 . _ -"
     val needs = buildList {
         if (page.partition.isNotEmpty()) add(WebViewFeature.MULTI_PROFILE)
         if (page.origins.isNotEmpty()) {
@@ -42,6 +46,37 @@ internal fun prepareTab(
 /** WebView writes cookies about every 30 seconds, and the app can end before that. */
 internal fun saveTab(page: FrameDocument) {
     if (page.partition.isNotEmpty()) ProfileStore.getInstance().getProfile(page.profile)?.cookieManager?.flush()
+}
+
+/**
+ * A view for the window that a tab asks for. It loads nothing, and only learns the address for
+ * [open], which gets null for an address that is not http or https.
+ */
+internal fun windowOf(tab: WebView, page: FrameDocument, asked: Message, open: (String?) -> Unit): WebView? {
+    val window = WebView(tab.context)
+    // A window has the profile of the tab that asks for it.
+    WebViewCompat.setProfile(window, page.profile)
+    window.settings.blockNetworkLoads = true
+    window.webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            // A page can open `about:blank` and give the window its address later.
+            if (request.url.scheme != "about") open(request.url.toString().takeIf { FrameDocument.link(request.url.scheme) })
+            return true
+        }
+    }
+    (asked.obj as WebView.WebViewTransport).webView = window
+    asked.sendToTarget()
+    return window
+}
+
+/** Empties the storage that the pages of this partition share, and then runs [done]. */
+internal fun clearTab(page: FrameDocument, done: () -> Unit) {
+    val profile = ProfileStore.getInstance().getOrCreateProfile(page.profile)
+    profile.webStorage.deleteAllData()
+    profile.cookieManager.removeAllCookies {
+        profile.cookieManager.flush()
+        done()
+    }
 }
 
 private val FrameDocument.profile get() = "exact.$partition"
