@@ -749,6 +749,7 @@ fn changing_modes_refuse_incompatible_binding_shapes_by_name() {
 #[test]
 #[ignore = "browser publication matrix"]
 fn trapping_pin_publications() {
+    use exact_engine_api::{Event, Verdict};
     let out = std::path::PathBuf::from(std::env::var_os("EXACT_MODE_PINS_OUT").unwrap());
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("trap");
@@ -769,6 +770,47 @@ fn trapping_pin_publications() {
                     "component App\n  state n = {n}\n  action flip\n    n = {bad}\n  action reset\n    n = {initial}\n  view\n    column{outer}\n{FLIP}      button \"Reset\" press=reset testId=\"reset\"\n      text `${{n}}` testId=\"state\"\n      column -exact-mode=({condition} ? \"density=roomy\" : \"density=compact\") gap=\"space\" testId=\"boundary\"\n"
                 ),
             );
+            let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
+            engine.open("/").unwrap();
+            let find = |engine: &mut Interim, id: &str| {
+                let Answered::Node(Some(node)) =
+                    engine.sync(Question::Find { test_id: id.into() }).unwrap()
+                else {
+                    panic!("missing {id}");
+                };
+                node
+            };
+            let mut expected = Vec::new();
+            for action in if state == "initial" {
+                vec![None, Some("flip"), Some("reset")]
+            } else {
+                vec![None]
+            } {
+                if let Some(action) = action {
+                    let node = find(&mut engine, action);
+                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                }
+                let boundary = find(&mut engine, "boundary");
+                let node = find(&mut engine, "state");
+                let Answered::Texts(text) = engine.sync(Question::Text { node }).unwrap() else {
+                    panic!("missing state text");
+                };
+                let tuple = engine
+                    .read_development(|snap, _, _| Ok(snap.tuple_at(boundary)))
+                    .unwrap();
+                let gap = &engine.style_trace(boundary, "row_gap").unwrap()[0].value;
+                let h = engine.take_revision().unwrap().unwrap().header;
+                let at =
+                    exact_engine_api::Acknowledgement::new(h.session, h.revision, h.generation);
+                assert_eq!(engine.acknowledge(at), Verdict::Accepted);
+                expected.push(serde_json::json!({"state":text[0], "tuple":(["density=compact","density=roomy"][tuple as usize]), "gap":gap}));
+            }
+            std::fs::write(
+                out.join(format!("trap-{id}-{state}.json")),
+                serde_json::to_vec(&expected).unwrap(),
+            )
+            .unwrap();
             for dev in [false, true] {
                 build(&app, &out.join(format!("trap-{id}-{state}-{dev}")), dev);
             }

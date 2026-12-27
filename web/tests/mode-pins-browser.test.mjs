@@ -421,12 +421,10 @@ test('the mode fixture and its nested readers match the engine through cold and 
 test('a trap in a pin accepts the state and presents the outer tuple', async () => {
   await publish('trapping_pin_publications');
   await inBrowsers(async (browser, name) => {
-    // A failed pin inherits the outer density. The range has the default outer
-    // density, while division sits under an explicit roomy boundary.
-    for (const [id, initial, inherited] of [
-      ['range', {state: '1', tuple: 'density=roomy', gap: '8px'}, {state: '-1', tuple: 'density=compact', gap: '4px'}],
-      ['division', {state: '1', tuple: 'density=compact', gap: '4px'}, {state: '0', tuple: 'density=roomy', gap: '8px'}],
-    ]) {
+    for (const id of ['range', 'division']) {
+      const expected = await Bun.file(join(directory, `trap-${id}-initial.json`)).json();
+      const fresh = await Bun.file(join(directory, `trap-${id}-cold.json`)).json();
+      expect(fresh[0]).toEqual(expected[1]);
       for (const dev of [false, true]) {
         const page = await browser.newPage();
         const cold = await browser.newPage({ javaScriptEnabled: false });
@@ -440,17 +438,17 @@ test('a trap in a pin accepts the state and presents the outer tuple', async () 
           });
           await page.goto(new URL(`trap-${id}-initial-${dev}/`, server.url).href);
           await cold.goto(new URL(`trap-${id}-cold-${dev}/`, server.url).href);
-          expect(await read(cold)).toEqual(inherited);
+          expect(await read(cold)).toEqual(fresh[0]);
           const revision = () => page.evaluate(() => document.body.sessionHost?.frame().at.applied);
           const start = await revision();
-          expect(await read(page)).toEqual(initial);
+          expect(await read(page)).toEqual(expected[0]);
           await page.locator('[data-testid=flip]').click();
           const after = await read(page);
-          console.log(name, id, dev, JSON.stringify({ after, applied: await revision(), expected: inherited }));
-          expect(after).toEqual(inherited);
+          console.log(name, id, dev, JSON.stringify({ after, applied: await revision(), expected: expected[1] }));
+          expect(after).toEqual(expected[1]);
           if (dev) expect(await revision()).toBe(start + 1);
           await page.locator('[data-testid=reset]').click();
-          expect(await read(page)).toEqual(initial);
+          expect(await read(page)).toEqual(expected[2]);
           if (dev) expect(await revision()).toBe(start + 2);
           expect(errors).toEqual([]);
           if (id === 'range') {
@@ -462,11 +460,11 @@ test('a trap in a pin accepts the state and presents the outer tuple', async () 
               await route.fulfill({ response, body: html.replace(anchor, 'catch(error){throw error}') });
             }, { times: 1 });
             await page.reload();
-            expect(await read(page)).toEqual(initial);
+            expect(await read(page)).toEqual(expected[0]);
             await page.locator('[data-testid=flip]').click();
             const seeded = await read(page);
-            expect(seeded).toEqual(initial);
-            expect(() => expect(seeded).toEqual(inherited)).toThrow();
+            expect(seeded).toEqual(expected[0]);
+            expect(() => expect(seeded).toEqual(expected[1])).toThrow();
             console.log(name, dev, 'trap seed refused: state and tuple rolled back');
           }
         } finally {
