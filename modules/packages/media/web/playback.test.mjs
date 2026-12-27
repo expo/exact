@@ -6,6 +6,7 @@ import {suiteBrowser} from '../../../../tools/browser/launch.mjs';
 import {webContentType} from '../../../../web/serve/serve.mjs';
 import {policyOf} from '../../../../web/tests/route-loading/publication-host.mjs';
 import {webPublisher} from '../../../../web/tests/support/browser.mjs';
+import {createPlaybackSession} from './playback.mjs';
 
 const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
 const engines = ['chromium', ...(process.platform === 'darwin' ? ['webkit', 'firefox'] : [])];
@@ -242,6 +243,105 @@ function matches(read, levels = loudness) {
   expect(inner.length).toBeGreaterThan(10);
   for (const [at, level] of inner) expect(Math.abs(level - levels[Math.floor(at)]), `${level} at ${at}`).toBeLessThan(0.02);
 }
+
+/**
+ * The stream over players that the test moves. `answer` ends the read of a file with its samples,
+ * or fails it. `look` counts how often the stream asks for the players.
+ */
+async function reader(run) {
+  const {fetch, OfflineAudioContext} = globalThis, listeners = new Set(), waiting = new Map(), stop = new AbortController();
+  const page = {
+    looks: 0,
+    sounds: [],
+    querySelectorAll() {
+      this.looks++;
+      for (const sound of this.sounds) if (!sound.paused) sound.currentTime += 1e-6;
+      return this.sounds;
+    },
+    addEventListener(type, call) { listeners.add([type, call]); },
+    removeEventListener(type, call) {
+      for (const entry of listeners) if (entry[0] === type && entry[1] === call) listeners.delete(entry);
+    },
+    fire(type, target) { for (const [name, call] of [...listeners]) if (name === type) call({type, target}); },
+    listeners,
+    sound: (id, currentSrc) => ({id, currentSrc, paused: false, readyState: 4, duration: 4, currentTime: 0,
+      playbackRate: 1, volume: 1, muted: false}),
+    async answer(source, samples) {
+      while (!waiting.has(source)) await Bun.sleep(1);
+      const {done, fail} = waiting.get(source);
+      waiting.delete(source);
+      if (samples) done({ok: true, arrayBuffer: async () => samples});
+      else fail(Error('404'));
+      await Bun.sleep(5);
+    },
+  };
+  // This one ignores the end of its read, as a late error does.
+  globalThis.fetch = source => new Promise((done, fail) => waiting.set(source, {done, fail}));
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData(samples) {
+      return {duration: samples.length / 44100, length: samples.length, numberOfChannels: 1, getChannelData: () => samples};
+    }
+  };
+  const levels = createPlaybackSession({root: page}).playbackLevel({signal: stop.signal, options: {id: 'note'}});
+  try {
+    await run(page, async () => (await levels.next()).value);
+  } finally {
+    stop.abort();
+    await levels.return();
+    Object.assign(globalThis, {fetch, OfflineAudioContext});
+  }
+  expect(listeners.size).toBe(0);
+}
+/** Samples whose level changes by the second. */
+const samples = levels => Float32Array.from({length: 44100 * levels.length}, (_, i) => levels[Math.floor(i / 44100)]);
+
+test('the first level after a jump leaves out what lies before it', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'a.wav');
+  page.sounds = [page.sound('other', 'b.wav'), sound];
+  expect(await next()).toBe(0);
+  await page.answer('a.wav', samples([0.25, 1, 0, 1, 0]));
+  sound.currentTime = 0.5;
+  expect(await next()).toBe(0.25);
+  // Each jump ends just behind a loud second.
+  for (const [to, level] of [[2.02, 0], [0.5, 0.25], [4.02, 0], [1.02, 1]]) {
+    sound.currentTime = to;
+    page.fire('seeking', sound);
+    expect(await next(), `to ${to}`).toBe(level);
+  }
+  // Another file starts at its beginning, without a jump.
+  sound.currentTime = 4;
+  page.fire('seeking', sound);
+  expect(await next()).toBe(0);
+  page.fire('emptied', sound);
+  sound.currentTime = 1.5;
+  expect(await next()).toBe(1);
+}));
+
+test('each look asks for the players once', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'a.wav');
+  page.sounds = [page.sound('other', 'b.wav'), sound];
+  await next();
+  await page.answer('a.wav', samples([0.25, 0.5, 0.75, 1]));
+  expect(await next()).toBe(0.25);
+  for (const second of [1, 2, 3]) {
+    const before = page.looks;
+    sound.currentTime = second + 0.5;
+    expect(await next()).toBe((second + 1) / 4);
+    expect(page.looks - before).toBe(1);
+  }
+}));
+
+test('a start is not missed while the page takes a level', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'a.wav');
+  sound.paused = true;
+  page.sounds = [sound];
+  expect(await next()).toBe(0);
+  sound.paused = false;
+  page.fire('play', sound);
+  const level = next();
+  await page.answer('a.wav', samples([0.5]));
+  expect(await level).toBe(0.5);
+}));
 
 for (const engine of engines) {
   test(`${engine}: the level is that of the file at the player's time`, async () => {

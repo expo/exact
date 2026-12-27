@@ -55,12 +55,12 @@ function startRead(source, seconds) {
   return read;
 }
 
-/** The peak of the last period before the player's time, at the element's own volume. */
-function levelAt(sound, peaks) {
+/** The peak of the last period before the player's time and since `from`, at the element's own volume. */
+function levelAt(sound, peaks, from) {
   const end = Math.floor(sound.currentTime * PEAKS_PER_SECOND);
   const count = Math.ceil((PERIOD_MS / 1000) * PEAKS_PER_SECOND * sound.playbackRate);
   let peak = 0;
-  for (let i = end - count + 1; i <= end; i++) peak = Math.max(peak, peaks[i] ?? 0);
+  for (let i = Math.max(end - count + 1, Math.floor(from * PEAKS_PER_SECOND)); i <= end; i++) peak = Math.max(peak, peaks[i] ?? 0);
   return Math.min(1, peak) * sound.volume;
 }
 
@@ -69,11 +69,17 @@ export function createPlaybackSession(context = {}) {
     const root = context.root ?? document;
     // In a row or a page of `routes`, the element's id is the name, "@" and a key.
     const named = sound => sound.id === id || sound.id.startsWith(id + "@");
-    const playing = () => [...root.querySelectorAll("audio")].filter(sound => !sound.paused);
+    // Where the last jump in each sound led. What lies before it is not heard.
+    const jumps = new WeakMap();
     let read, last, time, still = 0;
+    const jumped = ({target}) => jumps.set(target, target.currentTime);
+    const emptied = ({target}) => jumps.delete(target);
+    root.addEventListener("seeking", jumped, true);
+    root.addEventListener("emptied", emptied, true);
     try {
       while (!signal.aborted) {
-        const sound = playing().find(named);
+        const playing = [...root.querySelectorAll("audio")].filter(sound => !sound.paused);
+        const sound = playing.find(named);
         const source = sound?.readyState ? sound.currentSrc : undefined;
         // A pause ends an unfinished read and keeps a finished one.
         if (source !== read?.source && (source || !read.peaks)) {
@@ -85,13 +91,16 @@ export function createPlaybackSession(context = {}) {
         // does not tell.
         still = sound?.currentTime === time ? still + 1 : 0;
         time = sound?.currentTime;
-        const level = source && read.peaks && !sound.muted && still < 4 ? levelAt(sound, read.peaks) : 0;
+        const level = source && read.peaks && !sound.muted && still < 4 ? levelAt(sound, read.peaks, jumps.get(sound) ?? 0) : 0;
+        // Another sound that plays can get this id. A sound can start while the page takes the level.
+        const look = nextLook(root, signal, playing.length ? PERIOD_MS : 0);
         if (level !== last) yield last = level;
-        // Another sound that plays can get this id.
-        await nextLook(root, signal, playing().length ? PERIOD_MS : 0);
+        await look;
       }
     } finally {
       read?.stop();
+      root.removeEventListener("seeking", jumped, true);
+      root.removeEventListener("emptied", emptied, true);
     }
   }
   return {packageId: PACKAGE_ID, sliceName: SLICE_NAME, playbackLevel};
