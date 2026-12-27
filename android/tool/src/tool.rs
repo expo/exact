@@ -16,6 +16,7 @@ macro_rules! reject_if {
 
 mod activity;
 mod build;
+pub mod command;
 mod delivery;
 mod game;
 #[cfg(test)]

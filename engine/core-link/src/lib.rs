@@ -20,6 +20,7 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
+pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
 pub use decorations::check_decorations;
